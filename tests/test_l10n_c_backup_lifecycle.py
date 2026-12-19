@@ -1658,3 +1658,335 @@ async def test_a_number_of_the_new_frame_that_reads_as_one_the_copy_holds_is_ref
     held = (await session.execute(select(func.count()).select_from(Projection).where(
         Projection.company_id == company_id, Projection.state["doc_number"].as_string() == "INV-2601-0001"))).scalar_one()
     assert held == 1
+
+
+# -- Recovery: a restored company confirms its records inside File and Amend, and records a
+# submission it made elsewhere -----------------------------------------------------------------
+
+MANUAL_RETURN = "/tax-returns/2550Q/2026-Q3"
+# File or Amend refused until the person confirms the restored records match the authority's.
+RECONCILE, STALE = "tax_return.err_reconcile", "tax_return.err_reconcile_stale"
+
+
+async def _prepared_at(real_client, auth, path: str) -> str:
+    r = await post(real_client, auth, f"{path}/prepare")
+    assert r.status_code == 200, r.text
+    return r.json()["digest"]
+
+
+async def _recovery(real_client, company, path: str = RETURN) -> dict:
+    """What the return page shows a restored company to reconcile: the backup or restore day and
+    the fingerprint a confirmation names."""
+    view = (await real_client.get(path, headers=company["headers"])).json()
+    assert view.get("recovery") and view["recovery"].get("fingerprint"), sorted(view)
+    return view["recovery"]
+
+
+async def _submission(real_client, company, action: str, path: str = RETURN, **extra):
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared_at(real_client, company, path), **extra}
+    return body, await post(real_client, company, f"{path}/{action}",
+                            {**body, **({"reason": "A late invoice"} if action == "amend" else {})})
+
+
+def _record_body(kind: str, reference: str, **extra) -> dict:
+    """An authority submission made outside this company (``kind`` "filed" or "amended"), today,
+    accepted, its figures the return's current ones unless ``extra`` gives the boxes."""
+    return {"idempotency_key": uuid.uuid4().hex, "kind": kind, "submitted_on": business_today().isoformat(),
+            "reference": reference, "outcome": "accepted", **({"figures_confirmed": True} | extra)}
+
+
+async def _cites(real_engine, company_id) -> dict | None:
+    """What the company's newest return operation sent says it amends (``accepted``)."""
+    async with real_engine.connect() as c:
+        row = (await c.execute(text(
+            "SELECT request FROM statutory_operations WHERE company_id=:c AND series LIKE 'return:%' "
+            "AND request IS NOT NULL ORDER BY id DESC LIMIT 1"), {"c": company_id})).scalar_one()
+    return json.loads(row)["accepted"]
+
+
+@pytest.mark.parametrize("country,path", [("zzES", RETURN), ("zzPH", MANUAL_RETURN)], ids=["electronic", "manual"])
+async def test_a_restored_company_files_an_unfiled_period_once_its_records_are_confirmed(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, path):
+    """A routine move to another installation: the backup holds no filing of an ended period. The
+    return names what to reconcile and stays fileable; a filing without the confirmation is
+    refused with nothing written, and with the fingerprint shown it files as any company does,
+    once, the confirmation kept on the filing itself. A retry under the same key answers the same
+    filing; a reused key with another confirmation is no second filing."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, country)
+    company = await _return_copy(real_engine, real_client, auth, country=country)
+    recovery = await _recovery(real_client, company, path)
+    view = (await real_client.get(path, headers=company["headers"])).json()
+    assert view["fileable"] is True and view["refusal"] is None, view["refusal"]
+    zzes.CALLS.clear()
+    before, entries = await _ops(real_engine, company["company_id"]), await _entries(real_engine, company["company_id"])
+
+    _, r = await _submission(real_client, company, "file", path)
+    assert _refused(r, RECONCILE), r.text[:300]
+    assert await _ops(real_engine, company["company_id"]) == before
+    assert await _lock(real_engine, company["company_id"]) is None
+
+    body, r = await _submission(real_client, company, "file", path, reconciled=recovery["fingerprint"])
+    assert r.status_code == 200, r.text[:300]
+    again = await post(real_client, company, f"{path}/file", body)
+    other = await post(real_client, company, f"{path}/file", {**body, "reconciled": "0" * 64})
+    await _run(24 * 60 + 1)
+    assert (again.status_code, again.json()) == (200, r.json())
+    assert other.status_code != 200 or other.json() == r.json(), other.text[:300]
+    filed = (await real_client.get(path, headers=company["headers"])).json()["filed"]
+    assert filed["reconciled"]["fingerprint"] == recovery["fingerprint"], filed
+    sent = [c for c in zzes.CALLS if c[0] == "send"]
+    assert len(sent) == (1 if country == "zzES" else 0), sent
+    assert len(await _ops(real_engine, company["company_id"])) == len(before) + (1 if country == "zzES" else 0)
+    assert await _lock(real_engine, company["company_id"]) == "2026-09-30"
+    assert await _entries(real_engine, company["company_id"]) == entries
+
+
+async def test_a_restored_accepted_filing_is_amended_once_confirmed_citing_it(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """The backup holds the authority's acceptance of the filing: the amendment needs the
+    confirmation, then goes to the authority citing that accepted filing."""
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    accepted = await _accepted_submission(real_client, auth, "file")
+    company = await _return_copy(real_engine, real_client, auth)
+    recovery = await _recovery(real_client, company)
+    before = await _ops(real_engine, company["company_id"])
+
+    _, r = await _submission(real_client, company, "amend")
+    assert _refused(r, RECONCILE), r.text[:300]
+    assert await _ops(real_engine, company["company_id"]) == before
+    _, r = await _submission(real_client, company, "amend", reconciled=recovery["fingerprint"])
+    assert r.status_code == 200 and r.json()["operation_id"], r.text[:300]
+    assert await _run(24 * 60 + 1) == 1
+    assert (await _cites(real_engine, company["company_id"]))["operation_id"] == accepted
+
+
+@pytest.mark.parametrize("restored", ["system recovery", "new company"])
+@pytest.mark.parametrize("after_backup", ["original", "amendment"])
+async def test_a_submission_made_after_the_backup_is_recorded_and_the_next_amendment_cites_it(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority,
+        restored, after_backup):
+    """The authority accepted a filing (or an amendment) after the backup was taken. The
+    restored company records it as made elsewhere: nothing is sent, no journal entry is made, an
+    original locks the books as a filing does, an amendment leaves the original standing, and a
+    retry of the record answers the same. The next amendment goes out citing the recorded one."""
+    import celerp_l10n_zzes.compliance as zzes
+    from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
+
+    from celerp.services import backup_export, backup_import
+
+    system = restored == "system recovery"
+    if system:
+        _set_enabled(["celerp-inventory"])
+        (tmp_path / "installation").mkdir()
+        _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    original = await _accepted_submission(real_client, auth, "file") if after_backup == "amendment" else None
+    with released_migration_history():
+        source = await backup_export.export_full() if system else None
+        backup = None if system else await download(real_client, auth["tok"])
+        try:
+            await _accepted_submission(real_client, auth, "amend" if original else "file")
+            lock = await _lock(real_engine, auth["company_id"])
+            if system:
+                result = await backup_import.run_recovery(source)
+                assert result.ok is True, result.error
+        finally:
+            if system:
+                source.unlink(missing_ok=True)
+    company = (await _as(real_engine, auth, auth["company_id"]) if system
+               else await _return_copy(real_engine, real_client, auth, backup))
+    cid = company["company_id"]
+    await _recovery(real_client, company)
+    zzes.CALLS.clear()
+    entries = await _entries(real_engine, cid)
+
+    body = _record_body("amended" if original else "filed", "AEAT-LATE-1", **({"amends": original} if original else {}))
+    r = await post(real_client, company, f"{RETURN}/record", body)
+    assert r.status_code == 200, r.text[:300]
+    again = await post(real_client, company, f"{RETURN}/record", body)
+    assert (again.status_code, again.json()) == (200, r.json())
+    await _run(24 * 60 + 1)
+    assert [c for c in zzes.CALLS if c[0] == "send"] == []
+    assert await _entries(real_engine, cid) == entries
+    assert await _lock(real_engine, cid) == lock
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    recorded = view["amendments"][-1] if original else view["filed"]
+    assert recorded["external"]["reference"] == "AEAT-LATE-1", recorded
+    assert recorded["external"]["outcome"] == "accepted", recorded
+    if original:
+        assert view["filed"]["operation_id"] == original, view["filed"]
+
+    _, r = await _submission(real_client, company, "amend", reconciled=(await _recovery(real_client, company))["fingerprint"])
+    assert r.status_code == 200, r.text[:300]
+    assert await _run(24 * 60 + 1) == 1
+    assert (await _cites(real_engine, cid))["authority_ids"]["reference"] == "AEAT-LATE-1"
+
+
+async def test_figures_submitted_elsewhere_are_kept_beside_the_calculated_ones(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """A submission made elsewhere with figures that differ from the ones calculated now: the
+    return keeps the figures as submitted and the calculated ones beside them, claims no digest
+    of the current figures, and no journal entry changes."""
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    company = await _return_copy(real_engine, real_client, auth)
+    await _recovery(real_client, company)
+    await _prepared(real_client, company)
+    calculated = (await real_client.get(RETURN, headers=company["headers"])).json()["boxes"]
+    assert calculated, "the return has boxes to differ from"
+    submitted = [{"box": b["box"], "label": b["label"], "base": str(D_(b["base"]) + 10), "tax": str(D_(b["tax"]) + 1)}
+                 for b in calculated]
+    entries = await _entries(real_engine, company["company_id"])
+    body = _record_body("filed", "AEAT-ELSEWHERE", boxes=submitted)
+    body.pop("figures_confirmed")
+    r = await post(real_client, company, f"{RETURN}/record", body)
+    assert r.status_code == 200, r.text[:300]
+    filed = (await real_client.get(RETURN, headers=company["headers"])).json()["filed"]
+    assert [(b["box"], D_(b["base"]), D_(b["tax"])) for b in filed["boxes"]] == \
+        [(b["box"], D_(b["base"]), D_(b["tax"])) for b in submitted], filed
+    assert [(b["box"], D_(b["base"]), D_(b["tax"])) for b in filed["calculated"]] == \
+        [(b["box"], D_(b["base"]), D_(b["tax"])) for b in calculated], filed
+    assert not filed.get("digest"), filed
+    assert await _entries(real_engine, company["company_id"]) == entries
+
+
+def D_(value) -> "Decimal":
+    from decimal import Decimal
+
+    return Decimal(str(value))
+
+
+async def test_a_confirmation_never_answers_a_submission_still_waiting_for_the_authority(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """The backup carries a filing the authority has not answered: confirming the records does
+    not let a second filing through; the answer is recorded first, as for any company."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    _, r = await _submission(real_client, auth, "file")
+    assert r.status_code == 200, r.text
+    company = await _return_copy(real_engine, real_client, auth)
+    recovery = await _recovery(real_client, company)
+    zzes.CALLS.clear()
+    before = await _ops(real_engine, company["company_id"])
+    for action in ("file", "amend"):
+        _, r = await _submission(real_client, company, action, reconciled=recovery["fingerprint"])
+        assert r.status_code == 409, r.text[:300]
+        assert r.json()["detail"]["message_key"] not in (RECONCILE, STALE), r.text[:300]
+    await _run(24 * 60 + 1)
+    assert await _ops(real_engine, company["company_id"]) == before
+    assert [c for c in zzes.CALLS if c[0] == "send"] == []
+
+
+@pytest.mark.parametrize("change", ["another submission", "taxpayer change", "restored again"])
+async def test_a_confirmation_given_before_the_records_changed_is_refused_without_effect(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, change):
+    """The person confirmed what the page showed, then the records changed: a submission recorded,
+    the taxpayer's number changed, or the company restored again. The confirmation no longer
+    names what stands, so the filing or amendment is refused and nothing is opened, sent or locked."""
+    import celerp_l10n_zzes.compliance as zzes
+    from l10n_b_support import company_tax_ids
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    assert (await company_tax_ids(real_client, auth, _nif_rows([(NIF, None)]))).status_code == 200
+    company = await _return_copy(real_engine, real_client, auth)
+    seen = (await _recovery(real_client, company))["fingerprint"]
+    action = "file"
+    if change == "another submission":
+        r = await post(real_client, company, f"{RETURN}/record", _record_body("filed", "AEAT-1"))
+        assert r.status_code == 200, r.text[:300]
+        action = "amend"
+    elif change == "taxpayer change":
+        assert (await company_tax_ids(real_client, company, _nif_rows([(OTHER_NIF, None)]))).status_code == 200
+    else:
+        company = await _return_copy(real_engine, real_client, company)
+    zzes.CALLS.clear()
+    before, lock = await _ops(real_engine, company["company_id"]), await _lock(real_engine, company["company_id"])
+    _, r = await _submission(real_client, company, action, reconciled=seen)
+    await _run(24 * 60 + 1)
+    assert _refused(r, STALE), r.text[:300]
+    assert await _ops(real_engine, company["company_id"]) == before
+    assert await _lock(real_engine, company["company_id"]) == lock
+    assert [c for c in zzes.CALLS if c[0] == "send"] == []
+
+
+async def test_a_filing_and_a_record_of_the_same_period_at_once_stand_as_one_submission(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """A filing and a record of a submission made elsewhere sent at the same moment: the company
+    lock lets one through and the other is refused, so the period stands as filed once."""
+    import asyncio
+
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    company = await _return_copy(real_engine, real_client, auth)
+    seen = (await _recovery(real_client, company))["fingerprint"]
+    digest = await _prepared(real_client, company)
+    zzes.CALLS.clear()
+    responses = await asyncio.gather(
+        post(real_client, company, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": digest,
+                                                      "reconciled": seen}),
+        post(real_client, company, f"{RETURN}/record", _record_body("filed", "AEAT-RACE")))
+    await _run(24 * 60 + 1)
+    assert sorted(r.status_code for r in responses) == [200, 409], [(r.status_code, r.text[:200]) for r in responses]
+    sent = [c for c in zzes.CALLS if c[0] == "send"]
+    assert len(sent) == (1 if responses[0].status_code == 200 else 0), sent
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    assert view["filed"] and view["amendments"] == [], view
+
+
+async def test_a_record_is_refused_for_the_wrong_person_company_period_or_submission(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """A record of a submission made elsewhere is refused, with nothing written, from a company
+    that was not restored, by a person who may not manage the accounts, for a return period that
+    does not exist, and as an amendment of a submission the return does not hold."""
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    company = await _return_copy(real_engine, real_client, auth)
+    await _recovery(real_client, company)
+
+    r = await post(real_client, auth, f"{RETURN}/record", _record_body("filed", "AEAT-X"))
+    assert r.status_code == 409, r.text[:300]
+    r = await post(real_client, company, "/tax-returns/303/2026-9T/record", _record_body("filed", "AEAT-X"))
+    assert r.status_code in (404, 422), r.text[:300]
+    r = await post(real_client, company, f"{RETURN}/record",
+                   _record_body("amended", "AEAT-X", amends=uuid.uuid4().hex))
+    assert r.status_code in (409, 422), r.text[:300]
+    async with maker(real_engine)() as s:
+        await s.execute(text("UPDATE user_companies SET role='viewer' WHERE company_id=:c"),
+                        {"c": company["company_id"]})
+        await s.commit()
+        tok = await make_authed_token(s, str(auth["user_id"]), str(company["company_id"]), "viewer")
+    viewer = {**company, "tok": tok, "headers": {"Authorization": f"Bearer {tok}"}}
+    r = await post(real_client, viewer, f"{RETURN}/record", _record_body("filed", "AEAT-X"))
+    assert r.status_code == 403, r.text[:300]
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    assert view["filed"] is None and view["amendments"] == [], view
+    assert await _ops(real_engine, company["company_id"]) == []
+
+
+async def test_a_restored_company_prepares_classifies_and_exports_before_any_confirmation(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """Reconciling is only asked at File and Amend: the return is prepared, read and exported first."""
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    company = await _return_copy(real_engine, real_client, auth)
+    await _recovery(real_client, company)
+    await _prepared(real_client, company)
+    assert (await real_client.get(f"{RETURN}/export", headers=company["headers"])).status_code == 200
+
+
+def test_the_assistant_can_never_give_the_records_confirmation():
+    """The assistant files with the person's own access, so the server cannot tell its request
+    apart: the confirmation is left out of what the assistant can send to File and Amend."""
+    from test_helpers import real_agent_app
+
+    from celerp.ai import tools as ai_tools
+    from celerp.routers.tax_returns import Amend, Submission
+
+    assert all("reconciled" in m.model_fields for m in (Submission, Amend)), "File and Amend take a confirmation"
+    caps = ai_tools.compile_agent_capabilities(real_agent_app(), {}, "owner", caller_gates=frozenset())
+    submit = [c for c in caps.values() if c["path"].endswith(("/file", "/amend")) and "/tax-returns/" in c["path"]]
+    assert len(submit) == 2, [c["path"] for c in caps.values() if "/tax-returns/" in c["path"]]
+    for cap in submit:
+        body = cap["tool"]["function"]["parameters"]["properties"]["body"]
+        assert "reconciled" not in body.get("properties", {}), cap["path"]

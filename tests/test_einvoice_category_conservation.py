@@ -399,3 +399,72 @@ async def test_a_placed_allowance_books_its_group_tax_and_releases_it_as_paid(cl
     assert await books() == (D("9.45"), D("19.45"), D("-109.45"))
     ok(await pay(client, auth, bill["id"], 109.45))
     assert await books() == (D("0.00"), D("28.90"), D("0.00"))
+
+
+def _stated_opposite(invoice, tax: str):
+    """``invoice`` with its one group's tax (BT-117) stated as ``tax`` and its totals to match: a
+    tax the check's per-amount slack admits but no amount of the group can carry."""
+    from dataclasses import replace
+
+    (sub,) = invoice.tax_subtotals
+    total = invoice.tax_exclusive + D(tax)
+    return replace(invoice, tax_subtotals=(replace(sub, tax=D(tax)),), tax_total=D(tax), total=total, payable=total)
+
+
+# name: a group's lines, each (net, category, rate), and the tax the file states for it (None: its
+# rate of its taxable amount, rounded once over the group as _invoice states it).
+_GROUP_SHAPES = {
+    "six lines of 0.03 at 21%": ((("0.03", "S", 21),) * 6, None),
+    "ten lines of 0.08 at 7%": ((("0.08", "S", 7),) * 10, None),
+    "ten lines of 0.02 at 21%": ((("0.02", "S", 21),) * 10, None),
+    "one line of 100.00 at 21%": ((S21,), None),
+    "five lines of 0.03 and one of -0.02 at 21%": ((("0.03", "S", 21),) * 5 + (("-0.02", "S", 21),), None),
+    "a tax below zero on lines above zero": ((("0.01", "S", 21),) * 6, "-0.02"),
+    "a tax above zero on lines below zero": ((("-0.01", "S", 21),) * 6, "0.02"),
+}
+_GROUP_CODES = {
+    "company code": [code("IVA 21", 21, "purchase"), code("IVA 7", 7, "purchase")],
+    "no code": None,
+}
+
+
+@pytest.mark.parametrize("held", list(_GROUP_CODES))
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+@pytest.mark.parametrize("shape", list(_GROUP_SHAPES))
+async def test_accepted_file_books_for_any_line_count_in_a_group(client, session, fmt, shape, held):
+    """A group's tax is stated once over the group, so it may differ from its lines' taxes each
+    rounded on its own by up to a cent a line: however many lines carry it, a file the import
+    accepts keeps each group's taxable amount and tax as stated, every line's tax of its line's
+    sign, and books as a draft bill that finalizes with the same groups and the file's payable. A
+    group tax no line of the group can carry is refused before anything is kept."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    if _GROUP_CODES[held]:
+        await codes(client, auth, _GROUP_CODES[held], "purchase")
+    lines, stated = _GROUP_SHAPES[shape]
+    invoice = _invoice(lines)
+    if stated is not None:
+        invoice = _stated_opposite(invoice, stated)
+        r = await _import(client, auth, _written(fmt, invoice))
+        assert r.status_code == 422, r.text
+        assert r.json()["detail"]["message_key"] in {"exchange.err_unreadable",
+                                                     "documents.err_tax_role_negative"}, r.text
+        assert await _received(client, auth) == []
+        return
+    rid = await _imported(client, auth, _written(fmt, invoice))
+    stored = (await _stored(client, auth, rid))["document"]
+    _held_as_stated(stored, invoice)
+    r = await client.post(f"/docs/received/{rid}/book", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    f = await client.post(f"/docs/{r.json()['id']}/finalize", headers=auth["headers"])
+    assert f.status_code == 200, f.text
+    bill = ok(await client.get(f"/docs/{r.json()['id']}", headers=auth["headers"]))
+    _held_as_stated(bill, invoice)
+    assert D(str(bill["total"])) == invoice.payable
+
+
+def _held_as_stated(document: dict, invoice) -> None:
+    """Each group of ``document`` is the file's, and every line's tax has its line's sign."""
+    assert _booked_groups(document) == _source_groups(invoice)
+    for li in document["line_items"]:
+        for tax in li["taxes"]:
+            assert D(str(tax["amount"])) * D(str(tax["base"])) >= 0, li
