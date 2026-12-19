@@ -870,29 +870,22 @@ def revalue(name: str, value):
     return step
 
 
-def misrecord_split_origin(part: str):
-    """The part's own record names another parent than the split that made it."""
-    async def step(client, session, auth, ctx):
-        row = (await session.execute(select(LedgerEntry).where(
-            LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == ctx[part],
-            LedgerEntry.event_type == "item.split_from"))).scalars().one()
-        row.data = {**row.data, "parent_id": f"item:{uuid.uuid4().hex}"}
-        await session.commit()
-    return step
-
-
-def rewrite_split(lot: str, edit):
-    """The lot's latest split record as ``edit`` (record data, an id no item has) rewrites it."""
+def rewrite_record(lot: str, event_type: str, edit):
+    """The lot's latest ``event_type`` record as ``edit`` (record data, an id no item has) rewrites it."""
     async def step(client, session, auth, ctx):
         row = (await session.execute(select(LedgerEntry).where(
             LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == ctx[lot],
-            LedgerEntry.event_type == "item.split").order_by(LedgerEntry.id.desc()).limit(1))).scalars().one()
+            LedgerEntry.event_type == event_type).order_by(LedgerEntry.id.desc()).limit(1))).scalars().one()
         row.data = edit(row.data, f"item:{uuid.uuid4().hex}")
         await session.commit()
     return step
 
 
-def _name_unrecorded_part(data, ghost):  # in the child ids only
+def _name_other_parent(data, ghost):  # the part's own record names another parent than the split that made it
+    return {**data, "parent_id": ghost}
+
+
+def _name_unrecorded_part(data, ghost):  # the split names, in its child ids only, a part that has no record
     return {**data, "child_ids": [*data["child_ids"], ghost]}
 
 
@@ -905,6 +898,14 @@ def _replace_last_part(data, ghost):  # child ids and detail agree on a part tha
 def _drop_part_quantity(data, ghost):  # the detail no longer says what the lot held before the part
     detail = data["children_detail"]
     return {**data, "children_detail": [*detail[:-1], {k: v for k, v in detail[-1].items() if k != "qty_before"}]}
+
+
+def _raise_cost(data, ghost):  # the part's record of the cost the split gave it disagrees with the split
+    return {**data, "new_price": float(data["new_price"]) + 1}
+
+
+def _drop_new_quantity(data, ghost):  # the lot's reduction by the split no longer says what it kept
+    return {**data, "new_qty": None}
 
 
 async def _play(client, session, steps) -> tuple[dict, dict]:
@@ -1318,14 +1319,19 @@ _BLOCKED = {
     "mixed_acquisition": ([make("a", 100.0, qty=10), receive("a", 10, 10.0), split("a", ("p", 5))], 180.0, True),
     "descendant_edited": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), set_cost("b", 250.0)], 960.0, True),
     "unknown_cost": ([make("a", None, qty=10), split("a", ("b", 2))], 960.0, True),
-    "contradictory_split": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), misrecord_split_origin("b")],
+    "contradictory_split": ([make("a", 1000.0, qty=10), split("a", ("b", 2)),
+                            rewrite_record("b", "item.split_from", _name_other_parent)],
                             960.0, True),
     "split_names_unrecorded_part": ([make("a", 1000.0, qty=10), split("a", ("b", 2)),
-                                     rewrite_split("a", _name_unrecorded_part)], 960.0, True),
+                                     rewrite_record("a", "item.split", _name_unrecorded_part)], 960.0, True),
     "split_part_without_record": ([make("a", 1000.0, qty=10), split("a", ("b", 2)),
-                                   rewrite_split("a", _replace_last_part)], 960.0, True),
+                                   rewrite_record("a", "item.split", _replace_last_part)], 960.0, True),
     "split_part_quantity_missing": ([make("a", 1000.0, qty=10), split("a", ("b", 2)),
-                                     rewrite_split("a", _drop_part_quantity)], 960.0, True),
+                                     rewrite_record("a", "item.split", _drop_part_quantity)], 960.0, True),
+    "split_part_cost_misrecorded": ([make("a", 1000.0, qty=10), split("a", ("b", 2)),
+                                     rewrite_record("b", "item.pricing.set", _raise_cost)], 960.0, True),
+    "split_keeps_no_quantity": ([make("a", 1000.0, qty=10), split("a", ("b", 2)),
+                                 rewrite_record("a", "item.quantity.adjusted", _drop_new_quantity)], 960.0, True),
     "empty_lot": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), adjust("a", 0)], 0.0, False),
     "quantity_patched": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), patch_quantity("a", 8, 6)],
                          960.0, True),
