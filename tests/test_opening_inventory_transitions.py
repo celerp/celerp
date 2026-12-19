@@ -143,3 +143,21 @@ async def test_goods_invoiced_and_not_shipped_add_nothing_to_the_opening_entry(c
     await _book(session, auth, "0")
     assert await _live(session, auth["company_id"]) == 0
     await assert_settled(client, session, auth)
+
+
+async def test_goods_invoiced_and_not_shipped_leave_no_gap_on_their_own_inventory_account(client, session, auth):
+    """The goods an invoice has not shipped are taken off the account their lot records too,
+    so a gap the opening entry books elsewhere stays on the current opening account instead
+    of landing on the account those goods sit on."""
+    from test_posting_roles_merge import _remap
+    from test_sold_cost_correction import invoice_part, make
+
+    ctx: dict = {}
+    await _remap(session, client, auth, "1131-OB")
+    await make("lot", 1000, 100)(client, session, auth, ctx)
+    await _remap(session, client, auth, "1130-OB", create=False)
+    await invoice_part("lot", 5)(client, session, auth, ctx)
+    await _book(session, auth, "7")
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": _ob_id(auth["company_id"])})
+    assert {e["account"]: e["debit"] for e in row.state["entries"] if e.get("debit")} == {"1130-OB": 7.0}
