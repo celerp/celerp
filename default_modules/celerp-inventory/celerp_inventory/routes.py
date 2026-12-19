@@ -2613,7 +2613,7 @@ def draft_cost_carveout(is_draft: bool, role: str, settings: dict) -> bool:
 
 @router.patch("/{entity_id}", summary="Change an existing inventory item's fields, such as its name, quantity, prices, category or location.", openapi_extra={
     "x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key",
-    "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "revert_items_to_draft", "set_inventory_prices"]})
+    "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "revert_items_to_draft", "set_inventory_prices", "view_inventory_costs"]})
 async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_current_company_id), _: None = require_permission("edit_inventory"), user=Depends(get_current_user), role: str = Depends(get_current_role), settings: dict = Depends(get_current_company_settings), session: AsyncSession = Depends(get_session)) -> dict:
     """Change item fields (``fields_changed``: ``{field: {"old": ..., "new": ...}}``). A
     ``cost_total`` here is the item's goods cost, without the landed cost (freight, duty)
@@ -5029,7 +5029,7 @@ async def adjust_item(entity_id: str, payload: AdjustBody, company_id=Depends(ge
     return {"event_id": entry.id}
 
 
-@router.post("/{entity_id}/price", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-any-permission": ["set_inventory_prices", "edit_inventory"], "x-celerp-agent-result-permissions": ["edit_inventory", "set_inventory_prices"]}, summary="Set one price of an inventory item, such as its retail or cost price.")
+@router.post("/{entity_id}/price", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-any-permission": ["set_inventory_prices", "edit_inventory"], "x-celerp-agent-result-permissions": ["edit_inventory", "set_inventory_prices", "view_inventory_costs"]}, summary="Set one price of an inventory item, such as its retail or cost price.")
 async def set_item_price(entity_id: str, payload: PriceBody, company_id=Depends(get_current_company_id), user=Depends(get_current_user), role: str = Depends(get_current_role), settings: dict = Depends(get_current_company_settings), session: AsyncSession = Depends(get_session)) -> dict:
     _price_lists, _base_name, _ = await get_price_config(session, company_id)
     # Guard both the conventional key ("trade_price") and the raw list name ("Trade"):
