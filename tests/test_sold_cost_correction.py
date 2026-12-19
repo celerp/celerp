@@ -1204,6 +1204,28 @@ async def test_audit_undo_after_shortage_correction(client, session):
 
 
 @pytest.mark.asyncio
+async def test_shortage_correction_holds_the_count_against_an_undo(client, session, monkeypatch):
+    """The count a correction carries a shortage through is locked with the lots, so an
+    undo of that count waits for the correction instead of slipping between its readings."""
+    from celerp_inventory import services
+
+    auth, ctx = await _new_company(session), {}
+    for step in (located("a", 100.0, 10), audit("a", 4)):
+        await step(client, session, auth, ctx)
+    locked: list[str] = []
+    real = services.lock_projections
+
+    async def spy(session_, company_id, entity_ids):
+        locked.extend(entity_ids)
+        return await real(session_, company_id, entity_ids)
+
+    monkeypatch.setattr(services, "lock_projections", spy)
+    r = await _correct(client, auth, ctx["a"], 48.0)
+    assert r.status_code == 200, r.text
+    assert ctx["count"] in locked
+
+
+@pytest.mark.asyncio
 async def test_manual_decrease_uses_its_recorded_accounts(client, session):
     steps = [make("a", 100.0, qty=10), adjust("a", 4)]
     auth, ctx, _ = await _oracle(client, session, steps, "a", 48.0, before=1, early_cost=120.0, raw=(_SHRINK,))
