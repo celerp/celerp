@@ -1452,3 +1452,19 @@ async def test_cost_refusal_hides_values_without_cost_visibility(client, session
     shown = refusal_text(detail) + repr(detail["params"])
     assert not any(v in shown for v in ("250", "960", "1000", "800")), detail
 
+
+
+async def test_a_cost_scope_sent_without_a_cost_is_refused(client, session, auth):
+    """How far a cost change reaches means nothing without a cost: sent with another field,
+    or with a sell price, it is refused and nothing changes."""
+    ctx: dict = {}
+    await make("lot", 100, 10)(client, session, auth, ctx)
+    before = await _state(session, auth, ctx["lot"])
+    r = await client.patch(f"/items/{ctx['lot']}", headers=auth["headers"],
+                           json={"fields_changed": {"name": {"old": "Lot", "new": "Renamed"}}, "cost_scope": "remaining"})
+    assert r.status_code == 422, r.text
+    r = await client.post(f"/items/{ctx['lot']}/price", headers=auth["headers"],
+                          json={"price_type": "retail_price", "new_price": 50, "cost_scope": "remaining"})
+    assert r.status_code == 422, r.text
+    session.expire_all()
+    assert await _state(session, auth, ctx["lot"]) == before
