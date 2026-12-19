@@ -36,7 +36,7 @@ from test_consignment_in_sale import _consign
 from test_landed_cost_merge_lineage import _like, _transform
 from test_landed_cost_pools import _po_into
 from test_landed_cost_removals import _writeoff
-from test_posting_roles_older_stock import _startup, _without_accounting
+from test_posting_roles_older_stock import _without_accounting
 from test_quantity_cost_invariant import _audit_count, _located_item
 from test_receipt_accounting import _return
 from test_helpers import TZ, company_auth, invoices_booking_one_lot_twice
@@ -912,13 +912,14 @@ async def test_legacy_invoice_partial_sale_correction(client, session):
 
 
 @pytest.mark.asyncio
-async def test_partial_sale_correction_with_accounting_off(client, session):
+async def test_split_correction_with_accounting_off(client, session):
+    """With Accounting off the correction reaches the part split off the lot and posts
+    nothing. (A sale is not possible there: an invoice needs the lot's inventory account.)"""
     auth = await _new_company(session)
     await _without_accounting(session, auth)
     ctx: dict = {}
     await make("a", 100.0, qty=10)(client, session, auth, ctx)
-    await _startup(session)
-    await sell_part("a", 2, "a1")(client, session, auth, ctx)
+    await split("a", ("a1", 2))(client, session, auth, ctx)
     journals = await _count_journals(session, auth)
     r = await _correct(client, auth, ctx["a"], 96.0)
     assert r.status_code == 200, r.text
@@ -1004,12 +1005,12 @@ async def test_landed_pools_unchanged_after_split_correction(client, session):
     auth, ctx = await _play(client, session, [make("a", None, qty=0), receive("a", 3, 0.5, shipping=1.0),
                                               split("a", ("p", 1))])
     pools = [(await _state(session, auth, ctx[n])).get("landed_costs") for n in ("a", "p")]
-    before = await _costs(session, auth, ctx, "a")
-    typed = round(before[0] + 0.4, 2)
+    # The editor's total is the goods cost; the stored total adds the landed pools to it.
+    typed = round((await _state(session, auth, ctx["a"]))["cost_base"] + 0.4, 2)
     r = await _correct(client, auth, ctx["a"], typed)
     assert r.status_code == 200, r.text
     assert [(await _state(session, auth, ctx[n])).get("landed_costs") for n in ("a", "p")] == pools
-    assert await _costs(session, auth, ctx, "a") == [typed]
+    assert (await _state(session, auth, ctx["a"]))["cost_base"] == typed
     await assert_settled(client, session, auth)
 
 

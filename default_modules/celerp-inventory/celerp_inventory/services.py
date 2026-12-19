@@ -43,7 +43,7 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import allocate_pro_rata, round_basis, to_decimal
+from celerp.services.money import allocate_pro_rata, round_basis, round_money, to_decimal
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.lot_origin import (
@@ -875,7 +875,7 @@ class _Restatement:
     label: str
     successors: list[tuple[str, dict]]       # (entity_id, its item.cost_adjusted data)
     repriced: dict[str, list[dict]]          # lot id -> per-invoice-line COGS changes
-    lots: list[str]                          # the item and every merge result it reads
+    lots: list[str]                          # the item and every lot its cost reached (parts, merge results)
     docs: list[str]                          # the invoices it adjusts
     resold: dict[str, dict[str, float]]      # invoice without allocations -> COGS change per inventory account
     unposted: list[str]                      # lots sold by hand, whose cost no entry carries
@@ -916,29 +916,36 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
     cost_refusal = negative_cost_error(label, *event_goods_costs(event_type, data), new_basis)
     if cost_refusal:
         raise CostRestatementConflict.of(cost_refusal)
+    currency = await auto_je.company_currency(session, company_id)
+    lineage = await _lineage(session, company_id, entity_id, currency)
+    root_qty = float(old.get("quantity") or 0)
+    holds = held_value(root) is not None and root_qty > 0
     if scope == "remaining":
         # Revaluing what the lot holds leaves its history as it is, so only a lot holding
         # stock on the books has a value to set.
-        if held_value(root) is None or float(old.get("quantity") or 0) <= 0:
+        if not holds:
             raise CostRestatementConflict(
                 "inventory.err_revalue_not_held",
                 f"{label} holds no stock on the books, so there is no remaining stock to revalue", lot=label)
-    elif cost_changed and not await _cost_is_traceable(session, company_id, entity_id):
-        raise CostRestatementConflict(
-            "inventory.err_restate_cost_used",
-            f"{label}'s cost was already split, transformed, or used, so the correction "
-            "cannot be carried automatically", lot=label)
+    elif scope is None:
+        if cost_changed and lineage.moved:
+            raise CostRestatementConflict(
+                "inventory.err_restate_cost_used",
+                f"{label}'s cost was already split, transformed, or used, so the correction "
+                "cannot be carried automatically", lot=label)
+    elif cost_changed and lineage.blocked is not None:
+        raise _history_refusal(label, lineage.blocked, holds)
 
     successors: list[tuple[str, dict]] = []
     restated: list[tuple[str, dict, dict]] = [(entity_id, old, new)]   # (entity_id, before, after)
+    lots = [entity_id]
     # A merge result's known-ness follows its parts' (P3), so a part whose goods cost turns
     # known or unknown at the same value is walked like a value change, with no delta.
-    if status in ("merged", "sold", "disposed") and (
-            cost_changed or goods_cost_known(old) != goods_cost_known(new)):
-        # A write-off of a whole traceable lot can be restated below. Other disposals
-        # are refused because their financial counterparty is not a write-off list.
-        # A lot that left with no cost left at cost 0, so adding or clearing a cost
-        # moves everything downstream by the whole amount.
+    if scope != "remaining" and (cost_changed or goods_cost_known(old) != goods_cost_known(new)) and (
+            status == "merged" or lineage.parts):
+        # A sold or written-off lot with nothing split off it carries its change through its
+        # own sale or write-off below. A lot that left with no cost left at cost 0, so
+        # adding or clearing a cost moves everything downstream by the whole amount.
         delta = round_basis((new_basis or 0) - _basis_or_conflict(old, label))
         if status == "merged" and new_basis is None:
             raise CostRestatementConflict(
@@ -946,61 +953,134 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                 f"{label} was merged, and a merge result's cost is the sum of its parts, so clearing "
                 "the cost of one part cannot be carried automatically; correct the merge result's cost instead",
                 lot=label)
-        seen = {entity_id}
-        prev_id, prev_state = entity_id, new
-        current, next_id = label, old.get("merged_into") if status == "merged" else None
-        if status == "merged" and not next_id:
+        if status == "merged" and not old.get("merged_into"):
             raise _lineage_missing(label)
-        while next_id:
-            if next_id in seen:
-                raise CostRestatementConflict(
-                    "inventory.err_restate_lineage_loop",
-                    f"{label}: the merge lineage loops back on itself at {next_id}", lot=label, item=next_id)
-            seen.add(next_id)
-            row = await _read(next_id)
+        if lineage.parts and delta and (root_qty <= 0 or old_basis is None or new_basis is None
+                                        or not goods_cost_known(old)):
+            # Parts take the change per unit the lot holds, which needs a known cost on held units.
+            first = await _read(lineage.parts[0].lot)
+            raise _history_refusal(label, lot_label(first.state or {}, first.entity_id)
+                                   if first is not None else label, holds)
+
+        def _onward(state: dict, lin: _Lineage | None) -> list[str]:
+            merged = str(state.get("status") or "").lower() == "merged" and state.get("merged_into")
+            return [p.lot for p in (lin.parts if lin else ())] + ([merged] if merged else [])
+
+        # Every lot the cost reached, read once: the parts split off a lot and the result
+        # it was merged into, generation after generation.
+        rows: dict[str, Projection | None] = {}
+        lineages: dict[str, _Lineage] = {}
+        onward: dict[str, list[str]] = {entity_id: _onward(old, lineage)}
+        pending = list(onward[entity_id])
+        while pending:
+            eid = pending.pop()
+            if eid in onward:
+                continue
+            rows[eid] = row = await _read(eid)
+            if row is None or row.entity_type != "item":
+                onward[eid] = []
+                continue
+            lineages[eid] = await _lineage(session, company_id, eid, currency)
+            onward[eid] = _onward(row.state or {}, lineages[eid])
+            pending.extend(onward[eid])
+        # Each lot is planned after every lot whose cost flows into it, so lots that
+        # converge on one merge result change it once.
+        waiting = {eid: 0 for eid in onward}
+        for eid, outs in onward.items():
+            for out in outs:
+                if out == entity_id:
+                    raise CostRestatementConflict(
+                        "inventory.err_restate_lineage_loop",
+                        f"{label}: the merge lineage loops back on itself at {out}", lot=label, item=out)
+                waiting[out] += 1
+        order, ready = [], [entity_id]
+        while ready:
+            eid = ready.pop(0)
+            order.append(eid)
+            for out in onward[eid]:
+                waiting[out] -= 1
+                if not waiting[out]:
+                    ready.append(out)
+        if len(order) != len(onward):
+            stuck = next(eid for eid in onward if eid not in order)
+            raise CostRestatementConflict(
+                "inventory.err_restate_lineage_loop",
+                f"{label}: the merge lineage loops back on itself at {stuck}", lot=label, item=stuck)
+        lots += [eid for eid in order[1:] if rows[eid] is not None]
+
+        # The parts split off the lot take the change per unit it holds, rounded once over
+        # all of them (allocate_pro_rata); the lot itself keeps the cost typed.
+        inflow: dict[str, float] = {}
+        if lineage.parts and delta:
+            qtys = [to_decimal(p.qty) for p in lineage.parts]
+            total = round_money(to_decimal(delta) / to_decimal(root_qty) * sum(qtys, Decimal(0)), currency)
+            for part, share in zip(lineage.parts, allocate_pro_rata(total, qtys, currency)):
+                inflow[part.lot] = round_basis(inflow.get(part.lot, 0.0) + float(share))
+        if status == "merged":
+            inflow[old["merged_into"]] = round_basis(inflow.get(old["merged_into"], 0.0) + delta)
+        planned: dict[str, dict] = {entity_id: new}
+        via = {out: label for out in onward[entity_id]}
+        for eid in order[1:]:
+            if eid not in via:
+                continue  # nothing that changed reaches it
+            row, d = rows[eid], round_basis(inflow.get(eid, 0.0))
             if row is None or row.entity_type != "item":
                 raise CostRestatementConflict(
                     "inventory.err_restate_lineage_broken",
-                    f"{current} was merged into {next_id}, which is not an item; the merge lineage is broken",
-                    lot=current, item=next_id)
-            state = row.state or {}
-            current = lot_label(state, next_id)
-            succ_status = str(state.get("status") or "").lower()
-            if not await cost_can_be_restated(session, company_id, next_id, state):
-                if not delta:
-                    break  # no value to carry; past an untraceable lot its goods cost stays as it is
-                raise CostRestatementConflict(
-                    "inventory.err_restate_successor_used",
-                    f"{label}'s cost went into {current}, which was later split, transformed, used, or "
-                    "written off, so the correction cannot be carried through it automatically",
-                    lot=label, successor=current)
+                    f"{via[eid]} was merged into {eid}, which is not an item; the merge lineage is broken",
+                    lot=via[eid], item=eid)
+            state, lin = row.state or {}, lineages[eid]
+            current = lot_label(state, eid)
+            eligible = (await cost_can_be_restated(session, company_id, eid, state) if scope is None
+                        else lin.blocked is None and not lin.edited)
+            if not eligible:
+                if not d:
+                    continue  # no value to carry; past an untraceable lot its goods cost stays as it is
+                if scope is None:
+                    raise CostRestatementConflict(
+                        "inventory.err_restate_successor_used",
+                        f"{label}'s cost went into {current}, which was later split, transformed, used, or "
+                        "written off, so the correction cannot be carried through it automatically",
+                        lot=label, successor=current)
+                raise _history_refusal(label, lin.blocked or current, holds)
+            # A lot's own splits divide what reaches it as they divided its cost (carve_cost).
+            running = d
+            for part in lin.parts:
+                share = carve_cost({"quantity": part.held, "cost_base": running}, part.qty, currency).part_goods or 0.0
+                inflow[part.lot] = round_basis(inflow.get(part.lot, 0.0) + share)
+                running = round_basis(running - share)
             basis = _basis_or_conflict(state, current)
-            if basis + delta < 0:
+            if basis + running < 0:
                 raise CostRestatementConflict(
                     "inventory.err_restate_successor_negative",
-                    f"{label}'s cost went into {current}, whose cost cannot absorb a change of {delta:g}",
-                    lot=label, successor=current, change=f"{delta:g}")
-            # The value follows the part, generation after generation. While the result's
-            # cost is still the merge's own, its goods cost is known when every part that
-            # holds units or goods value is known; once a cost was set on it, its own stands.
-            adjusted: dict = {"cost_total": round_basis(basis + delta)}
-            parts = await _merge_parts(session, company_id, next_id)
+                    f"{label}'s cost went into {current}, whose cost cannot absorb a change of {running:g}",
+                    lot=label, successor=current, change=f"{running:g}")
+            # While a merge result's cost is still the merge's own, its goods cost is known
+            # when every part that holds units or goods value is known; once a cost was set
+            # on it, its own stands.
+            adjusted: dict = {"cost_total": round_basis(basis + running)}
+            parts = await _merge_parts(session, company_id, eid)
             if parts is not None:
                 known = True
                 for part in parts:
-                    row = None if part == prev_id else await _read(part)
-                    st = prev_state if part == prev_id else (row.state or {}) if row is not None else None
+                    if part in planned:
+                        st = planned[part]
+                    else:
+                        part_row = await _read(part)
+                        st = (part_row.state or {}) if part_row is not None else None
                     known = known and st is not None and (goods_cost_empty(st) or goods_cost_known(st))
                 adjusted[GOODS_COST_UNKNOWN] = not known
-            if not delta and (parts is None or adjusted[GOODS_COST_UNKNOWN] == (not goods_cost_known(state))):
-                break  # neither its value nor its known-ness moves, so nothing further down does
-            prev_id = next_id
-            prev_state = apply_item_event(state, "item.cost_adjusted", adjusted)
-            successors.append((next_id, adjusted))
-            restated.append((next_id, state, prev_state))
-            next_id = state.get("merged_into") if succ_status == "merged" else None
-            if succ_status == "merged" and not next_id:
-                raise _lineage_missing(current)
+            if not d and (parts is None or adjusted[GOODS_COST_UNKNOWN] == (not goods_cost_known(state))):
+                continue  # neither its value nor its known-ness moves, so nothing further down does
+            planned[eid] = apply_item_event(state, "item.cost_adjusted", adjusted)
+            successors.append((eid, adjusted))
+            restated.append((eid, state, planned[eid]))
+            if str(state.get("status") or "").lower() == "merged":
+                if not state.get("merged_into"):
+                    raise _lineage_missing(current)
+                inflow[state["merged_into"]] = round_basis(inflow.get(state["merged_into"], 0.0) + running)
+            for out in onward[eid]:
+                via.setdefault(out, current)
 
     # What each invoice recognizes for these lots changes with their cost: the invoice
     # that shipped a sold lot by the change in its cost of sale, and every invoice that
@@ -1071,7 +1151,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                 repriced[lot_id] = records
     return _Restatement(
         label=label, successors=successors, repriced=repriced,
-        lots=[eid for eid, _, _ in restated],
+        lots=lots,
         docs=sorted({r["doc_id"] for records in repriced.values() for r in records} | set(resold)),
         resold=resold, unposted=unposted, sold=sold,
         writeoffs=writeoffs, lists=sorted(set(lists)),
