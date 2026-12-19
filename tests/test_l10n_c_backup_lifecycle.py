@@ -293,6 +293,14 @@ async def _entries(real_engine, company_id) -> int:
         return (await c.execute(text("SELECT count(*) FROM ledger WHERE company_id=:c"), {"c": company_id})).scalar_one()
 
 
+async def _journal(real_engine, company_id) -> int:
+    """The company's journal entries (a filing or a record writes its own event, never one of these)."""
+    async with real_engine.connect() as c:
+        return (await c.execute(text(
+            "SELECT count(*) FROM projections WHERE company_id=:c AND entity_type='journal_entry'"),
+            {"c": company_id})).scalar_one()
+
+
 async def test_restored_issued_invoice_stays_issued_and_names_what_to_do(real_engine, real_client, zz_modules,
                                                                          data_dir):
     """An invoice the authority accepted, in a backup restored as a new company: the copy holds
@@ -1726,7 +1734,7 @@ async def test_a_restored_company_files_an_unfiled_period_once_its_records_are_c
     view = (await real_client.get(path, headers=company["headers"])).json()
     assert view["fileable"] is True and view["refusal"] is None, view["refusal"]
     zzes.CALLS.clear()
-    before, entries = await _ops(real_engine, company["company_id"]), await _entries(real_engine, company["company_id"])
+    before, entries = await _ops(real_engine, company["company_id"]), await _journal(real_engine, company["company_id"])
 
     _, r = await _submission(real_client, company, "file", path)
     assert _refused(r, RECONCILE), r.text[:300]
@@ -1744,9 +1752,10 @@ async def test_a_restored_company_files_an_unfiled_period_once_its_records_are_c
     assert filed["reconciled"]["fingerprint"] == recovery["fingerprint"], filed
     sent = [c for c in zzes.CALLS if c[0] == "send"]
     assert len(sent) == (1 if country == "zzES" else 0), sent
-    assert len(await _ops(real_engine, company["company_id"])) == len(before) + (1 if country == "zzES" else 0)
+    operations = {o.operation_id for o in await _ops(real_engine, company["company_id"])}
+    assert len(operations) == len({o.operation_id for o in before}) + (1 if country == "zzES" else 0), operations
     assert await _lock(real_engine, company["company_id"]) == "2026-09-30"
-    assert await _entries(real_engine, company["company_id"]) == entries
+    assert await _journal(real_engine, company["company_id"]) == entries
 
 
 async def test_a_restored_accepted_filing_is_amended_once_confirmed_citing_it(
@@ -1806,7 +1815,7 @@ async def test_a_submission_made_after_the_backup_is_recorded_and_the_next_amend
     cid = company["company_id"]
     await _recovery(real_client, company)
     zzes.CALLS.clear()
-    entries = await _entries(real_engine, cid)
+    entries = await _journal(real_engine, cid)
 
     body = _record_body("amended" if original else "filed", "AEAT-LATE-1", **({"amends": original} if original else {}))
     r = await post(real_client, company, f"{RETURN}/record", body)
@@ -1815,7 +1824,7 @@ async def test_a_submission_made_after_the_backup_is_recorded_and_the_next_amend
     assert (again.status_code, _answered(again)) == (200, _answered(r))
     await _run(24 * 60 + 1)
     assert [c for c in zzes.CALLS if c[0] == "send"] == []
-    assert await _entries(real_engine, cid) == entries
+    assert await _journal(real_engine, cid) == entries
     assert await _lock(real_engine, cid) == lock
     view = (await real_client.get(RETURN, headers=company["headers"])).json()
     recorded = view["amendments"][-1] if original else view["filed"]
@@ -1843,7 +1852,7 @@ async def test_figures_submitted_elsewhere_are_kept_beside_the_calculated_ones(
     assert calculated, "the return has boxes to differ from"
     submitted = [{"box": b["box"], "label": b["label"], "base": str(D_(b["base"]) + 10), "tax": str(D_(b["tax"]) + 1)}
                  for b in calculated]
-    entries = await _entries(real_engine, company["company_id"])
+    entries = await _journal(real_engine, company["company_id"])
     body = _record_body("filed", "AEAT-ELSEWHERE", boxes=submitted)
     body.pop("figures_confirmed")
     r = await post(real_client, company, f"{RETURN}/record", body)
@@ -1854,7 +1863,7 @@ async def test_figures_submitted_elsewhere_are_kept_beside_the_calculated_ones(
     assert [(b["box"], D_(b["base"]), D_(b["tax"])) for b in filed["calculated"]] == \
         [(b["box"], D_(b["base"]), D_(b["tax"])) for b in calculated], filed
     assert not filed.get("digest"), filed
-    assert await _entries(real_engine, company["company_id"]) == entries
+    assert await _journal(real_engine, company["company_id"]) == entries
 
 
 def D_(value) -> "Decimal":
@@ -1959,14 +1968,18 @@ async def test_a_record_is_refused_for_the_wrong_person_company_period_or_submis
     r = await post(real_client, company, f"{RETURN}/record",
                    _record_body("amended", "AEAT-X", amends=uuid.uuid4().hex))
     assert r.status_code in (409, 422), r.text[:300]
+    role = {"c": company["company_id"]}
     async with maker(real_engine)() as s:
-        await s.execute(text("UPDATE user_companies SET role='viewer' WHERE company_id=:c"),
-                        {"c": company["company_id"]})
+        role["r"] = (await s.execute(text("SELECT role FROM user_companies WHERE company_id=:c"), role)).scalar_one()
+        await s.execute(text("UPDATE user_companies SET role='viewer' WHERE company_id=:c"), role)
         await s.commit()
         tok = await make_authed_token(s, str(auth["user_id"]), str(company["company_id"]), "viewer")
     viewer = {**company, "tok": tok, "headers": {"Authorization": f"Bearer {tok}"}}
     r = await post(real_client, viewer, f"{RETURN}/record", _record_body("filed", "AEAT-X"))
     assert r.status_code == 403, r.text[:300]
+    async with maker(real_engine)() as s:
+        await s.execute(text("UPDATE user_companies SET role=:r WHERE company_id=:c"), role)
+        await s.commit()
     view = (await real_client.get(RETURN, headers=company["headers"])).json()
     assert view["filed"] is None and view["amendments"] == [], view
     assert await _ops(real_engine, company["company_id"]) == []
