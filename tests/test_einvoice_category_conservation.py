@@ -401,29 +401,40 @@ async def test_a_placed_allowance_books_its_group_tax_and_releases_it_as_paid(cl
     assert await books() == (D("0.00"), D("28.90"), D("0.00"))
 
 
-def _stated_opposite(invoice, tax: str):
-    """``invoice`` with its one group's tax (BT-117) stated as ``tax`` and its totals to match: a
-    tax the check's per-amount slack admits but no amount of the group can carry."""
+def _stating(invoice, rate: int, tax: str):
+    """``invoice`` with the tax (BT-117) of its group at ``rate`` stated as ``tax`` and its totals to
+    match: a tax the check's per-amount slack admits but the lines of the group may not carry."""
     from dataclasses import replace
 
-    (sub,) = invoice.tax_subtotals
-    total = invoice.tax_exclusive + D(tax)
-    return replace(invoice, tax_subtotals=(replace(sub, tax=D(tax)),), tax_total=D(tax), total=total, payable=total)
+    sub = next(s for s in invoice.tax_subtotals if s.rate == rate)
+    shift = D(tax) - sub.tax
+    total = invoice.total + shift
+    return replace(invoice, tax_subtotals=tuple(replace(s, tax=D(tax)) if s is sub else s for s in invoice.tax_subtotals),
+                   tax_total=invoice.tax_total + shift, total=total, payable=total)
 
 
-# name: a group's lines, each (net, category, rate), and the tax the file states for it (None: its
-# rate of its taxable amount, rounded once over the group as _invoice states it).
+_UNCARRIED = {"documents.err_stated_tax_uncarried"}
+
+# name: (lines, charges, stated, refused). Lines and charges each (net, category, rate); ``stated`` the
+# (rate, tax) a group's tax is stated as, else None (its rate of its taxable amount, rounded once over
+# the group as _invoice states it); ``refused`` the refusal keys the import may answer, else None.
 _GROUP_SHAPES = {
-    "six lines of 0.03 at 21%": ((("0.03", "S", 21),) * 6, None),
-    "ten lines of 0.08 at 7%": ((("0.08", "S", 7),) * 10, None),
-    "ten lines of 0.02 at 21%": ((("0.02", "S", 21),) * 10, None),
-    "one line of 100.00 at 21%": ((S21,), None),
-    "five lines of 0.03 and one of -0.02 at 21%": ((("0.03", "S", 21),) * 5 + (("-0.02", "S", 21),), None),
-    "a tax below zero on lines above zero": ((("0.01", "S", 21),) * 6, "-0.02"),
-    "a tax above zero on lines below zero": ((("-0.01", "S", 21),) * 6, "0.02"),
+    "six lines of 0.03 at 21%": ((("0.03", "S", 21),) * 6, (), None, None),
+    "ten lines of 0.08 at 7%": ((("0.08", "S", 7),) * 10, (), None, None),
+    "ten lines of 0.02 at 21%": ((("0.02", "S", 21),) * 10, (), None, None),
+    "one line of 100.00 at 21%": ((S21,), (), None, None),
+    "five lines of 0.03 and one of -0.02 at 21%": ((("0.03", "S", 21),) * 5 + (("-0.02", "S", 21),), (), None, None),
+    "six lines of 0.03 and shipping of 0.03 at 21%": ((("0.03", "S", 21),) * 6, (("0.03", "S", 21),), None, None),
+    "a tax below zero on lines above zero": ((("0.01", "S", 21),) * 6, (), (21, "-0.02"),
+                                             _UNCARRIED | {"documents.err_tax_role_negative"}),
+    "a tax above zero on lines below zero": ((("-0.01", "S", 21),) * 6, (), (21, "0.02"),
+                                             _UNCARRIED | {"exchange.err_unreadable"}),
+    "a tax on a line of 0.00": ((("0.00", "S", 21),), (), (21, "0.01"), _UNCARRIED),
+    "a tax below zero on lines above zero beside a larger group": (
+        (("0.02", "S", 21),) * 3 + (("10.00", "S", 10),), (), (21, "-0.01"), _UNCARRIED),
 }
 _GROUP_CODES = {
-    "company code": [code("IVA 21", 21, "purchase"), code("IVA 7", 7, "purchase")],
+    "company code": [code("IVA 21", 21, "purchase"), code("IVA 7", 7, "purchase"), code("IVA 10", 10, "purchase")],
     "no code": None,
 }
 
@@ -433,21 +444,22 @@ _GROUP_CODES = {
 @pytest.mark.parametrize("shape", list(_GROUP_SHAPES))
 async def test_accepted_file_books_for_any_line_count_in_a_group(client, session, fmt, shape, held):
     """A group's tax is stated once over the group, so it may differ from its lines' taxes each
-    rounded on its own by up to a cent a line: however many lines carry it, a file the import
-    accepts keeps each group's taxable amount and tax as stated, every line's tax of its line's
-    sign, and books as a draft bill that finalizes with the same groups and the file's payable. A
-    group tax no line of the group can carry is refused before anything is kept."""
+    rounded on its own by up to a cent a line: however many lines (and shipping) carry it, a file
+    the import accepts keeps each group's taxable amount and tax as stated, every line's tax of its
+    line's sign, and books as a draft bill that finalizes with the same groups and the file's
+    payable. A group tax the group's lines cannot carry with their own signs is refused before
+    anything is kept."""
     auth = await zz_company(client, session, "zzES", "EUR")
     if _GROUP_CODES[held]:
         await codes(client, auth, _GROUP_CODES[held], "purchase")
-    lines, stated = _GROUP_SHAPES[shape]
-    invoice = _invoice(lines)
+    lines, charges, stated, refused = _GROUP_SHAPES[shape]
+    invoice = _invoice(lines, charges=charges)
     if stated is not None:
-        invoice = _stated_opposite(invoice, stated)
+        invoice = _stating(invoice, *stated)
+    if refused:
         r = await _import(client, auth, _written(fmt, invoice))
         assert r.status_code == 422, r.text
-        assert r.json()["detail"]["message_key"] in {"exchange.err_unreadable",
-                                                     "documents.err_tax_role_negative"}, r.text
+        assert r.json()["detail"]["message_key"] in refused, r.text
         assert await _received(client, auth) == []
         return
     rid = await _imported(client, auth, _written(fmt, invoice))
@@ -460,6 +472,28 @@ async def test_accepted_file_books_for_any_line_count_in_a_group(client, session
     bill = ok(await client.get(f"/docs/{r.json()['id']}", headers=auth["headers"]))
     _held_as_stated(bill, invoice)
     assert D(str(bill["total"])) == invoice.payable
+
+
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+async def test_a_draft_refuses_an_edit_its_stated_group_cannot_carry(client, session, fmt):
+    """A bill booked from a file whose 21% group (five lines of 0.03, one of -0.02) states -0.01,
+    the difference carried by the line below zero: an edit that keeps the group's taxable amount
+    but leaves it one line of 0.13 has no line the stated tax can go on with the line's sign, so it
+    is refused by name (422, not a server error) and the draft keeps its lines."""
+    from tax_money_support import patch_doc
+
+    auth = await zz_company(client, session, "zzES", "EUR")
+    invoice = _stating(_invoice((("0.03", "S", 21),) * 5 + (("-0.02", "S", 21), ("10.00", "S", 10))), 21, "-0.01")
+    bill = await _book(client, auth, await _imported(client, auth, _written(fmt, invoice)))
+    _held_as_stated(bill, invoice)
+    at21 = [li for li in bill["line_items"] if D(str(li["taxes"][0]["rate"])) == 21]
+    one = {**at21[0], "quantity": 1, "unit_price": 0.13}
+    edited = [one] + [li for li in bill["line_items"] if li not in at21]
+    r = await patch_doc(client, auth, bill["id"], "line_items", edited)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "documents.err_stated_tax_uncarried", r.text
+    after = ok(await client.get(f"/docs/{bill['id']}", headers=auth["headers"]))
+    assert after["line_items"] == bill["line_items"]
 
 
 def _held_as_stated(document: dict, invoice) -> None:
