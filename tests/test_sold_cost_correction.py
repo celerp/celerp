@@ -822,6 +822,26 @@ def set_cost(name: str, value):
     return step
 
 
+def patch_quantity(name: str, old: float, new: float):
+    """A quantity change written as an item update, the way an import or a connector writes it."""
+    async def step(client, session, auth, ctx):
+        await emit_event(session, company_id=auth["company_id"], entity_id=ctx[name], entity_type="item",
+                         event_type="item.updated",
+                         data={"fields_changed": {"quantity": {"old": old, "new": new}}},
+                         actor_id=auth["user_id"], location_id=None, source="test",
+                         idempotency_key=f"patch-{uuid.uuid4().hex}", metadata_={})
+        await session.commit()
+    return step
+
+
+def revalue(name: str, value):
+    """The stock the lot holds revalued on its own, leaving its earlier movements as they were."""
+    async def step(client, session, auth, ctx):
+        r = await _correct(client, auth, ctx[name], Typed(value, scope="remaining"))
+        assert r.status_code == 200, r.text
+    return step
+
+
 def misrecord_split_origin(part: str):
     """The part's own record names another parent than the split that made it."""
     async def step(client, session, auth, ctx):
@@ -1005,12 +1025,32 @@ async def test_landed_pools_unchanged_after_split_correction(client, session):
     auth, ctx = await _play(client, session, [make("a", None, qty=0), receive("a", 3, 0.5, shipping=1.0),
                                               split("a", ("p", 1))])
     pools = [(await _state(session, auth, ctx[n])).get("landed_costs") for n in ("a", "p")]
+    part_goods = (await _state(session, auth, ctx["p"]))["cost_base"]
     # The editor's total is the goods cost; the stored total adds the landed pools to it.
     typed = round((await _state(session, auth, ctx["a"]))["cost_base"] + 0.4, 2)
     r = await _correct(client, auth, ctx["a"], typed)
     assert r.status_code == 200, r.text
     assert [(await _state(session, auth, ctx[n])).get("landed_costs") for n in ("a", "p")] == pools
     assert (await _state(session, auth, ctx["a"]))["cost_base"] == typed
+    # The lot holds 2 units and the part 1: the part's goods take the same 0.20 a unit.
+    assert (await _state(session, auth, ctx["p"]))["cost_base"] == round(part_goods + 0.2, 2)
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_correcting_a_split_child_leaves_parent_and_siblings(client, session):
+    """A correction flows down to what was split off the corrected lot, never back up to
+    the lot it came from or across to the other parts."""
+    auth, ctx = await _play(client, session, [make("a", 1000.0, qty=10), split("a", ("b", 2), ("c", 3))])
+    before = await _costs(session, auth, ctx, "a", "c")
+    r = await _correct(client, auth, ctx["b"], 260.0)
+    assert r.status_code == 200, r.text
+    assert await _costs(session, auth, ctx, "b") == [260.0]
+    assert await _costs(session, auth, ctx, "a", "c") == before
+    adjusted = (await session.execute(select(func.count()).select_from(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id.in_([ctx["a"], ctx["c"]]),
+        LedgerEntry.event_type == "item.cost_adjusted"))).scalar_one()
+    assert adjusted == 0
     await assert_settled(client, session, auth)
 
 
@@ -1110,6 +1150,9 @@ _BLOCKED = {
     "contradictory_split": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), misrecord_split_origin("b")],
                             960.0, True),
     "empty_lot": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), adjust("a", 0)], 0.0, False),
+    "quantity_patched": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), patch_quantity("a", 8, 6)],
+                         960.0, True),
+    "prior_revaluation": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), revalue("a", 880.0)], 960.0, True),
 }
 
 
