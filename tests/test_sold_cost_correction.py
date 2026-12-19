@@ -360,7 +360,9 @@ async def test_customer_case_cost_added_to_a_lot_sold_without_one(client, sessio
     auth, ctx, response = await _oracle(client, session, [make("a", None), sell("a")], "a", 100.0, before=1)
     assert await _doc_cogs(session, auth, ctx["doc"]) == 100.0
     doc_number = (await _state(session, auth, ctx["doc"]))["doc_number"]
+    sku = (await _state(session, auth, ctx["a"]))["sku"]
     assert response.json()["cost_correction"] == {
+        "lots": [{"label": sku, "before": None, "after": 100.0}],
         "cogs_adjusted": [{"doc_number": doc_number, "amount": 100.0}], "cogs_unposted": []}
 
 
@@ -451,7 +453,8 @@ async def test_lot_marked_sold_by_hand_saves_the_cost_and_posts_nothing(client, 
     assert await _trial_balance(session, auth) == jes
     assert (await _state(session, auth, ctx["a"]))["cost_total"] == 60.0
     sku = (await _state(session, auth, ctx["a"]))["sku"]
-    assert response.json()["cost_correction"] == {"cogs_adjusted": [], "cogs_unposted": [sku]}
+    assert response.json()["cost_correction"] == {"lots": [{"label": sku, "before": None, "after": 60.0}],
+                                                  "cogs_adjusted": [], "cogs_unposted": [sku]}
 
 
 # -- 8, 19: invoices issued before COGS-at-finalize ------------------------

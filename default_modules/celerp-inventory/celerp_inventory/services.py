@@ -959,6 +959,7 @@ class _Restatement:
     writeoffs: list[tuple[str, str, str, str, float]]  # (lot, list, destination, origin, delta)
     shortages: list[_ShortageMove]           # the lot's standing shortages and their share of the change
     lists: list[str]                        # write-off and count lists the correction reads
+    changed: list[dict]                      # {label, before, after}: each lot whose value moves
 
 
 async def _restatement(session: AsyncSession, company_id, entity_id: str, event_type: str, data: dict,
@@ -1254,6 +1255,9 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
         docs=sorted({r["doc_id"] for records in repriced.values() for r in records} | set(resold)),
         resold=resold, unposted=unposted, sold=sold,
         writeoffs=writeoffs, shortages=shortages, lists=sorted(set(lists)),
+        changed=[{"label": lot_label(before, lot_id), "before": before.get("cost_total"),
+                  "after": after.get("cost_total")}
+                 for lot_id, before, after in restated if before.get("cost_total") != after.get("cost_total")],
     )
 
 
@@ -1363,6 +1367,7 @@ async def restate_item_cost(
         event_type=event_type, data=data, actor_id=actor_id, location_id=None,
         source=source, idempotency_key=idempotency_key,
         metadata_=_metadata(entity_id, {"request": asked_for, **({"cost_scope": scope} if scope else {}),
+                                        "lots_restated": plan.changed,
                                         **({"cogs_unposted": plan.unposted} if plan.unposted else {})}),
     )
     identity = hashlib.sha256(idempotency_key.encode()).hexdigest()[:24]
@@ -1478,10 +1483,11 @@ async def restate_item_cost(
     return entry
 
 
-async def cost_correction_notice(session: AsyncSession, company_id, entry: LedgerEntry) -> dict:
-    """What a cost change posted, for the person who made it: every cost of goods sold
-    adjustment it made ({doc_number, amount}) and the lots sold by hand whose cost no
-    entry carries."""
+async def cost_correction_notice(session: AsyncSession, company_id, entry: LedgerEntry, show_costs: bool) -> dict:
+    """What a cost change posted, for the person who made it: each lot whose value it
+    moved ({label, before, after}; the values only with ``show_costs``, the person's
+    view_inventory_costs), every cost of goods sold adjustment it made ({doc_number,
+    amount}) and the lots sold by hand whose cost no entry carries."""
     identity = hashlib.sha256((entry.idempotency_key or "").encode()).hexdigest()[:24]
     rows = (await session.execute(
         select(LedgerEntry.metadata_).where(
@@ -1498,7 +1504,10 @@ async def cost_correction_notice(session: AsyncSession, company_id, entry: Ledge
         doc_state = (doc.state or {}) if doc is not None else {}
         adjusted.append({"doc_number": doc_state.get("doc_number") or doc_state.get("ref_id") or metadata_.get("doc_id"),
                          "amount": metadata_.get("cogs_delta")})
-    return {"cogs_adjusted": adjusted, "cogs_unposted": list((entry.metadata_ or {}).get("cogs_unposted") or [])}
+    lots = [lot if show_costs else {"label": lot["label"]}
+            for lot in (entry.metadata_ or {}).get("lots_restated") or []]
+    return {"lots": lots, "cogs_adjusted": adjusted,
+            "cogs_unposted": list((entry.metadata_ or {}).get("cogs_unposted") or [])}
 
 
 _CHANNEL_KEY_PREFIXES = tuple(f"{p}:" for p in PRODUCT_CHANNEL_PLATFORMS)

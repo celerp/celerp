@@ -2630,7 +2630,8 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
                 from celerp_inventory.services import cost_correction_notice, cost_request_digest
                 if (replay.metadata_ or {}).get("request") != cost_request_digest(entity_id, "item.updated", request):
                     raise HTTPException(status_code=409, detail=catalog_refusal("contacts.err_resubmitted"))
-                return {"event_id": replay.id, "cost_correction": await cost_correction_notice(session, company_id, replay)}
+                return {"event_id": replay.id, "cost_correction": await cost_correction_notice(
+                    session, company_id, replay, role_has_permission(settings, role, "view_inventory_costs"))}
             return {"event_id": replay.id}
 
     # Guard: restricted fields require a role at the schema-configured floor.
@@ -2848,22 +2849,24 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
         idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
     )
     if changed_keys & COST_ITEM_KEYS:
-        return await _restate_cost_or_409(session, company_id, expected_version=payload.expected_version,
+        return await _restate_cost_or_409(session, company_id, role_has_permission(settings, role, "view_inventory_costs"),
+                                          expected_version=payload.expected_version,
                                           scope=payload.cost_scope, request=request, **event)
     entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None, metadata_={}, **event)
     await session.commit()
     return {"event_id": entry.id}
 
 
-async def _restate_cost_or_409(session: AsyncSession, company_id, **event) -> dict:
+async def _restate_cost_or_409(session: AsyncSession, company_id, show_costs: bool, **event) -> dict:
     """Apply and commit a goods-cost change with its merge and COGS consequences (see
-    restate_item_cost); returns the event id and what the change posted."""
+    restate_item_cost); returns the event id and what the change posted (lot values only
+    with ``show_costs``)."""
     from celerp_inventory.services import CostRefused, CostRestatementConflict, cost_correction_notice, restate_item_cost
     try:
         entry = await restate_item_cost(session, company_id, **event)
     except (CostRestatementConflict, CostRefused) as exc:
         raise HTTPException(status_code=409, detail=exc.detail)
-    notice = await cost_correction_notice(session, company_id, entry)
+    notice = await cost_correction_notice(session, company_id, entry, show_costs)
     await session.commit()
     return {"event_id": entry.id, "cost_correction": notice}
 
@@ -5055,7 +5058,8 @@ async def set_item_price(entity_id: str, payload: PriceBody, company_id=Depends(
         idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
     )
     if is_cost_price_type(payload.price_type):
-        return await _restate_cost_or_409(session, company_id, scope=payload.cost_scope,
+        return await _restate_cost_or_409(session, company_id, role_has_permission(settings, role, "view_inventory_costs"),
+                                          scope=payload.cost_scope,
                                           request=payload.model_dump(exclude={"idempotency_key"}), **event)
     entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None, metadata_={}, **event)
     await session.commit()
