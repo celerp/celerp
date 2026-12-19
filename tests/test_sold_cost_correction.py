@@ -881,6 +881,17 @@ def misrecord_split_origin(part: str):
     return step
 
 
+def misrecord_split_parts(lot: str):
+    """The lot's latest split names a part its own detail does not describe."""
+    async def step(client, session, auth, ctx):
+        row = (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == ctx[lot],
+            LedgerEntry.event_type == "item.split").order_by(LedgerEntry.id.desc()).limit(1))).scalars().one()
+        row.data = {**row.data, "child_ids": [*row.data["child_ids"], f"item:{uuid.uuid4().hex}"]}
+        await session.commit()
+    return step
+
+
 async def _play(client, session, steps) -> tuple[dict, dict]:
     auth = await _new_company(session)
     ctx: dict = {}
@@ -1294,6 +1305,8 @@ _BLOCKED = {
     "unknown_cost": ([make("a", None, qty=10), split("a", ("b", 2))], 960.0, True),
     "contradictory_split": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), misrecord_split_origin("b")],
                             960.0, True),
+    "split_names_unrecorded_part": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), misrecord_split_parts("a")],
+                                    960.0, True),
     "empty_lot": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), adjust("a", 0)], 0.0, False),
     "quantity_patched": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), patch_quantity("a", 8, 6)],
                          960.0, True),
