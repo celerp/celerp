@@ -25,7 +25,7 @@ from celerp_docs.doc_constants import NO_SEND_DOC_TYPES, NO_SEND_STATUSES
 
 def test_no_send_doc_types_contains_expected():
     assert "bill" in NO_SEND_DOC_TYPES
-    assert "purchase_order" in NO_SEND_DOC_TYPES
+    assert "purchase_order" not in NO_SEND_DOC_TYPES
     assert "consignment_in" in NO_SEND_DOC_TYPES
 
 
@@ -58,7 +58,7 @@ def _render_doc(doc_type: str, status: str, share_enabled: bool = False) -> str:
     return to_xml(result)
 
 
-@pytest.mark.parametrize("doc_type", ["bill", "purchase_order", "consignment_in"])
+@pytest.mark.parametrize("doc_type", ["bill", "consignment_in", "production_order"])
 @pytest.mark.parametrize("status", ["draft", "sent", "final", "awaiting_payment", "paid"])
 def test_no_send_for_internal_doc_types(doc_type, status):
     html = _render_doc(doc_type, status, share_enabled=True)
@@ -92,6 +92,12 @@ def test_send_modal_hidden_when_relay_not_connected():
 def test_mark_as_sent_visible_on_draft_sendable_type():
     # relay not required for mark_as_sent
     html = _render_doc("invoice", "draft", share_enabled=False)
+    assert 'action/mark_sent' in html
+
+
+def test_purchase_order_send_actions_visible_on_draft():
+    html = _render_doc("purchase_order", "draft", share_enabled=True)
+    assert "send-modal-" in html
     assert 'action/mark_sent' in html
 
 
@@ -186,3 +192,18 @@ async def test_unmark_sent_uses_revert_to_draft_endpoint(client):
     assert r.status_code == 200
     doc = (await client.get(f"/docs/{doc_id}", headers=headers)).json()
     assert doc["status"] == "draft", f"Expected draft after unmark, got {doc['status']}"
+
+
+def test_auto_send_excludes_purchase_orders_and_every_unsendable_type():
+    """Subscriptions never auto-send a purchase order (a manual send to the vendor is fine)
+    nor any type that is never sent; one constant holds that rule for every caller."""
+    from pathlib import Path
+
+    from celerp_docs.doc_constants import NO_AUTO_SEND_DOC_TYPES
+
+    assert NO_AUTO_SEND_DOC_TYPES == NO_SEND_DOC_TYPES | {"purchase_order"}
+    subs = Path(__file__).resolve().parents[2] / "celerp-subscriptions" / "celerp_subscriptions"
+    for name in ("billing.py", "routes.py"):
+        source = (subs / name).read_text(encoding="utf-8")
+        assert "NO_AUTO_SEND_DOC_TYPES" in source, name
+        assert '== "purchase_order"' not in source, name

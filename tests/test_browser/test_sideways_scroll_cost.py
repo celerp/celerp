@@ -1,8 +1,8 @@
 # Copyright (c) 2026 Noah Severs. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """INV-015: scrolling a wide table sideways does not re-lay-out the page on every scroll event.
-The scroll cue's --scroll-x is a registered, non-inherited property, so writing it restyles the box
-and not every cell in it."""
+The scroll cue's --scroll-x stops at the box's children, so writing it restyles the box and not every
+cell in it."""
 import pytest
 
 pytestmark = pytest.mark.browser

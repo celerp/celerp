@@ -17,5 +17,5 @@ from celerp.models.share import DocShareToken  # noqa: F401 - ensure doc_share_t
 from celerp.models.sync_run import SyncRun  # noqa: F401 - ensure sync_runs table registered
 from celerp.models.subscription_email import SubscriptionEmailAttempt  # noqa: F401 - ensure private email attempts table registered
 from celerp.models.supporter import SupporterBadge  # noqa: F401 - ensure supporter_badges table registered
-from celerp.models.payment_closure import PaymentClosure, PaymentRecovery, UnmatchedPayment, UnmatchedRefund  # noqa: F401 - ensure payment tables registered
+from celerp.models.payment_closure import PaymentClosure, PaymentRecovery, ReceiptAllocation, UnmatchedPayment, UnmatchedRefund  # noqa: F401 - ensure payment tables registered
 import celerp.services.company_lock  # noqa: F401,E402 - company settings changes need the company lock

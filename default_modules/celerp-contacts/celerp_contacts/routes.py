@@ -3,15 +3,13 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import os
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
@@ -23,15 +21,18 @@ from celerp.db import get_session
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.services.attachments import attach_file, local_attachment_url_path, remove_attachment, storing
+from celerp.services.attachments import (
+    attach_file, local_attachment_url_path, remove_attachment, storing, upload_body, uploaded_form,
+)
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user
+from celerp.services.csv_export import csv_stream
 from celerp.services.peer_import import peer_batch
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.currencies import require_email, require_phone
 from celerp.services.permissions import assert_role_permission, locked_authority, read_authority, require_permission
 from ui.i18n import refusal_text, t
 
-from celerp.importers.results import BatchImportResult
+from celerp.importers.results import REFUSED_STATUSES, BatchImportResult
 from celerp.importers.sinks import register_sink
 from celerp_contacts import services
 from celerp_contacts.migration_sink import SINK
@@ -277,18 +278,18 @@ def _get_contact_file(files: list[dict], file_id: str) -> dict:
     return match
 
 
-@router.post("/contacts/{contact_id}/files", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/crm/import/contacts"}, summary="Attach a file to a customer or vendor, such as a contract or ID document.")
+@router.post("/contacts/{contact_id}/files", openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/crm/import/contacts"}, summary="Attach a file to a customer or vendor, such as a contract or ID document.")
 async def upload_contact_file(
     contact_id: str,
-    file: UploadFile,
+    request: Request,
     company_id: str = Depends(get_current_company_id),
     user=Depends(get_current_user),
     _: None = require_permission("edit_contacts"),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    async with storing(session, company_id) as store:
+    async with uploaded_form(request, session) as form, storing(session, company_id) as store:
         try:
-            meta = await store.upload(file)
+            meta = await store.upload(form["file"])
         except Refused as exc:
             raise HTTPException(status_code=413, detail=refusal_detail(exc))
         # Read after the upload so a contact deleted meanwhile, or an uploader who has
@@ -757,7 +758,7 @@ async def import_contact(
         if replay.event_type != "crm.contact.created" or replay.entity_id != body.entity_id:
             raise HTTPException(status_code=409, detail=t("contacts.err_resubmitted"))
     record = (await services.import_contact_records(session, company_id, user.id, [body], match_identity=True)).records[0]
-    if record.status in ("rejected", "failed"):
+    if record.status in REFUSED_STATUSES:
         raise HTTPException(status_code=409 if record.status == "rejected" else 422, detail=t("contacts.err_import_refused", reason=refusal_text(record.message)))
     await session.commit()
     event_id = await session.scalar(
@@ -789,14 +790,8 @@ async def export_contacts_csv(
         contacts = [c for c in contacts if ql in str(c.get("name", "")).lower() or ql in str(c.get("email", "")).lower()]
 
     _COLS = ["entity_id", "name", "phone", "email", "billing_address", "tax_id", "credit_limit", "contact_type"]
-    output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=_COLS, extrasaction="ignore")
-    writer.writeheader()
-    for c in contacts:
-        writer.writerow({col: c.get(col, "") for col in _COLS})
-    output.seek(0)
     return StreamingResponse(
-        iter([output.getvalue()]),
+        csv_stream(_COLS, contacts),
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=contacts.csv"},
     )

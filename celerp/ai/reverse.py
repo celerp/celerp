@@ -42,6 +42,9 @@ REASONS: dict[str, str] = {
     'memory_clear': 'Clearing is permanent, so what the assistant remembered stops shaping later answers; notes and facts can be added again.',
 }
 
+# The route that sets the books' currency; the assistant keeps it open while the currency is unset.
+BOOKS_CURRENCY_ROUTE = ('PATCH', '/companies/me/books')
+
 WAY_BACK: dict[tuple[str, str], str] = {
     # An account is retired by marking it inactive; a used account is never deleted, so past entries keep their account.
     ('POST', '/accounting/accounts'): 'tool:PATCH /accounting/accounts/{code}',
@@ -133,7 +136,7 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/companies/me/apply-category'): 'tool:POST /companies/me/apply-category',
     ('POST', '/companies/me/apply-preset'): 'tool:POST /companies/me/apply-preset',
     ('PATCH', '/companies/me/base-price-list'): 'tool:PATCH /companies/me/base-price-list',
-    ('PATCH', '/companies/me/books'): 'tool:PATCH /companies/me/books',
+    BOOKS_CURRENCY_ROUTE: 'tool:PATCH /companies/me/books',
     ('POST', '/companies/me/business-type'): 'tool:POST /companies/me/business-type',
     ('POST', '/companies/me/categories'): 'tool:DELETE /companies/me/categories/{category_key}',
     ('DELETE', '/companies/me/categories/{category_key}'): 'tool:POST /companies/me/categories',
@@ -191,6 +194,12 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/company-peers/grants/{grant_id}/renew'): 'tool:POST /company-peers/grants/{grant_id}/revoke',
     ('POST', '/company-peers/grants/{grant_id}/revoke'): 'reason:is_undo',
     ('POST', '/connector-items/{connector_name}/sync'): 'reason:sync',
+    ('DELETE', '/connectors/stripe/balance-moves/{txn_id}/reconciled'): 'tool:POST /connectors/stripe/balance-moves/{txn_id}/reconciled',
+    ('POST', '/connectors/stripe/balance-moves/{txn_id}/reconciled'): 'tool:DELETE /connectors/stripe/balance-moves/{txn_id}/reconciled',
+    ('DELETE', '/connectors/stripe/payments/{payment_id}/reconciled'): 'tool:POST /connectors/stripe/payments/{payment_id}/reconciled',
+    ('POST', '/connectors/stripe/payments/{payment_id}/reconciled'): 'tool:DELETE /connectors/stripe/payments/{payment_id}/reconciled',
+    # Turning Stripe sync off releases the claim; the card payments link stays.
+    ('POST', '/connectors/stripe/connect'): 'tool:DELETE /connectors/{connector_name}/credentials',
     ('POST', '/connectors/woocommerce/orders/{order_id}/import-next'): 'reason:sync',
     ('DELETE', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:POST /connectors/woocommerce/orders/{order_id}/reconciled',
     ('POST', '/connectors/woocommerce/orders/{order_id}/reconciled'): 'tool:DELETE /connectors/woocommerce/orders/{order_id}/reconciled',
@@ -494,7 +503,11 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/payments/connect'): 'reason:no_record_change',
     # Reconnecting restores the payment link.
     ('POST', '/payments/disconnect'): 'tool:POST /payments/connect',
+    # Setting it again, or to null, undoes a day a person set.
+    ('POST', '/payments/unmatched/paid-date'): 'tool:POST /payments/unmatched/paid-date',
     ('POST', '/payments/unmatched/record'): 'reason:counter_document',
+    ('POST', '/payments/unmatched/refunds/apply'): 'tool:POST /payments/unmatched/refunds/unapply',
+    ('POST', '/payments/unmatched/refunds/unapply'): 'tool:POST /payments/unmatched/refunds/apply',
     ('POST', '/settings/cloud-accept-tos'): 'tool:POST /settings/cloud-accept-tos',
     ('POST', '/settings/cloud-activate'): 'tool:POST /settings/cloud-activate',
     ('POST', '/settings/cloud-disconnect'): 'tool:POST /settings/cloud-disconnect',
@@ -509,6 +522,9 @@ WAY_BACK: dict[tuple[str, str], str] = {
     # An active subscription is paused or cancelled; invoices already issued stay.
     ('POST', '/subscriptions/{entity_id}/activate'): 'tool:POST /subscriptions/{entity_id}/pause',
     ('POST', '/subscriptions/{entity_id}/amend'): 'tool:POST /subscriptions/{entity_id}/amend',
+    # Who bills is chosen again the same way; once Stripe's last period has ended the subscription there cannot restart.
+    ('POST', '/subscriptions/{entity_id}/billing-owner'): 'tool:POST /subscriptions/{entity_id}/billing-owner',
+    ('POST', '/subscriptions/{entity_id}/billing-owner/settle'): 'tool:POST /subscriptions/{entity_id}/billing-owner',
     ('POST', '/subscriptions/{entity_id}/bill-early'): 'reason:counter_document',
     ('POST', '/subscriptions/{entity_id}/cancel'): 'reason:is_undo',
     ('POST', '/subscriptions/{entity_id}/collection/revoke'): 'reason:is_undo',

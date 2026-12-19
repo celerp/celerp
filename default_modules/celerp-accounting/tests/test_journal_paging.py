@@ -43,7 +43,7 @@ async def test_pages_run_newest_first_and_the_totals_cover_every_match(client):
     assert first == [ids[3], ids[4]] and second == [ids[1], ids[2]] and last == [ids[0]] and beyond == []
     for p in (p1, p2, p3, p4):
         assert p["total_entries"] == 5 and p["limit"] == 2
-        assert p["total_debit"] == data["total_debit"] == 150.0
+        assert p["total_debit"] == data["total_debit"] == "150.00"
     assert (p2["offset"], p4["offset"]) == (2, 6)
 
 
@@ -55,7 +55,7 @@ async def test_a_filter_narrows_before_the_pages_are_cut(client):
     assert got == [ids[2], ids[3]] and data["total_entries"] == 3 and data["filtered"] is True
     got, data = await _page(client, tok, min_amount="20", max_amount="40", limit=2, offset=2)
     assert got == [ids[1]]
-    assert data["total_debit"] == 90.0  # of the three that matched, not of the page
+    assert data["total_debit"] == "90.00"  # of the three that matched, not of the page
 
 
 @pytest.mark.asyncio

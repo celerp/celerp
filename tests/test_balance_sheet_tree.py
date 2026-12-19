@@ -9,6 +9,7 @@ every account's balance counts exactly once in the section total.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import csv
 import io
 import uuid
@@ -45,7 +46,7 @@ async def _chain(client, auth, account_type: str, codes: list[str], amounts: lis
 
 
 def _shape(lines: list[dict]) -> list[tuple]:
-    return [(l["code"], l["depth"], l["amount"], bool(l.get("is_parent"))) for l in lines]
+    return [(l["code"], l["depth"], Decimal(l["amount"]), bool(l.get("is_parent"))) for l in lines]
 
 
 async def _four_level_sheet(client, auth) -> dict:
@@ -71,12 +72,12 @@ async def _four_level_sheet(client, auth) -> dict:
 
 async def test_a_four_level_tree_counts_every_balance_once(client, auth):
     sheet = await _four_level_sheet(client, auth)
-    assert (sheet["assets"]["total"], sheet["liabilities"]["total"]) == (1545.0, 100.0)
+    assert (sheet["assets"]["total"], sheet["liabilities"]["total"]) == ("1545.00", "100.00")
     # Every literal account balance appears on exactly one line that is not a header total.
     for key in ("assets", "liabilities"):
         literal = [l for l in sheet[key]["lines"] if not l.get("is_parent")]
         assert len({l["code"] for l in literal}) == len(literal)
-        assert round(sum(l["amount"] for l in literal), 2) == sheet[key]["total"]
+        assert sum(Decimal(l["amount"]) for l in literal) == Decimal(sheet[key]["total"])
     assert sheet["balanced"] is True
 
     assert _shape(sheet["assets"]["lines"]) == [
@@ -119,9 +120,9 @@ async def test_the_exported_sheet_marks_subtotals_so_the_balances_add_up(client,
         balances = [row for row in lines if row["Line"] == "Balance"]
         subtotals = [row for row in lines if row["Line"] == "Subtotal"]
         assert len(balances) + len(subtotals) + 1 == len(lines)
-        assert round(sum(float(row["Amount"]) for row in balances), 2) == float(total["Amount"]) \
-            == sheet[key]["total"]
-        assert [(row["Code"], int(row["Level"]), float(row["Amount"]), row["Line"] == "Subtotal")
+        assert sum(Decimal(row["Amount"]) for row in balances) == Decimal(total["Amount"]) \
+            == Decimal(sheet[key]["total"])
+        assert [(row["Code"], int(row["Level"]), Decimal(row["Amount"]), row["Line"] == "Subtotal")
                 for row in lines if row["Line"] != "Total"] == _shape(sheet[key]["lines"])
 
 
@@ -158,7 +159,7 @@ async def test_income_not_yet_closed_is_named_apart_from_the_retained_earnings_a
     names = [l["name"] for l in sheet["equity"]["lines"]]
     assert names.count("Retained Earnings") == 1, names
     [unclosed] = [l for l in sheet["equity"]["lines"] if l.get("synthetic")]
-    assert (unclosed["name"], unclosed["amount"]) == ("Net income not yet closed", 40.0)
+    assert (unclosed["name"], unclosed["amount"]) == ("Net income not yet closed", "40.00")
 
     html = to_xml(_balance_sheet_view(sheet, "USD", as_of="2026-12-31"))
     assert html.count("Retained Earnings") == 1

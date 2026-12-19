@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from celerp.connectors.http import RateLimitedClient
-from celerp.connectors.util import money
+from celerp.connectors.execution import stored_line
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
@@ -42,6 +42,7 @@ from celerp.connectors.base import (
 )
 import celerp.connectors.upsert as _upsert
 from celerp.modules.boundary import needs_modules
+from celerp.services.money import to_decimal, to_float
 
 if TYPE_CHECKING:
     from celerp.connectors.outbound_queue import OutboundOperation
@@ -76,8 +77,8 @@ def _invoice_request(inv: dict) -> dict:
                 {
                     "Description": line.get("description", ""),
                     "Quantity": float(line.get("quantity", 1)),
-                    "UnitAmount": float(line.get("unit_price", 0)),
-                    "LineAmount": float(line.get("total", 0)),
+                    "UnitAmount": to_float(line.get("unit_price", 0)),
+                    "LineAmount": to_float(line.get("total", 0)),
                 }
                 for line in (inv.get("line_items") or [])
             ],
@@ -96,7 +97,7 @@ def _new_attempt(state: dict) -> dict:
 
 def _line_signatures(invoice: dict) -> Counter:
     def number(value) -> Decimal:
-        return Decimal(str(value if value is not None else 0))
+        return to_decimal(value)
 
     return Counter(
         (line.get("Description") or "", number(line.get("Quantity")),
@@ -265,13 +266,13 @@ class XeroConnector(ConnectorBase):
                     name=xero_item.get("Name") or sku,
                     description=xero_item.get("Description") or "",
                     sell_by="piece",
-                    sale_price=money((xero_item.get("SalesDetails") or {}).get("UnitPrice")),
-                    cost_price=money((xero_item.get("PurchaseDetails") or {}).get("UnitPrice")),
+                    sale_price=to_float((xero_item.get("SalesDetails") or {}).get("UnitPrice"), tolerant=True),
+                    cost_price=to_float((xero_item.get("PurchaseDetails") or {}).get("UnitPrice"), tolerant=True),
                     idempotency_key=idempotency_key,
                 )
                 result.record(await _upsert.upsert_item(ctx.company_id, item, first_sync))
             except Exception as exc:
-                errors.append(f"SKU {sku}: {exc}")
+                errors.append(stored_line(exc, self.name, f"SKU {sku}"))
 
         result.errors = errors or None
         log.info(
@@ -324,7 +325,7 @@ class XeroConnector(ConnectorBase):
             try:
                 result.record(await _upsert.upsert_invoice_from_xero(ctx.company_id, inv, first_sync))
             except Exception as exc:
-                errors.append(f"Invoice {inv.get('InvoiceNumber')}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Invoice {inv.get('InvoiceNumber')}"))
 
         result.errors = errors or None
         log.info(
@@ -339,7 +340,7 @@ class XeroConnector(ConnectorBase):
             key=str(i["ItemID"]), product_id=str(i["ItemID"]), variation_id=None,
             sku=(i.get("Code") or "").strip(), name=i.get("Name") or "",
             description=i.get("Description"),
-            price=money((i.get("SalesDetails") or {}).get("UnitPrice")),
+            price=to_float((i.get("SalesDetails") or {}).get("UnitPrice"), tolerant=True),
             modified=_xero_when(i.get("UpdatedDateUTC")),
         ) for i in items]
 
@@ -349,7 +350,7 @@ class XeroConnector(ConnectorBase):
             id=str(inv["InvoiceID"]), number=str(inv.get("InvoiceNumber") or inv["InvoiceID"]),
             status=str(inv.get("Status") or "").lower(),
             created=_xero_when(inv.get("DateString") or inv.get("Date")),
-            total=money(inv.get("Total")), currency=inv.get("CurrencyCode"), posts=False,
+            total=to_float(inv.get("Total"), tolerant=True), currency=inv.get("CurrencyCode"), posts=False,
         ) for inv in invoices if inv.get("Type") == "ACCREC"]
 
     # -- Contacts --------------------------------------------------------------
@@ -370,7 +371,7 @@ class XeroConnector(ConnectorBase):
             try:
                 result.record(await _upsert.upsert_contact_from_xero(ctx.company_id, contact))
             except Exception as exc:
-                errors.append(f"Contact {contact.get('ContactID')}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Contact {contact.get('ContactID')}"))
 
         result.errors = errors or None
         return result
@@ -397,7 +398,7 @@ class XeroConnector(ConnectorBase):
             invoices = await _upsert.list_unsynced_invoices(company_id, platform="xero")
             queued = await queued_outbound(company_id, self.name, "invoice")
         except Exception as exc:
-            result.errors = [f"Failed to load invoices: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Failed to load invoices")]
             return result
 
         labels = {doc_id: doc_id for doc_id in queued}
@@ -408,7 +409,7 @@ class XeroConnector(ConnectorBase):
                     await enqueue_outbound(company_id, self.name, "invoice", doc_id)
                 outcome = await process_outbound_identity(company_id, self.name, "invoice", doc_id)
             except Exception as exc:
-                errors.append(f"Invoice {label}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Invoice {label}"))
                 continue
             if outcome.error:
                 errors.append(f"Invoice {label}: {outcome.error}")

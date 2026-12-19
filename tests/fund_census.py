@@ -13,9 +13,12 @@ non-journal. Each call counts for the innermost function holding it, named
 from __future__ import annotations
 
 import ast
+import functools
 import pathlib
 
 from shipped_sources import APP_ROOTS, MODULE_ROOT, REPO
+
+from celerp.events.types import EventType
 
 JOURNAL_EVENTS = frozenset({"acc.journal_entry.created", "acc.journal_entry.voided"})
 _CONSTANTS = frozenset({"JOURNAL_CREATED", "ACC_JOURNAL_ENTRY_CREATED"})
@@ -26,8 +29,23 @@ def _name(node: ast.AST) -> str:
     return node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ""
 
 
+def _tree(path: pathlib.Path) -> ast.Module:
+    """The parsed source at *path*: each census walks the same files, so each text is parsed once."""
+    return _parsed(path.read_text(encoding="utf-8"))
+
+
+@functools.cache
+def _parsed(text: str) -> ast.Module:
+    return ast.parse(text)
+
+
 def _event_type(call: ast.Call) -> ast.AST | None:
-    return next((kw.value for kw in call.keywords if kw.arg == "event_type"), None)
+    """The call's event type; an ``EventType.MEMBER`` reads as the literal it names."""
+    value = next((kw.value for kw in call.keywords if kw.arg == "event_type"), None)
+    if (isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name)
+            and value.value.id == "EventType" and value.attr in EventType.__members__):
+        return ast.Constant(EventType[value.attr].value)
+    return value
 
 
 def _journal(call: ast.Call) -> bool:
@@ -95,7 +113,7 @@ def census(repo: pathlib.Path = REPO, roots=APP_ROOTS) -> tuple[set[str], set[st
     variable: set[str] = set()
     for module, path in sources(repo, roots):
         visitor = _Census(module)
-        visitor.visit(ast.parse(path.read_text(encoding="utf-8")))
+        visitor.visit(_tree(path))
         producers |= visitor.producers
         variable |= visitor.variable
     producers.discard(f"{_AUTO_JE}:_emit_auto_posted_je")
@@ -145,7 +163,7 @@ def undo_census(repo: pathlib.Path = REPO, roots=APP_ROOTS, extra=()) -> dict[st
     out: dict[str, set[str]] = {}
     for module, path in sources(repo, roots):
         visitor = _Undo(module)
-        visitor.visit(ast.parse(path.read_text(encoding="utf-8")))
+        visitor.visit(_tree(path))
         for name in visitor.undo | {n for n in extra if n.split(":", 1)[0] == module}:
             outer = name.split(":", 1)[1].split(".", 1)[0]
             out[name] = visitor.calls.get(outer, set())
@@ -210,7 +228,7 @@ def multi_entry_census(repo: pathlib.Path = REPO, roots=APP_ROOTS) -> set[str]:
     found: set[str] = set()
     for module, path in sources(repo, roots):
         visitor = _Multi(module, frozenset(voids), frozenset(posts))
-        visitor.visit(ast.parse(path.read_text(encoding="utf-8")))
+        visitor.visit(_tree(path))
         found |= visitor.found
     return found - _MULTI_HELPERS
 
@@ -248,6 +266,6 @@ def fund_copy_census(repo: pathlib.Path = REPO, roots=APP_ROOTS) -> set[str]:
     found: set[str] = set()
     for module, path in sources(repo, roots):
         visitor = _Copies(module)
-        visitor.visit(ast.parse(path.read_text(encoding="utf-8")))
+        visitor.visit(_tree(path))
         found |= visitor.found
     return found

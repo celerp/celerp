@@ -1508,3 +1508,18 @@ async def test_the_register_fills_the_window_over_a_footer_that_counts_the_asset
     footer = box.select_one(".list-footer")
     assert footer.select_one(".list-footer-selected") is not None
     assert t("label.list_count", label=t("fixed_assets.title"), count=1) in footer.get_text(" ", strip=True)
+
+
+@pytest.mark.parametrize("currency", ["USD", "JPY", "BHD"])
+async def test_a_journal_preview_leaves_the_unused_side_blank_in_every_currency(currency):
+    """A zero side is "0" in yen and "0.000" in dinars: the preview tests the value, not its text."""
+    from fasthtml.common import to_xml
+
+    from celerp.services.money import money_text
+    from celerp_fixed_assets.ui_routes import _lines_table
+
+    lines = [{"account": "1500", "debit": money_text(1000, currency), "credit": money_text(0, currency)},
+             {"account": "1111", "debit": money_text(0, currency), "credit": money_text(1000, currency)}]
+    cells = [td.get_text() for td in BeautifulSoup(to_xml(_lines_table(lines, currency)), "html.parser")
+             .select("td.cell--number")]
+    assert [bool(c.strip()) for c in cells] == [True, False, False, True], cells

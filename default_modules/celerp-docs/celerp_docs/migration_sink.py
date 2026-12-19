@@ -50,7 +50,7 @@ from celerp.services.migration_core_sink import (
     run_targets,
     sink_result,
 )
-from celerp.services.money import round_money, split_to_base, to_stored_float
+from celerp.services.money import money_total, money_value, round_money, split_to_base, to_decimal, to_float, to_stored_float
 from celerp_docs import import_service
 from celerp_docs.import_service import DOC_CREATED
 from celerp_docs.routes import (
@@ -126,14 +126,14 @@ class DocsMigrationSink:
             state = row.state or {}
             doc_type, currency = str(state.get("doc_type") or ""), str(state.get("currency") or "")
             counts[(doc_type, currency)] += 1
-            totals[(doc_type, currency)] += Decimal(str(state.get("total") or 0))
+            totals[(doc_type, currency)] = money_total((totals[(doc_type, currency)], to_decimal(state.get("total") or 0)))
             status = str(state.get("status") or "")
             statuses[f"{doc_type}:{_SOURCE_STATUS.get(status, 'awaiting_payment')}"] += 1
             owed[source_id] = outstanding_balance(state)
             for payment in state.get("payments", []):
                 if payment.get("method") == "migration" and payment.get("status") == "active":
                     kind = _SETTLEMENT_KIND.get(doc_type, doc_type)
-                    allocated[(kind, str(payment.get("currency") or currency))] += Decimal(str(payment["amount"]))
+                    allocated[(kind, str(payment.get("currency") or currency))] = money_total((allocated[(kind, str(payment.get("currency") or currency))], to_decimal(payment["amount"])))
         out = []
         for e in wanted:
             if e.measure == ReconciliationMeasure.DOCUMENT_COUNT:
@@ -168,7 +168,9 @@ async def _base_currency(context: SinkContext) -> str:
 
 
 def _money(amount: Decimal, currency: str) -> float:
-    return to_stored_float(round_money(amount, currency))
+    """An imported amount as stored: refused by name when it is finer than ``currency``'s minor
+    unit or past what the books hold (money_value), never rounded into another figure."""
+    return to_stored_float(money_value(amount, currency, zero_ok=True))
 
 
 # ── Documents ─────────────────────────────────────────────────────────────────
@@ -298,7 +300,7 @@ def _doc_record(
         "issue_date": record.issue_date.isoformat() if record.issue_date else None,
         "due_date": record.payment_due_date.isoformat() if record.payment_due_date else None,
         "currency": currency,
-        "conversion_rate": to_stored_float(record.exchange_rate) if currency != base else None,
+        "conversion_rate": float(record.exchange_rate) if currency != base else None,
         "line_items": lines,
         "subtotal": _money(record.total - tax, currency),
         "tax": _money(tax, currency),
@@ -341,7 +343,7 @@ def _currency(record: CIFDocument | CIFSettlement, base: str) -> str:
 
 def _rate(record: CIFDocument | CIFSettlement, base: str) -> float | None:
     """The rate a foreign record converts at, passed on so Celerp books the same base amounts."""
-    return to_stored_float(record.exchange_rate) if _currency(record, base) != base else None
+    return float(record.exchange_rate) if _currency(record, base) != base else None
 
 
 def _posts(record: CIFDocument) -> bool:
@@ -425,14 +427,14 @@ async def _post_document(
                     raise ValueError(f"invoice {invoice} was not imported.")
                 await apply_credit_note(
                     context.session, context.company_id, outcome.entity_id, imported[invoice],
-                    _money(Decimal(amount), _currency(record, base)), payment_date=_date(record),
+                    _money(to_decimal(amount), _currency(record, base)), payment_date=_date(record),
                     actor_id=context.user_id, source="migration",
                     idempotency_key=context.idempotency_key(record, f"applied:{invoice}"),
                 )
             if paid := record.metadata.get("paid_at_start"):
                 await apply_doc_payment(
                     context.session, context.company_id, outcome.entity_id,
-                    {"amount": _money(Decimal(paid), _currency(record, base)), "payment_date": _date(record),
+                    {"amount": _money(to_decimal(paid), _currency(record, base)), "payment_date": _date(record),
                      "bank_account": await _party_account(context, record), "method": "starting_balance", "conversion_rate": _rate(record, base)},
                     source="migration", actor_id=context.user_id,
                     idempotency_key=context.idempotency_key(record, "paid_at_start"), commit=False,
@@ -442,7 +444,7 @@ async def _post_document(
             for account, amount in (record.metadata.get("withheld") or {}).items():
                 await apply_doc_payment(
                     context.session, context.company_id, outcome.entity_id,
-                    {"amount": _money(Decimal(amount), _currency(record, base)), "payment_date": _date(record),
+                    {"amount": _money(to_decimal(amount), _currency(record, base)), "payment_date": _date(record),
                      "bank_account": accounts[account], "method": "withholding",
                      "conversion_rate": _rate(record, base)},
                     source="migration", actor_id=context.user_id,
@@ -508,7 +510,7 @@ def _moved(line: dict, items: dict[str, str]) -> dict:
     if line["item"] not in items:
         raise ValueError(f"item {line['item']} was not imported.")
     return {"line": line["line"], "item_id": items[line["item"]], "quantity": Decimal(line["quantity"]),
-            "cost": Decimal(line["value"])}
+            "cost": to_decimal(line["value"])}
 
 
 def _deliveries(context: SinkContext, record: CIFDocument, items: dict[str, str]) -> list[dict]:
@@ -559,7 +561,7 @@ async def _record_movements(
     if delivered:
         await record_historical_delivery(
             context.session, context.company_id, doc_id, lines=[
-                {**lot, "quantity": float(lot["quantity"]), "cost": float(lot["cost"])} for lot in delivered],
+                {**lot, "quantity": float(lot["quantity"]), "cost": to_float(lot["cost"])} for lot in delivered],
             actor_id=context.user_id, source="migration", idempotency_key=context.idempotency_key(record, "delivered"),
         )
 
@@ -603,7 +605,7 @@ async def _settlement_problem(
     if record.bank_account_external_id not in banks:
         return catalog_refusal("migration.record.bank_account_not_imported", label=label,
                                account=record.bank_account_external_id)
-    allocated = sum((a.amount for a in record.allocations), Decimal(0))
+    allocated = money_total(a.amount for a in record.allocations)
     if not record.allocations or allocated != record.amount:
         return catalog_refusal("migration.record.unallocated", label=label, amount=str(record.amount - allocated))
     settles = _SETTLES[record.settlement_type]

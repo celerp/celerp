@@ -15,7 +15,7 @@ from sqlalchemy import select
 from celerp.models.projections import Projection
 from test_merge_unknown_cost import MARK, _item, _merge, _set_cost
 from test_landed_cost_removals import _seed
-from ui.routes.inventory import COST_REVIEW_FILTER
+from celerp_inventory.services import COST_REVIEW_FILTER
 
 
 async def _listed(client, headers) -> set[str]:

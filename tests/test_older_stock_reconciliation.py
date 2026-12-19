@@ -153,7 +153,7 @@ async def test_stock_the_accounts_hold_more_than_is_kept_as_an_unresolved_differ
         "1130-OB", 60000.0, 0.0, 30000.0)
     assert record["classification"] == "unresolved"
     assert await _off_books(session, auth) == [
-        {"kind": "unresolved_difference", "account": "1130-OB", "amount": 30000.0}]
+        {"kind": "unresolved_difference", "account": "1130-OB", "amount": "30000.00"}]
 
 
 async def test_value_left_on_a_former_purchased_account_is_moved_not_recognized_again(session, client, auth):
@@ -270,7 +270,7 @@ async def test_cash_sales_and_receivables_on_any_account_are_never_counted_as_st
     assert (record["transferred"], record["recognized"], record["unresolved"]) == (40000.0, 0.0, 0.0)
     # The credit sale on 1120 carries no roles of its own and 1120 has served both a
     # receivable and purchased inventory: it is shown for review, never counted or booked.
-    assert _evidence(await _off_books(session, auth)) == [("1120", 3000.0)]
+    assert _evidence(await _off_books(session, auth)) == [("1120", "3000.00")]
 
 
 async def test_a_bank_or_receivable_already_in_the_inventory_history_keeps_its_balance(session, client, auth):
@@ -302,7 +302,7 @@ async def test_a_bank_or_receivable_already_in_the_inventory_history_keeps_its_b
     (record,) = await _records(session, auth)
     assert record["rooms"] == {"1130-P": 60000.0, "1130-OB": 40000.0, "1111": 0.0, "1120": 0.0}
     assert (record["transferred"], record["recognized"], record["unresolved"]) == (40000.0, 0.0, 0.0)
-    assert _evidence(await _off_books(session, auth)) == [("1111", 5000.0), ("1120", 3000.0)]
+    assert _evidence(await _off_books(session, auth)) == [("1111", "5000.00"), ("1120", "3000.00")]
 
 
 async def test_prepaid_rent_on_an_account_once_used_as_purchased_inventory_is_never_swept(session, client, auth):

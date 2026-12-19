@@ -15,7 +15,8 @@ _EXPECTED = {
     "invoice": ["Pro forma", "All issued", "Awaiting payment", "Overdue", "Unfulfilled", "Paid", "Void"],
     "memo": ["All", "Draft", "Out", "Partially returned", "Overdue", "Closed", "Void"],
     "credit_note": ["All", "Draft", "All issued", "Unapplied", "Applied", "Void"],
-    "purchase_order": ["All", "Draft", "Sent", "Void"],
+    "purchase_order": ["All", "Draft", "Sent", "Partially received", "Received", "Partially returned", "Returned",
+                       "Void"],
     "bill": ["All", "Draft", "Awaiting payment", "Overdue", "Paid", "Void"],
     "consignment_in": ["All", "Draft", "In", "Partially returned", "Closed", "Void"],
 }

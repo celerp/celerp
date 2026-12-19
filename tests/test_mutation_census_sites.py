@@ -181,6 +181,7 @@ def test_a_write_spelling_the_census_cannot_read_fails_the_guard(tmp_path, monke
     assert mutation_census.static_calls.Graph().unclassified(), branch
 
 
+@pytest.mark.timeout(240)  # walks every bundled module with ast like the driven-site test: about 80 s under coverage
 def test_every_session_call_of_the_bundled_source_is_classified():
     """Each call under celerp/, default_modules/ and ui/ that runs a statement or writes a
     row is a write or matches a named read rule, and each method or attribute of a session,

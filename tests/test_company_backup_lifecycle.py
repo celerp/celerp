@@ -21,19 +21,12 @@ import pytest
 from ui.i18n import refusal_text, t
 from sqlalchemy import text
 
-from company_backup_support import company, confirm, download, member, members, owner, read, restore, rezip, token
+from company_backup_support import (  # noqa: F401  (_data_dir: fixture)
+    _data_dir, company, confirm, download, member, members, owner, read, restore, rezip, token,
+)
 from migration_support import auth, maker, real_client, real_engine  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
-
-
-@pytest.fixture(autouse=True)
-def _data_dir(tmp_path, monkeypatch):
-    from celerp.config import settings
-    from celerp.services import attachments
-    monkeypatch.setattr(settings, "data_dir", tmp_path)
-    monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
-    return tmp_path
 
 
 async def _setup(engine, name: str = "Alpha Trading", marker: str = "alpha-marker"):

@@ -14,7 +14,7 @@ from sqlalchemy import update
 
 from company_backup_support import token
 from migration_support import auth, maker, migration_env, real_client, real_engine, staged_run  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_handoff_identity_restore import _link_verified  # noqa: F401
 from test_peer_sync_end_to_end import _paired, _route_to_app, _sync, seed_demo
 from ui import i18n

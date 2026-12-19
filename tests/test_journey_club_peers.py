@@ -15,7 +15,7 @@ import uuid
 import pytest
 
 from migration_support import auth, real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_handoff_identity_restore import _link_verified  # noqa: F401
 from test_peer_fund_holds import (BANK, EXPENSE, _fund_bank, _funds_client, _held, _journal, _post_held)
 from test_peer_sync_end_to_end import _route_to_app
@@ -55,8 +55,8 @@ async def test_club_firm_correction_of_restricted_purpose_expense(real_client, r
     assert _from_firm(await _journals(real_engine, club)) == {}
     assert "fund_choice" not in item["fix"] and all(e.get("fund_choice") is None for e in item["fix"]["entries"])
     bank, expense = item["fund_lines"]
-    assert (bank["account"], bank["balances"][fund]) == (BANK, 180.0)
-    assert (expense["account"], expense["balances"][fund]) == (EXPENSE, 120.0)
+    assert (bank["account"], bank["balances"][fund]) == (BANK, "180.00")
+    assert (expense["account"], expense["balances"][fund]) == (EXPENSE, "120.00")
 
     r = await _post_held(real_client, tok, item)
     assert r.status_code == 409 and r.json()["detail"]["message_key"] == "posting.fund.choice_needed", r.text

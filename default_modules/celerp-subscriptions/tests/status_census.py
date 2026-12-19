@@ -46,6 +46,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from shipped_sources import APP_ROOTS, MODULE_ROOT, PREMIUM_ROOT
 
+from ui.routes.help import LOGIN
+
 ROOT = Path(__file__).resolve().parents[3]
 PACKAGE = ROOT / "default_modules" / "celerp-subscriptions" / "celerp_subscriptions"
 API_CLIENT = ROOT / "ui" / "api_client.py"
@@ -210,7 +212,7 @@ def _wizard(tree: ast.Module) -> set[str]:
 def _answer(ret: ast.Return, wizard: set[str]) -> str:
     """How a UI action route's ``return`` answers: through one of ANSWERS (by name), "page" (a
     whole page, base_shell), "wizard" (a step of the shared import wizard), "signed_out" (to
-    the sign-in page), "not_found" (404), else "other". A ``_done`` whose page carries a
+    the sign-in page, its path or help.LOGIN), "not_found" (404), else "other". A ``_done`` whose page carries a
     fragment is "fragment": going there from the page itself does not load it again."""
     value = ret.value.value if isinstance(ret.value, ast.Await) else ret.value
     if not isinstance(value, ast.Call):
@@ -224,8 +226,10 @@ def _answer(ret: ast.Return, wizard: set[str]) -> str:
         return "page" if name == "base_shell" else "wizard"
     status = next((k.value.value for k in value.keywords
                    if k.arg == "status_code" and isinstance(k.value, ast.Constant)), None)
-    target = " ".join(ast.unparse(a) for a in (*value.args, *(k.value for k in value.keywords if k.arg == "headers")))
-    if (status == 401 or name == "RedirectResponse") and "/login" in target:
+    named = (*value.args, *(k.value for k in value.keywords if k.arg == "headers"))
+    target = " ".join(ast.unparse(a) for a in named)
+    sign_in = LOGIN in target or "LOGIN" in {n.id for a in named for n in ast.walk(a) if isinstance(n, ast.Name)}
+    if (status == 401 or name == "RedirectResponse") and sign_in:
         return "signed_out"
     return "not_found" if status == 404 and not target else "other"
 

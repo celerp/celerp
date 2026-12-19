@@ -16,10 +16,12 @@ from decimal import Decimal
 from typing import Iterable
 
 from celerp_accounting.models import Account
+from celerp.services.money import money_text, money_total
 
 
 def account_tree_lines(
     accounts: Iterable[Account], balances: dict[str, Decimal], types: set[str], *, credit_normal: bool,
+    currency: str,
 ) -> tuple[list[dict], Decimal]:
     """The section's lines in chart order, and its total.
 
@@ -41,7 +43,7 @@ def account_tree_lines(
     def line(code: str, amount: Decimal, depth: int, **extra) -> dict:
         acc = nodes[code]
         return {"code": code, "name": acc.name, "account_type": acc.account_type,
-                "amount": float(amount), "depth": depth, **extra}
+                "amount": money_text(amount, currency), "depth": depth, **extra}
 
     def walk(code: str, depth: int) -> tuple[list[dict], Decimal] | None:
         seen.add(code)
@@ -50,12 +52,12 @@ def account_tree_lines(
         for child in children.get(code, []):
             if child not in seen and (sub := walk(child, depth + 1)) is not None:
                 below += sub[0]
-                total += sub[1]
+                total = money_total((total, sub[1]))
         if not below:
             return ([line(code, own[code], depth)], own[code]) if code in own else None
         if code in own:
             below.insert(0, line(code, own[code], depth + 1))
-            total += own[code]
+            total = money_total((total, own[code]))
         return [line(code, total, depth, is_parent=True), *below], total
 
     lines: list[dict] = []
@@ -63,5 +65,5 @@ def account_tree_lines(
     for code in [*children.get(None, []), *sorted(nodes)]:
         if code not in seen and (sub := walk(code, 0)) is not None:
             lines += sub[0]
-            section_total += sub[1]
+            section_total = money_total((section_total, sub[1]))
     return lines, section_total

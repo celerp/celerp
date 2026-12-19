@@ -36,7 +36,9 @@ def _mock_session_ctx():
 
 @contextlib.contextmanager
 def _patch_upsert(outcome="created"):
-    """Patch SessionLocal + connector_upsert; yields the captured upsert kwargs."""
+    """Patch SessionLocal + connector_upsert; yields the captured upsert kwargs. No contact was
+    imported under the key before (_contact_states empty): the merged and deleted cases run on
+    a real database in tests/test_stripe_contact_import.py."""
     captured: dict = {}
 
     async def _fake(session, **kwargs):
@@ -45,6 +47,7 @@ def _patch_upsert(outcome="created"):
 
     with patch("celerp.db.SessionLocal", return_value=_mock_session_ctx()), \
          patch("celerp.events.engine.connector_upsert", new=_fake), \
+         patch("celerp_contacts.services._contact_states", new=AsyncMock(return_value={})), \
          patch("celerp_inventory.services.current_settings", new=AsyncMock(return_value={})):
         yield captured
 

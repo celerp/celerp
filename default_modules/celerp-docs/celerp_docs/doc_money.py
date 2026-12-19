@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
-from celerp.services.money import discount_from_inputs, document_line_amount, round_money, to_decimal, to_stored_float
+from celerp.services.money import discount_from_inputs, document_line_amount, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
 from celerp.tax_regimes import line_tax_unset, tax_entries, tax_text, unreadable_tax
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
                                       INBOUND_DRAFT_REVERT_STATUSES)
@@ -120,8 +120,7 @@ def _recompute_tax_applications(entries: list, base, currency: str):
     were checked first (refuse_malformed_taxes)."""
     resolved = compute_tax_amounts([_definition(value) for value in entries],
                                    to_stored_float(round_money(base, currency)), currency)
-    return [item.model_dump() for item in resolved], sum(
-        (to_decimal(item.amount) for item in resolved), to_decimal(0))
+    return [item.model_dump() for item in resolved], money_total(item.amount for item in resolved)
 
 
 def line_tax_definition(line: dict) -> tuple[list[dict], Decimal]:
@@ -217,7 +216,7 @@ def memo_draws(state: dict) -> list[dict]:
     """
     if state.get("status") == "converted" and state.get("converted_to"):
         return [{"draw_id": None, "invoice_id": state["converted_to"], "doc_number": None, "lines": [],
-                 "shipping": float(state.get("shipping") or 0), "discount": to_stored_float(fixed_discount(state)),
+                 "shipping": to_float(state.get("shipping") or 0), "discount": to_stored_float(fixed_discount(state)),
                  "tax": to_stored_float(unrated_tax(state)), "released": False, "legacy": True}]
     return [{**take, "lines": [ln for ln in take["lines"] if not ln.get("returned")]}
             for take in state.get("invoiced_on") or [] if not take.get("released")]
@@ -237,7 +236,7 @@ def drawn_line_money(memo_line: dict, n, take_lines: list[dict], currency: str) 
     n = to_decimal(n)
     taken = sum((to_decimal(ln["quantity"]) for ln in take_lines), to_decimal(0))
     if taken + n == quantity and all(to_decimal(ln["memo_line_amount"]) == amount for ln in take_lines):
-        return amount - sum((to_decimal(ln["memo_amount"]) for ln in take_lines), to_decimal(0))
+        return amount - money_total(ln["memo_amount"] for ln in take_lines)
     if not quantity:
         return to_decimal(0)
     return round_money(amount * n / quantity, currency)
@@ -254,16 +253,16 @@ def memo_fixed_amounts(state: dict, out_by_line: dict[str, float]) -> dict:
     currency = state.get("currency")
     takes = memo_draws(state)
     shipping = to_decimal(0) if any(t["shipping"] for t in takes) else to_decimal(state.get("shipping") or 0)
-    discount = max(to_decimal(0), fixed_discount(state) - sum((to_decimal(t["discount"]) for t in takes),
-                                                             to_decimal(0)))
+    discount = max(to_decimal(0), fixed_discount(state) - money_total(t["discount"] for t in takes))
     tax = to_decimal(0) if any(t["tax"] for t in takes) else unrated_tax(state)
     still = None
     if state.get("status") in MEMO_DRAW_STATUSES:
-        goods = sum((drawn_line_money(line, out_by_line.get(line.get("line_id"), 0),
-                                      [ln for t in takes for ln in t["lines"]
-                                       if ln["memo_line_id"] == line.get("line_id")], currency)
-                     for line in state.get("line_items") or [] if isinstance(line, dict)), to_decimal(0))
-        still = to_stored_float(round_money(goods + shipping + tax - discount, currency))
+        goods = money_total(drawn_line_money(line, out_by_line.get(line.get("line_id"), 0),
+                                [ln for t in takes for ln in t["lines"]
+                                 if ln["memo_line_id"] == line.get("line_id")], currency)
+               for line in state.get("line_items") or [] if isinstance(line, dict))
+        still = to_stored_float(round_money(goods + shipping + tax - discount, currency),
+                                what="documents.memo_still_on_memo")
     return {"shipping": to_stored_float(round_money(shipping, currency)),
             "discount": to_stored_float(round_money(discount, currency)),
             "tax": to_stored_float(round_money(tax, currency)),
@@ -285,7 +284,7 @@ def released_header_money(state: dict, released: list[dict]) -> dict:
     for key, now in current.items():
         if key == "discount" and pct:
             continue
-        taken = sum((to_decimal(t.get(key) or 0) for t in released), to_decimal(0))
+        taken = money_total(t.get(key) or 0 for t in released)
         if taken and now:
             fields[key] = to_stored_float(round_money(now - min(taken, now), currency))
     return fields
@@ -351,6 +350,17 @@ LIST_TOTAL_FIELDS = ("subtotal", "discount_amount", "tax_amount", "total")
 # What a document's money is worked out from, and the figures worked out (document_money).
 DOC_MONEY_INPUTS = frozenset({"line_items", "discount", "discount_type", "shipping", "doc_taxes", "tax_rate", "currency"})
 DOC_TOTAL_FIELDS = ("subtotal", "discount_amount", "tax", "total")
+
+
+def refuse_finer_document_money(values: dict, currency: str, discount_type: str | None) -> None:
+    """Refuse by name (money_value) a typed document amount in ``values`` that is finer than
+    ``currency``'s minor unit or larger than the books hold: shipping, a flat discount and the
+    figures of DOC_TOTAL_FIELDS, never rounded into another figure. A percentage discount is a
+    rate, not money."""
+    for field in ("shipping", "discount", *DOC_TOTAL_FIELDS):
+        if values.get(field) in (None, "") or (field == "discount" and discount_type == "percentage"):
+            continue
+        money_value(values[field], currency, zero_ok=True)
 # What a conversion (a quotation to an invoice or memo, a consignment bought) keeps of its source beyond
 # a copy's parties and lines (record_copy.conversion_of): every key document_money reads of it (the money
 # inputs and a tax amount with no rate, which stands when there is no rate to recompute it from). The term
@@ -360,7 +370,7 @@ CONVERSION_KEYS = (DOC_MONEY_INPUTS - {"line_items"}) | {"tax"}
 
 def stored_list_totals(state: dict) -> dict:
     """The totals a list holds, by LIST_TOTAL_FIELDS, as numbers; an absent one is zero."""
-    return {k: float(state.get(k) or 0) for k in LIST_TOTAL_FIELDS}
+    return {k: to_float(state.get(k) or 0) for k in LIST_TOTAL_FIELDS}
 
 
 def list_totals(state: dict) -> dict:
@@ -387,7 +397,7 @@ def list_totals_differ(state: dict) -> tuple[str, str] | None:
 def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrated_tax: bool,
                    stored: dict | None) -> dict:
     subtotal = round_money(
-        sum((_line_amount(line, currency) for line in lines if isinstance(line, dict)), to_decimal(0)),
+        money_total(_line_amount(line, currency) for line in lines if isinstance(line, dict)),
         currency,
     )
     discount = max(to_decimal(0), to_decimal(state.get("discount", 0) or 0))
@@ -409,15 +419,15 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
         if line_taxes:
             resolved, amount = _recompute_tax_applications(line_taxes, base, currency)
             line["taxes"] = resolved
-            line_tax_total += amount
+            line_tax_total = money_total((line_tax_total, amount))
             has_line_tax = True
         elif rate:
             line_tax_total += round_money(base * rate / 100, currency)
             has_line_tax = True
 
     result: dict = {
-        "subtotal": to_stored_float(subtotal),
-        "discount_amount": to_stored_float(discount_amount),
+        "subtotal": to_stored_float(subtotal, what="label.subtotal"),
+        "discount_amount": to_stored_float(discount_amount, what="label.discount"),
     }
     doc_taxes = tax_entries(state.get("doc_taxes"))
     if doc_taxes:
@@ -441,16 +451,27 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
 
     tax_total = round_money(tax_total, currency)
     shipping = round_money(state.get("shipping", 0) or 0, currency)
-    result["tax"] = to_stored_float(tax_total)
-    result["total"] = to_stored_float(round_money(taxable + tax_total + shipping, currency))
+    result["tax"] = to_stored_float(tax_total, what="label.tax")
+    result["total"] = to_stored_float(round_money(taxable + tax_total + shipping, currency), what="label.total")
     return result
 
 
+def figures_from_lines(*line_lists) -> bool:
+    """Whether a document's money is worked out from its lines: it has a line, or (given the lines
+    it held before an edit) it had lines the edit takes away, whose figures then come to nothing. A
+    document that never had a line keeps the figures typed into it through every edit. The one
+    answer every door that works money out from lines asks."""
+    return any(isinstance(line, dict) for lines in line_lists for line in lines or [])
+
+
 def money_from_lines(data: dict, currency: str) -> dict:
-    """A document given its lines but no total, with its money taken from those lines: each
-    line's total (its own, or quantity times unit price) and the document's subtotal,
-    discount, taxes and total (document_money). The one rule for a document created in the
-    app and a draft imported without totals."""
-    lines = [{**line, "line_total": to_stored_float(_line_amount(line, currency))}
+    """A document given its lines, with its money taken from those lines, never from a total
+    sent beside them: each line's total (its own, or quantity times unit price) and the
+    document's subtotal, discount, taxes and total (document_money). The one rule for a
+    document created in the app, a draft imported without totals and a conversion. With no lines there is nothing to work
+    the money out from, so the figures given stand (figures_from_lines)."""
+    if not figures_from_lines(data.get("line_items")):
+        return dict(data)
+    lines = [{**line, "line_total": to_stored_float(_line_amount(line, currency), what="received.th_line_total")}
              for line in data.get("line_items") or [] if isinstance(line, dict)]
     return {**data, **document_money(data, lines, currency, keep_unrated_tax=True), "line_items": lines}

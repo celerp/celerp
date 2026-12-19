@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from pydantic import BaseModel
 
-from celerp.services.money import round_money, to_decimal, to_stored_float
+from celerp.services.money import money_total, round_money, to_decimal, to_stored_float
 from celerp.schemas.numbers import FiniteFloat
 
 
@@ -42,11 +42,11 @@ def compute_tax_amounts(
         if item.amount != 0.0:
             # Caller provided explicit amount - trust it
             result.append(item)
-            running_tax_total += to_decimal(item.amount)
+            running_tax_total = money_total((running_tax_total, to_decimal(item.amount)))
         else:
             tax_base = (base_d + running_tax_total) if item.is_compound else base_d
             amount = round_money(tax_base * to_decimal(item.rate) / 100, currency)
             result.append(item.model_copy(update={"amount": to_stored_float(amount)}))
-            running_tax_total += amount
+            running_tax_total = money_total((running_tax_total, amount))
 
     return result

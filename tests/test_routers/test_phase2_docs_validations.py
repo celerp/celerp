@@ -16,11 +16,11 @@ def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-async def _create_invoice(client, token: str, total: float = 107, status: str = "draft") -> str:
+async def _create_invoice(client, token: str, status: str = "draft") -> str:
     r = await client.post(
         "/docs",
         headers=_h(token),
-        json={"doc_type": "invoice", "contact_id": "contact:1", "line_items": [{"name": "A", "quantity": 1, "unit_price": 100, "line_total": 100}], "subtotal": 100, "tax": 7, "total": total, "status": status},
+        json={"doc_type": "invoice", "contact_id": "contact:1", "line_items": [{"name": "A", "quantity": 1, "unit_price": 100, "line_total": 100}], "subtotal": 100, "tax": 7, "status": status},
     )
     assert r.status_code == 200
     return r.json()["id"]
@@ -51,7 +51,7 @@ async def test_docs_validation_guards_and_edge_cases(client):
     assert r.status_code == 409
 
     # finalize void doc rejected
-    inv2 = await _create_invoice(client, token, total=50)
+    inv2 = await _create_invoice(client, token)
     assert (await client.post(f"/docs/{inv2}/void", headers=_h(token), json={"reason": "oops"})).status_code == 200
     r = await client.post(f"/docs/{inv2}/finalize", headers=_h(token))
     assert r.status_code == 409
@@ -87,14 +87,14 @@ async def test_quotation_convert_expired_rejected_and_non_expired_allowed(client
 @pytest.mark.asyncio
 async def test_credit_note_validation_total_not_exceed_original(client):
     token = await _register(client, email="admin3@docs.test")
-    inv = await _create_invoice(client, token, total=100)
+    inv = await _create_invoice(client, token)
     # A credit note credits an issued invoice, so the invoice is issued first.
     assert (await client.post(f"/docs/{inv}/finalize", headers=_h(token))).status_code == 200
 
     bad = await client.post(
         "/docs",
         headers=_h(token),
-        json={"doc_type": "credit_note", "original_doc_id": inv, "reason": "return", "line_items": [], "subtotal": 0, "tax": 0, "total": 101},
+        json={"doc_type": "credit_note", "original_doc_id": inv, "reason": "return", "line_items": [], "subtotal": 0, "tax": 0, "total": 108},
     )
     assert bad.status_code == 409
 
@@ -106,13 +106,13 @@ async def test_credit_note_validation_total_not_exceed_original(client):
     assert good.status_code == 200
     assert (await client.post(f"/docs/{good.json()['id']}/finalize", headers=_h(token))).status_code == 200
     inv_state = (await client.get(f"/docs/{inv}", headers=_h(token))).json()
-    assert inv_state["amount_outstanding"] == 60
+    assert inv_state["amount_outstanding"] == 67
 
 
 @pytest.mark.asyncio
 async def test_auto_je_entries_balanced_and_account_codes(client):
     token = await _register(client, email="admin4@docs.test")
-    inv = await _create_invoice(client, token, total=107)
+    inv = await _create_invoice(client, token)
     await client.post(f"/docs/{inv}/send", headers=_h(token), json={})
     await client.post(f"/docs/{inv}/finalize", headers=_h(token))
     await client.post(f"/docs/{inv}/payment", headers=_h(token), json={"payment_date": "2026-01-15", "amount": 107, "bank_account": "1111"})

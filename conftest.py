@@ -332,12 +332,13 @@ if _wh_available:
 
 # Slots the harness reads from the modules' own manifests rather than listing below.
 _MANIFEST_SLOTS = ("nav", "periodic_operation", "on_company_restored", "on_company_module_enabled",
-                   "doc_status_guard", "doc_detail_badges", "doc_posting_dependents", "record_names")
+                   "doc_status_guard", "doc_detail_badges", "doc_posting_dependents", "record_names",
+                   "projection_handler")
 
 
 def _manifest_slot_contributions() -> list[dict]:
-    """Nav entries and periodic operations read from the modules' own manifests, as the
-    loader reads them.
+    """Nav entries, periodic operations, projection handlers and the other slots above, read
+    from the modules' own manifests as the loader reads them.
 
     They used to be hand-copied into this file, which put a second copy of every
     manifest in the test harness and left it free to drift: a nav entry added to a
@@ -395,79 +396,6 @@ def _restore_catalogs() -> None:
 
 
 _SLOT_CONTRIBUTIONS = _manifest_slot_contributions() + [
-    # --- projection_handler slots ---
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "doc.",
-            "handler": "celerp_docs.doc_projections:apply_documents_event",
-            "permission": "view_documents",
-            "_module": "celerp-docs",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "list.",
-            "handler": "celerp_docs.doc_projections:apply_documents_event",
-            "permission": "view_documents",
-            "_module": "celerp-docs",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "received_doc.",
-            "handler": "celerp_docs.received:apply_received_event",
-            "permission": "view_documents",
-            "_module": "celerp-docs",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "item.",
-            "handler": "celerp_inventory.projections:apply_item_event",
-            "permission": "view_inventory",
-            "_module": "celerp-inventory",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "crm.contact.",
-            "handler": "celerp_contacts.projections:apply_contact_event",
-            "permission": "view_contacts",
-            "_module": "celerp-contacts",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "acc.",
-            "handler": "celerp_accounting.projections:apply_accounting_event",
-            "permission": "view_financial_reports",
-            "_module": "celerp-accounting",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "fund.",
-            "handler": "celerp_accounting.projections:apply_accounting_event",
-            "permission": "view_financial_reports",
-            "_module": "celerp-accounting",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "rev_schedule.",
-            "handler": "celerp_accounting.projections:apply_accounting_event",
-            "permission": "view_financial_reports",
-            "_module": "celerp-accounting",
-        },
-    },
     {
         "slot": "on_company_created",
         "contrib": {
@@ -484,37 +412,17 @@ _SLOT_CONTRIBUTIONS = _manifest_slot_contributions() + [
         },
     },
     {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "mfg.",
-            "handler": "celerp_manufacturing.projection_handler:apply_manufacturing_event",
-            "permission": "manage_manufacturing",
-            "_module": "celerp-manufacturing",
-        },
-    },
-    {
         "slot": "item_lineage_guard",
         "contrib": {
             "handler": "celerp_manufacturing.movements:guard_output_lineage",
             "_module": "celerp-manufacturing",
         },
     },
-    # The retired bom.* prefix is intentionally not registered — historical bom.* events fall
-    # through to the projection engine's default merge handler on replay.
     {
         "slot": "doc_finalize_hook",
         "contrib": {
             "handler": "celerp_manufacturing.routes:auto_create_work_orders_on_finalize",
             "_module": "celerp-manufacturing",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "fa.",
-            "handler": "celerp_fixed_assets.projections:apply_fixed_asset_event",
-            "permission": "view_fixed_assets",
-            "_module": "celerp-fixed-assets",
         },
     },
     {
@@ -738,6 +646,10 @@ def _reset_gateway_state():
     # commercial context leaks them into later tests on the same worker. The
     # setter for commercial context rejects a non-newer version, so restore its
     # global directly rather than through set_commercial_context.
+    # The UI's request mirror re-reads the store whenever the file changed since it
+    # last looked, replacing whatever context a test set in memory; bring it up to
+    # the store first, so that only a store change the test itself makes reaches it.
+    _gw.mirror_stored_commercial_context()
     _flags, _ctx = _gw.get_feature_flags(), _gw.get_commercial_context()
     _sub = _gw.get_subscription_state()
     yield
@@ -765,6 +677,20 @@ _CLOUD_SETTINGS_FIELDS = (
     "celerp_public_url", "backup_encryption_key", "backup_enabled",
     "cookie_secure", "cloud_disconnected",
 )
+
+
+@pytest.fixture(autouse=True)
+def _search_budget_off_the_clock(monkeypatch):
+    """Lift the global search's wall-clock provider budgets for tests that read results.
+
+    The aggregator degrades a provider that runs past 1.25 s. A provider that takes a
+    millisecond here can stall past that on a loaded CI runner; the cancelled query then
+    comes back as an empty bucket and invalidates the test's shared connection. Tests of
+    the budget itself set these values in their own body, which overrides this default.
+    """
+    from celerp.routers import search as _search_router
+    monkeypatch.setattr(_search_router, "_PROVIDER_TIMEOUT_SECONDS", 30.0)
+    monkeypatch.setattr(_search_router, "_AGGREGATE_DEADLINE_SECONDS", 45.0)
 
 
 @pytest.fixture(autouse=True)

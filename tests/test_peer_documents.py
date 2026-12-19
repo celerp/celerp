@@ -219,6 +219,27 @@ async def test_unsafe_lifecycle_stays_deferred(monkeypatch, status, kind):
 
 
 @pytest.mark.asyncio
+async def test_a_peer_purchase_order_is_never_marked_sent(monkeypatch):
+    """Purchase orders became sendable here, but a connected company's sent order is not:
+    only an invoice carries the sent transition, so mark_doc_sent never sees an order."""
+    from celerp_docs import routes
+
+    async def claim(*args, **kwargs):
+        return SimpleNamespace(replay=False, target_id="doc:target", mapping=None)
+    async def marked_sent(*args, **kwargs):
+        raise AssertionError("a peer purchase order reached mark_doc_sent")
+    monkeypatch.setattr(documents, "claim_peer_revision", claim)
+    monkeypatch.setattr(routes, "mark_doc_sent", marked_sent)
+    with pytest.raises(HTTPException) as e:
+        await documents.receive_document(
+            _Session(), grant=_grant(), source_entity_id="doc:source", source_revision=6,
+            data={"doc_type": "purchase_order", "status": "sent",
+                  "line_items": [{"name": "Cable", "quantity": 1, "unit_price": 5}]})
+    assert e.value.status_code == 409
+    assert e.value.detail == t("peer.err_only_invoices_support_sent_document_transition")
+
+
+@pytest.mark.asyncio
 async def test_void_of_a_document_never_copied_is_skipped(monkeypatch):
     """A void of a document these books never took (it was held, for a fund or anything
     else) has nothing to void: it is skipped, so the hold it replaces clears."""

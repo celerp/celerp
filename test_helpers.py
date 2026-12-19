@@ -186,6 +186,21 @@ def make_test_token(
     return f"header.{payload_b64}.sig"
 
 
+@contextmanager
+def patch_item_reads(get_item):
+    """Patch the UI's item reads with one get_item-style mock: the per-item read and the bulk
+    read (api.get_items_metadata, which asks the mock for each id), so a test written for one
+    read keeps working when a route reads a selection in bulk."""
+    from unittest.mock import AsyncMock, patch
+
+    async def bulk(token, ids):
+        return {i: await get_item(token, i) for i in dict.fromkeys(ids)}
+
+    with patch("ui.api_client.get_item", new=get_item), \
+         patch("ui.api_client.get_items_metadata", new=AsyncMock(side_effect=bulk)):
+        yield get_item
+
+
 def assert_not_permitted_redirect(response) -> None:
     """A page the caller's role may not open redirects to the dashboard and hands
     it the one-shot "no access" notice (ui.security.not_permitted_redirect)."""
@@ -597,10 +612,21 @@ async def create_item(client, headers: dict, location_id: str, sku: str = "SKU-P
     return r.json()["id"]
 
 
-async def perm_setup(client, session):
-    """Bootstrap: admin token, manager token, operator token, location_id, item_id."""
+async def set_books_currency(client, headers: dict, currency: str = "USD") -> None:
+    """Set the company's books currency as company setup does."""
+    r = await client.patch("/companies/me/books", headers=headers, json={"currency": currency})
+    assert r.status_code == 200, r.text
+
+
+async def perm_setup(client, session, *, currency: str | None = None):
+    """Bootstrap: admin token, manager token, operator token, location_id, item_id.
+
+    ``currency`` sets the books' currency as company setup does; the assistant refuses
+    every change but setting it until one is set."""
     admin_tok = await register_admin(client)
     admin_h = {"Authorization": f"Bearer {admin_tok}"}
+    if currency is not None:
+        await set_books_currency(client, admin_h, currency)
 
     loc_r = await client.post(
         "/companies/me/locations",

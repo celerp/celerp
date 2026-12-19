@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from celerp.events.engine import find_event_by_idempotency
 from celerp.models.projections import Projection
-from celerp.services.money import round_money, to_decimal
+from celerp.services.money import money_total, round_money, to_decimal
 from ui.i18n import t
 
 
@@ -98,8 +98,8 @@ def validate_source_payments(data: dict) -> list[tuple[int, dict]]:
             p["index"]: round_money(p.get("refunded") or 0, currency)
             for p in incoming
         }
-        total = sum((to_decimal(p["amount"]) - refunded_by_index[i]
-                     for i, p in out), Decimal(0))
+        total = money_total(to_decimal(p["amount"]) - refunded_by_index[i]
+                     for i, p in out)
         if round_money(total, currency) != source_paid:
             raise HTTPException(409, t("peer.err_source_paid_balance_requires_reconciliation"))
         # A fully refunded receipt may remain in history after the paper returns

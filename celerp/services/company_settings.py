@@ -50,6 +50,8 @@ OWNERS: dict[str, str] = {
     "fiscal_year_start": BOOKS,
     "import_vat_recoverable_default": BOOKS,
     "stripe_deposit_account": BOOKS,
+    # The bank account Stripe payouts arrive in, from the Stripe balance (stripe_deposit_account).
+    "stripe_payout_bank": BOOKS,
     "woocommerce_deposit_account": BOOKS,
     # The date the opening balances are stated at: documents dated on or before it are
     # offered as already in them when imported.
@@ -72,8 +74,6 @@ OWNERS: dict[str, str] = {
     "gift_categories": "PUT /companies/me/categories/{category_key}/gift",
     "donor_statement_wording": "PUT /donors/statements/wording",
     "column_prefs": "PATCH /companies/me/column-prefs",
-    # Each user's own list layouts (columns shown, order, widths), keyed by user id.
-    "column_layouts": "PUT /companies/me/column-layouts/{view}",
     "taxes": "PATCH /companies/me/taxes",
     "purchasing_taxes": "PATCH /companies/me/purchasing-taxes",
     "payment_terms": "PATCH /companies/me/payment-terms",

@@ -179,6 +179,24 @@ async def test_a_backup_built_by_older_projection_rules_restores(real_engine, re
     assert state["attributes"] == {"country_of_origin": "Sri Lanka"}
 
 
+async def test_a_backup_holding_a_stale_lot_weight_restores_it_as_recorded(real_engine, real_client, tmp_path,
+                                                                           monkeypatch):
+    """A backup a released Celerp made under projection rules 3, holding a carat lot counted
+    down to 1.5 that still records 2 carat, restores with the lot as its history records it:
+    the rebuild infers no weight, and the lot's net weight reads 1.5 carat (units.item_net_weight)."""
+    from celerp.services.units import DEFAULT_UNITS, build_unit_map, item_net_weight
+
+    _r_env(tmp_path, monkeypatch)
+    _, cid, tok = await _r_source(real_engine)
+    await _r_set_data(real_engine, cid, {"name": "Ruby", "sell_by": "carat", "weight_unit": "carat",
+                                         "quantity": 1.5, "weight": 2})
+    data = await download(real_client, tok)
+    body = _r_created(await restore(real_client, tok, _rules_of(data, 3), mode="new_company"))
+    (restored,) = await _r_rows(real_engine, "projections", uuid.UUID(body["company_id"]))
+    assert (restored["state"]["quantity"], restored["state"]["weight"]) == (1.5, 2)
+    assert item_net_weight(restored["state"], build_unit_map(DEFAULT_UNITS)) == (1.5, "carat")
+
+
 RELEASED = sorted((Path(__file__).parent / "fixtures" / "released_backups").glob("*/*.zip"))
 
 
@@ -189,12 +207,20 @@ def _totals(ledger: list[dict], records: list[dict]) -> tuple:
     return Counter((e["entity_id"], e["event_type"]) for e in ledger), items
 
 
+def _recorded_weights(records: list[dict], backup: list[dict]) -> dict:
+    """Each item's (weight, weight unit), for every item the backup records a weight on."""
+    weighed = {r["entity_id"] for r in backup if r["entity_type"] == "item" and r["state"].get("weight") is not None}
+    return {r["entity_id"]: (r["state"].get("weight"), r["state"].get("weight_unit"))
+            for r in records if r["entity_id"] in weighed}
+
+
 @pytest.mark.parametrize("path", RELEASED, ids=lambda p: f"{p.parent.name}/{p.stem}")
 async def test_a_backup_made_by_a_released_version_restores(real_engine, real_client, tmp_path,
                                                             monkeypatch, path):
     """Every demo company backup a released Celerp made (fixtures/released_backups/<version>/,
     captured from that release by capture.py there) restores at head as a new company with
-    the history and item quantities it holds."""
+    the history and item quantities it holds, and every weight an item records as recorded
+    (a restore never replaces a recorded measurement with one it infers)."""
     import celerp
     from packaging.version import Version
 
@@ -203,11 +229,14 @@ async def test_a_backup_made_by_a_released_version_restores(real_engine, real_cl
     _r_env(tmp_path, monkeypatch)
     _, _, tok = await _r_source(real_engine)
     data = path.read_bytes()
-    held = _totals(*([json.loads(line) for line in _r_table_lines(data, table)]
-                     for table in ("ledger", "projections")))
+    ledger, records = ([json.loads(line) for line in _r_table_lines(data, table)]
+                       for table in ("ledger", "projections"))
+    held = _totals(ledger, records)
     body = _r_created(await restore(real_client, tok, data, mode="new_company"))
     cid = uuid.UUID(body["company_id"])
-    assert _totals(await _r_rows(real_engine, "ledger", cid), await _r_rows(real_engine, "projections", cid)) == held
+    restored = await _r_rows(real_engine, "projections", cid)
+    assert _totals(await _r_rows(real_engine, "ledger", cid), restored) == held
+    assert _recorded_weights(restored, records) == _recorded_weights(records, records)
     assert held[1], "a demo company holds items"
 
 

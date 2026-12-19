@@ -118,12 +118,12 @@ async def test_backend_exports_use_one_streamed_statement(monkeypatch):
             raise AssertionError("export must use one streamed statement")
 
     s = Session()
-    response = await routes.export_docs_csv(filters=routes.DocListFilters(), cols=None, company_id="00000000-0000-0000-0000-000000000001", session=s)
+    response = await routes.export_docs_csv(filters=routes.DocListFilters(), cols=None, company_id="00000000-0000-0000-0000-000000000001", role="owner", settings={}, session=s)
     _ = [chunk async for chunk in response.body_iterator]
     assert s.stream_calls == 1 and s.execute_calls == 0 and s.results[0].closed
 
     s = Session()
-    response = await routes.export_lists_csv(filters=routes.ListIndexFilters(), cols=None, company_id="00000000-0000-0000-0000-000000000001", session=s)
+    response = await routes.export_lists_csv(filters=routes.ListIndexFilters(), cols=None, company_id="00000000-0000-0000-0000-000000000001", role="owner", settings={}, session=s)
     _ = [chunk async for chunk in response.body_iterator]
     assert s.stream_calls == 1 and s.execute_calls == 0 and s.results[0].closed
 

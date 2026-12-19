@@ -44,7 +44,7 @@ from celerp.importers.adapters.manager_io.book import (
     Movement, Settlement, line_account,
 )
 from celerp.importers.schema import CIFMode
-from celerp.services.money import round_money
+from celerp.services.money import money_text, money_total, round_money
 from ui.i18n import t
 
 ZERO = Decimal(0)
@@ -92,7 +92,7 @@ class Ledger:
     @property
     def realized(self) -> Decimal:
         """Exchange differences booked on settlements and notes."""
-        return sum((p.amount for p in self.postings if p.part == "fx" and p.account == FX_GAIN), ZERO)
+        return money_total(p.amount for p in self.postings if p.part == "fx" and p.account == FX_GAIN)
 
     @property
     def opening_key(self) -> str:
@@ -170,8 +170,8 @@ def _settlement_postings(book: Book, s: Settlement) -> list[Posting]:
             other.append(Posting(s.key, "fallback", s.date, book.tax_codes[line.tax_code].account,
                                  -bank_sign * line.base_tax, native=-bank_sign * line.tax))
     if other:
-        native = bank_sign * sum((ln.net + ln.tax for ln in s.other_lines), ZERO)
-        other.append(Posting(s.key, "fallback", s.date, s.bank, -sum((p.amount for p in other), ZERO),
+        native = bank_sign * money_total(ln.net + ln.tax for ln in s.other_lines)
+        other.append(Posting(s.key, "fallback", s.date, s.bank, -money_total(p.amount for p in other),
                              description=s.description, native=native))
     return out + other
 
@@ -212,13 +212,13 @@ def _states(book: Book, keys: set[str]) -> dict[str, DocumentState]:
     for key in keys:
         if key in book.settlements:
             for line in book.settlements[key].party_lines:
-                paid[line.document] += line.net
+                paid[line.document] = money_total((paid[line.document], line.net))
         elif key in book.documents and book.documents[key].applies_to:
             note = book.documents[key]
-            paid[note.applies_to] += note.total
-            paid[key] += note.total
+            paid[note.applies_to] = money_total((paid[note.applies_to], note.total))
+            paid[key] = money_total((paid[key], note.total))
     for key, amount in book.starting_paid().items():
-        paid[key] += amount
+        paid[key] = money_total((paid[key], amount))
     states = {}
     for key in keys & set(book.documents):
         total = book.documents[key].total
@@ -294,7 +294,7 @@ def _unrealized(book: Book, postings: list[Posting]) -> dict | None:
         "as_of": as_of.isoformat() if as_of else None,
         "rates": {book.currencies[c].code: format(r.normalize(), "f") for c, (_, r) in sorted(latest.items())},
         "entries": {k: str(v) for k, v in entries.items()},
-        "net": str(sum(entries.values(), ZERO)),
+        "net": str(money_total(entries.values())),
     }
 
 
@@ -331,11 +331,22 @@ def _install_starting(book: Book, cutover: date | None) -> None:
     day = book.starting_date or cutover
     if day is None:
         raise ScanError(t("migration.err_starting_balances_undated"))
-    lines.append((RETAINED, -sum((amount for _, amount, _ in lines), ZERO), None))
+    lines.append((RETAINED, -money_total(amount for _, amount, _ in lines), None))
     book.journals[STARTING] = Journal(STARTING, day, None, "Starting balances.", None, [
         JournalLine(account, contact, max(amount, ZERO), max(-amount, ZERO), None, max(amount, ZERO),
                     max(-amount, ZERO)) for account, amount, contact in lines if amount], Decimal(1))
     book.names[STARTING] = "StartingBalances"
+
+
+def _check_representable(book: Book, postings: list[Posting], holders: dict[str, str]) -> None:
+    """Celerp keeps a foreign amount only beside its books' amount: a foreign balance or line whose
+    books' amount is zero is refused by name, never migrated at zero."""
+    for p in postings:
+        holder = posting_holder(p, holders)
+        if holder and not p.amount:
+            named = book.accounts.get(holder) or book.contacts[holder]
+            raise ScanError(t("migration.err_export_foreign_only", date=p.date.isoformat(), account=named.name,
+                              amount=money_text(p.native, book.currency_code(holders[holder])), base=book.base_code))
 
 
 def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
@@ -363,7 +374,7 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
         if cutover is not None and s.date <= cutover:
             lines = [ln for ln in lines if ln.document in imported]
         if lines:
-            ledger.settlement_amounts[key] = sum((ln.net for ln in lines), ZERO)
+            ledger.settlement_amounts[key] = money_total(ln.net for ln in lines)
             ledger.allocations[key] = [(ln.document, ln.net) for ln in lines]
 
     if cutover is not None:
@@ -372,18 +383,19 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
         native: dict[tuple[str, str | None], Decimal] = defaultdict(lambda: ZERO)
         for sign, postings in ((1, ledger.postings), (-1, imported_postings)):
             for p in postings:
-                balance[(p.account, p.contact)] += sign * p.amount
-                native[(p.account, p.contact)] += sign * p.native
+                balance[(p.account, p.contact)] = money_total((balance[(p.account, p.contact)], sign * p.amount))
+                native[(p.account, p.contact)] = money_total((native[(p.account, p.contact)], sign * p.native))
         holders = foreign_holders(book)
         ledger.opening = [Posting(ledger.opening_key, "opening", cutover, account, amount, contact=contact,
                                   native=native[(account, contact)] if (contact or account) in holders else amount)
                           for (account, contact), amount in sorted(balance.items(), key=lambda kv: (kv[0][0], kv[0][1] or ""))
-                          if amount]
+                          if amount or ((contact or account) in holders and native[(account, contact)])]
         before = stock(book, [m for m in book.moves if m.date <= cutover])
         ledger.opening_stock = {item: held for item, held in sorted(before.items()) if held[0] or held[1]}
         ledger.moves = [m for m in book.moves if m.date > cutover]
     else:
         ledger.moves = list(book.moves)
         ledger.starting_stock = {item: held for item, held in sorted(book.starting_stock().items())}
+    _check_representable(book, ledger.opening + ledger.imported_postings(), foreign_holders(book))
     ledger.unrealized = _unrealized(book, ledger.postings)
     return ledger

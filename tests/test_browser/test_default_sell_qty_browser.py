@@ -281,11 +281,46 @@ def test_a_refused_unit_change_keeps_the_qty_cell_and_says_what_to_change(page, 
     assert api.get(f"/items/{parcel}").json()["sell_by"] == "carat"
 
 
+def test_a_switch_to_pieces_with_no_piece_count_says_what_to_enter_then_takes_it(page, ui_server, api):
+    # A lot sold by carat that holds no piece count cannot say how many pieces it is: the switch
+    # is refused naming the piece count and the cell asks for the quantity in pieces; Esc leaves
+    # the lot as it was, and once the Pieces cell is set the same switch lands.
+    parcel = _item(api, sell_by="carat", quantity=6)
+    _open(page, ui_server, parcel)
+    settled(page, SCOPE)
+    page.dblclick('td[data-col="quantity"] span.paired-secondary')
+    box = page.locator(f"{EDITING} .combobox-input")
+    box.wait_for(state="visible", timeout=4000)
+    box.fill("piece")
+    box.press("Enter")
+    error = page.locator('td[data-col="quantity"] .cell-error')
+    expect(error).to_contain_text("has no piece count", timeout=6000)
+    expect(error).to_contain_text("Enter its piece count first")
+    assert api.get(f"/items/{parcel}").json()["sell_by"] == "carat"
+    page.locator(f'{EDITING}[data-col="quantity"] input[name=value]').press("Escape")
+    expect(page.locator(EDITING)).to_have_count(0, timeout=6000)
+    settled(page, SCOPE)
+
+    set_cell(page, "pieces", 4, scope=SCOPE)
+    page.dblclick('td[data-col="quantity"] span.paired-secondary')
+    box = page.locator(f"{EDITING} .combobox-input")
+    box.wait_for(state="visible", timeout=4000)
+    box.fill("piece")
+    box.press("Enter")
+    settled(page, SCOPE)
+    deadline = time.monotonic() + 6
+    while api.get(f"/items/{parcel}").json()["sell_by"] != "piece" and time.monotonic() < deadline:
+        time.sleep(0.2)
+    stored = api.get(f"/items/{parcel}").json()
+    assert (stored["sell_by"], stored["quantity"]) == ("piece", 4), stored
+
+
 def test_sell_by_text_matching_several_units_says_to_pick_one_or_add_a_unit(page, ui_server, api):
     """The note under the Sell By half of the Qty cell says what the cell accepts: one of the
     company's units, or a new one added through Add new unit. It never offers an Enter the item
-    write refuses; nothing is saved meanwhile, and a real unit picked after it still saves."""
-    parcel = _item(api)
+    write refuses; nothing is saved meanwhile, and a real unit picked after it asks for the
+    item's quantity in that unit, then saves the unit and that quantity together."""
+    parcel = _item(api, sell_by="liter")
     _open(page, ui_server, parcel)
     settled(page, SCOPE)
     page.dblclick('td[data-col="quantity"] span.paired-secondary')
@@ -297,13 +332,96 @@ def test_sell_by_text_matching_several_units_says_to_pick_one_or_add_a_unit(page
     box.press("Tab")
     note = page.locator(f"{EDITING} .combobox-note")
     expect(note).to_have_text("Pick one of your units, or add a new one with Add new unit.")
-    assert patches == [] and api.get(f"/items/{parcel}").json()["sell_by"] == "carat"
-    box.fill("gram")
+    assert patches == [] and api.get(f"/items/{parcel}").json()["sell_by"] == "liter"
+    box.fill("meter")
     box.press("Enter")
+    qty = page.locator(f'{EDITING}[data-col="quantity"] input[name=value]')
+    qty.wait_for(state="visible", timeout=6000)
+    expect(page.locator('td[data-col="quantity"] .cell-error')).to_contain_text("quantity in meter")
+    qty.fill("4")
+    qty.press("Enter")
     deadline = time.monotonic() + 6
-    while api.get(f"/items/{parcel}").json()["sell_by"] != "gram" and time.monotonic() < deadline:
+    while api.get(f"/items/{parcel}").json()["sell_by"] != "meter" and time.monotonic() < deadline:
         time.sleep(0.2)
-    assert api.get(f"/items/{parcel}").json()["sell_by"] == "gram"
+    stored = api.get(f"/items/{parcel}").json()
+    assert (stored["sell_by"], stored["quantity"]) == ("meter", 4), stored
+
+
+def _pick_sell_unit(page, unit: str):
+    settled(page, SCOPE)
+    page.dblclick('td[data-col="quantity"] span.paired-secondary')
+    box = page.locator(f"{EDITING} .combobox-input")
+    box.wait_for(state="visible", timeout=4000)
+    box.fill(unit)
+    box.press("Enter")
+
+
+def _wait_sell_by(api, item_id: str, unit: str, timeout: float = 6.0) -> dict:
+    deadline = time.monotonic() + timeout
+    while api.get(f"/items/{item_id}").json()["sell_by"] != unit and time.monotonic() < deadline:
+        time.sleep(0.2)
+    return api.get(f"/items/{item_id}").json()
+
+
+def test_moving_a_lot_onto_another_weight_unit_keeps_its_numbers(page, ui_server, api):
+    """Picking gram for a carat lot in the Sell By half of the Qty cell is a unit correction,
+    not a conversion: it saves gram at once with the quantity, cost and price as they were, and
+    asks for no quantity."""
+    parcel = _item(api, quantity=2.5, cost_price=40, retail_price=90)
+    _open(page, ui_server, parcel)
+    _pick_sell_unit(page, "gram")
+    stored = _wait_sell_by(api, parcel, "gram")
+    expect(page.locator(EDITING)).to_have_count(0, timeout=6000)
+    expect(page.locator('td[data-col="quantity"] .cell-error')).to_have_count(0)
+    assert (stored["sell_by"], stored["quantity"], stored["cost_price"], stored["retail_price"]) == (
+        "gram", 2.5, 40, 90)
+
+
+def test_moving_a_lot_off_its_weight_unit_asks_for_its_quantity_in_the_new_unit(page, ui_server, api):
+    """Picking piece for a carat lot changes what the quantity counts (2.5 carat is not 2.5
+    pieces), so the Qty cell asks for the lot's quantity in piece right there and saves the unit
+    and that quantity together; Esc instead leaves the lot as it was."""
+    parcel = _item(api, quantity=2.5)
+    _open(page, ui_server, parcel)
+    for typed, expected in ((None, ("carat", 2.5)), ("3", ("piece", 3))):
+        _pick_sell_unit(page, "piece")
+        qty = page.locator(f'{EDITING}[data-col="quantity"] input[name=value]')
+        qty.wait_for(state="visible", timeout=6000)
+        expect(page.locator('td[data-col="quantity"] .cell-error')).to_contain_text("give its quantity with the change of unit")
+        assert api.get(f"/items/{parcel}").json()["sell_by"] == "carat"
+        if typed is None:
+            qty.press("Escape")
+        else:
+            qty.fill(typed)
+            qty.press("Enter")
+            _wait_sell_by(api, parcel, "piece")
+        expect(page.locator(EDITING)).to_have_count(0, timeout=6000)
+        stored = api.get(f"/items/{parcel}").json()
+        assert (stored["sell_by"], stored["quantity"]) == expected
+
+
+def test_moving_a_lot_onto_a_weight_unit_it_holds_no_weight_in_asks_for_its_quantity_in_that_unit(page, ui_server, api):
+    """Picking gram for a lot sold by the liter, which holds no weight in gram, in the Sell By
+    half of the Qty cell asks for the lot's quantity in gram right there, and saves the unit and
+    that quantity together; Esc instead leaves the lot as it was. A quantity is never carried
+    across units unconverted."""
+    parcel = _item(api, sell_by="liter", quantity=2.5)
+    _open(page, ui_server, parcel)
+    for typed, expected in ((None, ("liter", 2.5)), ("0.5", ("gram", 0.5))):
+        _pick_sell_unit(page, "gram")
+        qty = page.locator(f'{EDITING}[data-col="quantity"] input[name=value]')
+        qty.wait_for(state="visible", timeout=6000)
+        expect(page.locator('td[data-col="quantity"] .cell-error')).to_contain_text("quantity in gram")
+        assert api.get(f"/items/{parcel}").json()["sell_by"] == "liter"
+        if typed is None:
+            qty.press("Escape")
+        else:
+            qty.fill(typed)
+            qty.press("Enter")
+            _wait_sell_by(api, parcel, "gram")
+        expect(page.locator(EDITING)).to_have_count(0, timeout=6000)
+        stored = api.get(f"/items/{parcel}").json()
+        assert (stored["sell_by"], stored["quantity"]) == expected
 
 
 @pytest.mark.parametrize("field, stored, opener", [
@@ -482,7 +600,7 @@ def test_the_scan_bar_names_the_placed_quantity(page, ui_server, api):
     inp.press("Enter")
     page.locator("#scan-bar-add").click()
     page.wait_for_function(
-        "() => /\\u2713/.test(document.querySelector('.scan-bar-status')?.textContent || '')", timeout=8000)
+        "() => document.querySelector('.scan-bar-status svg[data-status-icon=\"check\"]') !== null", timeout=8000)
     status = page.locator(".scan-bar-status").inner_text()
     assert sku in status and "0.60" in status and "carat" in status, status
     [line] = api.get(f"/docs/{doc_id}").json()["line_items"]

@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
+from celerp.services.money import to_decimal
+
 VARINT, FIXED64, LENGTH, FIXED32 = 0, 1, 2, 5
 
 
@@ -206,7 +208,7 @@ def read_decimal(msg: Message) -> Decimal:
     if scale > _MAX_DECIMAL_SCALE:
         raise DecodeError("Decimal scale exceeds 28.")
     magnitude = (hi << 64) | lo
-    value = Decimal(magnitude).scaleb(-scale)
+    value = to_decimal(magnitude).scaleb(-scale)
     return -value if sign_scale & 1 else value
 
 

@@ -297,7 +297,8 @@ _CHANGES = {
 
 @pytest.mark.parametrize("change", sorted(_CHANGES))
 @pytest.mark.parametrize("kind,lasts", [*((k, False) for k in SUMMARY_KINDS),
-                                        *((k, True) for k in ("send_pending", "billing_lapsed", "sending_lapsed"))])
+                                        *((k, True) for k in ("send_pending", "billing_lapsed", "sending_lapsed",
+                                                                         "owner_change_held"))])
 async def test_mark_as_read_marks_exactly_the_rows_the_page_showed(client, session, monkeypatch, kind, lasts, change):
     """Generated over every summary kind and every change to a row between the page being read
     and Mark as read pressed on it: only a row the page showed, as it showed it, is marked read;

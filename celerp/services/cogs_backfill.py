@@ -26,6 +26,7 @@ manually from the notification.
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 
 from fastapi import HTTPException
 from sqlalchemy import select
@@ -36,6 +37,7 @@ from celerp.models.company import Company
 from celerp.models.projections import Projection
 from celerp.notifications import service as notification_service
 from celerp.services.company_lock import lock_company
+from celerp.services.money import money_display, money_total, to_decimal, to_float
 from celerp.services.account_roles import LotOriginError, line_has_role, line_roles
 
 log = logging.getLogger(__name__)
@@ -73,7 +75,7 @@ def _has_posted_cogs(settings: dict, je_states: list[dict]) -> bool | None:
         if state.get("status") != "posted":
             continue
         for entry in state.get("entries", []):
-            if not float(entry.get("debit") or 0) > 0:
+            if not to_float(entry.get("debit") or 0) > 0:
                 continue
             if line_has_role(settings, entry, AccountRole.COGS):
                 return True
@@ -154,13 +156,13 @@ def _notice_parts(c: dict) -> list[dict]:
         return refusal(f"{_NOTICE}.{key}", t(f"{_NOTICE}.{key}", "en", **params), **params)
 
     posted = c["posted"]
-    parts = [part("posted_one" if posted == 1 else "posted_many", count=posted, total=f"{c['total']:.2f}")]
+    parts = [part("posted_one" if posted == 1 else "posted_many", count=posted, total=money_display(c["total"], None))]
     return parts + [part(key, count=c[key]) for key in _OPTIONAL_PARTS if c[key]]
 
 
-def _count_posted(c: dict, cogs: float, ts) -> None:
+def _count_posted(c: dict, cogs, ts) -> None:
     c["posted"] += 1
-    c["total"] += cogs
+    c["total"] = money_total((c["total"], to_decimal(cogs)))
     day = str(ts)[:10] if ts else None
     if day:
         if c["earliest"] is None or day < c["earliest"]:
@@ -227,7 +229,7 @@ async def run_cogs_backfill(session) -> dict:
         doc_jes.setdefault((je.company_id, doc_id), {})[suffix] = je.state or {}
 
     def counts() -> dict:
-        return {"posted": 0, "total": 0.0, "zero_cost": 0, "deferred": 0, "older_stock": 0,
+        return {"posted": 0, "total": Decimal(0), "zero_cost": 0, "deferred": 0, "older_stock": 0,
                 "errored": 0, "skipped": 0, "earliest": None, "latest": None}
 
     # What earlier boots posted, so a retry's notice counts every invoice posted so far.
@@ -235,7 +237,7 @@ async def run_cogs_backfill(session) -> dict:
     for (company_id, _doc_id), je_by_suffix in doc_jes.items():
         backfill = je_by_suffix.get(_BACKFILL_SUFFIX)
         if backfill and backfill.get("status") == "posted":
-            cogs = sum(float(e.get("debit") or 0) for e in backfill.get("entries", []))
+            cogs = money_total(e.get("debit") for e in backfill.get("entries", []))
             _count_posted(earlier.setdefault(company_id, counts()), cogs, backfill.get("ts"))
 
     # Every company a doc may post for is locked up front, in id order: a posting takes its
@@ -322,7 +324,7 @@ async def run_cogs_backfill(session) -> dict:
         before = earlier.get(company_id)
         if before:
             c["posted"] += before["posted"]
-            c["total"] += before["total"]
+            c.update(total=money_total((c["total"], before["total"])))
             days = [d for d in (c["earliest"], c["latest"], before["earliest"], before["latest"]) if d]
             c["earliest"], c["latest"] = (min(days), max(days)) if days else (None, None)
         if any(c[key] for key in totals):

@@ -372,3 +372,25 @@ async def test_an_untouched_form_shows_proposals_but_submits_only_authoritative_
         await _finalize(context, monkeypatch, {"roles": {r: c for r, c in submitted.items() if c}})
     assert exc.value.status_code == 409
     assert (await _company(context)).is_migration_staged
+
+
+@pytest.mark.asyncio
+async def test_an_invoice_paid_online_makes_the_online_payment_accounts_needed(session):
+    """An invoice holding a payment taken by Stripe needs the fee and dispute accounts; one
+    paid by hand does not."""
+    from datetime import datetime, timezone
+
+    from celerp.models.projections import Projection
+    from celerp.services.payments import STRIPE
+
+    context = await _staged_context(session)
+    await _import_chart(context)
+    online = {"online_payment_fees", "disputed_payments", "payment_dispute_losses"}
+    session.add(Projection(company_id=context.company_id, entity_id="doc:by-hand", entity_type="doc", version=1,
+                           updated_at=datetime.now(timezone.utc), state={"doc_type": "invoice", "payments": [{"method": "bank_transfer", "amount": 10}]}))
+    await session.flush()
+    assert not online & {r for r, row in (await _readiness(context)).items() if row["required"]}
+    session.add(Projection(company_id=context.company_id, entity_id="doc:online", entity_type="doc", version=1,
+                           updated_at=datetime.now(timezone.utc), state={"doc_type": "invoice", "payments": [{"method": STRIPE, "amount": 10}]}))
+    await session.flush()
+    assert online <= {r for r, row in (await _readiness(context)).items() if row["required"]}

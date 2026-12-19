@@ -22,6 +22,8 @@ from pathlib import Path
 
 import openpyxl
 
+from celerp.importers.adapters.exports.steps import CURRENCY_QUESTION, bank_question_key
+
 COMPANY = "Harbour Lane Supplies Ltd"
 BASE = "GBP"
 YEARS = (2023, 2024, 2025)
@@ -29,6 +31,11 @@ END = date(2025, 12, 31)
 CENT = Decimal("0.01")
 ZERO = Decimal(0)
 BATCH = 500
+
+# Each bank account's currency. Xero's chart does not state it, nor the currency the books are kept
+# in, so the import asks them all (MAPPINGS holds the answers).
+BANKS = {"090": BASE, "091": "USD", "092": BASE}
+MAPPINGS = {CURRENCY_QUESTION: BASE, **{bank_question_key(code): currency for code, currency in BANKS.items()}}
 
 # code, name, Xero type, tax code
 CHART = [

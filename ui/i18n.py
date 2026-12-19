@@ -176,13 +176,13 @@ def sentence(key: str, lang: str | None = None, **params) -> str:
     return t(key, lang, **{k: _day_param(v) for k, v in params.items()})
 
 
-def list_text(items, lang: str | None = None) -> str:
-    """Names listed in running text with the locale's own separator and conjunction
-    ("A, B and C"), never a hardcoded English word."""
+def list_text(items, lang: str | None = None, *, conjunction: str = "and") -> str:
+    """Names listed in running text with the locale's own separator and *conjunction*
+    (``"and"``: "A, B and C"; ``"or"``: "A, B or C"), never a hardcoded English word."""
     items = list(items)
     if len(items) < 2:
         return "".join(items)
-    return t("list.and", lang, items=t("list.separator", lang).join(items[:-1]), last=items[-1])
+    return t(f"list.{conjunction}", lang, items=t("list.separator", lang).join(items[:-1]), last=items[-1])
 
 
 _JS_SPECIAL = re.compile(r"[.*+?^${}()|[\]\\/]")
@@ -370,6 +370,20 @@ def doc_type_label(dt: str) -> str:
     return t(key) if key else dt.replace("_", " ").title()
 
 
+def doc_ref_label(doc: dict | None, doc_id: str | None = None) -> str:
+    """What a document is called to a reader: its number, or, while it has none, its type and
+    whether it is a draft ("Invoice (Draft)"); never its internal id while it exists. A document
+    that cannot be found (``doc`` None) has no state to show, so it reads as its id ``doc_id``,
+    or plainly as a document."""
+    if doc is None:
+        return str(doc_id) if doc_id else t("contacts.doc_ref_fallback")
+    if number := doc.get("doc_number") or doc.get("ref_id"):
+        return str(number)
+    kind = doc_type_label(doc["doc_type"]) if doc.get("doc_type") else t("contacts.doc_ref_fallback")
+    state = t("status.draft") if (doc.get("status") or "draft") == "draft" else t("documents.unnumbered")
+    return f"{kind} ({state})"
+
+
 # Why a run needs reconciling, as the server records it, in the user's language.
 _RECONCILE_REASONS = {
     "books disagree": "manufacturing.reconcile_reason_books_disagree",
@@ -465,7 +479,8 @@ def _refusal_param(name: str, value):
     ``doc_status`` as a document status, each only when the value is an enum slug (a
     file type such as ".pdf" or a name reads as written); ``reason``
     as why a production run waits for reconciling; ``doc_type`` as its label; ``countries``
-    (a list of codes) as their names; any ISO day
+    (a list of codes) as their names; ``currencies`` (a list of codes) as one choice, each
+    once; any ISO day
     as a date (date_text)."""
     from ui.components.table import display_enum
 
@@ -487,6 +502,8 @@ def _refusal_param(name: str, value):
         return ", ".join(role_label(str(r), str(r).replace("_", " ")) for r in value)
     if name == "reason":
         return reconcile_reason(str(value))
+    if name == "currencies" and isinstance(value, list):
+        return list_text(dict.fromkeys(str(v).upper() for v in value), conjunction="or")
     if name == "countries" and isinstance(value, list):
         from celerp.tax_regimes import country_names
         return country_names(value)
@@ -568,13 +585,18 @@ def set_lang(lang: str) -> None:
 
 
 @contextmanager
-def english():
-    """Read text in English inside the block, whatever the request's language."""
-    token = _current_lang.set("en")
+def language(lang: str | None):
+    """Read text in ``lang`` inside the block (the context language when None)."""
+    token = _current_lang.set(lang or _current_lang.get())
     try:
         yield
     finally:
         _current_lang.reset(token)
+
+
+def english():
+    """Read text in English inside the block, whatever the request's language."""
+    return language("en")
 
 
 def current_lang() -> str:

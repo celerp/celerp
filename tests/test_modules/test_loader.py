@@ -75,14 +75,20 @@ def _preserved_sys_modules(prefixes: list[str]):
     remove whatever the test imported and restore the originals. Evicting
     without restoring breaks later tests: mock.patch by import path would
     re-import a FRESH module object while the app under test still calls
-    functions from the original namespace, so the patch lands on a dead copy."""
+    functions from the original namespace, so the patch lands on a dead copy.
+    A submodule first imported during the test is also bound as an attribute of
+    its restored package; that binding goes too, or `from pkg import sub` would
+    hand a later test the dead copy while `import pkg.sub` loads a fresh one."""
     saved = {k: v for k, v in sys.modules.items() if any(p in k for p in prefixes)}
     try:
         yield
     finally:
         for k in list(sys.modules.keys()):
             if any(p in k for p in prefixes):
-                sys.modules.pop(k, None)
+                dropped = sys.modules.pop(k, None)
+                parent, _, child = k.rpartition(".")
+                if k not in saved and parent in saved and getattr(saved[parent], child, None) is dropped:
+                    delattr(saved[parent], child)
         sys.modules.update(saved)
 
 

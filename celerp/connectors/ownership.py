@@ -587,18 +587,23 @@ STORE_PROOF_SAMPLE = 20
 STORE_PROOF_TIMEOUT_S = 10
 
 
-async def _bound(session: AsyncSession, company_id, connector, store_handle: str) -> bool:
-    """Whether this connection is already bound to ``store_handle`` (an unlocked read)."""
+async def bound_store(session: AsyncSession, company_id, connector_name: str) -> str | None:
+    """The store this company's connection is bound to (its established binding, an unlocked
+    read), None when the current connection has bound none yet."""
     from celerp.models.connector_source import ConnectorSource
 
-    key = (str(uuid.UUID(str(company_id))), connector.name)
+    key = (str(uuid.UUID(str(company_id))), connector_name)
     source = await session.get(ConnectorSource, key, populate_existing=True)
     config_id = await session.scalar(sa.select(ConnectorConfig.id).where(
         ConnectorConfig.company_id == key[0],
-        ConnectorConfig.connector == connector.name,
+        ConnectorConfig.connector == connector_name,
     ))
-    return (source is not None and source.store_handle == store_handle
-            and source.config_id == config_id)
+    return source.store_handle if source is not None and source.config_id == config_id else None
+
+
+async def _bound(session: AsyncSession, company_id, connector, store_handle: str) -> bool:
+    """Whether this connection is already bound to ``store_handle`` (an unlocked read)."""
+    return await bound_store(session, company_id, connector.name) == store_handle
 
 
 async def _store_samples(session: AsyncSession, company_id, connector) -> tuple[list[tuple[str, dict]], str | None]:

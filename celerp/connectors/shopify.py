@@ -22,7 +22,7 @@ from typing import Any
 import httpx
 
 from celerp.connectors.http import RateLimitedClient, raise_for_store_status
-from celerp.connectors.util import money
+from celerp.connectors.execution import stored_line
 from celerp.connectors.images import pull_store_files, retry_unpulled_files
 from celerp.connectors.base import (
     ConnectorBase,
@@ -39,6 +39,7 @@ from celerp.connectors.base import (
 import celerp.connectors.upsert as _upsert
 from ui.i18n import t
 from celerp.modules.boundary import needs_modules
+from celerp.services.money import to_float
 
 log = logging.getLogger(__name__)
 
@@ -142,7 +143,7 @@ class ShopifyConnector(ConnectorBase):
         try:
             products = await self._store_products(ctx, since)
         except (httpx.HTTPStatusError, ValueError) as exc:
-            result.errors = [f"Shopify API error: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
 
         for remote in products:
@@ -157,7 +158,6 @@ class ShopifyConnector(ConnectorBase):
                 sale_price=remote.price,
                 quantity=float(remote.extra["inventory_quantity"] or 0),
                 seed_quantity=remote.extra["inventory_management"] == "shopify",
-                sell_by="piece",
             )
             if entity_id is None:
                 continue
@@ -190,7 +190,7 @@ class ShopifyConnector(ConnectorBase):
                 out.append(RemoteProduct(
                     key=f"{product['id']}:{variant['id']}", product_id=str(product["id"]),
                     variation_id=str(variant["id"]), sku=(variant.get("sku") or "").strip(),
-                    name=name, description=None, price=money(variant.get("price")),
+                    name=name, description=None, price=to_float(variant.get("price"), tolerant=True),
                     modified=_when(variant.get("updated_at") or product.get("updated_at")),
                     stock=(float(variant.get("inventory_quantity") or 0)
                            if variant.get("inventory_management") == "shopify" else None),
@@ -211,7 +211,7 @@ class ShopifyConnector(ConnectorBase):
         return [RemoteOrder(
             id=str(o["id"]), number=str(o.get("name") or o["id"]),
             status=str(o.get("financial_status") or ""), created=_when(o.get("created_at")),
-            total=money(o.get("total_price")), currency=o.get("currency"), posts=False,
+            total=to_float(o.get("total_price"), tolerant=True), currency=o.get("currency"), posts=False,
         ) for o in orders]
 
     @staticmethod
@@ -252,7 +252,7 @@ class ShopifyConnector(ConnectorBase):
                 params["created_at_min"] = orders_from.isoformat()
             orders = await self._paginate(ctx, "/orders.json", "orders", params=params)
         except (httpx.HTTPStatusError, ValueError) as exc:
-            result.errors = [f"Shopify API error: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
 
         for order in orders:
@@ -281,14 +281,14 @@ class ShopifyConnector(ConnectorBase):
         try:
             customers = await self._paginate(ctx, "/customers.json", "customers", params={"updated_at_min": since.isoformat()} if since else None)
         except (httpx.HTTPStatusError, ValueError) as exc:
-            result.errors = [f"Shopify API error: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
 
         for customer in customers:
             try:
                 result.record(await _upsert.upsert_contact_from_shopify(ctx.company_id, customer))
             except Exception as exc:
-                errors.append(f"Customer {customer.get('id')}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Customer {customer.get('id')}"))
 
         result.errors = errors or None
         return result
@@ -309,7 +309,7 @@ class ShopifyConnector(ConnectorBase):
         try:
             items = await _upsert.list_items_with_external_id(ctx.company_id, platform="shopify")
         except Exception as exc:
-            result.errors = [f"Failed to load inventory: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Failed to load inventory")]
             return result
 
         async with RateLimitedClient(require_execution=True) as client:
@@ -332,7 +332,7 @@ class ShopifyConnector(ConnectorBase):
                     resp.raise_for_status()
                     result.updated += 1
                 except Exception as exc:
-                    errors.append(f"Item {item.get('sku')}: {exc}")
+                    errors.append(stored_line(exc, self.name, f"Item {item.get('sku')}"))
 
         result.errors = errors or None
         log.info(
@@ -360,7 +360,7 @@ class ShopifyConnector(ConnectorBase):
         try:
             items = await _upsert.list_items_modified_since_last_sync(ctx.company_id, platform="shopify")
         except Exception as exc:
-            result.errors = [f"Failed to load items: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Failed to load items")]
             return result
 
         async with RateLimitedClient(require_execution=True) as client:
@@ -381,7 +381,7 @@ class ShopifyConnector(ConnectorBase):
                 try:
                     _raise_for_status(await client.put(url, headers=_headers(ctx), json={"product": fields}))
                 except Exception as exc:
-                    errors.append(f"Product {product_id}: {exc}")
+                    errors.append(stored_line(exc, self.name, f"Product {product_id}"))
                     continue
                 result.updated += 1
 
@@ -408,7 +408,7 @@ class ShopifyConnector(ConnectorBase):
                 try:
                     await _upsert.record_link_push(ctx, self.name, item, link, {"media_ids": media_ids})
                 except Exception as exc:
-                    errors.append(f"Product {product_id}: {exc}")
+                    errors.append(stored_line(exc, self.name, f"Product {product_id}"))
 
         result.errors = errors or None
         result.attention = attention

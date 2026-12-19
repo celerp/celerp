@@ -47,7 +47,7 @@ import zipfile
 import zlib
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from decimal import Context, Decimal
+from decimal import Context
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -63,6 +63,7 @@ from celerp.json_text import dump_json
 from celerp.importers.tabular import ZIP_ERRORS, open_zip_member, zip_directory_fits
 from celerp.migrations.compatibility import is_newer_than_running, running_version
 from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
+from celerp.services.money import to_decimal
 from celerp.models.accounting import UserCompany
 from celerp.models.company import Company, Location, User
 from celerp.modules.importer import TABLE_NAME, InstalledModules, installed_modules
@@ -132,7 +133,7 @@ EXCLUDED_TABLES = {
 
 # Settings that describe this installation or its people, not the business.
 DROPPED_SETTINGS = frozenset({
-    "ai_memory", "reorder_alert_email", "column_prefs", "column_layouts",
+    "ai_memory", "reorder_alert_email", "column_prefs",
     "pay_tip_shown", "reorder_last_scan_at", "restored_backup", "lineage_id", "firm_locks",
     "subscription_summary_ack",
 }) | SET_BY_KEYS
@@ -529,7 +530,7 @@ def _dump_rows(rows: list[dict]) -> str:
 
 def _number(spelled: str) -> str:
     """A number by its exact value, whatever its spelling: 0.00, 0.0 and 0 are one value."""
-    value = Decimal(spelled)
+    value = to_decimal(spelled)
     if not value:
         return "\x000"
     return "\x00" + str(value.normalize(Context(prec=max(len(value.as_tuple().digits), 1))))
@@ -876,10 +877,10 @@ class BackupFile:
 
     def summary(self) -> dict:
         m = self.manifest
-        tables = {t: meta["rows"] for t, meta in m["tables"].items()}
+        row_counts = {t: meta["rows"] for t, meta in m["tables"].items()}
         return {
             "backup_id": m["backup_id"], "company_name": m["company"]["name"], "created_at": m["created_at"],
-            "records": sum(tables.values()), "tables": tables, "attachments": len(m["attachments"]),
+            "records": sum(row_counts.values()), "tables": row_counts, "attachments": len(m["attachments"]),
             "provenance": m.get("provenance"),
         }
 
@@ -1781,13 +1782,14 @@ async def _check_replay(session: AsyncSession, company_id, *, rebuild: bool) -> 
     produces exactly the records the backup holds. The replay itself is undone, so the
     restored records keep their own times and versions. A backup whose records were built
     by older projection rules (``rebuild``) keeps the replay instead, as an upgraded
-    database does (run_upgrade_guard)."""
+    database does (run_upgrade_guard), each record keeping the amounts its journal was
+    booked from (ProjectionEngine.rebuild keep_booked)."""
     from celerp.projections.engine import ProjectionEngine
     restored = await _projection_states(session, company_id)
     # Taken outside the savepoint, so the replay's rollback keeps the lock.
     await lock_company(session, company_id)
     if rebuild:
-        await ProjectionEngine.rebuild(session, company_id)
+        await ProjectionEngine.rebuild(session, company_id, keep_booked=True)
         await session.flush()
         return
     savepoint = await session.begin_nested()
@@ -2048,8 +2050,10 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             team = await _add_team(session, new_id, team_to_add) if team_to_add else 0
             if replacing is not None:
                 # Last, once its team has the new company, so no one is signed out by it.
-                closure, task_id = await _reset_replaced(session, target, replacing.typed_name, user.id,
-                                                         target_role)
+                done = await _reset_replaced(session, target, replacing.typed_name, user.id, target_role)
+                closure, task_id = done.closure, done.task_id
+            # Last, once the replaced company's payments went back to the unmatched list.
+            await payments.relink_restored(session, new_id)
             await session.commit()
             if replacing is not None:
                 replacing.committed = True
@@ -2065,6 +2069,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             raise
         try:
             await _settle_replaced(session, closure, task_id)
+            await payments.release_relinked()
             # The restore has committed: rewriting the load set's mirror never undoes it.
             await commit_with_load_set(session, activated=[])
             if stored:
@@ -2239,7 +2244,8 @@ async def _check_replacing(session: AsyncSession, replacing: _Replacing, user_id
         raise BackupError(403, t(REPLACE_OWNER_ONLY, company=company.name), "not_owner")
     act_for(session, company.id, user_id, role, LIFECYCLE)
     await lock_company(session, company.id)
-    await payments.lock_recorded_unmatched(session, company.id)  # put back by the replace, before its rows
+    # Put back by the replace, and those waiting the restored company may hold (relink_restored), before its rows.
+    await payments.lock_recorded_unmatched(session, company.id, waiting=True)
     from celerp.services.company_reset import hold_member_sessions
     await hold_member_sessions(session, company.id)  # the replace's reset takes them before its rows
     if replacing.typed_name != company.name:
@@ -2297,8 +2303,8 @@ async def _as_kept(session: AsyncSession, company: Company, kept: dict) -> bool:
 
 async def _reset_replaced(session: AsyncSession, company: Company, typed_name: str, user_id, role: str):
     """Delete the replaced company in the restore's transaction, acting for it again as
-    the caller whose *role* _check_replacing judged; its payment closure and cleanup task,
-    for after the transaction ends."""
+    the caller whose *role* _check_replacing judged; its payment closure and cleanup task
+    (company_reset.Reset), for after the transaction ends."""
     from celerp.services import company_reset
     act_for(session, company.id, user_id, role, LIFECYCLE)
     try:
@@ -2307,7 +2313,7 @@ async def _reset_replaced(session: AsyncSession, company: Company, typed_name: s
         refused = BackupError(exc.status, exc.detail, "not_replaced")
         refused.closure = exc.closure
         raise refused from exc
-    return done.closure, done.task_id
+    return done
 
 
 async def _settle_replaced(session: AsyncSession, closure, task_id) -> None:

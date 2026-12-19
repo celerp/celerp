@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import CONSIGNOR_FIELD, CONSIGNOR_PAYABLE_FIELD, LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, refusal
 from celerp.models.company import Company
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS
+from celerp.services.units import SEALED_NET_WEIGHT
 from celerp.services.pricing import PRICE_LISTS_FALLBACK, is_cost_list_name, is_derived, price_key, price_lists_in
 from ui.i18n import field_label_key
 
@@ -34,14 +35,16 @@ AMOUNT_ITEM_KEYS: frozenset[str] = frozenset({"quantity", "weight", "pieces", "g
 
 # Item keys only the app's own item events write: the cost components derived from cost_total
 # and landed cost, reservation and fulfilment counters, lineage and document links, files, the
-# lot's inventory account, consignor payable, consignor and books state, ownership, expiry and catalog aliases. A create, an
+# lot's inventory account, consignor payable, consignor and books state, ownership, expiry, catalog aliases and the
+# net-weight record the event writer seals (units.SEALED_NET_WEIGHT). A create, an
 # import or an edit may set cost_total and the prices (permission-gated), never these.
 SYSTEM_ITEM_KEYS: frozenset[str] = COST_DERIVED_ITEM_KEYS | {
     "entity_id", "company_id", "reserved_quantity", "quantity_fulfilled",
-    "children", "child_skus", "merged_into", "split_from", "transformed_from", "returned_from", "transformed_into",
+    "children", "child_skus", "merged_into", "merged_from", "split_from", "transformed_from", "returned_from", "transformed_into",
     "fulfilled_for_docs", "status_doc_id", "status_doc_number", "status_line_entity_id",
     "manufacturing_order_id", "files", "attachments", "preview_image_id",
     LOT_ACCOUNT_FIELD, CONSIGNOR_PAYABLE_FIELD, CONSIGNOR_FIELD, ON_BOOKS_FIELD, "consignment_flag", "is_expired", "_catalog_sku_aliases",
+    SEALED_NET_WEIGHT,
 }
 
 
@@ -58,6 +61,45 @@ def reject_system_item_fields(data: dict) -> None:
             "item.app_owned_fields",
             f"These fields are set by the app and cannot be entered: {fields}. Remove them and try again.",
             fields=fields))
+
+
+def out_of_category_keys(settings: dict, category: str) -> set[str]:
+    """The category attributes an item of ``category`` does not define: keys some other
+    category's schema defines that neither the item schema nor ``category``'s own schema
+    does. Empty for an item with no category or a category with no schema, as the
+    inventory table resolves its cells. The one rule behind the write refusal
+    (refuse_out_of_category_attributes) and the inventory table's not-applicable cells."""
+    schemas = all_category_schemas(settings)
+    own = schemas.get(category) if category else None
+    if not isinstance(own, list):
+        return set()
+    return (set(union_category_attr_keys(schemas)) - {f["key"] for f in effective_field_schema(settings)}
+            - {f.get("key") for f in own})
+
+
+def out_of_category_refusal(category: str, attributes: str) -> dict:
+    """The refusal for values of ``attributes`` on an item of ``category``, as the write
+    boundary sends it and the inventory table shows it on a not-applicable cell."""
+    return refusal(
+        "item.attribute_not_in_category",
+        f"The {category} category has no {attributes} attribute. Add it to {category} in "
+        f"Settings > Inventory > Categories, or leave it empty.",
+        attributes=attributes, category=category)
+
+
+def refuse_out_of_category_attributes(settings: dict, after: dict, held: list[dict]) -> None:
+    """Refuse an item write that gives a category attribute (out_of_category_keys) a value
+    the item's resulting category does not define. A value one of ``held`` (the item's
+    attributes before the write, or those of the lots a new lot came from) already carries
+    passes, and an empty value always does, so an item holding such a value from before
+    keeps taking every other edit and can always be cleared. Called for every live item
+    write (events.engine._item_applied)."""
+    category = after.get("category") or ""
+    attrs = after.get("attributes") or {}
+    bad = sorted(k for k in out_of_category_keys(settings, category) & attrs.keys()
+                 if attrs[k] not in (None, "") and all(h.get(k) != attrs[k] for h in held))
+    if bad:
+        raise HTTPException(status_code=422, detail=out_of_category_refusal(category, ", ".join(bad)))
 
 # Fields whose edit is gated by edit_inventory_amounts. Superset of the numeric
 # amount keys with sell_by added: changing the sell unit rewrites quantity, so it

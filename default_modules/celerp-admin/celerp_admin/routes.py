@@ -41,6 +41,7 @@ from celerp.projections.engine import ProjectionEngine
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import lock_company
 from celerp.services.permissions import carry_authority, require_permission
+from celerp.services.money import money_text, money_total, to_decimal, to_float, to_stored_float
 from celerp.services.je_keys import je_idempotency_key, je_void_data
 from celerp.services.physical_codes import physical_code_conflicts
 from ui.i18n import refusal_text
@@ -81,13 +82,14 @@ def _refusal_reason(exc: HTTPException) -> str:
     return refusal_text(exc.detail) or str(exc.detail)
 
 
-async def _repair_one(session: AsyncSession, detail: dict, label: str, emit) -> bool:
-    """Run one repair on its own savepoint: a refusal or an unexpected error is reported on
-    *detail* and undoes only that repair's writes, never the run's other repairs. An
-    unexpected error is logged with *label* and the exception, never shown in the reply."""
+async def _repair_one(session: AsyncSession, detail: dict, label: str, *steps) -> bool:
+    """Run one repair, its *steps* in turn, on its own savepoint: a refusal or an unexpected
+    error is reported on *detail* and undoes only that repair's writes, never the run's other
+    repairs. An unexpected error is logged with *label* and the exception, never shown in the reply."""
     try:
         async with session.begin_nested():
-            await emit()
+            for step in steps:
+                await step()
     except HTTPException as exc:
         detail["blocked_reason"] = _refusal_reason(exc)
         return False
@@ -264,7 +266,7 @@ async def _check_missing_jes(
         status = state.get("status", "")
         entity_id = doc.entity_id
         doc_number = str(state.get("doc_number") or state.get("ref_id") or entity_id)
-        total = float(state.get("total", 0) or 0)
+        total = to_float(state.get("total", 0) or 0)
 
         if status in ("void", "draft", "converted", "expired") or total <= 0:
             continue
@@ -315,13 +317,13 @@ async def _check_missing_jes(
                             and not await _blocked(detail, state, _payment_day(state, pay, settings.get("timezone")), payment=pay) \
                             and fix and await _repaired(detail, lambda: _emit_payment_je(
                         session, company_id, user_id, entity_id,
-                        float(pay.get("amount") or 0), state,
+                        to_float(pay.get("amount") or 0), state,
                         payment_index=idx, payment=pay,
                     )):
                         existing_keys.add(pay_key)
                         fixed += 1
             elif not bank_pays and not (state.get("payments") or []) and not opening_paid:
-                amount_paid = float(state.get("amount_paid", 0) or 0)
+                amount_paid = to_float(state.get("amount_paid", 0) or 0)
                 agg_key = je_idempotency_key(entity_id, "invoice.paid:0", "c")
                 if amount_paid > 0 and agg_key not in existing_keys:
                     detail = {
@@ -371,6 +373,8 @@ async def _check_uncaused_recognition_jes(
     entry it never earned. Such an entry names a finalize or receipt the
     document's history does not have. The fix voids only those entries; the
     documents and every other entry are left as they are."""
+    from celerp.services.auto_je import withdraw_schedule_credits
+
     caused, unrecorded = await _documents_with_posting_event(session, company_id)
     created = (await session.execute(
         select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
@@ -409,7 +413,7 @@ async def _check_uncaused_recognition_jes(
             actor_id=user_id, location_id=None, source="doctor",
             idempotency_key=f"doctor:void-uncaused:{je_id}",
             metadata_={"voided_by": "doctor", "doc_id": doc_id},
-        )):
+        ), lambda: withdraw_schedule_credits(session, company_id, user_id, doc_id, je_id, "doctor")):
             fixed += 1
 
     return {
@@ -431,8 +435,8 @@ _DUPLICATE_WHAT_TO_CHECK = (
 
 def _je_lines_signature(state: dict) -> tuple:
     return tuple(sorted(
-        (str(e.get("account") or ""), str(Decimal(str(e.get("debit") or 0)).normalize()),
-         str(Decimal(str(e.get("credit") or 0)).normalize()))
+        (str(e.get("account") or ""), str(to_decimal(e.get("debit") or 0).normalize()),
+         str(to_decimal(e.get("credit") or 0).normalize()))
         for e in (state.get("entries") or [])
     ))
 
@@ -600,20 +604,22 @@ async def _check_unbalanced_jes(
         )
     )).scalars().all()
 
+    from celerp.services.auto_je import company_currency
+    base = await company_currency(session, company_id)
     unbalanced = []
     for je in jes:
         state = je.state
         if state.get("status") == "void":
             continue
         entries = state.get("entries", [])
-        total_debit = sum(Decimal(str(e.get("debit", 0) or 0)) for e in entries)
-        total_credit = sum(Decimal(str(e.get("credit", 0) or 0)) for e in entries)
+        total_debit = money_total(e.get("debit") for e in entries)
+        total_credit = money_total(e.get("credit") for e in entries)
         if abs(total_debit - total_credit) >= Decimal("0.01"):
             unbalanced.append({
                 "entity_id": je.entity_id,
-                "total_debit": float(total_debit),
-                "total_credit": float(total_credit),
-                "diff": float(total_debit - total_credit),
+                "total_debit": money_text(total_debit, base),
+                "total_credit": money_text(total_credit, base),
+                "diff": money_text(total_debit - total_credit, base),
             })
     # Never auto-fix accounting data
     return {"check": "unbalanced_jes", "found": len(unbalanced), "fixed": 0, "auto_fixable": False, "details": unbalanced[:50],
@@ -638,7 +644,7 @@ async def _check_zero_amount_jes(
         if state.get("status") == "void":
             continue
         entries = state.get("entries", [])
-        total = sum(abs(float(e.get("debit", 0) or 0)) + abs(float(e.get("credit", 0) or 0)) for e in entries)
+        total = money_total(abs(to_decimal(e.get("debit"))) + abs(to_decimal(e.get("credit"))) for e in entries)
         if total < 0.01:
             zeros.append({"entity_id": je.entity_id})
             if fix:
@@ -832,7 +838,7 @@ async def _check_legacy_item_prices(
                     entity_id=item.entity_id,
                     entity_type="item",
                     event_type="item.pricing.set",
-                    data={"price_type": price_type, "new_price": float(new_price)},
+                    data={"price_type": price_type, "new_price": to_stored_float(new_price, what="field.new_price")},
                     actor_id=user_id,
                     location_id=None,
                     source="doctor",
@@ -1216,14 +1222,14 @@ async def run_doctor(
             await ProjectionEngine.rebuild(session, company_id=company_id)
             await session.commit()
 
-        total_found = sum(r["found"] for r in results)
-        total_fixed = sum(r["fixed"] for r in results)
+        found_count = sum(r["found"] for r in results)
+        fixed_count = sum(r["fixed"] for r in results)
 
         response: dict = {
             "mode": "fix" if fix else "dry-run",
             "checks_run": check_names,
-            "total_found": total_found,
-            "total_fixed": total_fixed,
+            "total_found": found_count,
+            "total_fixed": fixed_count,
             "rebuilt": rebuild and fix,
             "results": results,
             # Why the last start held the records back, with each failed step's error.

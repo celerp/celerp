@@ -28,7 +28,7 @@ settlements, and one opening journal carries the rest.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -38,7 +38,7 @@ from celerp.importers.adapters.exports.book import (
     MONEY_CONTROLS, PARTY_SIGN, ZERO, Book, Document, GLJournal, GLLine,
 )
 from celerp.importers.schema import CIFMode
-from celerp.services.money import checked_exchange_rate, round_money, split_to_base
+from celerp.services.money import implied_rate, money_text, money_total, round_money, split_to_base
 from ui.i18n import t
 
 # Journal kinds, as each source reader names them on `GLJournal.kind`.
@@ -59,7 +59,8 @@ class Posting:
     contact: str | None = None
     description: str | None = None
     document: str | None = None                # the document the posting books, settles or applies to
-    native: Decimal = ZERO                     # the amount in the record's currency
+    native: Decimal = ZERO                     # the amount in `currency`
+    currency: str | None = None                # the currency `native` is stated in; None: not stated
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,7 @@ class Settlement:
 
     @property
     def amount(self) -> Decimal:
-        return sum((a for _, a in self.allocations), ZERO)
+        return money_total(a for _, a in self.allocations)
 
     @property
     def documents(self) -> list[str]:
@@ -120,12 +121,6 @@ class Ledger:
     def opening_key(self) -> str:
         return f"opening:{self.cutover.isoformat()}" if self.cutover else "opening"
 
-    def balances(self, postings: list[Posting] | None = None) -> dict[str, Decimal]:
-        out: dict[str, Decimal] = defaultdict(lambda: ZERO)
-        for p in self.postings if postings is None else postings:
-            out[p.account] += p.amount
-        return dict(out)
-
     def imported_postings(self) -> list[Posting]:
         """Postings the imported records carry, excluding the opening journal."""
         if self.cutover is None:
@@ -158,25 +153,61 @@ def _party(book: Book, doc_type: str) -> frozenset[str]:
 
 
 def _actual(book: Book, j: GLJournal, record: str, part: str, document: str | None = None) -> list[Posting]:
-    """A journal's own lines; a customer or supplier balance line names its own contact, else the journal's."""
+    """A journal's own lines; a customer or supplier balance line names its own contact, else the journal's.
+    A line's amount in its own currency is the one the source states; a line in the books' currency
+    states it by its base amount, and a foreign line stating none states no currency."""
     parties = book.controlled("receivable", "payable")
+
+    def native(ln: GLLine) -> tuple[Decimal, str | None]:
+        currency = ln.currency if book.is_foreign(ln.currency) else book.base
+        if ln.foreign is not None:
+            return ln.foreign, currency
+        return (ln.amount, currency) if currency == book.base else (ZERO, None)
+
     return [Posting(record, part, j.date, ln.account, ln.amount,
-                    (ln.contact or j.contact) if ln.account in parties else None,
-                    ln.description or None, document, ln.foreign if ln.foreign is not None else ln.amount)
+                    (ln.contact or j.contact) if ln.account in parties else None, ln.description or None, document,
+                    *native(ln))
             for ln in j.lines]
 
 
-def _fallback(actual: list[Posting], predicted: list[Posting], record: str, on: date,
-              document: str | None) -> list[Posting]:
-    """The source's lines less what Celerp books for the record, per account and contact."""
+def _net(record: str, part: str, on: date, plus: list[Posting], minus: list[Posting],
+         document: str | None = None) -> list[Posting]:
+    """`plus` less `minus`, per account and contact. Identical postings on both sides cancel first, so
+    a cancelled posting never judges the rest. The amount in a record's currency carries over only when
+    every netted posting states it in one and the same currency; else none is stated, and the balance in
+    it is unknown. A balance is dropped only when both amounts are known to be zero: an unknown amount is
+    never read as zero."""
+    def same(p: Posting) -> tuple:
+        return p.account, p.contact, p.amount, p.native, p.currency
+
+    cancelled = Counter(map(same, plus)) & Counter(map(same, minus))
+
+    def left(postings: list[Posting]) -> list[Posting]:
+        pending, out = cancelled.copy(), []
+        for p in postings:
+            if pending[same(p)]:
+                pending[same(p)] -= 1
+            else:
+                out.append(p)
+        return out
+
+    plus, minus = left(plus), left(minus)
     net: dict[tuple[str, str | None], Decimal] = defaultdict(lambda: ZERO)
-    for sign, postings in ((1, actual), (-1, predicted)):
+    native: dict[tuple[str, str | None], Decimal] = defaultdict(lambda: ZERO)
+    currencies: dict[tuple[str, str | None], set[str | None]] = defaultdict(set)
+    for sign, postings in ((1, plus), (-1, minus)):
         for p in postings:
             net[(p.account, p.contact)] += sign * p.amount
-    return [Posting(record, "fallback", on, account, amount, contact, document=document)
-            for (account, contact), amount in sorted(net.items(), key=lambda kv: (kv[0][0], kv[0][1] or ""))
-            if amount]
-
+            native[(p.account, p.contact)] += sign * p.native
+            currencies[(p.account, p.contact)].add(p.currency)
+    out = []
+    for (account, contact), amount in sorted(net.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
+        stated = currencies[(account, contact)]
+        currency = next(iter(stated)) if len(stated) == 1 else None
+        if amount or currency is None or native[(account, contact)]:
+            out.append(Posting(record, part, on, account, amount, contact, document=document,
+                               native=native[(account, contact)] if currency else ZERO, currency=currency))
+    return out
 
 
 def _document_postings(book: Book, doc: Document) -> list[Posting]:
@@ -188,21 +219,22 @@ def _document_postings(book: Book, doc: Document) -> list[Posting]:
     out: list[Posting] = []
     for ln in doc.lines:
         out.append(Posting(doc.key, "document", doc.date, ln.account, -sign * next(parts),
-                           description=ln.description, document=doc.key, native=-sign * ln.net))
+                           description=ln.description, document=doc.key, native=-sign * ln.net, currency=doc.currency))
         for x in ln.taxes:
             if tax := next(parts):
                 out.append(Posting(doc.key, "document", doc.date, book.tax_account_for(x.code), -sign * tax,
-                                   document=doc.key, native=-sign * x.amount))
+                                   document=doc.key, native=-sign * x.amount, currency=doc.currency))
     party = book.party_account(doc.doc_type)
-    out.append(Posting(doc.key, "document", doc.date, party, -sum((p.amount for p in out), ZERO), doc.contact,
-                       document=doc.key, native=sign * doc.total))
+    out.append(Posting(doc.key, "document", doc.date, party, -money_total(p.amount for p in out), doc.contact,
+                       document=doc.key, native=sign * doc.total, currency=doc.currency))
     difference = _note_difference(book, doc)
     # Tax the customer withheld settles the document from its account at the document's rate.
     for account, amount in doc.withheld.items():
         held = round_money(amount * (doc.rate or 1), book.base)
-        out += [Posting(doc.key, "document", doc.date, account, sign * held, document=doc.key, native=sign * amount),
+        out += [Posting(doc.key, "document", doc.date, account, sign * held, document=doc.key, native=sign * amount,
+                        currency=doc.currency),
                 Posting(doc.key, "document", doc.date, party, -sign * held, doc.contact, document=doc.key,
-                        native=-sign * amount)]
+                        native=-sign * amount, currency=doc.currency)]
     return out + difference
 
 
@@ -216,8 +248,8 @@ def _note_difference(book: Book, note: Document) -> list[Posting]:
         difference = sign * (round_money(amount * note.rate, book.base) - round_money(amount * target.rate, book.base))
         if difference:
             out += [Posting(note.key, "fx", note.date, book.party_account(note.doc_type), -difference, note.contact,
-                            document=key),
-                    Posting(note.key, "fx", note.date, book.fx_account, difference, document=key)]
+                            document=key, currency=note.currency),
+                    Posting(note.key, "fx", note.date, book.fx_account, difference, document=key, currency=note.currency)]
     return out
 
 
@@ -230,18 +262,19 @@ def _settlement_postings(book: Book, s: Settlement) -> list[Posting]:
         relieved = round_money(amount * doc.rate, book.base)
         moved = round_money(amount * s.rate, book.base)
         out += [Posting(s.key, "settlement", s.date, book.party_account(doc.doc_type), -bank_sign * relieved,
-                        s.contact, document=key, native=-bank_sign * amount),
+                        s.contact, document=key, native=-bank_sign * amount, currency=s.currency),
                 Posting(s.key, "settlement", s.date, s.bank, bank_sign * moved, document=key,
-                        native=bank_sign * amount)]
+                        native=bank_sign * amount, currency=s.currency)]
         if moved != relieved:
-            out.append(Posting(s.key, "fx", s.date, book.fx_account, -bank_sign * (moved - relieved), document=key))
+            out.append(Posting(s.key, "fx", s.date, book.fx_account, -bank_sign * (moved - relieved), document=key,
+                               currency=s.currency))
     return out
 
 
 def _rate(base: Decimal, foreign: Decimal | None) -> Decimal | None:
     if not foreign or not base:
         return None
-    return checked_exchange_rate(abs(base) / abs(foreign))
+    return implied_rate(base, foreign)
 
 
 def _document_journal(book: Book, j: GLJournal) -> Document | None:
@@ -256,7 +289,10 @@ def _document_journal(book: Book, j: GLJournal) -> Document | None:
     party = [ln for ln in j.lines if ln.account in _party(book, doc.doc_type)]
     if len(party) != 1:
         return None
-    rate = _rate(party[0].amount, party[0].foreign) if book.is_foreign(doc.currency) else Decimal(1)
+    if not book.is_foreign(doc.currency):
+        rate = Decimal(1)
+    else:
+        rate = _rate(party[0].amount, party[0].foreign) if party[0].currency == doc.currency else None
     if rate is None:
         return None
     doc.rate, doc.journal = rate, j.key
@@ -266,7 +302,8 @@ def _document_journal(book: Book, j: GLJournal) -> Document | None:
 def _settlement(book: Book, j: GLJournal, owing: dict[str, Decimal]) -> Settlement | None:
     """A receipt or payment journal settling carried invoices or bills of one contact and
     currency from one bank account in that currency or the base currency, each within what
-    is still owed on it. What the journal did not apply stays on the contact."""
+    is still owed on it, its foreign amounts stated in the journal's own currency. What the journal
+    did not apply stays on the contact."""
     kind = SETTLEMENT_KINDS.get(j.kind)
     if kind is None or not j.settles:
         return None
@@ -282,23 +319,31 @@ def _settlement(book: Book, j: GLJournal, owing: dict[str, Decimal]) -> Settleme
     if len(banks) != 1 or len(party) != 1:
         return None
     bank: GLLine = banks[0]
-    if (book.accounts[bank.account].currency or book.base) not in (book.base, currency):
+    bank_currency = book.accounts[bank.account].currency or book.base
+    if bank_currency not in (book.base, currency):
         return None
     foreign = book.is_foreign(currency)
+    # A line's foreign amount is read only in the currency the line states. A foreign bank moves only by
+    # the amount the source states on it in its own currency, never one derived from the allocation;
+    # else the journal is carried as the journal it is.
+    bank_stated = bank.currency == bank_currency and bank.foreign is not None
+    party_stated = foreign and party[0].currency == currency and party[0].foreign is not None
+    if book.is_foreign(bank_currency) and not bank_stated:
+        return None
     allocations = []
     for doc, amount in zip(docs, j.settles.values()):
         if amount is None:
             # The whole customer or supplier line, which then settles one document only.
-            if len(docs) != 1 or (foreign and party[0].foreign is None):
+            if len(docs) != 1 or (foreign and not party_stated):
                 return None
             amount = abs(party[0].foreign if foreign else party[0].amount)
         if not 0 < amount <= owing[doc.key]:
             return None
         allocations.append((doc.key, amount))
-    total = sum((a for _, a in allocations), ZERO)
+    total = money_total(a for _, a in allocations)
     if not foreign:
         rate = Decimal(1)
-    elif bank.foreign is not None:
+    elif bank.currency == currency and bank.foreign is not None:
         rate = _rate(bank.amount, bank.foreign)
     elif j.settled_base is not None:
         # A base currency bank line can differ from what the source applied: an amount left on the
@@ -316,7 +361,7 @@ def _settlement(book: Book, j: GLJournal, owing: dict[str, Decimal]) -> Settleme
 
 def _transfer(book: Book, j: GLJournal) -> Transfer | None:
     """A transfer journal between two bank accounts that Celerp moves at the same base amount:
-    one side in the base currency, or both."""
+    one side in the base currency, or both, and each side's amount stated in its account's currency."""
     if j.kind not in TRANSFER_KINDS or len(j.lines) != 2:
         return None
     out, into = sorted(j.lines, key=lambda ln: ln.amount)
@@ -325,7 +370,9 @@ def _transfer(book: Book, j: GLJournal) -> Transfer | None:
 
     def native(ln: GLLine) -> Decimal:
         currency = book.accounts[ln.account].currency
-        return abs(ln.foreign) if currency and ln.foreign is not None else abs(ln.amount)
+        if not book.is_foreign(currency):
+            return abs(ln.amount)
+        return abs(ln.foreign) if currency == ln.currency and ln.foreign is not None else ZERO
 
     currencies = [book.accounts[ln.account].currency or book.base for ln in (out, into)]
     if book.base not in currencies or not (native(out) and native(into)):
@@ -452,12 +499,12 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
         if j.key in booked:
             doc, actual = booked[j.key]
             predicted = _document_postings(book, doc)
-            ledger.postings += predicted + _fallback(actual, predicted, doc.key, j.date, doc.key)
+            ledger.postings += predicted + _net(doc.key, "fallback", j.date, actual, predicted, doc.key)
         elif (s := _settlement(book, j, owing)) is not None:
             ledger.settlements[j.key] = s
             predicted = _settlement_postings(book, s)
-            ledger.postings += predicted + _fallback(_actual(book, j, j.key, "settlement"), predicted, j.key,
-                                                     j.date, s.documents[0])
+            ledger.postings += predicted + _net(j.key, "fallback", j.date, _actual(book, j, j.key, "settlement"),
+                                                predicted, s.documents[0])
         elif (tr := _transfer(book, j)) is not None:
             ledger.transfers[j.key] = tr
             ledger.postings += _actual(book, j, j.key, "transfer")
@@ -477,12 +524,22 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
     ledger.documents = [*carried, *unposted]
 
     if cutover is not None:
-        balance: dict[tuple[str, str | None], Decimal] = defaultdict(lambda: ZERO)
-        for sign, postings in ((1, ledger.postings), (-1, ledger.imported_postings())):
-            for p in postings:
-                balance[(p.account, p.contact)] += sign * p.amount
-        ledger.opening = [Posting(ledger.opening_key, "opening", cutover, account, amount, contact)
-                          for (account, contact), amount in sorted(balance.items(),
-                                                                   key=lambda kv: (kv[0][0], kv[0][1] or ""))
-                          if amount]
+        ledger.opening = _net(ledger.opening_key, "opening", cutover, ledger.postings, ledger.imported_postings())
+    _check_representable(book, ledger.opening + ledger.imported_postings())
     return ledger
+
+
+def _check_representable(book: Book, postings: list[Posting]) -> None:
+    """Celerp keeps a foreign amount only beside its books' amount: a posting on a foreign account
+    stating an amount in that currency with none in the books' is refused, never migrated at zero.
+    An opening balance on a foreign account whose amount in that currency the source does not state
+    is refused by name, never migrated as zero."""
+    for p in postings:
+        currency = book.accounts[p.account].currency
+        if p.part == "opening" and book.is_foreign(currency) and p.currency != currency:
+            raise ScanError(t("migration.err_export_foreign_unstated", date=p.date.isoformat(),
+                              account=f"{p.account} {book.accounts[p.account].name}", currency=currency))
+        if not p.amount and p.native and book.is_foreign(currency) and p.currency == currency:
+            raise ScanError(t("migration.err_export_foreign_only", date=p.date.isoformat(),
+                              account=f"{p.account} {book.accounts[p.account].name}",
+                              amount=money_text(p.native, currency), base=book.base))

@@ -98,6 +98,7 @@ from celerp.services.permissions import act_for, role_has_permission
 from celerp.services.provisioning import add_missing_required_defaults, hold_owner
 from ui.i18n import current_lang, refusal_text, set_lang, t
 from celerp.accounting_roles import Refused
+from celerp.services.money import round_places, to_decimal
 
 logger = logging.getLogger(__name__)
 
@@ -234,9 +235,10 @@ def _mappings(scan: store.ScanSession, value, errors: list) -> dict[str, str]:
     chosen: dict[str, str] = {}
     by_record: dict[tuple[str, str], str] = {}
     for key, question in questions.items():
-        answer = value.get(key, question.suggested)
+        # Only a person's answer counts: a suggestion is never applied, and a question not answered
+        # yet stays open (a run is refused until it is: require_answered).
+        answer = value.get(key)
         if answer is None:
-            errors.append(field_refusal(key, t("migration.err_answer_missing", question=question.label)))
             continue
         if not isinstance(answer, str) or answer not in question.options:
             errors.append(field_refusal(key, t("migration.err_answer_unlisted", question=question.label)))
@@ -247,6 +249,18 @@ def _mappings(scan: store.ScanSession, value, errors: list) -> dict[str, str]:
             continue
         chosen[key] = answer
     return chosen
+
+
+def unanswered(scan: store.ScanSession, decisions: MigrationDecisions) -> list[dict]:
+    """A refusal for each question the scan asks that the decisions leave unanswered."""
+    return [field_refusal(q.key, t("migration.err_answer_missing", question=q.label))
+            for q in scan.scan.questions if q.key not in decisions.mappings]
+
+
+def require_answered(scan: store.ScanSession, decisions: MigrationDecisions) -> None:
+    """A run starts only once a person has answered every question its scan asks."""
+    if missing := unanswered(scan, decisions):
+        raise MigrationError(422, {"errors": missing})
 
 
 def validate_decisions(scan: store.ScanSession, body: dict) -> MigrationDecisions:
@@ -277,7 +291,7 @@ def validate_decisions(scan: store.ScanSession, body: dict) -> MigrationDecision
     except Refused as exc:
         errors.append(field_refusal("prepared_by", exc.detail))
     decisions = MigrationDecisions(mode=mode, cutover_date=cutover, mappings=mappings, prepared_by=prepared_by)
-    if mode == CIFMode.CUTOVER and not errors:
+    if mode == CIFMode.CUTOVER and not errors and not unanswered(scan, decisions):
         # Dry run: the source decides whether it can carry its books at this date.
         adapter = _adapter(scan.adapter_key)
         try:
@@ -287,6 +301,13 @@ def validate_decisions(scan: store.ScanSession, body: dict) -> MigrationDecision
     if errors:
         raise MigrationError(422, {"errors": errors})
     return decisions
+
+
+def decide(scan: store.ScanSession, body: dict) -> tuple[store.ScanSession, MigrationDecisions]:
+    """The scan as it reads under the answers it depends on (store.dependent_scan) and the decision
+    set validated against that scan, so every question it asks is one the validator accepts."""
+    scan, mappings = store.dependent_scan(scan, body.get("mappings"))
+    return scan, validate_decisions(scan, {**body, "mappings": mappings})
 
 
 @dataclass(frozen=True)
@@ -331,6 +352,7 @@ def prepare_start(scan: store.ScanSession) -> StartPlan:
     if scan.decisions is None:
         raise MigrationError(422, {"errors": [field_refusal("mode", t("migration.err_choose_mode_first"))]})
     decisions = validate_decisions(scan, store.decisions_json(scan.decisions))
+    require_answered(scan, decisions)
     if sum(scan.scan.object_counts.values()) == 0:
         raise MigrationError(422, t(NOTHING_TO_MIGRATE))
     try:
@@ -440,6 +462,7 @@ async def create_run(session: AsyncSession, *, company: Company, user: User, sca
     *modules* are those the source needs that do not receive it yet (``staged_settings``
     gives them to the company). *awaiting* marks a run that waits for a restart to bring
     them up; ``resume_prepared_runs`` starts it then."""
+    require_answered(scan, decisions)
     adapter = _adapter(scan.adapter_key)
     await asyncio.to_thread(store.verify_unchanged, scan.token, owner=scan.owner)
     first = scan.artifacts[0]
@@ -736,12 +759,18 @@ class IncompleteMigrationError(Exception):
         super().__init__(f"{subject} no imported Celerp record: {counts}.")
 
 
+_REFUSAL_FIELDS = ("message_key", "params", "also")
+
+
 def _failure_details(exc: Exception) -> tuple[int, dict]:
     """The failed batch's rejected-record count and the extra error summary a failure carries."""
     if isinstance(exc, MigrationBatchError):
-        return len(exc.errors), {k: exc.refusal[k] for k in ("message_key", "params", "also") if k in exc.refusal}
+        return len(exc.errors), {k: exc.refusal[k] for k in _REFUSAL_FIELDS if k in exc.refusal}
     if isinstance(exc, IncompleteMigrationError):
         return 0, {"missing": record_identities(exc.missing)}
+    if isinstance(exc, HTTPException) and isinstance(exc.detail, dict):
+        # A domain refusal (catalog_refusal) is worded at read time, like a batch's.
+        return 0, {k: exc.detail[k] for k in _REFUSAL_FIELDS if k in exc.detail}
     return 0, {}
 
 
@@ -751,6 +780,8 @@ def _failure_message(exc: Exception) -> str:
     and logged, so no package, query or path reaches the page."""
     if isinstance(exc, MissingSinkError):
         return FEATURE_STOPPED
+    if isinstance(exc, HTTPException):
+        return refusal_text(exc.detail)
     if isinstance(exc, (SQLAlchemyError, OSError)) or not str(exc):
         logger.warning("Migration failed: %s", type(exc).__name__, exc_info=exc)
         return STOPPED
@@ -932,16 +963,24 @@ def _same_places(*figures: Decimal) -> list[str]:
     """The figures written to one number of decimal places, the most any of them carries,
     so a row never shows 57.00 beside 57.0 and no difference is rounded away."""
     places = max(max(0, -f.as_tuple().exponent) for f in figures)
-    return [str(f.quantize(Decimal(1).scaleb(-places))) for f in figures]
+    return [str(round_places(f, places)) for f in figures]
 
 
-def _row(expectation: ReconciliationExpectation, actual: Decimal | None) -> dict:
+def _row(expectation: ReconciliationExpectation, actual: Decimal | None, reported: bool = False) -> dict:
+    """One check: the source's figure beside Celerp's. A figure either side cannot state fails and
+    cannot be accepted on review; only a zero in the source with no record in Celerp (*reported*
+    false) is not applicable."""
     rule, allowance = _rule(expectation)
+    expected = expectation.expected
     row = {"check": str(expectation.measure), "key": expectation.key, "currency": expectation.currency,
            "label": expectation.label, "credit_normal": expectation.credit_normal,
-           "source": str(expectation.expected), "celerp": None, "difference": None, "rule": rule, "result": "fail"}
+           "source": None if expected is None else str(expected), "celerp": None if actual is None else str(actual),
+           "difference": None, "rule": rule, "result": "fail"}
+    if expected is None:
+        row["rule"] = f"{rule}; the source does not state this figure"
+        return row
     if actual is None:
-        if expectation.expected == 0:
+        if expected == 0 and not reported:
             row.update(celerp="0", difference="0", result="n-a",
                        rule="No figure in the source and none in Celerp")
         else:
@@ -962,10 +1001,10 @@ def _measured(row: dict) -> bool:
     try:
         return (
             row.get("celerp") is not None
-            and Decimal(str(row["difference"])).is_finite()
-            and Decimal(str(row["difference"])) != 0
-            and Decimal(str(row["source"])).is_finite()
-            and Decimal(str(row["celerp"])).is_finite()
+            and to_decimal(row["difference"]).is_finite()
+            and to_decimal(row["difference"]) != 0
+            and to_decimal(row["source"]).is_finite()
+            and to_decimal(row["celerp"]).is_finite()
         )
     except (ValueError, TypeError, KeyError, ArithmeticError):
         return False
@@ -986,11 +1025,12 @@ async def _verification(session: AsyncSession, run: MigrationRun) -> dict:
     expectations = await asyncio.to_thread(adapter.source_expectations, artifacts, decisions)
     context = SinkContext(session=session, company_id=run.company_id, user_id=run.created_by_user_id, run_id=run.id,
                           read_attachment=partial(adapter.read_attachment, artifacts, decisions))
-    measured: dict[tuple, Decimal] = {}
+    measured: dict[tuple, Decimal | None] = {}
     for sink in _registered_sinks():
         for m in await sink.reconcile(context, expectations):
             measured[(str(m.measure), m.key, m.currency)] = m.actual
-    rows = [_row(e, measured.get((str(e.measure), e.key, e.currency))) for e in expectations.expectations]
+    rows = [_row(e, measured.get(k), k in measured) for e in expectations.expectations
+            for k in [(str(e.measure), e.key, e.currency)]]
     return {"generated_at": datetime.now(timezone.utc).isoformat(), "rows": rows,
             "blockers": sum(1 for r in rows if r["result"] == "fail")}
 
@@ -1479,7 +1519,7 @@ def reconciliation_pack_csv(run: MigrationRun) -> str:
         # Figures are Celerp-formatted decimals; only the text columns can carry a formula.
         writer.writerow([csv_safe(row["check"]), csv_safe(row["key"]), csv_safe(row.get("label") or ""),
                          csv_safe(row["currency"] or ""),
-                         row["source"], row["celerp"] if row["celerp"] is not None else "--",
+                         row["source"] if row["source"] is not None else "--", row["celerp"] if row["celerp"] is not None else "--",
                          row["difference"] if row["difference"] is not None else "--",
                          csv_safe(row["rule"]), csv_safe(row["result"])])
     return buf.getvalue()

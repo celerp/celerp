@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 
@@ -32,6 +32,7 @@ from celerp.db import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.config import settings
+from celerp.services.attachments import upload_body, uploaded_form
 from celerp.services.auth import require_install_owner
 from celerp.services.backup import BackupResult
 from ui.i18n import t
@@ -280,16 +281,16 @@ async def export_cloud(backup_id: str) -> FileResponse:
     return _archive_download(path, backup_id)
 
 
-@router.post("/import", openapi_extra=agent_excluded("company"))
+@router.post("/import", openapi_extra={**upload_body(), **agent_excluded("company")})
 async def import_backup(
     request: Request,
-    file: UploadFile = File(...),
     session: AsyncSession = Depends(get_session),
 ):
     """Import a .celerp-backup file."""
     from celerp.services.backup_import import run_recovery, validate_archive
 
-    tmp_path = await _spool_upload(file)
+    async with uploaded_form(request, session) as form:
+        tmp_path = await _spool_upload(form["file"])
     try:
         try:
             validate_archive(tmp_path)
@@ -322,20 +323,19 @@ async def continue_import(
 public_router = APIRouter()
 
 
-
-@public_router.post("/import-bootstrap", openapi_extra=agent_excluded("session"))
+@public_router.post("/import-bootstrap", openapi_extra={**upload_body(), **agent_excluded("session")})
 async def import_backup_bootstrap(
-    file: UploadFile = File(...),
-    setup_code: str | None = Form(None),
+    request: Request,
     session: AsyncSession = Depends(get_session),
+    x_setup_code: str | None = Header(None),
 ):
-    """Restore a backup into an unbootstrapped installation."""
+    """Restore a backup into an unbootstrapped installation; the setup code travels as
+    ``X-Setup-Code``, as on every other first-run upload."""
     from sqlalchemy import select
     from celerp.models.company import User
     from celerp.services import bootstrap
     from celerp.services.backup_import import bootstrap_recovery, validate_archive
 
-    setup_code_configured = bootstrap.verify_setup_code(setup_code)
     existing = (await session.execute(select(User.id).limit(1))).scalar_one_or_none()
     if existing is not None:
         raise HTTPException(
@@ -343,7 +343,9 @@ async def import_backup_bootstrap(
             detail=t("error.restore_already_set_up"),
         )
 
-    tmp_path = await _spool_upload(file)
+    setup_code_configured = bootstrap.verify_setup_code(x_setup_code)
+    async with uploaded_form(request, session) as form:
+        tmp_path = await _spool_upload(form["file"])
     try:
         try:
             validate_archive(tmp_path)

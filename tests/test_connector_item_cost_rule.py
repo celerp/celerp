@@ -115,3 +115,62 @@ async def test_a_shopify_order_for_an_item_without_a_cost_syncs_and_finalizes(co
     assert r.json()["finalized"] is True, r.text
     [lot] = await _items_by_sku(session, cid, "QB-S")
     assert lot.state["status"] == "available"
+
+
+# What v2.10.0 stored as woocommerce_source_fingerprint for the two-line order below: its
+# lines of one product summed as floats (10.10 + 20.20 = 30.299999999999997).
+_RELEASED_TWO_LINE_FINGERPRINT = "5531ecb7edf11122547adb750409135ebdd8a7823ae740169013cb6b0046448d"
+
+
+async def test_a_store_order_a_released_build_finalized_resyncs_unchanged_after_upgrade(use_test_session):
+    """An order v2.10.0 finalized with one product on two lines keeps its stored identity: the
+    next sync of the unchanged order changes nothing and is not held for reconciliation."""
+    import celerp.connectors.upsert as connector
+    from sqlalchemy import update
+
+    session = use_test_session
+    cid = await _seed_company(session, "WooReleased")
+    sku = "WFP-RELEASED"
+    await _from_the_books(cid, sku, None)
+    order = _woo_order(811, sku, "processing")
+    order["total"] = "30.30"
+    order["line_items"] = [{**order["line_items"][0], "total": total} for total in ("10.10", "20.20")]
+    assert await connector.upsert_order_from_woocommerce(str(cid), order) == "created"
+
+    key = {"company_id": cid, "entity_id": "doc:woocommerce:order:811"}
+    session.expire_all()
+    doc = await session.get(Projection, key)
+    assert doc.state["finalized"] is True
+    await session.execute(update(Projection).where(
+        Projection.company_id == cid, Projection.entity_id == key["entity_id"]).values(
+        state={**doc.state, "woocommerce_source_fingerprint": _RELEASED_TWO_LINE_FINGERPRINT}))
+    await session.commit()
+
+    assert await connector.upsert_order_from_woocommerce(str(cid), order) == "noop"
+    session.expire_all()
+    assert (await session.get(Projection, key)).state["woocommerce_source_fingerprint"] == _RELEASED_TWO_LINE_FINGERPRINT
+
+
+_RELEASED_SHAPES = [  # (order, what v2.10.0 stored as its fingerprint, and as its reconciliation signature)
+    ({"currency": "USD", "total": "12.50", "total_tax": "", "status": "completed",
+      "line_items": [{"product_id": 5, "sku": "A", "quantity": 2, "total": "10.00"}],
+      "shipping_lines": [{"method_id": "flat_rate", "method_title": "Flat", "total": "2.50"}],
+      "fee_lines": [{"name": "Handling", "total": "0"}], "refunds": [{"id": 9, "total": "-0.00"}]},
+     "47bda195f969ffaa07779f1316093d5f1f649e5065a7a239c37bd3d121d3e95f",
+     "a81f0f8a76282281f24c1a0c06d2b50c860804ebdff3bcabb6ad4df8782c02ae"),
+    ({"currency": "EUR", "total": "0.60", "total_tax": "0.00", "status": "processing", "refunds": [{"id": 4}],
+      "line_items": [{"product_id": 7, "variation_id": 3, "sku": " B ", "quantity": 1, "total": "0.10",
+                      "total_tax": "0.00"}] * 3},
+     "80394b3167290b623d874e3fc2c139b9d82056f9fb23e02112d16a6605bfddba",
+     "bc8df6997c79fe62068a132040e4f540fb31c0da1beadc11cbe40f6628ec520e"),
+]
+
+
+@pytest.mark.parametrize("order, fingerprint, signature", _RELEASED_SHAPES, ids=["blank-fields", "three-lines"])
+async def test_stored_store_order_identities_keep_their_released_values(order, fingerprint, signature):
+    """Blank or missing amounts, -0.00 and lines whose sum no float keeps hash as v2.10.0
+    stored them, so neither stored identity of an unchanged order moves after upgrade."""
+    from celerp_docs.doc_service import _woocommerce_commercial_fingerprint, woocommerce_reconciliation_signature
+
+    assert _woocommerce_commercial_fingerprint(order) == fingerprint
+    assert woocommerce_reconciliation_signature(order) == signature

@@ -371,12 +371,18 @@ _WRITERS = {
     ("celerp/projections/engine.py", "Projection("): "the apply core every event goes through",
     ("celerp/projections/engine.py", "await session.execute(delete(Projection).where(Projection.company_id == company))"):
         "rebuild from the ledger, whose events were each judged when written",
+    ("celerp/projections/engine.py", "row.state = state"):
+        "a rebuild gives a record back the amounts it was booked at and keeps them on its last ledger entry, "
+        "so every later replay yields the same record",
     ("celerp/events/engine.py", "transition = await ProjectionEngine.apply_event(session, entry)"): "emit_event, the hold check itself",
     ("celerp/routers/ledger.py", "await ProjectionEngine.rebuild(session, company_id=company_id)"): "rebuild from the judged ledger",
     ("celerp/services/company_backup.py", "await ProjectionEngine.rebuild(session, company_id)"): "whole-company restore",
+    ("celerp/services/company_backup.py", "await ProjectionEngine.rebuild(session, company_id, keep_booked=True)"):
+        "whole-company restore of a backup from older projection rules, keeping the amounts each record was booked at",
     ("celerp/services/company_backup.py", "proj.state = state"):
         "a restored line without a line id gets the id a replay of its record derives",
-    ("celerp/services/dev_release_guard.py", "await ProjectionEngine.rebuild(session)"): "rebuild from the judged ledger",
+    ("celerp/services/dev_release_guard.py", "await ProjectionEngine.rebuild(session, keep_booked=True)"):
+        "rebuild from the judged ledger, keeping the amounts each record was booked at",
     ("default_modules/celerp-admin/celerp_admin/routes.py", "await ProjectionEngine.rebuild(session, company_id=company_id)"): "rebuild from the judged ledger",
     ("default_modules/celerp-admin/celerp_admin/routes.py", "proj.state = replayed"): "stale projection replayed from the judged ledger",
     ("celerp/connectors/outbound_queue.py", "self.state = state"): "an outbound delivery's own state, not a projection",

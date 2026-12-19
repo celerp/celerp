@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 import zoneinfo as _zi
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fasthtml.common import *
@@ -29,15 +29,19 @@ from ui.components.currency import currency_combobox_td, currency_label
 from ui.components.phone import phone_input_td as _phone_input_td
 from ui.config import PAYMENT_TERMS_URL, PRIVACY_POLICY_URL
 from ui.config import get_token as _token
-from ui.security import not_permitted_redirect, owner_refusal
+from ui.security import not_permitted_redirect, owner_refusal, upload_sender
 from ui.config import get_role as _get_role
 from celerp.services.auth import MIN_PASSWORD_LENGTH
-from celerp.services.pricing import ROUNDING_CHOICES
+from celerp.services.pricing import PRICE_FACTOR_KEYS, ROUNDING_CHOICES
 from ui.i18n import category_label, get_lang, refusal_text, t, tier_label
 from ui.routes.documents import _action_error
 from ui.routes.setup import business_type_label, business_type_options
 from ui.components.encode import call, EVENT, html_response, inert_media_type, safe_url, THIS
+from celerp.services.money import to_float
 
+
+# Where a page moves a browser's older column copy (celerp-page.js importBrowserColumns).
+_KEEP_SAVED_PREFS = "/column-prefs/keep-saved"
 
 def _refusal_message(e: APIError) -> str:
     """An API refusal as its message in the user's language."""
@@ -50,9 +54,12 @@ def _refusal(e: APIError) -> FT:
 
 
 async def _check_permission(
-    request: Request, key: str, *, page_view: bool = False
+    request: Request, key: str | None, *, page_view: bool = False,
+    signed_out: Callable[[], Response] | None = None,
+    denied: Callable[[], Awaitable[Response]] | None = None,
 ) -> Response | None:
-    """Return None if the caller holds the named permission, else a redirect.
+    """Return None if the caller holds the named permission (any member of the company when
+    *key* is None), else a redirect.
 
     The role and its permission overrides are read from authenticated API state
     (``GET /companies/me`` returns the DB-authoritative ``current_role`` and the
@@ -66,24 +73,27 @@ async def _check_permission(
       it cannot confirm the permission; a page-view gate (``page_view=True``)
       returns None so the route renders its own neutral/empty state rather than
       bouncing a logged-in user off their page.
+
+    A page with its own answers names them: *signed_out* for no session (else ``/login``),
+    *denied* for a role without *key* (else the dashboard, which says why).
     """
     from celerp.services.permissions import role_has_permission
     token = _token(request)
     if not token:
-        return RedirectResponse("/login", status_code=302)
+        return signed_out() if signed_out else RedirectResponse("/login", status_code=302)
     try:
         company = await api.get_company(token)
     except APIError as e:
         if e.status == 401:
-            return RedirectResponse("/login", status_code=302)
+            return signed_out() if signed_out else RedirectResponse("/login", status_code=302)
         if page_view:
             return None
         return RedirectResponse("/dashboard", status_code=302)
     request.state.auth_company = company
     role = api.role_from_company(company)
     settings = company.get("settings") or {}
-    if not role_has_permission(settings, role, key):
-        return not_permitted_redirect(request)
+    if key is not None and not role_has_permission(settings, role, key):
+        return await denied() if denied else not_permitted_redirect(request)
     return None
 
 
@@ -217,16 +227,31 @@ def _load_cat_schema_sorted(fields_raw: list[dict]) -> list[dict]:
     return sorted(fields_raw, key=lambda x: x.get("position", 0))
 
 
-def _load_cat_schema_sorted(fields_raw: list[dict]) -> list[dict]:
-    return sorted(fields_raw, key=lambda x: x.get("position", 0))
-
-
 # ── DRY tax/terms CRUD registration helpers ──────────────────────────────
 
 _TAX_FIELDS = frozenset({"name", "rate", "tax_type", "is_default", "is_compound", "description"})
 _TAX_BOOL_FIELDS = frozenset({"is_default", "is_compound"})
 _TAX_SELECT_FIELDS = _TAX_BOOL_FIELDS | {"tax_type"}
 _YES_NO = {"true": True, "yes": True, "1": True, "false": False, "no": False, "0": False}
+
+
+def _list_delete(gname: str, pname: str, redir: str):
+    """DELETE /{idx} for a settings list kept as one array: drop that row and save the rest."""
+    async def delete_row(request: Request, idx: int):
+        from starlette.responses import Response as _R
+        token = _token(request)
+        if not token:
+            return _R("", status_code=401, headers={"HX-Redirect": "/login"})
+        try:
+            rows = await getattr(api, gname)(token)
+            if 0 <= idx < len(rows):
+                rows.pop(idx)
+                await getattr(api, pname)(token, rows)
+        except APIError as e:
+            return api.refusal_response(e)
+        return _R("", status_code=204, headers={"HX-Redirect": redir})
+    return delete_row
+
 
 def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, redirect_url: str):
     """Register GET edit, PATCH, POST new, DELETE for tax CRUD at /settings/{prefix}/...
@@ -281,7 +306,7 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
             # untouched editor puts the shown cell back without a write.
             val = tax.get(field)
             if field == "rate" and val not in (None, ""):
-                val = plain_number(float(val))
+                val = plain_number(to_float(val))
             return editable_cell(str(idx), field, val, cell_type="rate" if field == "rate" else "text",
                                  patch_url=f"/settings/{pfx}/{idx}/{field}", restore_url=restore_url,
                                  cls_extra="cell--number" if field == "rate" else "")
@@ -309,14 +334,16 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
                 return P(t("error.invalid_tax_type", value=repr(value)), cls="cell-error")
             if field == "rate":
                 try:
-                    float(value)
-                except (ValueError, TypeError):
+                    rate = api.typed_amount(value)
+                except APIError as e:
+                    return P(str(e.detail), cls="cell-error")
+                except ValueError:
                     return P(t("settings.rate_must_be_a_number"), cls="cell-error")
             try:
                 taxes = await getattr(api, gname)(token)
                 if idx < len(taxes):
                     if field == "rate":
-                        taxes[idx][field] = float(value)
+                        taxes[idx][field] = rate
                     elif field in _TAX_BOOL_FIELDS:
                         taxes[idx][field] = _YES_NO[value.strip().lower()]
                     else:
@@ -346,27 +373,12 @@ def _register_tax_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, r
             return _R("", status_code=204, headers={"HX-Redirect": redir})
         return create_tax
 
-    def _make_delete(gname, pname, redir):
-        async def delete_tax(request: Request, idx: int):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            if not token:
-                return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-            try:
-                taxes = await getattr(api, gname)(token)
-                if 0 <= idx < len(taxes):
-                    taxes.pop(idx)
-                    await getattr(api, pname)(token, taxes)
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return delete_tax
 
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
     app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/display")(_make_display(prefix, get_fn_name))
     app.post(f"/settings/{prefix}/new")(_make_new(get_fn_name, patch_fn_name, redirect_url))
-    app.delete(f"/settings/{prefix}/{{idx}}")(_make_delete(get_fn_name, patch_fn_name, redirect_url))
+    app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url))
 
 
 def _register_terms_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, redirect_url: str):
@@ -406,15 +418,19 @@ def _register_terms_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str,
             value = str(form.get("value", ""))
             if field == "days":
                 try:
-                    days_int = int(value)
-                except (ValueError, TypeError):
+                    days = api.typed_amount(value)
+                except APIError as e:
+                    return P(str(e.detail), cls="cell-error")
+                except ValueError:
                     return P(t("error.days_must_be_number"), cls="cell-error")
-                if days_int < 0:
+                if days < 0:
                     return P(t("error.days_negative"), cls="cell-error")
+                if not days.is_integer():
+                    return P(t("error.days_must_be_number"), cls="cell-error")
             try:
                 terms = await getattr(api, gname)(token)
                 if idx < len(terms):
-                    terms[idx][field] = int(value) if field == "days" else value
+                    terms[idx][field] = int(days) if field == "days" else value
                 await getattr(api, pname)(token, terms)
                 terms = await getattr(api, gname)(token)
             except APIError as e:
@@ -438,26 +454,11 @@ def _register_terms_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str,
             return _R("", status_code=204, headers={"HX-Redirect": redir})
         return create_term
 
-    def _make_delete(gname, pname, redir):
-        async def delete_term(request: Request, idx: int):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            if not token:
-                return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-            try:
-                terms = await getattr(api, gname)(token)
-                if 0 <= idx < len(terms):
-                    terms.pop(idx)
-                    await getattr(api, pname)(token, terms)
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return delete_term
 
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
     app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
     app.post(f"/settings/{prefix}/new")(_make_new(get_fn_name, patch_fn_name, redirect_url))
-    app.delete(f"/settings/{prefix}/{{idx}}")(_make_delete(get_fn_name, patch_fn_name, redirect_url))
+    app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url))
 
 
 def _toast_response(message: str, *fragments: FT):
@@ -514,7 +515,7 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
             if field == "rounding":
                 def _selected(choice: str) -> bool:
                     try:
-                        return val != "" and float(val) == float(choice)
+                        return val != "" and to_float(val) == to_float(choice)
                     except ValueError:
                         return False
                 return Td(
@@ -555,7 +556,7 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
                 renamed_base: str | None = None
                 renamed_default = False
                 if idx < len(price_lists):
-                    if field in ("multiplier", "rounding"):
+                    if field in PRICE_FACTOR_KEYS:
                         if value.strip() == "":
                             price_lists[idx].pop(field, None)
                             if field == "multiplier":
@@ -563,7 +564,9 @@ def _register_price_lists_crud(app, prefix: str, get_fn_name: str, patch_fn_name
                                 price_lists[idx].pop("rounding", None)
                         else:
                             try:
-                                price_lists[idx][field] = float(value)
+                                price_lists[idx][field] = api.typed_amount(value)
+                            except APIError:
+                                raise  # a figure the books cannot keep: refused below naming it
                             except ValueError:
                                 return _pl_cell_error(idx, field, price_lists[idx], pfx,
                                                       t("settings.enter_a_number_greater_than_0"))
@@ -763,27 +766,25 @@ def _company_reset_card(company_name: str) -> FT:
 
 def setup_routes(app):
 
-    @app.post("/list-columns/{view}")
-    async def list_columns_save(request: Request, view: str):
-        """Save the signed-in user's column layout for one list (GEN-073), for CelerpColumns
-        (celerp-page.js). Answers the copy the server keeps, which the browser then caches; a
-        refusal answers its status, so the browser caches nothing the server does not hold."""
-        from starlette.responses import JSONResponse
+    async def column_prefs_save(request: Request):
+        """Save the signed-in user's column setup ({table: layout or null}) to their server copy,
+        the one every device reads. Posted to _KEEP_SAVED_PREFS it moves a browser's older copy:
+        the parts the user has saved are kept."""
         token = _token(request)
         if not token:
-            return JSONResponse({"error": "signed_out"}, status_code=401)
+            return Response(status_code=401)
         try:
-            body = await request.json()
+            prefs = await request.json()
         except ValueError:
-            return JSONResponse({"error": "invalid"}, status_code=422)
-        # The view names an API path segment: only a plain list name goes through.
-        if not isinstance(body, dict) or not re.fullmatch(r"[a-z0-9_]{1,40}", view):
-            return JSONResponse({"error": "invalid"}, status_code=422)
+            return Response(status_code=400)
         try:
-            layout = await api.put_column_layout(token, view, body)
+            await api.patch_column_prefs(token, prefs, keep_saved=request.url.path == _KEEP_SAVED_PREFS)
         except APIError as e:
-            return JSONResponse({"error": "not_saved"}, status_code=e.status if 400 <= e.status < 600 else 502)
-        return JSONResponse({"layout": layout})
+            return api.refusal_response(e)
+        return Response(status_code=204)
+
+    app.post("/column-prefs")(column_prefs_save)
+    app.post(_KEEP_SAVED_PREFS)(column_prefs_save)
 
     @app.get("/settings")
     async def settings_redirect(request: Request):
@@ -1294,7 +1295,8 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         lang = get_lang(request)
         return await base_shell(
-            page_header(t("btn.create_user", lang), A(t("btn.back", lang), href="/settings/general?tab=users", cls="btn btn--secondary")),
+            page_header(t("btn.create_user", lang),
+                        A(t("btn.back", lang), href="/settings/general?tab=users", cls="btn btn--secondary")),
             Div(
                 H3(t("settings.new_user", lang), cls="settings-section-title"),
                 Form(
@@ -1476,8 +1478,8 @@ def setup_routes(app):
             return P(t("settings.invalid_field_type", value=repr(value)), cls="cell-error")
         if field == "position":
             try:
-                int(value)
-            except (ValueError, TypeError):
+                position = api.typed_count(value)
+            except ValueError:
                 return P(t("settings.position_must_be_a_whole_number"), cls="cell-error")
         try:
             schema = await api.get_item_schema(token)
@@ -1486,7 +1488,7 @@ def setup_routes(app):
                 if field in ("required", "editable"):
                     sorted_schema[idx][field] = value.lower() in ("true", "yes", "1")
                 elif field == "position":
-                    sorted_schema[idx][field] = int(value)
+                    sorted_schema[idx][field] = position
                 elif field == "options":
                     sorted_schema[idx][field] = [o.strip() for o in value.split(",") if o.strip()]
                 else:
@@ -1597,8 +1599,8 @@ def setup_routes(app):
             return P(t("settings.invalid_field_type", value=repr(value)), cls="cell-error")
         if field == "position":
             try:
-                int(value)
-            except (ValueError, TypeError):
+                position = api.typed_count(value)
+            except ValueError:
                 return P(t("settings.position_must_be_a_whole_number"), cls="cell-error")
         try:
             fields = await api.get_category_schema(token, category)
@@ -1607,7 +1609,7 @@ def setup_routes(app):
                 if field in ("required", "editable", "show_in_table"):
                     sorted_fields[idx][field] = value.lower() in ("true", "yes", "1")
                 elif field == "position":
-                    sorted_fields[idx][field] = int(value)
+                    sorted_fields[idx][field] = position
                 elif field == "options":
                     sorted_fields[idx][field] = [o.strip() for o in value.split(",") if o.strip()]
                 else:
@@ -1793,11 +1795,14 @@ def setup_routes(app):
             return api.refusal_response(e)
         return _R("", status_code=204, headers={"HX-Redirect": "/settings/inventory?tab=locations"})
 
+    # The archive may be far larger than other uploads (up to MAX_BULK_ARCHIVE_BYTES,
+    # celerp.middleware.body_limit), so the API confirms who sends it, and that they may
+    # attach files, before a byte of it is read.
+    upload_sender("/settings/bulk-attach", lambda request: _check_permission(request, "edit_inventory"))
+
     @app.post("/settings/bulk-attach")
     async def settings_bulk_attach(request: Request):
         token = _token(request)
-        if not token:
-            return Div(P(t("error.session_expired"), cls="error-banner"), id="bulk-attach-result")
         form = await request.form()
         file = form.get("file")
         if file is None:
@@ -1827,8 +1832,10 @@ def setup_routes(app):
                 data_status=status or "unknown",
             )
 
-        def _filter_btn(label: str, value: str, flash_cls: str, active: bool = False) -> FT:
+        def _filter_btn(label: str, value: str, flash_cls: str, active: bool = False, *, matched: bool = False) -> FT:
             return Button(
+                icon("check") if matched else "",
+                " " if matched else "",
                 label,
                 type="button",
                 cls=f"flash {flash_cls} bulk-filter-btn{' is-active' if active else ''}",
@@ -1839,7 +1846,7 @@ def setup_routes(app):
         return Div(
             Div(
                 _filter_btn(f"All {len(report)}", "all", "flash--muted", active=True),
-                _filter_btn(f"✓ {n_matched} matched", "ok", "flash--success"),
+                _filter_btn(f"{n_matched} matched", "ok", "flash--success", matched=True),
                 _filter_btn(f"{n_unmatched} unmatched", "unmatched", "flash--warning") if n_unmatched else "",
                 _filter_btn(f"{n_errors} errors", "error", "flash--error") if n_errors else "",
                 cls="bulk-result-summary",
@@ -2085,22 +2092,20 @@ def setup_routes(app):
                     value=sub_id,
                     required=True,
                     checked=(idx == 0),
-                    style="margin-right:10px;flex-shrink:0;",
+                    cls="settings-relay-choice",
                 ),
                 Div(
                     Div(
                         Span(primary, style="font-weight:500;"),
-                        Span(f"{tier} · {status.title()}", cls="text-muted", style="margin-left:10px;font-size:0.85em;"),
-                        style="display:flex;align-items:baseline;gap:4px;flex-wrap:wrap;",
+                        Span(f"{tier} · {status.title()}", cls="text-muted settings-relay-tier"),
+                        cls="settings-relay-option-title",
                     ),
                     Span(secondary, cls="settings-hint", style="font-size:0.82em;"),
-                    style="display:flex;flex-direction:column;gap:2px;",
+                    cls="settings-relay-option-copy",
                 ),
-                style=(
-                    "display:flex;align-items:flex-start;gap:0;padding:10px 12px;"
-                    "border:1px solid var(--c-border);border-radius:6px;cursor:pointer;"
-                    + ("background:var(--c-bg-alt);" if idx == 0 else "")
-                ),
+                cls="settings-relay-match",
+                style="background:var(--c-bg-alt)" if idx == 0 else None,
+
             )
 
         radio_rows = [_match_row(m, i) for i, m in enumerate(matches)]
@@ -2110,10 +2115,9 @@ def setup_routes(app):
             Input(type="hidden", name="connect_intent", value=connect_intent),
             *([] if otp_code is None else [Input(type="hidden", name="otp_code", value=otp_code)]),
             P(t("settings.multiple_subscriptions_are_associated_with_that_em"),
-                cls="settings-hint",
-                style="margin:0 0 12px;",
+                cls="settings-hint settings-relay-intro",
             ),
-            Div(*radio_rows, style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;"),
+            Div(*radio_rows, cls="settings-relay-options"),
             Div(
                 Button(t("btn.connect_to_cloud"), type="submit", cls="btn btn--sm btn--primary"),
                 Button(t("btn.back"),
@@ -2123,7 +2127,7 @@ def setup_routes(app):
                     hx_target="#cloud-relay-tab",
                     hx_swap="outerHTML",
                 ),
-                style="display:flex;gap:8px;align-items:center;",
+                cls="settings-relay-choice-row",
             ),
             hx_post="/settings/cloud-claim",
             hx_target="#cloud-relay-tab",
@@ -2133,7 +2137,7 @@ def setup_routes(app):
         )
 
         return Div(
-            H3(t("settings.tab_cloud_relay"), style="margin:0 0 16px;"),
+            H3(t("settings.tab_cloud_relay"), cls="settings-relay-heading"),
             form_content,
             id="cloud-relay-tab",
             cls="settings-tab-content",
@@ -2147,12 +2151,11 @@ def setup_routes(app):
             H3(t("page.check_your_email"), cls="settings-section-title"),
             P(
                 t("settings.otp_sent_hint", email=email),
-                cls="settings-hint",
-                style="margin-bottom:12px;",
+                cls="settings-hint settings-section-copy",
             ),
         ]
         if error:
-            children.append(P(error, cls="text-error", style="margin:0 0 10px;"))
+            children.append(P(error, cls="text-error settings-message-end"))
 
         children += [
             Form(
@@ -2168,18 +2171,17 @@ def setup_routes(app):
                         placeholder="000000",
                         required=True,
                         autofocus=True,
-                        cls="input input--sm",
-                        style="width:120px;letter-spacing:4px;font-size:1.1em;",
+                        cls="input input--sm settings-verification-code",
                     ),
-                    Button(t("btn.verify_connect"), type="submit", cls="btn btn--sm btn--primary", style="margin-left:8px;"),
-                    style="display:flex;align-items:center;",
+                    Button(t("btn.verify_connect"), type="submit", cls="btn btn--sm btn--primary"),
+                    cls="settings-action-group",
                 ),
                 hx_post="/settings/cloud-claim",
                 hx_target="#cloud-relay-tab",
                 hx_swap="outerHTML",
                 hx_disabled_elt="find button[type='submit']",
                 hx_sync="#cloud-relay-tab:drop",
-                style="margin-bottom:12px;",
+                cls="settings-section-copy",
             ),
             Div(
                 Button(t("btn.resend_code"),
@@ -2201,9 +2203,8 @@ def setup_routes(app):
                     hx_get="/settings/cloud-connect",
                     hx_target="#cloud-relay-tab",
                     hx_swap="outerHTML",
-                    style="margin-left:8px;",
                 ),
-                style="display:flex;align-items:center;",
+                cls="settings-action-group",
             ),
         ]
         return Div(*children, id="cloud-relay-tab", cls="settings-card")
@@ -2743,11 +2744,13 @@ def setup_routes(app):
             return _recovery_error(str(exc) or repr(exc))
         return _recovery_result(request, r)
 
+    # An installation archive is uncapped (celerp.middleware.body_limit): the installation
+    # owner is confirmed before a byte of it is read.
+    upload_sender("/backup/import", owner_refusal)
+
     @app.post("/backup/import")
     async def backup_import(request: Request):
         """Import a .celerp-backup archive. Multipart upload forwarded to API."""
-        if refused := await owner_refusal(request):
-            return refused
 
         import httpx
         token = _token(request)
@@ -2921,7 +2924,7 @@ def _user_display_cell(user_id: str, field: str, value) -> FT:
 def _tax_display_cell(idx: int, field: str, tax: dict, prefix: str = "taxes") -> FT:
     val = tax.get(field, "")
     if field == "rate":
-        display = f"{plain_number(float(val))}%" if val not in (None, "") else EMPTY
+        display = f"{plain_number(to_float(val))}%" if val not in (None, "") else EMPTY
     elif field in _TAX_BOOL_FIELDS:
         display = t("settings.yes") if val else t("settings.no")
     elif field == "tax_type":
@@ -3007,12 +3010,15 @@ def _cat_schema_display_cell(category: str, idx: int, field: str, f: dict) -> FT
     from urllib.parse import quote
     enc = quote(category, safe="")
 
-    # Boolean fields: ✓ / – icons
     if field in _BOOL_FIELDS:
         checked = bool(f.get(field))
-        icon = Span("✓", cls="cell-bool-check") if checked else Span("–", cls="cell-bool-dash")
+        indicator = Span(
+            icon("check" if checked else "x"),
+            cls="cell-bool-check" if checked else "cell-bool-dash",
+            role="img", aria_label=t("settings.yes" if checked else "settings.no"),
+        )
         return Td(
-            icon,
+            indicator,
             title=t("settings.click_to_edit"),
             hx_get=f"/settings/cat-schema/{enc}/{idx}/{field}/edit",
             hx_target="this", hx_swap="outerHTML", hx_trigger="click",
@@ -3138,9 +3144,9 @@ def _password_form(error: str = "", success: str = "", lang: str = "en") -> FT:
     """Password change form accessible by all authenticated users."""
     notice = ""
     if error:
-        notice = P(error, cls="text-danger", style="margin-bottom:12px;")
+        notice = P(error, cls="text-danger settings-section-copy")
     elif success:
-        notice = P(success, cls="text-success", style="margin-bottom:12px;")
+        notice = P(success, cls="text-success settings-section-copy")
 
     return Div(
         notice,
@@ -3169,7 +3175,7 @@ def _password_form(error: str = "", success: str = "", lang: str = "en") -> FT:
             hx_post="/settings/password",
             hx_target="#password-form",
             hx_swap="outerHTML",
-            style="max-width:400px;",
+            cls="settings-edit-wide",
         ),
         id="password-form",
     )
@@ -3219,8 +3225,7 @@ async def _companies_list_response(token: str, lang: str, *notice) -> Response:
             *[Option(c.get("company_name", ""), value=c.get("company_id", ""),
                      selected=c.get("is_current", False)) for c in companies],
             onchange="celerpGo('/switch-company/'+this.value)",
-            cls="cell-input cell-input--select",
-            style="max-width:320px;",
+            cls="cell-input cell-input--select settings-edit-narrow",
         )
     parts = [*notice, content]
     if deactivated:
@@ -3262,17 +3267,12 @@ def _company_tab(company: dict, lang: str = "en", is_owner: bool = False) -> FT:
             hx_trigger="load",
             hx_swap="innerHTML",
         ),
-        A(
-            "+ " + t("btn.new_company", lang),
-            href="/setup/new-company",
-            cls="btn btn--xs btn--secondary",
-            style="margin-top:8px;display:inline-block;",
-        ),
-        A(
-            t("firm_view.title", lang),
-            href="/companies",
-            cls="btn btn--xs btn--secondary",
-            style="margin-top:8px;margin-left:8px;display:inline-block;",
+        Div(
+            A("+ " + t("btn.new_company", lang), href="/setup/new-company",
+              cls="btn btn--xs btn--secondary"),
+            A(t("firm_view.title", lang), href="/companies",
+              cls="btn btn--xs btn--secondary"),
+            cls="settings-action-group mt-sm",
         ),
         # Company details (name + regional settings) + addresses live on Finance > Company Details now.
         H3(t("settings.preferences", lang), cls="settings-section-title"),
@@ -3851,26 +3851,11 @@ def _register_tc_crud(app, prefix: str, get_fn_name: str, patch_fn_name: str, re
             return _R("", status_code=204, headers={"HX-Redirect": redir})
         return create_tc
 
-    def _make_delete(gname, pname, redir):
-        async def delete_tc(request: Request, idx: int):
-            from starlette.responses import Response as _R
-            token = _token(request)
-            if not token:
-                return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-            try:
-                templates = await getattr(api, gname)(token)
-                if 0 <= idx < len(templates):
-                    templates.pop(idx)
-                    await getattr(api, pname)(token, templates)
-            except APIError as e:
-                return api.refusal_response(e)
-            return _R("", status_code=204, headers={"HX-Redirect": redir})
-        return delete_tc
 
     app.get(f"/settings/{prefix}/{{idx}}/{{field}}/edit")(_make_edit(prefix, get_fn_name))
     app.patch(f"/settings/{prefix}/{{idx}}/{{field}}")(_make_patch(prefix, get_fn_name, patch_fn_name))
     app.post(f"/settings/{prefix}/new")(_make_new(get_fn_name, patch_fn_name, redirect_url))
-    app.delete(f"/settings/{prefix}/{{idx}}")(_make_delete(get_fn_name, patch_fn_name, redirect_url))
+    app.delete(f"/settings/{prefix}/{{idx}}")(_list_delete(get_fn_name, patch_fn_name, redirect_url))
 
 
 def _pl_select(select_id: str, post_url: str, status_id: str, names: list[str], selected: str, oob: bool = False) -> FT:
@@ -4053,9 +4038,9 @@ def _cloud_relay_unconnected(
             ),
         ]
     if error:
-        children.append(P(error, cls="text-error", style="margin:8px 0;"))
+        children.append(P(error, cls="text-error settings-form-notice"))
     if info:
-        children.append(P(info, cls="text-connected", style="margin:8px 0;"))
+        children.append(P(info, cls="text-connected settings-form-notice"))
 
     children.append(
         Div(
@@ -4064,7 +4049,7 @@ def _cloud_relay_unconnected(
                 if show_header else []
             ),
             Button(t("btn.connect_to_cloud"),
-                cls="btn btn--outline",
+                cls="btn btn--outline" + (" ml-sm" if show_header else ""),
                 id="cloud-connect-btn",
                 hx_post="/settings/cloud-activate",
                 hx_target="#cloud-relay-tab",
@@ -4072,18 +4057,16 @@ def _cloud_relay_unconnected(
                 hx_indicator="#cloud-connecting",
                 hx_disabled_elt="this",
                 hx_sync="#cloud-relay-tab:drop",
-                style="margin-left:8px;" if show_header else "",
             ),
-            Span(t("settings.connecting"), id="cloud-connecting", cls="settings-hint htmx-indicator", style="margin-left:12px;display:none;"),
-            style="display:flex;align-items:center;flex-wrap:wrap;gap:0;margin-top:12px;",
+            Span(t("settings.connecting"), id="cloud-connecting", cls="settings-hint htmx-indicator settings-inline-indicator"),
+            cls="settings-cloud-activate-row",
         )
     )
     if show_email_form:
         children += [
             P(
                 t("settings.claim_email_hint"),
-                cls="settings-hint",
-                style="margin-top:16px;",
+                cls="settings-hint mt-md",
             ),
             Form(
                 Input(
@@ -4091,16 +4074,15 @@ def _cloud_relay_unconnected(
                     name="claim_email",
                     placeholder=t("settings.email_used_at_checkout"),
                     required=True,
-                    cls="input input--sm",
-                    style="width:260px;",
+                    cls="input input--sm settings-email-input",
                 ),
-                Button(t("btn.link_subscription"), type="submit", cls="btn btn--sm btn--outline", style="margin-left:8px;"),
+                Button(t("btn.link_subscription"), type="submit", cls="btn btn--sm btn--outline"),
                 hx_post="/settings/cloud-send-otp",
                 hx_target="#cloud-relay-tab",
                 hx_swap="outerHTML",
                 hx_disabled_elt="find button[type='submit']",
                 hx_sync="#cloud-relay-tab:drop",
-                style="display:flex;align-items:center;margin-top:8px;",
+                cls="settings-action-group mt-sm",
             ),
         ]
 
@@ -4112,15 +4094,14 @@ def _tos_acceptance_card(required_version: str) -> FT:
     return Div(
         H3(t("settings.tab_cloud_relay"), cls="settings-section-title"),
         P(t("settings.to_use_celerp_cloud_you_must_accept_the_terms_of_s"),
-            cls="settings-hint",
-            style="margin-bottom:16px;",
+            cls="settings-hint mb-md",
         ),
         Div(
             Input(
                 type="checkbox",
                 id="tos-agree-checkbox",
                 oninput="document.getElementById('tos-accept-btn').disabled = !this.checked;",
-                style="margin-right:8px;",
+                cls="mr-sm",
             ),
             Label(t("label.i_agree_to_the"),
                 A(t("settings.terms_of_service"), href="https://relay.celerp.com/terms", target="_blank"),
@@ -4128,7 +4109,7 @@ def _tos_acceptance_card(required_version: str) -> FT:
                 A(t("settings.privacy_policy"), href=PRIVACY_POLICY_URL, target="_blank"),
                 **{"for": "tos-agree-checkbox"},
             ),
-            style="display:flex;align-items:center;margin-bottom:16px;",
+            cls="settings-inline-summary",
         ),
         Button(t("btn.accept_connect"),
             id="tos-accept-btn",
@@ -4189,7 +4170,7 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
             hx_disabled_elt="this",
             hx_sync="#cloud-relay-tab:drop",
         ),
-        style="margin-top:12px;",
+        cls="settings-section-offset",
     )
 
     def _reconnect_controls() -> FT:
@@ -4208,10 +4189,9 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
             Span(
                 t("settings.connecting"),
                 id="cloud-connecting",
-                cls="settings-hint htmx-indicator",
-                style="margin-left:12px;display:none;",
+                cls="settings-hint htmx-indicator settings-inline-indicator",
             ),
-            style="display:flex;align-items:center;margin-top:12px;",
+            cls="settings-inline-status",
         )
 
     def _link_subscription_button() -> FT:
@@ -4219,7 +4199,7 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
             t("btn.link_subscription"), type="button",
             hx_get="/account/panel?intent=claim&panel=account-gate-panel&modal=1",
             hx_target="#account-gate-host", hx_swap="outerHTML",
-            cls="btn btn--sm btn--outline", style="margin-top:8px;",
+            cls="btn btn--sm btn--outline mt-sm",
         )
 
     if relay_status == "inactive" and token_bound and not entitlement_known:
@@ -4301,13 +4281,12 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
         if public_url:
             rows.append(Tr(Td(t("settings.team_url"), cls="detail-label"), Td(
                 A(public_url, href=safe_url(public_url), target="_blank", cls="cell--mono"),
-                P(t("settings.share_this_url_with_your_team_members_to_access_ce"), cls="settings-hint",
-                  style="margin:4px 0 0;"),
+                P(t("settings.share_this_url_with_your_team_members_to_access_ce"), cls="settings-hint settings-free-tier-copy"),
             )))
 
         free_tier_note = Div(
             P(
-                Span(t("cloud.free_tier_badge"), cls="badge badge--inactive", style="margin-right:6px;"),
+                Span(t("cloud.free_tier_badge"), cls="badge badge--inactive settings-free-tier-badge"),
                 t("cloud.free_tier_note"),
                 cls="settings-hint",
             ),
@@ -4316,10 +4295,10 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
                 Li(t("cloud.free_b2")),
                 Li(t("cloud.free_b3")),
                 Li(t("cloud.free_b4")),
-                style="margin:6px 0 0;padding-left:20px;",
+                cls="settings-free-tier-list",
             ),
             _link_subscription_button(),
-            style="margin-top:12px;",
+            cls="settings-section-offset",
         ) if entitlement_known and tier == "free" else ""
 
         return Div(
@@ -4639,11 +4618,9 @@ def _bulk_attach_tab() -> FT:
                 Label(
                     Input(type="checkbox", name="override_hero", value="1"),
                     f" {t('inv.override_hero_images')}",
-                    cls="field-label",
-                    style="display:flex;align-items:center;gap:6px;font-weight:normal;",
+                    cls="field-label settings-backup-option",
                 ),
-                cls="field-group",
-                style="margin-bottom:8px;",
+                cls="field-group mb-sm",
             ),
             Button(t("btn.upload_attach"), cls="btn btn--primary", type="submit"),
             hx_post="/settings/bulk-attach",

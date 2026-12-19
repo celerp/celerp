@@ -30,6 +30,12 @@
     "path:connector_name": "Connector name identifying the external integration.",
     "query:force": "Disconnect even when the store's webhooks cannot be confirmed removed."
   },
+  "DELETE /connectors/stripe/balance-moves/{txn_id}/reconciled": {
+    "path:txn_id": "Stripe balance transaction ID (txn_...)."
+  },
+  "DELETE /connectors/stripe/payments/{payment_id}/reconciled": {
+    "path:payment_id": "Stripe payment ID (pi_... or ch_...)."
+  },
   "DELETE /connectors/woocommerce/orders/{order_id}/reconciled": {
     "path:order_id": "WooCommerce order ID."
   },
@@ -267,6 +273,9 @@
   "GET /company-backups/staged": {
     "query:mode": "How the backup would be restored, which decides the preview returned.",
     "query:upload_token": "Token returned when the backup file was uploaded, used to read back the staged file."
+  },
+  "GET /company-backups/start-company/sign-in": {
+    "header:x-upload-ticket": "Upload ticket returned by POST /company-backups/start-company/sign-in for a login that has no company yet."
   },
   "GET /company-peers/verify": {
     "header:authorization": "Authorization credential supplied for verification of the company access grant.",
@@ -733,6 +742,10 @@
   "GET /payments/unmatched/invoices": {
     "query:reference": "Reference of the unmatched payment to find open invoices for."
   },
+  "GET /payments/unmatched/refunds/invoices": {
+    "query:refund_id": "Provider refund id of the unmatched refund to find invoices for.",
+    "query:cycle": "Cycle of the unmatched refund: how many times the payment provider has put this refund through."
+  },
   "GET /reports/expiring": {
     "query:days": "Number of days ahead to include when finding expiring inventory."
   },
@@ -949,8 +962,14 @@
   "POST /api/labels/print/{entity_id}": {
     "path:entity_id": "Identifier of the requested Celerp record."
   },
+  "POST /auth/setup-code/check": {
+    "header:x-setup-code": "Setup code that authorizes this request while the instance is still being set up."
+  },
   "POST /auth/switch-company/{company_id}": {
     "path:company_id": "Identifier of the company."
+  },
+  "POST /backup/import-bootstrap": {
+    "header:x-setup-code": "Setup code that authorizes this request while the instance is still being set up."
   },
   "POST /backup/restore/{backup_id}": {
     "path:backup_id": "Identifier of the backup snapshot."
@@ -1003,6 +1022,9 @@
   "POST /company-backups/kept/{kept_id}/replace": {
     "path:kept_id": "Identifier of the retained company backup to restore in place of the current company."
   },
+  "POST /company-backups/start-company/read": {
+    "header:x-upload-ticket": "Upload ticket returned by POST /company-backups/start-company/sign-in for a login that has no company yet."
+  },
   "POST /company-peers/grants/{grant_id}/renew": {
     "path:grant_id": "Identifier of the company-to-company access grant to renew."
   },
@@ -1026,6 +1048,12 @@
   },
   "POST /connectors/woocommerce/orders/{order_id}/import-next": {
     "path:order_id": "WooCommerce order ID."
+  },
+  "POST /connectors/stripe/balance-moves/{txn_id}/reconciled": {
+    "path:txn_id": "Stripe balance transaction ID (txn_...)."
+  },
+  "POST /connectors/stripe/payments/{payment_id}/reconciled": {
+    "path:payment_id": "Stripe payment ID (pi_... or ch_...)."
   },
   "POST /connectors/woocommerce/orders/{order_id}/reconciled": {
     "path:order_id": "WooCommerce order ID."
@@ -1617,6 +1645,12 @@
   "PATCH /subscriptions/{entity_id}/schedule": {
     "path:entity_id": "Identifier of the requested Celerp record."
   },
+  "POST /subscriptions/{entity_id}/billing-owner": {
+    "path:entity_id": "Identifier of the requested Celerp record."
+  },
+  "POST /subscriptions/{entity_id}/billing-owner/settle": {
+    "path:entity_id": "Identifier of the requested Celerp record."
+  },
   "POST /subscriptions/{entity_id}/bill-early": {
     "path:entity_id": "Identifier of the requested Celerp record."
   },
@@ -1791,11 +1825,5 @@
   },
   "POST /accounting/reconciliation/bank/{bank_id}/withdraw-question": {
     "path:bank_id": "Identifier of the bank or card account."
-  },
-  "GET /companies/me/column-layouts/{view}": {
-    "path:view": "List the layout belongs to, for example inventory or customers."
-  },
-  "PUT /companies/me/column-layouts/{view}": {
-    "path:view": "List the layout belongs to, for example inventory or customers."
   }
 }

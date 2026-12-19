@@ -76,9 +76,9 @@ async def test_the_upgrade_guard_locks_every_company_before_its_replay(real_engi
     seen = []
     real_rebuild = ProjectionEngine.rebuild
 
-    async def rebuild(session, company_id=None):
+    async def rebuild(session, company_id=None, *, keep_booked=False):
         seen.append((await _company_locked(real_engine, first), await _company_locked(real_engine, second)))
-        await real_rebuild(session, company_id)
+        await real_rebuild(session, company_id, keep_booked=keep_booked)
 
     monkeypatch.setattr(ProjectionEngine, "rebuild", staticmethod(rebuild))
     monkeypatch.setattr(dev_release_guard, "_should_rebuild", lambda marker, semantics: True)

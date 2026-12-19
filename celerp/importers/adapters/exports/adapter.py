@@ -38,7 +38,6 @@ from celerp.importers.schema import (
 )
 from ui.i18n import t
 
-FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
 DAMAGED = "migration.err_export_damaged"
 T = TypeVar("T")
 
@@ -48,7 +47,8 @@ class ExportSetAdapter:
     key: str
     display_name: str
     accepts_key: str
-    read: Callable[[ArtifactSet], Book]            # the source's reader
+    # The source's reader, in the books' currency chosen (None: before one is, in the one the set suggests).
+    read: Callable[[ArtifactSet, str | None], Book]
     matches: Callable[[ArtifactSet], bool]         # whether any uploaded file is laid out as this source's
     check_files: Callable[[ArtifactSet], files.SetCheck]  # the upload against the source's export checklist
     adapter_version = "1"
@@ -78,15 +78,27 @@ class ExportSetAdapter:
             raise SourceRevisionError(t(DAMAGED, source=self.display_name)) from exc
 
     def _book(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> Book:
-        """The set's books as the decisions read them, every amount checked against its currency.
-        A source that asks a question reads its answer here."""
-        book = self.read(artifacts)
-        steps.check_precision(book)
+        """The set's books in the currency chosen for them, each open bank in the one chosen for it, and
+        every amount checked against its currency; before the books' currency is chosen, in the one the
+        set suggests, whose places decide nothing."""
+        currency = decisions.mappings.get(steps.CURRENCY_QUESTION)
+        book = self.read(artifacts, currency)
+        steps.decide_banks(book, decisions.mappings)
+        if currency:
+            steps.check_precision(book)
         return book
 
     def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
-        """What the user must decide about the set before it is imported; most sources ask nothing."""
-        return ()
+        """What the user must decide about the set before it is imported: no export set states the
+        currency its books are kept in, nor always each bank account's."""
+        return (steps.currency_question(book.base or None), *steps.bank_questions(book))
+
+    def _decided(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> tuple[Book, Ledger]:
+        """The set read with every decision an import needs made."""
+        steps.chosen_currency(decisions)
+        book, ledger = self._read(artifacts, decisions)
+        steps.require_decided_banks(book)
+        return book, ledger
 
     def _read(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> tuple[Book, Ledger]:
         def read() -> tuple[Book, Ledger]:
@@ -104,8 +116,9 @@ class ExportSetAdapter:
         """The upload against the source's export checklist."""
         return self._guarded(lambda: self.check_files(artifacts))
 
-    def inspect(self, artifacts: ArtifactSet, company: str | None = None) -> SourceScan:
-        book, ledger = self._read(artifacts, FULL)
+    def inspect(self, artifacts: ArtifactSet, answers: dict[str, str] | None = None) -> SourceScan:
+        # The books' currency decides which banks are open and which amounts are foreign.
+        book, ledger = self._read(artifacts, MigrationDecisions(CIFMode.FULL_HISTORY, mappings=dict(answers or {})))
         dated = sorted(j.date for j in book.journals)
         features = [name for name, present in (
             ("foreign_currency", any(book.is_foreign(c) for c in book.currencies)),
@@ -120,7 +133,7 @@ class ExportSetAdapter:
         )
 
     def build_manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> CIFImportManifest:
-        book, ledger = self._read(artifacts, decisions)
+        book, ledger = self._decided(artifacts, decisions)
         return self._guarded(lambda: self._manifest(artifacts, decisions, book, ledger))
 
     def _manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions, book: Book,
@@ -139,7 +152,7 @@ class ExportSetAdapter:
         )
 
     def source_expectations(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> ReconciliationExpectations:
-        book, ledger = self._read(artifacts, decisions)
+        book, ledger = self._decided(artifacts, decisions)
         return self._guarded(lambda: expectations_from(book, ledger))
 
     def read_attachment(self, artifacts: ArtifactSet, decisions: MigrationDecisions, key: str) -> bytes:
@@ -185,20 +198,9 @@ class Sage50Adapter(ExportSetAdapter):
              sage50.RETAINAGE: "migration.sage50_retainage_note", sage50.WAITING: "migration.sage50_waiting_note",
              sage50.REFUND: "migration.sage50_refund_note", sage50.PREPAYMENT: "migration.sage50_prepayment_note",
              sage50.UNMATCHED: "migration.sage50_unmatched_note"}
+    read = staticmethod(sage50.read_sage50)
     matches = staticmethod(sage50.matches)
     check_files = staticmethod(sage50.check)
-
-    def _book(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> Book:
-        """The books in the chosen currency, every amount checked against it; before one is chosen,
-        in the currency the reports suggest, whose places decide nothing."""
-        currency = decisions.mappings.get(sage50.CURRENCY_QUESTION)
-        book = sage50.read_sage50(artifacts, currency)
-        if currency:
-            steps.check_precision(book)
-        return book
-
-    def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
-        return (sage50.question(book.base or None),)
 
     def _coverage(self, ledger: Ledger) -> list[CIFCoverageEntry]:
         """The shared coverage; each journal not uploaded with what leaving it out means (a full
@@ -213,11 +215,3 @@ class Sage50Adapter(ExportSetAdapter):
                                    note=t("migration.sage50_unread_note"))
                   for label, count in ledger.book.unread.items()]
         return sorted(super()._coverage(ledger) + absent + unread, key=lambda r: r.source_type)
-
-    def build_manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> CIFImportManifest:
-        sage50.chosen_currency(decisions)
-        return super().build_manifest(artifacts, decisions)
-
-    def source_expectations(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> ReconciliationExpectations:
-        sage50.chosen_currency(decisions)
-        return super().source_expectations(artifacts, decisions)

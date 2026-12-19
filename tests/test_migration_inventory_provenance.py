@@ -430,15 +430,17 @@ async def test_imported_invoice_recognizes_the_cost_of_sales_its_source_booked(
         "INVE": (2, 0, 10.0), "INVD": (4, 0, 20.0), "INVX": (1, 0, 5.0),
         "INVP": (3, 2, 25.0), "INVN": (0, 1, 5.0),
     }
+    from celerp.services import auto_je
+
     for label, (delivered, undelivered, booked) in expected.items():
         recognized = await _recognized(books, label)
         assert recognized is not None, label
-        lots = [{"lot_entity_id": await _sold_lot(books, label), "qty": float(delivered), "unit_cost": 5.0}] \
-            if delivered else []
+        lots = [{"lot_entity_id": await _sold_lot(books, label), "qty": float(delivered), "unit_cost": 5.0,
+                 "booked": 5.0 * delivered}] if delivered else []
+        held = {"provisional_booked": 5.0 * undelivered} if undelivered else {}
         assert recognized.cycle == "fin"
-        assert recognized.allocations == {"0": {"lots": lots, "provisional_qty": float(undelivered),
-                                                "amount": booked}}, label
-    from celerp.services import auto_je
+        assert auto_je._stored(recognized.allocations) == {"0": {"lots": lots, "provisional_qty": float(undelivered),
+                                                                 "amount": booked, **held}}, label
 
     async with maker(real_engine)() as s:
         assert await auto_je.recognized_cogs(s, books.run.company_id, books.id("PurchaseInvoice", "BILLG")) is None

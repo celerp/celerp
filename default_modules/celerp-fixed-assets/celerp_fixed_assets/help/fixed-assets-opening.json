@@ -6,19 +6,19 @@
   "routes": ["/fixed-assets/opening"],
   "permission": "manage_accounting",
   "order": 8,
-  "checked": "7153ca9246f4e173f43e63a4897b4aa9c23b4b70cf2f61fb2c69b8cc56e3fa79",
+  "checked": "13bdcc17249da48f634f015bcf42774c7b0f5388ae603cdd23898e7340a03e62",
   "steps": [
     {
       "text": "{title} shows what the ledger and the register hold on each asset account at the cutover. Record the opening journal, or use {add} for an opening asset that is missing, until the differences are zero.",
       "labels": {"title": "fixed_assets.opening_title", "add": "fixed_assets.add_asset"},
-      "image": null,
-      "capture": {"route": "/fixed-assets/opening", "selector": "main", "actions": []}
+      "image": "img/opening-1.webp",
+      "capture": {"route": "/fixed-assets/opening", "selector": "main", "actions": [], "evidence": ["{title}", "{add}"]}
     },
     {
       "text": "You can also ask the assistant how the opening balances stand, or to finish them. It shows each change as a card and makes it only when you confirm.",
       "labels": {},
-      "image": null,
-      "capture": {"route": "/fixed-assets/opening", "selector": "main", "actions": []}
+      "image": "img/opening-2.webp",
+      "capture": {"route": "/ai", "selector": "#ai-chat-form", "actions": [{"fill": "#ai-query-input", "value": "How do the opening balances stand?"}], "evidence": ["#ai-query-input"]}
     }
   ],
   "related": ["fixed-assets.register"]

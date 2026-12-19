@@ -209,7 +209,7 @@ async def create_imported_doc(
     if str(rec.data.get("status") or "draft") not in UNISSUED_STATUSES:
         refuse_unset_line_tax(rec.data.get("line_items"))
         auto_je.refuse_unissuable_taxes(settings, rec.data.get("doc_type"), rec.data)
-    elif rec.data.get("total") in (None, "") and rec.data.get("line_items"):
+    elif rec.data.get("total") in (None, ""):
         # A draft the file gives no totals for is worth what its lines are, as in the app.
         priced = money_from_lines(numbered, numbered.get("currency") or base_currency)
     treatment = import_treatment(rec.entity_id, priced, post_ledger=post_ledger)

@@ -4,11 +4,11 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from decimal import Decimal
 
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 
 from .expansion import merge_inputs
+from celerp.services.money import money_total, to_decimal, to_float
 
 # The run's own accounting facts. Only movement events write them, so a created event (from an
 # import or any other caller) can never carry them in. Older runs replay with the defaults: a run
@@ -27,12 +27,8 @@ def reopened(state: dict) -> dict:
     return current
 
 
-def _money(value) -> str:
-    return str(Decimal(str(value or 0)))
-
-
 def _add(current: dict, key: str, value) -> None:
-    current[key] = _money(Decimal(current.get(key) or "0") + Decimal(str(value or 0)))
+    current[key] = str(money_total((current.get(key), value)))
 
 
 def _held(current: dict, data: dict) -> None:
@@ -46,12 +42,12 @@ def _held(current: dict, data: dict) -> None:
         inp.pop("issued_value", None)
         c = held.pop(inp.get("item_id"), None) if _positive(inp) else None
         if c is not None:
-            inp["issued_qty"], inp["issued_value"] = float(c["quantity"]), _money(c["value"])
+            inp["issued_qty"], inp["issued_value"] = float(c["quantity"]), str(to_decimal(c["value"]))
         else:
             inp.pop(GOODS_COST_UNKNOWN, None)
     current["inputs"] = [*current.get("inputs", []), *(
         {"item_id": i, "quantity": float(c["quantity"]), "issued_qty": float(c["quantity"]),
-         "issued_value": _money(c["value"])} for i, c in held.items() if float(c["quantity"]) > 0)]
+         "issued_value": str(to_decimal(c["value"]))} for i, c in held.items() if float(c["quantity"]) > 0)]
 
 
 def _positive(line: dict) -> bool:
@@ -108,7 +104,7 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
         for i in data.get("items", []):
             issued[i.get("item_id")] = issued.get(i.get("item_id"), 0.0) + float(i.get("quantity") or 0)
             if "value" in i:
-                values[i.get("item_id")] = Decimal(str(values.get(i.get("item_id")) or 0)) + Decimal(str(i["value"]))
+                values[i.get("item_id")] = to_decimal(values.get(i.get("item_id")) or 0) + to_decimal(i["value"])
         for inp in current.get("inputs", []):
             item_id = inp.get("item_id")
             if item_id in issued:
@@ -133,12 +129,14 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
             line = returned.pop(inp.get("item_id"), None)
             if line is not None:
                 inp["issued_qty"] = max(0.0, round(float(inp.get("issued_qty") or 0) - float(line["quantity"]), 9))
-                _add(inp, "issued_value", -Decimal(str(line["value"])))
+                _add(inp, "issued_value", -to_decimal(line["value"]))
                 if not inp["issued_qty"]:
                     inp.pop(GOODS_COST_UNKNOWN, None)
-        _add(current, "wip_issued", -Decimal(str(data["value"])))
+        _add(current, "wip_issued", -to_decimal(data["value"]))
     elif event_type == "mfg.order.received":
-        current["received_qty"] = float(current.get("received_qty") or 0) + float(data.get("quantity") or 0)
+        # An extra's receipt names its item; received_qty counts the product only.
+        if not data.get("output_item_id"):
+            current["received_qty"] = float(current.get("received_qty") or 0) + float(data.get("quantity") or 0)
         lot_id = data.get("lot_item_id")
         if lot_id:
             lots = list(current.get("received_lots") or [])
@@ -148,7 +146,8 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
         if "value" in data:
             _add(current, "wip_transferred", data["value"])
             current["receipts"] = [*(current.get("receipts") or []), {
-                "lot_item_id": lot_id, "quantity": float(data.get("quantity") or 0), "value": _money(data["value"])}]
+                "lot_item_id": lot_id, "quantity": float(data.get("quantity") or 0), "value": str(to_decimal(data["value"])),
+                **({"output_item_id": data["output_item_id"]} if data.get("output_item_id") else {})}]
         else:
             current["wip_untracked"] = True
     elif event_type == "mfg.order.scheduled":
@@ -158,10 +157,12 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
                 current[key] = data[key] or None
     elif event_type == "mfg.order.receipt_undone":
         lot_id = data.get("lot_item_id")
-        current["received_qty"] = max(0.0, round(float(current.get("received_qty") or 0) - float(data["quantity"]), 9))
+        if not data.get("output_item_id"):
+            current["received_qty"] = max(0.0, round(float(current.get("received_qty") or 0)
+                                                   - float(data["quantity"]), 9))
         current["received_lots"] = [lot for lot in current.get("received_lots") or [] if lot != lot_id]
         current["receipts"] = [r for r in current.get("receipts") or [] if r.get("lot_item_id") != lot_id]
-        _add(current, "wip_transferred", -Decimal(str(data["value"])))
+        _add(current, "wip_transferred", -to_decimal(data["value"]))
     elif event_type == "mfg.order.reopened":
         current = reopened(current)
     elif event_type == "mfg.order.completed":
@@ -169,6 +170,10 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
             current["closing"] = {**data["closing"], "before": {k: current[k] for k in _CLOSED if k in current}}
         current["status"] = "completed"
         current["is_in_production"] = False
+        # From the first completion on, what was not received of an extra was not made; a
+        # reopen keeps this, so Completing again receives only what is entered.
+        if current.get("also_produces"):
+            current["extras_completed"] = True
         if data.get("actual_outputs") is not None:
             current["actual_outputs"] = data["actual_outputs"]
         if data.get("waste") is not None:
@@ -177,16 +182,16 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
             current["labor_hours"] = data["labor_hours"]
         # Completion clears the run: everything issued is now finished goods or waste.
         if "transferred" in data:
-            current["wip_transferred"] = _money(data["transferred"])
-            current["wip_wasted"] = _money(data.get("wasted"))
+            current["wip_transferred"] = str(to_decimal(data["transferred"]))
+            current["wip_wasted"] = str(to_decimal(data.get("wasted")))
     elif event_type == "mfg.order.wip_opened":
         # An older run's value, reconstructed from its own history when it was settled: in all,
         # and for each component, so a return gives back exactly what each took. A run issued
         # on this release while Accounting was off is only booked: it already holds what it records.
         if "components" in data:
             _held(current, data)
-        current["wip_issued"] = _money(data.get("issued"))
-        current["wip_transferred"] = _money(data.get("transferred"))
+        current["wip_issued"] = str(to_decimal(data.get("issued")))
+        current["wip_transferred"] = str(to_decimal(data.get("transferred")))
         current["receipts"] = list(data.get("receipts") or [])
         if data.get("wip_account_code"):
             current["wip_account_code"] = data["wip_account_code"]
@@ -196,7 +201,7 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
         # What an older release recorded as received without making a lot is discarded, and
         # the product the run makes is named when the user chose one.
         current["received_qty"] = max(0.0, round(float(current.get("received_qty") or 0)
-                                               - float(data.get("discarded") or 0), 9))
+                                               - to_float(data.get("discarded") or 0), 9))
         if data.get("output_item_id"):
             current["output_item_id"] = data["output_item_id"]
             current["expected_outputs"] = list(data.get("expected_outputs") or [])
@@ -207,8 +212,8 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
         # The run was issued what the user stated, and output received before it took the
         # share the reconciliation recorded for each lot.
         _held(current, data)
-        current["wip_issued"] = _money(data.get("issued"))
-        current["wip_transferred"] = _money(data.get("transferred"))
+        current["wip_issued"] = str(to_decimal(data.get("issued")))
+        current["wip_transferred"] = str(to_decimal(data.get("transferred")))
         current.pop("wip_wasted", None)
         current["receipts"] = list(data.get("receipts") or [])
         if data.get("wip_account_code"):

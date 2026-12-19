@@ -393,22 +393,18 @@ class TestColumnManagerUi:
             {"key": "name", "label": "Name", "show_in_table": True},
             {"key": "sku", "label": "SKU", "show_in_table": True},
         ]
-        html = to_xml(_column_manager(schema, {}, "", ["name", "sku"]))
+        html = to_xml(_column_manager(schema, "", ["name", "sku"]))
         assert "col-mgr-reset-btn" in html, "Reset button CSS class missing from column manager"
 
-    def test_reset_button_resets_the_whole_layout(self):
-        """Reset puts visibility, order AND widths back for the user (GEN-073): it resets the
-        inventory layout through the shared helper, which saves the empty layout on the server
-        and then replaces all three cached keys."""
+    def test_reset_button_forgets_the_saved_inventory_setup(self):
+        """Reset button forgets the user's saved inventory column setup (visibility, order and
+        widths together), never a browser copy."""
         from fasthtml.common import to_xml
         from ui.routes.inventory import _column_manager
         schema = [{"key": "name", "label": "Name", "show_in_table": True}]
-        html = to_xml(_column_manager(schema, {}, "", ["name"]))
-        assert 'celerpResetColumns(&quot;inventory&quot;)' in html or 'celerpResetColumns("inventory")' in html
-        page_js = Path(_REPO_ROOT, "ui/static/celerp-page.js").read_text()
-        for key in ("'celerp_cols_' + view", "'celerp_col_order_' + view", "'celerp_col_widths_' + view"):
-            assert key in page_js
-        assert "function reset(view) { return save(view, {visible: {}, order: [], widths: {}}); }" in page_js
+        html = to_xml(_column_manager(schema, "", ["name"]))
+        assert "celerpResetColumns" in html and "inventory" in html
+        assert "localStorage" not in html
 
     def test_css_table_layout_fixed(self):
         """app.css must set table-layout: auto on .data-table so resize expands table, not shrinks other columns."""
@@ -427,17 +423,17 @@ class TestColumnManagerUi:
         assert "table-scroll-wrap" in css
         assert "overflow-x: auto" in css
 
-    def test_resize_widths_persisted_to_the_layout(self):
-        """data_table JS must save dragged column widths into the user's layout (GEN-073)."""
+    def test_resize_widths_come_from_the_saved_setup(self):
+        """data_table restores column widths from the user's saved setup it is given."""
         from fasthtml.common import to_xml
         from ui.components.table import data_table
         schema = [
             {"key": "name", "label": "Name", "show_in_table": True, "type": "text", "editable": True},
         ]
         rows = [{"id": "item:1", "name": "Ruby"}]
-        html = to_xml(data_table(schema, rows, entity_type="inventory"))
-        cfg = script_cfg(html, "window.CelerpColumns.save(VIEW, {widths: w})")
-        assert cfg["entityType"] == "inventory" and cfg["view"] == "inventory"
+        html = to_xml(data_table(schema, rows, entity_type="inventory", layout={"widths": {"name": "120px"}}))
+        cfg = script_cfg(html, "function loadWidths() { return COLS.get('widths'); }")
+        assert cfg["entityType"] == "inventory" and cfg["layout"] == {"widths": {"name": "120px"}}
 
 
 @pytest.mark.asyncio

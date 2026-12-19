@@ -460,6 +460,24 @@ def test_parse_extraction_forms():
     assert parse_extraction('Sure. {"a": {"b": 2}} done') == {"a": {"b": 2}}
     assert parse_extraction("The image is blank.") is None
     assert parse_extraction("[1, 2]") is None
+    assert parse_extraction('{"total": 1234567.89}') == {"total": 1234567.89}
+
+
+@pytest.mark.asyncio
+async def test_extracted_figure_no_float_keeps_ends_the_file_failed_naming_it():
+    from celerp.ai import batch
+    run = batch.FileRun(job_id=uuid.uuid4(), company_id=uuid.uuid4(), user_id=uuid.uuid4(),
+                        conversation_id=None, query="")
+    file = {"filename": "slip.jpg", "media_type": "image/jpeg", "data": b"x"}
+
+    async def _before_send(_n):
+        return None
+
+    with patch("celerp.ai.batch.load_file_for_llm", return_value=file), \
+            patch("celerp.ai.llm.complete", side_effect=_model_call(_model_result('{"total": 99999999999999.99}', 3))):
+        outcome = await batch.read_file(run, "f1", uuid.uuid4(), before_send=_before_send)
+    assert outcome.state == "failed" and outcome.credits == 3
+    assert "99999999999999.99" in outcome.result["error"]
 
 
 @pytest.mark.asyncio

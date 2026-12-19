@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import doc_value, is_overdue_document, outstanding_balance
+from celerp.services.money import money_display, money_text, to_float
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ _OUTBOUND_QTY_KEYS = {
 def reorder_point_of(state: dict) -> float:
     """The item's reorder point (0 == unset == no reorder rule)."""
     try:
-        return float(state.get("reorder_point", 0) or 0)
+        return to_float(state.get("reorder_point", 0) or 0)
     except (TypeError, ValueError):
         return 0.0
 
@@ -103,18 +104,19 @@ async def suggest_reorder(
         )
     )).all()
 
-    total_out = 0.0
+    qty_out = 0.0
     for event_type, data in rows:
         key, sign = _OUTBOUND_QTY_KEYS[event_type]
         try:
-            total_out += sign * float((data or {}).get(key, 0) or 0)
+            moved_qty = float((data or {}).get(key, 0) or 0)
+            qty_out += sign * moved_qty
         except (TypeError, ValueError):
             continue
 
-    if total_out <= 0:
+    if qty_out <= 0:
         return {"reorder_point": None, "reorder_qty": None}
 
-    avg_daily_out = total_out / _VELOCITY_WINDOW_DAYS
+    avg_daily_out = qty_out / _VELOCITY_WINDOW_DAYS
     return {
         "reorder_point": int(math.ceil(avg_daily_out * _LEAD_DAYS)) + _SAFETY,
         "reorder_qty": int(math.ceil(avg_daily_out * _REVIEW_DAYS)),
@@ -201,9 +203,10 @@ async def _detect_overdue(session: AsyncSession, company) -> list[dict]:
         st = r.state or {}
         if st.get("doc_type") != "invoice" or not is_overdue_document(st, today):
             continue
+        currency = st.get("currency", "USD")
         out.append({"entity_id": r.entity_id, "name": doc_value(st, "doc_number") or r.entity_id,
-                    "due_date": str(doc_value(st, "due_date"))[:10], "balance": float(outstanding_balance(st)),
-                    "currency": st.get("currency", "USD")})
+                    "due_date": str(doc_value(st, "due_date"))[:10],
+                    "balance": money_text(outstanding_balance(st), currency), "currency": currency})
     return out
 
 
@@ -216,7 +219,8 @@ def _exp_line(it: dict) -> str:
 
 
 def _ovd_line(it: dict) -> str:
-    return f"{it['name']} - due {it['due_date']}, {it['currency']} {it['balance']:g} outstanding"
+    currency = it["currency"]
+    return f"{it['name']} - due {it['due_date']}, {currency} {money_display(it['balance'], currency)} outstanding"
 
 
 def _low_urgent(items: list[dict]) -> bool:

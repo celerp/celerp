@@ -158,7 +158,7 @@ class DestinationMeasurement:
     measure: ReconciliationMeasure
     key: str
     currency: str | None
-    actual: Decimal
+    actual: Decimal | None                    # None: Celerp holds the record but cannot state the figure
 
 
 class MigrationSink(Protocol):

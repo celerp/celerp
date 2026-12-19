@@ -21,7 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import catalog_refusal
 from celerp.events.engine import emit_event
 from celerp.models.projections import Projection
+from celerp.services.peer_lines import copy_posted_lines
 from celerp_accounting.models import BankAccount, BankStatementLine, ReconciliationSession, holding_any
+from celerp.services.money import LINE_NO, money_display, money_text, money_total, to_decimal
 
 # Request fields that name a record, by the kind ``scoped`` resolves them as.
 RECORD_FIELDS = {
@@ -43,26 +45,6 @@ _ENTRY_BASE = {"recon_create": "je:recon:", "recon_split": "je:recon:split:", "r
 # What a reclassification carries over from a Suspense line: its amounts and fund. The
 # posting engine stamps roles and gift answers on the new entry itself.
 _MOVED_FIELDS = ("account", "debit", "credit", "fx_debit", "fx_credit", "fx_currency", "fx_rate", "fund_id")
-
-
-# What a stored statement or entry amount can hold (Numeric(20, 4)).
-MONEY_LIMIT = Decimal(10) ** 16
-
-
-def money_value(value, currency: str, *, zero_ok: bool = False) -> Decimal:
-    """``value`` as money in ``currency``: refused when it is zero (unless ``zero_ok``),
-    larger than the books can hold, or finer than the currency's minor unit, never rounded
-    into another figure."""
-    from celerp.services.money import round_money, to_decimal
-
-    amount = to_decimal(value)
-    if not amount.is_finite() or abs(amount) >= MONEY_LIMIT:
-        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_too_large"))
-    if amount == 0 and not zero_ok:
-        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_zero"))
-    if round_money(amount, currency) != amount:
-        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_amount_minor_unit", currency=currency))
-    return amount
 
 
 def _not_found(kind: str) -> HTTPException:
@@ -135,10 +117,11 @@ async def record_names(*, session: AsyncSession, company_id: uuid.UUID, settings
                      BankAccount.company_id == company_id, BankAccount.id.in_(keys)))).all()}
     rows = (await session.execute(
         select(BankStatementLine.id, BankStatementLine.line_date, BankStatementLine.description,
-               BankStatementLine.amount).where(
+               BankStatementLine.amount, BankAccount.currency).join(
+            BankAccount, BankAccount.id == BankStatementLine.bank_account_id).where(
             BankStatementLine.company_id == company_id, BankStatementLine.id.in_(keys)))).all()
-    names.update({str(line_id): f"{line_date}, {description}, {Decimal(amount):.2f}"
-                  for line_id, line_date, description, amount in rows})
+    names.update({str(line_id): f"{line_date}, {description}, {money_display(amount, currency)}"
+                  for line_id, line_date, description, amount, currency in rows})
     return names
 
 
@@ -161,21 +144,9 @@ async def _entry_names(session: AsyncSession, company_id: uuid.UUID, settings: d
         moved = next((amounts for line in state.get("entries") or [] if (bank := banks.get(line.get("account")))
                       and (amounts := _bank_line_amounts(bank, base, je_id, line)) is not None), None)
         parts = [str(state.get("ts") or "")[:10], str(state.get("memo") or "").strip(),
-                 f"{moved[0] - moved[1]:.2f}" if moved else ""]
+                 money_display(money_total((moved[0], moved[1].copy_negate())), base) if moved else ""]
         out[je_id] = ", ".join(p for p in parts if p)
     return out
-
-
-async def chart_account(db: AsyncSession, company_id: uuid.UUID, code: str) -> None:
-    """Refuse ``code`` unless it is an active account in the company's chart."""
-    from celerp_accounting.models import Account
-
-    active = (await db.execute(select(Account.is_active).where(
-        Account.company_id == company_id, Account.code == code))).scalar_one_or_none()
-    if active is None:
-        raise HTTPException(status_code=404, detail=catalog_refusal("acct.err_account_unknown", code=code))
-    if not active:
-        raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_account_archived", code=code))
 
 
 def suggestion_value(suggestion: dict) -> dict:
@@ -277,15 +248,15 @@ async def post_line(db: AsyncSession, *, company_id: uuid.UUID, actor_id, bank: 
     """Post ``line`` against ``offsets`` (one, or several for a split) and hold the entry.
     The offsets must total the line; each carries its account and optional contact and fund."""
     from celerp_accounting import import_service
-    from celerp_accounting.routes import (_bank_entries, _bank_rate, _base_currency, _money_text,
+    from celerp_accounting.routes import (_bank_entries, _bank_rate, _base_currency,
                                           _pooled_offsets, require_destinations)
 
     recon = await _session(db, line)
-    amount = abs(Decimal(str(line.amount)))
-    total = sum((a for _, a in offsets), Decimal(0))
+    amount = abs(to_decimal(line.amount))
+    total = money_total(a for _, a in offsets)
     if total != amount:
         raise HTTPException(status_code=422, detail=catalog_refusal(
-            "acct.err_split_total", total=_money_text(total, bank.currency), amount=_money_text(amount, bank.currency)))
+            "acct.err_split_total", total=money_text(total, bank.currency), amount=money_text(amount, bank.currency)))
     await require_destinations(db, company_id, {o["account"] for o, _ in offsets})
     je_type = je_type or ("recon_split" if len(offsets) > 1 else "recon_create")
     je_id = await next_je_id(db, company_id, f"{_ENTRY_BASE[je_type]}{line.id}")
@@ -320,18 +291,18 @@ async def post_transfer(db: AsyncSession, *, company_id: uuid.UUID, actor_id, ba
     from celerp_accounting.routes import transfer_entries
 
     recon = await _session(db, line)
-    amount = abs(Decimal(str(line.amount)))
-    other = None if to_amount is None else Decimal(str(to_amount))
+    amount = abs(to_decimal(line.amount))
+    other = None if to_amount is None else to_decimal(to_amount)
     when = line.line_date
     if line.amount < 0:
         entries = await transfer_entries(db, company_id, bank, target, amount, when, rate=rate,
-                                         to_amount=None if other is None else float(other))
+                                         to_amount=other)
     else:
         if target.currency != bank.currency and other is None:
             raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_transfer_to_amount",
                                                                         currency=target.currency))
         entries = await transfer_entries(db, company_id, target, bank, other if other is not None else amount, when,
-                                         rate=rate, to_amount=float(amount))
+                                         rate=rate, to_amount=amount)
     je_id = await next_je_id(db, company_id, f"{_ENTRY_BASE['recon_transfer']}{line.id}")
     await post_entry(db, company_id=company_id, actor_id=actor_id, line=line, je_id=je_id, je_type="recon_transfer",
                      entries=entries, memo=line.description, entry_date=when, key=key)
@@ -366,21 +337,21 @@ async def post_parts(db: AsyncSession, *, company_id: uuid.UUID, actor_id, bank:
 async def reclassify(db: AsyncSession, *, company_id: uuid.UUID, actor_id, line: BankStatementLine, account: str,
                      contact: str | None, suspense: str, key: str) -> str:
     """Move a line's Suspense posting to ``account``: each Suspense line of its entry is
-    reversed and posted again on ``account`` with the same amounts and fund."""
+    copied reversed and copied again on ``account`` (copy_posted_lines), with the same
+    amounts and fund."""
     from celerp_accounting import import_service
     from celerp_accounting.routes import require_destinations
 
     await require_destinations(db, company_id, {account})
-    row = await db.get(Projection, {"company_id": company_id, "entity_id": line.matched_je_ids[0]})
+    first = line.matched_je_ids[0]
+    row = await db.get(Projection, {"company_id": company_id, "entity_id": first})
+    held = [{k: e[k] for k in _MOVED_FIELDS if k in e}
+            for e in ((row.state or {}).get("entries", []) if row is not None else []) if e.get("account") == suspense]
     entries: list[dict] = []
-    for e in (row.state or {}).get("entries", []) if row is not None else []:
-        if e.get("account") != suspense:
-            continue
-        money = {k: e[k] for k in _MOVED_FIELDS if k in e}
-        back = {**money, "debit": e.get("credit"), "credit": e.get("debit")}
-        if "fx_debit" in e:
-            back.update({"fx_debit": e.get("fx_credit"), "fx_credit": e.get("fx_debit")})
-        entries += [back, {**money, "account": account, **({"contact": contact} if contact else {})}]
+    # A new entry of its own lines: each stands where it is, so none keeps the number it copies.
+    for back, again in zip(copy_posted_lines(first, held, reverse=True), copy_posted_lines(first, held, reverse=False)):
+        back, again = ({k: v for k, v in leg.items() if k != LINE_NO} for leg in (back, again))
+        entries += [back, {**again, "account": account, **({"contact": contact} if contact else {})}]
     if not entries:
         raise HTTPException(status_code=409, detail=catalog_refusal("acct.err_recon_undo_entry_gone"))
     await import_service.check_line_contacts(db, company_id, entries)
@@ -418,17 +389,17 @@ async def match_lines(db: AsyncSession, *, company_id: uuid.UUID, bank: BankAcco
                       je_ids: list[str]) -> None:
     """Match ``lines`` (one or several) to book entries on the bank (one or several) whose
     bank-side total equals theirs. An entry another line already holds is refused."""
-    from celerp_accounting.routes import _eligible_entries, _je_entries_for_account, _money_text, _refuse_ineligible
+    from celerp_accounting.routes import _eligible_entries, _je_entries_for_account, _refuse_ineligible, entries_total
 
     if not je_ids:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_recon_match_needs_entry"))
-    booked = sum((Decimal(str(e["amount"])) for e in await _je_entries_for_account(db, company_id, bank, entry_ids=je_ids)
-                  if e["amount"] is not None), Decimal(0))
-    stated = sum((Decimal(str(l.amount)) for l in lines), Decimal(0))
+    booked = entries_total([e for e in await _je_entries_for_account(db, company_id, bank, entry_ids=je_ids)
+                            if e["net"] is not None], bank.currency)
+    stated = money_total(to_decimal(l.amount) for l in lines)
     if booked != stated:
         raise HTTPException(status_code=422, detail=catalog_refusal(
-            "acct.err_recon_match_total", total=_money_text(booked, bank.currency),
-            amount=_money_text(stated, bank.currency)))
+            "acct.err_recon_match_total", total=money_text(booked, bank.currency),
+            amount=money_text(stated, bank.currency)))
     if await lines_holding(db, company_id, bank.id, je_ids, except_lines=[l.id for l in lines]):
         raise HTTPException(status_code=409, detail=catalog_refusal("acct.err_recon_book_entry_matched"))
     by_session: dict = {}

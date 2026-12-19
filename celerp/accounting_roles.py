@@ -20,9 +20,12 @@ may share one control. It is not collapsed into AccountRole.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date
 from decimal import Decimal
+
+from fastapi import HTTPException
 
 from celerp.compat import StrEnum
 
@@ -382,6 +385,8 @@ REFUSAL_FIXES = {
     "error.recon_period_changed": ("/accounting/reconcile/bank/{bank_id}?view=posted", "recon.view_completed",
                                    "manage_accounting"),
     "reconciliation.no_client_user": ("/settings/general?tab=users", "settings.tab_users", "manage_company_settings"),
+    "item.attribute_not_in_category": ("/settings/inventory?tab=categories", "settings.tab_categories",
+                                       "manage_company_settings"),
 }
 # The settings of the company the current request acts in (get_auth_context): who holds a
 # fix page's permission there. Outside a request the registry's default grants answer.
@@ -426,6 +431,12 @@ def catalog_refusal(key: str, /, **params) -> dict:
     return refusal(key, message, **params)
 
 
+def refused(status: int, key: str, /, **params) -> HTTPException:
+    """The refusal ``key`` of the catalog with the way on: ``href`` and ``action`` (the link's
+    label key), or ``links`` (each {"label", "href"}), which the page shows beside the message."""
+    return HTTPException(status_code=status, detail=catalog_refusal(key, **params))
+
+
 def period_locked_refusal(lock_date: str | date) -> dict:
     """A date at or before the lock date refused, naming who can move the lock and where."""
     return catalog_refusal("error.period_locked", date=lock_date,
@@ -468,6 +479,33 @@ def refusal_detail(exc: Exception):
     return exc.args[0] if len(exc.args) == 1 and isinstance(exc.args[0], Text) else str(exc)
 
 
+def named_refusal(exc: Exception) -> dict | None:
+    """The keyed refusal with a way out (``fix``) that ``exc`` carries, else None: a condition
+    the person can clear (a period lock over the date, an account to set up). A place that
+    answers refusals with its own code passes this one through, so the person reads the real
+    reason and its way out; only an unnamed refusal falls back to that place's own code."""
+    detail = refusal_detail(exc)
+    return detail if isinstance(detail, dict) and detail.get("message_key") and detail.get("fix") else None
+
+
+@contextmanager
+def refusals_as(listed: type[KeyedRefusal]):
+    """A refusal raised inside becomes ``listed`` with its key (an unkeyed one under the
+    generic key, as written), so a sync lists it as a line each reader reads in their own
+    language instead of failing."""
+    from fastapi import HTTPException
+
+    from celerp.error_body import as_refusal, as_written
+
+    try:
+        yield
+    except (HTTPException, Refused) as exc:
+        detail = as_refusal(refusal_detail(exc))
+        if not (isinstance(detail, dict) and detail.get("message_key")):
+            detail = as_written(detail)
+        raise listed.of(detail) from exc
+
+
 def field_refusal(field: str, text) -> dict:
     """The refusal of one form ``field``: ``text`` (a t() text or a ``refusal``) as the
     refusal it reads as, plain text under the generic key, naming the field. A form refused
@@ -502,7 +540,10 @@ def target_problem(role: str, role_map: dict[str, str], account: dict | None) ->
     when it can.
 
     ``account`` is the chart row as {"code", "account_type", "is_active",
-    "has_children"}, or None when the company has no such account."""
+    "has_children", "foreign_bank"}, or None when the company has no such account. A role
+    other than the cash roles never takes a bank account kept in another currency than the
+    books' (``foreign_bank``): its automatic postings carry books-currency amounts only, so
+    the journal boundary would refuse each one with nothing the writer's form could change."""
     code = role_map.get(str(role))
     role = AccountRole(role)
     label = ROLE_LABELS[role]
@@ -520,6 +561,10 @@ def target_problem(role: str, role_map: dict[str, str], account: dict | None) ->
                        f"{label} is set to account {code}, of type {account.get('account_type')}; "
                        f"it must be of type {type_list(types)}.",
                        role=role.value, code=code, type=account.get("account_type"), types=sorted(types))
+    if account.get("foreign_bank") and role not in (R.CASH_AND_EQUIVALENTS, R.DEFAULT_DEPOSIT):
+        from celerp.services.journal_accounts import destination_refusal
+
+        return destination_refusal("foreign_bank", code, account, role=role.value)
     if role in POSTABLE_ROLES and account.get("has_children"):
         return refusal("posting.problem.header",
                        f"{label} is set to account {code}, a header account; choose an account under it.",

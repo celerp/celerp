@@ -6,25 +6,25 @@
   "routes": ["/settings/accountant-access"],
   "permission": "manage_integrations",
   "order": 2,
-  "checked": "6c9bc210dcad839567453cb9481d0fc6e6a6ff1ab875b0ce33b371ccd321c475",
+  "checked": "a327a37c3213bf26ff1cca5fd92f7167988620e77da1bfeb49c361de2ed11edc",
   "steps": [
     {
       "text": "Open {title} from Settings. {hint}",
       "labels": {"title": "accountant_access.title", "hint": "accountant_access.direction_warning"},
-      "image": null,
-      "capture": {"route": "/settings/accountant-access", "selector": "main", "actions": []}
+      "image": "img/accountant-access-1.webp",
+      "capture": {"route": "/settings/accountant-access", "selector": "main", "actions": [], "evidence": ["{title}", "{hint}"]}
     },
     {
       "text": "Create a pairing link for the firm, then hand it to them; every link you have issued is listed under {grants}.",
       "labels": {"grants": "accountant_access.active_grants"},
-      "image": null,
-      "capture": {"route": "/settings/accountant-access", "selector": "main", "actions": []}
+      "image": "img/accountant-access-2.webp",
+      "capture": {"route": "/settings/accountant-access", "selector": "main", "actions": [], "evidence": ["#accountant-access-form"]}
     },
     {
       "text": "You can also ask the assistant which firms can send entries, or to create, renew or revoke a pairing link. It shows each change as a card and makes it only when you confirm.",
       "labels": {},
-      "image": null,
-      "capture": {"route": "/settings/accountant-access", "selector": "main", "actions": []}
+      "image": "img/accountant-access-3.webp",
+      "capture": {"route": "/ai", "selector": "#ai-chat-form", "actions": [{"fill": "#ai-query-input", "value": "Which firms can send entries?"}], "evidence": ["#ai-query-input"]}
     }
   ],
   "related": ["connectors.connect-store"]

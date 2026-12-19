@@ -15,13 +15,14 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
+from ui.security import attachment_sender, upload_sender_of
 from ui.components.icons import icon, import_icon
-from ui.components.list_page import list_selection_line
 from ui.components.module_off import can_open
 from ui.components.report_kit import date_params
 from ui.api_client import APIError
 from ui.components.attrs import hx_vals
 from ui.components.shell import base_shell, info_tip, page_header, page_title, toast_header
+from ui.components.list_page import filter_field, filter_panel, list_page_header, list_selection_line
 from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.files import files_error, files_error_block, files_section as _shared_files_section, files_session_expired, linked_files, _DOCUMENT_TAGS
@@ -31,9 +32,10 @@ from ui.components.currency import currency_combobox_td
 from ui.components.phone import phone_input_td, phone_head_items as _phone_head_items
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services.permissions import role_has_permission
-from ui.i18n import t, get_lang
+from ui.i18n import doc_ref_label, t, get_lang
 from ui.routes.reports import _date_filter_bar, _get_company, _parse_dates, _resolve_preset
 from ui.components.encode import call, css_color, EVENT, html_response, inert_media_type, js_value, safe_url, THIS
+from celerp.services.money import money_total, to_decimal, to_float
 
 logger = logging.getLogger(__name__)
 
@@ -322,10 +324,8 @@ def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: d
     # when it is unavailable, which reads as the original consigned value.
     if consigned_total is None:
         consignment_docs = [d for d in docs if d.get("doc_type") == "consignment_in"]
-        total_consigned = sum(
-            float(d.get("total") or 0) for d in consignment_docs
-            if d.get("status") not in ("void", "converted")
-        )
+        total_consigned = money_total(
+            d.get("total") for d in consignment_docs if d.get("status") not in ("void", "converted"))
     else:
         total_consigned = consigned_total
 
@@ -349,7 +349,7 @@ def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: d
         _card(t("contacts.total_paid"), _money("paid"), sub_label=t("contacts.paid_year_to_date"),
               href=f"/docs?type=invoice&all_issued=1{contact_filter}{ytd_filter}" if contact_id else ""),
         _card(t("th.outstanding"), _money("outstanding"),
-              sub_label=t("contacts.open_credit", amount=_money("open_credit")) if totals.get("open_credit") else "",
+              sub_label=t("contacts.open_credit", amount=_money("open_credit")) if to_decimal(totals.get("open_credit")) else "",
               href=(f"/docs?type=invoice&awaiting_only=1{contact_filter}&preset=all"
                     if contact_id else "")),
         _card(t("contacts.avg_days_to_pay"), avg_dtp),
@@ -364,19 +364,6 @@ def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: d
                     else (f"/docs?type=consignment_in{contact_filter}" if contact_id else ""))),
         cls="financial-cards",
     )
-
-
-def _compose_address_str(addr: dict) -> str:
-    """Build a single-line address string for display/sync."""
-    parts = [
-        addr.get("line1", ""),
-        addr.get("line2", ""),
-        addr.get("city", ""),
-        addr.get("state", ""),
-        addr.get("postal_code", ""),
-        addr.get("country", ""),
-    ]
-    return ", ".join(p for p in parts if p)
 
 
 def _address_card(cid: str, addr: dict, *, read_only: bool = False) -> FT:
@@ -530,9 +517,8 @@ def _documents_tab(docs: list[dict], contact: dict | None = None, contact_id: st
         rows = []
         for d in sorted_docs:
             doc_id = d.get("entity_id") or d.get("id", "")
-            doc_num = d.get("doc_number") or t("doc.unnumbered")
             rows.append(Tr(
-                Td(A(format_value(doc_num), href=f"/docs/{doc_id}", cls="table-link")),
+                Td(A(format_value(doc_ref_label(d)), href=f"/docs/{doc_id}", cls="table-link")),
                 Td(format_value(d.get("doc_type"), "badge", domain="doc_type")),
                 Td(format_value(str(d.get("issue_date") or "")[:10] or None)),
                 Td(format_value(d.get("total"), "money", d.get("currency")), cls="cell--number"),
@@ -686,12 +672,13 @@ def _contacts_content(
     sort: str,
     sort_dir: str,
     currency: str | None = None,
-    column_layout: dict | None = None,
+    layout: dict | None = None,
 ) -> FT:
-    """Inner content fragment for contacts list - used by full page and HTMX partial."""
+    """Inner content fragment for contacts list - used by full page and HTMX partial. ``layout``
+    is the signed-in user's saved column setup for this list."""
     schema = _contact_schema(contact_type)
     # All columns are rendered in the DOM so the column manager can toggle them.
-    # show_in_table controls only the visible set a user without a saved layout starts with.
+    # show_in_table controls only the visible set until the user saves their own.
     base_url = f"/contacts/{contact_type}s"
     create_url = f"/contacts/create?type={contact_type}"
     extra_params = {"type": contact_type, "q": q, "dir": sort_dir} if q else {"type": contact_type, "dir": sort_dir}
@@ -712,6 +699,7 @@ def _contacts_content(
             schema,
             [{**c, "_row_read_only": True} if c.get("is_self") else c for c in contacts],
             entity_type=f"{contact_type}s",
+            layout=layout,
             sort_key=sort,
             sort_dir=sort_dir,
             sort_url="/contacts/content",
@@ -724,7 +712,6 @@ def _contacts_content(
             link_fn=link_fn,
             auto_hide_empty=False,
             edit_url_tpl="/contacts/{id}/field/{field}/edit",
-            column_layout=column_layout,
         )
 
     own = next((c for c in contacts if c.get("is_self")), None)
@@ -756,6 +743,7 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
     search_url = f"/contacts/content?type={contact_type}"
     schema = _contact_schema(contact_type)
     et = f"{contact_type}s"
+    layout = (await api.column_layouts(_token(request))).get(et)
 
     _settings = settings or {}
     _role = _get_role(request)
@@ -767,20 +755,22 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
         "deletedTpl": t("contacts.deleted_count"),
         "deleteFailed": t("contacts.delete_failed"),
     }
+    search = search_bar(placeholder=t(f"contacts.search_{nav_key}_placeholder"), target="#contacts-content",
+                        url=search_url, value=q)
     return await base_shell(
-        page_header(
-            label,
-            search_bar(placeholder=t(f"contacts.search_{nav_key}_placeholder"), target="#contacts-content", url=search_url, value=q,
-                       label=t(f"contacts.search_{nav_key}")),
-            Button(t(f"contacts.new_{contact_type}"), hx_post=create_url, hx_swap="none", cls="btn btn--primary") if _can_edit else "",
-            A(t("btn.export_csv"), href=f"{base_url}/export/csv", cls="btn btn--secondary") if _can_import_export else "",
-            A(import_icon(), t("btn.import"), href="/crm/import/contacts", cls="btn btn--secondary", data_import_hint=True) if _can_import_export else "",
-        ),
-        Div(column_manager(schema, et), cls="column-manager-row"),
-        _contacts_bulk_toolbar(),
-        _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency,
-                          column_layout=await api.column_layout_state(_token(request), et)),
-        Script("""
+        Div(
+            list_page_header(
+                label,
+                Button(t(f"contacts.new_{contact_type}"), hx_post=create_url, hx_swap="none", cls="btn btn--primary") if _can_edit else "",
+                A(t("btn.export_csv"), href=f"{base_url}/export/csv", cls="btn btn--secondary") if _can_import_export else "",
+                A(import_icon(), t("btn.import"), href="/crm/import/contacts", cls="btn btn--secondary", data_import_hint=True) if _can_import_export else "",
+            ),
+            filter_panel(base_url, filter_field(t(f"contacts.search_{nav_key}"), search, field_id="search-input", wide=True),
+                         reset_href=base_url, panel_id="contact-filters"),
+            Div(column_manager(schema, et, layout=layout), cls="column-manager-row"),
+            _contacts_bulk_toolbar(),
+            _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency, layout),
+            Script("""
 (function(){
   var PAGE = JSON.parse(document.currentScript.dataset.cfg);
   var CFG = PAGE.bulk;
@@ -849,6 +839,8 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
   updateContactBulkToolbar();
 })();
 """, data_cfg=js_value({'bulk': _bulk_cfg, 'contactType': contact_type})),
+            cls="list-page",
+        ),
         title=page_title(f"nav.{nav_key}"),
         nav_active=nav_key,
         request=request,
@@ -1175,7 +1167,7 @@ def setup_routes(app):
         page_query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "type"])
         return search_results(
             _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency,
-                              column_layout=await api.column_layout_state(token, f"{contact_type}s")),
+                              (await api.column_layouts(token)).get(f"{contact_type}s")),
             f"/contacts/{contact_type}s?{page_query}",
         )
 
@@ -1234,8 +1226,7 @@ def setup_routes(app):
         return await base_shell(
             page_header(
                 t("contacts.sales_funnel"),
-                A(t("page.new_deal"), href="/crm/deals/new", cls="btn btn--primary") if sfn_installed else "",
-                toggle,
+                A(t("page.new_deal"), href="/crm/deals/new", cls="btn btn--primary") if sfn_installed else "", toggle,
             ),
             kanban,
             Span("", id="deal-error"),
@@ -1427,16 +1418,15 @@ def setup_routes(app):
     # Company files live as the first tab on the Company Details page (loaded via the _section route
     # below + the POST upload route), so there is no standalone page.
 
+    attachment_sender("/finance/company-files", "manage_company_settings")
     @app.post("/finance/company-files")
     async def company_files_upload(request: Request):
         """Dropzone upload from the Company Files page: store the file on the self-contact so it appears
-        both here and in the company's customer/vendor entries. Returns the refreshed aggregated section."""
-        from ui.routes.settings import _check_permission
-        token = _token(request)
-        if not token:
-            return files_session_expired()
-        if (r := await _check_permission(request, "manage_company_settings")):
+        both here and in the company's customer/vendor entries. Returns the refreshed aggregated section.
+        The caller is judged by the check named for this page above, the one run before the body."""
+        if (r := await upload_sender_of(request.url.path)(request)):
             return r
+        token = _token(request)
         form = await request.form()
         file = form.get("file")
         if file is None or not hasattr(file, "read"):
@@ -1971,11 +1961,13 @@ def setup_routes(app):
         # A withdrawn currency the contact already has may be saved unchanged; the API refuses moving to one.
         if field == "currency" and value and value not in KNOWN_CURRENCY_CODES:
             return P(t("contacts.invalid_currency", code=value), cls="cell-error")
-        data = {field: float(value) if field == "credit_limit" and value else value}
         try:
+            data = {field: api.typed_amount(value) if field == "credit_limit" and value else value}
             await api.patch_contact(token, contact_id, data)
         except APIError as e:
-            refused = e
+            refused = str(e.detail)
+        except ValueError:  # a credit limit typed as text that is no number
+            refused = t("acct.err_not_a_number", where=t("label.credit_limit"), value=value)
         else:
             refused = None
         try:
@@ -1985,7 +1977,7 @@ def setup_routes(app):
         cell = _contact_display_cell(contact_id, field, contact.get(field))
         if refused is not None:
             # The stored value stays in the cell and the reason shows as a toast.
-            return html_response(cell, headers=toast_header(str(refused.detail), "error"))
+            return html_response(cell, headers=toast_header(refused, "error"))
         if field == "name":
             # The page's heading and breadcrumb carry the name too (absent on Company Details).
             name = contact.get("name") or ""
@@ -2047,6 +2039,7 @@ def setup_routes(app):
 
     # ── File routes ───────────────────────────────────────────────────────
 
+    attachment_sender("/contacts/{contact_id}/files", "edit_contacts")
     @app.post("/contacts/{contact_id}/files")
     async def contact_upload_file(request: Request, contact_id: str):
         token = _token(request)
@@ -2208,6 +2201,7 @@ def setup_routes(app):
     # ── CSV import (kept at original URL for backward compat) ─────────────
 
     from ui.routes.csv_import import (
+        finite_float,
         CsvImportSpec, discard_import_csv, resolve_import_csv, _rows_to_csv, stash_import_csv,
         upload_form as _csv_upload_form, validate_cell as _csv_validate_cell,
         stage_tabular_upload, validation_result as _csv_validation_result,
@@ -2223,7 +2217,7 @@ def setup_routes(app):
     _CONTACT_IMPORT_SPEC = CsvImportSpec(
         cols=["name", "company_name", "website", "currency", "phone", "email", "billing_address", "tax_id", "credit_limit", "contact_type", "payment_terms"],
         required={"name"},
-        type_map={"credit_limit": float},
+        type_map={"credit_limit": finite_float},
     )
 
     @app.get("/crm/import/contacts")
@@ -2430,6 +2424,7 @@ def setup_routes(app):
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
         records: list[dict] = []
+        refused: list[str] = []
         for r in rows:
             name = str(r.get("name", "")).strip()
             if not name:
@@ -2452,7 +2447,10 @@ def setup_routes(app):
             credit_limit_raw = str(r.get("credit_limit", "")).strip()
             if credit_limit_raw:
                 try:
-                    data["credit_limit"] = float(credit_limit_raw)
+                    data["credit_limit"] = api.typed_amount(credit_limit_raw)
+                except APIError as e:  # a figure the books cannot keep as typed: the contact is refused
+                    refused.append(t("import.record_refused", entity_id=name, refusal=api.error_message(e)))
+                    continue
                 except ValueError:
                     data["credit_limit"] = credit_limit_raw
 
@@ -2474,9 +2472,9 @@ def setup_routes(app):
 
         created = int(result.get("created", 0) or 0)
         skipped = int(result.get("skipped", 0) or 0)
-        errors = list(result.get("errors", []) or [])
+        errors = [*refused, *(result.get("errors", []) or [])]
 
-        await discard_import_csv(token, form, result)
+        await discard_import_csv(token, form, {**result, "errors": errors})
         return _csv_import_result_panel(
             created=created,
             skipped=skipped,

@@ -31,7 +31,7 @@ from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import company_today
 from celerp.services.company_lock import locked_company
 from celerp.services.journal_accounts import funds_enabled
-from celerp.services.money import to_decimal, to_stored_float
+from celerp.services.money import money_total, to_decimal, to_stored_float, to_float
 from celerp.services.peer_lines import LINE_KEYS, UNRESTRICTED, copy_posted_lines
 from celerp.services.permissions import read_authority, require_permission, role_has_permission
 from celerp.schemas.numbers import FiniteFloat
@@ -107,7 +107,7 @@ def plan(schedules: dict[str, dict], ledger: Ledger, today: date) -> list[dict]:
             end = date.fromisoformat(segment["end"])
             if own and own[-1]["status"] == "outstanding" and month_end(end.year, end.month) < today:
                 own[-1]["amount"] = to_stored_float(to_decimal(segment["amount"])
-                                                    - sum((to_decimal(r["amount"]) for r in own[:-1]), Decimal(0)))
+                                                    - money_total(r["amount"] for r in own[:-1]))
             runs += own
     for key in ledger.keys():
         if key not in seen and key[0] in schedules and (live := ledger.live(key)):
@@ -403,17 +403,17 @@ def roll_forward(schedules: dict[str, dict], journals: dict[str, dict], runs: li
     for entry_id, entry in journals.items():
         parsed = parse_run(entry_id)
         if parsed and entry.get("status") == "posted" and _day(entry) <= date_to and parsed[0][0] in schedules:
-            recognized[parsed[0][0]] += to_decimal(posted_amount(entry, schedules[parsed[0][0]]["deferred_account"]))
+            recognized[parsed[0][0]] = money_total((recognized[parsed[0][0]], to_decimal(posted_amount(entry, schedules[parsed[0][0]]["deferred_account"]))))
     for sid, schedule in schedules.items():
         source = journals.get(str(schedule.get("source_je"))) or {}
         held = Decimal(0)
         if source.get("status") == "posted" and _day(source) <= date_to:
-            held = sum((to_decimal(s["amount"]) for s in schedule.get("segments") or ()), Decimal(0))
-            held += sum((to_decimal(a.get("amount") or 0) for a in schedule.get("amendments") or ()
-                         if a.get("kind") == "credit" and str(a.get("effective") or "") > date_to), Decimal(0))
+            held = money_total([*(s["amount"] for s in schedule.get("segments") or ()),
+                                *(a.get("amount") or 0 for a in schedule.get("amendments") or ()
+                                  if a.get("kind") == "credit" and str(a.get("effective") or "") > date_to)])
         for fund in {"all", schedule.get("fund_id") or UNRESTRICTED}:
             totals[fund]["closing"] += held - recognized[sid]
-    view = lambda b: {k: to_stored_float(v) for k, v in b.items()}  # noqa: E731
+    view = lambda b: {k: to_float(v) for k, v in b.items()}  # noqa: E731
     out = {**view(totals["all"]),
            "outstanding": [r for r in runs if r["status"] == "outstanding" and date_from[:7] <= r["month"] <= date_to[:7]],
            "void_source": [{"schedule_id": sid, "doc_id": s.get("doc_id"),

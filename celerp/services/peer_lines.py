@@ -38,7 +38,8 @@ from typing import Any
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from celerp.accounting_roles import catalog_refusal
+from celerp.accounting_roles import R, catalog_refusal, refused
+from celerp.services.money import LINE_AMOUNT_KEYS, LINE_NO, SIDE_PAIRS, line_no, line_sides, numbered, to_float, money_net, money_total
 
 FUND_KEYS = ("fund_choice", "fund_id")  # what a local choice sets on a line
 LINE_KEYS = ("origin", *FUND_KEYS)
@@ -94,12 +95,12 @@ def checked(funds: Mapping, value, key: str, /, **params):
     if value == UNRESTRICTED:
         return value
     if value is None or value == "":
-        raise _refused(422, key, **params)
+        raise refused(422, key, **params)
     fund = funds.get(value)
     if fund is None:
-        raise _refused(422, "posting.fund.unknown", fund=str(value))
+        raise refused(422, "posting.fund.unknown", fund=str(value))
     if fund.get("archived"):
-        raise _refused(422, "posting.fund.archived", fund=fund.get("name", value))
+        raise refused(422, "posting.fund.archived", fund=fund.get("name", value))
     return value
 
 
@@ -120,10 +121,10 @@ async def require_fund_choices(session, company_id, record: Mapping, *, document
                 if isinstance(li, dict)}
     for line_id in lines:
         if line_id not in numbered:
-            raise _refused(422, "posting.fund.choice_line_unknown")
+            raise refused(422, "posting.fund.choice_line_unknown")
         n, line = numbered[line_id]
         if not line.get("origin"):
-            raise _refused(422, "posting.fund.choice_local_line", line=n)
+            raise refused(422, "posting.fund.choice_local_line", line=n)
     granted = {}
     for line_id, (n, line) in numbered.items():
         if line_id in lines:
@@ -242,14 +243,14 @@ async def check_import_fund_choices(session, company_id, choices: ImportFundChoi
     if choices.all is None and not choices.records and not choices.lines:
         return choices
     if not funds_enabled(await hold_fund_ledger(session, company_id)):
-        raise _refused(422, "posting.fund.import_funds_off")
+        raise refused(422, "posting.fund.import_funds_off")
     for record in [*choices.records, *(key.rpartition(":")[0] for key in choices.lines)]:
         if record not in records:
-            raise _refused(422, "posting.fund.choice_record_unknown", record=record)
+            raise refused(422, "posting.fund.choice_record_unknown", record=record)
     for key in choices.lines:
         record, _, line = key.rpartition(":")
         if not line.isdigit() or not 1 <= int(line) <= records[record]:
-            raise _refused(422, "posting.fund.import_line_unknown", record=record, line=line)
+            raise refused(422, "posting.fund.import_line_unknown", record=record, line=line)
     funds = await funds_by_id(session, company_id)
     for value in [choices.all, *choices.records.values(), *choices.lines.values()]:
         if value is not None:
@@ -302,17 +303,19 @@ def _posted_keys(line: Mapping) -> dict:
 
 def copy_posted_lines(entry_id: str, entries: list, *, reverse: bool) -> list[dict]:
     """The lines of posted entry ``entry_id`` written again (``reverse`` swaps debit and
-    credit), each keeping its fund keys (_posted_keys) and naming the entry it copies in
-    ``posted_from``, so rule R lets it through without a new choice (check_outside_record). A line
+    credit), each keeping its fund keys (_posted_keys) and its line's number (money.line_no) and
+    naming the entry it copies in ``posted_from``, so rule R lets it through without a new choice (check_outside_record). A line
     naming a contact carries the gift classification it posted with (journal_accounts.
     _stamp_named_gifts), False when it posted without one, so no copy is classified again."""
     out = []
-    for line in entries or []:
-        if isinstance(line, dict):
-            copied = {(_SWAPPED.get(k, k) if reverse else k): v for k, v in line.items()}
-            gift = {"gift": line.get("gift") is True} if line.get("contact") else {}
-            out.append({**copied, **gift, **_posted_keys(line), "posted_from": entry_id})
-    return out
+    for n, posted in enumerate(entries or []):
+        if isinstance(posted, dict):
+            for line in line_sides(posted):  # what it moved, each amount on its side
+                copied = {(_SWAPPED.get(k, k) if reverse else k): v for k, v in line.items()}
+                gift = {"gift": line.get("gift") is True} if line.get("contact") else {}
+                out.append({**copied, **gift, **_posted_keys(line), "posted_from": entry_id,
+                            LINE_NO: line_no(posted, n)})
+    return numbered(out)
 
 
 def posted_line_funds(lines: list, posted_doc: Mapping) -> list:
@@ -340,25 +343,14 @@ async def _copied_legs(session, company_id, data: Mapping, legs: list[dict]) -> 
     ``posted_from`` naming an entry of that record, of a record the entry ``settles`` or the
     entry ``data`` reverses, that posted a line with the same fund (a settlement moves the
     fund's share through a bank or exchange account its source never touched)."""
-    from celerp.models.projections import Projection
+    from celerp.services.journal_accounts import posted_sources
 
-    found: dict[str, Mapping | None] = {}
-    copied = set()
-    for i, line in enumerate(legs):
-        source_id = line.get("posted_from")
-        if not source_id:
-            continue
-        if source_id not in found:
-            row = await session.get(Projection, {"company_id": company_id, "entity_id": source_id})
-            state = (row.state or {}) if row is not None and row.entity_type == "journal_entry" else {}
-            records = {data.get("record_id"), *(data.get("settles") or [])} - {None}
-            same = state.get("record_id") in records or source_id == data.get("reverses")
-            found[source_id] = state if same and state.get("status") in ("posted", "void") else None
-        source = found[source_id]
-        if source is not None and any((e.get("fund_id") or None) == (line.get("fund_id") or None)
-                                      for e in source.get("entries") or []):
-            copied.add(i)
-    return copied
+    records = {data.get("record_id"), *(data.get("settles") or [])} - {None}
+    sources = {source_id: state for source_id, state in (await posted_sources(session, company_id, legs)).items()
+               if state.get("record_id") in records or source_id == data.get("reverses")}
+    return {i for i, line in enumerate(legs)
+            if any((e.get("fund_id") or None) == (line.get("fund_id") or None)
+                   for e in sources.get(line.get("posted_from"), {}).get("entries") or [])}
 
 
 async def check_outside_record(session, company_id, data: Mapping, entries: list[dict], settings: Mapping) -> None:
@@ -368,12 +360,20 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
     that arrived from outside (``data["origin"]``) is its own record, each line covered by its
     own choice or the entry's. A line is covered when every line behind it has a choice and
     the line carries the fund that choice gives; stock and stock cost lines carry no fund and
-    need none, nor does a stock line (one whose own legs all go to stock) on the entry's
-    other lines (the payable for goods added to stock), and a copy of a line the record posted (_copied_legs) keeps the fund it posted
-    with. Anything else raises FundChoiceNeeded naming the lines to choose for."""
+    need none, nor does landed cost booked on no fund for no line (for_no_line), nor does a stock line (one whose own legs all go to stock) on the entry's
+    other lines (the payable for goods added to stock), a copy of a line the record posted (_copied_legs) keeps the fund it posted
+    with, and a credit note's revenue on an (account, fund) cell its invoice booked revenue on
+    carries the revenue it takes back (auto_je.credited_cells), not a choice, as does the
+    receivable that balances such a fund (it moves nothing the fund's other legs do not, and any
+    of them uncovered still refuses). Anything else (the note's tax, say) raises
+    FundChoiceNeeded naming the lines to choose for."""
     from celerp.models.projections import Projection
-    from celerp.services.journal_accounts import FundChoiceNeeded, stock_codes
+    from celerp.services.account_roles import line_has_role
+    from celerp.services.journal_accounts import FundChoiceNeeded, for_no_line, stock_codes
 
+    from celerp.services import auto_je
+
+    taken_back: set = set()
     if data.get("origin"):
         document = data.get("fund_choice") or _ABSENT
         covers = {n: line.get("fund_choice") or document for n, line in enumerate(entries, 1)}
@@ -388,6 +388,7 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
         if not origin:
             return
         covers, document = _covers(state)
+        taken_back = await auto_je.credited_cells(session, company_id, state, settings)
         legs = [(line, line.get("source_lines") or []) for line in entries]
         record = str(state.get("ref_id") or data["record_id"].split(":", 1)[-1])
     stock = stock_codes(dict(settings))
@@ -399,19 +400,22 @@ async def check_outside_record(session, company_id, data: Mapping, entries: list
             own.setdefault(numbers[0], []).append(line["account"] in stock)
     stock_lines = {n for n, flags in own.items() if all(flags)}
     copied = await _copied_legs(session, company_id, data, entries)
+    back_funds = {fund for _, fund in taken_back}
     uncovered: set[int] = set()
-    refused = False
+    blocked = False
     for i, (line, numbers) in enumerate(legs):
-        if line["account"] in stock or i in copied:
+        account, fund = line["account"], line.get("fund_id") or None
+        if account in stock or i in copied or (not fund and for_no_line(line, stock)):
             continue
-        fund = line.get("fund_id") or None
+        if (account, fund) in taken_back or (fund in back_funds and line_has_role(settings, line, R.RECEIVABLE)):
+            continue
         if not numbers:
-            refused |= document is _ABSENT or _fund_of(document) != fund
+            blocked |= document is _ABSENT or _fund_of(document) != fund
         bad = {n for n in numbers if n not in stock_lines
                and (covers.get(n, _ABSENT) is _ABSENT or _fund_of(covers[n]) != fund)}
         uncovered |= bad
-        refused |= bool(bad)
-    if refused:
+        blocked |= bool(bad)
+    if blocked:
         raise FundChoiceNeeded(record, source_label(origin), sorted(uncovered))
 
 
@@ -429,10 +433,6 @@ def origin_key(origin) -> str:
 def source_label(origin) -> dict:
     """Where a record came from (origin_key), as a refusal param."""
     return catalog_refusal(origin_key(origin))
-
-
-def _refused(status: int, key: str, /, **params) -> HTTPException:
-    return HTTPException(status_code=status, detail=catalog_refusal(key, **params))
 
 
 def _marked_or_linked(line: dict) -> bool:
@@ -464,16 +464,16 @@ def judge_line_keys(stored_lines, line_set: list, *, origin: str | None, grant: 
         before = old or {}
         if line.get("origin") != before.get("origin") and allowed.get("origin", _ABSENT) != line.get("origin"):
             if before.get("origin"):
-                raise _refused(409, "posting.fund.origin_fixed", source=source_label(before["origin"]))
-            raise _refused(422, "posting.fund.key_not_taken", field="origin")
+                raise refused(409, "posting.fund.origin_fixed", source=source_label(before["origin"]))
+            raise refused(422, "posting.fund.key_not_taken", field="origin")
         for key in FUND_KEYS:
             if line.get(key) == before.get(key) or allowed.get(key, _ABSENT) == line.get(key):
                 continue
             if key == "fund_id" and not _marked_or_linked(line):
                 continue  # a local line's fund is the writer's, judged by the fund rules at posting
             if not line.get("origin") and key not in before:
-                raise _refused(422, "posting.fund.key_not_taken", field=key)
-            raise _refused(409, "posting.fund.choice_not_granted", line=n)
+                raise refused(422, "posting.fund.key_not_taken", field=key)
+            raise refused(409, "posting.fund.choice_not_granted", line=n)
 
 
 def judge_header_keys(stored: Mapping, written: dict, *, origin: str | None, grant: FundChoiceGrant | None) -> dict:
@@ -488,9 +488,9 @@ def judge_header_keys(stored: Mapping, written: dict, *, origin: str | None, gra
             continue
         if key == "origin":
             if stored.get("origin"):
-                raise _refused(409, "posting.fund.document_origin_fixed", source=source_label(stored["origin"]))
-            raise _refused(422, "posting.fund.key_not_taken", field="origin")
-        raise _refused(409, "posting.fund.document_choice_not_granted")
+                raise refused(409, "posting.fund.document_origin_fixed", source=source_label(stored["origin"]))
+            raise refused(422, "posting.fund.key_not_taken", field="origin")
+        raise refused(409, "posting.fund.document_choice_not_granted")
     return {}
 
 
@@ -529,10 +529,10 @@ def refuse_inbound(found: list[tuple[str, int | None]], origin: str) -> None:
     if found:
         key, line = found[0]
         if origin in _FILE_ORIGINS:
-            raise _refused(422, "posting.fund.file_key", field=key)
+            raise refused(422, "posting.fund.file_key", field=key)
         if line is not None:
-            raise _refused(422, "posting.fund.inbound_line_key", field=key, line=line)
-        raise _refused(422, "posting.fund.inbound_key", field=key)
+            raise refused(422, "posting.fund.inbound_line_key", field=key, line=line)
+        raise refused(422, "posting.fund.inbound_key", field=key)
 
 
 def _measure(values: Mapping, key: str):
@@ -682,14 +682,10 @@ def mark_journal(data: dict, origin: str) -> None:
 
 # ── Change fund on a posted outside record ──────────────────────────────────────────────
 
-# What a posted leg holds besides what it is: its amounts, its fund and what it was built from.
-_LEG_AMOUNTS = ("debit", "credit", "fx_debit", "fx_credit")
-_LEG_FUND = ("fund_id", "fund_choice", "posted_from")
-
-
 def _merged_legs(legs: list[dict], key) -> list[dict]:
     """``legs`` merged where ``key`` is the same, in first-seen order: debit and credit (and
-    the fx pair) netted, ``source_lines`` joined."""
+    the fx pair) netted, ``source_lines`` joined. A leg merged from several names the entry they
+    copy only when they all name that one (``posted_from``)."""
     from decimal import Decimal
 
     from celerp.services.money import to_decimal, to_stored_float
@@ -699,10 +695,12 @@ def _merged_legs(legs: list[dict], key) -> list[dict]:
         groups.setdefault(json.dumps(key(leg), sort_keys=True, default=str), []).append(leg)
     out = []
     for same in groups.values():
-        line = {k: v for k, v in same[0].items() if k not in (*_LEG_AMOUNTS, "source_lines")}
-        for dr, cr in (("debit", "credit"), ("fx_debit", "fx_credit")):
+        line = {k: v for k, v in same[0].items()
+                if k not in (*LINE_AMOUNT_KEYS, "source_lines",
+                             *(("posted_from",) if len({leg.get("posted_from") for leg in same}) > 1 else ()))}
+        for dr, cr in SIDE_PAIRS:
             if any(dr in leg or cr in leg for leg in same):
-                net = sum((to_decimal(leg.get(dr) or 0) - to_decimal(leg.get(cr) or 0) for leg in same), Decimal(0))
+                net = money_total(money_net(leg.get(dr), leg.get(cr)) for leg in same)
                 line[dr], line[cr] = to_stored_float(max(net, Decimal(0))), to_stored_float(max(-net, Decimal(0)))
         if any("source_lines" in leg for leg in same):
             line["source_lines"] = sorted({n for leg in same for n in leg.get("source_lines") or ()})
@@ -717,36 +715,40 @@ def document_relabel(doc: Mapping, settings: Mapping, currency: str):
     (rule LG): a leg takes the fund of the lines behind it, split by their gross shares
     (bill_line_charges) when several stand behind it, a leg no line stands behind the
     document's fund, the receivable or payable each fund's balancing figure, a stock or cost
-    leg no fund (rule 7); last, legs of one account and fund are regrouped."""
+    leg no line stands behind (for_no_line) no fund, as it posted (the goods a line bought carry the line's
+    fund as its purchase posting gave it, _post_po_receipt; rule 7 refuses a restricted one);
+    last, legs of one account and fund booked for the same lines are regrouped, so what each
+    line's own legs hold stays apart and a later Change fund moves exactly that."""
     from celerp.accounting_roles import AccountRole
     from celerp.services.account_roles import scope_codes
-    from celerp.services.auto_je import bill_line_charges
-    from celerp.services.journal_accounts import CONTROL, HEADER, fund_legs, stock_codes
+    from celerp.services.auto_je import line_gross
+    from celerp.services.journal_accounts import CONTROL, HEADER, for_no_line, fund_legs, require_conserved, stock_codes
 
     funds, header = leg_funds(doc)
-    gross = {n: amount for n, (amount, _, _) in enumerate(bill_line_charges(dict(doc)), 1)}
+    gross = line_gross(dict(doc))
     stock = stock_codes(dict(settings))
     control = scope_codes(dict(settings), AccountRole.RECEIVABLE) | scope_codes(dict(settings), AccountRole.PAYABLE)
 
     def kind(leg: Mapping):
-        if leg["account"] in stock:
-            return None
         if leg["account"] in control:
             return CONTROL
-        return tuple(leg.get("source_lines") or ()) or HEADER
+        lines = tuple(leg.get("source_lines") or ())
+        return lines or (None if for_no_line(leg, stock) else HEADER)
 
     def relabel(lines: list[dict]) -> list[dict]:
-        bare = [{k: v for k, v in line.items() if k not in _LEG_FUND} for line in lines]
+        # A document's entry is laid out afresh by its lines' funds, so no line keeps a number.
+        bare = [{k: v for k, v in line.items() if k not in (*FUND_KEYS, LINE_NO)} for line in lines]
         legs = _merged_legs(bare, lambda leg: [kind(leg), {k: v for k, v in leg.items()
-                                                            if k not in (*_LEG_AMOUNTS, "source_lines")}])
+                                                            if k not in (*LINE_AMOUNT_KEYS, "source_lines")}])
         bases = [{n: gross.get(n, 0) for n in basis} if isinstance(basis, tuple) else basis
                  for basis in map(kind, legs)]
         if bases.count(CONTROL) > 1:
             raise RuntimeError("A document entry with more than one receivable or payable line cannot be relabelled")
         carried = fund_legs([{k: v for k, v in leg.items() if k != "source_lines"} if kind(leg) is None else leg
                              for leg in legs], bases, funds, header, currency)
-        return _merged_legs(carried, lambda leg: {k: v for k, v in leg.items()
-                                                  if k not in (*_LEG_AMOUNTS, "source_lines")})
+        return require_conserved(lines, _merged_legs(carried, lambda leg: {k: v for k, v in leg.items()
+                                                                           if k not in LINE_AMOUNT_KEYS}),
+                                 currency)
     return relabel
 
 
@@ -792,8 +794,9 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
     from celerp.events.engine import _check_period_lock, emit_event, keyed_event, request_fingerprint
     from celerp.models.company import Company
     from celerp.models.projections import Projection
-    from celerp.services import auto_je, doc_posting_dependents
+    from celerp.services import auto_je, doc_posting_dependents, lot_origin
     from celerp.services.company_lock import lock_fund_ledger, lock_projections
+    from celerp.services.document_lines import line_additions
     from celerp.services.je_keys import je_void_data
     from celerp.services.journal_accounts import fund_change_action, funds_by_id, funds_enabled
     from celerp.services.permissions import locked_authority
@@ -801,7 +804,7 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
     await lock_fund_ledger(session, company_id, shared=False)
     settings = await session.scalar(select(Company.settings).where(Company.id == company_id)) or {}
     if not funds_enabled(settings):
-        raise _refused(422, "fund.not_enabled")
+        raise refused(422, "fund.not_enabled")
     await locked_authority(session, company_id, actor, ("manage_accounting",))
     key = f"fundchange:{record_id}:{change.request_key}"
     request = {**change.model_dump(mode="json"), "journal": journal,
@@ -810,18 +813,18 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
         return dict(stored.data.get("result") or {})
     reason = change.reason.strip()
     if not reason:
-        raise _refused(422, "posting.fund.change_reason_missing")
+        raise refused(422, "posting.fund.change_reason_missing")
     row = (await lock_projections(session, company_id, [record_id])).get(record_id)
     if row is None or row.entity_type != ("journal_entry" if journal else "doc"):
-        raise _refused(404, "acct.err_je_not_found" if journal else "documents.document_not_found")
+        raise refused(404, "acct.err_je_not_found" if journal else "documents.document_not_found")
     if row.version != change.expected_version:
         raise HTTPException(status_code=409, detail={**catalog_refusal("posting.fund.change_stale"),
                                                      "code": "stale_version"})
     state = dict(row.state or {})
     if document is _ABSENT and not change.lines:
-        raise _refused(422, "posting.fund.choice_empty")
+        raise refused(422, "posting.fund.choice_empty")
     if document not in (_ABSENT, UNRESTRICTED) and document not in await funds_by_id(session, company_id):
-        raise _refused(422, "posting.fund.document_choice_missing")
+        raise refused(422, "posting.fund.document_choice_missing")
 
     if journal:
         bare = [{k: v for k, v in line.items() if k not in FUND_KEYS} for line in state.get("entries") or []
@@ -829,24 +832,26 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
         keys, grant = await chosen_journal_lines(session, company_id, bare, lines=change.lines,
                                                  every=None if document is _ABSENT else document)
         if not state.get("origin"):
-            raise _refused(422, "posting.fund.change_not_outside")
+            raise refused(422, "posting.fund.change_not_outside")
         if state.get("status") != "posted":
-            raise _refused(422, "posting.fund.change_not_posted")
+            raise refused(422, "posting.fund.change_not_posted")
         dates = [state.get("ts")]
     else:
         await require_fund_choices(session, company_id, state, lines=change.lines,
                                    **({} if document is _ABSENT else {"document": document}))
         if not (state.get("origin") or any(isinstance(li, dict) and li.get("origin")
                                            for li in state.get("line_items") or [])):
-            raise _refused(422, "posting.fund.change_not_outside")
+            raise refused(422, "posting.fund.change_not_outside")
         copies = await auto_je.restore_ids(session, company_id, record_id, goods_movements=True)
         if not copies:
-            raise _refused(422, "posting.fund.change_not_posted")
-        if float(state.get("amount_paid") or 0) or float(state.get("credited") or 0):
-            raise _refused(422, "posting.fund.change_settled")
+            raise refused(422, "posting.fund.change_not_posted")
+        if to_float(state.get("amount_paid") or 0) or to_float(state.get("credited") or 0):
+            raise refused(422, "posting.fund.change_settled")
         name = str(state.get("ref_id") or record_id)
         if await auto_je.imported_carriage(session, company_id, record_id):
-            raise _refused(422, "posting.fund.change_opening_held", document=name)
+            raise refused(422, "posting.fund.change_opening_held", document=name)
+        if await lot_origin.moved_since_added(session, company_id, record_id, line_additions(state)):
+            raise refused(422, "posting.fund.change_stock_moved", document=name)
         prefix = f"je:auto:{record_id}:"
         dates = list((await session.scalars(select(Projection.state["ts"].as_string()).where(
             Projection.company_id == company_id,
@@ -866,8 +871,12 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
                 session, company_id=company_id, entity_id=record_id, entity_type="journal_entry",
                 event_type="acc.journal_entry.voided", data={**je_void_data(reason, state), "replaced_by": copy_id},
                 actor_id=actor, location_id=None, source="fund_change", idempotency_key=f"{key}:void")
-            lines = [{k: v for k, v in line.items() if k not in (*FUND_KEYS, "posted_from")} | chosen
-                     for line, chosen in zip(copy_posted_lines(record_id, bare, reverse=False), keys)]
+            # Each posted line is copied with its own choice and number: a line kept as two legs
+            # gives both.
+            lines = numbered([{k: v for k, v in leg.items() if k not in FUND_KEYS} | chosen
+                              | {LINE_NO: line_no(line, n)}
+                              for n, (line, chosen) in enumerate(zip(bare, keys))
+                              for leg in copy_posted_lines(record_id, [line], reverse=False)])
             data = {k: state[k] for k in ("memo", "ts", "je_type", "peer_origin", "peer_source", "reverses",
                                           "source", "origin") if state.get(k) is not None}
             await emit_event(
@@ -895,7 +904,7 @@ async def change_posted_fund(session, company_id, record_id: str, change: Change
                                               relabel=relabel)
             result = {"copies": reposted}
         if not action.moves():
-            raise _refused(422, "posting.fund.change_moves_nothing")
+            raise refused(422, "posting.fund.change_moves_nothing")
     after = (await session.get(Projection, {"company_id": company_id, "entity_id": result["copies"][record_id]})
              if journal else row)
     await emit_event(

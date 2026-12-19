@@ -481,6 +481,41 @@ async def test_shutdown_returns_with_every_boot_task_finished(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("token,public_url", [("", ""), ("tok", ""), ("tok", "https://acme.celerp.com")],
+                         ids=["no_relay", "free", "paid"])
+async def test_payment_reconcile_runs_at_boot_however_the_install_reaches_the_relay(monkeypatch, token, public_url):
+    """A Stripe connector can exist on any install, linked to the relay or not, so the step
+    that settles what a stop left owed on online payments (reconcile_payments_loop) starts
+    at every boot."""
+    import asyncio
+
+    import celerp.main as main_mod
+    from celerp.config import settings
+
+    started: list[str] = []
+
+    def _runs(name: str):
+        async def _task(*args, **kwargs):
+            started.append(name)
+            await asyncio.Event().wait()
+        return _task
+
+    monkeypatch.setattr("celerp.services.payments.reconcile_payments_loop", _runs("reconcile"))
+    for target in ("celerp.services.session_tracker.run_jti_cleanup_loop",
+                   "celerp.connectors.outbound_queue.outbound_queue_loop",
+                   "celerp.connectors.daily_scheduler.scheduler_loop_all", "celerp.services.reorder.reorder_alert_loop",
+                   "celerp.services.update.update_loop", "celerp.services.backup_scheduler._db_backup_loop",
+                   "celerp.main._try_auto_activate", "celerp.ai.cleanup.run_cleanup_loop"):
+        monkeypatch.setattr(target, _runs(target))
+    monkeypatch.setattr("celerp.gateway.ensure_running", lambda: None)
+    monkeypatch.setattr(settings, "gateway_token", token)
+    monkeypatch.setattr(settings, "celerp_public_url", public_url)
+    async with main_mod.lifespan(MagicMock()):
+        await asyncio.sleep(0)
+    assert "reconcile" in started
+
+
+@pytest.mark.asyncio
 async def test_shutdown_ends_the_process_when_a_task_will_not_stop(monkeypatch, caplog):
     """Waiting for background tasks at shutdown is bounded: a task that ignores being
     cancelled ends the process once the grace period is over, before shutdown goes on

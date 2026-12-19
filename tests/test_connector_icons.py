@@ -1,41 +1,58 @@
-# Connector settings draw their icons with icon(), never emoji (GEN-035).
+"""Connector cards and the connector page header draw an icon with icon(), never an emoji."""
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import pytest
 from fasthtml.common import to_xml
 
-from ui.components.icons import icon_names
+from test_no_emoji_icons import _emoji
+from ui.routes import settings_connectors as routes
 
-_EMOJI = re.compile("[☀-✖✘-➿\U0001f000-\U0001faff]")  # U+2717 is a plain error mark in flash text
-ROOT = Path(__file__).resolve().parents[1]
-
-
-@pytest.mark.parametrize("cid", ["shopify", "woocommerce", "quickbooks", "xero", "celerp", "an-unknown-connector"])
-def test_every_connector_gets_an_svg_icon(cid):
-    from ui.routes.settings_connectors import _connector_icon
-    html = to_xml(_connector_icon(cid))
-    assert html.startswith("<svg") and not _EMOJI.search(html)
+KNOWN = ("shopify", "woocommerce", "quickbooks", "xero", "celerp")
 
 
-def test_connector_icon_names_exist():
-    from ui.routes.settings_connectors import _CONNECTOR_ICONS, _GENERIC_CONNECTOR_ICON
-    assert {*_CONNECTOR_ICONS.values(), _GENERIC_CONNECTOR_ICON} <= set(icon_names())
+def _card(cid: str) -> str:
+    return to_xml(routes._connector_card(
+        {"id": cid, "name": cid.title(), "auth_type": "api_key", "category": "accounting", "entities": []},
+        None, "", "", lang="en"))
 
 
-@pytest.mark.parametrize("path", ["ui/routes/settings_connectors.py", "default_modules/celerp-manufacturing/__init__.py",
-                                  "default_modules/celerp-fixed-assets/__init__.py", "default_modules/celerp-labels/__init__.py"])
-def test_no_emoji_icons_left(path):
-    assert not _EMOJI.search((ROOT / path).read_text(encoding="utf-8"))
+@pytest.mark.parametrize("cid", (*KNOWN, "some-new-platform"))
+def test_every_connector_card_draws_an_svg_icon_and_no_emoji(cid):
+    html = _card(cid)
+    assert re.search(r'class="connector-icon"[^>]*>\s*<svg', html), html[:400]
+    assert _emoji(html) == []
 
 
-def test_module_nav_icons_are_icon_names():
+@pytest.mark.parametrize("cid", (*KNOWN, "some-new-platform"))
+def test_connector_page_header_draws_an_svg_icon_and_no_emoji(cid):
+    html = to_xml(routes._connector_title(cid, cid.title()))
+    assert "<svg" in html and cid.title() in html
+    assert _emoji(html) == []
+
+
+def test_known_connectors_get_distinct_icons():
+    drawn = {cid: to_xml(routes._connector_icon(cid)) for cid in KNOWN}
+    assert len(set(drawn.values())) == len(KNOWN)
+    assert to_xml(routes._connector_icon("some-new-platform")) not in drawn.values()
+
+
+def test_module_metadata_icons_are_icon_names():
+    """A nav or bulk-action "icon" in a module's metadata names an icon() icon, never an emoji."""
     import ast
-    names = set(icon_names())
-    for path in ("celerp-manufacturing", "celerp-fixed-assets", "celerp-labels"):
-        tree = ast.parse((ROOT / "default_modules" / path / "__init__.py").read_text(encoding="utf-8"))
-        icons = [n.values[i].value for n in ast.walk(tree) if isinstance(n, ast.Dict)
-                 for i, k in enumerate(n.keys) if isinstance(k, ast.Constant) and k.value == "icon"]
-        assert icons and set(icons) <= names, (path, icons)
+    from pathlib import Path
+
+    from ui.components.icons import icon_names
+
+    root = Path(__file__).resolve().parents[1] / "default_modules"
+    found = []
+    for mod in ("celerp-manufacturing", "celerp-fixed-assets", "celerp-labels"):
+        tree = ast.parse((root / mod / "__init__.py").read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Dict):
+                for k, v in zip(node.keys, node.values):
+                    if isinstance(k, ast.Constant) and k.value == "icon" and isinstance(v, ast.Constant):
+                        found.append(v.value)
+    assert len(found) == 7
+    assert set(found) <= set(icon_names()), found

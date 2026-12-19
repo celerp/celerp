@@ -203,109 +203,125 @@
     setTimeout(function () { btn.classList.remove('share-url__copy--done'); }, 1500);
   }
 
-  // A list's column layout (GEN-073): which columns show, their order and widths, for one view
-  // (inventory, customers ...). The server copy, saved for each user with an updated_at stamp, is
-  // the source of truth; localStorage only caches it for the first paint and stands in when the
-  // server copy could not be read. Every list's table and column manager go through this one
-  // helper, never through localStorage directly.
-  var CelerpColumns = (function () {
-    var current = {}, pending = {}, queue = {};
-    function keys(view) {
-      return {visible: 'celerp_cols_' + view, order: 'celerp_col_order_' + view,
-              widths: 'celerp_col_widths_' + view, stamp: 'celerp_col_stamp_' + view};
+  // ---------------------------------------------------------------- column setup
+  // A user's column setup for each table lives on the server, so every device shows the same
+  // columns. The page carries a table's saved layout ({vis, order, widths}); the first script
+  // to name a table seeds it, later scripts and re-rendered fragments read the copy this page
+  // holds, and each change is saved back.
+  var columnLayouts = {};
+  function celerpColumns(table, saved) {
+    if (!(table in columnLayouts)) {
+      columnLayouts[table] = saved || {};
+      importBrowserColumns(table);
     }
-    function read(key) {
-      try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; }
+    function put(part, value) {
+      var entry = {}; entry[part] = value;
+      columnLayouts[table] = Object.assign({}, columnLayouts[table], entry);
+      return entry;
     }
-    function cached(view) {
-      var k = keys(view), visible = read(k.visible), order = read(k.order), widths = read(k.widths);
-      if (!visible && !order && !widths) return null;
-      var stamp = null;
-      try { stamp = localStorage.getItem(k.stamp) || null; } catch (e) {}
-      return {visible: visible || {}, order: order || [], widths: widths || {}, updated_at: stamp};
-    }
-    function cache(view, layout) {
-      var k = keys(view);
-      try {
-        localStorage.setItem(k.visible, JSON.stringify(layout.visible || {}));
-        localStorage.setItem(k.order, JSON.stringify(layout.order || []));
-        localStorage.setItem(k.widths, JSON.stringify(layout.widths || {}));
-        localStorage.setItem(k.stamp, layout.updated_at || '');
-      } catch (e) {}
-    }
-    function copy(layout) {
-      layout = layout || {};
-      var widths = {};
-      Object.keys(layout.widths || {}).forEach(function (k) {
-        var px = Math.round(parseFloat(layout.widths[k]));
-        if (px >= 10 && px <= 9999) widths[k] = px + 'px';  // what the server accepts
+    return {
+      get: function (part) { return columnLayouts[table][part] || null; },
+      // What the page shows until the user changes it: held for the other scripts, not saved.
+      hold: put,
+      // The page shows the whole change; the save leaves out what a setup cannot hold, so one
+      // column with an overlong key does not lose the others their setup (GEN-084).
+      set: function (part, value) {
+        put(part, value);
+        var change = {}, kept = {}; kept[part] = columnParts[part](value); change[table] = kept;
+        saveColumns(change);
+      }
+    };
+  }
+  // Every column setup write of this page (a change, a reset, the move of a browser copy) goes
+  // through one queue: each is sent once the one before it has answered or failed, so the
+  // server applies them in the order the user made them and the newest always lands last.
+  var columnWrites = Promise.resolve();
+  function postColumns(change, keepSaved) {
+    var sent = columnWrites.then(function () {
+      return celerpFetch(keepSaved ? '/column-prefs/keep-saved' : '/column-prefs', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                           body: JSON.stringify(change)});
+    });
+    columnWrites = sent.catch(function () {});
+    return sent;
+  }
+  function saveColumns(change) {
+    return postColumns(change).then(function (r) {
+      if (r.ok) return true;
+      return r.text().then(function (body) {
+        showGlobalUiError(serverErrorText(r.headers.get('Content-Type'), body) || window.__shellI18n.requestFailed);
+        return false;
       });
-      return {visible: Object.assign({}, layout.visible), order: (layout.order || []).slice(), widths: widths};
-    }
-    // A layout holds printable keys of up to 255 characters (companies.py); a schema key may be
-    // longer or hold a non-breaking space. Such a column shows as the reader set it on this page
-    // and is left out of the save, which would otherwise lose every other column's setup too.
-    function keepable(key) { return Array.from(key).length <= 255 && /^(?:[^\p{C}\p{Z}]| )+$/u.test(key); }
-    function only(map) {
+    }).catch(function () { showGlobalUiError(window.__shellI18n.networkError); return false; });
+  }
+
+  // Before the setup lived on the server each browser kept its own copy. The first page that
+  // names a table moves this browser's copy into the user's setup, filling only the parts the
+  // user has not saved: the server judges that under its lock, so a part saved since (on this
+  // device or another) is never replaced by the older copy. Each part is first cut down to the
+  // values a setup can hold (a part with none left is not a setup and is cleared), then sent on
+  // its own, and its copy is cleared once the server has answered it. A part the server refuses,
+  // or that got no answer, stays for the next load.
+  var columnKey = function (k) { return k.length > 0 && k.length <= 100; };
+  var columnParts = {
+    vis: function (v) {
       var out = {};
-      Object.keys(map).filter(keepable).forEach(function (k) { out[k] = map[k]; });
+      Object.keys(v).slice(0, 200).forEach(function (k) { if (columnKey(k) && typeof v[k] === 'boolean') out[k] = v[k]; });
+      return out;
+    },
+    order: function (v) {
+      return Array.isArray(v) ? v.filter(function (k) { return typeof k === 'string' && columnKey(k); }).slice(0, 200) : [];
+    },
+    widths: function (v) {
+      var out = {};
+      Object.keys(v).slice(0, 200).forEach(function (k) {
+        var w = v[k];
+        if (columnKey(k) && ((typeof w === 'string' && w.length <= 20) || (typeof w === 'number' && isFinite(w)))) out[k] = w;
+      });
       return out;
     }
-    // The server keeps the layout and answers the copy it keeps; only then is it cached.
-    function send(view, body) {
-      body = Object.assign({}, body, {visible: only(body.visible), order: body.order.filter(keepable), widths: only(body.widths)});
-      return fetch('/list-columns/' + encodeURIComponent(view), {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
-      }).then(function (r) {
-        if (!r.ok) throw new Error('layout not saved');
-        return r.json();
-      }).then(function (d) { cache(view, d.layout); return d.layout; });
-    }
-    // On load. ``server`` is the copy the page was rendered with, ``known`` false when the server
-    // could not be read. The server copy wins over the cache, unless the cache holds a newer copy
-    // the server answered (a save that landed after this page was rendered). With no server copy,
-    // the browser's own copy moves to the server once, and never replaces one it already has.
-    function init(view, server, known) {
-      if (pending[view]) return current[view];
-      var local = cached(view);
-      if (server) {
-        var stale = local && local.updated_at && server.updated_at && server.updated_at < local.updated_at;
-        current[view] = copy(stale ? local : server);
-        if (!stale) cache(view, server);
-        return current[view];
-      }
-      current[view] = copy(local);
-      if (known && local) {
-        var body = copy(local);
-        body.if_absent = true;
-        send(view, body).then(function (kept) { if (!pending[view]) current[view] = copy(kept); })
-          .catch(function () {});
-      }
-      return current[view];
-    }
-    function get(view) { return current[view] || init(view, null, false); }
-    // On change: the page shows it at once, the server takes it, then the cache. Saves of one view
-    // go one after another, so the last change is the one kept. A save the server refuses says so
-    // (GEN-084); the promise answers whether it was kept.
-    function save(view, change) {
-      var next = Object.assign(copy(get(view)), change || {});
-      current[view] = copy(next);
-      pending[view] = (pending[view] || 0) + 1;
-      queue[view] = (queue[view] || Promise.resolve()).then(function () {
-        return send(view, copy(next));
-      }).then(function () { return true; }, function () {
-        if (window.celerpToast) celerpToast((window.__shellI18n || {}).columnsNotSaved, 'error');
-        return false;
-      }).then(function (kept) { pending[view] -= 1; return kept; });
-      return queue[view];
-    }
-    function reset(view) { return save(view, {visible: {}, order: [], widths: {}}); }
-    return {init: init, get: get, save: save, reset: reset};
-  })();
+  };
+  function browserColumnKeys(table) {
+    return table.indexOf('doc_lines_') === 0 ? {widths: 'celerp_dline_wpct_' + table.slice(10) + '_v2'}
+      : {vis: 'celerp_cols_' + table, order: 'celerp_col_order_' + table, widths: 'celerp_col_widths_' + table};
+  }
+  function importBrowserColumns(table) {
+    var keys = browserColumnKeys(table);
+    var found = {};
+    try {
+      Object.keys(keys).forEach(function (part) {
+        var raw = localStorage.getItem(keys[part]), value = null;
+        if (raw === null) return;
+        try { value = JSON.parse(raw); } catch (e) { /* not a setup */ }
+        value = value && typeof value === 'object' ? columnParts[part](value) : null;
+        if (value && Object.keys(value).length) found[part] = value;
+        else localStorage.removeItem(keys[part]);
+      });
+    } catch (e) { return; }  // this browser keeps no storage
+    if (!Object.keys(found).length) return;
+    columnLayouts[table] = Object.assign({}, found, columnLayouts[table]);
+    Object.keys(found).forEach(function (part) {
+      var entry = {}, change = {}; entry[part] = found[part]; change[table] = entry;
+      postColumns(change, true).then(function (r) { if (r.ok) localStorage.removeItem(keys[part]); }).catch(function () {});
+    });
+  }
 
-  // Put a list's columns back to the defaults, for this user on every device, then reload once kept.
-  function celerpResetColumns(view) {
-    CelerpColumns.reset(view).then(function (kept) { if (kept) location.reload(); });
+  // Forget the saved column setup of the given tables, then reload to show the defaults. A
+  // reset the server kept also clears this browser's old copy of those tables, which a move
+  // that failed or got no answer left behind and the next load would otherwise bring back.
+  // A save that failed changed nothing, so the page stays and keeps its error on screen.
+  function celerpResetColumns(tables) {
+    var change = {};
+    tables.forEach(function (t) { change[t] = null; });
+    saveColumns(change).then(function (saved) {
+      if (!saved) return;
+      try {
+        tables.forEach(function (t) {
+          var keys = browserColumnKeys(t);
+          Object.keys(keys).forEach(function (part) { localStorage.removeItem(keys[part]); });
+        });
+      } catch (e) { /* this browser keeps no storage */ }
+      location.reload();
+    });
   }
 
   // An inline panel's Cancel, or Escape on it (given ev), removes the element it sits in.
@@ -339,8 +355,8 @@
   window.celerpShowModalOnAnswer = celerpShowModalOnAnswer;
   window.celerpToastWhenReady = celerpToastWhenReady;
   window.celerpCopyField = celerpCopyField;
+  window.celerpColumns = celerpColumns;
   window.celerpResetColumns = celerpResetColumns;
-  window.CelerpColumns = CelerpColumns;
   window.celerpRemoveClosest = celerpRemoveClosest;
 })();
 

@@ -330,10 +330,11 @@ def test_every_mapper_caller_states_required_targets():
         assert param.kind is inspect.Parameter.KEYWORD_ONLY, name
         assert param.default is inspect.Parameter.empty, name
 
-    seen: dict[str, int] = {}
+    callers: set[str] = set()
     for root, pattern in ((_REPO / "ui" / "routes", "*.py"), (_REPO / "default_modules", "**/*.py")):
         for path, node, fname in _mapper_calls(root, pattern):
-            seen[fname] = seen.get(fname, 0) + 1
+            if fname in ("validate_column_mapping", "_csv_validate_column_mapping"):
+                callers.add(str(path.relative_to(_REPO)))
             where = f"{path.relative_to(_REPO)}:{node.lineno}"
             assert not any(k.arg is None for k in node.keywords), f"{where} passes **kwargs"
             assert "required_targets" in {k.arg for k in node.keywords}, where
@@ -344,4 +345,9 @@ def test_every_mapper_caller_states_required_targets():
         fname == "normalize_and_validate_mapping"
         for _p, _n, fname in _mapper_calls(inventory_routes, "*.py")
     ), "the file/agent import must call normalize_and_validate_mapping"
-    assert seen.get("validate_column_mapping", 0) + seen.get("_csv_validate_column_mapping", 0) >= 9
+    # Every column-mapping import page validates its mapping; the scan must see each of them (a blind scan passes nothing).
+    assert {
+        "ui/routes/accounting_import.py", "ui/routes/settings_import.py", "ui/routes/csv_import.py",
+        "ui/routes/inventory.py", "ui/routes/contacts.py",
+        "default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_imports.py",
+    } <= callers, callers

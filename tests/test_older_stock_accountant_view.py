@@ -78,8 +78,8 @@ async def test_the_summary_shows_each_account_with_its_lots_and_differences(sess
 
     view = await _view(client, auth)
 
-    assert view["summary"] == [{"account": "1130-OB", "lots": 1, "value": 30.0, "transferred": 0.0,
-                                "recognized": 10.0, "unresolved": 0.0}]
+    assert view["summary"] == [{"account": "1130-OB", "lots": 1, "value": "30.00", "transferred": "0.00",
+                                "recognized": "10.00", "unresolved": "0.00"}]
 
 
 async def test_corrections_are_listed_newest_first_with_who_made_them(session, client, auth):

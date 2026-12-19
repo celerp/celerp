@@ -9,9 +9,10 @@ recursively for nested sub-assemblies.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Callable
 
-from celerp.services.money import round_money, round_rate, to_decimal
+from celerp.services.money import money_total, round_money, round_rate, to_decimal, to_stored_float, to_float
 from celerp_inventory.services import goods_cost_known
 
 MAX_RECIPE_DEPTH = 32
@@ -59,7 +60,7 @@ def output_quantity(recipe: dict) -> float:
     A recipe an older release stored with nothing or less as its output is still kept as
     written, but nothing new is costed or made from it until it is corrected."""
     stated = recipe.get("output_qty")
-    qty = 1.0 if stated is None else float(stated)
+    qty = 1.0 if stated is None else to_float(stated)
     if not qty > 0:
         raise RecipeError("A recipe's output quantity must be greater than zero", "output_quantity")
     return qty
@@ -78,14 +79,14 @@ def component_quantity(comp: dict, lookup: ItemLookup) -> float:
     return qty
 
 
-def _labor_line_cost(line: dict) -> float:
-    """A labor line is either a flat fixed amount or hours × rate."""
+def _labor_line_cost(line: dict) -> Decimal:
+    """A labor line is either a flat fixed amount or hours × rate, exact."""
     if (line.get("kind") or "hourly") == "fixed":
-        return float(line.get("amount") or 0)
-    return float(line.get("hours") or 0) * float(line.get("rate") or 0)
+        return to_decimal(line.get("amount"))
+    return to_decimal(line.get("hours")) * to_decimal(line.get("rate"))
 
 
-def _leaf_unit_cost(item_state: dict) -> float | None:
+def _leaf_unit_cost(item_state: dict) -> Decimal | None:
     """Unit cost of a non-manufactured (raw / purchased) item, from its lot value.
 
     cost_total is the canonical lot cost; unit = total / qty, else the unit cost a lot without
@@ -95,11 +96,11 @@ def _leaf_unit_cost(item_state: dict) -> float | None:
     if not goods_cost_known(item_state):
         return None
     cost_total = item_state.get("cost_total")
-    qty = float(item_state.get("quantity") or 0)
+    qty = to_decimal(item_state.get("quantity"))
     if cost_total is not None and qty:
-        return float(cost_total) / qty
+        return to_decimal(cost_total) / qty
     cost_price = item_state.get("cost_price")
-    return float(cost_price) if cost_price is not None else None
+    return to_decimal(cost_price) if cost_price is not None else None
 
 
 def unit_cost(item_state: dict | None, lookup: ItemLookup, *, currency: str = "USD", _path: frozenset[str] = frozenset(), _depth: int = 0) -> float | None:
@@ -124,7 +125,7 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
     if _depth > MAX_RECIPE_DEPTH:
         raise too_deep()
 
-    materials: float | None = 0.0
+    materials: Decimal | None = Decimal(0)
     for comp in recipe.get("components", []):
         cid = comp["item_id"]
         if cid in _path:
@@ -135,23 +136,32 @@ def roll_up_cost(recipe: dict, lookup: ItemLookup, *, currency: str = "USD", _pa
             comp["unit_cost"] = comp["line_cost"] = None
             materials = None
             continue
-        line = qty * child_cost
+        line = to_decimal(qty) * to_decimal(child_cost)
         # Annotate the line in-place so the UI can show each component's catalog unit cost (a rate)
         # and extended cost (an amount) without re-deriving any cost logic (single source = this module).
-        comp["unit_cost"] = float(round_rate(child_cost, currency))
-        comp["line_cost"] = float(round_money(line, currency))
+        comp["unit_cost"] = to_stored_float(round_rate(child_cost, currency), what="field.unit_cost")
+        comp["line_cost"] = to_stored_float(round_money(line, currency), what="field.cost_total")
         if materials is not None:
-            materials += line
+            materials = money_total((materials, line))
 
-    labor = sum(_labor_line_cost(l) for l in recipe.get("labor", []))
-    overhead = sum(float(o.get("amount") or 0) for o in recipe.get("overhead", []))
+    labor = money_total(_labor_line_cost(l) for l in recipe.get("labor", []))
+    overhead = money_total(o.get("amount") for o in recipe.get("overhead", []))
     output_qty = output_quantity(recipe)
     total = None if materials is None else materials + labor + overhead
+    # Extras carry their cost share of the batch on their own line; the product the rest.
+    main_pct = to_decimal(100)
+    for line in recipe.get("also_produces") or []:
+        pct = to_decimal(line.get("cost_share") or 0)
+        main_pct -= pct
+        line["unit_cost"] = None if total is None else to_stored_float(round_rate(
+            total * pct / 100 / to_decimal(line["quantity"]), currency), what="field.unit_cost")
     return {
-        "materials_cost": None if materials is None else float(round_money(materials, currency)),
-        "labor_cost": float(round_money(labor, currency)),
-        "overhead_cost": float(round_money(overhead, currency)),
-        "unit_cost": None if total is None else float(round_rate(to_decimal(total) / to_decimal(output_qty), currency)),
+        "materials_cost": None if materials is None else to_stored_float(round_money(materials, currency),
+                                                                          what="field.materials_cost"),
+        "labor_cost": to_stored_float(round_money(labor, currency), what="field.labor_cost"),
+        "overhead_cost": to_stored_float(round_money(overhead, currency), what="field.overhead_cost"),
+        "unit_cost": None if total is None else to_stored_float(
+            round_rate(total * main_pct / 100 / to_decimal(output_qty), currency), what="field.unit_cost"),
     }
 
 
@@ -166,10 +176,10 @@ def labor_hours(recipe: dict, hours_per_day: float = 8.0) -> float:
         kind = (line.get("kind") or "hourly")
         if kind == "fixed":
             continue
-        h = float(line.get("hours") or 0)
+        hours = float(line.get("hours") or 0)
         if kind == "daily":
-            h *= float(hours_per_day or 0)
-        total += h
+            hours *= float(hours_per_day or 0)
+        total += hours
     return total
 
 

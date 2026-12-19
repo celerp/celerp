@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from difflib import SequenceMatcher
+from celerp.services.money import to_decimal
 
 
 @dataclass
@@ -93,7 +94,7 @@ def auto_match(
             id=l["id"],
             line_date=l.get("line_date", ""),
             description=l.get("description", ""),
-            amount=Decimal(str(l.get("amount", 0))),
+            amount=to_decimal(l.get("amount", 0)),
         )
         for l in statement_lines
         if l.get("status", "unmatched") == "unmatched"
@@ -103,7 +104,7 @@ def auto_match(
             id=e["je_id"],
             ts=e.get("date") or e.get("ts", ""),
             memo=e.get("memo", ""),
-            amount=Decimal(str(e.get("amount", 0))),
+            amount=to_decimal(e.get("amount", 0)),
         )
         for e in book_entries
     ]
@@ -168,7 +169,7 @@ def auto_match(
 
             # Rule 5: tolerance amount + name similarity
             if entry.amount != 0:
-                diff_pct = abs(float(line.amount - entry.amount)) / abs(float(entry.amount))
+                diff_pct = abs(to_decimal(line.amount) - to_decimal(entry.amount)) / abs(to_decimal(entry.amount))
                 if diff_pct <= tolerance_pct:
                     sim = _name_similarity(line.description, entry.memo)
                     if sim > 0.6:
@@ -213,7 +214,7 @@ def apply_rules(
             if rule.get("bank_account_id") and bank_id and str(rule["bank_account_id"]) != str(bank_id):
                 continue
             if rule.get("match_amount") is not None and \
-                    abs(Decimal(str(rule["match_amount"]))) != abs(Decimal(str(line.get("amount", 0)))):
+                    abs(to_decimal(rule["match_amount"])) != abs(to_decimal(line.get("amount", 0))):
                 continue
             field = rule.get("match_field", "description")
             pattern = (rule.get("match_pattern") or "").lower()

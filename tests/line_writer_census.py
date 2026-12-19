@@ -9,7 +9,8 @@ A line writer creates or replaces document lines (``line_items``) or journal lin
   ``**`` spread), or is ``acc.journal_entry.created`` or a ``doc.*`` or ``list.*`` event, unless its
   data is a dict literal with none of ``line_items``, ``entries`` and ``fields_changed``.
 - SEND: a function that builds a ``line_items`` or ``entries`` value and hands it to the API
-  client (``api.*``), so its write lands in the EMIT row of the route it calls.
+  client (an ``api.*`` request, one of the client's async functions; its sync helpers such as
+  ``api.error_message`` send nothing), so its write lands in the EMIT row of the route it calls.
 
 Every writer has one row in ROWS (path::function -> class, reason), and every class has one cell
 per fund key in CELLS (rules LK1 to LK7 of the funds design). HELPERS are the functions the funds
@@ -24,6 +25,8 @@ from fund_census import sources
 from shipped_sources import REPO
 
 LINE_KEYS = frozenset({"line_items", "entries"})
+_REQUESTS = frozenset(fn.name for fn in ast.parse((REPO / "ui/api_client.py").read_text(encoding="utf-8")).body
+                      if isinstance(fn, ast.AsyncFunctionDef))
 ARRIVAL_CLASSES = frozenset({"ARRIVAL", "ARRIVAL-JE"})
 
 _KEPT = "omitted keeps the stored value (LK1)"
@@ -81,6 +84,7 @@ ROWS: dict[str, tuple[str, str]] = {
     **_many(f"{_CORE}/attachments.py", "attach_file", "NON-LINE"),
     f"{_CORE}/auto_je.py::_emit_auto_posted_je": ("DERIVED-JE", "every document posting"),
     **_many(f"{_CORE}/lot_origin.py", "_record _place _normalize _move correct_placements", "NON-LINE"),
+    f"{_CORE}/reconciled_marks.py::_emit": ("NON-LINE", ""),
     f"{_CORE}/peer_journals.py::_post_client_journal": (
         "ARRIVAL-JE", "client: a client's journal at the firm, from receive_journal and post_held"),
     f"{_CORE}/peer_journals.py::_post": (
@@ -90,8 +94,8 @@ ROWS: dict[str, tuple[str, str]] = {
     f"{_ACC}/funds.py::post_fund_movement": ("LOCAL-JE", "movement templates; never on a marked line"),
     f"{_ACC}/import_service.py::import_journal_records": (
         "ARRIVAL-JE", "file_import (batch route) or migration (sink)"),
-    **_many(f"{_ACC}/routes.py", "create_manual_journal_entry post_opening create_transfer write_off_difference",
-            "LOCAL-JE", "a user's own entry"),
+    **_many(f"{_ACC}/routes.py", "create_manual_journal_entry post_opening post_transfer write_off_difference",
+            "LOCAL-JE", "a user's own entry, or a Stripe payout leaving the Stripe bank"),
     f"{_ACC}/statement_lines.py::post_entry": ("LOCAL-JE", "a user's own entry"),
     "default_modules/celerp-admin/celerp_admin/routes.py::_check_inverted_doc_dates": (
         "LOCAL", "the integrity doctor correcting dates on stored lines"),
@@ -140,6 +144,10 @@ ROWS: dict[str, tuple[str, str]] = {
     "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::issue_document": (
         "COPY", "template or amendment lines copied into a period's invoice or purchase order (_bill) and into an "
         "amendment's credit note and debit document (settle_amendment)"),
+    "default_modules/celerp-subscriptions/celerp_subscriptions/stripe_link.py::upsert_agreement_from_stripe": (
+        "LOCAL", "the company's own Stripe subscription items as the agreement's template lines"),
+    f"{_DOCS}/doc_service.py::link_stripe_invoice": (
+        "NO-LINE-CHANGE", "links an imported Stripe invoice to the agreement period it bills"),
     "default_modules/celerp-subscriptions/celerp_subscriptions/demo.py::seed_demo_agreements": (
         "LOCAL", "demo data of an empty company"),
     "celerp/services/demo.py::follow_books_currency": ("LOCAL", "demo data of an empty company"),
@@ -147,11 +155,13 @@ ROWS: dict[str, tuple[str, str]] = {
         "NON-LINE", "records the statement sent on the donor contact"),
     f"{_CORE}/collection.py::record_binding": ("NON-LINE", "records the payer's card on file on the contact"),
     f"{_CORE}/collection.py::set_attempt": ("NO-LINE-CHANGE", "records the invoice's automatic collection state"),
+    f"{_CORE}/payments.py::_move_dispute": (
+        "NO-LINE-CHANGE", "moves a card dispute between payment entries (DocPaymentDisputeMoved has no line keys)"),
     "ui/routes/subscriptions.py::_subscriber_draft": ("SEND", "New subscriber form: one line from this company's plan item"),
     "ui/routes/accounting.py::journal_new_submit": ("SEND", "a user's journal form"),
     **_many(_UI, "create_doc_from_items create_list_from_items", "SEND", "this company's items"),
     **_many(_UI, "add_items_to_doc add_items_to_list", "SEND", "stored lines plus this company's items"),
-    f"{_UI}::doc_items_import_csv": ("SEND", "stored lines plus items picked from the user's own file"),
+    f"{_UI}::_import_line_items_csv": ("SEND", "stored lines plus items picked from the user's own file (documents and lists)"),
     f"{_UI}::doc_li_field_patch": ("SEND", "one line field edit on the stored lines"),
     f"{_UI}::save_doc_lines": ("SEND", "the line editor; sends line_id for every kept line"),
     f"{_UI}::doc_action": (
@@ -251,7 +261,7 @@ def census() -> tuple[list[Writer], set[str], list[str]]:
                 if not isinstance(node, ast.Call):
                     continue
                 if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and \
-                        node.func.value.id in ("api", "_api"):
+                        node.func.value.id in ("api", "_api") and node.func.attr in _REQUESTS:
                     calls.add(node.func.attr)
                 if _called(node) != "emit_event":
                     continue

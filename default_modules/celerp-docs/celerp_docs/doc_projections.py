@@ -7,7 +7,7 @@ from copy import deepcopy
 from decimal import Decimal
 
 from celerp.services.document_lines import received_line_index
-from celerp.services.money import discount_from_inputs, document_line_amount, round_money, to_decimal, to_stored_float
+from celerp.services.money import discount_from_inputs, document_line_amount, held, money_net, money_total, round_money, to_decimal, to_float, to_stored_float, CURRENCY
 from celerp_docs.doc_constants import LEGACY_CONTACT_FIELDS
 from celerp_docs.doc_money import LIST_TOTAL_FIELDS, list_money, list_totals
 
@@ -26,10 +26,7 @@ def _legacy_list_totals(state: dict) -> dict:
     currency = state.get("currency")
     items = state.get("line_items", [])
 
-    def _li_amount(i: dict):
-        return document_line_amount(i, currency) or to_decimal(0)
-
-    subtotal = round_money(sum((_li_amount(i) for i in items), to_decimal(0)), currency)
+    subtotal = round_money(money_total((document_line_amount(i, currency) or Decimal(0)) for i in items), currency)
     state["subtotal"] = to_stored_float(subtotal)
     discount_amount = discount_from_inputs(state, subtotal, currency)
     if discount_amount is None:
@@ -37,7 +34,7 @@ def _legacy_list_totals(state: dict) -> dict:
     state["discount_amount"] = to_stored_float(discount_amount)
     taxable = subtotal - discount_amount
     per_line_tax = sum(
-        (_li_amount(i) * to_decimal(i.get("tax_rate", 0) or 0) / 100 for i in items),
+        ((document_line_amount(i, currency) or Decimal(0)) * to_decimal(i.get("tax_rate", 0) or 0) / 100 for i in items),
         to_decimal(0),
     )
     if per_line_tax:
@@ -91,11 +88,16 @@ def with_list_totals(before: dict | None, event_type: str, data: dict) -> dict:
     """The data a list.created or list.updated is written with: its own, plus the ``totals`` it
     gives the list by the document rule (doc_money.list_money), with its lines' amounts and taxes
     as that rule gives them. A write to a saved list that changes none of its money keeps the
-    totals the list holds, so saving one an earlier version totalled never re-totals it."""
+    totals the list holds, so saving one an earlier version totalled never re-totals it. Whether
+    the money changed is read from the stored figures (held): only new totals are judged."""
     after = _list_fields(deepcopy(before) if before is not None else {}, event_type, data)
+    if before is not None:
+        with held():
+            held_totals = list_totals(before)
+            kept = held_totals == list_totals(after)
+        if kept:
+            return {**data, "totals": {k: before.get(k, held_totals[k]) for k in LIST_TOTAL_FIELDS}}
     lines, money = list_lines_and_totals(after)
-    if before is not None and list_totals(before) == list_totals(after):
-        return {**data, "totals": {k: before.get(k, money[k]) for k in LIST_TOTAL_FIELDS}}
     data = {**data, "totals": money}
     if event_type == "list.created":
         data["line_items"] = lines
@@ -138,18 +140,24 @@ def _payment_balances(state: dict, paid) -> tuple[Decimal, Decimal]:
     supplier credit note (``supplier_credit``), so it stays settled here and is owed on the
     note instead. What an issued credit note settled between itself and the invoice it
     credits (``credited``, CREDITED_DOC_TYPES) is owed by neither."""
-    currency = str(state.get("currency") or "USD")
-    owed = round_money(to_decimal(state.get("total", 0) or 0) - to_decimal(state.get("returned_credit", 0) or 0)
+    paid_d, unsettled = _unsettled(state, paid)
+    return paid_d, round_money(max(Decimal(0), unsettled), str(state.get("currency") or "USD"))
+
+
+def _unsettled(state: dict, paid) -> tuple[Decimal, Decimal]:
+    """(paid, what the document owes less what is paid and credited on it) in document
+    currency: below zero by what payments and credit notes settled beyond the total, as a
+    credit note that came for a refund does until the refund takes its part back off the payment."""
+    currency = str(state.get(CURRENCY) or "USD")
+    owed = round_money(money_net(state.get("total", 0), state.get("returned_credit", 0))
                        + to_decimal(state.get("supplier_credit", 0) or 0), currency)
     paid_d = round_money(max(Decimal(0), to_decimal(paid)), currency)
-    credited = round_money(_credited(state), currency)
-    outstanding = round_money(max(Decimal(0), owed - paid_d - credited), currency)
-    return paid_d, outstanding
+    return paid_d, owed - paid_d - round_money(_credited(state), currency)
 
 
 def _left_of(payment: dict) -> Decimal:
     """What a payment still holds of amount_paid: its amount less what was refunded of it."""
-    return to_decimal(payment.get("amount") or 0) - to_decimal(payment.get("refunded") or 0)
+    return money_net(payment.get("amount"), payment.get("refunded"))
 
 
 def payment_status(state: dict, paid: Decimal, outstanding: Decimal) -> str:
@@ -192,6 +200,9 @@ def _status_without_receipts(state: dict) -> str:
     goods came in before it was issued, otherwise what its payments make it. An unpaid bill
     the receipt found awaiting payment is awaiting payment again."""
     before = state.get("pre_receipt_status")
+    if state.get("doc_type") == "purchase_order":
+        # An order owes nothing: it goes back to where the receipt found it.
+        return before or "draft"
     if before == "draft" and not state.get("finalized"):
         return "draft"
     status = payment_status(state, *_payment_balances(state, to_decimal(state.get("amount_paid", 0))))
@@ -209,7 +220,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         current.setdefault("status", "draft")
         current.setdefault("linked", [])
         current.setdefault("amount_paid", 0.0)
-        current.setdefault("amount_outstanding", float(current.get("total", 0) or 0))
+        current.setdefault("amount_outstanding", to_float(current.get("total", 0) or 0))
         current.setdefault("files", [])
         if current["status"] in UNISSUED_STATUSES and (current.get("amount_paid") or current.get("payments")):
             # An older import could store a draft or void document as paid; no payment was
@@ -264,7 +275,9 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         current.setdefault("linked", [])
         current["linked"].append({"entity_id": data["entity_id"], "entity_type": data["entity_type"]})
     elif event_type == "doc.sent":
-        current["status"] = "sent"
+        # A resend records delivery without moving an order back out of receiving.
+        if current.get("doc_type") != "purchase_order" or current.get("status") in ("draft", "sent", "final"):
+            current["status"] = "sent"
         # A send with a recipient emails the document, whichever caller sent it.
         if via := data.get("sent_via") or ("email" if data.get("sent_to") else None):
             current["sent_via"] = via
@@ -343,8 +356,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         # Fulfillment state is independent of doc status - do not clear it here.
         # Revert lines (revert-lines) reverts fulfillment explicitly.
     elif event_type == "doc.unvoided":
-        restored = data.get("restored_status", "final")
-        current["status"] = restored
+        current["status"] = data.get("restored_status", "final")
         _, outstanding = _payment_balances(current, current.get("amount_paid", 0))
         current["amount_outstanding"] = to_stored_float(outstanding)
         current.pop("void_reason", None)
@@ -380,7 +392,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             # deletions can have minted indices beyond the list length), so a
             # payment's index field, not its list position, is its identity.
             "index": data.get("index", len(current["payments"])),
-            "amount": float(data["amount"]),
+            "amount": to_float(data["amount"]),
             "currency": data.get("currency"),
             "method": data.get("method"),
             "reference": data.get("reference"),
@@ -397,6 +409,9 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             "books": data.get("books"),
             "status": "active",
         })
+        if data.get("allocation"):
+            # The part of a split or kept online payment it records (payments.allocation_of).
+            current["payments"][-1]["allocation"] = data["allocation"]
     elif event_type == "doc.payment.voided":
         idx = data["payment_index"]
         payments = current.get("payments", [])
@@ -495,6 +510,13 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             dispute["posted"] = [*dispute.get("posted", []), *data.get("posted", [])]
             if "funds_withdrawn" in data.get("posted", []):
                 dispute["withdrawn_minor"] = data["amount_minor"]
+    elif event_type == "doc.payment.dispute_moved":
+        target = next((p for p in current.get("payments", []) if p.get("index") == data["payment_index"]), None)
+        if target is not None:
+            if data.get("dispute") is None:
+                target.get("disputes", {}).pop(data["dispute_id"], None)
+            else:
+                target.setdefault("disputes", {})[data["dispute_id"]] = dict(data["dispute"])
     elif event_type == "doc.converted":
         current["status"] = "converted"
         current["converted_to"] = data["target_doc_id"]
@@ -575,7 +597,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         for field, amount in (("returned_credit", data.get("payable_credit")),
                               ("supplier_credit", data.get("supplier_credit"))):
             if amount:
-                current[field] = to_stored_float(to_decimal(current.get(field, 0) or 0) - to_decimal(amount))
+                current[field] = to_stored_float(money_net(current.get(field, 0), amount))
         paid, outstanding = _payment_balances(current, current.get("amount_paid", 0))
         current["amount_outstanding"] = to_stored_float(outstanding)
         if current["returned_items"]:
@@ -615,7 +637,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         current["status"] = "received"
         current.setdefault("linked", [])
         current.setdefault("amount_paid", 0.0)
-        current.setdefault("amount_outstanding", float(current.get("total", 0) or 0))
+        current.setdefault("amount_outstanding", to_float(current.get("total", 0) or 0))
     elif event_type in ("doc.file_attached", "list.file_attached"):
         current.setdefault("files", [])
         current["files"].append({

@@ -79,21 +79,21 @@ async def test_mrr_arr_churn_cohort_seeded(owner_ui, session, monkeypatch):
     months = {m["month"]: m for m in body["months"]}
     assert list(months) == ["2026-01", "2026-02", "2026-03"]
     jan, feb, mar = months["2026-01"], months["2026-02"], months["2026-03"]
-    assert (jan["mrr"], jan["arr"], jan["active"], jan["new_mrr"]) == (40.0, 480.0, 2, 40.0)
-    assert (feb["mrr"], feb["active"], feb["new_mrr"], feb["expansion_mrr"], feb["churned_mrr"]) == (68.0, 2, 18.0, 20.0, 10.0)
+    assert (jan["mrr"], jan["arr"], jan["active"], jan["new_mrr"]) == ("40.00", "480.00", 2, "40.00")
+    assert (feb["mrr"], feb["active"], feb["new_mrr"], feb["expansion_mrr"], feb["churned_mrr"]) == ("68.00", 2, "18.00", "20.00", "10.00")
     assert (feb["logo_churn"], feb["revenue_churn"]) == (0.5, 0.25)  # 1 of 2; 10 of 40
-    assert (mar["mrr"], mar["active"], mar["new_mrr"], mar["churned_mrr"]) == (160.0, 2, 110.0, 18.0)
-    assert mar["contraction_mrr"] == 0.0 and mar["logo_churn"] == 0.5
+    assert (mar["mrr"], mar["active"], mar["new_mrr"], mar["churned_mrr"]) == ("160.00", 2, "110.00", "18.00")
+    assert mar["contraction_mrr"] == "0.00" and mar["logo_churn"] == 0.5
     cohorts = {c["month"]: c for c in body["cohorts"]}
     assert cohorts["2026-01"]["size"] == 2 and cohorts["2026-01"]["active"] == [2, 1, 1]
-    assert cohorts["2026-01"]["mrr"] == [40.0, 50.0, 50.0]
+    assert cohorts["2026-01"]["mrr"] == ["40.00", "50.00", "50.00"]
     assert cohorts["2026-02"]["size"] == 1 and cohorts["2026-02"]["active"] == [1, 0]
-    assert cohorts["2026-03"]["size"] == 1 and cohorts["2026-03"]["mrr"] == [110.0]
+    assert cohorts["2026-03"]["size"] == 1 and cohorts["2026-03"]["mrr"] == ["110.00"]
 
     r = await _metrics(api, **{"from": "2026-03-01", "to": "2026-03-31", "currency": "EUR"})
     assert r.status_code == 200, r.text
     [only] = r.json()["months"]
-    assert (only["mrr"], only["active"]) == (100.0, 1)
+    assert (only["mrr"], only["active"]) == ("100.00", 1)
 
     page = await owner_ui.get("/revenue", params={"from": "2026-01-01", "to": "2026-03-31"})
     assert page.status_code == 200, page.text[:300]
@@ -108,7 +108,7 @@ async def test_revenue_metrics_empty_state(owner_ui, monkeypatch):
     r = await _metrics(owner_ui.api, **{"from": "2026-01-01", "to": "2026-03-15"})
     assert r.status_code == 200, r.text
     assert [(m["month"], m["mrr"], m["active"], m["logo_churn"]) for m in r.json()["months"]] == [
-        ("2026-01", 0.0, 0, None), ("2026-02", 0.0, 0, None), ("2026-03", 0.0, 0, None)]
+        ("2026-01", "0.00", 0, None), ("2026-02", "0.00", 0, None), ("2026-03", "0.00", 0, None)]
     assert r.json()["cohorts"] == []
     page = await owner_ui.get("/revenue")
     assert page.status_code == 200, page.text[:300]
@@ -212,7 +212,7 @@ async def test_metrics_read_the_history_in_the_same_queries_and_agree_with_every
     freeze_day(monkeypatch, "2026-04-02")
     shown, queries = await measured("2026-01-01", "2026-03-31")
     months = {m["month"]: m for m in shown["months"]}
-    assert (months["2026-01"]["mrr"], months["2026-02"]["mrr"], months["2026-03"]["mrr"]) == (50.0, 50.0, 50.0)
+    assert (months["2026-01"]["mrr"], months["2026-02"]["mrr"], months["2026-03"]["mrr"]) == ("50.00", "50.00", "50.00")
     with monkeypatch.context() as m:
         m.setattr(metrics, "_histories", every_event)
         assert (await metrics.revenue_metrics(session, cid, datetime(2026, 1, 1).date(),

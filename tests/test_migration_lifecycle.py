@@ -190,7 +190,7 @@ async def test_cutover_date_and_opening_scope_validation(migration_env):
 
 @pytest.mark.asyncio
 async def test_mapping_decisions_are_validated_at_function_boundary(client, migration_env):
-    from celerp.services.migrations import validate_decisions
+    from celerp.services.migrations import unanswered, validate_decisions
 
     spec = fake_spec(questions=QUESTIONS)
     scan = await _scan_session(spec)
@@ -200,7 +200,10 @@ async def test_mapping_decisions_are_validated_at_function_boundary(client, migr
         return _field_errors(lambda: validate_decisions(scan, {"mode": "full_history", "mappings": mappings}))
 
     assert "acct:9999" in errors_for({**valid, "acct:9999": "income"})
-    assert "tax:vat" in errors_for({k: v for k, v in valid.items() if k != "tax:vat"})
+    # An unanswered question stays open, its suggestion never applied, and refuses the start (prepare_start).
+    left_open = validate_decisions(scan, {"mode": "full_history",
+                                          "mappings": {k: v for k, v in valid.items() if k != "tax:vat"}})
+    assert "tax:vat" not in left_open.mappings and "tax:vat" in str(unanswered(scan, left_open))
     assert "tax:vat" in errors_for({**valid, "tax:vat": 5})
     assert "tax:vat" in errors_for({**valid, "tax:vat": "zero_rated"})
     assert "acct:4000:alt" in errors_for({**valid, "acct:4000:alt": "other_income"})

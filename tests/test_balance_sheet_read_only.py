@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 
 from celerp.models.ledger import LedgerEntry
 from celerp.services.auto_je import _emit_auto_posted_je
+from celerp.services.money import to_decimal
 from stock_books import older_release_lot
 from test_helpers import in_language
 from test_migration_sinks import _PROVENANCE, _no_attachments, _persist_mappings, _sink_context
@@ -100,7 +101,7 @@ async def test_the_books_check_reports_an_account_carrying_more_than_its_stock(c
     await session.commit()
     (finding,) = (await _stock_check(client, auth["headers"]))["details"]
     assert before == []
-    assert (finding["kind"], finding["account"], finding["books"] - finding["stock"]) == ("stock_gap", "1130-P", 40.0)
+    assert (finding["kind"], finding["account"], to_decimal(finding["books"]) - to_decimal(finding["stock"])) == ("stock_gap", "1130-P", 40)
 
 
 async def test_a_receipt_on_a_draft_bill_is_refused(client, session, auth):

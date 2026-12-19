@@ -60,3 +60,17 @@ async def test_every_stored_list_total_has_a_print_row(client, session):
         assert field in _PRINT_LABEL, f"no print row for list total {field}"
         assert float(state[field]) > 0
         assert _printed(html, _PRINT_LABEL[field]) is not None, field
+
+
+async def test_a_free_text_line_prints_its_description_without_a_dash(client, session):
+    """A printed list line with no item and no SKU reads as its description alone."""
+    from test_tax_acceptance_matrix import _demo_company
+
+    auth, _contacts = await _demo_company(client, session, "USD")
+    r = await client.post("/lists", headers=auth["headers"], json={
+        "list_type": "quotation", "currency": "USD",
+        "line_items": [{"description": "Journey Pearl", "quantity": 1, "unit_price": 10.0}]})
+    assert r.status_code == 200, r.text
+    r = await client.get(f"/lists/{r.json()['id']}", headers=auth["headers"])
+    html = unescape(render_doc_print_html({"doc_type": "list", **r.json()}))
+    assert ">Journey Pearl<" in html and "- Journey Pearl" not in html

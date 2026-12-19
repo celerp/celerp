@@ -13,6 +13,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
+
+from celerp.services.money import money_total, to_float
 from sqlalchemy import select
 
 from celerp.models.ledger import LedgerEntry
@@ -438,4 +440,4 @@ async def _create_and_finalize_invoice(client, token, line_items) -> str:
 async def _fulfilled_cogs(client, token, doc) -> float:
     led = (await client.get(f"/ledger?entity_id={doc}", headers=_h(token))).json()["items"]
     fulfilled = next(e for e in led if e.get("event_type") == "doc.fulfilled")
-    return float(fulfilled["data"].get("total_cogs", 0))
+    return to_float(money_total(fulfilled["data"]["total_cogs"]))

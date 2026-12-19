@@ -11,8 +11,11 @@ no party, and the locked period still shows the original amount on the party.
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 
 import pytest
+
+from celerp.services.money import money_total, to_decimal
 
 pytestmark = pytest.mark.asyncio
 
@@ -86,13 +89,13 @@ async def _journal(client, tok) -> dict[str, dict]:
     return {e["je_id"]: e for e in r.json()["entries"]}
 
 
-async def _aging(client, tok, code: str, party: str) -> float:
+async def _aging(client, tok, code: str, party: str) -> Decimal:
     """What the aging report shows outstanding for one party: AR aging for the
     receivable, AP aging for the payable. The report takes no as-of date."""
     kind, key = ("ar", "customer_id") if code == AR else ("ap", "supplier_id")
     r = await client.get(f"/reports/{kind}-aging", headers=_h(tok))
     assert r.status_code == 200, r.text
-    return sum(line["total"] for line in r.json()["lines"] if line[key] == party)
+    return money_total(line["total"] for line in r.json()["lines"] if line[key] == party)
 
 
 def _doc_lines(ledger: dict, doc: str) -> list[dict]:
@@ -104,8 +107,8 @@ async def _assert_party_reconciles(client, tok, code: str, doc: str, party: str,
     whole = await _ledger(client, tok, code)
     party_ledger = await _ledger(client, tok, code, contact_id=party)
     blank = await _ledger(client, tok, code, contact_id="")
-    blank_doc = sum(line["debit"] - line["credit"] for line in _doc_lines(blank, doc))
-    assert abs(party_ledger["closing_balance"]) < 0.01 and not blank_doc, (
+    blank_doc = money_total(to_decimal(line["debit"]) - to_decimal(line["credit"]) for line in _doc_lines(blank, doc))
+    assert abs(to_decimal(party_ledger["closing_balance"])) < 0.01 and not blank_doc, (
         f"{code} control {whole['closing_balance']}, {party} {party_ledger['closing_balance']}, "
         f"{doc} unattributed {blank_doc}")
     doc_lines = _doc_lines(whole, doc)
@@ -116,27 +119,27 @@ async def _assert_party_reconciles(client, tok, code: str, doc: str, party: str,
     assert all(line["contact_id"] == party for line in doc_lines), (
         f"every {code} line of {doc} belongs to {party}: {observed}")
     assert all(line["doc_id"] == doc for line in doc_lines), f"and names its document: {observed}"
-    assert sum(line["debit"] - line["credit"] for line in doc_lines) == 0
+    assert money_total(to_decimal(line["debit"]) - to_decimal(line["credit"]) for line in doc_lines) == 0
 
     assert not _doc_lines(blank, doc), f"no {code} line of {doc} is unattributed: {_doc_lines(blank, doc)}"
 
     soa = await _soa(client, tok, party)
-    assert abs(soa["closing_balance"]) < 0.01, f"{party} statement nets to nothing: {soa['rows']}"
+    assert abs(to_decimal(soa["closing_balance"])) < 0.01, f"{party} statement nets to nothing: {soa['rows']}"
     assert sum(1 for row in soa["rows"] if row["je_id"].endswith(":reversal")) == 1, soa["rows"]
     assert all(row["doc_id"] == doc for row in soa["rows"]), soa["rows"]
 
     # Party totals plus the unattributed bucket are the control account.
     parties = {line["contact_id"] for line in whole["lines"]}
-    total = sum([(await _ledger(client, tok, code, contact_id=p))["closing_balance"] for p in parties])
-    assert abs(total - whole["closing_balance"]) < 0.01
+    total = money_total([(await _ledger(client, tok, code, contact_id=p))["closing_balance"] for p in parties])
+    assert abs(total - to_decimal(whole["closing_balance"])) < 0.01
 
     assert await _aging(client, tok, code, party) == 0, f"{party} has nothing outstanding in aging"
 
     # The locked period still shows the original amount on the party.
     before = await _ledger(client, tok, code, contact_id=party, date_to=LOCK)
-    assert abs(abs(before["closing_balance"]) - amount) < 0.01, before
+    assert abs(abs(to_decimal(before["closing_balance"])) - to_decimal(amount)) < 0.01, before
     soa_before = await _soa(client, tok, party, date_to=LOCK)
-    assert abs(abs(soa_before["closing_balance"]) - amount) < 0.01, soa_before
+    assert abs(abs(to_decimal(soa_before["closing_balance"])) - to_decimal(amount)) < 0.01, soa_before
 
 
 async def test_a_voided_locked_invoice_reverses_on_its_customer(client):
@@ -198,5 +201,5 @@ async def test_an_open_period_void_is_still_made_in_place(client):
     doc = await _finalized(client, tok, "invoice", customer, 400.0)
     await _void(client, tok, doc)
     assert not _doc_lines(await _ledger(client, tok, AR), doc)
-    assert abs((await _soa(client, tok, customer))["closing_balance"]) < 0.01
+    assert abs(to_decimal((await _soa(client, tok, customer))["closing_balance"])) < 0.01
     assert f"je:auto:{doc}:fin:reversal" not in await _journal(client, tok)

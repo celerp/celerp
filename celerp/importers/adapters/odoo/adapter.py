@@ -50,7 +50,6 @@ from celerp.importers.schema import (
 from ui.i18n import t
 
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
-FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
 SKIPPED = {DRAFT_ENTRY: CoverageClass.IGNORED_NON_BUSINESS, NO_CONTACT: CoverageClass.IGNORED_NON_BUSINESS,
            OFF_BALANCE_LINE: CoverageClass.UNSUPPORTED_NONFINANCIAL, UNSTOCKED_LOT: CoverageClass.IGNORED_NON_BUSINESS}
 LOCATION = "Stock location"
@@ -172,8 +171,9 @@ class OdooAdapter:
         except ScanError as exc:
             return DetectionResult(False, str(exc))
 
-    def inspect(self, artifacts: ArtifactSet, company: str | None = None) -> SourceScan:
-        decisions = FULL if company is None else MigrationDecisions(FULL.mode, mappings={COMPANY_QUESTION: company})
+    def inspect(self, artifacts: ArtifactSet, answers: dict[str, str] | None = None) -> SourceScan:
+        company = (answers or {}).get(COMPANY_QUESTION)
+        decisions = MigrationDecisions(CIFMode.FULL_HISTORY, mappings=dict(answers or {}))
         with _read(artifacts, decisions) as (odoo, ledger, screened):
             book = odoo.book
             dated = sorted([j.date for j in book.journals] + [d.date for d in book.documents.values()]

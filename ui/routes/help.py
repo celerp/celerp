@@ -24,7 +24,7 @@ from ui.config import get_token as _token
 from ui.i18n import get_lang, t
 from ui.components.encode import html_response, safe_url
 
-_LOGIN = "/login"
+LOGIN = "/login"
 
 
 def _page_link(page: dict) -> FT:
@@ -113,16 +113,19 @@ async def _results(token: str, q: str, module: str, role: str, lang: str, ai_on:
                 for h in found["hits"]], cls="help-list")
 
 
-def _related(ids: list[str], lang: str) -> list[FT]:
+def _related(ids: list[str], lang: str) -> FT | str:
     pages = get_index().pages
     links = [Li(A(pages[i].title, href=f"/help/{i}")) for i in ids if i in pages]
-    return [H2(t("help.related", lang)), Ul(*links, cls="help-related")] if links else []
+    return Section(H2(t("help.related", lang)), Ul(*links, cls="help-related"), id="help-related") if links else ""
 
 
 def _steps(body: dict) -> FT:
+    """Each step's text and picture; the picture links to itself at full size in a new tab."""
     return Ol(*[Li(P(step["text"]),
-                   *([Img(src=safe_url(step["image_url"]), alt=f"{body['title']} {n}", loading="lazy",
-                          cls="help-step__img")] if step["image_url"] else []),
+                   *([A(Img(src=safe_url(step["image_url"]), alt=f"{body['title']} {n}", loading="lazy",
+                            cls="help-step__img"),
+                        href=safe_url(step["image_url"]), target="_blank", rel="noopener",
+                        cls="help-step__zoom")] if step["image_url"] else []),
                    cls="help-step")
                 for n, step in enumerate(body["steps"], start=1)], cls="help-steps")
 
@@ -133,7 +136,7 @@ def setup_routes(app):
     async def help_index(request: Request):
         token = _token(request)
         if not token:
-            return RedirectResponse(_LOGIN, status_code=302)
+            return RedirectResponse(LOGIN, status_code=302)
         lang = get_lang(request)
         q = request.query_params.get("q", "").strip()
         module = request.query_params.get("module", "").strip()
@@ -160,7 +163,7 @@ def setup_routes(app):
     async def help_for_page(request: Request):
         token = _token(request)
         if not token:
-            return RedirectResponse(_LOGIN, status_code=302)
+            return RedirectResponse(LOGIN, status_code=302)
         lang = get_lang(request)
         address = request.query_params.get("path", "/")
         if len(address) > MAX_ADDRESS_LEN:  # a list's filters past the bound: its path still has pages
@@ -192,7 +195,7 @@ def setup_routes(app):
     async def help_image(request: Request, page_id: str, step: str):
         token = _token(request)
         if not token:
-            return RedirectResponse(_LOGIN, status_code=302)
+            return RedirectResponse(LOGIN, status_code=302)
         try:
             data = await api.help_image(token, page_id, step)
         except APIError as e:
@@ -203,7 +206,7 @@ def setup_routes(app):
     async def help_page(request: Request, page_id: str):
         token = _token(request)
         if not token:
-            return RedirectResponse(_LOGIN, status_code=302)
+            return RedirectResponse(LOGIN, status_code=302)
         lang = get_lang(request)
         status = 200
         settings = await _company_settings(token)
@@ -214,7 +217,7 @@ def setup_routes(app):
                 *_flags(body, get_role(request), lang),
                 P(body["summary"], cls="help-page__summary"),
                 _steps(body),
-                *_related(body["related"], lang),
+                _related(body["related"], lang),
                 _back(lang),
                 cls="help-page",
             )

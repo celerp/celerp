@@ -525,3 +525,46 @@ async def test_a_company_without_a_consignor_payable_is_told_to_choose_one(clien
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["message_key"] == "posting.refused", r.text
     assert await _books(session, auth, COGS) == {COGS: 0.0}
+
+
+async def test_buying_goods_a_release_took_back_in_one_receipt_clears_what_it_posted(client, session, auth):
+    """Two consigned lines of one unit at 0.01, sold and taken back in one receipt; v2.10.0
+    valued the returned lots at 0.005 a unit and posted the receipt's lots summed before
+    rounding: 0.01 back onto the consignor payable. Buying the consignment clears that 0.01,
+    each returned lot its share of what the receipt posted, never each lot's cost rounded on
+    its own (0.02, which would leave 0.01 on the payable after the whole consignment is bought)."""
+    from test_credit_and_return_bounds import _as_the_release_wrote
+    sku = f"CS-{uuid.uuid4().hex[:6]}"
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": sku, "name": "Lot", "quantity": 0, "sell_by": "piece", "status": "available"})
+    template = r.json()["id"]
+    lines = [{"item_id": template, "sku": sku, "name": "Lot", "quantity": 1, "unit_price": 5.0, "line_total": 5.0}] * 2
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "consignment_in", "contact_id": "supplier:1", "line_items": lines, "total": 10.0})
+    consignment = r.json()["id"]
+    assert (await client.post(f"/docs/{consignment}/finalize", headers=auth["headers"])).status_code == 200
+    r = await client.post(f"/docs/{consignment}/receive", headers=auth["headers"], json={"location_id": "", "received_items": [
+        {"item_id": template, "sku": sku, "name": "Lot", "quantity_received": 1, "po_line_index": i,
+         "receive_as": "stock", "cost_price": 0.01} for i in (0, 1)]})
+    assert r.status_code == 200, r.text
+    lots = (await _state(session, auth, consignment))["received_item_ids"]
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "invoice", "ref_id": f"INV-{uuid.uuid4().hex[:6]}", "total": 80.0, "line_items": [
+            {"entity_id": lot, "sku": sku, "name": "Lot", "quantity": 1, "unit_price": 40.0, "line_total": 40.0}
+            for lot in lots]})
+    doc = r.json()["id"]
+    assert (await client.post(f"/docs/{doc}/finalize", headers=auth["headers"])).status_code == 200
+    r = await client.post(f"/docs/{doc}/fulfill-lines", headers=auth["headers"], json={"line_entity_ids": lots})
+    assert r.status_code == 200, r.text
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "credit_note", "original_doc_id": doc, "ref_id": f"CN-{uuid.uuid4().hex[:6]}",
+        "line_items": [{"sku": sku, "name": "Lot", "quantity": 2, "unit_price": 40.0}], "total": 80.0})
+    cn = r.json()["id"]
+    assert (await client.post(f"/docs/{cn}/finalize", headers=auth["headers"])).status_code == 200
+    r = await client.post(f"/docs/{cn}/receive-return", headers=auth["headers"], json={
+        "items": [{"sku": sku, "item_id": lot, "quantity": 1} for lot in lots], "idempotency_key": f"ret-{uuid.uuid4()}"})
+    assert r.status_code == 200, r.text
+    await _as_the_release_wrote(session, auth, [b["item_id"] for b in r.json()["received_items"]], unit_cost=0.005)
+    r = await client.post(f"/docs/{consignment}/convert", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    assert await _books(session, auth, PAYABLE, PURCHASED, AP) == {PAYABLE: 0.0, PURCHASED: 10.0, AP: -10.0}

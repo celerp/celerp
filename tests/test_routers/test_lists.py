@@ -532,7 +532,7 @@ class TestListSummary:
         body = r.json()
         assert body["total_count"] == 0
         assert body["draft_count"] == 0
-        assert body["total_value"] == 0
+        assert body["total_value"] == "0.00"
 
     @pytest.mark.asyncio
     async def test_summary_with_data(self, client):
@@ -549,7 +549,7 @@ class TestListSummary:
         assert body["count_by_status"]["draft"] == 1
         assert body["count_by_status"]["void"] == 1
         # voided lists excluded from total_value
-        assert body["total_value"] == 13000
+        assert body["total_value"] == "13000.00"
 
 
 # ---------------------------------------------------------------------------

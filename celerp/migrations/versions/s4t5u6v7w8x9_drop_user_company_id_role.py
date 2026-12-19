@@ -53,7 +53,23 @@ def upgrade() -> None:
     op.create_unique_constraint("uq_user_email", "users", ["email"])
 
 
+def downgrade_refusal(bind) -> str | None:
+    """The old users table needs each user's company: a user who belongs to no company stops the
+    downgrade before the schema changes, naming them by id."""
+    held = bind.execute(sa.text(
+        "SELECT u.id::text FROM users u WHERE NOT EXISTS "
+        "(SELECT 1 FROM user_companies uc WHERE uc.user_id = u.id) ORDER BY u.id")).scalars().all()
+    if not held:
+        return None
+    return "Cannot downgrade users who belong to no company: " + "; ".join(f"user {u}" for u in held)
+
+
 def downgrade() -> None:
+    bind = op.get_bind()
+    lock_tables(bind, "users", "user_companies")
+    refusal = downgrade_refusal(bind)
+    if refusal:
+        raise RuntimeError(refusal)
     op.drop_constraint("uq_user_email", "users", type_="unique")
     op.add_column("users", sa.Column("role", sa.String(64), nullable=True))
     op.add_column("users", sa.Column("company_id", sa.Uuid(as_uuid=True), nullable=True))

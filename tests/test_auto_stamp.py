@@ -839,6 +839,35 @@ def test_cost_scope_index_is_recognized_as_schema_ddl():
     ]
 
 
+def test_balance_move_lookup_indexes_are_recognized_as_schema_ddl():
+    migration = (
+        Path(__file__).resolve().parent.parent
+        / "celerp/migrations/versions/e6f3a9b4c1d5_ledger_balance_move_lookup.py"
+    )
+    assert [(sig.kind, sig.table, sig.extra) for sig in extract_signatures(migration)] == [
+        ("create_index", "ledger", name) for name in ("ix_ledger_payment_reference", "ix_ledger_je_source_key")
+    ]
+
+
+@pytest.mark.parametrize(("drop_indexes", "invalid_indexes", "expected"), [
+    (("ix_ledger_payment_reference",), (), "c4d1e7a2f9b3"),
+    ((), ("ix_ledger_je_source_key",), "c4d1e7a2f9b3"),
+    ((), (), None),
+])
+def test_an_upgraded_database_without_a_balance_move_lookup_index_is_stamped_below_it(
+        drop_indexes, invalid_indexes, expected):
+    """A missing or invalid balance move lookup index leaves e6f3a9b4c1d5 to run again; with
+    both valid the revision is proven and the stamp is the head (``None``)."""
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(build_alembic_config())
+    expected = expected or script.get_current_head()
+    with _pg_inspector_for_models(drop_indexes=drop_indexes, invalid_indexes=invalid_indexes) as inspector:
+        stamp = find_safe_stamp(list(script.walk_revisions()), _real_sigs_by_rev(), inspector,
+                                expected_metadata=load_kernel_metadata())
+    assert stamp == expected
+
+
 @pytest.mark.parametrize(("drop_indexes", "invalid_indexes", "expected"), [
     (("ix_ledger_je_cost_scope",), (), "r1s2t3u4v5w6"),
     ((), ("ix_ledger_je_cost_scope",), "r1s2t3u4v5w6"),

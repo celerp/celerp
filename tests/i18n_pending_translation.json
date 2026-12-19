@@ -12,7 +12,12 @@
     "th",
     "vi"
   ],
-  "keys": {},
+  "keys": {
+    "doc.ordered": {
+      "en": "Ordered",
+      "params": []
+    }
+  },
   "modules": {
     "celerp-fixed-assets": {},
     "celerp-labels": {}

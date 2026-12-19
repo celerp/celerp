@@ -273,8 +273,41 @@ async def test_receiving_company_refusal_is_the_attention_reason(monkeypatch):
         company_id=cid, store_handle="https://firm.example", access_token=KEY))
     assert sent == ["doc:stock", "doc:service"]
     assert not result.ok and result.created == 1
-    assert result.attention == [{"id": "doc:stock", "label": "INV-9", "reason": refusal}]
+    from celerp.accounting_roles import catalog_refusal
+    assert result.attention == [{"id": "doc:stock", "label": "INV-9", "reason": catalog_refusal(
+        "error.refusal_as_written", text=refusal)}]
     assert result.errors == ["Document delivery incomplete"]
+
+
+async def test_receiving_company_keyed_refusal_stays_keyed_for_the_reader(monkeypatch):
+    """A refusal the receiving company sends keyed reaches the attention list as its keyed
+    refusal, so the person reads it in their own language, never only its English."""
+    from celerp.accounting_roles import catalog_refusal
+    from celerp.connectors import sync_runner
+    from ui.i18n import refusal_text
+
+    inner = catalog_refusal("connectors.fail_store_unchecked", service="Accountant Sync")
+    async def watermark(*args):
+        return None
+    async def page(company_id, after, since):
+        return [("doc:stock", 9, {"doc_type": "invoice", "status": "final", "ref_id": "INV-9",
+                                  "line_items": []})] if not after else []
+    class Client:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def post(self, url, **kwargs):
+            body = {"created": 0, "errors": [{"message_key": "import.row_refused", "message": "x",
+                                              "params": {"row": "doc:stock", "refusal": inner}}]}
+            return SimpleNamespace(status_code=200, json=lambda: body)
+    monkeypatch.setattr(sync_runner, "_last_success_watermark", watermark)
+    monkeypatch.setattr(peer, "_read_documents", page)
+    monkeypatch.setattr(peer, "RateLimitedClient", Client)
+    result = await peer.CelerpConnector().sync_documents_out(ConnectorContext(
+        company_id=str(uuid.uuid4()), store_handle="https://firm.example", access_token=KEY))
+    reason = result.attention[0]["reason"]
+    assert reason["message_key"] == "connectors.fail_store_unchecked"
+    assert refusal_text(reason) and refusal_text(reason) == inner["message"]
 
 
 

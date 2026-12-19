@@ -23,9 +23,11 @@ from celerp.connectors.base import (
     SyncResult,
     dependency_message,
     entity_allowed,
+    flow_direction,
     waits_message,
 )
-from celerp.connectors.first_sync import orders_start
+from celerp.connectors.execution import stored_line
+from celerp.connectors.first_sync import import_start
 from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired
 from celerp.modules.boundary import ModuleBusy, ModuleRefused
 from celerp.models.sync_run import SyncRun
@@ -67,7 +69,7 @@ def _links_products(connector: ConnectorBase, entity: str, directions: dict,
     whenever products sync at all, even when they only go out."""
     return (
         first_sync is not None and entity == "products"
-        and (directions or {}).get("products", SyncDirection.OFF.value) != SyncDirection.OFF.value
+        and flow_direction(connector, "products", directions) != SyncDirection.OFF
         and "first_sync" in inspect.signature(getattr(connector, _SYNC_METHODS[entity])).parameters
     )
 
@@ -217,8 +219,10 @@ async def run_first_sync(connector: ConnectorBase, ctx: ConnectorContext) -> lis
                         else {"state": "failed"} for r in resources}
         done = all(row.progress[r]["state"] == "completed" for r in resources)
         row.state = "completed" if done else "failed"
+        # The first failing sync's first error as it was stored (a keyed refusal or its
+        # text), so the card reads its reason in the reader's language.
         row.error = None if done else {
-            "detail": "; ".join(e for f in results if not f.ok for e in (f.errors or [])[:1])}
+            "detail": next((e for f in results if not f.ok for e in (f.errors or [])[:1]), "")}
         batch = await _first_sync_batch(session, row) if done else None
         if batch is not None and not batch.entity_ids:
             await session.delete(batch)
@@ -281,7 +285,7 @@ async def _pace_first_sync(company_id, connector_name: str, exc: Exception) -> N
     (execution._pacing): one only the person can clear, or no longer called for, needs
     attention with the reason; one whose cause can clear on its own waits its backoff with
     the reason shown, and the sweeper tries it again; a busy one is left as it was."""
-    from celerp.connectors.execution import _pace, _pacing
+    from celerp.connectors.execution import _pace, _pacing, stored_refusal
     from celerp.db import get_session_ctx
     from celerp.models.connector_first_sync import ConnectorFirstSync
 
@@ -294,7 +298,7 @@ async def _pace_first_sync(company_id, connector_name: str, exc: Exception) -> N
     async with get_session_ctx() as session:
         row = await _locked_first_sync(session, str(company_id), connector_name)
         if row is not None and row.state in ("starting", "running"):
-            row.error = {"detail": str(exc)}
+            row.error = {"detail": stored_refusal(exc, connector_name)}
             await session.flush()
             await _pace(session, ConnectorFirstSync.__tablename__, "retry", *_first_sync_key(company_id, connector_name))
         await session.commit()
@@ -357,11 +361,12 @@ async def fail_first_sync(company_id, connector_name: str, exc: BaseException) -
 
     from celerp.db import get_session_ctx
 
-    from celerp.connectors.execution import _pace
+    from celerp.connectors.execution import _pace, stored_refusal
     from celerp.models.connector_first_sync import ConnectorFirstSync
 
     status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
-    reason = {"key": "connectors.err_read_only_key"} if status in (401, 403) else {"detail": str(exc)}
+    reason = ({"key": "connectors.err_read_only_key"} if status in (401, 403)
+              else {"detail": stored_refusal(exc, connector_name)})
     async with get_session_ctx() as session:
         row = await _locked_first_sync(session, str(company_id), connector_name)
         if row is not None and row.state in ("starting", "running"):
@@ -556,7 +561,8 @@ async def record_refused_run(company_id, connector_name: str, entity: str, exc: 
     """Record on the store's sync history a run of *entity* that *exc* refused before
     anything was fetched or changed, in the refusal's own words."""
     await _record_refusal(company_id, connector_name, SyncResult(
-        entity=entity, direction=entity_direction(entity), errors=[str(exc)], busy=isinstance(exc, ModuleBusy),
+        entity=entity, direction=entity_direction(entity), errors=[stored_line(exc, connector_name)],
+        busy=isinstance(exc, ModuleBusy),
         final=not isinstance(exc, ModuleBusy)))
 
 
@@ -570,16 +576,16 @@ async def _record_refusal(company_id, connector_name: str, result: SyncResult) -
 
 @contextlib.asynccontextmanager
 async def _sync_execution(connector, company_id, purpose: str, resources: list[str], entities: list[str]):
-    """The execution a sync runs in. When the store is not the one the company's records
-    came from, the refusal is recorded on each entity's sync history in the store check's
-    own words, so the person sees why, and reaches the caller."""
-    from celerp.connectors.execution import STORE_REFUSALS, ExecutionRefused, connector_execution
+    """The execution a sync runs in. A refusal the person must act on (SHOWN_REFUSALS) is
+    recorded on each entity's sync history in its own words, so the person sees why, and
+    reaches the caller."""
+    from celerp.connectors.execution import SHOWN_REFUSALS, ExecutionRefused, connector_execution
 
     try:
         async with connector_execution(company_id, connector, purpose, resources) as ex:
             yield ex
     except ExecutionRefused as exc:
-        if exc.reason in STORE_REFUSALS:
+        if exc.reason in SHOWN_REFUSALS:
             for entity in entities:
                 await record_refused_run(company_id, connector.name, entity, exc)
         raise
@@ -624,7 +630,7 @@ async def run_sync(
                 config = await session.scalar(sa.select(ConnectorConfig).where(
                     ConnectorConfig.company_id == company_id, ConnectorConfig.connector == connector.name))
                 directions = dict(config.entity_directions or {})
-                orders_from = config.orders_from and await orders_start(session, company_id, config.orders_from)
+                orders_from = await import_start(session, company_id, config, not_before=ex.ctx.not_before)
             if not (entity_allowed(connector, entity, directions)
                     or _links_products(connector, entity, directions, first_sync)):
                 try:
@@ -657,7 +663,8 @@ async def run_sync(
         except ExecutionError:
             raise
         except (ConnectorUpgradeRequired, ConnectRequired, ModuleRefused) as exc:
-            result = SyncResult(entity=entity, direction=effective_direction, errors=[str(exc)],
+            result = SyncResult(entity=entity, direction=effective_direction,
+                                errors=[stored_line(exc, connector.name)], refusal=exc,
                                 busy=isinstance(exc, ModuleBusy), final=not isinstance(exc, ModuleBusy))
         except NotImplementedError:
             result = SyncResult(
@@ -670,7 +677,7 @@ async def run_sync(
             result = SyncResult(
                 entity=entity,
                 direction=effective_direction,
-                errors=[f"Unexpected error: {exc}"],
+                errors=[stored_line(exc, connector.name, "Unexpected error")],
             )
 
         finished_at = datetime.now(timezone.utc)

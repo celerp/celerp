@@ -39,6 +39,10 @@ class _FakeSession:
             return _Res(await _shown_names(self.rows, stmt.selected_columns[1]))
         return _Res(self.rows)
 
+    async def get(self, model, key):
+        """No company row: the report reads the books' currency as USD."""
+        return None
+
 
 async def _shown_names(rows, shown) -> list:
     """(state, *shown*) for each document of *rows*, *shown* run as SQL over a table that
@@ -104,8 +108,6 @@ async def test_reports_unit_branches_heavy():
     cid = uuid.uuid4()
 
     # helper branches
-    assert reports._parse_d(None) == 0
-    assert reports._parse_d("bad") == 0
     assert reports._in_range(None, None, None) is True
     assert reports._in_range("2026-01-01", "2026-01-02", None) is False
     assert reports._in_range("2026-01-03", None, "2026-01-02") is False
@@ -141,6 +143,17 @@ async def test_reports_unit_branches_heavy():
     exp = await reports.expiring_items(days=30, company_id=cid, session=session)
     assert exp["count"] == 1
     assert exp["lines"][0]["sku"] == "E1"
+
+
+@pytest.mark.parametrize(("ts", "period", "bucket"), [
+    ("2026-03-05T10:00:00", "daily", "2026-03-05"),
+    ("2026-03-05T10:00:00", "weekly", "2026-03-02"),  # a Thursday falls in the week of Monday 2 March
+    ("2026-03-02", "weekly", "2026-03-02"),
+    ("2026-03-05T10:00:00", "monthly", "2026-03"),
+    ("not-a-date", "daily", "unknown"),
+])
+def test_a_dated_row_falls_in_its_day_week_or_month(ts, period, bucket):
+    assert reports._period_key(ts, period) == bucket
 
 
 # ---------------------------------------------------------------------------
@@ -291,9 +304,9 @@ async def test_ar_aging_open_credit_note_is_negative_in_its_issue_date_bucket():
     ar = await _ar([_credit_state(50.0, 50.0, "final", 45)])
     (line,) = ar["lines"]
     assert line["customer_id"] == "c1"
-    assert line["d60"] == -50.0 and line["total"] == -50.0
-    assert line["d90plus"] == 0.0
-    assert ar["buckets"]["31-60"] == -50.0
+    assert line["d60"] == "-50.00" and line["total"] == "-50.00"
+    assert line["d90plus"] == "0.00"
+    assert ar["buckets"]["31-60"] == "-50.00"
 
 
 @pytest.mark.asyncio
@@ -301,8 +314,8 @@ async def test_ar_aging_credit_note_partly_applied_shows_remainder():
     ar = await _ar([_invoice_state(100.0, 100.0, "final", 10),
                     _credit_state(100.0, 40.0, "partial", 0, credited=60.0)])
     (line,) = ar["lines"]
-    assert line["d30"] == 100.0 and line["current"] == -40.0
-    assert line["total"] == 60.0
+    assert line["d30"] == "100.00" and line["current"] == "-40.00"
+    assert line["total"] == "60.00"
 
 
 @pytest.mark.asyncio
@@ -311,7 +324,7 @@ async def test_ar_aging_credit_note_from_invoice_settles_and_leaves_remainder():
     ar = await _ar([{**_invoice_state(70.0, 0.0, "paid", 5), "credited": 70.0},
                     _credit_state(100.0, 30.0, "partial", 0, credited=70.0)])
     (line,) = ar["lines"]
-    assert line["total"] == -30.0 and line["current"] == -30.0
+    assert line["total"] == "-30.00" and line["current"] == "-30.00"
 
 
 @pytest.mark.asyncio
@@ -321,7 +334,7 @@ async def test_ar_aging_names_invoices_without_a_contact_as_unlinked():
                      for name in ("Apex", "Northgate"))
     for rows in ([first, second], [second, first]):
         (line,) = (await _ar(rows))["lines"]
-        assert (line["customer_id"], line["customer_name"], line["total"]) == ("unlinked", "Unlinked Invoices", 20.0)
+        assert (line["customer_id"], line["customer_name"], line["total"]) == ("unlinked", "Unlinked Invoices", "20.00")
 
 
 @pytest.mark.asyncio
@@ -329,4 +342,4 @@ async def test_ar_aging_excludes_closed_and_void_credit_notes():
     ar = await _ar([_credit_state(50.0, 0.0, "paid", 3), _credit_state(50.0, 50.0, "void", 3),
                     _credit_state(50.0, 50.0, "draft", 3), _invoice_state(20.0, 20.0, "final", -5)])
     (line,) = ar["lines"]
-    assert line["total"] == 20.0 and line["current"] == 20.0
+    assert line["total"] == "20.00" and line["current"] == "20.00"

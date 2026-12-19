@@ -52,7 +52,10 @@ def test_a_new_producer_or_variable_emitter_is_named(tmp_path: pathlib.Path):
 # the record's entry ids by prefix (which takes in every copy).
 _FAMILY_READERS = frozenset({"_doc_recognition_jes", "restore_ids", "void_record_postings", "repost_record_postings",
                              "imported_document", "_doc_void_events", "_doc_receipt_booked", "_doc_receipt_jes",
-                             "_sum_lines", "run_ledger", "startswith"})
+                             "_sum_lines", "run_ledger", "_posted_landed_caps", "startswith"})
+
+# What resolving an id to the entry standing for it looks like: current_entry, or live_entries for many ids.
+_LIVE_RESOLVERS = frozenset({"current_entry", "live_entries"})
 
 
 def _undo_problems(found: dict[str, set[str]], table: dict[str, str]) -> dict[str, list[str]]:
@@ -60,7 +63,7 @@ def _undo_problems(found: dict[str, set[str]], table: dict[str, str]) -> dict[st
         "unlisted undo": sorted(set(found) - set(table)),
         "orphan row": sorted(set(table) - set(found)),
         "current_entry not called": sorted(n for n, how in table.items()
-                                           if how == "current_entry" and "current_entry" not in found.get(n, ())),
+                                           if how == "current_entry" and not found.get(n, set()) & _LIVE_RESOLVERS),
         "family not enumerated": sorted(n for n, how in table.items()
                                         if how == "family" and not found.get(n, set()) & _FAMILY_READERS),
         "no reason": sorted(n for n, how in table.items()

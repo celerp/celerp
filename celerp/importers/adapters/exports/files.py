@@ -20,11 +20,12 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from pathlib import Path
 
 from celerp.importers import tabular
 from celerp.importers.adapters.base import CONVERSION_ERRORS, ArtifactSet, ScanError
+from celerp.services.money import money_number, round_places
 from ui.i18n import t
 
 # A ledger export runs to several hundred thousand rows; the set as a whole is bounded
@@ -405,9 +406,6 @@ def period(tb: Table) -> tuple[date, date]:
 
 _ISO = re.compile(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T].*)?$")
 _SLASHED = re.compile(r"^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})$")
-# A plain number, as a file prints it once its sign, brackets, separators and currency are
-# taken off; a workbook writes a tiny fraction with an exponent.
-_NUMBER = re.compile(r"^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$", re.IGNORECASE)
 # The currency signs and codes a source prints beside an amount.
 CURRENCY_SIGNS = ("$", "£", "€", "¥", "ETB", "Br", "ብር")
 # The largest amount read, in digits before the point: no book holds a quadrillion, and a
@@ -432,19 +430,22 @@ def amount(value: str, where: str = "") -> Decimal:
     """A number as the source prints it: thousands separators, a currency sign or code before
     or after it and a negative in brackets are accepted; an empty cell is zero. Anything else,
     or a number of more than MAX_DIGITS digits, is refused by name."""
-    text = value.strip().replace(",", "")
+    text = value.strip()
     if not text:
         return ZERO
     negative = text.startswith("(") and text.endswith(")")
     text = text.strip("()").strip()
     sign = text[0] if text[:1] in "-+" else ""
-    text = sign + _unsigned(text[len(sign):].strip())
-    if not _NUMBER.match(text):
+    text = _unsigned(text[len(sign):].strip())
+    # The figure is read through money's one reader (money.money_number): commas or spaces only
+    # ever group thousands, so "12,50" or "12_50" is no number, never 1250.
+    if not sign and text[:1] in ("-", "+"):  # a sign printed after the currency: "Br -5,000.00"
+        sign, text = text[0], text[1:].strip()
+    number = None if text.startswith("-") else money_number(text)  # a second sign is no number ("+" never is)
+    if number is None:
         raise ScanError(t("migration.err_export_number", value=value, where=where))
-    try:
-        number = Decimal(text)
-    except InvalidOperation as exc:
-        raise ScanError(t("migration.err_export_number", value=value, where=where)) from exc
+    if sign == "-":
+        number = -number
     if number and number.adjusted() >= MAX_DIGITS:
         raise ScanError(t("migration.err_export_number", value=value, where=where))
     return -number if negative else number
@@ -457,9 +458,9 @@ def money(value: str, where: str = "") -> Decimal:
     keeps more than four places, so a value printed past NOISE places is read at NOISE places."""
     number = amount(value, where)
     if number.as_tuple().exponent < -NOISE:
-        number = number.quantize(Decimal(1).scaleb(-NOISE)).normalize()
-    # Written as places, never as an exponent: 1e3 is 1000.
-    return number.quantize(Decimal(1)) if number.as_tuple().exponent > 0 else number
+        number = round_places(number, NOISE).normalize()
+    # Written as places, never as an exponent: a figure cut to NOISE places may normalize to 1E+3.
+    return round_places(number, 0) if number.as_tuple().exponent > 0 else number
 
 
 class DateReader:

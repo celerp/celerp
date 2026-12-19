@@ -49,9 +49,10 @@ import sys
 import tarfile
 import tempfile
 import time
+import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -342,6 +343,18 @@ def _wheel_build_env(version: str) -> dict[str, str]:
     return env
 
 
+def published(requirement: str) -> str:
+    """When the PyPI release ``requirement`` names (``celerp==X`` or the latest
+    ``celerp``) finished uploading, one second past its last file, as pip's
+    --uploaded-prior-to reads it."""
+    name, _, version = requirement.partition("==")
+    path = f"{name}/{version}" if version else name
+    with urllib.request.urlopen(f"https://pypi.org/pypi/{path}/json", timeout=60) as response:
+        files = json.load(response)["urls"]
+    last = max(datetime.fromisoformat(f["upload_time_iso_8601"].replace("Z", "+00:00")) for f in files)
+    return (last + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 # ── One install ───────────────────────────────────────────────────────────────
 
 
@@ -386,22 +399,18 @@ class Install:
             env["PIP_NO_INDEX"] = "1"
         return run([self.python, "-m", "pip", *args], env=env).stdout
 
-    def create(self, requirement: str) -> None:
+    def create(self, requirement: str, *options: str) -> None:
         run([sys.executable, "-m", "venv", self.venv])
         self.pip("install", "-q", "--upgrade", "pip")
         extra = [PG_PACKAGE] if sys.platform == "darwin" else []
-        self.pip("install", "-q", requirement, *extra)
+        self.pip("install", "-q", *options, requirement, *extra)
 
     def create_as_existing(self, requirement: str) -> None:
-        """A published release, installed the way its existing users have it.
-        Releases up to 2.5 float their dependencies, and their installs predate
-        SQLAlchemy 2.1 (a new default PostgreSQL driver they do not ship), so a
-        floating release gets the SQLAlchemy of its time."""
-        self.create(requirement)
-        pinned = self.py("from importlib.metadata import requires; "
-                         "print(any(r.lower().startswith('sqlalchemy') and '==' in r for r in requires('celerp')))")
-        if pinned.strip() != "True":
-            self.pip("install", "-q", "sqlalchemy<2.1")
+        """A published release, installed the way its existing users have it: with
+        the dependencies the index offered when it was published. Releases up to
+        2.5 float their dependencies, so today's index would hand them packages
+        written after them, and the scenario would pass or fail by the day it ran."""
+        self.create(requirement, f"--uploaded-prior-to={published(requirement)}")
 
     def celerp(self, *args) -> str:
         return run([self.python, "-m", "celerp", *args], env=self.env, cwd=self.root).stdout

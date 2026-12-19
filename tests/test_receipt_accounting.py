@@ -356,6 +356,45 @@ async def test_goods_sent_back_on_a_bill_expense_their_landed_cost(client, sessi
 
 
 @pytest.mark.asyncio
+async def test_a_freight_credit_line_lowers_the_landed_cost_and_no_receipt_takes_less_than_nothing(client, session, auth):
+    """A bill for 10 goods at 10.00 with freight 10.00 and a freight credit of -3.00 (total
+    107.00) books the credit as a discount over the lines it reduces: goods 97.27, freight
+    clearing 9.73. A receipt of 4 capitalises 3.89 of it, its undo gives that back, and receipts
+    of 4 and 6 capitalise 3.89 and the exact 5.84 left, so clearing empties and the parcels
+    carry the whole 107.00. Sending 3 back expenses the 2.92 of freight those units carried and
+    takes their goods off the bill (R49 L2: every line's landed share and every receipt's take
+    is non-negative, so no allocation runs past a signed booked amount)."""
+    r = await client.post("/items", headers=auth["headers"], json={
+        "status": "available", "sku": "FRT", "name": "Freight", "quantity": 0, "sell_by": "piece",
+        "inventory_type": "freight", "landed_cost_kind": "freight"})
+    assert r.status_code == 200, r.text
+    bill = await _doc(client, auth, "bill", [
+        {"sku": "GOODS", "name": "Goods", "quantity": 10, "unit_price": 10.0},
+        {"entity_id": r.json()["id"], "sku": "FRT", "name": "Freight", "quantity": 1, "unit_price": 10.0},
+        {"entity_id": r.json()["id"], "sku": "FRT", "name": "Freight credit", "quantity": 1, "unit_price": -3.0},
+    ])
+    await _finalize(client, auth, bill)
+    booked = {"1130-P": 97.27, "1130-FRT": 9.73, "2110": -107.0, "6970": 0.0}
+    assert await _books(session, auth, *booked) == booked
+    goods = {"po_line_index": 0, "sku": "GOODS", "name": "Goods"}
+
+    assert (await _receive(client, auth, bill, {**goods, "quantity_received": 4})).status_code == 200
+    assert await _books(session, auth, *booked) == {**booked, "1130-P": 101.16, "1130-FRT": 5.84}
+    assert (await client.delete(f"/docs/{bill}/receive", headers=auth["headers"])).status_code == 200
+    assert await _books(session, auth, *booked) == booked
+
+    for quantity, books in ((4, {"1130-P": 101.16, "1130-FRT": 5.84}), (6, {"1130-P": 107.0, "1130-FRT": 0.0})):
+        assert (await _receive(client, auth, bill, {**goods, "quantity_received": quantity})).status_code == 200
+        assert await _books(session, auth, *booked) == {**booked, **books}
+    parcels = (await _state(session, auth, bill))["received_item_ids"]
+    assert [(await _state(session, auth, p))["cost_total"] for p in parcels] == [42.8, 64.2]
+
+    assert (await _return(client, auth, bill, parcels[0], 3)).status_code == 200
+    assert [(await _state(session, auth, p))["cost_total"] for p in parcels] == [10.7, 64.2]
+    assert await _books(session, auth, *booked) == {"1130-P": 74.9, "1130-FRT": 0.0, "2110": -77.82, "6970": 2.92}
+
+
+@pytest.mark.asyncio
 async def test_receiving_more_than_the_line_orders_is_refused(client, session, auth):
     po = await _doc(client, auth, "purchase_order", [
         {"sku": f"NEW-{uuid.uuid4().hex[:6]}", "name": "Beads", "quantity": 10, "unit_price": 14.0},

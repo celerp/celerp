@@ -253,6 +253,6 @@ async def test_e2e4_saas_subscriber_collected_from_a_card_on_file(owner_ui, sess
     assert r.status_code == 200, r.text
     months = {m["month"]: m for m in r.json()["months"]}
     assert [months[m]["mrr"] for m in ("2026-07", "2026-08", "2026-09", "2026-10", "2026-11")] == [
-        30.0, 30.0, 50.0, 50.0, 50.0]
-    assert (months["2026-07"]["new_mrr"], months["2026-09"]["expansion_mrr"]) == (30.0, 20.0)
-    assert months["2026-11"]["arr"] == 600.0 and months["2026-11"]["active"] == 1
+        "30.00", "30.00", "50.00", "50.00", "50.00"]
+    assert (months["2026-07"]["new_mrr"], months["2026-09"]["expansion_mrr"]) == ("30.00", "20.00")
+    assert months["2026-11"]["arr"] == "600.00" and months["2026-11"]["active"] == 1

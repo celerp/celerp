@@ -282,7 +282,7 @@ async def test_fair_values_from_a_file_fill_the_class_table(fa):
 
     cls, ids, numbers = await _buildings(fa, 3)
     csv = (f"Asset no,Fair value,Basis\n{numbers[0]},50000,Valuer A\n{numbers[1]},47 000.50,\n"
-           f"FA-9999,1,\n{numbers[2]},abc,\n")
+           f"FA-9999,1,\n{numbers[2]},\"12,50\",\n")   # a decimal comma is no fair value, never 1250
     r = await fa._ui("POST", f"/fixed-assets/classes/{cls['id']}/revalue/fair-values",
                      files={"csv_file": ("values.csv", csv.encode(), "text/csv")})
     assert r.status_code == 200, r.text

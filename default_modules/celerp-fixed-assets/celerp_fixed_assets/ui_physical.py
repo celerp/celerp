@@ -12,6 +12,7 @@ from starlette.responses import RedirectResponse, Response
 
 from celerp.services.business_time import business_today
 import ui.api_client as api
+from ui.security import attachment_sender
 from ui.api_client import APIError
 from ui.components.files import files_error, files_section, files_session_expired, linked_files
 from ui.components.shell import page_header, toast_header
@@ -103,7 +104,7 @@ def _mine_card(asset: dict) -> FT:
 def _checks_list(checks: list[dict], me: str) -> FT:
     """Recorded checks, newest first; the person who recorded one may remove it the same day."""
     if not checks:
-        return Div(P(t("fixed_assets.no_checks"), cls="form-hint"), id="fa-checks")
+        return Div(P(t("fixed_assets.no_checks"), cls="empty-state"), id="fa-checks")
     rows = [Tr(Td(c["date"]), Td(A(c["number"], href=f"/fixed-assets/assets/{c['asset_id']}")), Td(_text(c.get("name"))),
                Td(Button(t("fixed_assets.remove_check"), type="button", cls="btn btn--sm btn--secondary",
                          hx_delete=f"{_CHECKS}/{quote(c['id'], safe=':')}", hx_swap="none")
@@ -151,6 +152,7 @@ def setup_physical_routes(app) -> None:
         except APIError as e:
             return await _files_refusal(request, e)
 
+    attachment_sender("/fixed-assets/assets/{asset_id}/files", "manage_fixed_assets")
     @app.post("/fixed-assets/assets/{asset_id}/files")
     async def asset_file_upload(request: Request, asset_id: str):
         form = await request.form()
@@ -246,6 +248,18 @@ def setup_physical_routes(app) -> None:
         return await _hx_write(token, "POST", f"/mine/{quote(asset_id, safe=':')}/confirm", {}, "/fixed-assets/mine",
                                t("fixed_assets.toast.mine_confirmed"))
 
+    async def _custodian(request: Request, params: dict) -> Response | None:
+        """Only the asset's custodian sends a problem report's body: a page opened in another
+        company, then the custody read, answer first."""
+        token = _token(request)
+        try:
+            await _refuse_if_switched(token)
+            await api.fixed_assets_get(token, f"/mine/{quote(params['asset_id'], safe=':')}")
+        except APIError as e:
+            return Response(headers=toast_header(_error_text(e), "error", persist=True))
+        return None
+
+    attachment_sender("/fixed-assets/mine/{asset_id}/problems", record=_custodian)
     @app.post("/fixed-assets/mine/{asset_id}/problems")
     async def mine_problem(request: Request, asset_id: str):
         token = _token(request)

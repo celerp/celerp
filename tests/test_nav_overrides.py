@@ -18,6 +18,7 @@ import pytest_asyncio
 from fasthtml.common import to_xml
 from httpx import ASGITransport, AsyncClient
 
+from migration_support import real_client, real_engine  # noqa: F401 - fixtures
 from test_helpers import invite_user, make_test_token, register_admin
 import ui.app  # noqa: F401  (loads the modules, and with them the menu entries)
 from ui.components.shell import _sidebar, visible_nav
@@ -297,7 +298,9 @@ async def test_stale_menu_write_and_reset_do_not_discard_newer_changes(client):
 
 
 @pytest.mark.asyncio
-async def test_simultaneous_menu_writes_cannot_lose_a_committed_choice(client):
+async def test_simultaneous_menu_writes_cannot_lose_a_committed_choice(real_client):
+    # Requests at once each have a session of their own, as in production (real_client).
+    client = real_client
     h = {"Authorization": f"Bearer {await register_admin(client)}"}
     headers = await _versioned(client, h)
     left, right = await asyncio.gather(

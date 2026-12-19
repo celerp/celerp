@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from celerp.accounting_roles import refusal
+from celerp.services.money import to_float
 
 GOODS_COST_KEYS = ("cost_price", "cost_total", "cost_base")
 
@@ -47,7 +48,7 @@ def negative_cost_error(label: str, *costs: Any) -> dict | None:
         if value is None or value == "":
             continue
         try:
-            negative = float(value) < 0
+            negative = to_float(value) < 0
         except (TypeError, ValueError):
             continue
         if negative:

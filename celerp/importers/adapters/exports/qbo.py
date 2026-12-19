@@ -30,6 +30,7 @@ from celerp.importers.adapters.exports.files import (
 )
 from celerp.importers.adapters.exports.ledger import find_document
 from ui.i18n import t
+from celerp.services.money import SIDES, money_total
 
 SOURCE_SYSTEM = "quickbooks_online"
 
@@ -64,7 +65,7 @@ RECEIVED = _yearly("received", "Invoices and Received Payments", frozenset({
     "date", "transaction type", "num", "customer", "amount"}))
 APPLIED = _yearly("applied", "Bills and Applied Payments", frozenset({
     "date", "transaction type", "num", "vendor", "amount"}))
-TRIAL_BALANCE = Layout("trial_balance", "Trial Balance", frozenset({"debit", "credit"}), title="Trial Balance",
+TRIAL_BALANCE = Layout("trial_balance", "Trial Balance", frozenset(SIDES), title="Trial Balance",
                        many=True, menu=_report("Trial Balance"), range_key="migration.export_range_tb_year_end")
 AR_AGING = Layout("ar_aging", "A/R Aging Detail", frozenset({"transaction type", "num", "customer", "open balance"}),
                   title="A/R Aging Detail", menu=_report("A/R Aging Detail"),
@@ -138,7 +139,9 @@ def _accounts(book: Book, tables: list[Table]) -> None:
                                   type=tb.value(row, "type")))
             account_type, control = ACCOUNT_TYPES[kind]
             control = control or DETAIL_CONTROLS.get(normalize(tb.value(row, "detail type")))
-            book.accounts[code] = Account(code, name, account_type, control)
+            # The list states a bank's currency in a multicurrency company (read as contacts' is).
+            currency = tb.value(row, "currency").upper() or None if control == "bank" else None
+            book.accounts[code] = Account(code, name, account_type, control, currency)
 
 
 def _contacts(book: Book, tables: list[Table]) -> None:
@@ -203,7 +206,7 @@ def _journal(book: Book, tables: list[Table], read_date: DateReader, account: _A
         foreign = tb.value(row, "foreign amount")
         fx = abs(money(foreign, where)) * (1 if base >= 0 else -1) if foreign else None
         if base or fx:
-            current.lines.append(GLLine(code, base, fx, tb.value(row, "memo/description")))
+            current.lines.append(GLLine(code, base, fx, tb.value(row, "memo/description"), currency=tb.value(row, "currency").upper()))
     if missing:
         raise ScanError(t("migration.err_export_account_missing", accounts=", ".join(sorted(missing))))
     book.journals.sort(key=lambda j: (j.date, int(j.number)))
@@ -251,21 +254,20 @@ def _documents(book: Book, tables: list[Table], read_date: DateReader, account: 
             key = f"{'S' if sales else 'P'}:{number}" + (f"|{contact}" if numbers[number] > 1 else "")
             tb = rows[0][0]
             due = tb.value(first, "due date")
-            total = sum((ln.net + ln.tax for ln in lines), ZERO)
+            total = money_total(ln.net + ln.tax for ln in lines)
             book.documents[key] = Document(
                 key=key, number=number, doc_type=doc_type, source_type=tb.value(first, "transaction type"),
                 contact=contact, reference="", date=read_date(tb.value(first, "date"), where),
                 due=read_date(due, where) if due else None, currency=currency,
                 status="void" if voided else "posted", lines=lines, total=total,
-                tax_total=sum((ln.tax for ln in lines), ZERO), paid=total, amount_due=ZERO, file=tb.name)
+                tax_total=money_total(ln.tax for ln in lines), paid=total, amount_due=ZERO, file=tb.name)
             book.contact(contact).roles.add("customer" if sales else "supplier")
 
 
 def _settled_amount(book: Book, j: GLJournal) -> Decimal:
     """What a payment journal moved on the customer or supplier balance, in its own currency."""
     parties = book.controlled("receivable", "payable")
-    return sum((abs(ln.foreign if ln.foreign is not None else ln.amount) for ln in j.lines if ln.account in parties),
-               ZERO)
+    return money_total(abs(ln.foreign if ln.foreign is not None else ln.amount) for ln in j.lines if ln.account in parties)
 
 
 def _applied(book: Book, tables: list[Table], read_date: DateReader) -> None:
@@ -300,7 +302,7 @@ def _applied(book: Book, tables: list[Table], read_date: DateReader) -> None:
                         leftover[key[:2]].append((target, key[2]))
         for (on, contact), rows in leftover.items():
             left = [j for (d, c, _), js in waiting.items() if (d, c) == (on, contact) for j in js]
-            if len(left) == 1 and sum(a for _, a in rows) == _settled_amount(book, left[0]):
+            if len(left) == 1 and money_total(a for _, a in rows) == _settled_amount(book, left[0]):
                 settles: dict[str, Decimal | None] = defaultdict(lambda: ZERO)
                 for doc, amount in rows:
                     settles[doc.key] += amount
@@ -356,7 +358,7 @@ def _aging(book: Book, tables: list[Table]) -> None:
                 if not contact:
                     continue
                 home = money(tb.value(row, "open balance"), tb.name)
-                owed[contact] += home if sales else -home
+                owed[contact] = money_total((owed[contact], home if sales else -home))
                 doc = find_document(book, sales, tb.value(row, "num"), contact) if tb.value(row, "num") else None
                 if doc is not None:
                     foreign = tb.value(row, "foreign open balance")
@@ -381,7 +383,7 @@ def check(artifacts: ArtifactSet) -> SetCheck:
     return _check(*read_set(artifacts, LAYOUTS))
 
 
-def read_qbo(artifacts: ArtifactSet) -> Book:
+def read_qbo(artifacts: ArtifactSet, currency: str | None) -> Book:
     tables, strangers = read_set(artifacts, LAYOUTS)
     _check(tables, strangers).refuse()
     read_date = _dates(tables)
@@ -391,9 +393,11 @@ def read_qbo(artifacts: ArtifactSet) -> Book:
     _contacts(book, tables)
     items = _items(book, tables)
     _journal(book, tables, read_date, account)
-    book.base = steps.base_currency(book)
+    book.base = currency or steps.suggested_base(book)
     for j in book.journals:
         j.currency = j.currency or book.base
+        for ln in j.lines:
+            ln.currency = ln.currency or j.currency
     _documents(book, tables, read_date, account, items)
     for doc in book.documents.values():
         doc.currency = doc.currency or book.base

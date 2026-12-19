@@ -26,9 +26,11 @@ from pathlib import Path
 from typing import IO, Any, Callable, Collection, Iterator, Mapping
 
 import openpyxl
+from fastapi import HTTPException
 from openpyxl.utils.exceptions import InvalidFileException
 
 from celerp.accounting_roles import catalog_refusal
+from celerp.services.money import figure_text, money_number, typed_float, to_float
 from ui.i18n import refusal_text, t
 
 
@@ -170,18 +172,23 @@ class CsvImportSpec:
 
 
 def finite_float(value: str) -> float:
-    """The number a cell holds. NaN and infinities are refused like any non-number."""
-    number = float(value)
-    if not math.isfinite(number):
-        raise ValueError(f"{value!r} is not a finite number")
-    return number
+    """The number a cell holds, read through money's one reader (money.money_number) and kept as
+    typed (money.typed_float). Text that is no money number (NaN, infinities, "12_50", "1e3") is
+    refused like any non-number (ValueError); a figure no float keeps exactly raises money's
+    refusal naming it (HTTPException), never stored short."""
+    number = money_number(value)
+    if number is None:
+        raise ValueError(f"{value!r} is not a number")
+    return typed_float(number)
 
 
 def cell_error_code(spec: CsvImportSpec, col: str, value: str) -> str | None:
     """Why a cell is invalid under ``spec``, or None when it is valid.
 
     ``required`` for a blank required cell, ``not_finite`` for a number that is
-    NaN or infinite, ``invalid_value`` for anything else the column's type refuses.
+    NaN or infinite, ``amount_unstorable`` for a figure the column's type refuses as
+    money refuses it (no float keeps it exactly), ``invalid_value`` for anything else
+    the column's type refuses.
     """
     if col in spec.required and not value.strip():
         return "required"
@@ -189,12 +196,21 @@ def cell_error_code(spec: CsvImportSpec, col: str, value: str) -> str | None:
     if cast and value.strip():
         try:
             cast(value)
+        except HTTPException:
+            return "amount_unstorable"
         except (ValueError, TypeError):
-            try:
-                return "invalid_value" if math.isfinite(float(value)) else "not_finite"
-            except ValueError:
-                return "invalid_value"
+            return unread_number_code(value)
     return None
+
+
+def unread_number_code(value: str) -> str:
+    """The code for a cell no number reader takes: ``not_finite`` for a NaN or infinite
+    word, ``invalid_value`` for anything else. float() only names the refusal here; the
+    figure itself is never read from it."""
+    try:
+        return "invalid_value" if math.isfinite(to_float(value)) else "not_finite"
+    except ValueError:
+        return "invalid_value"
 
 
 def validate_cell(spec: CsvImportSpec, col: str, value: str, row: dict | None = None) -> bool:
@@ -814,7 +830,9 @@ def _grid(header: list[str], lines: list[list[str]]) -> tuple[list[str], list[di
 
 def _stringify(value: Any) -> str:
     """Render an xlsx cell value the way the CSV path sees it: integral numbers
-    without a trailing ``.0``, dates as ISO, everything else as its string."""
+    without a trailing ``.0``, a fraction as its shortest exact digits written out (0.00001,
+    never the float's 1e-05, which money's reader refuses as typed text), dates as ISO,
+    everything else as its string."""
     if value is None:
         return ""
     if isinstance(value, bool):
@@ -822,7 +840,7 @@ def _stringify(value: Any) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):
-        return str(int(value)) if value.is_integer() else repr(value)
+        return str(int(value)) if value.is_integer() else figure_text(value)
     if isinstance(value, datetime.datetime):
         if (value.hour, value.minute, value.second, value.microsecond) == (0, 0, 0, 0):
             return value.date().isoformat()
@@ -1002,11 +1020,7 @@ def detect_header_row(lines: list[list[str]], known: Collection[str]) -> int | N
     more cells, or in the only column), which is read as one as before.
     """
     def _numeric(cell: str) -> bool:
-        try:
-            float(cell.replace(",", ""))
-            return True
-        except ValueError:
-            return False
+        return money_number(cell) is not None
 
     scores: dict[int, int] = {}
     for index, line in enumerate(lines):

@@ -38,6 +38,8 @@ def _screen(monkeypatch, company: dict):
     from ui.routes import docs_import
 
     monkeypatch.setattr(docs_import, "_token", lambda request: "tok")
+
+    monkeypatch.setattr("ui.config.get_token", lambda request: "tok")
     monkeypatch.setattr(api_client, "get_company", AsyncMock(return_value=company))
     routes = _Routes()
     docs_import.setup_routes(routes)

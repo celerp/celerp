@@ -5,8 +5,11 @@ from decimal import Decimal
 
 import pytest
 
+from fastapi import HTTPException
+
 from celerp.services.money import (
     CURRENCY_DP,
+    MAX_AMOUNT,
     DEFAULT_DP,
     EXCHANGE_RATE_DP,
     RATE_EXTRA_DP,
@@ -21,8 +24,11 @@ from celerp.services.money import (
     round_exchange_rate,
     round_money,
     round_rate,
+    stored_parts,
     to_decimal,
+    to_base,
     to_stored_float,
+    typed_float,
     unit_price_from_total,
 )
 
@@ -96,6 +102,22 @@ def test_to_decimal_decimal_passthrough():
 
 def test_to_decimal_zero_float():
     assert to_decimal(0.0) == Decimal(0)
+
+def test_to_decimal_empty_string_returns_zero():
+    # A blank stored amount reads as nothing, as None does.
+    assert to_decimal("") == Decimal(0)
+
+def test_to_decimal_zero_decimal_keeps_its_places():
+    d = Decimal("0.00")
+    assert to_decimal(d) is d
+
+def test_money_text_keeps_currency_precision():
+    from celerp.services.money import money_text
+
+    assert money_text(Decimal("100.125"), "KWD") == "100.125"
+    assert money_text("1000003", "JPY") == "1000003"
+    assert money_text(Decimal("100.005"), "USD") == "100.01"
+    assert money_text(None, "USD") == money_text("", "USD") == "0.00"
 
 def test_to_decimal_negative():
     assert to_decimal(-5.5) == Decimal("-5.5")
@@ -191,6 +213,171 @@ def test_to_stored_float_preserves_value():
 
 def test_to_stored_float_zero():
     assert to_stored_float(Decimal(0)) == 0.0
+
+
+@pytest.mark.parametrize("value, parts", [
+    ("1.23", [1.23]),
+    ("900000000000000.12", [900000000000000.0, 0.12]),
+    ("-900000000000000.12", [-900000000000000.0, -0.12]),
+    ("12345678901234.56", [12345678901234.56]),
+])
+def test_stored_parts_hold_the_amount_exactly(value, parts):
+    """A sum no float keeps is written as its whole units and fraction, each kept, adding to it."""
+    got = stored_parts(Decimal(value))
+    assert got == parts
+    assert sum((to_decimal(p) for p in got), Decimal(0)) == Decimal(value)
+
+
+@pytest.mark.parametrize("value", ["1000000000000000", "NaN", "0.123456789012345678"])
+def test_stored_parts_refuse_what_no_parts_can_hold(value):
+    with pytest.raises(HTTPException) as refused:
+        stored_parts(Decimal(value))
+    assert refused.value.status_code == 422
+
+
+def _unstorable(call, key: str = "money.err_amount_unstorable") -> dict:
+    with pytest.raises(HTTPException) as refused:
+        call()
+    assert refused.value.status_code == 422
+    assert refused.value.detail["message_key"] == key, refused.value.detail
+    return refused.value.detail["params"]
+
+
+@pytest.mark.parametrize("value", ["999999999999999", "999999999999999.9", "123456789012.345", "-12345678901234.56"])
+def test_to_stored_float_keeps_what_its_float_reads_back(value):
+    assert Decimal(repr(to_stored_float(Decimal(value)))) == Decimal(value)
+
+
+@pytest.mark.parametrize("currency", ["USD", "JPY", "KWD", "CLF"])
+def test_a_computed_value_rounded_to_its_currency_is_stored_from_1e10_to_the_bound(currency):
+    """A computed amount (a tax from a rate, a conversion) rounded to its currency (round_money) is
+    never refused for its raw places: up to 15 significant digits it is always stored, and from
+    there to the bound it is stored exactly when its float keeps it, else refused naming it."""
+    import random
+
+    rng = random.Random(f"computed:{currency}")
+    always = Decimal(10) ** (15 - currency_dp(currency))
+    for _ in range(400):
+        raw = Decimal(rng.randint(10**10, 10**15 - 1)) + Decimal(rng.random()) / Decimal(rng.choice((1, 3, 7)))
+        rounded = round_money(raw, currency)
+        if abs(rounded) >= MAX_AMOUNT:
+            continue
+        if abs(rounded) < always or Decimal(repr(float(rounded))) == rounded:
+            assert Decimal(repr(to_stored_float(rounded))) == rounded, (currency, raw)
+        else:
+            params = _unstorable(lambda: to_stored_float(rounded), "money.err_total_unstorable")
+            assert Decimal(params["amount"]) == rounded and params["digits"] == 15 < len(rounded.as_tuple().digits)
+
+
+def test_a_computed_value_not_rounded_to_its_currency_is_refused():
+    """Callers round a computed amount first: one carried to more digits than its float keeps is
+    refused, never stored as a neighbouring figure."""
+    _unstorable(lambda: to_stored_float(Decimal("100000000000.000049999999")), "money.err_total_unstorable")
+
+
+@pytest.mark.parametrize("text", ["99999999999999.99", "9999999999999.999", "12345678901234567", "0.12345678901234567"])
+def test_typed_float_refuses_a_figure_no_float_keeps_naming_it_as_typed(text):
+    past = abs(Decimal(text)) >= MAX_AMOUNT   # the reason that holds: past the bound, else its digits
+    assert _unstorable(lambda: typed_float(text),
+                       "money.err_amount_too_large" if past else "money.err_amount_unstorable")["amount"] == text
+
+
+@pytest.mark.parametrize("text", ["99999999999999.98", "1.10", "0.1", "-12345678901234.5", "1e3", "0.30000000000000004"])
+def test_typed_float_keeps_a_figure_its_float_reads_back_as(text):
+    assert Decimal(repr(typed_float(text))) == Decimal(text)
+
+
+# Typed text that is no money number (money.money_number): an underscore, a non-finite word, an
+# exponent, a grouping other than threes or a decimal comma is never read as another number.
+_NOT_MONEY_TEXT = ("12_50", "1_234.56", "nan", "NaN", "inf", "-Infinity", "1e3", "12 50", "12,50")
+_MONEY_TEXT_READ = {"1,234.56": 1234.56, "1 234.56": 1234.56, "-12.5": -12.5}
+
+
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_typed_float_refuses_a_non_finite_json_token(token):
+    """A JSON body's NaN or Infinity token (json.loads parse_constant) is refused as invalid input."""
+    _unstorable(lambda: typed_float(token), "error.invalid_input")
+
+
+def test_a_typed_amount_field_reads_a_number_sent_as_text_as_typed():
+    """FiniteFloat reads a string from its text (money.typed_float) and its refusal names the figure."""
+    from pydantic import TypeAdapter, ValidationError
+
+    from celerp.error_body import validation_refusal
+    from celerp.schemas.numbers import FiniteFloat
+
+    field = TypeAdapter(FiniteFloat)
+    assert field.validate_python(" 12.5 ") == 12.5
+    with pytest.raises(ValidationError) as refused:
+        field.validate_python("99999999999999.99")
+    assert validation_refusal(refused.value.errors())["params"]["amount"] == "99999999999999.99"
+    for not_a_number in ("1__0", "_1", *_NOT_MONEY_TEXT):  # money's one reader judges the text
+        with pytest.raises(ValidationError):
+            field.validate_python(not_a_number)
+    for text, figure in _MONEY_TEXT_READ.items():
+        assert field.validate_python(text) == figure
+
+
+def test_a_form_amount_is_read_as_typed():
+    """The UI reads a typed amount as the API does: a figure no float keeps is money's refusal."""
+    from ui.api_client import APIError, error_message, typed_amount
+
+    assert typed_amount("99999999999999.98") == 99999999999999.98
+    for not_a_number in ("abc", "1__0", "_1", *_NOT_MONEY_TEXT):
+        with pytest.raises(ValueError):
+            typed_amount(not_a_number)
+    for text, figure in _MONEY_TEXT_READ.items():
+        assert typed_amount(text) == figure
+    for unstorable in ("99999999999999.99", "99999999999999999999"):
+        # Money's refusal naming the figure, and a ValueError, so a form refusing a typed figure
+        # that is no number answers this one in words too.
+        with pytest.raises(APIError) as refused:
+            typed_amount(unstorable)
+        assert isinstance(refused.value, ValueError) and refused.value.status == 422
+        assert unstorable in error_message(refused.value) == str(refused.value)
+
+
+@pytest.mark.parametrize("value, past", [(str(MAX_AMOUNT), True), ("-1000000000000000", True), ("1" + "0" * 100, True),
+                                         ("99999999999999.99", False), ("999999999999999.7", False),
+                                         ("12345678901234.56789", False)])
+def test_to_stored_float_refuses_what_it_cannot_store_naming_it(value, past):
+    """The one storage check: at or past the bound, or a figure its float would not keep. A figure
+    entered (``shown``, typed text read as every typed figure is) is named as entered; a computed
+    one by what it is. The reason given is the one that holds: past the bound names the bound,
+    never the 15 digits a shorter figure has."""
+    typed = _unstorable(lambda: to_stored_float(Decimal(value), value),
+                        "money.err_amount_too_large" if past else "money.err_amount_unstorable")
+    computed = _unstorable(lambda: to_stored_float(Decimal(value), what="label.total"),
+                           "money.err_total_too_large" if past else "money.err_total_unstorable")
+    for params in (typed, computed):
+        assert Decimal(params["amount"]) == Decimal(value)
+        assert params == {**params, **({"bound": "1000000000000000"} if past else {"digits": 15})}
+    assert computed["what"]["message_key"] == "label.total"
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity"])
+def test_to_stored_float_refuses_what_is_not_a_number_as_invalid_input(value):
+    _unstorable(lambda: to_stored_float(Decimal(value)), "error.invalid_input")
+
+
+def test_round_money_rounds_past_the_bound_and_never_refuses():
+    """Rounding is not storing: a total of stored amounts past the bound rounds and is read."""
+    assert round_money(Decimal("1800000000000000.00"), "USD") == Decimal("1800000000000000.00")
+    assert round_money("12345678901234567.891", "USD") == Decimal("12345678901234567.89")
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), "NaN"])
+def test_round_money_refuses_what_is_not_a_number(value):
+    _unstorable(lambda: round_money(value, "USD"), "error.invalid_input")
+
+
+def test_to_base_refusal_names_the_converted_amount_as_what_it_is():
+    """A conversion past the bound is refused naming the converted figure and its currency, with
+    the bound as the reason: never "up to 15 significant digits" beside a shorter figure."""
+    params = _unstorable(lambda: to_base(Decimal("900000000000000"), Decimal("3.000000000000"), "USD"),
+                         "money.err_total_too_large")
+    assert (params["amount"], params["bound"]) == ("2700000000000000.00", "1000000000000000"), params
+    assert params["what"]["params"] == {"currency": "USD"}
 
 
 # ---------------------------------------------------------------------------

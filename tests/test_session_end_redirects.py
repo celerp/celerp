@@ -1,8 +1,8 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """An ended session sends the browser to sign in, from every route behind the tax settings cells, the
-tax CSV import and the document editor's own requests: never a cell error, an import failure, a
-refused save or a save reported as done.
+tax CSV import, the document editor's own requests, the Payments page's cells and the Stripe connector
+card's buttons: never a cell error, an import failure, a refused save or a save reported as done.
 
 The API answers an ended session with 401. Each of these routes lets it reach the app's handler
 (ui.app._401_redirect), which clears the session cookies and answers a page navigation with a 302 to
@@ -26,6 +26,9 @@ _HX = {"HX-Request": "true", "HX-Current-URL": "http://ui/docs/doc%3AINV-1"}
 _TAX = {"name": "VAT 7%", "rate": 7.0, "tax_type": "both", "is_default": True, "description": ""}
 _DOC = {"id": "doc:INV-1", "doc_type": "invoice", "status": "draft", "currency": "USD", "version": 3,
         "line_items": [], "total": 0}
+_BANK = "7f3c2f0e-5b1a-4c58-9d55-0a4c1f6f2b11"
+_OPENING_PRESS = {"bank_id": _BANK, "amount": "12.50", "key": "k1"}
+_OPENING = {"date": "2026-03-01", "balances": [{"bank_id": _BANK, "bank_name": "Stripe", "amount": "12.50"}]}
 
 
 def _ended_after(n: int, value):
@@ -77,6 +80,41 @@ _CASES = {
                          {"set_scanned": _ended}),
     "doc-page": ("GET", "/docs/doc:INV-1", {}, {"get_doc": _ended}),
     "list-page": ("GET", "/lists/list:Q-1", {}, {"get_list_page": _ended}),
+    "payment-paid-on-save": ("PATCH", "/settings/payments/unmatched/ch_1/paid-on", {"data": {"value": "2026-03-01"}},
+                             {"set_unmatched_paid_date": _ended}),
+    "payment-invoice-edit": ("GET", "/settings/payments/unmatched/ch_1/invoice/edit", {},
+                             {"get_unmatched_invoices": _ended}),
+    "payment-invoice-save": ("PATCH", "/settings/payments/unmatched/ch_1/invoice", {"data": {"value": "doc:INV-1"}},
+                             {"record_unmatched_payment": _ended}),
+    "payment-invoice-display": ("GET", "/settings/payments/unmatched/ch_1/invoice/display", {},
+                                {"get_unmatched_payments": _ended}),
+    "refund-invoice-edit": ("GET", "/settings/payments/unmatched-refunds/re_1/1/invoice/edit", {},
+                            {"get_unmatched_refund_invoices": _ended}),
+    "refund-invoice-save": ("PATCH", "/settings/payments/unmatched-refunds/re_1/1/invoice",
+                            {"data": {"value": "doc:INV-1"}}, {"apply_unmatched_refund": _ended}),
+    "refund-undo": ("POST", "/settings/payments/unmatched-refunds/re_1/1/undo", {},
+                    {"unapply_unmatched_refund": _ended}),
+    "payment-books-edit": ("GET", "/settings/payments/books/stripe_deposit_account/edit", {}, {"get_company": _ended}),
+    "payment-books-display": ("GET", "/settings/payments/books/stripe_deposit_account/display", {},
+                              {"get_company": _ended}),
+    "payment-books-save-read": ("PATCH", "/settings/payments/books/stripe_deposit_account", {"data": {"value": "1111"}},
+                                {"get_bank_accounts": _ended}),
+    "payment-books-save-write": ("PATCH", "/settings/payments/books/stripe_deposit_account", {"data": {"value": "1111"}},
+                                 {"get_bank_accounts": lambda: AsyncMock(return_value={"items": []}),
+                                  "patch_company": _ended}),
+    "stripe-connect": ("POST", "/settings/connectors/stripe/connect", {}, {"connect_stripe": _ended}),
+    "stripe-opening-read": ("POST", "/settings/connectors/stripe/opening-balance", {"data": _OPENING_PRESS},
+                            {"stripe_opening_balance": _ended}),
+    "stripe-opening-set": ("POST", "/settings/connectors/stripe/opening-balance", {"data": _OPENING_PRESS},
+                           {"stripe_opening_balance": lambda: AsyncMock(return_value=dict(_OPENING)),
+                            "set_bank_opening": _ended}),
+    "stripe-opening-undo": ("POST", "/settings/connectors/stripe/opening-balance/undo", {"data": _OPENING_PRESS},
+                            {"stripe_opening_balance": lambda: AsyncMock(return_value=dict(_OPENING)),
+                             "set_bank_opening": _ended}),
+    "stripe-move-reconciled": ("POST", "/settings/connectors/stripe/attention/txn_1/reconciled",
+                               {"data": {"signature": "s"}}, {"set_stripe_balance_move_reconciled": _ended}),
+    "stripe-payment-reconciled": ("POST", "/settings/connectors/stripe/attention/pi_1/reconciled",
+                                  {"data": {"signature": "s"}}, {"set_stripe_payment_reconciled": _ended}),
 }
 
 

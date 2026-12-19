@@ -9,6 +9,7 @@ holds is flagged for review, never corrected."""
 
 from __future__ import annotations
 
+from decimal import Decimal
 import asyncio
 import html
 import re
@@ -438,9 +439,9 @@ async def test_currency_change_refused_on_a_ledger_account_another_bank_has_used
     a = await bank(client, h, currency="EUR", opening=0.0)
     await fx_deposit(client, h, a, 100, 1.08, 108)
     b = await second_bank_on(client, h, a)
-    r = await client.patch(f"/accounting/bank-accounts/{b['id']}", json={"currency": "EUR"}, headers=h)
-    assert r.status_code == 409, r.text
-    assert (await client.get(f"/accounting/bank-accounts/{b['id']}", headers=h)).json()["currency"] == "USD"
+    r = await client.patch(f"/accounting/bank-accounts/{b['id']}", json={"currency": "GBP"}, headers=h)
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "acct.err_bank_code_mixed_currencies", r.text
+    assert (await client.get(f"/accounting/bank-accounts/{b['id']}", headers=h)).json()["currency"] == "EUR"
 
 
 async def test_currency_change_refused_once_the_account_has_history(client, session):
@@ -469,7 +470,7 @@ async def test_books_currency_correction_and_its_undo(client, session):
     async def to(currency):
         return await client.patch(f"/accounting/bank-accounts/{b['id']}", json={"currency": currency}, headers=h)
     assert (await to("GBP")).status_code == 409
-    for target, balance in (("USD", 200.0), ("THB", None), ("USD", 200.0)):
+    for target, balance in (("USD", "200.00"), ("THB", None), ("USD", "200.00")):
         assert (await to("GBP")).status_code == 409
         r = await to(target)
         assert r.status_code == 200 and r.json()["currency"] == target and r.json()["balance"] == balance, r.text
@@ -570,8 +571,8 @@ async def test_foreign_currency_account_reconciles_in_its_own_currency(client, s
     sid = (await start(client, h, b["id"], "2026-09-30", 1850)).json()["id"]
     assert (await match(client, h, sid, [je])).status_code == 200
     got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
-    assert got["reconciled_entries"][0]["amount"] == 1850
-    assert got["book_balance"] == 1850 and got["difference"] == 0 and got["balanced"] is True
+    assert got["reconciled_entries"][0]["amount"] == "1850"
+    assert got["book_balance"] == "1850" and got["difference"] == "0" and got["balanced"] is True
     await complete(client, h, sid)
     items = (await history(client, h, b["id"])).json()["items"]
     assert items[0]["needs_review"] is False
@@ -634,7 +635,7 @@ async def test_completed_balances_and_events_are_never_rewritten(client, session
     assert (await session.execute(text(snapshot))).all() == before
     assert (await session.execute(text("SELECT count(*) FROM ledger"))).scalar() == events
     got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
-    assert got["status"] == "completed" and got["difference"] == 0 and got["needs_review"] is False
+    assert got["status"] == "completed" and Decimal(got["difference"]) == 0 and got["needs_review"] is False
 
 
 async def test_a_difference_of_one_minor_unit_offers_the_write_off(client, session):
@@ -644,7 +645,7 @@ async def test_a_difference_of_one_minor_unit_offers_the_write_off(client, sessi
     sid = (await start(client, h, b["id"], "2026-09-30", 1000.001)).json()["id"]
     assert (await match(client, h, sid, [je])).status_code == 200
     got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
-    assert got["difference"] == 0.001 and got["balanced"] is False
+    assert got["difference"] == "0.001" and got["balanced"] is False
     async with _ui_as(tok) as ui:
         page = (await ui.get(f"/accounting/reconcile/bank/{b['id']}")).text
     assert f'hx-post="/accounting/reconcile/bank/{b["id"]}/statement/{sid}/write-off"' in page
@@ -665,3 +666,41 @@ async def test_a_zero_decimal_currency_steps_in_whole_units():
     form = to_xml(split_form({"id": "b1", "currency": "JPY"}, [("post:6100", "6100 Bank fees")], line_id="l1"))
     assert 'step="1"' in form and 'step="0.01"' not in form
     assert 'step="0.001"' in to_xml(split_form({"id": "b1", "currency": "KWD"}, [("post:6100", "6100 Bank fees")]))
+
+
+async def test_completion_judges_the_exact_sum_of_a_journals_bank_lines(client, session):
+    """Two bank lines of one journal each storable, their sum (900,000,000,000,000.12) not:
+    a statement of 900,000,000,000,000.10 is 0.02 short and completion stops on it, the
+    balance judged from the exact sum, never from a float that reads as the statement."""
+    _, h = await admin(client)
+    b = await bank(client, h, opening=0.0)
+    leg = 450000000000000.06
+    je = await post_je(client, h, "2026-01-10", [(b["chart_account_code"], leg, 0.0), (b["chart_account_code"], leg, 0.0),
+                                                  ("4100", 0.0, leg), ("4100", 0.0, leg)])
+    r = await start(client, h, b["id"], "2026-01-31", 900000000000000.10)
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    assert (await match(client, h, sid, [je])).status_code == 200
+    body = await bank_complete(client, h, sid)
+    assert body["stopped_at"], body
+    got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
+    assert got["status"] != "completed"
+
+
+async def test_the_true_balance_of_lines_no_float_sums_starts_and_completes(client, session):
+    """The same two bank lines hold exactly 900,000,000,000,000.12, a figure no float keeps:
+    a statement balance of that figure, sent as text, is taken exactly and the reconciliation
+    completes at nothing short, never refused as a figure the books cannot hold."""
+    _, h = await admin(client)
+    b = await bank(client, h, opening=0.0)
+    leg = 450000000000000.06
+    je = await post_je(client, h, "2026-01-10", [(b["chart_account_code"], leg, 0.0), (b["chart_account_code"], leg, 0.0),
+                                                  ("4100", 0.0, leg), ("4100", 0.0, leg)])
+    r = await start(client, h, b["id"], "2026-01-31", "900000000000000.12")
+    assert r.status_code == 200, r.text
+    sid = r.json()["id"]
+    assert (await match(client, h, sid, [je])).status_code == 200
+    body = await bank_complete(client, h, sid)
+    assert not body.get("stopped_at"), body
+    got = (await client.get(f"/accounting/reconciliation/{sid}", headers=h)).json()
+    assert got["status"] == "completed", got

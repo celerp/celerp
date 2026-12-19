@@ -47,11 +47,11 @@ async def test_the_summary_values_each_status_in_the_company_currency(client):
     assert (await client.post(f"/lists/{voided}/void", json={}, headers=_h(tok))).status_code == 200
 
     s = (await client.get("/lists/summary", params={"list_type": "quotation"}, headers=_h(tok))).json()
-    assert s["draft_count"] == 2 and s["draft_total"] == pytest.approx(100)
-    assert s["converted_to_invoice_total"] == pytest.approx(300)
-    assert s["converted_to_memo_total"] == pytest.approx(400)
-    assert s["total_by_status"]["void"] == pytest.approx(50)
-    issued_total = sum(v for st, v in s["total_by_status"].items() if st not in ("draft", "void"))
+    assert s["draft_count"] == 2 and s["draft_total"] == "100.00"
+    assert s["converted_to_invoice_total"] == "300.00"
+    assert s["converted_to_memo_total"] == "400.00"
+    assert s["total_by_status"]["void"] == "50.00"
+    issued_total = sum(float(v) for st, v in s["total_by_status"].items() if st not in ("draft", "void"))
     assert issued_total == pytest.approx(900)
     assert s["unvalued_count"] == 1
     # The figures already there keep their meaning.

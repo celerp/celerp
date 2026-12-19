@@ -149,3 +149,108 @@ async def test_registration_succeeds_if_post_commit_setup_code_cleanup_is_busy(
     assert r.json().get("access_token")
     status = await client.get("/auth/bootstrap-status")
     assert status.json()["bootstrapped"] is True
+
+
+# ── The setup-code step before a first-run upload ────────────────────────────
+
+_FIRST_RUN_PAGES = ("/setup/import-backup", "/setup/restore-backup", "/setup/migrate")
+
+
+def _ui_bridged():
+    """A UI client whose API calls reach the test API app."""
+    import httpx
+    from celerp.main import app as api_app
+    from ui.app import app as ui_app
+
+    def _bridged(tok=None, *, timeout=10.0, follow_redirects=True, bulk=False, headers=None):
+        merged = {**(headers or {}), **({"Authorization": f"Bearer {tok}"} if tok is not None else {})}
+        return httpx.AsyncClient(transport=httpx.ASGITransport(app=api_app), base_url="http://test",
+                                 headers=merged, timeout=timeout, follow_redirects=follow_redirects)
+    return (patch("ui.api_client._local_client", _bridged),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=ui_app), base_url="http://test"))
+
+
+@pytest.mark.asyncio
+async def test_the_setup_code_check_answers_without_using_the_code(client, code_config):
+    from ui.i18n import refusal_text, t
+    r = await client.post("/auth/setup-code/check", headers={"X-Setup-Code": "wrong"})
+    assert r.status_code == 403 and refusal_text(r.json()["detail"]) == t("auth.setup_code_invalid", "en")
+    r = await client.post("/auth/setup-code/check")
+    assert r.status_code == 403
+    r = await client.post("/auth/setup-code/check", headers={"X-Setup-Code": code_config})
+    assert r.status_code == 200 and r.json() == {"setup_code_required": True}
+    assert read_config()["auth"]["setup_code_hash"]  # checked, never used up
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", _FIRST_RUN_PAGES)
+async def test_a_first_run_upload_page_asks_for_the_setup_code_first(client, code_config, page):
+    """The page asks for the setup code and says what comes next; a wrong code is refused
+    with the same words the setup routes use; the right one opens the upload."""
+    from ui.i18n import t
+    from ui.routes.migrations import SETUP_CODE_COOKIE
+    bridge, ui = _ui_bridged()
+    with bridge:
+        async with ui:
+            r = await ui.get(page)
+            assert r.status_code == 200, r.text
+            assert t("setup.code_first", "en") in r.text and 'name="setup_code"' in r.text
+            assert 'type="file"' not in r.text
+            assert 'href="/setup"' in r.text and "celerpGoOnEscape" in r.text
+
+            r = await ui.post("/setup/setup-code", data={"setup_code": "wrong", "next": page})
+            assert r.status_code == 200 and t("auth.setup_code_invalid", "en") in r.text
+            assert SETUP_CODE_COOKIE not in r.headers.get("set-cookie", "")
+
+            r = await ui.post("/setup/setup-code", data={"setup_code": code_config, "next": page})
+            assert r.status_code == 303 and r.headers["location"] == page
+            cookie = r.headers["set-cookie"]
+            assert SETUP_CODE_COOKIE in cookie and "HttpOnly" in cookie and "Path=/setup;" in cookie
+            ui.cookies.set(SETUP_CODE_COOKIE, code_config)
+            r = await ui.get(page)
+            assert r.status_code == 200 and 'type="file"' in r.text and 'name="setup_code"' not in r.text
+    assert read_config()["auth"]["setup_code_hash"]
+
+
+@pytest.mark.asyncio
+async def test_the_setup_code_step_only_returns_to_a_setup_page(client, code_config):
+    bridge, ui = _ui_bridged()
+    with bridge:
+        async with ui:
+            r = await ui.post("/setup/setup-code", data={"setup_code": code_config, "next": "https://elsewhere.example/"})
+    assert r.status_code == 303 and r.headers["location"] == "/setup"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", _FIRST_RUN_PAGES)
+async def test_without_a_setup_code_the_upload_page_opens_at_once(client, tmp_path, monkeypatch, page):
+    cf = tmp_path / "celerp" / "config.toml"
+    monkeypatch.setenv("CELERP_CONFIG", str(cf))
+    write_config({"database": {"url": "postgresql+asyncpg://x/y"}, "auth": {"jwt_secret": "s" * 64}})
+    bridge, ui = _ui_bridged()
+    with bridge:
+        async with ui:
+            r = await ui.get(page)
+    assert r.status_code == 200 and 'type="file"' in r.text and 'name="setup_code"' not in r.text
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status, dropped", [(403, True), (503, False)])
+async def test_a_held_setup_code_is_dropped_only_when_it_is_wrong(monkeypatch, status, dropped):
+    """Before an upload, a held code the API calls wrong (403) is dropped and asked again; a
+    refusal for any other reason (the server unavailable) keeps it for the next try."""
+    from starlette.requests import Request
+    from ui.api_client import APIError
+    from ui.routes import migrations
+
+    async def refuse(code):
+        raise APIError(status, "refused")
+    monkeypatch.setattr(migrations.api, "check_setup_code", refuse)
+    page = "/setup/import-backup"
+    request = Request({"type": "http", "method": "POST", "path": page, "query_string": b"", "scheme": "http",
+                       "server": ("localhost", 80), "headers": [
+                           (b"host", b"localhost"), (b"cookie", f"{migrations.SETUP_CODE_COOKIE}=held".encode())]})
+    resp = await migrations.setup_code_step(request, page, check=True)
+    assert resp is not None
+    assert (migrations.SETUP_CODE_COOKIE in resp.headers.get("set-cookie", "")) is dropped

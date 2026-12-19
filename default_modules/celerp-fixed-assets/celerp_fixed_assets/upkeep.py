@@ -18,14 +18,15 @@ import calendar
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.db import get_session
+from celerp.services.attachments import upload_body, uploaded_form
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import company_today
 from celerp.services.company_lock import lock_projections
-from celerp.services.money import books_currency
+from celerp.services.money import books_currency, money_number
 from celerp.services.permissions import get_current_company_settings, require_permission, role_has_permission
 
 from celerp_fixed_assets import files, setup
@@ -70,10 +71,10 @@ def _text(value) -> str | None:
 
 
 def _whole(value, low: int, high: int, refusal: str) -> int:
-    try:
-        number = int(str(value).strip())
-    except ValueError:
-        raise setup.refuse(refusal) from None
+    figure = money_number(str(value))  # money's one reader: "1_2" or "1e1" is no number
+    if figure is None or figure != figure.to_integral_value():
+        raise setup.refuse(refusal)
+    number = int(figure)
     if not low <= number <= high:
         raise setup.refuse(refusal)
     return number
@@ -100,7 +101,7 @@ async def _field(session, company_id, field: str, value, kind: str):
     if field == "insured_value":
         if value in (None, ""):
             return None
-        from celerp.services.money import round_money
+        from celerp.services.money import money_value
 
         try:
             amount = setup.number(value, "The insured value")
@@ -108,7 +109,7 @@ async def _field(session, company_id, field: str, value, kind: str):
             raise setup.refuse("fixed_assets.err_enter_insured_value_as_amount_such") from None
         if amount < 0:
             raise setup.refuse("fixed_assets.err_enter_insured_value_as_amount_such")
-        return str(round_money(amount, await setup.currency(session, company_id)))
+        return str(money_value(amount, await setup.currency(session, company_id), zero_ok=True))
     text = _text(value)
     if field == KINDS[kind] and not text:
         raise setup.refuse(_DETAIL_REFUSAL[field])
@@ -524,7 +525,8 @@ async def entry_restore(maint_id: str, company_id=Depends(get_current_company_id
     return await set_entry_status(session, company_id, user.id, maint_id, "active")
 
 
-@router.post("/maintenance/{maint_id}/files", dependencies=_MANAGE, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets"}, summary="Attach a file to a maintenance record of a fixed asset.")
-async def entry_file(maint_id: str, file: UploadFile, company_id=Depends(get_current_company_id),
+@router.post("/maintenance/{maint_id}/files", dependencies=_MANAGE, openapi_extra={**upload_body(), "x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets"}, summary="Attach a file to a maintenance record of a fixed asset.")
+async def entry_file(maint_id: str, request: Request, company_id=Depends(get_current_company_id),
                      user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
-    return await attach_to_entry(session, company_id, user.id, maint_id, file)
+    async with uploaded_form(request, session) as form:
+        return await attach_to_entry(session, company_id, user.id, maint_id, form["file"])

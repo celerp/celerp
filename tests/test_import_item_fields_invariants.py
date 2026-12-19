@@ -591,3 +591,73 @@ class TestCreateItemDefaults:
             for f in ("weight",):
                 if f in extra:
                     assert math.isclose(created[f], via_import[f]) and math.isclose(created[f], extra[f]), (slug, f)
+
+
+# ---------------------------------------------------------------------------
+# An upsert reads its amounts in the item's stored unit, under every weight alias
+# ---------------------------------------------------------------------------
+
+
+class TestUpsertAmounts:
+    async def _lot(self, client, ctx, **extra) -> str:
+        r = await _create(client, ctx, {
+            "sku": f"UA-{uuid.uuid4().hex[:6]}", "name": "Rubies", "status": "available",
+            "sell_by": "carat", "quantity": 10.0, "attributes": {"pieces": 3}, "cost_total": 1000.0, **extra})
+        assert r.status_code == 200, r.text
+        return r.json()["id"]
+
+    async def _upsert(self, session, ctx, row: dict):
+        from celerp_inventory.services import import_items
+        await import_items(session, ctx["company_id"], ctx["user_id"], "owner", {}, [row],
+                           upsert=True, filename=None, idempotency_key=None)
+
+    @staticmethod
+    def _amounts(s: dict) -> tuple:
+        return (s.get("sell_by"), s.get("quantity"), s.get("weight"), s.get("weight_unit"), s.get("cost_total"))
+
+    @pytest.mark.asyncio
+    async def test_a_piece_count_in_a_piece_default_category_leaves_a_carat_lot_unchanged(self, client, session, ctx):
+        # The row names no sell unit: its piece count is read against the lot's carat, not the
+        # category's default piece, so it gives no carat amount and the 10 ct and its cost stay.
+        lot = await self._lot(client, ctx, category=_BULLION)
+        before = await _state_by_id(session, ctx["company_id"], lot)
+        await self._upsert(session, ctx, {"sku": before["sku"], "name": "Rubies", "category": _BULLION, "pieces": "4"})
+        after = await _state_by_id(session, ctx["company_id"], lot)
+        assert self._amounts(after) == self._amounts(before) == ("carat", 10.0, 10.0, "carat", 1000.0), after
+        assert _attributes(after).get("pieces") == 4, after
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("alias", ["weight", "weight_ct"])
+    @pytest.mark.parametrize("cells, expected", [
+        ({"quantity": "5", "w": "3"}, "weight_is_quantity"),
+        ({"quantity": "3", "w": "3"}, ("carat", 3.0, 3.0, "carat", 1000.0)),
+        ({"w": "3"}, ("carat", 3.0, 3.0, "carat", 1000.0)),
+    ], ids=["contradicting", "agreeing", "weight_only"])
+    async def test_a_weight_under_any_alias_is_an_explicit_weight(self, client, session, ctx, alias, cells, expected):
+        # A weight typed under weight_ct means what the same weight under weight means: it is
+        # checked against the quantity of a lot sold by carat and refused when it disagrees.
+        from celerp_inventory.services import ImportRejected
+        lot = await self._lot(client, ctx)
+        before = await _state_by_id(session, ctx["company_id"], lot)
+        row = {"sku": before["sku"], "name": "Rubies",
+               **{(alias if k == "w" else k): v for k, v in cells.items()},
+               **({"weight_unit": "carat"} if alias == "weight" else {})}
+        if isinstance(expected, str):
+            with pytest.raises(ImportRejected) as refused:
+                await self._upsert(session, ctx, row)
+            assert [e["code"] for e in refused.value.errors] == [expected], refused.value.errors
+            expected = self._amounts(before)
+        else:
+            await self._upsert(session, ctx, row)
+        assert self._amounts(await _state_by_id(session, ctx["company_id"], lot)) == expected
+
+    @pytest.mark.asyncio
+    async def test_a_weight_ct_on_a_piece_lot_is_written(self, client, session, ctx):
+        # Sold by the piece, the weight is not the quantity; the carats typed are its weight.
+        r = await _create(client, ctx, {"sku": f"UA-{uuid.uuid4().hex[:6]}", "name": "Stones",
+                                        "status": "available", "sell_by": "piece", "quantity": 4})
+        assert r.status_code == 200, r.text
+        before = await _state_by_id(session, ctx["company_id"], r.json()["id"])
+        await self._upsert(session, ctx, {"sku": before["sku"], "name": "Stones", "weight_ct": "2.5"})
+        after = await _state_by_id(session, ctx["company_id"], r.json()["id"])
+        assert self._amounts(after)[:4] == ("piece", 4, 2.5, "carat"), after

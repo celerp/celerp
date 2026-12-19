@@ -200,7 +200,7 @@ async def test_bank_statements_year_end_to_end(client, session, monkeypatch):
     bank_id = out["bank_id"]
     assert len(out["sessions"]) == 3
     bank = await B.bank_row(client, co["h"], bank_id)
-    assert bank["opening_balance"] == 1000.0
+    assert bank["opening_balance"] == "1000.00"
     lines = B.all_lines(await B.groups(client, co, bank_id))
     jan_netflix = next(l for l in lines if l["description"] == "NETFLIX.COM" and l["line_date"].startswith("2026-01"))
     r = await B.resolve(client, co, bank_id, decisions=[{"line_ids": [jan_netflix["id"]], "kind": "post",

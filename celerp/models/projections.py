@@ -42,9 +42,31 @@ NUMBER_FIELDS = ("ref_id", "doc_number")
 KEY_FIELD = "key_number"
 
 
-def shown_state(state: dict) -> dict:
-    """``state`` as a JSON body shows it: without KEY_FIELD, which numbering alone reads."""
-    return {f: v for f, v in state.items() if f != KEY_FIELD}
+# What returned goods cost, as a Document holds it: the cost keys (is_cost_key) of each item of
+# these lists, the COGS a note reversed, and the value of each excess it names.
+_RETURN_COST_LISTS = ("received_items", "return_received_items")
+
+
+def shown_state(state: dict, settings: dict | None, role: str | None) -> dict:
+    """``state`` (a Document's or a List's, or what a return operation answers) as a JSON body
+    shows it to ``role``: without KEY_FIELD, which numbering alone reads, and, for a role without
+    view_inventory_costs, without what returned goods cost (_RETURN_COST_LISTS,
+    total_cogs_reversed, each return_excess value), as every cost reader hides it. Every external
+    representation of a document (list, read, search, export, the assistant's tools and every
+    other route answer) passes here."""
+    from celerp.services.activity_redaction import can_see_costs, is_cost_key
+    shown = {f: v for f, v in state.items() if f != KEY_FIELD}
+    if can_see_costs(settings, role):
+        return shown
+    shown.pop("total_cogs_reversed", None)
+    for got in _RETURN_COST_LISTS:
+        if isinstance(shown.get(got), list):
+            shown[got] = [{k: v for k, v in x.items() if not is_cost_key(k)} if isinstance(x, dict) else x
+                          for x in shown[got]]
+    if isinstance(shown.get("return_excess"), list):
+        shown["return_excess"] = [{k: v for k, v in x.items() if k != "value"} if isinstance(x, dict) else x
+                                  for x in shown["return_excess"]]
+    return shown
 
 
 def _key_text(key: str) -> str:

@@ -13,6 +13,7 @@ session view, the workbench, complete and write-off.
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
@@ -95,15 +96,15 @@ async def test_book_balance_matches_the_bank_list_and_the_opening_entry_is_alrea
 
     listed = await _listed(client, h, bank["id"])
     view = await _view(client, h, sid)
-    assert listed["balance"] == view["book_balance"] == 1500.0
+    assert Decimal(listed["balance"]) == Decimal(view["book_balance"]) == Decimal("1500.0")
     assert [e["je_id"] for e in view["unreconciled_entries"]] == [deposit]
     assert [e["je_id"] for e in view["reconciled_entries"]] == [_opening(bank)]
-    assert view["matched_balance"] == 1000.0
-    assert view["difference"] == 500.0
+    assert Decimal(view["matched_balance"]) == Decimal("1000.0")
+    assert Decimal(view["difference"]) == Decimal("500.0")
 
     wb = await _workbench(client, h, sid)
     assert [e["je_id"] for e in wb["book_entries"]] == [deposit]
-    assert wb["difference"] == 500.0
+    assert Decimal(wb["difference"]) == Decimal("500.0")
 
 
 @pytest.mark.asyncio
@@ -117,8 +118,8 @@ async def test_matching_every_offered_entry_reconciles_a_statement_that_agrees_w
         r = await client.post(f"/accounting/reconciliation/{sid}/match", headers=h, json={"je_ids": [e["je_id"]]})
         assert r.status_code == 200, r.text
     after = await _view(client, h, sid)
-    assert (after["matched_balance"], after["difference"]) == (1500.0, 0.0)
-    assert (await _workbench(client, h, sid))["difference"] == 0.0
+    assert (after["matched_balance"], after["difference"]) == ("1500.00", "0.00")
+    assert Decimal((await _workbench(client, h, sid))["difference"]) == Decimal("0.0")
     assert (await _complete(client, h, sid))["stopped_at"] is None
     assert (await _view(client, h, sid))["status"] == "completed"
 
@@ -140,10 +141,10 @@ async def test_an_opening_entry_held_by_hand_still_counts_once(client, session):
     recon.reconciled_je_ids = [_opening(bank), deposit]
     await session.flush()
     view = await _view(client, h, sid)
-    assert (view["book_balance"], view["matched_balance"], view["difference"]) == (1500.0, 1500.0, 0.0)
+    assert (view["book_balance"], view["matched_balance"], view["difference"]) == ("1500.00", "1500.00", "0.00")
     assert view["unreconciled_entries"] == []
     wb = await _workbench(client, h, sid)
-    assert (wb["book_entries"], wb["difference"]) == ([], 0.0)
+    assert (wb["book_entries"], wb["difference"]) == ([], "0.00")
     assert (await _complete(client, h, sid))["stopped_at"] is None
 
 
@@ -161,7 +162,7 @@ async def test_write_off_takes_only_the_true_difference(client):
     assert r.status_code == 200, r.text
     assert r.json()["amount"] == pytest.approx(0.5)
     view = await _view(client, h, sid)
-    assert view["difference"] == pytest.approx(0.0)
+    assert view["difference"] == "0.00"
     assert (await _complete(client, h, sid))["stopped_at"] is None
 
 
@@ -185,7 +186,7 @@ async def test_auto_match_never_pairs_a_statement_line_with_the_opening_entry(cl
     (line,) = B.all_lines(await B.groups(client, await B.co_of(client, h), bank["id"], view="all"))
     assert (line["status"], line["matched_je_ids"]) == ("unmatched", [])
     assert _opening(bank) not in str(line.get("suggestion"))
-    assert (await _view(client, h, sid))["difference"] == 1000.0
+    assert Decimal((await _view(client, h, sid))["difference"]) == Decimal("1000.0")
 
 
 # Neighbour guards.
@@ -198,12 +199,12 @@ async def test_a_bank_with_no_opening_balance_reconciles_from_its_entries_alone(
     sid = await _start(client, h, bank["id"], 500.0)
 
     view = await _view(client, h, sid)
-    assert (await _listed(client, h, bank["id"]))["balance"] == view["book_balance"] == 500.0
+    assert Decimal((await _listed(client, h, bank["id"]))["balance"]) == Decimal(view["book_balance"]) == Decimal("500.0")
     assert [e["je_id"] for e in view["unreconciled_entries"]] == [deposit]
     assert view["reconciled_entries"] == []
-    assert (view["matched_balance"], view["difference"]) == (0.0, 500.0)
+    assert (view["matched_balance"], view["difference"]) == ("0.00", "500.00")
     await client.post(f"/accounting/reconciliation/{sid}/match", headers=h, json={"je_ids": [deposit]})
-    assert (await _view(client, h, sid))["difference"] == 0.0
+    assert Decimal((await _view(client, h, sid))["difference"]) == Decimal("0.0")
     assert (await _complete(client, h, sid))["stopped_at"] is None
 
 
@@ -220,12 +221,12 @@ async def test_an_opening_balance_with_no_posted_entry_is_not_counted(client, se
     sid = await _start(client, h, bank["id"], 500.0)
 
     listed = await _listed(client, h, bank["id"])
-    assert (listed["balance"], listed["opening_unbacked"]) == (500.0, True)
+    assert (listed["balance"], listed["opening_unbacked"]) == ("500.00", True)
     view = await _view(client, h, sid)
     assert view["book_balance"] == listed["balance"]
-    assert (view["matched_balance"], view["difference"]) == (0.0, 500.0)
+    assert (view["matched_balance"], view["difference"]) == ("0.00", "500.00")
     await client.post(f"/accounting/reconciliation/{sid}/match", headers=h, json={"je_ids": [deposit]})
-    assert (await _view(client, h, sid))["difference"] == 0.0
+    assert Decimal((await _view(client, h, sid))["difference"]) == Decimal("0.0")
 
 
 @pytest.mark.asyncio
@@ -238,12 +239,12 @@ async def test_matching_then_unmatching_a_line_restores_the_difference(client):
     sid, (line,) = data["session_id"], data["lines"]
     r = await B.decide(client, h, sid, line["id"], "match", je_ids=[deposit])
     assert r.status_code == 200 and r.json()["results"][0]["ok"], r.text
-    assert (await _view(client, h, sid))["difference"] == 0.0
-    assert (await _workbench(client, h, sid))["difference"] == 0.0
+    assert Decimal((await _view(client, h, sid))["difference"]) == Decimal("0.0")
+    assert Decimal((await _workbench(client, h, sid))["difference"]) == Decimal("0.0")
 
     r = await B.undo(client, h, sid, [line["id"]])
     assert r.status_code == 200, r.text
     view = await _view(client, h, sid)
-    assert (view["matched_balance"], view["difference"]) == (1000.0, 500.0)
+    assert (view["matched_balance"], view["difference"]) == ("1000.00", "500.00")
     assert [e["je_id"] for e in view["unreconciled_entries"]] == [deposit]
     assert (await _complete(client, h, sid))["stopped_at"] is not None

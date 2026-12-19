@@ -13,18 +13,21 @@
   ],
   "permission": "view_subscriptions",
   "order": 3,
-  "checked": "4045b7f00f1dcf12ae71d8b2ba7088534a954f977f00b4b53e434d8fcb6e185d",
+  "checked": "73750727fec6a93adb720072f9aa9e72af2c0548ed4b7520149d56c3529518b7",
   "steps": [
     {
       "text": "Open {nav} from the sidebar to see every retainer and its status.",
       "labels": {
         "nav": "nav.retainers"
       },
-      "image": null,
+      "image": "img/retainers-1.webp",
       "capture": {
         "route": "/retainers",
         "selector": "main",
-        "actions": []
+        "actions": [],
+        "evidence": [
+          "{nav}"
+        ]
       }
     },
     {
@@ -32,33 +35,56 @@
       "labels": {
         "new": "page.new_retainer"
       },
-      "image": null,
+      "image": "img/retainers-2.webp",
       "capture": {
         "route": "/retainers",
         "selector": "main",
-        "actions": []
+        "actions": [],
+        "evidence": [
+          "{new}"
+        ]
       }
     },
     {
-      "text": "Choose {gen} to bill every retainer that is due now.",
+      "text": "Choose {gen} to review the retainers due for billing. Select the retainers you want to bill, then choose {submit}. Each selected retainer bills its oldest due period.",
       "labels": {
-        "gen": "btn.generate_all_due"
+        "gen": "btn.generate_all_due",
+        "submit": "btn.generate_due"
       },
-      "image": null,
+      "image": "img/retainers-3.webp",
       "capture": {
         "route": "/retainers",
         "selector": "main",
-        "actions": []
+        "actions": [
+          {
+            "click": "main button:has-text('Generate')"
+          },
+          {
+            "wait": "#sub-due-panel .settings-card, #sub-due-panel table"
+          }
+        ],
+        "evidence": [
+          "{gen}",
+          "#sub-due-panel .settings-card, #sub-due-panel table"
+        ]
       }
     },
     {
       "text": "You can also ask the assistant to generate the retainer invoices that are due, bill one early or skip a period. It shows each change as a card and makes it only when you confirm.",
       "labels": {},
-      "image": null,
+      "image": "img/retainers-4.webp",
       "capture": {
-        "route": "/retainers",
-        "selector": "main",
-        "actions": []
+        "route": "/ai",
+        "selector": "#ai-chat-form",
+        "actions": [
+          {
+            "fill": "#ai-query-input",
+            "value": "Generate the retainer invoices that are due"
+          }
+        ],
+        "evidence": [
+          "#ai-query-input"
+        ]
       }
     }
   ],

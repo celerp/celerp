@@ -26,6 +26,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Callable
 
+from celerp.services.money import money_text, money_total, to_decimal
 from celerp_accounting import matcher
 from celerp_accounting.statement_lines import suggestion_value
 from ui.i18n import t
@@ -48,11 +49,13 @@ _HISTORY_MIN = 2
 
 @dataclass
 class LadderContext:
-    """What the rungs read: the bank's unheld book entries, open documents, active rules,
+    """What the rungs read: the bank's currency, its unheld book entries (each with its exact
+    ``net`` for totals), open documents, active rules,
     open lines on the company's other banks, the company's statement lines that carry a reference
     (``References``, what ``identified`` checks against), read receipts, history per
     counterparty key or account, the posting accounts, and the model (or None)."""
     bank_id: str
+    currency: str | None = None
     entries: list = field(default_factory=list)
     open_docs: list = field(default_factory=list)
     rules: list = field(default_factory=list)
@@ -77,20 +80,12 @@ def _days(a, b) -> int:
     return 9999 if da is None or db is None else abs((da - db).days)
 
 
-def _amt(value) -> Decimal:
-    return Decimal(str(value))
-
-
 def _key(line: dict) -> str:
     return line.get("counterparty_key") or line.get("key") or ""
 
 
 def direction(amount) -> str:
-    return "in" if _amt(amount) > 0 else "out"
-
-
-def _money(value: Decimal) -> str:
-    return f"{value.quantize(Decimal('0.01'))}"
+    return "in" if to_decimal(amount) > 0 else "out"
 
 
 def _reversals(lines: list[dict]) -> dict:
@@ -101,7 +96,7 @@ def _reversals(lines: list[dict]) -> dict:
         for b in lines:
             if b["id"] == a["id"] or b["id"] in out:
                 continue
-            if _key(a) == _key(b) and _amt(a["amount"]) == -_amt(b["amount"]) and \
+            if _key(a) == _key(b) and to_decimal(a["amount"]) == -to_decimal(b["amount"]) and \
                     _days(a["line_date"], b["line_date"]) <= _PAIR_DAYS:
                 for x, y in ((a, b), (b, a)):
                     out[x["id"]] = {"kind": "no_entry", "source": "reversal", "paired_line_id": y["id"],
@@ -112,7 +107,7 @@ def _reversals(lines: list[dict]) -> dict:
 
 def _matches(lines: list[dict], ctx: LadderContext) -> dict:
     out: dict = {}
-    found = matcher.auto_match([{**l, "amount": _amt(l["amount"])} for l in lines], ctx.entries)
+    found = matcher.auto_match([{**l, "amount": to_decimal(l["amount"])} for l in lines], ctx.entries)
     by_id = {e["je_id"]: e for e in ctx.entries}
     used = set()
     by_line = {l["id"]: l for l in lines}
@@ -148,7 +143,7 @@ def _matches(lines: list[dict], ctx: LadderContext) -> dict:
         for e in near:
             by_contact.setdefault(e["contact"], []).append(e)
         for group in by_contact.values():
-            if 2 <= len(group) <= 3 and sum(_amt(e["amount"]) for e in group) == _amt(line["amount"]):
+            if 2 <= len(group) <= 3 and money_total((e.get("net", e["amount"]) for e in group), ctx.currency) == to_decimal(line["amount"]):
                 ids = [e["je_id"] for e in group]
                 used.update(ids)
                 free = [e for e in free if e["je_id"] not in ids]
@@ -162,9 +157,9 @@ def _matches(lines: list[dict], ctx: LadderContext) -> dict:
     for group in by_group.values():
         if not 2 <= len(group) <= 3 or _key(group[0]).startswith("SPARSE:"):
             continue
-        total = sum(_amt(l["amount"]) for l in group)
+        total = money_total(l["amount"] for l in group)
         for e in free:
-            if _amt(e["amount"]) == total and all(_days(e.get("date"), l["line_date"]) <= _COMBO_DAYS for l in group):
+            if to_decimal(e["amount"]) == total and all(_days(e.get("date"), l["line_date"]) <= _COMBO_DAYS for l in group):
                 free = [x for x in free if x["je_id"] != e["je_id"]]
                 for l in group:
                     out[l["id"]] = {"kind": "match", "source": "match", "je_ids": [e["je_id"]], "confidence": "low",
@@ -177,16 +172,16 @@ def _document(line: dict, ctx: LadderContext) -> dict | None:
     """The open invoice or bill a line pays in full. It is the line's own ("document") only when
     ``identified`` proves it: the line's reference is the document's identifier. Otherwise the
     first one open for the same amount is offered ("document_amount"), never ticked."""
-    want = "invoice" if _amt(line["amount"]) > 0 else "bill"
-    money = abs(_amt(line["amount"]))
-    docs = [d for d in ctx.open_docs if d.get("doc_type") == want and _amt(d["open_balance"]) == money]
+    want = "invoice" if to_decimal(line["amount"]) > 0 else "bill"
+    money = abs(to_decimal(line["amount"]))
+    docs = [d for d in ctx.open_docs if d.get("doc_type") == want and to_decimal(d["open_balance"]) == money]
     if not docs:
         return None
     pick = identified(line.get("reference"), [d.get("identifier") for d in docs],
                       ctx.references.elsewhere({str(line["id"])}))
     doc = docs[0] if pick is None else docs[pick]
     return {"kind": "pay_doc", "source": "document_amount" if pick is None else "document",
-            "contact_id": doc.get("contact_id"), "docs": [{"doc_id": doc["doc_id"], "amount": _money(money)}],
+            "contact_id": doc.get("contact_id"), "docs": [{"doc_id": doc["doc_id"], "amount": money_text(money, ctx.currency)}],
             "evidence": {"names_contact": True, "doc_id": doc["doc_id"]},
             "reason": t("acct.recon_reason_document", ref=doc.get("ref") or doc["doc_id"])}
 
@@ -208,7 +203,7 @@ def _rule(line: dict, ctx: LadderContext) -> dict | None:
 def transfer_pairs(want: Decimal, line_date, candidates: list[dict]) -> list[dict]:
     """The other banks' open lines a transfer of ``want`` dated ``line_date`` could be: exactly that
     money within the pairing window, nearest first. Which one, if any, only the user says."""
-    near = [c for c in candidates if _amt(c["amount"]) == want and _days(c["line_date"], line_date) <= _PAIR_DAYS]
+    near = [c for c in candidates if to_decimal(c["amount"]) == want and _days(c["line_date"], line_date) <= _PAIR_DAYS]
     return sorted(near, key=lambda c: (_days(c["line_date"], line_date), str(c["id"])))
 
 
@@ -289,13 +284,13 @@ def twins(amount, line_date, entries: list[dict]) -> list[dict]:
     """The book entries a line's money could already be: exactly its amount, the same way, dated
     within the matcher's exact-amount window, nearest first. Only ``identified`` decides which of
     them, if any, is the line's own entry."""
-    near = [e for e in entries if _amt(e["amount"]) == _amt(amount)
+    near = [e for e in entries if to_decimal(e["amount"]) == to_decimal(amount)
             and _days(e.get("date") or e.get("ts"), line_date) <= matcher.EXACT_DAYS]
     return sorted(near, key=lambda e: (_days(e.get("date") or e.get("ts"), line_date), e["je_id"]))
 
 
 def _transfer(line: dict, ctx: LadderContext) -> dict | None:
-    pairs = transfer_pairs(-_amt(line["amount"]), line["line_date"],
+    pairs = transfer_pairs(-to_decimal(line["amount"]), line["line_date"],
                            [p for p in ctx.pair_lines if str(p.get("bank_id")) != str(ctx.bank_id)])
     banks = {str(p["bank_id"]) for p in pairs}
     if len(banks) != 1:
@@ -306,11 +301,11 @@ def _transfer(line: dict, ctx: LadderContext) -> dict | None:
 
 
 def _slip(line: dict, ctx: LadderContext) -> dict | None:
-    if _amt(line["amount"]) >= 0:
+    if to_decimal(line["amount"]) >= 0:
         return None
-    amount = abs(_amt(line["amount"]))
+    amount = abs(to_decimal(line["amount"]))
     for slip in ctx.slips:
-        if slip.get("total") is None or _amt(slip["total"]) != amount or _days(slip.get("date"), line["line_date"]) > _PAIR_DAYS:
+        if slip.get("total") is None or to_decimal(slip["total"]) != amount or _days(slip.get("date"), line["line_date"]) > _PAIR_DAYS:
             continue
         hist = _history(line, ctx)
         s = {"kind": "post", "source": "slip", "file_id": slip.get("file_id"),
@@ -318,9 +313,9 @@ def _slip(line: dict, ctx: LadderContext) -> dict | None:
              "contact_id": slip.get("party_contact_id"),
              "evidence": {"names_contact": True, "file_id": slip.get("file_id")},
              "reason": t("acct.recon_reason_slip", date=str(slip.get("date") or "")[:10])}
-        tax = _amt(slip["tax"]) if slip.get("tax") not in (None, "") else Decimal(0)
+        tax = to_decimal(slip["tax"]) if slip.get("tax") not in (None, "") else Decimal(0)
         if slip.get("tax_id") and slip.get("is_tax_invoice") and Decimal(0) < tax < amount:
-            s["vat"] = {"tax": _money(tax), "net": _money(amount - tax)}
+            s["vat"] = {"tax": money_text(tax, ctx.currency), "net": money_text(amount - tax, ctx.currency)}
         else:
             s["reason"] = f"{s['reason']} {t('acct.recon_reason_no_vat')}"
         return s
@@ -332,7 +327,7 @@ def _history(line: dict, ctx: LadderContext) -> dict | None:
     rows = ctx.history.get(key) or (ctx.history.get(line.get("counterparty_account")) if line.get("counterparty_account") else None) or []
     sparse = key.startswith("SPARSE:")
     if sparse:
-        rows = [r for r in rows if r.get("amount") is not None and _amt(r["amount"]) == _amt(line["amount"])]
+        rows = [r for r in rows if r.get("amount") is not None and to_decimal(r["amount"]) == to_decimal(line["amount"])]
     counts = Counter(r["account_code"] for r in rows if r.get("account_code"))
     if not counts:
         return None
@@ -390,14 +385,14 @@ def ladder_rungs(lines: list[dict], ctx: LadderContext) -> tuple[dict, list[dict
                                      "total": Decimal(0), "sample": line["description"], "line_ids": [],
                                      "answer": answer})
         g["count"] += 1
-        g["total"] += _amt(line["amount"])
+        g["total"] = money_total((g["total"], to_decimal(line["amount"])))
         g["line_ids"].append(line["id"])
     return out, list(residue.values())
 
 
-def model_batches(residue: list[dict]) -> list[list[dict]]:
-    """The residue groups the model sees, at most ``MODEL_BATCH`` per call."""
-    shown = [{"key": g["key"], "direction": g["direction"], "count": g["count"], "total": _money(g["total"]),
+def model_batches(residue: list[dict], currency: str | None) -> list[list[dict]]:
+    """The residue groups the model sees, at most ``MODEL_BATCH`` per call, totals in ``currency``."""
+    shown = [{"key": g["key"], "direction": g["direction"], "count": g["count"], "total": money_text(g["total"], currency),
               "sample": g["sample"], **({"client_said": g["answer"]} if g.get("answer") else {})} for g in residue]
     return [shown[i:i + MODEL_BATCH] for i in range(0, len(shown), MODEL_BATCH)]
 
@@ -429,7 +424,7 @@ def run_ladder(lines: list[dict], ctx: LadderContext) -> dict:
     out, residue = ladder_rungs(lines, ctx)
     replies: dict = {}
     if ctx.model is not None and residue:
-        for batch in model_batches(residue):
+        for batch in model_batches(residue, ctx.currency):
             replies.update(ctx.model(batch, ctx.accounts) or {})
     apply_model(out, residue, replies, ctx.accounts)
     return finish(out)

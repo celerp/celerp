@@ -19,11 +19,12 @@ async def test_cost_by_status_follows_cost_visibility(client, session):
     assert r.status_code in (200, 201), r.text
 
     got = (await client.get("/items/valuation", headers=admin)).json()
+    from celerp.services.money import money_total, to_decimal
     from celerp.services.pricing import is_cost_list_name
     cost_total = next(v for k, v in got["price_totals"].items() if is_cost_list_name(k))
     # The cards' values split the stock value at cost by status, to the cent.
-    assert sum(got["cost_by_status"].values()) == pytest.approx(cost_total)
-    assert got["cost_by_status"].get("available", 0) >= 10.0
+    assert money_total(got["cost_by_status"].values()) == to_decimal(cost_total)
+    assert to_decimal(got["cost_by_status"]["available"]) >= 10
 
     await client.patch("/companies/me/role-permissions", headers=admin,
                        json={"perm_key": "view_inventory_costs", "role_key": "viewer", "granted": False})
