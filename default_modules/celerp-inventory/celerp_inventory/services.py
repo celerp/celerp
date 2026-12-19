@@ -196,9 +196,25 @@ def _lineage_missing(label: str) -> CostRestatementConflict:
                                    f"{label} is merged, but its merge lineage is not recorded", lot=label)
 
 
-# History that moves part of a lot's cost somewhere today's state cannot trace
-# exactly, so a correction reaching that lot cannot be allocated automatically.
-_UNTRACEABLE_COST_EVENTS = frozenset(("item.split", "item.transform", "item.consumed"))
+def _history_refusal(label: str, movement: str, remaining: bool) -> CostRestatementConflict:
+    """The refusal of a correction that cannot be carried exactly through ``movement`` in
+    the history of the lot ``label``. ``remaining``: the lot holds stock whose value can be
+    set on its own instead (the cost editor's remaining-stock scope)."""
+    if remaining:
+        return CostRestatementConflict(
+            "inventory.err_restate_history_held",
+            f"{label}'s cost cannot be traced exactly through {movement}, so the correction cannot be "
+            "carried into its history automatically. You can revalue only the stock it still holds "
+            "instead; its earlier accounts may then need a separate review",
+            lot=label, movement=movement, remaining=True)
+    return CostRestatementConflict(
+        "inventory.err_restate_history",
+        f"{label}'s cost cannot be traced exactly through {movement}, so the correction cannot be "
+        "carried into its history automatically", lot=label, movement=movement, remaining=False)
+
+
+# History that takes stock out of a lot to somewhere no correction can follow exactly.
+_UNTRACEABLE_COST_EVENTS = frozenset(("item.transform", "item.consumed", "item.returned_to_supplier"))
 
 
 def goods_basis(state: dict) -> float | None:
@@ -501,47 +517,191 @@ def _basis_or_conflict(state: dict, label: str) -> float:
     return 0.0
 
 
-async def _cost_is_traceable(session: AsyncSession, company_id, entity_id: str, state: dict) -> bool:
-    """Whether all of the lot's cost is still on the lot (or went into a merge or sale).
+@dataclass(frozen=True)
+class _Part:
+    """A part split off a lot, as its split recorded it: the part's lot, the quantity the
+    lot held just before the part left it, and the part's quantity."""
+    lot: str
+    held: float
+    qty: float
 
-    Replays the lot's history: a split, transform or consumption moves cost elsewhere, and
-    so does a quantity adjustment that lowers stock (an audit shortfall, a manual count, a
-    supplier return), because the units that left took their share of cost with them. An
-    audit that was later undone left nothing behind, so the history is judged by what
-    survives: the audit and its undo cancel out. Adjustments that add stock keep every
-    cost on the lot. History that cannot be replayed counts as untraceable.
-    """
+
+@dataclass(frozen=True)
+class _Lineage:
+    """What survives of a lot's history (_lineage): the parts split off it, in order; the
+    first surviving movement no correction can be traced through exactly, as the
+    identifier a user knows it by (None when there is none); and whether a lot a split
+    made had its goods cost set on its own since."""
+    parts: tuple[_Part, ...] = ()
+    blocked: str | None = None
+    edited: bool = False
+
+    @property
+    def moved(self) -> bool:
+        """Whether stock left the lot in a movement that still stands."""
+        return bool(self.parts) or self.blocked is not None
+
+
+async def _split_origins(session: AsyncSession, company_id, parent_id: str, child_ids: set[str]) -> dict:
+    """For each part a split of ``parent_id`` names, what the part's own record says of its
+    origin: the parent its creation names, its item.split_from events (event id -> parent
+    and quantity) and the goods cost the split gave it. Read in one query, scoped to the
+    company and to item records."""
+    origins: dict[str, SimpleNamespace] = {}
+    if not child_ids:
+        return origins
+    for event_id, child, event_type, data, metadata in (await session.execute(
+        select(LedgerEntry.id, LedgerEntry.entity_id, LedgerEntry.event_type, LedgerEntry.data,
+               LedgerEntry.metadata_)
+        .where(LedgerEntry.company_id == company_id, LedgerEntry.entity_type == "item",
+               LedgerEntry.entity_id.in_(child_ids),
+               LedgerEntry.event_type.in_(("item.created", "item.split_from", "item.pricing.set")))
+        .order_by(LedgerEntry.id)
+    )).all():
+        data, metadata = data or {}, metadata or {}
+        origin = origins.setdefault(child, SimpleNamespace(parent=None, label=child, split_from={}, goods=None))
+        if event_type == "item.created" and origin.parent is None:
+            origin.parent, origin.label = metadata.get("parent_id"), lot_label(data, child)
+        elif event_type == "item.split_from":
+            origin.split_from[event_id] = (data.get("parent_id"), data.get("qty"))
+        elif (metadata.get("reason") == "from_split" and data.get("price_type") == "cost_total"
+              and origin.goods is None):
+            origin.goods = data.get("new_price")
+    return origins
+
+
+def _split_parts(entity_id: str, held_state: dict, new_qty, data: dict, origins: dict,
+                 currency: str) -> list[_Part] | str:
+    """The parts one item.split of ``entity_id`` made, each checked against the part's own
+    record: named by the split's child ids, created from this lot, its item.split_from
+    (the split's origin_event_id) naming this lot and the part's quantity, the quantities
+    chaining from what the lot held (``held_state``, before the split's own reduction to
+    ``new_qty``) down to that reduction, and the part's goods cost the division by
+    quantity carve_cost makes. Anything else is the label of the part (or lot) whose
+    record contradicts the split."""
+    detail = data.get("children_detail") or []
+    if not detail or [d.get("child_id") for d in detail] != list(data.get("child_ids") or []):
+        return lot_label(held_state, entity_id)
+    held = float(held_state.get("quantity") or 0)
+    running = {"quantity": held, "cost_base": goods_basis(held_state),
+               "landed_costs": dict(held_state.get("landed_costs") or {})}
+    parts: list[_Part] = []
+    for d in detail:
+        origin = origins.get(d.get("child_id"))
+        if origin is None:
+            return lot_label(held_state, entity_id)
+        try:
+            before, after = float(d["qty_before"]), float(d["qty_after"])
+            parent, qty = origin.split_from.get(d.get("origin_event_id"), (None, None))
+            qty_ok = qty is not None and abs(float(qty) - (before - after)) < 1e-9
+        except (KeyError, TypeError, ValueError):
+            return origin.label
+        if (origin.parent != entity_id or parent != entity_id or not qty_ok
+                or abs(before - held) > 1e-9 or not 0 <= after < before):
+            return origin.label
+        carve = carve_cost(running, before - after, currency)
+        if carve.part_goods is not None and (
+                origin.goods is None or abs(float(origin.goods) - carve.part_goods) > 1e-9):
+            return origin.label
+        parts.append(_Part(d["child_id"], before, before - after))
+        held = after
+        running = {"quantity": held, "cost_base": carve.rest_goods, "landed_costs": carve.rest_landed}
+    try:
+        reconciles = abs(held - float(new_qty)) < 1e-9
+    except (TypeError, ValueError):
+        reconciles = False
+    return parts if reconciles else lot_label(held_state, entity_id)
+
+
+async def _lineage(session: AsyncSession, company_id, entity_id: str, currency: str) -> _Lineage:
+    """The one reading of a lot's history that cost corrections share: its eligibility
+    (_cost_is_traceable) and the planning of their consequences (_restatement).
+
+    Replays the lot's events in order and judges each by its effect, failing closed:
+    - a split whose every part reconciles with the part's own record (_split_parts) is a
+      part the correction can follow; its reduction of the lot is the split's, never a
+      shortage of its own;
+    - an audit that was later undone left nothing behind, so it and its undo cancel out;
+    - a transform, a consumption, a return to the supplier, a split that does not
+      reconcile, and any other reduction of the lot's quantity block the correction;
+    - stock added after the lot had held some mixes acquisitions, which blocks once
+      anything has also left the lot;
+    - a goods cost set while a movement stands, other than one carried into the lot or a
+      correction of its whole history, means the lot's units no longer share one cost.
+    History that cannot be replayed blocks too."""
     from celerp_inventory.projections import apply_item_event
 
-    if state.get("children") or state.get("transformed_into"):
-        return False
     rows = (await session.execute(
-        select(LedgerEntry.event_type, LedgerEntry.data)
-        .where(LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id)
+        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.metadata_)
+        .where(LedgerEntry.company_id == company_id, LedgerEntry.entity_type == "item",
+               LedgerEntry.entity_id == entity_id)
         .order_by(LedgerEntry.id)
     )).all()
-    replayed: dict = {}
-    audits_lowering: dict[str, bool] = {}   # standing audit list -> whether it lowered stock
-    for event_type, data in rows:
-        if event_type in _UNTRACEABLE_COST_EVENTS:
-            return False
-        data = data or {}
+    origins = await _split_origins(session, company_id, entity_id, {
+        child for event_type, data, _ in rows if event_type == "item.split"
+        for child in (data or {}).get("child_ids") or []})
+    state: dict = {}
+    parts: list[_Part] = []
+    blocked: str | None = None
+    edited = split_born = held_any = False
+    grown: str | None = None
+    audits: dict[str, tuple[bool, str]] = {}   # standing audit list -> (lowered the lot, its label)
+    splitting: tuple[dict, object] | None = None  # the lot before a split's own reduction, and its new quantity
+    for event_type, data, metadata in rows:
+        data, metadata = data or {}, metadata or {}
+        before = state
         try:
-            before = float(replayed.get("quantity") or 0)
-            replayed = apply_item_event(replayed, event_type, data)
-            after = float(replayed.get("quantity") or 0)
+            state = apply_item_event(state, event_type, data)
+            qty_before, qty_after = float(before.get("quantity") or 0), float(state.get("quantity") or 0)
         except (KeyError, TypeError, ValueError):
-            return False
-        if event_type != "item.quantity.adjusted":
-            continue
+            return _Lineage(tuple(parts), blocked or lot_label(before, entity_id), edited)
+        label = lot_label(state, entity_id)
         list_id = data.get("source_list_id")
-        if data.get("reason") == "audit_undo" and list_id in audits_lowering:
-            del audits_lowering[list_id]
-        elif data.get("reason") == "audit" and list_id:
-            audits_lowering[list_id] = before > 0 and after < before
-        elif before > 0 and after < before:
-            return False
-    return not any(audits_lowering.values())
+        if event_type == "item.split_from":
+            split_born = True
+        elif event_type == "item.split":
+            made = (_split_parts(entity_id, splitting[0], splitting[1], data, origins, currency)
+                    if splitting is not None else label)
+            if isinstance(made, str):
+                blocked = blocked or made
+            else:
+                parts.extend(made)
+            splitting = None
+        elif event_type == "item.quantity.adjusted" and metadata.get("reason") == "split_parent":
+            if splitting is not None:
+                blocked = blocked or label
+            splitting = (before, data.get("new_qty"))
+        elif event_type == "item.quantity.adjusted" and data.get("reason") == "audit_undo" and list_id in audits:
+            del audits[list_id]
+        elif event_type == "item.quantity.adjusted" and data.get("reason") == "audit" and list_id:
+            audits[list_id] = (qty_after < qty_before, str(data.get("doc_number") or list_id))
+        elif event_type in _UNTRACEABLE_COST_EVENTS or qty_after < qty_before:
+            blocked = blocked or label
+        elif qty_after > qty_before and held_any:
+            grown = grown or label
+        held_any = held_any or qty_after > 0
+        standing = bool(parts) or blocked is not None or any(low for low, _ in audits.values())
+        if (event_type not in ("item.created", "item.snapshot", "item.quantity.adjusted", "item.consumed")
+                and writes_goods_cost(event_type, data)
+                and not (metadata.get("restated_from") or metadata.get("reason") in ("from_split", "from_merge"))):
+            edited = edited or split_born
+            if standing and metadata.get("cost_scope") != "retrospective":
+                blocked = blocked or label
+    if splitting is not None:
+        blocked = blocked or lot_label(state, entity_id)
+    blocked = blocked or next((name for low, name in audits.values() if low), None)
+    if grown and (parts or blocked):
+        blocked = blocked or grown
+    return _Lineage(tuple(parts), blocked, edited)
+
+
+async def _cost_is_traceable(session: AsyncSession, company_id, entity_id: str) -> bool:
+    """Whether all of the lot's cost is still on the lot (or went into a merge or sale):
+    no movement of stock out of it still stands (_lineage)."""
+    from celerp.services.auto_je import company_currency
+
+    lineage = await _lineage(session, company_id, entity_id, await company_currency(session, company_id))
+    return not lineage.moved
 
 
 async def _merge_parts(session: AsyncSession, company_id, entity_id: str) -> list[str] | None:
@@ -644,7 +804,7 @@ async def cost_can_be_restated(session: AsyncSession, company_id, entity_id: str
     of its cost is on it or went whole into a merge or a sale, it was not written off, and a
     sale is one whose cost of goods sold the change can adjust (_sale_of_lot)."""
     status = str(state.get("status") or "").lower()
-    if status == "disposed" or not await _cost_is_traceable(session, company_id, entity_id, state):
+    if status == "disposed" or not await _cost_is_traceable(session, company_id, entity_id):
         return False
     if status == "sold":
         try:
@@ -763,7 +923,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
             raise CostRestatementConflict(
                 "inventory.err_revalue_not_held",
                 f"{label} holds no stock on the books, so there is no remaining stock to revalue", lot=label)
-    elif cost_changed and not await _cost_is_traceable(session, company_id, entity_id, old):
+    elif cost_changed and not await _cost_is_traceable(session, company_id, entity_id):
         raise CostRestatementConflict(
             "inventory.err_restate_cost_used",
             f"{label}'s cost was already split, transformed, or used, so the correction "
