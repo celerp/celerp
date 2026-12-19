@@ -850,6 +850,75 @@ async def test_restored_return_stands_only_as_the_authority_accepted_it(real_eng
     assert [o.operation_id for o in sent] == carried, "the copy sends nothing for a period that ended before its restore"
 
 
+# The return view's conditions that each name a step to correct the figures before filing.
+_REMEDIABLE = {"overlap": {"overlap": "2026-2T"}, "in_flight": {"in_flight": ["INV-1"]},
+               "unclassified": {"unclassified": [{"doc_id": "d", "line_index": 0}]},
+               "unreconciled": {"unreconciled": [{"account": "2120"}]}, "unboxed": {"unboxed": [{"code": "x"}]}}
+
+
+def _submit_form(actions: str, path: str) -> bool:
+    return f'hx-post="{path}/file"' in actions or f'hx-post="{path}/amend"' in actions
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+async def test_a_restored_return_says_why_it_files_elsewhere_whatever_else_it_lists(
+        real_engine, real_client, zz_modules, data_dir, _authority, submitted):
+    """A return a restore holds, filed or not, says first that the period is filed or amended with
+    the tax authority directly, whatever else the return lists to correct, and offers no Mark
+    filed or Amend: Prepare, Export and the figures stay. Sending it to the API all the same is
+    refused and opens, sends, posts and locks nothing. A return no restore holds, and a refusal
+    the user can clear, keep naming the step to take and keep the form."""
+    import celerp_l10n_zzes.compliance as zzes
+    from fasthtml.common import to_xml
+    from l10n_b_support import ui
+
+    from celerp.accounting_roles import catalog_refusal
+    from ui.i18n import refusal_text, t
+    from ui.routes.tax_returns import _actions, _next_line
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    zzes.SCRIPT.update({} if submitted else {"send": "rejected"})
+    try:
+        r = await post(real_client, auth, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, auth)})
+        assert r.status_code == 200 and await _run() == 1, r.text
+    finally:
+        zzes.SCRIPT.clear()
+    copy = await _return_copy(real_engine, real_client, auth)
+    view = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    assert (view["submitted"], view["refusal"]["message_key"]) == (submitted, HELD), view
+    held, page = refusal_text(view["refusal"]), f"/reports/tax-returns{RETURN.removeprefix('/tax-returns')}"
+    for name, condition in {"none": {}, **_REMEDIABLE}.items():
+        shown = {**view, **condition}
+        actions = to_xml(_actions(shown))
+        assert _next_line(shown) == held, name
+        assert not _submit_form(actions, page) and f"{page}/prepare" in actions and f"{page}/export" in actions, name
+        for refusal in (None, catalog_refusal("tax_return.err_unanswered")):
+            other = {**shown, "refusal": refusal}
+            line = _next_line(other)
+            assert line != held and _submit_form(to_xml(_actions(other)), page), (name, refusal)
+            assert line == refusal_text(refusal) or not refusal or condition, (name, line)
+
+    shown = await ui(copy, "GET", page)
+    assert shown.status_code == 200 and held.replace("'", "&#x27;") in shown.text, shown.text
+    assert not _submit_form(shown.text, page) and f"{page}/export" in shown.text, shown.text
+    source = await ui(auth, "GET", page)
+    assert source.status_code == 200 and _submit_form(source.text, page) and held not in source.text, source.text
+    assert t("tax_return.btn_amend" if submitted else "tax_return.btn_file") in source.text
+
+    zzes.CALLS.clear()
+    before = (await _ops(real_engine, copy["company_id"]), await _entries(real_engine, copy["company_id"]),
+              await _lock(real_engine, copy["company_id"]))
+    action = "amend" if submitted else "file"
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, copy),
+            **({"reason": "Again"} if submitted else {})}
+    assert _refused(await post(real_client, copy, f"{RETURN}/{action}", body), HELD)
+    await _run(24 * 60 + 1)
+    after = (await _ops(real_engine, copy["company_id"]), await _entries(real_engine, copy["company_id"]),
+             await _lock(real_engine, copy["company_id"]))
+    assert after == before and not [c for c in zzes.CALLS if c[0] == "send"], (before, after, zzes.CALLS)
+    assert (await real_client.get(RETURN, headers=copy["headers"])).json()["submitted"] == submitted
+
+
 @pytest.mark.parametrize("answer", ["none", "amendment unanswered"])
 async def test_a_return_copied_twice_carries_the_unanswered_submission_once(real_engine, real_client, zz_modules,
                                                                            data_dir, _authority, answer):

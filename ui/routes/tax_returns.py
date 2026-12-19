@@ -105,7 +105,16 @@ def _list_content(listing: dict, rows: list[dict]) -> FT:
 
 # ── S6 and S7: one return ───────────────────────────────────────────────────
 
+def _restored(ret: dict) -> dict | None:
+    """The API's refusal of a period a restore holds: filed or amended with the authority
+    directly, so nothing the page lists to correct makes it fileable here."""
+    refused = ret.get("refusal")
+    return refused if refused and refused.get("message_key") == "tax_return.err_restored" else None
+
+
 def _next_line(ret: dict) -> str:
+    if held := _restored(ret):
+        return refusal_text(held)
     filed = ret.get("submitted")
     if ret.get("overlap") and not filed:
         return t("tax_return.next_overlap", type=ret["type"], period=ret["overlap"])
@@ -127,7 +136,8 @@ def _next_line(ret: dict) -> str:
 
 def _actions(ret: dict) -> FT:
     """Prepare, Export, Mark filed (confirmed: filing is a statutory submission and cannot be
-    undone) and, once filed, Amend with a reason. The filing or amending form carries its
+    undone) and, once filed, Amend with a reason; neither on a period a restore holds
+    (``_restored``), which the next line explains. The filing or amending form carries its
     submission's key, new each time the return is shown: a refusal or a lost answer leaves
     the form on the page, so sending it again is the same submission."""
     path = _return_path(ret["type"], ret["period"])
@@ -136,6 +146,8 @@ def _actions(ret: dict) -> FT:
     key = operation_key_input()
     parts = [Button(t("tax_return.btn_prepare"), cls="btn btn--secondary btn--sm", hx_post=f"{path}/prepare", **target),
              A(t("btn.export"), href=safe_url(f"{path}/export"), cls="btn btn--secondary btn--sm")]
+    if _restored(ret):
+        return Div(*parts, cls="flex-row gap-sm mb-md")
     if ret.get("submitted"):
         parts.append(Form(digest, key, Input(type="text", name="reason", required=True, maxlength="500",
                                         placeholder=t("label.reason"), aria_label=t("label.reason"),
