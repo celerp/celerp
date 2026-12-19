@@ -23,6 +23,7 @@ from celerp.accounting_roles import KeyedRefusal, catalog_refusal
 from celerp.compliance import credentials, entries, records
 from celerp.compliance.answers import SUBMITTED
 from celerp.compliance.contracts import StatutoryOperationState
+from celerp.json_text import dump_json
 from celerp.models.compliance import StatutoryOperationRow as Row
 
 # The first link of every record chain.
@@ -166,7 +167,7 @@ async def record_operation(session: AsyncSession, company_id, *, document_id: st
         raise ValueError(f"a recorded operation opens at the authority's answer: {state!r}")
     return await _opened(session, company_id, document_id=document_id, kind=kind, number=number, state=state,
                          request=None, series=series, module=module, module_version=module_version, actor=actor,
-                         authority_ref=json.dumps({"reference": reference}))
+                         authority_ref=dump_json({"reference": reference}))
 
 
 def submission_of(first: Row) -> dict:
