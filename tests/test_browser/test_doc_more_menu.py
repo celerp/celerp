@@ -89,3 +89,20 @@ def test_reopened_more_starts_with_its_steps_collapsed(page, ui_server, api):
     _open(page)
     assert not delete.evaluate("d => d.open")
     assert delete.locator(":scope > summary").is_visible()
+
+
+def test_a_menu_that_would_run_past_the_right_edge_lines_up_with_its_button(page, ui_server, api):
+    """Opened where its left-aligned menu would leave the window, More lines up its menu with the
+    button's right edge; with room to its right it stays left-aligned."""
+    page.goto(f"{ui_server}/docs/{_issued_invoice(api)}", wait_until="domcontentloaded")
+    page.locator("h1.page-title").wait_for(timeout=10000)
+    page.evaluate("document.querySelector('.doc-actions-left .doc-more').style.cssText = 'position:fixed;top:80px;left:40px'")
+    more, menu = _open(page)
+    assert not menu.evaluate("m => m.classList.contains('doc-more-menu--end')")
+    page.keyboard.press("Escape")
+
+    page.evaluate("document.querySelector('.doc-actions-left .doc-more').style.cssText = 'position:fixed;top:80px;right:4px'")
+    more, menu = _open(page)
+    assert menu.evaluate("m => m.classList.contains('doc-more-menu--end')")
+    box, button = menu.bounding_box(), more.locator(":scope > summary").bounding_box()
+    assert abs((box["x"] + box["width"]) - (button["x"] + button["width"])) <= 1, (box, button)
