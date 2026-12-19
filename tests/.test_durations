@@ -41159,5 +41159,10 @@
     "tests/test_l10n_c_issue_entry_points.py::test_stripe_invoice_and_its_credit_note_wait_for_a_person_under_an_obligation": 1.6420039090153296,
     "tests/test_partial_unique_index_sqlite.py::test_every_partial_unique_index_has_the_same_predicate_on_sqlite": 0.03120291605591774,
     "tests/test_partial_unique_index_sqlite.py::test_many_plain_rows_and_one_default_per_company_on_sqlite[Location-extra0]": 0.10634870998910628,
-    "tests/test_partial_unique_index_sqlite.py::test_many_plain_rows_and_one_default_per_company_on_sqlite[WorkCenter-extra1]": 0.14099099600571208
+    "tests/test_partial_unique_index_sqlite.py::test_many_plain_rows_and_one_default_per_company_on_sqlite[WorkCenter-extra1]": 0.14099099600571208,
+    "tests/test_l10n_c_backup_lifecycle.py::test_two_filings_of_one_period_at_once_send_one_original": 1.2206527660018764,
+    "tests/test_l10n_tax_returns.py::test_return_boxes_hold_the_discounted_base_of_each_rate[flat-200.0]": 0.6542627289891243,
+    "tests/test_l10n_tax_returns.py::test_return_boxes_hold_the_discounted_base_of_each_rate[percentage-10.0]": 0.34107498900266364,
+    "tests/test_tax_legacy_upgrade.py::test_migration_moves_a_withholding_held_as_a_header_tax_rate[0.0-970.0-30.0]": 0.11223795003024861,
+    "tests/test_tax_legacy_upgrade.py::test_migration_moves_a_withholding_held_as_a_header_tax_rate[100.0-873.0-27.0]": 0.08749546197941527
 }
