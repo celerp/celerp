@@ -471,6 +471,21 @@ async def test_merge_result_cost_stays_unknown_until_every_source_cost_is_known(
 
 
 @pytest.mark.asyncio
+async def test_split_with_no_record_of_its_parts_refuses_correction(client, session, auth):
+    """A lot reduced for a split whose record of the parts never followed cannot show where
+    the units went, so the correction is refused."""
+    from celerp.events.engine import emit_event
+
+    lot = await _item(client, auth, 100.0, qty=4)
+    await emit_event(session, company_id=auth["company_id"], entity_id=lot, entity_type="item",
+                     event_type="item.quantity.adjusted", data={"new_qty": 3, "cost_base": 75.0},
+                     actor_id=auth["user_id"], location_id=None, source="test",
+                     idempotency_key=f"split-{uuid.uuid4().hex}", metadata_={"reason": "split_parent"})
+    await session.commit()
+    await _assert_refused(client, session, auth, lot, [], fragment="cannot be traced exactly")
+
+
+@pytest.mark.asyncio
 async def test_history_that_cannot_be_replayed_refuses_correction(client, session, auth):
     """A lot whose recorded history cannot be replayed (an edit with no record of what
     changed) cannot show where its cost went, so the correction is refused."""
