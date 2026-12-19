@@ -2949,12 +2949,13 @@ _SIDEBAR_JS = """
     } else {
       g.classList.remove('sidebar-group--open');
     }
-    // Arrow toggles open/close; settings link navigates normally
+    // The chevron opens and closes the group; so does the whole header when its title is not a link.
     var arrow = g.querySelector('.sidebar-group-arrow');
     if (arrow) {
-      arrow.addEventListener('click', function(e) {
-        e.stopPropagation();
-        g.classList.toggle('sidebar-group--open');
+      var say = function() { arrow.setAttribute('aria-expanded', String(g.classList.contains('sidebar-group--open'))); };
+      say();
+      (g.querySelector('.sidebar-group-settings-link') ? arrow : arrow.parentElement).addEventListener('click', function() {
+        g.classList.toggle('sidebar-group--open'); say();
         var s = Object.assign({}, saved()); s[key] = g.classList.contains('sidebar-group--open'); persist(s);
       });
     }
@@ -3164,7 +3165,9 @@ def _sidebar(active: str, lang: str = "en", role: str = "owner", request=None, s
         settings_href = next((i["settings_href"] for i in items if i.get("settings_href")), None)
         # Every group header lines up the same way: icon and label together on the left, the
         # chevron (an icon like the rest of the menu) on the right.
-        arrow = Span(icon("chevron-down"), cls="sidebar-group-arrow")
+        items_id = f"sidebar-items-{group_key}"
+        arrow = Button(icon("chevron-down"), type="button", cls="sidebar-group-arrow", aria_label=group_label,
+                       aria_expanded="true" if is_active_group else "false", aria_controls=items_id)
         if settings_href:
             header = Div(
                 A(_menu_icon(group_icons.get(group, "folder")), group_label, href=safe_url(settings_href),
@@ -3181,7 +3184,7 @@ def _sidebar(active: str, lang: str = "en", role: str = "owner", request=None, s
         sections.append(
             Div(
                 header,
-                Div(*[_link(i) for i in items], cls="sidebar-group-items"),
+                Div(*[_link(i) for i in items], id=items_id, cls="sidebar-group-items"),
                 cls=f"sidebar-group {'sidebar-group--active sidebar-group--open' if is_active_group else ''}",
                 data_group=group_key,
             )

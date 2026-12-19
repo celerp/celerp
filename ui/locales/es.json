@@ -2424,6 +2424,7 @@
   "documents.credit_total": "Total del crédito: {amount}",
   "documents.custom_address": "Personalizado: {address}",
   "documents.customer_note_placeholder": "Añadir una nota a su cliente",
+  "documents.vendor_note_placeholder": "Añadir una nota a su proveedor",
   "documents.description_placeholder": "Descripción…",
   "documents.doc_list": "Presupuesto",
   "documents.doc_receipt": "Recibo",

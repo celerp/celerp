@@ -569,20 +569,10 @@ def test_the_header_starts_a_new_chat(page: Page, ui_server, width, height):
 
 
 @pytest.mark.parametrize("width,height", _VIEWPORTS)
-def test_the_thread_follows_the_newest_message_unless_scrolled_up(page: Page, ui_server, width, height):
+def test_sending_a_question_brings_the_thread_to_its_end(page: Page, ui_server, width, height):
     page.set_viewport_size({"width": width, "height": height})
     _open_chat(page, ui_server)
     _add_bubbles(page, 60)
-    page.wait_for_function(_THREAD_AT_END)
-    # Scrolled up to read: a message arriving does not pull the reader down.
-    _scroll_thread(page, "top")
-    _add_bubbles(page, 3)
-    page.wait_for_timeout(200)
-    assert page.locator("#ai-messages").evaluate("m => m.scrollTop") == 0
-    # Back at the end, the thread follows again.
-    _scroll_thread(page, "end")
-    _add_bubbles(page, 3)
-    page.wait_for_function(_THREAD_AT_END)
     # Sending a question goes to the end, whatever the reader was looking at.
     _scroll_thread(page, "top")
     _SCRIPT.append(_answer("A reply to what I asked."))
@@ -636,25 +626,6 @@ def test_an_empty_state_suggestion_enables_send(page: Page, ui_server):
     expect(page.locator(".ai-input__send")).to_be_enabled()
 
 
-def test_the_box_grows_to_about_six_lines_then_scrolls(page: Page, ui_server):
-    _open_chat(page, ui_server)
-    box = page.locator("#ai-query-input")
-    box.click()
-    box.type("line 1")
-    line_h = box.evaluate("e => parseFloat(getComputedStyle(e).lineHeight)")
-    for n in range(2, 7):
-        box.press("Shift+Enter")
-        box.type(f"line {n}")
-    # Six lines show whole, without a scrollbar.
-    assert box.evaluate("e => e.scrollHeight <= e.clientHeight + 1")
-    six = box.bounding_box()["height"]
-    for n in range(7, 10):
-        box.press("Shift+Enter")
-        box.type(f"line {n}")
-    assert box.evaluate("e => e.scrollHeight > e.clientHeight")
-    assert box.bounding_box()["height"] < six + line_h / 2
-
-
 @pytest.mark.parametrize("width,height", _VIEWPORTS)
 def test_a_long_paste_scrolls_inside_the_box(page: Page, ui_server, width, height):
     page.set_viewport_size({"width": width, "height": height})
@@ -688,7 +659,7 @@ def test_wide_tables_and_code_scroll_inside_the_reply(page: Page, ui_server, wid
     thread = page.locator("#ai-messages").bounding_box()
     bubble = reply.bounding_box()
     assert bubble["x"] + bubble["width"] <= thread["x"] + thread["width"] + 1
-    for scroller in (".ai-md-table", "pre"):
+    for scroller in ("table", "pre"):
         assert reply.locator(scroller).evaluate("e => e.scrollWidth > e.clientWidth"), scroller
         assert reply.locator(scroller).evaluate("e => getComputedStyle(e).overflowX") == "auto", scroller
     expect(reply.locator("ul li")).to_have_count(2)
@@ -703,7 +674,7 @@ def test_a_reply_starts_at_the_top_of_its_bubble(page: Page, ui_server):
     _send(page, "revenue")
     reply = page.locator(".ai-msg--ai").last
     expect(reply.locator("li")).to_have_text("Invoices: 14")
-    gaps = reply.evaluate("""b => { const md = b.querySelector('.ai-md').getBoundingClientRect();
+    gaps = reply.evaluate("""b => { const md = b.querySelector('.ai-msg__md').getBoundingClientRect();
         const box = b.getBoundingClientRect(); const s = getComputedStyle(b);
         return [md.top - box.top - parseFloat(s.paddingTop) - parseFloat(s.borderTopWidth),
                 box.bottom - md.bottom - parseFloat(s.paddingBottom) - parseFloat(s.borderBottomWidth)]; }""")

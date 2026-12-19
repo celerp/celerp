@@ -48,3 +48,9 @@ def test_rows_that_read_differently_are_not_repeats():
     skipped = {**_row(field_key="periods", rid=2), "field": "Skipped 1 Feb 2026 to 28 Feb 2026."}
     again = {**_row(field_key="periods", rid=3), "field": "Skipped 1 Feb 2026 to 28 Feb 2026."}
     assert quiet_history([billed, skipped, again]) == [billed, skipped]
+
+
+def test_the_same_event_twice_is_two_events():
+    """Two equal payments in a row are two payments; only a repeated edit is noise."""
+    paid = [_row(event_type="doc.payment.received", event="Payment", new="50.00", rid=i) for i in (1, 2)]
+    assert quiet_history(paid) == paid

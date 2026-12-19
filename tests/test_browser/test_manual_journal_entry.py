@@ -478,7 +478,7 @@ def _settled_view(page) -> dict:
 
 
 @pytest.mark.parametrize("where", ["last", "mid"])
-@pytest.mark.parametrize("height,rows_scroll", [(860, True), (780, False)], ids=["shrink-40", "780"])
+@pytest.mark.parametrize("height,rows_scroll", [(860, True), (750, False)], ids=["shrink-40", "750"])
 def test_the_posted_row_stays_anchored_through_a_real_resize(page, ui_server, own_books, fresh_company,
                                                              where, height, rows_scroll):
     """ACC-013: an entry posted from New entry with a date before the journal's range widens the
@@ -486,7 +486,7 @@ def test_the_posted_row_stays_anchored_through_a_real_resize(page, ui_server, ow
     bottom of the table box. The host-health banner opens above the page once it has loaded and
     pushes the box down. A real resize re-fits the box; the posted row stays fully on screen until
     the reader scrolls, whether the box shrinks (860) or the window gets too short for it and the
-    page scrolls instead (780), and back again."""
+    page scrolls instead (750), and back again."""
     page.route("**/health/system", lambda route: route.fulfill(json={
         "overall": "warning", "ram": {"status": "warning", "message": "Low memory"}}))
     page.set_viewport_size({"width": 1440, "height": 900})

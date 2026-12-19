@@ -5511,27 +5511,35 @@ def _vertical_status_card_defs(vertical: str) -> list[tuple[str, str, str]]:
 _INVENTORY_TYPES = ("stocked", "component", "non_stocked", "service", "freight")
 
 
+# The filters the bar under the status cards sets.
+_FILTER_BAR_PARAMS = ("category", "inventory_type", "location_id", *_RANGE_PARAMS)
+
+
 def _inventory_filter_bar(p: dict, category_counts: dict, label_map: dict | None, locations: list,
                           lang: str = "en") -> FT:
     """Category, Type and Location filters and Clear filters, in the URL beside the search and
     the status card, so the list, its totals and its cards follow them (the API filters before
     paging). Every status view (Sold, Archived, Disposed ...) keeps the same bar. Category is the
     only way to pick a category (GEN-069 took out the tab row), so each one shows its count."""
-    own = ("category", "inventory_type", "location_id", *_RANGE_PARAMS)
-    keep = {k: v for k, v in _base_state(p).items() if k not in own}
+    keep = {k: v for k, v in _base_state(p).items() if k not in _FILTER_BAR_PARAMS}
 
     def select(name: str, label: str, options: list[tuple[str, str]]) -> FT:
         chosen = p.get(name) or ""
+        # A column's own filter can hold several values at once (comma-joined), and a category may
+        # hold no item now: the box keeps whatever is applied instead of dropping it on submit.
+        if chosen and chosen not in dict(options):
+            options = [*options, (chosen, ", ".join(dict(options).get(v) or names.get(v, v) for v in chosen.split(",")))]
         return Label(Span(label, cls="filter-label"),
                      Select(Option(t("doc.all", lang), value=""),
                             *[Option(text, value=v, selected=(v == chosen)) for v, text in options],
                             name=name, cls="form-input form-input--sm", onchange="this.form.requestSubmit()"),
                      cls="filter-field")
 
-    cats = sorted({*(category_counts or {}), *([p["category"]] if p.get("category") else [])})
+    names = label_map or {}
+    cats = sorted(category_counts or {})
     locs = [(str(l.get("id") or l.get("location_id")), l.get("name") or "") for l in locations or []
             if l.get("id") or l.get("location_id")]
-    active = any(p.get(k) for k in own)
+    active = any(p.get(k) for k in _FILTER_BAR_PARAMS)
 
     def span(label: str, low: str, high: str) -> FT:
         """A min and a max box that filter on Enter or when left, in the URL like the selects."""
@@ -5621,6 +5629,10 @@ def _inventory_empty_state(p: dict, settings: dict, role: str) -> FT:
         return Div(empty_state_cta(t("inventory.no_status_items", status=label.lower())), id="data-table")
     if active_q:
         return Div(empty_state_cta(t("inventory.no_results_for", q=active_q)), id="data-table")
+    if any(p.get(k) for k in _FILTER_BAR_PARAMS):
+        rest = {k: v for k, v in _base_state(p).items() if k not in _FILTER_BAR_PARAMS}
+        return Div(empty_state_cta(t("msg.no_results"), t("acct.filter_clear"),
+                                   "/inventory" + (f"?{urlencode(rest)}" if rest else "")), id="data-table")
     can_add = role_has_permission(settings, role, "edit_inventory")
     can_import = role_has_permission(settings, role, "import_export_data")
     more = (A(import_icon(), t("inventory.import_from_csv"), href="/inventory/import",

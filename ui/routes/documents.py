@@ -592,7 +592,7 @@ def _list_type_label(list_type: str | None) -> str:
     key = _LIST_TYPE_LABEL_KEYS.get(list_type or "", f"enum.list_type.{list_type}")
     label = t(key)
     return label if label != key else _list_behavior(list_type).label
-_LIST_DATE_FIELDS = {"date", "link_expiry"}
+_LIST_DATE_FIELDS = {"date", "link_expiry", "valid_until"}
 
 _PER_PAGE = 50
 
@@ -608,9 +608,9 @@ _DOC_BOOL_KEYS = frozenset({*_DOC_FLAG_KEYS, "all_issued"})
 # The keys a status card replaces when clicked; card links carry everything else.
 _DOC_STATUS_KEYS = ("status", "status_in", *_DOC_FLAG_KEYS, "all_issued", "converted_to_type", "view", "ids")
 _DATE_KEYS = ("preset", "from", "to")
-# Document types whose card row carries an All issued card: with no status filter the page shows
-# exactly that card's set, so the card is highlighted and its count matches the rows.
-_ALL_ISSUED_DEFAULT_TYPES = frozenset({"invoice", "memo", "credit_note", "bill", "consignment_in"})
+# Document types whose card row opens with All issued instead of All: with no status filter the
+# page shows exactly that card's set, so the card is highlighted and its count matches the rows.
+_ALL_ISSUED_DEFAULT_TYPES = frozenset({"invoice"})
 
 
 def _page_number(request: Request) -> int:
@@ -892,7 +892,8 @@ def _doc_filters(state: dict[str, str], date_from: str, date_to: str, preset: st
         choices = [("", t("status.all_issued", lang)), ("all", t("doc.all", lang))]
         for kind in _DOC_CARDS[doc_type][0]:
             card = _DOC_CARD_KINDS[kind]
-            choices.append((dict(card.link)["status"], t(card.label, lang)))
+            if status := dict(card.link).get("status"):  # the All card sets none: the first choice is its list
+                choices.append((status, t(card.label, lang)))
         po_status_filter.append(select_field("status", t("label.status", lang), choices,
                                             state.get("status", ""), lang=lang, on_change=_DOC_FILTER_ON_CHANGE))
         hidden_keys += ("status", "status_in", "all_issued", "view")
@@ -954,8 +955,7 @@ def _lists_content(state: dict[str, str], lists: list[dict], total_count: int,
     (GEN-069) counts every match over the pager. It shows no value: the lists summary adds each
     list's total in its own currency, so no one currency could label the sum."""
     list_type = state.get("type", "")
-    count = (t("documents.doc_type_count", lang, type=_list_type_label(list_type), count=total_count) if list_type
-             else f"{t('page.lists', lang)}: {total_count}")
+    count = t("label.list_count", lang, label=_lists_page_heading(list_type, lang), count=total_count)
     # The rows fill a tall window under their pinned header and footer, as on /docs.
     return Div(
         Div(_list_table(lists, lang=lang, period=_list_period("lists", state, date_from, date_to),
@@ -1192,21 +1192,32 @@ def _line_balance_section(doc: dict) -> FT | str:
     def num(v) -> float:
         return float(v or 0)
 
-    def qty(v: float, li: dict) -> FT:
+    def sent_back(li: dict) -> float | None:
+        """What the line sent back, in its own unit: the API traces it in stock units. None when
+        goods went back but cannot be traced to this line."""
+        back = li.get("quantity_sent_back")
+        if back is None:
+            return None if doc.get("returned_items") and num(li.get("quantity_received")) else 0.0
+        came = num(li.get("quantity_brought_in"))
+        return round(num(back) * num(li.get("quantity_received")) / came, 6) if came else num(back)
+
+    def qty(v: float | None, li: dict) -> FT:
+        if v is None:
+            return Td(empty_mark(), cls="cell--number")
         unit = li.get("unit") or li.get("sell_by") or ""
         return Td(f"{v:g}" + (f" {display_unit(unit)}" if unit else ""), cls="cell--number")
 
     if doc_type == "purchase_order":
         heads = (t("th.ordered"), t("documents.status_received"), t("documents.line_label_returned"), t("th.outstanding"))
-        figures = [(num(li.get("quantity")), num(li.get("quantity_received")), num(li.get("quantity_sent_back")),
+        figures = [(num(li.get("quantity")), num(li.get("quantity_received")), sent_back(li),
                     max(0.0, num(li.get("quantity")) - num(li.get("quantity_received")))) for li in lines]
         moved = sum(f[1] for f in figures)
         balance = "doc.receipts_balance"
         empty = "doc.receipts_empty"
     elif doc_type == "consignment_in":
         heads = (t("documents.status_received"), t("documents.line_label_returned"), t("doc.still_held"))
-        figures = [(num(li.get("quantity_received")), num(li.get("quantity_sent_back")),
-                    max(0.0, num(li.get("quantity_received")) - num(li.get("quantity_sent_back")))) for li in lines]
+        figures = [(num(li.get("quantity_received")), back := sent_back(li),
+                    None if back is None else max(0.0, num(li.get("quantity_received")) - back)) for li in lines]
         moved = sum(f[0] for f in figures)
         balance = "doc.returns_in_balance"
         empty = "doc.returns_in_empty"
@@ -1221,16 +1232,18 @@ def _line_balance_section(doc: dict) -> FT | str:
         empty = "doc.returns_memo_empty"
     if moved <= 1e-9:
         return Div(empty_section(t(empty)), cls="doc-section", id="doc-line-balance")
-    totals = [sum(f[i] for f in figures) for i in range(len(heads))]
+    # A column holding a figure nobody can trace has no total, and then no balance line either.
+    totals = [None if any(f[i] is None for f in figures) else sum(f[i] for f in figures) for i in range(len(heads))]
     return Div(
         Table(
             Thead(Tr(Th(t("th.sku")), Th(t("th.description")), *[Th(h, cls="cell--number") for h in heads])),
             Tbody(*[Tr(Td(li.get("sku") or EMPTY, cls="cell--nowrap"), Td(li.get("name") or li.get("description") or EMPTY),
                        *[qty(v, li) for v in f]) for li, f in zip(lines, figures)]),
-            Tfoot(Tr(Td(t("th.total"), colspan="2"), *[Td(f"{v:g}", cls="cell--number") for v in totals])),
+            Tfoot(Tr(Td(t("th.total"), colspan="2"), *[Td(empty_mark() if v is None else f"{v:g}", cls="cell--number") for v in totals])),
             cls="data-table",
         ),
-        P(t(balance, **{k: f"{v:g}" for k, v in zip(("a", "b", "c", "d"), totals)}), cls="doc-line-balance"),
+        P(t(balance, **{k: f"{v:g}" for k, v in zip(("a", "b", "c", "d"), totals)}), cls="doc-line-balance")
+        if None not in totals else "",
         cls="doc-section", id="doc-line-balance",
     )
 
@@ -5552,7 +5565,6 @@ def setup_routes(app):
                 backfill_item_customs(_li, _item, lst)
 
         ref = lst.get("ref_id") or entity_id
-        status_label = _list_status_label(lst)
         list_type_label = _list_type_label(lst.get("list_type"))
         # Locations feed the transfer "Move all to" dropdown; relay state gates the quotation Send
         # modal (same as documents).
@@ -5598,8 +5610,8 @@ def setup_routes(app):
         _type = lst.get("list_type") or ""
         _type_page = (t(_list_nav(_type)[0]), f"/lists?type={_type}") if _type in _LIST_NAV else (t("nav.lists"), "/lists")
         return await base_shell(
-            breadcrumbs([(t("nav.dashboard"), "/dashboard"), _type_page, (f"{status_label} {ref}", None)]),
-            page_header(f"{list_type_label} - {status_label} {ref}"),
+            breadcrumbs([(t("nav.dashboard"), "/dashboard"), _type_page, (f"{list_type_label} {ref}", None)]),
+            page_header(Span(f"{list_type_label} {ref}", " ", status_chip("list", _list_status_key(lst)))),
             *([_total_notice] if _total_notice is not None else []),
             _detail,
             title=f"{list_type_label} {ref} - Celerp",
@@ -6246,6 +6258,7 @@ def _doc_table(
         checkbox_td = [Td(Input(type="checkbox", cls="doc-row-select", value=eid, data_list_row="1",
                      # What the row shows, for the footer's selected totals (GEN-069).
                      data_total=str(to_float(total_amount or 0)),
+                     **({"data_foreign": "1"} if d.get("currency") and currency and d["currency"] != currency else {}),
                      data_contact_id=d.get("contact_id") or "",
                      # Consignee identity for the bulk-ship mixed-customer check;
                      # mirrors how the API groups (id first, typed name as fallback).
@@ -7423,8 +7436,10 @@ def _return_held_note(li: dict, has_some: bool) -> str:
 
 
 def _return_note(li: dict, has_some: bool) -> str:
-    """A Return Goods row's counts, Received, Returned and Returnable, then what holds the rest."""
-    counts = t("documents.return_counts", received=f"{float(li.get('quantity_received') or 0):g}",
+    """A Return Goods row's counts, Received, Returned and Returnable, all in the stock units the
+    row takes back, then what holds the rest."""
+    counts = t("documents.return_counts",
+               received=f"{float(li.get('quantity_brought_in', li.get('quantity_received')) or 0):g}",
                returned=f"{float(li.get('quantity_sent_back') or 0):g}",
                returnable=f"{float(li.get('returnable_quantity') or 0):g}")
     held = _return_held_note(li, has_some)
@@ -12308,7 +12323,7 @@ async function celerpCsvImport(input, entityId) {
                     cls="doc-section doc-section--totals",
                 ),
             )),
-            ("type", _type_tab_title, _payment_count, (_line_balance, _pay_el)),
+            ("type", _type_tab_title, None if _line_balance else _payment_count, (_line_balance, _pay_el)),
             ("terms", t("doc.tab_terms_notes"), None, (
                 # Terms & Conditions + Note to customer (2 columns). Both are customer-facing, so an
                 # internal money-less doc (production order) hides them - it uses the Internal Notes
@@ -12337,7 +12352,7 @@ async function celerpCsvImport(input, entityId) {
                         P(t("doc.printed_on_pdf"), cls="section-hint"),
                         Div(
                             Textarea(doc.get("customer_note") or "", name="customer_note", rows="4",
-                                     placeholder=t("documents.customer_note_placeholder"), cls="form-input",
+                                     placeholder=t("documents.vendor_note_placeholder" if _is_vendor_doc else "documents.customer_note_placeholder"), cls="form-input",
                                      hx_post=f"{_base}/field/customer_note",
                                      hx_trigger="blur", hx_swap="none") if is_draft
                             else Div(doc.get("customer_note") or EMPTY, cls="meta-value"),

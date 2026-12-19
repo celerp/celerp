@@ -287,14 +287,15 @@ a:hover { text-decoration: underline; }
 .sidebar-group-arrow {
   /* Symmetric padding keeps the chevron on the box's centre, so turning the box never moves it. */
   display: inline-flex; align-items: center; transition: transform 0.2s; cursor: pointer; padding: 4px; margin-inline-start: 4px;
-  transform: rotate(-90deg);
+  background: none; border: 0; color: inherit; transform: rotate(-90deg);
 }
 .sidebar-group-arrow svg { width: 14px; height: 14px; }
 .sidebar-group--open .sidebar-group-arrow { transform: rotate(0deg); }
 .sidebar-group-items {
-  max-height: 0; overflow: hidden; transition: max-height 0.25s ease;
+  /* Hidden while closed, so Tab skips its links. */
+  max-height: 0; overflow: hidden; visibility: hidden; transition: max-height 0.25s ease, visibility 0.25s;
 }
-.sidebar-group--open .sidebar-group-items { max-height: 300px; }
+.sidebar-group--open .sidebar-group-items { max-height: 300px; visibility: visible; }
 .sidebar--loading .sidebar-group-items { transition: none; }
 .sidebar-group-items .nav-link { padding-left: 28px; font-size: 12px; }
 
@@ -431,8 +432,9 @@ a:hover { text-decoration: underline; }
 /* The offset stops at the box's children, so a scroll restyles the box and its shades, never
    every cell under it. */
 [data-scroll-cue] > * { --scroll-x: 0px; }
-.scroll-more-left::before { left: var(--scroll-x, 0px); background: linear-gradient(to right, rgba(var(--shadow-rgb), 0.3), transparent); }
-.scroll-more-right::after { right: calc(-1 * var(--scroll-x, 0px)); background: linear-gradient(to left, rgba(var(--shadow-rgb), 0.3), transparent); }
+/* Moved by transform, so a scroll repaints two shades instead of laying out the table each frame. */
+.scroll-more-left::before { left: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to right, rgba(var(--shadow-rgb), 0.3), transparent); }
+.scroll-more-right::after { right: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to left, rgba(var(--shadow-rgb), 0.3), transparent); }
 @media print { .scroll-more-left::before, .scroll-more-right::after { content: none; } }
 /* An empty table's message wraps within the width its scroll box shows, and stays in view,
    rather than running on under the columns scrolled out of sight on a narrow screen. Only an
@@ -1662,8 +1664,8 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .status-card--yellow .status-card-label::before { background: var(--c-yellow); }
 .status-card--red .status-card-label::before { background: var(--c-red); }
 .status-card--blue .status-card-label::before { background: var(--c-accent); }
-.status-card-count { font-size: 22px; font-weight: 700; font-family: var(--font-mono); color: var(--c-text); line-height: 1.2; margin-top: auto; }
-.status-card-total { font-size: 11px; font-family: var(--font-mono); color: var(--c-text2); }
+.status-card-count { font-size: 24px; font-weight: 700; font-family: var(--font-mono); color: var(--c-text); line-height: 1.2; margin-top: auto; }
+.status-card-total { font-size: 13px; font-family: var(--font-mono); color: var(--c-text2); }
 
 /* ─── Filter panel (ui.components.list_page.filter_panel) ─────────────────
    One GET form with a label above every filter; it looks the same on any page. */
@@ -4068,20 +4070,20 @@ details.doc-section:not([open]) > .section-header { border-bottom: 0; }
 .section-summary { color: var(--c-text2); font-size: 12px; min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .section-chevron { margin-left: auto; display: inline-flex; color: var(--c-text2); transition: transform 0.2s; transform: rotate(-90deg); }
 details[open] > .section-header .section-chevron { transform: rotate(0deg); }
-.detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--spacing-md); padding: var(--spacing-sm) 0; }
+/* The field grid inside a document card; other pages keep the plain .detail-grid. */
+.doc-detail .detail-grid { gap: 0 var(--spacing-md); padding: var(--spacing-sm) 0; margin-bottom: 0; }
 .doc-section .detail-grid > .form-group { flex-direction: column; align-items: stretch; gap: var(--spacing-xs); }
 .doc-section .detail-grid > .form-group > .form-label { min-width: 0; }
 .detail-grid > hr, .detail-grid-subtitle { grid-column: 1 / -1; }
 .detail-grid-subtitle { display: flex; align-items: center; gap: var(--spacing-sm); padding: var(--spacing-sm) 14px 0; border-top: 1px solid var(--c-border); }
 .detail-grid-subtitle .section-title { font-size: 12px; color: var(--c-text2); }
-.detail-grid .cell-empty, .detail-grid .form-value-placeholder { font-size: 0; }
-.detail-grid .cell-empty::after, .detail-grid .form-value-placeholder::after { content: var(--not-set); font-size: 13px; color: var(--c-text2); }
+.doc-detail .detail-grid .cell-empty, .doc-detail .detail-grid .form-value-placeholder { font-size: 0; }
+.doc-detail .detail-grid .cell-empty::after, .doc-detail .detail-grid .form-value-placeholder::after { content: var(--not-set); font-size: 13px; color: var(--c-text2); }
 .empty-section { border: 1px dashed var(--c-border); border-radius: var(--radius); padding: var(--spacing-md); margin: var(--spacing-sm) 14px; text-align: center; }
 .empty-section-text { margin: 0; color: var(--c-text2); font-size: 13px; }
 .empty-section-add { display: inline-block; margin-top: var(--spacing-xs); }
 /* A memo's, consignment in's or purchase order's Returns or Receipts tab: the balance under its lines (GEN-067). */
 .doc-line-balance { margin: var(--spacing-sm) 0 0; color: var(--c-text2); }
-@media (max-width: 640px) { .detail-grid { grid-template-columns: 1fr; } }
 
 /* Tab view (GEN-065): a sticky tab bar under the app top bar; one pane shows at a time. */
 .detail-tabs { position: sticky; top: var(--topbar-h, 0px); z-index: 5; display: flex; gap: var(--spacing-xs); overflow-x: auto; background: var(--c-bg); border-bottom: 1px solid var(--c-border); margin-bottom: var(--spacing-md); }

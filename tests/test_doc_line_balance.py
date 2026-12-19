@@ -41,3 +41,20 @@ def test_a_tax_names_its_rate_once():
     assert _tax_with_rate("VAT 7%", 7) == "VAT 7%"
     assert _tax_with_rate("VAT", 7.0) == "VAT 7%"
     assert _tax_with_rate("GST", 7.5) == "GST 7.5%"
+
+
+def test_returned_goods_read_in_the_lines_own_unit():
+    """Two boxes of 12 came in and 12 pieces went back: one box went back, one is still held."""
+    doc = {"doc_type": "consignment_in", "status": "partial_returned", "line_items": [
+        {"sku": "A", "name": "Ring", "unit": "box", "quantity": 2, "quantity_received": 2,
+         "quantity_sent_back": 12, "quantity_brought_in": 24}]}
+    html = to_xml(_line_balance_section(doc))
+    assert [c.split()[0] for c in _cells(html)[:3]] == ["2", "1", "1"]
+    assert "Received 2, sent back 1; 1 still held" in html
+
+
+def test_returned_goods_nobody_can_trace_show_no_figure():
+    doc = {"doc_type": "consignment_in", "status": "partial_returned", "returned_items": [{"quantity_returned": 1}],
+           "line_items": [{"sku": "A", "name": "Ring", "quantity": 4, "quantity_received": 4}]}
+    html = to_xml(_line_balance_section(doc))
+    assert html.count("cell-empty") == 4 and "doc-line-balance\">" not in html.replace('id="doc-line-balance">', "")

@@ -19,6 +19,7 @@ from ui.components.operation_key import (
     kept_operation_key, operation_key_attrs, operation_key_vals, required_operation_key,
 )
 from ui.components.deleted_items import deleted_items, deleted_label
+from ui.components.module_off import can_open
 from ui.components.posting_accounts import account_picker, distinct_name
 from ui.components.list_page import (DATE_KEYS, filter_field, filter_panel, list_footer, list_footer_totals,
                                      list_page_header)
@@ -232,6 +233,14 @@ def _demand_row(l: dict) -> FT:
         Td(_status_badge(l.get("coverage", "")), cls="cell--center"),
         cls="data-row",
     )
+
+
+async def _can_create_order(request: Request, token: str) -> bool:
+    """Whether the user may start a production order here: it is a document, so Documents must be
+    on for the company and the role must edit them."""
+    company = await _get_company(token)
+    return can_open(company, "celerp-docs") and role_has_permission(
+        company.get("settings") or {}, _get_role(request), "edit_documents")
 
 
 def _new_production_order(can_create: bool) -> FT | str:
@@ -526,8 +535,7 @@ def setup_routes(app):
             rows = []
         all_lines = _demand_lines(rows)
         lines = _dp_search(_demand_filter(all_lines, dtype), q)
-        _co = await _get_company(token)
-        can_create = role_has_permission(_co.get("settings") or {}, _get_role(request), "edit_documents")
+        can_create = await _can_create_order(request, token)
         body = (
             _intro("chart-column", t("manufacturing.demand_intro")),
             _type_filter_bar(all_lines, dtype),
@@ -675,7 +683,7 @@ def setup_routes(app):
             msg, kind = t(key, n=made), "success"
         else:
             msg, kind = t("manufacturing.nothing_to_make_selected"), "info"
-        return html_response(_swapped(_demand_table(lines, kept), _PLANNING, len(lines)), headers=toast_header(msg, kind))
+        return html_response(_swapped(_demand_table(lines, kept, await _can_create_order(request, token)), _PLANNING, len(lines)), headers=toast_header(msg, kind))
 
     @app.get("/manufacturing/requirements")
     async def requirements_print(request: Request):
@@ -757,7 +765,7 @@ def setup_routes(app):
         except APIError:
             rows = []
         lines = _dp_search(_demand_filter(_demand_lines(rows), dtype), q)
-        table, count = _swapped(_demand_table(lines), _PLANNING, len(lines))
+        table, count = _swapped(_demand_table(lines, can_create=await _can_create_order(request, token)), _PLANNING, len(lines))
         return search_results(table, "/manufacturing?" + urlencode(request.query_params), count)
 
     @app.get("/manufacturing/search")

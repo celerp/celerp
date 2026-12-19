@@ -2425,6 +2425,7 @@
   "documents.credit_total": "Kreditsumme: {amount}",
   "documents.custom_address": "Benutzerdefiniert: {address}",
   "documents.customer_note_placeholder": "Notiz zu Ihrem Kunden hinzufügen",
+  "documents.vendor_note_placeholder": "Notiz an Ihren Lieferanten hinzufügen",
   "documents.description_placeholder": "Beschreibung…",
   "documents.doc_list": "Angebot",
   "documents.doc_receipt": "Quittung",

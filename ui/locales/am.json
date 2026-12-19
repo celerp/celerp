@@ -2652,6 +2652,7 @@
   "documents.credit_total": "ክሬዲት ጠቅላላ: {amount}",
   "documents.custom_address": "ብጁ: {address}",
   "documents.customer_note_placeholder": "ማስታወሻ ወደ የእርስዎ ደንበኛ ያክሉ",
+  "documents.vendor_note_placeholder": "ለአቅራቢዎ ማስታወሻ ያክሉ",
   "documents.description_placeholder": "መግለጫ…",
   "documents.doc_list": "የዋጋ ጥቅስ",
   "documents.doc_receipt": "የክፍያ ደረሰኝ",

@@ -83,3 +83,21 @@ async def test_viewer_may_not_return(client, session, auth):
     r = await client.post(f"/docs/{po}/return-items", headers={"Authorization": f"Bearer {viewer}"},
                           json={"items": [{"item_id": lot, "quantity_returned": 1}]})
     assert r.status_code == 403, r.text
+
+
+@pytest.mark.asyncio
+async def test_lines_sharing_a_lot_each_count_their_own_returns(client, session, auth):
+    """Two lines of one product can land in one lot; what went back is counted once, not per line."""
+    sku = f"RET-{uuid.uuid4().hex[:6]}"
+    po = await _doc(client, auth, "purchase_order", [
+        {"sku": sku, "name": "Beads", "quantity": 4, "unit_price": 5.0},
+        {"sku": sku, "name": "Beads", "quantity": 6, "unit_price": 5.0}])
+    for index, qty in ((0, 4), (1, 6)):
+        r = await _receive(client, auth, po, {"po_line_index": index, "sku": sku, "name": "Beads", "quantity_received": qty})
+        assert r.status_code == 200, r.text
+    lot = (await _state(session, auth, po))["received_item_ids"][0]
+    assert (await _return(client, auth, po, lot, 3)).status_code == 200
+    lines = (await client.get(f"/docs/{po}", headers=auth["headers"])).json()["line_items"]
+    traced = [l for l in lines if "quantity_sent_back" in l]
+    assert sum(l["quantity_sent_back"] for l in traced) == 3
+    assert [l["quantity_brought_in"] for l in traced] == [4, 6][:len(traced)]

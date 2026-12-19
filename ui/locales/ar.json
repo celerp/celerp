@@ -2424,6 +2424,7 @@
   "documents.credit_total": "إجمالي الائتمان: {amount}",
   "documents.custom_address": "مخصص: {address}",
   "documents.customer_note_placeholder": "إضافة ملاحظة إلى عميلك",
+  "documents.vendor_note_placeholder": "أضف ملاحظة إلى المورّد",
   "documents.description_placeholder": "الوصف…",
   "documents.doc_list": "عرض سعر",
   "documents.doc_receipt": "الإيصال",

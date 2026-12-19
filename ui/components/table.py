@@ -742,7 +742,8 @@ def empty_state_cta(
         elif action_url:
             inner.append(A(*label, href=safe_url(action_url), cls="empty-state-cta-btn"))
     if more:
-        inner.append(Div(inner.pop(), *more, cls="empty-state-cta-actions"))
+        button = (inner.pop(),) if action_label and action_url else ()
+        inner.append(Div(*button, *more, cls="empty-state-cta-actions"))
     return Div(*inner, cls="empty-state-cta")
 
 

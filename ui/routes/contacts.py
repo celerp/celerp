@@ -724,7 +724,7 @@ def _contacts_content(
     return Div(
         own_note,
         table_content,
-        Div(Div(Span(t("documents.doc_type_count", type=display_enum(contact_type, "contact_type"), count=total),
+        Div(Div(Span(t("label.list_count", label=t("nav.customers" if contact_type == "customer" else "nav.vendors"), count=total),
                      cls="doc-summary-item"), cls="doc-summary list-footer-totals"),
             list_selection_line([]),
             pagination(page, total, per_page, base_url,

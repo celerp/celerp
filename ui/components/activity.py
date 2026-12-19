@@ -1500,8 +1500,9 @@ def filter_history(rows: list[dict], filters: dict | None) -> list[dict]:
 
 
 def quiet_history(rows: list[dict]) -> list[dict]:
-    """A History's rows as read: an update that changed no field, and a row repeating the one
-    before it (same maker, event and change), are left out. Display only; the ledger keeps all."""
+    """A History's rows as read: an update that changed no field, and an update repeating the one
+    before it (same maker and change), are left out. Any other event happened each time it is
+    recorded (two equal payments are two payments). Display only; the ledger keeps all."""
     out: list[dict] = []
     prev = None
     for r in rows:
@@ -1510,7 +1511,7 @@ def quiet_history(rows: list[dict]) -> list[dict]:
         # The field text too: a module's field may read as a whole sentence with no old or new value.
         key = (r.get("who"), r.get("event"), r.get("field_key"), str(r.get("field")), str(r.get("old")),
                str(r.get("new")))
-        if key == prev:
+        if key == prev and r.get("event_type", "").endswith("updated"):
             continue
         prev = key
         out.append(r)

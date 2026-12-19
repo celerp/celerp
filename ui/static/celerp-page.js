@@ -475,9 +475,12 @@
   }
   function initAll() {
     document.querySelectorAll('[data-detail-views]').forEach(init);
-    if (location.hash) openTarget(location.hash.slice(1));
   }
-  document.addEventListener('DOMContentLoaded', initAll);
+  // The address's target opens once, as the page loads: a later swap leaves the reader where they are.
+  document.addEventListener('DOMContentLoaded', function () {
+    initAll();
+    if (location.hash) openTarget(location.hash.slice(1));
+  });
   document.addEventListener('htmx:afterSettle', function (ev) {
     initAll();
     // A lazy pane fills its tab's count once its content arrives.
@@ -589,7 +592,8 @@
       var by = {};
       rows.forEach(function (r) {
         var v = parseFloat(r[s.field]);
-        if (!isFinite(v) || !v) return;
+        // A row in another currency is left out, as the status cards' totals leave it out.
+        if (!isFinite(v) || !v || (s.money && r.foreign)) return;
         var unit = s.unit ? (r[s.unit] || '') : '';
         by[unit] = (by[unit] || 0) + v;
       });
