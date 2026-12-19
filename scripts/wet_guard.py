@@ -88,6 +88,7 @@ import sys
 import time
 import traceback
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -401,41 +402,89 @@ def _git(root: Path, *args, data: bytes | None = None, ok=(0,)) -> str:
     return run.stdout.decode("utf-8", "replace")
 
 
+class _Objects:
+    """One ``git cat-file --batch`` process for the checkout at ``root``: every object a check
+    reads and every ref it looks up goes through it, one name at a time, so a check starts one
+    reader however many files it reads at however many commits."""
+
+    def __init__(self, root: Path):
+        try:
+            self.run = subprocess.Popen(["git", "cat-file", "--batch"], cwd=root, stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            raise GuardError(f"git could not run: {exc}") from None
+
+    def get(self, name: str) -> tuple[str, str, bytes] | None:
+        """(id, type, content) of the object ``name`` (any revision syntax) names, or None
+        where there is none."""
+        if "\n" in name:
+            return None
+        try:
+            self.run.stdin.write(f"{name}\n".encode())
+            self.run.stdin.flush()
+            header = self.run.stdout.readline().split()
+        except OSError:
+            header = []
+        if not header:
+            raise GuardError(f"git cat-file stopped reading at {name}")
+        if len(header) != 3 or not header[2].isdigit():  # "<name> missing" or "<name> ambiguous"
+            return None
+        data = self.run.stdout.read(int(header[2]) + 1)[:-1]
+        return header[0].decode(), header[1].decode(), data
+
+    def close(self) -> None:
+        try:
+            self.run.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.run.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            self.run.kill()
+            self.run.wait()
+        self.run.stdout.close()
+
+
+_READERS: dict[Path, _Objects] = {}
+
+
+@contextmanager
+def one_reader(root: Path):
+    """Shares one object reader among every git read of ``root`` made inside it (one check);
+    a read outside any has its own for its length."""
+    if root in _READERS:
+        yield _READERS[root]
+        return
+    reader = _READERS[root] = _Objects(root)
+    try:
+        yield reader
+    finally:
+        del _READERS[root]
+        reader.close()
+
+
+def _object(root: Path, name: str) -> tuple[str, str, bytes] | None:
+    with one_reader(root) as reader:
+        return reader.get(name)
+
+
 def _show(root: Path, ref: str, rel: str) -> str | None:
     """``rel`` (relative to ``root``) as it is at ``ref``, or None where it is not."""
     try:
-        run = subprocess.run(["git", "show", f"{ref}:./{rel}"], cwd=root, capture_output=True)
-        return run.stdout.decode("utf-8") if run.returncode == 0 else None
-    except (OSError, UnicodeDecodeError):
+        found = _object(root, f"{ref}:./{rel}")
+        return found[2].decode("utf-8") if found and found[1] == "blob" else None
+    except (GuardError, UnicodeDecodeError):
         return None
 
 
 def blobs(root: Path, ref: str, rels) -> dict[str, bytes]:
-    """{rel: content} of each of ``rels`` (relative to ``root``) that ``ref`` has, read with one
-    ls-tree and one cat-file per 500 paths."""
-    rels = sorted(set(rels))
-    ids: dict[str, str] = {}
-    for i in range(0, len(rels), 500):
-        for line in _git(root, "ls-tree", "-z", "-r", ref, "--", *rels[i:i + 500]).split("\0"):
-            meta, _, rel = line.partition("\t")
-            if rel and meta.split(" ")[1:2] == ["blob"]:
-                ids[rel] = meta.split(" ")[2]
-    if not ids:
-        return {}
-    try:
-        run = subprocess.run(["git", "cat-file", "--batch"], cwd=root, capture_output=True,
-                             input="".join(f"{sha}\n" for sha in ids.values()).encode())
-    except OSError as exc:
-        raise GuardError(f"git could not run: {exc}") from None
-    out, data, at = {}, run.stdout, 0
-    for rel, sha in ids.items():
-        end = data.index(b"\n", at)
-        header = data[at:end].split()
-        if len(header) != 3:
-            raise GuardError(f"git cat-file could not read {rel} at {ref}")
-        size = int(header[2])
-        out[rel] = data[end + 1:end + 1 + size]
-        at = end + 2 + size
+    """{rel: content} of each of ``rels`` (relative to ``root``) that ``ref`` has."""
+    out = {}
+    with one_reader(root) as reader:
+        for rel in sorted(set(rels)):
+            found = reader.get(f"{ref}:./{rel}")
+            if found and found[1] == "blob":
+                out[rel] = found[2]
     return out
 
 
@@ -1087,8 +1136,12 @@ class Cache:
             return {}
 
     def save(self) -> None:
+        """Writes this run's analyses over what the file holds now, not what it held when this run
+        loaded it, so runs saving one after another keep each other's analyses."""
         if not self.dirty:
             return
+        handle = self._lock(".save.lock")
+        self.reload()
         try:
             kept = {k: v for k, v in self.entries.items() if k not in self.used and self.now - v[0] < CACHE_DAYS * 86400}
         except Exception:
@@ -1106,18 +1159,33 @@ class Cache:
                     old.unlink(missing_ok=True)
         except OSError:
             pass  # an unwritable cache only costs time
+        finally:
+            if handle is not None:
+                handle.close()
 
-    def cold(self):
-        """A lock held while many modules are analysed at once, so parallel cold runs take turns
-        (the later ones then find the analyses cached) instead of each holding them all."""
+    def _lock(self, suffix: str):
+        """The open lock file beside the cache, held until closed; None where it cannot be taken
+        (no flock, an unwritable cache directory), which only costs time."""
         try:
             import fcntl
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            handle = open(self.path.with_suffix(".lock"), "w")
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            handle = open(self.path.with_suffix(suffix), "w")
         except (ImportError, OSError):
             return None
-        self.reload()
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        except OSError:
+            handle.close()
+            return None
+        return handle
+
+    def cold(self):
+        """A lock held while many modules are analysed at once, so parallel cold runs take turns
+        (the later ones then find the analyses cached) instead of each holding them all. Saving
+        takes its own lock, since a cold run saves while it holds this one."""
+        handle = self._lock(".lock")
+        if handle is not None:
+            self.reload()
         return handle
 
 
@@ -1612,9 +1680,10 @@ def grown_problems(before: dict, now: dict, moved: dict) -> tuple[list[str], lis
 
 def _resolve(root: Path, ref: str) -> str | None:
     try:
-        return _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip() or None
+        found = _object(root, f"{ref}^{{commit}}")
     except GuardError:
         return None
+    return found[0] if found and found[1] == "commit" else None
 
 
 def _merge_base(root: Path, ref: str) -> str | None:
@@ -1663,48 +1732,51 @@ def _judged(problems: list[str], edited: list[str], notices: list[str]) -> list[
 
 def diff_problems(cfg: Config, merge_base: str) -> tuple[Scan, list[str], list[str]]:
     """(scan, problems, notes) of the change since ``merge_base``."""
-    main = _main_ref(cfg, merge_base)
-    before = _before(cfg, merge_base)
-    now = load_baseline(cfg)
-    found = scan(cfg, exempt=now["exemptions"])
-    touched, moved = changes(cfg, found, merge_base, main)
-    then = _calls_at(cfg, found, merge_base, touched, before)
-    edited, notices = edit_problems(found, touched, before, cfg, then, now["exemptions"])
-    problems = edited + new_problems(found.copies(), found.hits, touched, now, _members(before), moved, cfg,
-                                     found.references, found.by_place)
-    notes = []
-    if _show(cfg.root, merge_base, CONFIG_NAME) is None:
-        grown = []
-        size = len(_members(now)) + len(now["exemptions"])
-        notes.append(f"the guard is new at the merge base: its first baseline ({size} known copies) is taken as written")
-    else:
-        grown, added = grown_problems(before, now, moved)
-        notes += added
-    notes += exemption_notes(now)
-    if not problems + grown:
-        stale = check_problems({**compare(found, now, cfg), "new_groups": [], "new_hits": []}, cfg)
-        notes += [f"reminder: {line}" for line in stale]
-    return found, problems + grown, notes + _judged(problems + grown, edited, notices)
+    with one_reader(cfg.root):
+        main = _main_ref(cfg, merge_base)
+        before = _before(cfg, merge_base)
+        now = load_baseline(cfg)
+        found = scan(cfg, exempt=now["exemptions"])
+        touched, moved = changes(cfg, found, merge_base, main)
+        then = _calls_at(cfg, found, merge_base, touched, before)
+        edited, notices = edit_problems(found, touched, before, cfg, then, now["exemptions"])
+        problems = edited + new_problems(found.copies(), found.hits, touched, now, _members(before), moved, cfg,
+                                         found.references, found.by_place)
+        notes = []
+        if _show(cfg.root, merge_base, CONFIG_NAME) is None:
+            grown = []
+            size = len(_members(now)) + len(now["exemptions"])
+            notes.append(f"the guard is new at the merge base: its first baseline ({size} known copies) is taken "
+                         "as written")
+        else:
+            grown, added = grown_problems(before, now, moved)
+            notes += added
+        notes += exemption_notes(now)
+        if not problems + grown:
+            stale = check_problems({**compare(found, now, cfg), "new_groups": [], "new_hits": []}, cfg)
+            notes += [f"reminder: {line}" for line in stale]
+        return found, problems + grown, notes + _judged(problems + grown, edited, notices)
 
 
 def file_problems(cfg: Config, rel: str) -> tuple[Scan, list[str], list[str]]:
     """(scan, problems, notes) of one file against the rest of the source, judged as --diff
     judges the change since the merge base with origin/main (HEAD without one)."""
-    base = _merge_base(cfg.root, "origin/main") or _resolve(cfg.root, "HEAD")
-    before, now = _before(cfg, base), load_baseline(cfg)
-    functions, references, unreadable, cache = read_sources(cfg, extra=(rel,))
-    notes = [f"skipped {r}, it does not read or parse ({why})" for r, why in unreadable]
-    found = Scan(_exempted(functions, set(now["exemptions"])), [], references, cache)
-    targets = [f for f in found.functions if f.place.startswith(f"{rel}::")]
-    places = {t.place for t in targets}
-    touched = changes(cfg, found, base, _main_ref(cfg, base), rel)[0] & places if base else places
-    moved = baseline_moves(cfg, found, before, base, places)
-    edited, notices = edit_problems(found, touched, before, cfg, _calls_at(cfg, found, base, touched, before),
-                                    now["exemptions"])
-    problems = edited + new_problems(
-        partners(targets, found.functions, cfg), {t.place: t.job for t in targets if t.job}, touched,
-        now, _members(before), moved, cfg, references, found.by_place)
-    return found, problems, notes + _judged(problems, edited, notices)
+    with one_reader(cfg.root):
+        base = _merge_base(cfg.root, "origin/main") or _resolve(cfg.root, "HEAD")
+        before, now = _before(cfg, base), load_baseline(cfg)
+        functions, references, unreadable, cache = read_sources(cfg, extra=(rel,))
+        notes = [f"skipped {r}, it does not read or parse ({why})" for r, why in unreadable]
+        found = Scan(_exempted(functions, set(now["exemptions"])), [], references, cache)
+        targets = [f for f in found.functions if f.place.startswith(f"{rel}::")]
+        places = {t.place for t in targets}
+        touched = changes(cfg, found, base, _main_ref(cfg, base), rel)[0] & places if base else places
+        moved = baseline_moves(cfg, found, before, base, places)
+        edited, notices = edit_problems(found, touched, before, cfg, _calls_at(cfg, found, base, touched, before),
+                                        now["exemptions"])
+        problems = edited + new_problems(
+            partners(targets, found.functions, cfg), {t.place: t.job for t in targets if t.job}, touched,
+            now, _members(before), moved, cfg, references, found.by_place)
+        return found, problems, notes + _judged(problems, edited, notices)
 
 
 def _run(argv: list[str]) -> int:
@@ -1732,27 +1804,28 @@ def _run(argv: list[str]) -> int:
         print(f"wet_guard: {args.file or 'this directory'} is not covered by a {CONFIG_NAME}, nothing to check",
               file=sys.stderr)
         return 0
-    notes: list[str] = []
-    if rel:
-        found, problems, notes = file_problems(cfg, rel)
-    elif args.diff:
-        if _resolve(root, args.diff) is None:
-            print(f'wet_guard: notice: the base "{args.diff}" is not a commit in this clone, nothing to judge the '
-                  "change against: fetch it, or name a base that is, and check again", file=sys.stderr)
-            return 0
-        found, problems, notes = diff_problems(cfg, _git(root, "merge-base", args.diff, "HEAD").strip())
-    else:
-        baseline = load_baseline(cfg)
-        found = scan(cfg, exempt=baseline["exemptions"])
-        if args.write_baseline is not None or args.exempt:
-            ref = _merge_base(root, "origin/main") or ("HEAD" if _resolve(root, "HEAD") else None)
-            approval = os.environ.get(cfg.approval_env, "").strip() or None
-            aliases = baseline_moves(cfg, found, baseline, ref)
-            problems = exempt(found, baseline, args.exempt, approval, cfg, aliases) if args.exempt else \
-                write_baseline(found, baseline, approval, cfg, aliases, args.write_baseline)
+    with one_reader(root):
+        notes: list[str] = []
+        if rel:
+            found, problems, notes = file_problems(cfg, rel)
+        elif args.diff:
+            if _resolve(root, args.diff) is None:
+                print(f'wet_guard: notice: the base "{args.diff}" is not a commit in this clone, nothing to judge the '
+                      "change against: fetch it, or name a base that is, and check again", file=sys.stderr)
+                return 0
+            found, problems, notes = diff_problems(cfg, _git(root, "merge-base", args.diff, "HEAD").strip())
         else:
-            problems = check_problems(compare(found, baseline, cfg), cfg)
-            notes = exemption_notes(baseline)
+            baseline = load_baseline(cfg)
+            found = scan(cfg, exempt=baseline["exemptions"])
+            if args.write_baseline is not None or args.exempt:
+                ref = _merge_base(root, "origin/main") or ("HEAD" if _resolve(root, "HEAD") else None)
+                approval = os.environ.get(cfg.approval_env, "").strip() or None
+                aliases = baseline_moves(cfg, found, baseline, ref)
+                problems = exempt(found, baseline, args.exempt, approval, cfg, aliases) if args.exempt else \
+                    write_baseline(found, baseline, approval, cfg, aliases, args.write_baseline)
+            else:
+                problems = check_problems(compare(found, baseline, cfg), cfg)
+                notes = exemption_notes(baseline)
     if found.cache is not None:
         found.cache.save()
     for line in problems:

@@ -1,17 +1,17 @@
 {
-  "celerp-accounting": "efcb12f85c2df9671dfc3170b33e0f13185d3934ae2dcf545cc2280a04303e95",
+  "celerp-accounting": "7f3780723eac808cd9f5ca32901b77192dda918a9f20df120fb23b8d4c8f1004",
   "celerp-admin": "42dd1624fd3dc98311e2d909dd0033e02d770353f359aeecb334587fccfb7b29",
-  "celerp-ai": "a01916cdd3ad464bd138e0857d79630ca7cf7e377e0939c3c4f1a54ebe51c93c",
+  "celerp-ai": "02f10373890d8b7bcbe4f1295f4029997d0951b0b08486d7592a851d332d3849",
   "celerp-backup": "85835a6d75d86854167d1ede3f2b565b9f10b4bfc25ea8669f5be314c2a36197",
-  "celerp-connectors": "4aca706aa76734d62288ca9c22742491f53cbe4bccaf4418b1810a5ac4b9c0ca",
-  "celerp-contacts": "23c53c5f99b50138083c35ee28c3b987ad72242aaa604a8cefcb30ff83c5b509",
-  "celerp-dashboard": "7821fc6f99ab5d36dad0fc1c35d473ac1a9d572434aa0d871f9b53fb9dcd02eb",
-  "celerp-docs": "173eec9598d3957f843b3baf07b212d456b1b2d7b21eeeb7aea3a2ca72d9a8b8",
-  "celerp-fixed-assets": "20623664faedf4ced76c4cef61b1adfbd96654becb0f07393ddcb6c93c706e61",
-  "celerp-inventory": "fb7bfd0188458b47b5e3eeab0021018466826772da12266dbfdc0af33c361eae",
+  "celerp-connectors": "19a87c6b61d611fa6f18d6dbd1603c732b77cbd74401c91f1a56072c0ba6a615",
+  "celerp-contacts": "2f411fb20ace2f44eea5ef05236ce3db862bb3d1d9292f9d635c24a85fd24840",
+  "celerp-dashboard": "909cbce07b6381fc3af961fd75840427f019e509dedbcf62c6a25bb7e5e28c98",
+  "celerp-docs": "4bf37d618e23b4123213d94514f4e8868884d5eb8c1653ea844edff4e10cf5f3",
+  "celerp-fixed-assets": "c4739d5f216317b564c1f2ae1bf1f04899eeeaf667ccd55d4837451cb0f0b912",
+  "celerp-inventory": "555fb8b5283c10288d4bd996c13d049431acf63f82d0bac46d9f16609c97c92b",
   "celerp-labels": "84c1f37e2c6281a9d176b57836048eea25cfa769dce9cc9561295e6e372b4b56",
   "celerp-manufacturing": "53cdd62b455d34828d445b704d79253b31de4913807a652c2bc5e64524f7ca27",
-  "celerp-reports": "f7728ad4386a7461ea8677f219e5b4d307d3c1c872d246c5567612f8d42f2c29",
-  "celerp-subscriptions": "d91a7931cb0bdbc2041dccfb99ec5b618922519571bcca42440e1c4bbd2a8fad",
-  "celerp-verticals": "6857d8ff2c19d3409366e8bfb226772799bd123f5b1602e5d4cc75855c60ea87"
+  "celerp-reports": "91051aace1f2ce879e43e102e4de40e4c4fa991ddaf4d8ddb85e4ebcbefc3798",
+  "celerp-subscriptions": "b5a929813b7d9fae72979bbe1d0b639f697b3eacaac3e722354b616a8535e1f3",
+  "celerp-verticals": "9c41e9c9beb73005c1cf5917b5b9074102f7efebff3d2bb3583f888310498054"
 }

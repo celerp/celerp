@@ -231,6 +231,7 @@ _HELD_WHILE_NOT_CURRENT = {
     "celerp.connectors.outbound_queue.outbound_queue_loop": "outbound_stock_sync",
     "celerp.connectors.daily_scheduler.scheduler_loop_all": "connector_sync",
     "celerp.services.reorder.reorder_alert_loop": "reorder_alerts",
+    "celerp.compliance.scheduler.statutory_loop": "statutory_operations",
 }
 _STARTED_WHEN_CURRENT = ["guard", "on_modules_ready", *_HELD_WHILE_NOT_CURRENT.values()]
 
@@ -309,6 +310,18 @@ async def test_projections_are_rebuilt_before_the_modules_settle_data(monkeypatc
     assert order == _STARTED_WHEN_CURRENT
     assert app.state.data_current is True
     notify.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_boot_stores_the_compliance_fixture_check_for_governed_issue(monkeypatch):
+    """Every start runs the compliance modules' fixture check and keeps its failures where
+    governed issue reads them."""
+    from celerp.compliance import gate
+
+    monkeypatch.setattr(gate, "STARTUP", [])
+    monkeypatch.setattr(gate, "startup_check", lambda: ["celerp_l10n_zz: differs"])
+    await _boot_in_order(monkeypatch, AsyncMock(return_value={"changed": False, "rebuilt": False, "current": True}))
+    assert gate.STARTUP == ["celerp_l10n_zz: differs"]
 
 
 @pytest.mark.asyncio

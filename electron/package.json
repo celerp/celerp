@@ -1,7 +1,7 @@
 {
   "name": "celerp",
   "version": "1.0.0",
-  "description": "Free business software — inventory, invoicing, and operations in one place.",
+  "description": "Free business software - inventory, invoicing, and operations in one place.",
   "main": "main.js",
   "author": {
     "name": "Data Universal Limited",

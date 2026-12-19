@@ -727,8 +727,11 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
         if entry.get("kind") != "conflict" and str(entry.get("entity_id") or "").startswith("doc:") else None)
     holder = Span(" ", A(t("connectors.attention_open_holder", lang, holder=opens[0]),
                          href=safe_url(doc_href(opens[1])))) if opens else Span()
+    label = Strong(str(entry.get("label", record_id)))
+    if entry.get("doc_id"):  # the imported document the reason is about
+        label = A(label, href=safe_url(doc_href(entry["doc_id"])))
     return Li(
-        Strong(str(entry.get("label", record_id))), ": ", refusal_text(entry.get("reason", "")),
+        label, ": ", refusal_text(entry.get("reason", "")),
         holder, locked, action, flash(error) if error else Span(), id=item_id,
     )
 
@@ -2255,24 +2258,23 @@ def setup_routes(app):
 
     async def _set_reconciled(request: Request, platform: str, record_id: str, mark: bool):
         """HTMX: mark or unmark one attention entry as reconciled by hand, then
-        re-render it. WooCommerce orders, the Stripe balance moves Celerp does not post and the
-        Stripe payments no Celerp action can record carry this action."""
+        re-render it. The orders of a store or accounting system, the Stripe balance moves Celerp
+        does not post and the Stripe payments no Celerp action can record carry this action."""
         token = _token(request)
         if not token:
             return Span(t("error.session_expired"), cls="flash flash--warning")
         if (r := await _check_permission(request, "manage_integrations")):
             return r
         from ui import api_client
-        setter = {"woocommerce": api_client.set_woocommerce_order_reconciled,
-                  STRIPE: api_client.set_stripe_balance_move_reconciled if record_id.startswith("txn_")
-                  else api_client.set_stripe_payment_reconciled}.get(platform)
-        if setter is None:
-            return Span(t("connectors.unknown_connector", platform=platform), cls="flash flash--warning")
 
         lang = get_lang(request)
         signature = str((await request.form()).get("signature", "")).strip() if mark else None
         try:
-            result = await setter(token, record_id, signature)
+            if platform == STRIPE:
+                result = await (api_client.set_stripe_balance_move_reconciled if record_id.startswith("txn_")
+                                else api_client.set_stripe_payment_reconciled)(token, record_id, signature)
+            else:
+                result = await api_client.set_order_reconciled(token, platform, record_id, signature)
         except api_client.APIError as exc:
             api_client.raise_if_signed_out(exc)
             entries = await _attention(_request_company_id(request), platform)

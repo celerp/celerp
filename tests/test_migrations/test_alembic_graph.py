@@ -67,7 +67,8 @@ RELEASE_CHAIN = ["p3e4f5a6b7c8", "q4f5a6b7c8d9", "r5g6b7c8d9e0", "s6h7c8d9e0f1",
 # name no invoice, then the indexes a Stripe balance move's source entries are looked up by, then
 # refunds a person applied, then the day a person set for an unmatched payment Stripe never dated,
 # then the card disputes an unmatched payment keeps, then the order of the newest allocation an
-# online payment applied.
+# online payment applied, then dated tax codes, then tax numbers as dated identity rows, then
+# statutory operations, compliance credentials and records with per-period counters.
 SHIPPED_HEAD = "y3p4q5r6s7t8"
 AFTER_SHIPPED = ["x2p3q4r5s6t7", "y3q4r5s6t7u8", "z4r5s6t7u8v9", "a5t6u7v8w9x0", "b6u7v8w9x0y1",
                  "c7v8w9x0y1z2", "d8w9x0y1z2a3", "e9x0y1z2a3b4", "f0y1z2a3b4c5", "g1z2a3b4c5d6",
@@ -77,7 +78,8 @@ AFTER_SHIPPED = ["x2p3q4r5s6t7", "y3q4r5s6t7u8", "z4r5s6t7u8v9", "a5t6u7v8w9x0",
                  "t3u4v5w6x7y8", "u4v5w6x7y8z9", "v5w6x7y8z9a0", "w6x7b8s9l0n1",
                  "x7c8d9e0f1a2", "y8d9e0f1a2b3", "c4d1e7a2f9b3", "e5c2b8d1f4a7", "d5e2f8a3b0c4",
                  "e6f3a9b4c1d5", "f7a4b0c5d2e6", "g9b1c6d3e8f7",
-                 "h1d3e5f7a9b2", "i2e4f6a8b0c3", "j3f5a7c9d1e4"]
+                 "h1d3e5f7a9b2", "i2e4f6a8b0c3", "j3f5a7c9d1e4", "t8k3m5p7q9r2", "u2n6p8r4s1t3",
+                 "v3q7c9s1o2p4"]
 
 # The newest revision a database can already carry from the module and payment work
 # that reaches main before this release.

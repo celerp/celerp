@@ -29,7 +29,7 @@ async def test_invoice_from_300_selected_items_reads_them_in_bulk(ui_client):
     with patch("ui.api_client.get_item", new=per_item), \
          patch("ui.api_client.get_items_metadata", new=bulk), \
          patch("ui.api_client.create_doc", new=create), \
-         patch("ui.routes.documents._new_line_taxes", new=AsyncMock(return_value=None)):
+         patch("ui.routes.documents._new_line_taxes", new=AsyncMock(return_value=lambda item: None)):
         r = await ui_client.post("/docs/from-items/new", data={"selected": list(items)})
     assert create.await_count == 1, r.text[:300]
     assert per_item.await_count == 0, f"{per_item.await_count} sequential GET /items/{{id}} for 300 selected items"
@@ -41,6 +41,6 @@ async def test_a_selection_with_a_missing_item_creates_nothing(ui_client):
     ui_client.cookies.update({"celerp_token": make_test_token(role="owner")})
     with patch("ui.api_client.get_items_metadata", new=AsyncMock(return_value=items)), \
          patch("ui.api_client.create_doc", new=create), \
-         patch("ui.routes.documents._new_line_taxes", new=AsyncMock(return_value=None)):
+         patch("ui.routes.documents._new_line_taxes", new=AsyncMock(return_value=lambda item: None)):
         await ui_client.post("/docs/from-items/new", data={"selected": ["item:1", "item:gone"]})
     assert create.await_count == 0

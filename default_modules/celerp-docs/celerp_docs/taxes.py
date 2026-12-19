@@ -4,49 +4,49 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from pydantic import BaseModel
-
+from celerp.localization.taxcodes import LineTaxSnapshot, combined_fraction, tax_share
 from celerp.services.money import money_total, round_money, to_decimal, to_stored_float
-from celerp.schemas.numbers import FiniteFloat
-
-
-class TaxApplication(BaseModel):
-    code: str            # references company tax registry by name
-    rate: FiniteFloat          # rate snapshot at doc creation time
-    amount: FiniteFloat = 0.0  # computed signed amount (+liability / -offset like WHT); server recomputes if 0
-    order: int = 0       # sequencing for stacking
-    is_compound: bool = False  # if True: applies to (base + sum of preceding tax amounts)
-    label: str = ""      # optional display override; if empty, derived from code or "Tax"
+from celerp.tax_regimes import charged
 
 
 def compute_tax_amounts(
-    taxes: list[TaxApplication],
+    taxes: list[LineTaxSnapshot],
     base: float,
     currency: str = "USD",
-) -> list[TaxApplication]:
-    """Recompute tax amounts in order, respecting is_compound.
+    *,
+    inclusive: bool = False,
+) -> list[LineTaxSnapshot]:
+    """Compute each tax's amount in ``order``: round(rate% of its base, currency_dp), its base
+    being its ``base_fraction`` share (all of it when None) of *base* plus, for an
+    ``is_compound`` tax, the amounts before it. Each result records the base it applied to,
+    rounded, and *inclusive*.
 
-    For each tax (sorted by order):
-    - is_compound=False: amount = round(base * rate / 100, currency_dp)
-    - is_compound=True:  amount = round((base + sum of preceding amounts) * rate / 100, currency_dp)
+    With *inclusive*, *base* is a price that already holds these taxes: the net is *base* over
+    one plus the taxes' combined fraction, rounded, each tax is computed on that net as above, and
+    the last one takes the rounding remainder, so the net and the amounts add up to *base*
+    exactly (107.00 at 7% is 100.00 plus 7.00).
 
-    Amounts provided by the caller (non-zero) are kept as-is (caller override).
-    Returns a new list with amounts filled in.
+    A self-assessed tax (not charged) is computed on the net the same way, but the price never
+    holds it and no tax after it compounds on it.
     """
-    sorted_taxes = sorted(taxes, key=lambda t: t.order)
-    result: list[TaxApplication] = []
-    running_tax_total = Decimal(0)
-    base_d = to_decimal(base)
-
-    for item in sorted_taxes:
-        if item.amount != 0.0:
-            # Caller provided explicit amount - trust it
-            result.append(item)
-            running_tax_total = money_total((running_tax_total, to_decimal(item.amount)))
-        else:
-            tax_base = (base_d + running_tax_total) if item.is_compound else base_d
-            amount = round_money(tax_base * to_decimal(item.rate) / 100, currency)
-            result.append(item.model_copy(update={"amount": to_stored_float(amount)}))
-            running_tax_total = money_total((running_tax_total, amount))
-
+    ordered = sorted(taxes, key=lambda t: t.order)
+    base_d = round_money(to_decimal(base), currency)
+    if inclusive and ordered:
+        base_d = round_money(base_d / (1 + combined_fraction(ordered)), currency)
+    result: list[LineTaxSnapshot] = []
+    running = Decimal(0)
+    last_charged = None
+    for item in ordered:
+        tax_base = (base_d + running if item.is_compound else base_d) * tax_share(item.base_fraction)
+        amount = round_money(tax_base * to_decimal(item.rate) / 100, currency)
+        result.append(item.model_copy(update={"amount": to_stored_float(amount),
+                                              "base": to_stored_float(round_money(tax_base, currency)),
+                                              "inclusive": inclusive}))
+        if charged(item):
+            running = money_total((running, amount))
+            last_charged = len(result) - 1
+    if inclusive and last_charged is not None:
+        remainder = round_money(to_decimal(base), currency) - base_d - running
+        last = result[last_charged]
+        result[last_charged] = last.model_copy(update={"amount": to_stored_float(to_decimal(last.amount) + remainder)})
     return result

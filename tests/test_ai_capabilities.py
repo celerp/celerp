@@ -908,7 +908,7 @@ def test_unknown_exclusion_reason_is_refused():
     assert agent_markers.agent_excluded("session") == {"x-celerp-agent-excluded": "session"}
     assert set(agent_markers.AGENT_EXCLUSIONS) == {
         "session", "internal", "public", "machine", "secret", "claim_step", "company", "switch",
-        "no_company", "installation", "assistant",
+        "no_company", "installation", "authority_statement", "assistant",
     }
     assert all(reason.strip().endswith(".") for reason in agent_markers.AGENT_EXCLUSIONS.values())
     with pytest.raises(ValueError):
@@ -1046,6 +1046,8 @@ _READS_WITHOUT_CARD = {
     ("POST", "/items/merge/preview"): "shows what a merge of the named items would produce; merges nothing",
     ("POST", "/accounting/accounts/import/preview"): "checks chart of accounts rows; saves nothing",
     ("POST", "/accounting/reconciliation/statement-preview/{job_id}"): "re-checks a reading job's statements with edits; imports nothing",
+    ("POST", "/settings/taxes/cash-basis/preview"): "lists the documents whose cash-basis tax would be posted at the cut-off; posts nothing",
+    ("POST", "/settings/taxes/localization/preview"): "lists what a country pack update would change in the tax list; saves nothing",
 }
 
 
@@ -1407,7 +1409,7 @@ def test_every_download_tool_names_a_ui_route():
             raise AssertionError(f"{path}: download link {link!r} is not a UI route")
         assert set(re.findall(r"\{([^}]+)\}", link)) <= set(re.findall(r"\{([^}]+)\}", path)), path
     compiled = {c["path"] for c in ai_tools.compile_agent_capabilities(app, {}).values()}
-    assert len(downloads) == 21
+    assert len(downloads) == 24
     assert set(downloads) <= compiled
 
 

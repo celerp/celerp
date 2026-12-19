@@ -1,0 +1,31 @@
+{
+  "id": "core.settings-withholding-corrections",
+  "title": "Correct withholding on older bills",
+  "summary": "Correct bills from before tax codes that counted withheld tax as less input tax.",
+  "keywords": ["withholding", "withheld tax", "input tax", "bill correction", "tax upgrade"],
+  "routes": ["/settings/taxes/withholding-corrections"],
+  "permission": "manage_accounting",
+  "order": 14,
+  "checked": "156f88bd50728f5b033592e5bc2eed6ba95b94627a9882cb04dfb574d06a6b14",
+  "steps": [
+    {
+      "text": "{title} lists bills from before tax codes that counted withheld tax as less input tax. The dashboard links here while any bills are waiting.",
+      "labels": {"title": "page.withholding_corrections"},
+      "image": "img/settings-withholding-corrections-1.webp",
+      "capture": {"route": "/settings/taxes/withholding-corrections", "selector": "main", "actions": [], "evidence": ["{title}"]}
+    },
+    {
+      "text": "Tick the bills, choose a date in an open period and click {post}. Each correction moves the withheld tax out of input tax into withheld tax payable, and the bill moves to {done}.",
+      "labels": {"post": "tax.corrections_post", "done": "tax.corrections_done"},
+      "image": "img/settings-withholding-corrections-2.webp",
+      "capture": {"route": "/settings/taxes/withholding-corrections", "selector": "main", "actions": [{"click": "#corrections-waiting .bulk-select"}], "evidence": ["{done}", "#corrections-waiting .bulk-select:checked"]}
+    },
+    {
+      "text": "To reverse a correction, tick the bill under {done} and click {undo}. The bill goes back on the list.",
+      "labels": {"done": "tax.corrections_done", "undo": "btn.undo"},
+      "image": "img/settings-withholding-corrections-3.webp",
+      "capture": {"route": "/settings/taxes/withholding-corrections", "selector": "main", "actions": [{"click": "#corrections-done .bulk-select"}], "evidence": ["{done}", "#corrections-done .bulk-select:checked"]}
+    }
+  ],
+  "related": ["core.tax-returns"]
+}

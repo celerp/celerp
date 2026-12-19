@@ -6,6 +6,8 @@ from __future__ import annotations
 import pytest
 from decimal import Decimal
 
+from test_helpers import rate_today, save_taxes
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -166,13 +168,13 @@ async def test_tax_rates_patch(client):
         {"name": "VAT 10%", "rate": 10.0, "tax_type": "both", "is_default": True, "description": "Custom VAT"},
         {"name": "Zero Rated", "rate": 0.0, "tax_type": "sales", "is_default": False, "description": ""},
     ]
-    r = await client.patch("/companies/me/taxes", headers=_auth(token), json={"taxes": new_taxes})
+    r = await save_taxes(client, _auth(token), new_taxes)
     assert r.status_code == 200
 
     r2 = await client.get("/companies/me/taxes", headers=_auth(token))
     taxes = r2.json()
     assert len(taxes) == 2
-    assert taxes[0]["rate"] == 10.0
+    assert rate_today(taxes[0]) == 10.0
     assert taxes[1]["name"] == "Zero Rated"
 
 
@@ -413,7 +415,7 @@ async def test_tax_rate_has_new_fields(client):
             "default_order": 1,
         },
     ]
-    r = await client.patch("/companies/me/taxes", headers=_auth(token), json={"taxes": new_taxes})
+    r = await save_taxes(client, _auth(token), new_taxes)
     assert r.status_code == 200
 
     r2 = await client.get("/companies/me/taxes", headers=_auth(token))
@@ -593,14 +595,8 @@ async def test_non_compound_doc_taxes_both_apply_to_base(client):
 
 @pytest.mark.asyncio
 async def test_negative_wht_doc_tax(client):
-    """Negative (offset) doc tax on a purchase bill - withholding tax reduces net payable.
-    A sale cannot carry it (tests/test_routers/test_tax_side.py).
-
-    Setup: subtotal = 1000
-      VAT 7%: +70.0
-      WHT -3%: is_compound=False, amount=0 → server computes -30.0
-    Total = 1000 + 70 - 30 = 1040
-    """
+    """A negative document tax on a purchase bill is refused: tax withheld from a supplier is a
+    withholding code with a positive rate, never a negative one."""
     token = await _register(client, email="wht@test.example")
     payload = {
         "doc_type": "bill",
@@ -611,23 +607,20 @@ async def test_negative_wht_doc_tax(client):
         ],
     }
     r = await client.post("/docs", headers=_auth(token), json=payload)
-    assert r.status_code == 200
-    doc = (await client.get(f"/docs/{r.json()['id']}", headers=_auth(token))).json()
-
-    taxes = {t["code"]: t for t in doc["doc_taxes"]}
-    assert taxes["WHT"]["amount"] == pytest.approx(-30.0, abs=0.01)
-    assert doc["total"] == pytest.approx(1040.0, abs=0.01)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "documents.err_tax_negative"
 
 
 @pytest.mark.asyncio
 async def test_compute_tax_amounts_unit(client):
     """Unit test for compute_tax_amounts helper directly."""
-    from celerp_docs.taxes import TaxApplication, compute_tax_amounts
+    from celerp.localization.taxcodes import LineTaxSnapshot
+    from celerp_docs.taxes import compute_tax_amounts
 
     taxes = [
-        TaxApplication(code="GST", rate=5.0, amount=0.0, order=0, is_compound=False),
-        TaxApplication(code="QST", rate=9.975, amount=0.0, order=1, is_compound=True),
-        TaxApplication(code="WHT", rate=-3.0, amount=0.0, order=2, is_compound=False),
+        LineTaxSnapshot(code="GST", rate=5.0, amount=0.0, order=0, is_compound=False),
+        LineTaxSnapshot(code="QST", rate=9.975, amount=0.0, order=1, is_compound=True),
+        LineTaxSnapshot(code="WHT", rate=-3.0, amount=0.0, order=2, is_compound=False),
     ]
     result = compute_tax_amounts(taxes, base=1000.0)
 
@@ -636,108 +629,18 @@ async def test_compute_tax_amounts_unit(client):
     assert result[2].amount == pytest.approx(-30.0, abs=0.01)      # WHT: 1000 * -3%
 
 
-@pytest.mark.asyncio
-async def test_caller_provided_amount_not_overridden(client):
-    """Explicit non-zero amount from caller is kept as-is, not recomputed."""
-    from celerp_docs.taxes import TaxApplication, compute_tax_amounts
+def test_compute_tax_amounts_inclusive_rounding_remainder():
+    """Taxes a price already holds add up to that price exactly: the last charged tax takes the
+    rounding remainder, and a price holding only a self-assessed tax keeps its net whole."""
+    from celerp.localization.taxcodes import LineTaxSnapshot
+    from celerp_docs.taxes import compute_tax_amounts
 
-    taxes = [
-        TaxApplication(code="Special", rate=10.0, amount=999.0, order=0, is_compound=False),
-    ]
-    result = compute_tax_amounts(taxes, base=1000.0)
-    # rate would give 100, but caller said 999 — trust the caller
-    assert result[0].amount == 999.0
+    two = [LineTaxSnapshot(code="A", rate=5.0, order=0), LineTaxSnapshot(code="B", rate=5.0, order=1)]
+    result = compute_tax_amounts(two, base=1.0, inclusive=True)
+    assert [(r.base, r.amount) for r in result] == [(0.91, 0.05), (0.91, 0.04)]
 
-
-# ---------------------------------------------------------------------------
-# Tax regime auto-seeding via default location
-# ---------------------------------------------------------------------------
-
-@pytest.mark.asyncio
-async def test_default_location_with_country_seeds_taxes(client):
-    """Creating a default location with a known country seeds correct tax regime."""
-    from celerp.tax_regimes import get_regime
-    regime = get_regime("AU")
-    token = await _register(client, email="regime_au_new@test.example")
-    r = await client.post("/companies/me/locations", headers=_auth(token), json={
-        "name": "HQ", "type": "warehouse", "is_default": True,
-        "address": {"country": "AU", "city": "Sydney"},
-    })
-    assert r.status_code == 200
-
-    taxes = (await client.get("/companies/me/taxes", headers=_auth(token))).json()
-    assert [t["name"] for t in taxes] == [t["name"] for t in regime["taxes"]]
-
-    me = (await client.get("/companies/me", headers=_auth(token))).json()
-    assert me["settings"]["currency"] == regime["currency"]
+    rc = [LineTaxSnapshot(code="RC", rate=5.0, category="reverse_charge")]
+    [only] = compute_tax_amounts(rc, base=1.0, inclusive=True)
+    assert (only.base, only.amount) == (1.0, 0.05)
 
 
-@pytest.mark.asyncio
-async def test_patch_location_country_seeds_taxes(client):
-    """Patching an existing default location to add a country triggers re-seed."""
-    token = await _register(client, email="regime_au@test.example")
-    loc_id = (await client.post("/companies/me/locations", headers=_auth(token), json={
-        "name": "Warehouse", "type": "warehouse", "is_default": True,
-    })).json()["id"]
-
-    await client.patch(f"/companies/me/locations/{loc_id}", headers=_auth(token), json={
-        "address": {"country": "AU"},
-    })
-
-    taxes = (await client.get("/companies/me/taxes", headers=_auth(token))).json()
-    assert any(t["name"] == "GST 10%" for t in taxes)
-    me = (await client.get("/companies/me", headers=_auth(token))).json()
-    assert me["settings"]["currency"] == "AUD"
-
-
-@pytest.mark.asyncio
-async def test_non_default_location_does_not_seed_taxes(client):
-    """A non-default location with a country does NOT trigger re-seed."""
-    token = await _register(client, email="regime_nontrigger@test.example")
-    await client.post("/companies/me/locations", headers=_auth(token), json={
-        "name": "Remote", "type": "warehouse", "is_default": False,
-        "address": {"country": "GB"},
-    })
-
-    taxes = (await client.get("/companies/me/taxes", headers=_auth(token))).json()
-    # Should still be generic default, not GB VAT
-    assert not any(t["name"] == "VAT 20%" for t in taxes)
-
-
-@pytest.mark.asyncio
-async def test_customised_taxes_not_overwritten_by_location(client):
-    """If user already customised taxes, location country change does NOT overwrite."""
-    token = await _register(client, email="regime_custom@test.example")
-
-    # Customise taxes first
-    await client.patch("/companies/me/taxes", headers=_auth(token), json={
-        "taxes": [{"name": "My Special Tax", "rate": 13.0, "tax_type": "both",
-                   "is_default": True, "description": "", "is_compound": False, "default_order": 0}]
-    })
-
-    # Now create a default location with a country
-    await client.post("/companies/me/locations", headers=_auth(token), json={
-        "name": "HQ", "type": "warehouse", "is_default": True,
-        "address": {"country": "TH"},
-    })
-
-    taxes = (await client.get("/companies/me/taxes", headers=_auth(token))).json()
-    names = {t["name"] for t in taxes}
-    # Custom tax preserved, TH regime NOT applied
-    assert "My Special Tax" in names
-    assert "VAT 7%" not in names
-
-
-@pytest.mark.asyncio
-async def test_unknown_country_falls_back_to_default(client):
-    """Unknown country code falls back to _default regime (placeholder tax, USD)."""
-    token = await _register(client, email="regime_unknown@test.example")
-    await client.post("/companies/me/locations", headers=_auth(token), json={
-        "name": "HQ", "type": "warehouse", "is_default": True,
-        "address": {"country": "ZZ"},
-    })
-
-    me = (await client.get("/companies/me", headers=_auth(token))).json()
-    assert me["settings"]["currency"] == "USD"
-    taxes = (await client.get("/companies/me/taxes", headers=_auth(token))).json()
-    assert any(t["name"] == "Standard Tax" for t in taxes)

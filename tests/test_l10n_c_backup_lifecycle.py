@@ -1,0 +1,2089 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""A governed company's backups against what it sent to the tax authority. A backup never
+carries statutory operations (they stay with the company that sent them), so a restored copy
+is a company that has sent nothing: a document caught mid-send comes back as the authority
+never saw it. A reset, and a replace (which ends in one), would delete the record of what was
+sent, so either is refused while the company has sent anything."""
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import uuid
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from sqlalchemy import text
+
+from celerp.compliance import operations
+from celerp.services.business_time import business_today
+from company_backup_support import download, read, restore
+from l10n_c_support import COUNTRY_MODULE, data_dir, first_location, governed, store_credential  # noqa: F401 (fixture)
+from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
+from migration_support import code_config, maker, real_client, real_engine  # noqa: F401 (fixture)
+from tax_money_support import ISSUE, doc, get, line, post
+from test_l10n_c_issuance import _authority, _run  # noqa: F401 (autouse fixture)
+from test_l10n_country_update import _apply_country
+from test_money_stock_and_contact_invariants import _auth_company, make_authed_token
+from test_ui import _authed, ui_client  # noqa: F401 (fixture)
+
+
+async def _governed_company(real_engine, real_client, country: str = "zzPH") -> dict:
+    async with maker(real_engine)() as s:
+        auth = await _auth_company(s)
+        await s.execute(text("UPDATE user_companies SET role='owner' WHERE company_id=:c"), {"c": auth["company_id"]})
+        await s.commit()
+        tok = await make_authed_token(s, str(auth["user_id"]), str(auth["company_id"]), "owner")
+    auth.update(tok=tok, headers={"Authorization": f"Bearer {tok}"})
+    await _apply_country(real_client, auth, country)
+    auth["branch_id"] = (await governed(real_client, auth, country))["branch_id"]
+    return auth
+
+
+async def _sending(real_client, auth) -> str:
+    """An invoice sent to the tax authority with no answer yet."""
+    loc = await first_location(real_client, auth)
+    doc_id = await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc)
+    r = await post(real_client, auth, f"/docs/{doc_id}/finalize")
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    return doc_id
+
+
+async def _as(real_engine, auth, company_id) -> dict:
+    async with maker(real_engine)() as s:
+        tok = await make_authed_token(s, str(auth["user_id"]), str(company_id), "owner")
+    return {**auth, "company_id": str(company_id), "tok": tok, "headers": {"Authorization": f"Bearer {tok}"}}
+
+
+async def test_replace_and_reset_refused_once_anything_was_sent(real_engine, real_client, zz_modules, data_dir):
+    auth = await _governed_company(real_engine, real_client)
+    before = await download(real_client, auth["tok"])
+    doc_id = await _sending(real_client, auth)
+    await _run()
+    number = (await get(real_client, auth, doc_id))["ref_id"]
+
+    preview = await read(real_client, auth["tok"], before)
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    r = await real_client.post("/company-backups/replace", headers=auth["headers"], json={
+        "upload_token": body["upload_token"], "mode": "settings", "plan_fingerprint": body["plan_fingerprint"],
+        "company_name": "InvariantCo"})
+    assert r.status_code == 409 and number in r.text and "new company" in r.text, r.text
+    r = await real_client.post("/companies/me/reset", headers=auth["headers"], json={"company_name": "InvariantCo"})
+    assert r.status_code == 409 and number in r.text, r.text
+    async with real_engine.connect() as c:
+        kept = (await c.execute(text("SELECT count(*) FROM statutory_operations WHERE document_id=:d"),
+                                {"d": doc_id})).scalar_one()
+    assert kept > 0
+
+
+async def _issue(real_client, auth):
+    loc = await first_location(real_client, auth)
+    doc_id = await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc)
+    return doc_id, await post(real_client, auth, f"/docs/{doc_id}/finalize")
+
+
+async def _copy(real_engine, real_client, auth, backup) -> dict:
+    """``backup`` restored as a new company, with its tax authority credential stored."""
+    r = await restore(real_client, auth["tok"], backup, mode="new_company")
+    assert r.status_code == 201, r.text
+    copy = await _as(real_engine, auth, r.json()["company_id"])
+    assert (await store_credential(real_client, copy, COUNTRY_MODULE["zzPH"])).status_code == 200
+    return copy
+
+
+def _unconfirmed(r) -> bool:
+    return r.status_code == 409 and r.json()["detail"]["message_key"] == "documents.err_numbering_unconfirmed"
+
+
+async def _dated(real_client, auth, day: dt.date) -> str:
+    loc = await first_location(real_client, auth)
+    return await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc, issue_date=day.isoformat())
+
+
+def _refused(r, key: str) -> bool:
+    return r.status_code == 409 and r.json()["detail"]["message_key"] == key
+
+
+async def _ops(real_engine, company_id) -> list:
+    async with real_engine.connect() as c:
+        return (await c.execute(text(
+            "SELECT operation_id, seq, state, series, prev_hash, record_hash, signature, request_digest "
+            "FROM statutory_operations WHERE company_id=:c ORDER BY id"), {"c": company_id})).all()
+
+
+async def _sent_by(real_engine, company_id) -> int:
+    return len(await _ops(real_engine, company_id))
+
+
+async def _frozen_issue(real_engine, company_id, doc_id) -> dict | None:
+    async with real_engine.connect() as c:
+        state = (await c.execute(text("SELECT state FROM projections WHERE company_id=:c AND entity_id=:d"),
+                                 {"c": company_id, "d": doc_id})).scalar_one()
+    return (state if isinstance(state, dict) else json.loads(state)).get("statutory_issue")
+
+
+async def _in_flight(real_client, auth, kind: str) -> tuple[str, str]:
+    """An invoice with an operation of ``kind`` sent to the tax authority and no answer yet:
+    the document and the operation."""
+    if kind == "invoice":
+        doc_id = await _sending(real_client, auth)
+        return doc_id, (await get(real_client, auth, doc_id))["legal_facts"]["issuing"]
+    doc_id = await _sending(real_client, auth)
+    await _run()
+    if kind == "void":
+        r = await post(real_client, auth, f"/docs/{doc_id}/void", {"reason": "Wrong buyer", "idempotency_key": uuid.uuid4().hex})
+    else:
+        r = await post(real_client, auth, f"/docs/{doc_id}/send", {"sent_via": "einvoice", "idempotency_key": uuid.uuid4().hex})
+    assert r.status_code == 200, r.text
+    return doc_id, r.json()["cancelling" if kind == "void" else "delivery"]
+
+
+async def _again(real_client, copy, doc_id: str, kind: str):
+    """The request that would open the operation of ``kind`` for the document a second time."""
+    if kind == "invoice":
+        return await post(real_client, copy, f"/docs/{doc_id}/finalize")
+    if kind == "void":
+        return await post(real_client, copy, f"/docs/{doc_id}/void", {"reason": "Again", "idempotency_key": uuid.uuid4().hex})
+    return await post(real_client, copy, f"/docs/{doc_id}/send", {"sent_via": "einvoice", "idempotency_key": uuid.uuid4().hex})
+
+
+def _carried(document: dict, kind: str) -> tuple[str, str | None]:
+    """The operation of ``kind`` the document names and the source operation it was restored from."""
+    facts = document["legal_facts"]
+    if kind == "delivery":
+        return facts["delivery"]["operation"], facts["delivery"].get("restored_from")
+    return facts["issuing" if kind == "invoice" else "cancelling"], facts.get("restored_from")
+
+
+# The document once the authority's answer to the carried operation is recorded (outcomes.py).
+_ANSWERED = {
+    ("invoice", "accepted"): lambda d, n: d["status"] != "draft" and d["ref_id"] == n and n not in (d.get("void_numbers") or []),
+    ("invoice", "rejected"): lambda d, n: d["status"] == "draft" and not d.get("legal_facts") and n in d["void_numbers"],
+    ("void", "accepted"): lambda d, n: d["status"] == "void",
+    ("void", "rejected"): lambda d, n: d["status"] != "void" and "cancelling" not in d["legal_facts"]
+    and d["legal_facts"].get("cancel_refused") is not None,
+    ("delivery", "accepted"): lambda d, n: d["legal_facts"]["delivery"]["state"] == "accepted",
+    ("delivery", "rejected"): lambda d, n: d["legal_facts"]["delivery"]["state"] == "rejected",
+}
+
+
+@pytest.mark.parametrize("answer", ["accepted", "rejected"])
+@pytest.mark.parametrize("kind", ["invoice", "void", "delivery"])
+async def test_restored_operation_the_backup_left_unanswered_is_not_sent_again(
+        real_engine, real_client, zz_modules, data_dir, _authority, kind, answer):
+    """An invoice whose issue, cancellation or e-invoice delivery was sent to the tax authority,
+    in a backup taken before the answer came, restored as a new company with the taxpayer's
+    credential and its series confirmed. The authority may hold what was sent, so the copy
+    keeps the invoice's number and carries the operation as its own, awaiting the answer: it
+    sends, numbers or cancels nothing again, and only the answer an admin records settles it,
+    as any answer would. Accepted: the source company is still on the installation and gets
+    its own answer under its own operation. Rejected: the source is gone (disaster recovery)."""
+    auth = await _governed_company(real_engine, real_client)
+    doc_id, source_op = await _in_flight(real_client, auth, kind)
+    sent = await get(real_client, auth, doc_id)
+    number, issue = sent["legal_facts"]["number"], await _frozen_issue(real_engine, auth["company_id"], doc_id)
+    backup = await download(real_client, auth["tok"])
+    if answer == "accepted":
+        await _run()
+    else:
+        async with maker(real_engine)() as s:
+            await s.execute(text("DELETE FROM statutory_operations WHERE company_id=:c"), {"c": auth["company_id"]})
+            await s.commit()
+    copy = await _copy(real_engine, real_client, auth, backup)
+    r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"], json={"confirm": True, "day": ISSUE})
+    assert r.status_code == 200, r.text
+    calls = len(_authority.CALLS)
+
+    restored = await get(real_client, copy, doc_id)
+    op, restored_from = _carried(restored, kind)
+    assert (restored_from, restored["legal_facts"]["number"], restored["status"]) == (source_op, number, sent["status"]), restored
+    assert op != source_op and number not in (restored.get("void_numbers") or []), restored
+    rows = await _ops(real_engine, copy["company_id"])
+    assert [(o.operation_id, o.seq, o.state) for o in rows] == [(op, 1, "outcome_unknown")], rows
+    assert (rows[0].prev_hash, rows[0].record_hash, rows[0].signature) == (None, None, None), rows
+    # What was sent, as the backup holds it: the frozen issue of an invoice not yet posted, none once posted.
+    assert (issue is not None) == (kind == "invoice"), issue
+    assert rows[0].request_digest == (issue and hashlib.sha256(operations.default_hash_input(issue)).hexdigest()), rows
+
+    again = await _again(real_client, copy, doc_id, kind)
+    if kind == "invoice":
+        assert again.status_code == 200 and again.json()["issuing"] == op, again.text
+    else:
+        assert again.status_code == 409, again.text
+    await _run(24 * 60 + 1)
+    assert len(_authority.CALLS) == calls, "the copy sends and queries nothing"
+    assert [(o.operation_id, o.state) for o in await _ops(real_engine, copy["company_id"])] == [(op, "outcome_unknown")]
+    async with maker(real_engine)() as s:
+        assert await operations.chain_breaks(s, uuid.UUID(str(copy["company_id"]))) == []
+        if answer == "accepted":
+            newest = await operations.newest(s, uuid.UUID(str(auth["company_id"])), source_op)
+            assert newest.state in ("accepted", "cancelled"), newest.state
+
+    r = await post(real_client, copy, f"/compliance/operations/{op}/outcome", {"state": answer, "reference": "AUTH-1"})
+    assert r.status_code == 200, r.text
+    answered = await get(real_client, copy, doc_id)
+    assert _ANSWERED[(kind, answer)](answered, number), answered
+    assert "restored_from" not in (answered.get("legal_facts") or {}), answered
+    # A later invoice of the copy starts the copy's own record chain.
+    later, r = await _issue(real_client, copy)
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    rows = await _ops(real_engine, copy["company_id"])
+    assert rows[-1].prev_hash == operations.GENESIS, rows
+    async with maker(real_engine)() as s:
+        assert await operations.chain_breaks(s, uuid.UUID(str(copy["company_id"]))) == []
+    # The source company's own record is untouched.
+    assert (await get(real_client, auth, doc_id))["legal_facts"]["number"] == number
+
+
+@pytest.mark.parametrize("kind", ["invoice", "void", "delivery"])
+async def test_a_copy_of_a_copy_carries_what_neither_had_an_answer_for(
+        real_engine, real_client, zz_modules, data_dir, _authority, kind):
+    """A copy restored from a backup of another copy, taken while the operation the first copy
+    carried still had no answer. The second copy carries it as its own, once, naming the source
+    company's operation where the answer can be looked up; it sends nothing, only the answer an
+    admin records settles it, once however often it is recorded, and neither earlier company
+    changes. An invoice the authority had accepted stays as it was, with nothing carried for it.
+    Whether the source's operation was pending or sent does not matter here: the copy reads only
+    the document, and every carried operation is one with no answer."""
+    auth = await _governed_company(real_engine, real_client)
+    accepted = await _sending(real_client, auth)
+    await _run()
+    doc_id, source_op = await _in_flight(real_client, auth, kind)
+    kept = await get(real_client, auth, accepted)
+    number = (await get(real_client, auth, doc_id))["legal_facts"]["number"]
+    backup = await download(real_client, auth["tok"])
+    await _run()
+    first = await _copy(real_engine, real_client, auth, backup)
+    first_op, _ = _carried(await get(real_client, first, doc_id), kind)
+    copy = await _copy(real_engine, real_client, first, await download(real_client, first["tok"]))
+    before = {c: await _ops(real_engine, c) for c in (auth["company_id"], first["company_id"])}
+    r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"], json={"confirm": True, "day": ISSUE})
+    assert r.status_code == 200, r.text
+    calls = len(_authority.CALLS)
+
+    restored = await get(real_client, copy, doc_id)
+    op, restored_from = _carried(restored, kind)
+    assert (restored_from, restored["legal_facts"]["number"]) == (source_op, number), restored
+    assert op not in (source_op, first_op), restored
+    rows = await _ops(real_engine, copy["company_id"])
+    assert [(o.operation_id, o.state, o.record_hash) for o in rows] == [(op, "outcome_unknown", None)], rows
+    assert (await _again(real_client, copy, doc_id, kind)).status_code == (200 if kind == "invoice" else 409)
+    await _run(24 * 60 + 1)
+    assert len(_authority.CALLS) == calls, "the copy sends and queries nothing"
+
+    other = await post(real_client, first, f"/compliance/operations/{op}/outcome", {"state": "accepted", "reference": "AUTH-1"})
+    assert other.status_code == 404, other.text
+    assert [(o.operation_id, o.state) for o in await _ops(real_engine, copy["company_id"])] == [(op, "outcome_unknown")]
+    outcome = {"state": "accepted", "reference": "AUTH-1"}
+    assert (await post(real_client, copy, f"/compliance/operations/{op}/outcome", outcome)).status_code == 200
+    answered = await get(real_client, copy, doc_id)
+    assert _ANSWERED[(kind, "accepted")](answered, number), answered
+    entries = await _entries(real_engine, copy["company_id"])
+    await post(real_client, copy, f"/compliance/operations/{op}/outcome", outcome)
+    assert (await get(real_client, copy, doc_id), await _entries(real_engine, copy["company_id"])) == (answered, entries)
+    restored = await get(real_client, copy, accepted)
+    assert (restored["legal_facts"]["number"], restored["status"]) == (kept["legal_facts"]["number"], kept["status"])
+    assert {c: await _ops(real_engine, c) for c in before} == before, "neither earlier company changes"
+
+
+async def _entries(real_engine, company_id) -> int:
+    async with real_engine.connect() as c:
+        return (await c.execute(text("SELECT count(*) FROM ledger WHERE company_id=:c"), {"c": company_id})).scalar_one()
+
+
+async def _journal(real_engine, company_id) -> int:
+    """The company's journal entries (a filing or a record writes its own event, never one of these)."""
+    async with real_engine.connect() as c:
+        return (await c.execute(text(
+            "SELECT count(*) FROM projections WHERE company_id=:c AND entity_type='journal_entry'"),
+            {"c": company_id})).scalar_one()
+
+
+async def test_restored_issued_invoice_stays_issued_and_names_what_to_do(real_engine, real_client, zz_modules,
+                                                                         data_dir):
+    """An invoice the authority accepted, in a backup restored as a new company: the copy holds
+    no operation for it, so its legal facts name none. It stays issued. Void answers the reason
+    an issued document always gets (correct it with a credit memo), Send through the e-invoice
+    network says this copy cannot and what to do instead, Send by email works."""
+    auth = await _governed_company(real_engine, real_client)
+    doc_id, r = await _issue(real_client, auth)
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    await _run()
+    issued = await get(real_client, auth, doc_id)
+    assert issued["legal_facts"]["operation"] and issued["legal_facts"]["authority"], issued
+    copy = await _copy(real_engine, real_client, auth, await download(real_client, auth["tok"]))
+
+    restored = await get(real_client, copy, doc_id)
+    facts = restored["legal_facts"]
+    assert "operation" not in facts and facts["number"] == issued["legal_facts"]["number"], facts
+    assert facts["authority"] == issued["legal_facts"]["authority"] and restored["status"] == issued["status"]
+    r = await post(real_client, copy, f"/docs/{doc_id}/void", {"reason": "restored"})
+    assert _refused(r, "compliance.issue_issued"), r.text
+    r = await post(real_client, copy, f"/docs/{doc_id}/send", {"sent_via": "einvoice", "idempotency_key": "e1"})
+    assert _refused(r, "compliance.restored_not_sent"), r.text
+    r = await post(real_client, copy, f"/docs/{doc_id}/send", {"sent_via": "email", "idempotency_key": "m1"})
+    assert r.status_code == 200 and "delivery" not in r.json(), r.text
+    after = await get(real_client, copy, doc_id)
+    assert after["status"] != "void" and after["legal_facts"] == facts, after
+    assert await _sent_by(real_engine, copy["company_id"]) == 0
+    # The source company's own record is untouched.
+    assert (await get(real_client, auth, doc_id))["legal_facts"] == issued["legal_facts"]
+
+
+async def test_restored_invoice_accepted_but_never_posted_is_posted_under_its_accepted_number(
+        real_engine, real_client, zz_modules, data_dir):
+    """An invoice the authority accepted whose posting was refused (the books were locked), in a
+    backup restored as a new company: the authority holds its number as accepted, so the copy
+    keeps the number, the authority's ids and the frozen issue, and never voids the number.
+    Finalize answers why it cannot post while the copy's books are locked, then posts the invoice
+    under the accepted number. The copy sends nothing to the authority at any point."""
+    auth = await _governed_company(real_engine, real_client)
+    doc_id, r = await _issue(real_client, auth)
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    day = (await get(real_client, auth, doc_id))["issue_date"]
+    for lock in (day, None):
+        r = await real_client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": lock})
+        assert r.status_code == 200, r.text
+        if lock:
+            await _run()
+            held = await get(real_client, auth, doc_id)
+            assert held["status"] == "draft" and held["legal_facts"]["posting_refused"], held
+            backup = await download(real_client, auth["tok"])
+    accepted = held["legal_facts"]
+    copy = await _copy(real_engine, real_client, auth, backup)
+
+    restored = await get(real_client, copy, doc_id)
+    facts = restored.get("legal_facts") or {}
+    assert restored["status"] == "draft" and "operation" not in facts, restored
+    assert (facts.get("number"), facts.get("authority")) == (accepted["number"], accepted["authority"]), restored
+    assert accepted["number"] not in (restored.get("void_numbers") or []), restored
+    r = await post(real_client, copy, f"/docs/{doc_id}/finalize")  # the backup carries the period lock
+    assert r.json()["detail"]["message_key"] == "error.period_locked", r.text
+    assert await get(real_client, copy, doc_id) == restored
+    r = await real_client.post("/accounting/period-lock", headers=copy["headers"], json={"lock_date": None})
+    assert r.status_code == 200, r.text
+    r = await post(real_client, copy, f"/docs/{doc_id}/finalize")
+    assert r.status_code == 200 and not r.json().get("issuing"), r.text
+    posted = await get(real_client, copy, doc_id)
+    assert posted["status"] != "draft" and posted["ref_id"] == accepted["number"], posted
+    assert posted["legal_facts"] == {k: v for k, v in facts.items() if k != "posting_refused"}
+    assert not posted.get("void_numbers") and await _sent_by(real_engine, copy["company_id"]) == 0
+    assert (await post(real_client, copy, f"/docs/{doc_id}/finalize")).json().get("already_finalized")
+    # The source company posts its own acceptance as before.
+    r = await post(real_client, auth, f"/docs/{doc_id}/finalize")
+    assert r.status_code == 200, r.text
+    assert (await get(real_client, auth, doc_id))["status"] != "draft"
+
+
+async def test_restored_copy_issues_no_governed_number_until_its_series_is_confirmed(
+        real_engine, real_client, zz_modules, data_dir):
+    """A backup taken before an invoice the authority accepted, restored as a new company: the
+    copy holds the backup's counters, so its governed numbers are refused until a person confirms
+    the series. Setting a next number is not the confirmation. A confirmation covers the period
+    it names, never an older or a later one, which is confirmed with its own next number; a
+    period after the latest one the person names as holding numbers at the authority is not
+    refused. A copy of that copy has to confirm again."""
+    auth = await _governed_company(real_engine, real_client)
+    before = await download(real_client, auth["tok"])
+    doc_id, r = await _issue(real_client, auth)
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    await _run()
+    accepted = (await get(real_client, auth, doc_id))["legal_facts"]["number"]
+
+    copy = await _copy(real_engine, real_client, auth, before)
+    draft, r = await _issue(real_client, copy)
+    assert _unconfirmed(r), r.text
+    async with real_engine.connect() as c:
+        sent = (await c.execute(text("SELECT count(*) FROM statutory_operations WHERE company_id=:c"),
+                                {"c": copy["company_id"]})).scalar_one()
+    assert sent == 0
+    assert not (await get(real_client, copy, draft)).get("legal_facts")
+
+    today = business_today(None)  # the company sets no timezone: its business day is UTC's
+    later = (today.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+    r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"], json={"next": 1})
+    assert r.status_code == 200, r.text
+    assert _unconfirmed(await post(real_client, copy, f"/docs/{await _dated(real_client, copy, later)}/finalize"))
+
+    # The draft is dated in the period the accepted number was given in, before today's.
+    dated = (await get(real_client, copy, draft))["issue_date"]
+    r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"], json={"confirm": True})
+    assert r.status_code == 200, r.text
+    assert _unconfirmed(await post(real_client, copy, f"/docs/{draft}/finalize"))
+    assert _unconfirmed(await post(real_client, copy, f"/docs/{await _dated(real_client, copy, later)}/finalize"))
+    r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"],
+                                json={"confirm": True, "latest": today.isoformat()})
+    assert r.status_code == 200, r.text
+    r = await post(real_client, copy, f"/docs/{await _dated(real_client, copy, later)}/finalize")
+    assert not _unconfirmed(r), r.text
+    r = await real_client.patch("/docs/sequences/invoice", headers=copy["headers"],
+                                json={"confirm": True, "next": 2, "day": dated})
+    assert r.status_code == 200, r.text
+    r = await post(real_client, copy, f"/docs/{draft}/finalize")
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    issued = (await get(real_client, copy, draft))["legal_facts"]["number"]
+    assert issued != accepted and issued.endswith("-0002"), issued
+
+    again = await _copy(real_engine, real_client, copy, await download(real_client, copy["tok"]))
+    _, r = await _issue(real_client, again)
+    assert _unconfirmed(r), r.text
+    # The company the backup was made from numbers on as it did.
+    _, r = await _issue(real_client, auth)
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+
+
+async def test_company_replaced_from_its_backup_issues_no_governed_number_until_confirmed(
+        real_engine, real_client, zz_modules, data_dir):
+    """A company that has sent nothing, whose next governed invoice number a person set, replaced by
+    its own backup: its series now comes from a copy, so it gives no governed number until a person
+    confirms it; once confirmed it continues from the number the series carries."""
+    auth = await _governed_company(real_engine, real_client)
+    r = await real_client.patch("/docs/sequences/invoice", headers=auth["headers"], json={"next": 7, "day": ISSUE})
+    assert r.status_code == 200, r.text
+    preview = await read(real_client, auth["tok"], await download(real_client, auth["tok"]))
+    assert preview.status_code == 200, preview.text
+    body = preview.json()
+    r = await real_client.post("/company-backups/replace", headers=auth["headers"], json={
+        "upload_token": body["upload_token"], "mode": "settings", "plan_fingerprint": body["plan_fingerprint"],
+        "company_name": "InvariantCo"})
+    assert r.status_code == 200 and r.json()["outcome"] == "replaced", r.text
+    replaced = await _as(real_engine, auth, r.json()["company_id"])
+    assert (await store_credential(real_client, replaced, COUNTRY_MODULE["zzPH"])).status_code == 200
+
+    draft, r = await _issue(real_client, replaced)
+    assert _unconfirmed(r), r.text
+    quote = await doc(real_client, replaced, "quotation", [line(100.0)])
+    assert (await get(real_client, replaced, quote)).get("ref_id"), "a series no authority governs numbers on"
+    dated = (await get(real_client, replaced, draft))["issue_date"]
+    r = await real_client.patch("/docs/sequences/invoice", headers=replaced["headers"],
+                                json={"confirm": True, "day": dated})
+    assert r.status_code == 200, r.text
+    r = await post(real_client, replaced, f"/docs/{draft}/finalize")
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    assert (await get(real_client, replaced, draft))["legal_facts"]["number"].endswith("-0007")
+
+
+# The confirmation grid. A restored copy does not know which numbers the source gave after its
+# backup, in any period: a back-dated or a post-dated document included. A confirmation names
+# one period, with the next number the authority's record shows, and the Numbering page states
+# that it also covers every period after the latest of that period, today's and the latest
+# period the series holds a counter for. Every other period stays held until its own
+# confirmation, and a confirmation of another series never vouches for this one. The copy is
+# confirmed on CONFIRM_DAY; the backup's counter is CARRIED, in the period of CARRIED_DAY.
+# Series kinds: the type's own, a branch's own, and an authority range (one counter for every
+# period, so one confirmation covers them all). Grains: no period, a year, a month.
+CONFIRM_DAY = dt.date(2026, 12, 15)
+CARRIED_DAY, CARRIED = dt.date(2026, 10, 3), 6
+_PERIODS = {"carried": CARRIED_DAY, "older": dt.date(2026, 11, 3), "same": dt.date(2026, 12, 1),
+            "later_1": dt.date(2027, 1, 2), "later_6": dt.date(2027, 6, 2), "later_13": dt.date(2028, 1, 4)}
+_GRAINS = {"none": "{PREFIX}-{####}", "yearly": "{PREFIX}-{YYYY}-{####}", "monthly": "{PREFIX}-{YY}{MM}-{####}"}
+_RANGE = {"invoice": {"from": 1, "to": 100, "expires": "2028-12-31", "reference": "ATP-1"}}
+
+
+def _same_period(grain: str, a: dt.date, b: dt.date) -> bool:
+    return {"none": True, "yearly": a.year == b.year, "monthly": (a.year, a.month) == (b.year, b.month)}[grain]
+
+
+def _restored_company(kind: str = "branch", grain: str = "monthly", carried_day: dt.date = CARRIED_DAY):
+    """A company whose data was just written from a copy: its series ``kind`` carries the
+    backup's next number CARRIED in the period of ``carried_day``, and nothing is confirmed."""
+    from celerp.models.company import Company
+    from celerp_docs.sequences import update_sequence
+
+    pattern = _GRAINS[grain]
+    company = Company(id="c1", settings={"timezone": "UTC", "sequences": {"invoice": {
+        "prefix": "INV", "pattern": pattern, "branch_series": {"b1": pattern.replace("{PREFIX}-", "{PREFIX}-B1-")}}}})
+    if kind == "range":
+        update_sequence(company, "invoice", authority_range=_RANGE, day=carried_day)
+    update_sequence(company, "invoice", next_num=CARRIED, day=carried_day, branch="b1" if kind == "branch" else None)
+    company.settings = {**company.settings, "numbering_confirmed": {}}
+    return company
+
+
+async def _claim(monkeypatch, company, day: dt.date | None, branch: str | None):
+    """claim_number of an invoice dated ``day``: the number, or the refusal's message key."""
+    from fastapi import HTTPException
+
+    from celerp_docs import sequences
+
+    monkeypatch.setattr(sequences, "governed", lambda settings, doc_type: True)
+    monkeypatch.setattr(sequences, "business_today", lambda tz=None: CONFIRM_DAY)
+
+    async def free(session, company_id, number, **check):
+        return number
+    monkeypatch.setattr(sequences, "require_number_free", free)
+    try:
+        return await sequences.claim_number(None, company, "invoice", day, branch)
+    except HTTPException as e:
+        return e.detail["message_key"]
+
+
+async def _numbers(monkeypatch, company, day, branch, count: int = 2) -> list:
+    got = [await _claim(monkeypatch, company, day, branch) for _ in range(count)]
+    return [int(ref.rsplit("-", 1)[1]) if ref.startswith("INV") else ref for ref in got]
+
+
+_REFUSED = "documents.err_numbering_unconfirmed"
+
+
+@pytest.mark.parametrize("source_gave", [False, True])
+@pytest.mark.parametrize("period", sorted(_PERIODS))
+@pytest.mark.parametrize("grain", sorted(_GRAINS))
+@pytest.mark.parametrize("kind", ["own", "branch", "range"])
+async def test_a_restored_series_numbers_a_period_only_after_its_own_confirmation(
+        monkeypatch, kind, grain, period, source_gave):
+    from celerp_docs.sequences import update_sequence
+
+    branch = "b1" if kind == "branch" else None
+    company, day = _restored_company(kind, grain), _PERIODS[period]
+    # The copy's next number in the period: the backup's counter where the series counts it on there.
+    carried = CARRIED if kind == "range" or _same_period(grain, day, CARRIED_DAY) else 1
+    assert await _claim(monkeypatch, company, day, branch) == _REFUSED, "the copy gave a number unconfirmed"
+    update_sequence(company, "invoice", next_num=carried + 3, day=day, branch=branch)
+    carried += 3
+    assert await _claim(monkeypatch, company, day, branch) == _REFUSED, "a counter moved is not a confirmation"
+    update_sequence(company, "invoice", confirm=True, day=day, branch=None if branch else "b1")
+    assert await _claim(monkeypatch, company, day, branch) == _REFUSED, "another series' confirmation vouched"
+    if source_gave:
+        # After the backup the source gave the period's next number; the authority's record shows it,
+        # so the period is confirmed with that next number.
+        held = carried
+        update_sequence(company, "invoice", confirm=True, next_num=held + 1, day=day, branch=branch)
+        update_sequence(company, "invoice", confirm=True, branch=branch)
+        assert await _numbers(monkeypatch, company, day, branch) == [held + 1, held + 2]
+        return
+    # Today's period confirmed, with no latest period named: only today's period, an authority
+    # range and a one-period series are covered.
+    update_sequence(company, "invoice", confirm=True, branch=branch)
+    covered = kind == "range" or _same_period(grain, day, CONFIRM_DAY)
+    got = await _numbers(monkeypatch, company, day, branch)
+    if covered:
+        assert got == [carried, carried + 1], f"{period} confirmed by today's confirmation gave {got}"
+        return
+    assert got == [_REFUSED, _REFUSED], f"{period} gave {got} on today's confirmation"
+    # The period's own confirmation, with the next number the authority's record shows.
+    update_sequence(company, "invoice", confirm=True, next_num=carried, day=day, branch=branch)
+    assert await _numbers(monkeypatch, company, day, branch) == [carried, carried + 1]
+    # A company whose data was never written from a copy confirms nothing.
+    plain = _restored_company(kind, grain)
+    plain.settings = {k: v for k, v in plain.settings.items() if k != "numbering_confirmed"}
+    assert await _claim(monkeypatch, plain, day, branch) != _REFUSED
+
+
+@pytest.mark.parametrize("carried_later", [False, True])
+@pytest.mark.parametrize("grain", sorted(_GRAINS))
+@pytest.mark.parametrize("kind", ["own", "branch", "range"])
+async def test_later_periods_are_covered_only_after_the_latest_period_named(monkeypatch, kind, grain, carried_later):
+    """A bare confirmation of today's period vouches for no later period: the copy cannot know a
+    post-dated number the authority accepted after the backup. Naming the latest period the
+    authority's record has numbers in covers every period after it, from 1 with no gap; that
+    period and every one up to it stay held until each is confirmed. A latest period earlier than
+    one the copy holds a counter for is refused. An authority range is one counter: one
+    confirmation covers every period."""
+    from celerp.accounting_roles import Refused
+    from celerp_docs.sequences import _confirmations, update_sequence
+
+    branch = "b1" if kind == "branch" else None
+    carried_day = dt.date(2027, 3, 5) if carried_later else CARRIED_DAY
+    company = _restored_company(kind, grain, carried_day)
+    monkeypatch.setattr("celerp_docs.sequences.business_today", lambda tz=None: CONFIRM_DAY)
+    monkeypatch.setattr("celerp_docs.sequences.governed", lambda settings, doc_type: True)
+    shown = {row["branch"]: row for row in _confirmations(company.settings, "invoice", "invoice")}[branch]
+    every = kind == "range" or grain == "none"
+    assert shown["every_period"] == every
+    if kind != "range":
+        assert shown["latest_held"] == ("*" if grain == "none" else str(carried_day.year) if grain == "yearly"
+                                        else f"{carried_day.year}/{carried_day.month:02d}")
+    update_sequence(company, "invoice", confirm=True, branch=branch)
+    later = ("later_1", "later_6", "later_13")
+    for name in later:
+        got = await _claim(monkeypatch, company, _PERIODS[name], branch)
+        same = _same_period(grain, _PERIODS[name], CONFIRM_DAY)
+        assert (got != _REFUSED) == (every or same), f"bare Confirm x {name} gave {got}"
+    if every:
+        return
+    if carried_later and grain != "none":
+        with pytest.raises(Refused) as refused:
+            update_sequence(company, "invoice", confirm=True, branch=branch, latest=CONFIRM_DAY)
+        assert refused.value.detail["message_key"] == "documents.err_numbering_latest_held"
+    latest = max(carried_day, CONFIRM_DAY)
+    update_sequence(company, "invoice", confirm=True, branch=branch, latest=latest)
+    named = []
+    for name in later:
+        day = _PERIODS[name]
+        got = await _claim(monkeypatch, company, day, branch)
+        after = day.year > latest.year if grain == "yearly" else (day.year, day.month) > (latest.year, latest.month)
+        if after:
+            # A period no counter names starts at 1, and the next document of it continues.
+            earlier = [_PERIODS[n] for n in later if _PERIODS[n] < day and _same_period(grain, _PERIODS[n], day)]
+            assert int(got.rsplit("-", 1)[1]) == 1 + len(earlier), f"{name} after the latest period named gave {got}"
+        elif _same_period(grain, day, CONFIRM_DAY) or any(_same_period(grain, d, day) for d in named):
+            assert got != _REFUSED
+        else:
+            assert got == _REFUSED, f"{name}, up to the latest period named, gave {got}"
+            named.append(day)
+            update_sequence(company, "invoice", confirm=True, next_num=CARRIED if _same_period(grain, day, carried_day) else 1,
+                            day=day, branch=branch)
+            assert await _claim(monkeypatch, company, day, branch) != _REFUSED
+
+
+@pytest.mark.parametrize("kind", ["own", "branch"])
+async def test_the_latest_period_named_most_recently_is_the_one_in_force(monkeypatch, kind):
+    """A later statement of the latest period the authority's record has numbers in replaces an
+    earlier one, so a narrower statement holds the periods it no longer covers. A latest period is
+    checked against the series once the call is saved: a period the same call confirms with a
+    next number above 1 refuses an earlier one; with next number 1 it does not."""
+    from celerp.accounting_roles import Refused
+    from celerp_docs.sequences import update_sequence
+
+    branch = "b1" if kind == "branch" else None
+    company = _restored_company(kind, "monthly")
+    jan, feb, mar = dt.date(2027, 1, 2), dt.date(2027, 2, 3), dt.date(2027, 3, 4)
+    # One call names 2026/12 as the latest period and confirms 2027/02 with next number 5.
+    with pytest.raises(Refused) as refused:
+        update_sequence(company, "invoice", confirm=True, next_num=5, day=feb, branch=branch, latest=CONFIRM_DAY)
+    assert refused.value.detail["message_key"] == "documents.err_numbering_latest_held"
+    assert refused.value.detail["params"]["period"] == "2027/02"
+    assert await _claim(monkeypatch, company, jan, branch) == _REFUSED, "a refused confirmation was saved"
+    # Next number 1 in 2027/02 says the authority holds none there: 2026/12 stands as the latest.
+    update_sequence(company, "invoice", confirm=True, next_num=1, day=feb, branch=branch, latest=CONFIRM_DAY)
+    assert await _numbers(monkeypatch, company, jan, branch) == [1, 2]
+    # The authority's record then shows a number in 2027/02: the narrower statement replaces 2026/12.
+    company = _restored_company(kind, "monthly")
+    update_sequence(company, "invoice", confirm=True, branch=branch, latest=CONFIRM_DAY)
+    update_sequence(company, "invoice", confirm=True, next_num=3, day=feb, branch=branch, latest=feb)
+    assert await _claim(monkeypatch, company, jan, branch) == _REFUSED, "2027/01 is no longer covered"
+    assert await _numbers(monkeypatch, company, feb, branch) == [3, 4]
+    assert await _numbers(monkeypatch, company, mar, branch) == [1, 2]
+    update_sequence(company, "invoice", confirm=True, next_num=1, day=jan, branch=branch)
+    assert await _numbers(monkeypatch, company, jan, branch) == [1, 2]
+
+
+@pytest.mark.parametrize("grains", [("yearly", "monthly"), ("monthly", "yearly")])
+async def test_a_latest_period_named_after_a_pattern_change_covers_the_periods_after_it(monkeypatch, grains):
+    """The latest period named under the new pattern replaces the one named under the old, so
+    the periods after it keep numbering."""
+    from celerp_docs.sequences import update_sequence
+
+    before, after = grains
+    company = _restored_company("own", before)
+    update_sequence(company, "invoice", confirm=True, latest=CONFIRM_DAY)
+    update_sequence(company, "invoice", pattern=_GRAINS[after])
+    update_sequence(company, "invoice", confirm=True, latest=CONFIRM_DAY)
+    nxt = _PERIODS["later_1"] if after == "monthly" else _PERIODS["later_13"]
+    assert await _numbers(monkeypatch, company, nxt, None) == [1, 2]
+
+
+def test_a_branch_the_type_numbers_no_series_for_is_refused():
+    from celerp.accounting_roles import Refused
+    from celerp_docs.sequences import update_sequence
+
+    with pytest.raises(Refused):
+        update_sequence(_restored_company(), "invoice", confirm=True, branch="b2")
+
+
+# The Numbering page confirms every series and period the refusal can name.
+async def _page_confirm(real_client, ui_client, copy, form: dict):
+    async def listing(_tok):
+        return (await real_client.get("/docs/sequences", headers=copy["headers"])).json()
+
+    async def save(_tok, doc_type, data):
+        r = await real_client.patch(f"/docs/sequences/{doc_type}", headers=copy["headers"], json=data)
+        if r.status_code >= 400:
+            from ui.api_client import APIError
+            raise APIError(r.status_code, r.json()["detail"])
+        return r.json()
+
+    ui_client.cookies.update(_authed(copy["tok"]))
+    with patch("ui.api_client.get_company", new=AsyncMock(return_value={"current_role": "owner", "settings": {}})), \
+         patch("ui.api_client.get_doc_sequences", new=AsyncMock(side_effect=listing)), \
+         patch("ui.api_client.patch_doc_sequence", new=AsyncMock(side_effect=save)):
+        page = await ui_client.post("/settings/numbering/invoice/confirm", data=form, headers={"HX-Request": "true"})
+    assert page.status_code == 200 and "cell-error" not in page.text, page.text
+    return page
+
+
+@pytest.mark.parametrize("case", ["shown_number", "older_period", "branch_series"])
+async def test_the_numbering_page_confirms_every_series_and_period_the_refusal_names(
+        real_engine, real_client, ui_client, zz_modules, data_dir, case):
+    """A current backup (taken after the last accepted number), restored as a new company. The shown
+    next number is right, so the page confirms it unchanged; an older period the copy holds no counter
+    for is confirmed with its date and next number; a branch's own series is confirmed by naming it."""
+    auth = await _governed_company(real_engine, real_client)
+    if case == "branch_series":
+        r = await real_client.patch("/docs/sequences/invoice", headers=auth["headers"],
+                                    json={"branch_series": {auth["branch_id"]: "{PREFIX}-B1-{YY}{MM}-{####}"}})
+        assert r.status_code == 200, r.text
+    today = business_today(None)  # the company sets no timezone: its business day is UTC's
+    older = (today.replace(day=1) - dt.timedelta(days=1)).replace(day=3)
+    _, r = await _issue(real_client, auth)
+    assert r.status_code == 200, r.text
+    await _run()
+    copy = await _copy(real_engine, real_client, auth, await download(real_client, auth["tok"]))
+    draft = await _dated(real_client, copy, older if case == "older_period" else today)
+    assert _unconfirmed(await post(real_client, copy, f"/docs/{draft}/finalize"))
+
+    page = await _page_confirm(real_client, ui_client, copy, {"branch": "", "day": "", "next": ""}
+                               if case != "branch_series" else {"branch": auth["branch_id"], "day": "", "next": ""})
+    if case == "older_period":
+        assert _unconfirmed(await post(real_client, copy, f"/docs/{draft}/finalize"))
+        await _page_confirm(real_client, ui_client, copy, {"branch": "", "day": older.isoformat(), "next": "1"})
+    r = await post(real_client, copy, f"/docs/{draft}/finalize")
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    assert "data-numbering-type" in page.text
+
+
+RETURN = "/tax-returns/303/2026-3T"
+# File or Amend of a period that ended before the restore is refused until the person confirms the
+# restored records match the authority's; a confirmation given before the records changed is stale.
+RECONCILE, STALE = "tax_return.err_reconcile", "tax_return.err_reconcile_stale"
+
+
+async def _return_copy(real_engine, real_client, auth, backup: bytes | None = None, country: str = "zzES") -> dict:
+    """The company's backup (``backup``, else one taken now) restored as a new company that uses
+    the ``country`` module again."""
+    backup = backup if backup is not None else await download(real_client, auth["tok"])
+    r = await restore(real_client, auth["tok"], backup, mode="new_company")
+    assert r.status_code == 201, r.text
+    return await _using(real_engine, real_client, await _as(real_engine, auth, r.json()["company_id"]), country)
+
+
+async def _using(real_engine, real_client, company: dict, country: str = "zzES") -> dict:
+    """``company``, written from a copy, using the ``country`` module again with its credential stored."""
+    assert (await store_credential(real_client, company, COUNTRY_MODULE[country])).status_code == 200
+    async with maker(real_engine)() as s:
+        await s.execute(text(
+            "UPDATE companies SET settings = jsonb_set(settings::jsonb, '{enabled_modules}', "
+            "(settings::jsonb -> 'enabled_modules') || CAST(:m AS jsonb))::json WHERE id=:c"),
+            {"m": json.dumps([COUNTRY_MODULE[country]]), "c": company["company_id"]})
+        await s.commit()
+    return company
+
+
+async def _prepared(real_client, auth) -> str:
+    r = await post(real_client, auth, f"{RETURN}/prepare")
+    assert r.status_code == 200, r.text
+    return r.json()["digest"]
+
+
+async def test_two_filings_of_one_period_at_once_send_one_original(real_engine, real_client, zz_modules, data_dir,
+                                                                   _authority):
+    """Two filings of one return period sent at the same moment under different request keys: the
+    company row lock lets one through, the other is refused because the period is already filed,
+    and the authority receives one original."""
+    import asyncio
+
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    digest = await _prepared(real_client, auth)
+    zzes.CALLS.clear()
+    responses = await asyncio.gather(*(post(real_client, auth, f"{RETURN}/file",
+                                            {"idempotency_key": uuid.uuid4().hex, "digest": digest}) for _ in range(2)))
+    await _run(24 * 60 + 1)
+    filed = [r for r in responses if r.status_code == 200]
+    refused = [r for r in responses if _refused(r, "tax_return.err_overlap")]
+    assert (len(filed), len(refused)) == (1, 1), [(r.status_code, r.text[:200]) for r in responses]
+    assert len([c for c in zzes.CALLS if c[0] == "send"]) == 1, zzes.CALLS
+
+
+@pytest.mark.parametrize("answer", ["rejected", "none", "accepted", "amendment unanswered"])
+async def test_restored_return_stands_only_as_the_authority_accepted_it(real_engine, real_client, zz_modules,
+                                                                        data_dir, _authority, answer):
+    """A tax return in a backup restored as a new company stands as the authority answered it. A
+    filing the authority rejected comes back as never filed, with nothing to amend. A filing the
+    authority accepted stays filed with the authority's ids. A filing or an amendment the authority
+    never answered may be held by it all the same: the copy carries it as its own submission
+    awaiting the answer, and nothing sends it, until an admin records the answer. The period ended
+    before the restore, so the authority may also hold a submission made after the backup: the copy
+    files and amends nothing, before or after the answer, until the person confirms the authority's
+    records match the ones the return shows."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    zzes.SCRIPT.update({"send": "rejected"} if answer == "rejected" else {})
+    try:
+        r = await post(real_client, auth, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, auth)})
+        assert r.status_code == 200 and r.json()["operation_id"], r.text
+        if answer != "none":
+            assert await _run() == 1
+    finally:
+        zzes.SCRIPT.clear()
+    amendment = {"reason": "A late invoice"}
+    if answer == "amendment unanswered":
+        r = await post(real_client, auth, f"{RETURN}/amend", {"idempotency_key": uuid.uuid4().hex, **amendment, "digest": await _prepared(real_client, auth)})
+        assert r.status_code == 200 and r.json()["operation_id"], r.text
+    unanswered = r.json()["operation_id"]
+    source = (await real_client.get(RETURN, headers=auth["headers"])).json()
+    copy = await _return_copy(real_engine, real_client, auth)
+
+    restored = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    assert restored["recovery"]["fingerprint"], restored
+    request = {"idempotency_key": uuid.uuid4().hex, **amendment, "digest": await _prepared(real_client, copy)}
+    file_again = {"idempotency_key": uuid.uuid4().hex, "digest": request["digest"]}
+    carried = []
+    if answer == "rejected":
+        assert (restored["status"], restored["submitted"], restored["filed"]) == ("prepared", False, None), restored
+        r = await post(real_client, copy, f"{RETURN}/amend", request)
+        assert _refused(r, "tax_return.err_nothing_filed"), r.text
+        r = await post(real_client, copy, f"{RETURN}/file", file_again)
+    elif answer == "accepted":
+        ids = source["filed"]["authority"]["ids"]
+        assert ids and source["filed"]["authority"]["state"] == "accepted", source
+        assert (restored["status"], restored["submitted"], restored["amendments"]) == ("filed", True, []), restored
+        assert restored["authority"]["state"] == "accepted" and restored["authority"]["ids"] == ids, restored
+        assert _refused(await post(real_client, copy, f"{RETURN}/file", file_again), RECONCILE)
+        assert await _sent_by(real_engine, copy["company_id"]) == 0
+        r = await post(real_client, copy, f"{RETURN}/amend", request)
+    else:
+        status = "filed" if answer == "none" else "amended"
+        newest = restored["filed"] if answer == "none" else restored["amendments"][-1]
+        op = newest["operation_id"]
+        assert (restored["status"], restored["submitted"], restored["restored_from"]) == (status, True, unanswered), restored
+        assert op != unanswered and "authority" not in newest, restored
+        rows = await _ops(real_engine, copy["company_id"])
+        assert [(o.operation_id, o.state, o.record_hash) for o in rows] == [(op, "outcome_unknown", None)], rows
+        assert _refused(await post(real_client, copy, f"{RETURN}/file", file_again), RECONCILE)
+        assert _refused(await post(real_client, copy, f"{RETURN}/amend", request), RECONCILE)
+        await _run(24 * 60 + 1)
+        # The source's own submission is sent under its own id; the copy's is neither sent nor queried.
+        assert [c for c in zzes.CALLS if c[1] == op] == [] and any(c[1] == unanswered for c in zzes.CALLS)
+        assert [(o.operation_id, o.state) for o in await _ops(real_engine, copy["company_id"])] == [(op, "outcome_unknown")]
+        state = "rejected" if answer == "none" else "accepted"
+        r = await post(real_client, copy, f"/compliance/operations/{op}/outcome", {"state": state, "reference": "AUTH-1"})
+        assert r.status_code == 200, r.text
+        carried = [op]
+        # The answer settles the carried submission, not what the authority received after the backup.
+        r = await post(real_client, copy, f"{RETURN}/{'file' if answer == 'none' else 'amend'}",
+                       file_again if answer == "none" else request)
+    assert _refused(r, RECONCILE), r.text
+    async with maker(real_engine)() as s:
+        sent = await operations.for_document(s, uuid.UUID(copy["company_id"]), "tax_return:303:2026-3T")
+    assert [o.operation_id for o in sent] == carried, "the copy sends nothing for a period that ended before its restore"
+
+
+# The return view's conditions that each name a step to correct the figures before filing.
+_REMEDIABLE = {"overlap": {"overlap": "2026-2T"}, "in_flight": {"in_flight": ["INV-1"]},
+               "unclassified": {"unclassified": [{"doc_id": "d", "line_index": 0}]},
+               "unreconciled": {"unreconciled": [{"account": "2120"}]}, "unboxed": {"unboxed": [{"code": "x"}]}}
+
+
+def _submit_form(actions: str, path: str) -> bool:
+    return f'hx-post="{path}/file"' in actions or f'hx-post="{path}/amend"' in actions
+
+
+async def _filed_then_copied(real_engine, real_client, submitted: bool) -> tuple[dict, dict]:
+    """A company whose return was sent (accepted when ``submitted``, else rejected), then its
+    backup restored as a new company: the source and the copy."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    zzes.SCRIPT.update({} if submitted else {"send": "rejected"})
+    try:
+        r = await post(real_client, auth, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex,
+                                                             "digest": await _prepared(real_client, auth)})
+        assert r.status_code == 200 and await _run() == 1, r.text
+    finally:
+        zzes.SCRIPT.clear()
+    return auth, await _return_copy(real_engine, real_client, auth)
+
+
+_PAGE = f"/reports/tax-returns{RETURN.removeprefix('/tax-returns')}"
+
+
+def _shows(text: str, html: str) -> bool:
+    """``text`` appears in ``html``, its apostrophes written either way."""
+    import html as markup
+
+    return markup.escape(text, quote=False) in html or markup.escape(text) in html
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+async def test_a_restored_return_asks_the_person_to_check_the_authority_then_files_from_the_page(
+        real_engine, real_client, zz_modules, data_dir, _authority, submitted):
+    """A restored company's return of a period that ended before the restore explains, on the
+    return page, that the authority may hold a submission the copy does not and that the old
+    installation must stop filing, beside whatever the return lists to correct. Mark filed or
+    Amend stays on the page with a box the person ticks once the authority's records match;
+    Prepare, Export and the record form for a submission made elsewhere stay too, and an
+    unanswered submission links to its answer in Operations. Sending the form unticked is
+    refused with nothing opened, sent, posted or locked; ticked, the same form goes through and
+    sends one submission. The source company's page asks nothing of this."""
+    import celerp_l10n_zzes.compliance as zzes
+    from fasthtml.common import Div, to_xml
+    from l10n_b_support import ui
+
+    from celerp.compliance import OPERATIONS_PATH
+    from ui.i18n import t
+    from ui.routes.tax_returns import _actions, _next_line, _recovery_panel, _return_section
+
+    auth, copy = await _filed_then_copied(real_engine, real_client, submitted)
+    view = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    recovery = view["recovery"]
+    assert recovery and recovery["made"] and view["refusal"] is None, view
+    explained = t("tax_return.recovery_made", day=recovery["made"])
+    tick = f'name="reconciled" value="{recovery["fingerprint"]}"'
+
+    section = to_xml(_return_section(view, "EUR", []))
+    assert _shows(explained, section) and _shows(_next_line(view), section), section
+    for name, condition in {"none": {}, **_REMEDIABLE}.items():
+        shown = {**view, **condition}
+        section = to_xml(Div(_recovery_panel(shown), _actions(shown)))
+        assert _shows(explained, section) and _next_line(shown) != explained, name
+        assert tick in section, name
+        assert f"{_PAGE}/prepare" in section and f"{_PAGE}/export" in section, name
+        assert f'hx-post="{_PAGE}/record"' in section, name
+    waiting = {**view, "authority": {"state": "outcome_unknown", "operation": "op", "ids": {}, "message": None}}
+    assert f"{OPERATIONS_PATH}?state=outcome_unknown" in to_xml(_return_section(waiting, "EUR", []))
+
+    page = await ui(copy, "GET", _PAGE)
+    assert page.status_code == 200 and _shows(explained, page.text) and tick in page.text, page.text[-3000:]
+    assert _submit_form(page.text, _PAGE) and f'hx-post="{_PAGE}/record"' in page.text
+    source = await ui(auth, "GET", _PAGE)
+    assert source.status_code == 200 and _submit_form(source.text, _PAGE), source.text[-3000:]
+    assert 'name="reconciled"' not in source.text and f"{_PAGE}/record" not in source.text
+
+    zzes.CALLS.clear()
+    cid = copy["company_id"]
+    before = (await _ops(real_engine, cid), await _journal(real_engine, cid), await _lock(real_engine, cid))
+    action = "amend" if submitted else "file"
+    form = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, copy),
+            **({"reason": "Corrected"} if submitted else {})}
+    refused = await ui(copy, "POST", f"{_PAGE}/{action}", data=form)
+    assert refused.status_code == 409, refused.text
+    await _run(24 * 60 + 1)
+    assert (await _ops(real_engine, cid), await _journal(real_engine, cid), await _lock(real_engine, cid)) == before
+    assert not [c for c in zzes.CALLS if c[0] == "send"], zzes.CALLS
+
+    done = await ui(copy, "POST", f"{_PAGE}/{action}", data={**form, "reconciled": recovery["fingerprint"]})
+    assert done.status_code == 200, done.text[-3000:]
+    await _run(24 * 60 + 1)
+    assert len([c for c in zzes.CALLS if c[0] == "send"]) == 1, zzes.CALLS
+    after = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    assert after["submitted"] and len(after["amendments"]) == int(submitted), after
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+async def test_a_restored_return_records_a_submission_made_elsewhere_from_the_page(
+        real_engine, real_client, zz_modules, data_dir, _authority, submitted):
+    """The record form on a restored company's return page records a filing (nothing stands)
+    or an amendment of the newest submission (one stands) the person made with the authority
+    elsewhere, with the box figures they submitted: nothing is sent and no journal entry is
+    made, the figures are kept as typed, and the page that comes back offers Amend, never
+    another Mark filed."""
+    from decimal import Decimal
+
+    import celerp_l10n_zzes.compliance as zzes
+    from l10n_b_support import ui
+
+    _, copy = await _filed_then_copied(real_engine, real_client, submitted)
+    cid = copy["company_id"]
+    view = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    page = await ui(copy, "GET", _PAGE)
+    assert f'hx-post="{_PAGE}/record"' in page.text, page.text[-3000:]
+    assert view["boxes"] and all(f'value="{b["box"]}"' in page.text for b in view["boxes"]), view["boxes"]
+    typed = {"base": [str(b["base"]) for b in view["boxes"]], "tax": ["1.00", *[str(b["tax"]) for b in view["boxes"][1:]]]}
+
+    zzes.CALLS.clear()
+    entries = await _journal(real_engine, cid)
+    newest = (view["amendments"] or [view["filed"] or {}])[-1]
+    form = {"idempotency_key": uuid.uuid4().hex, "kind": "amended" if submitted else "filed",
+            "submitted_on": business_today(None).isoformat(), "reference": "AEAT-PAGE", "outcome": "accepted",
+            "box": [b["box"] for b in view["boxes"]], "label": [b["label"] for b in view["boxes"]], **typed,
+            **({"amends": newest.get("operation_id") or newest.get("restored_from")} if submitted else {})}
+    r = await ui(copy, "POST", f"{_PAGE}/record", data=form)
+    assert r.status_code == 200, r.text
+    assert f'hx-post="{_PAGE}/amend"' in r.text and f'hx-post="{_PAGE}/file"' not in r.text, r.text[-3000:]
+    await _run(24 * 60 + 1)
+    assert not [c for c in zzes.CALLS if c[0] == "send"] and await _journal(real_engine, cid) == entries
+    after = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    recorded = (after["amendments"] or [after["filed"]])[-1]
+    assert after["submitted"] and len(after["amendments"]) == int(submitted), after
+    assert recorded["external"]["reference"] == "AEAT-PAGE", recorded
+    kept = {b["box"]: Decimal(str(b["tax"])) for b in recorded["boxes"]}
+    assert kept[view["boxes"][0]["box"]] == Decimal("1.00"), recorded["boxes"]
+
+
+@pytest.mark.parametrize("answer", ["none", "amendment unanswered"])
+async def test_a_return_copied_twice_carries_the_unanswered_submission_once(real_engine, real_client, zz_modules,
+                                                                           data_dir, _authority, answer):
+    """A filing or an amendment the authority never answered, in a backup of a copy restored as
+    a new company: the second copy carries it once, naming the source company's submission where
+    the answer can be looked up, files and amends nothing before the person confirms the records
+    and sends nothing until an admin records the answer, and the companies before it keep their own records."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    r = await post(real_client, auth, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, auth)})
+    assert r.status_code == 200, r.text
+    amendment = {"reason": "A late invoice"}
+    if answer == "amendment unanswered":
+        assert await _run() == 1
+        r = await post(real_client, auth, f"{RETURN}/amend", {"idempotency_key": uuid.uuid4().hex, **amendment, "digest": await _prepared(real_client, auth)})
+        assert r.status_code == 200, r.text
+    unanswered = r.json()["operation_id"]
+    first = await _return_copy(real_engine, real_client, auth)
+    copy = await _return_copy(real_engine, real_client, first)
+    before = {c: await _ops(real_engine, c) for c in (auth["company_id"], first["company_id"])}
+
+    restored = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    newest = restored["filed"] if answer == "none" else restored["amendments"][-1]
+    op = newest["operation_id"]
+    assert (restored["submitted"], restored["restored_from"]) == (True, unanswered), restored
+    assert op not in {o.operation_id for rows in before.values() for o in rows}, restored
+    assert [(o.operation_id, o.state, o.record_hash) for o in await _ops(real_engine, copy["company_id"])] == [
+        (op, "outcome_unknown", None)]
+    request = {"idempotency_key": uuid.uuid4().hex, **amendment, "digest": await _prepared(real_client, copy)}
+    assert _refused(await post(real_client, copy, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": request["digest"]}),
+                    RECONCILE)
+    assert _refused(await post(real_client, copy, f"{RETURN}/amend", request), RECONCILE)
+    zzes.CALLS.clear()
+    await _run(24 * 60 + 1)
+    assert [c for c in zzes.CALLS if c[1] == op] == []
+    r = await post(real_client, copy, f"/compliance/operations/{op}/outcome", {"state": "accepted", "reference": "AUTH-1"})
+    assert r.status_code == 200, r.text
+    assert (await real_client.get(RETURN, headers=copy["headers"])).json()["submitted"] is True
+    assert {c: [o for o in await _ops(real_engine, c) if o.operation_id != unanswered] for c in before} == {
+        c: [o for o in rows if o.operation_id != unanswered] for c, rows in before.items()}, "the copies before it keep their records"
+
+
+async def _accepted_submission(real_client, auth, action: str) -> str:
+    """A filing (``action`` "file") or an amendment ("amend") of RETURN the authority accepted."""
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, auth)}
+    r = await post(real_client, auth, f"{RETURN}/{action}", {**body, **({"reason": "A late invoice"} if action == "amend" else {})})
+    assert r.status_code == 200 and r.json()["operation_id"], r.text
+    assert await _run() == 1
+    return r.json()["operation_id"]
+
+
+async def _lock(real_engine, company_id) -> str | None:
+    async with real_engine.connect() as c:
+        return (await c.execute(text("SELECT settings::jsonb ->> 'lock_date' FROM companies WHERE id=:c"),
+                                {"c": company_id})).scalar_one()
+
+
+@pytest.mark.parametrize("case", ["filing unanswered", "amendment unanswered", "copied twice", "accepted",
+                                  "rejected", "system recovery"])
+async def test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing(
+        tmp_path, monkeypatch, real_engine, real_client, zz_modules, data_dir, _authority, case):
+    """The request of a filing or an amendment made before the backup, sent again unchanged to the
+    restored company: it is that submission, answered with the restored company's own operation
+    carrying it (none where the copy holds no operation for it: the authority answered it, or
+    rejected it and the copy has nothing filed), and nothing is opened, recorded,
+    locked or sent. The same key with another request is refused as a reused key, and a new
+    request is refused until the person confirms the restored records match the authority's."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    system = case == "system recovery"
+    if system:
+        from test_system_recovery_exact import _Recovery, _set_enabled
+        _set_enabled(["celerp-inventory"])
+        (tmp_path / "installation").mkdir()
+        _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    action = "amend" if case == "amendment unanswered" else "file"
+    if action == "amend":
+        await _accepted_submission(real_client, auth, "file")
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, auth),
+            **({"reason": "A late invoice"} if action == "amend" else {})}
+    r = await post(real_client, auth, f"{RETURN}/{action}", body)
+    assert r.status_code == 200 and r.json()["operation_id"], r.text
+    if case in ("accepted", "rejected"):
+        zzes.SCRIPT.update({"send": "rejected"} if case == "rejected" else {})
+        try:
+            assert await _run() == 1
+        finally:
+            zzes.SCRIPT.clear()
+    if system:
+        from test_system_recovery_exact import released_migration_history
+
+        from celerp.services import backup_export, backup_import
+        with released_migration_history():
+            source = await backup_export.export_full()
+            try:
+                result = await backup_import.run_recovery(source)
+                assert result.ok is True, result.error
+            finally:
+                source.unlink(missing_ok=True)
+        company = await _as(real_engine, auth, auth["company_id"])
+    else:
+        company = await _return_copy(real_engine, real_client, auth)
+        if case == "copied twice":
+            company = await _return_copy(real_engine, real_client, company)
+    cid = company["company_id"]
+    # The source company's own submission is still sent under its own id.
+    theirs = set() if system else {o.operation_id for o in await _ops(real_engine, auth["company_id"])}
+    zzes.CALLS.clear()
+    before = (await _ops(real_engine, cid), await _entries(real_engine, cid), await _lock(real_engine, cid))
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    shown = ((view.get("filed") or {}) if action == "file" else view["amendments"][-1]).get("operation_id")
+    carried = shown if shown in {o.operation_id for o in before[0]} else None
+    assert (carried is None) == (case in ("accepted", "rejected")), (view, before[0])
+
+    replies = [await post(real_client, company, f"{RETURN}/{action}", body) for _ in range(2)]
+    assert [x.status_code for x in replies] == [200, 200], [x.text[:300] for x in replies]
+    assert replies[0].json() == replies[1].json() and replies[0].json()["operation_id"] == carried, (
+        replies[0].json()["operation_id"], carried, [o.operation_id for o in before[0]])
+    other = {**body, **({"reason": "Another reason"} if action == "amend" else {"digest": "0" * 64})}
+    assert _refused(await post(real_client, company, f"{RETURN}/{action}", other), "request.key_reused")
+    fresh = {**body, "idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, company)}
+    assert _refused(await post(real_client, company, f"{RETURN}/{action}", fresh), RECONCILE)
+    await _run(24 * 60 + 1)
+    after = (await _ops(real_engine, cid), await _entries(real_engine, cid), await _lock(real_engine, cid))
+    sent = [c for c in zzes.CALLS if c[0] == "send" and c[1] not in theirs]
+    assert after[1:] == before[1:] and not sent, (before, after, zzes.CALLS)
+    assert [o.operation_id for o in after[0]] == [o.operation_id for o in before[0]]
+
+
+@pytest.mark.parametrize("restored", ["system recovery", "new company"])
+@pytest.mark.parametrize("after_backup", ["original", "amendment"])
+async def test_a_submission_accepted_after_the_backup_is_not_contradicted_from_the_restored_company(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority,
+        restored, after_backup):
+    """The same taxpayer recovered from a backup taken before the authority accepted the return's
+    original filing (or its amendment): the restored company does not hold that submission, so
+    it sends no original filing (or amendment citing the stale accepted submission) for the
+    period until the person confirms the authority's records match the ones the return shows:
+    nothing is opened, sent or locked, the refusal carries what to reconcile, and the return
+    shows the action as available once confirmed."""
+    import celerp_l10n_zzes.compliance as zzes
+    from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
+
+    from celerp.services import backup_export, backup_import
+
+    system = restored == "system recovery"
+    if system:
+        _set_enabled(["celerp-inventory"])
+        (tmp_path / "installation").mkdir()
+        _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    action = "amend" if after_backup == "amendment" else "file"
+    if action == "amend":
+        await _accepted_submission(real_client, auth, "file")
+    with released_migration_history():
+        source = await backup_export.export_full() if system else None
+        backup = None if system else await download(real_client, auth["tok"])
+        try:
+            late = await _accepted_submission(real_client, auth, action)
+            if system:
+                result = await backup_import.run_recovery(source)
+                assert result.ok is True, result.error
+        finally:
+            if system:
+                source.unlink(missing_ok=True)
+    company = (await _as(real_engine, auth, auth["company_id"]) if system
+               else await _return_copy(real_engine, real_client, auth, backup))
+    zzes.CALLS.clear()
+    before = await _ops(real_engine, company["company_id"])
+    lock = await _lock(real_engine, company["company_id"])
+
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, company)}
+    body = {**body, **({"reason": "Again"} if action == "amend" else {})}
+    r = await post(real_client, company, f"{RETURN}/{action}", body)
+    again = await post(real_client, company, f"{RETURN}/{action}", body)
+    await _run(24 * 60 + 1)
+    sent = [c for c in zzes.CALLS if c[0] == "send"]
+    assert _refused(r, RECONCILE), (r.status_code, r.text[:300], view.get("authority"), late, len(sent))
+    assert (again.status_code, again.json()) == (409, r.json())
+    assert view["fileable" if action == "file" else "amendable"] is True and view["refusal"] is None, view
+    assert r.json()["detail"]["recovery"] == view["recovery"], (r.json()["detail"], view["recovery"])
+    assert await _ops(real_engine, company["company_id"]) == before and sent == [], sent
+    assert await _lock(real_engine, company["company_id"]) == lock
+
+
+# The tax numbers of return 303's held period 2026-3T (it ends 2026-09-30), the day after it
+# and the restore day (None: the day the copy was restored).
+NIF, NEXT_NIF, OTHER_NIF = "B76543210", "A58818501", "B12345674"
+PERIOD_START, AFTER_PERIOD = "2026-07-01", "2026-10-01"
+_NIF_CASES = {
+    # case: (the list the backup holds, the list the copy saves after the restore, held)
+    "restored again": ([(NIF, None)], None, True),
+    "later period": ([(NIF, None)], None, False),
+    "change before the backup": ([(NIF, None), (NEXT_NIF, AFTER_PERIOD)], None, True),
+    "second number from the restore day": ([(NIF, None)], [(NIF, None), (NEXT_NIF, "restore day")], True),
+    "label corrected": ([(NIF, None)], [(NIF, None, "Head office")], True),
+    "another taxpayer": ([(NIF, None)], [(OTHER_NIF, None)], True),
+    "another taxpayer for the period": ([(NIF, None)], [(NIF, None), (OTHER_NIF, PERIOD_START)], True),
+    "number in lower case": ([(NIF, None)], [(NIF.lower(), None)], True),
+    "number with a separator": ([(NIF, None)], [(NIF[0] + "-" + NIF[1:], None)], True),
+    "number with a space": ([(NIF, None)], [(NIF[0] + " " + NIF[1:], None)], True),
+    "number with the country prefix": ([(NIF, None)], [("ES" + NIF, None)], True),
+    "corrected digit": ([(NIF, None)], [(NIF[:-1] + "1", None)], True),
+    "module off": ([(NIF, None)], None, True),
+    "first number entered after the restore": ([], [(NIF, None)], True),
+    "another taxpayer from inside the period": ([(NIF, None)], [(NIF, None), (OTHER_NIF, "2026-08-15")], True),
+    "number dated past the period": ([(NIF, None)], [(NIF, AFTER_PERIOD)], True),
+}
+
+
+def _nif_rows(rows, restore_day: str | None = None) -> list[dict]:
+    return [{"scheme": "es-nif", "number": number, "label": (extra or [""])[0],
+             "valid_from": restore_day if day == "restore day" else day} for number, day, *extra in rows]
+
+
+@pytest.mark.parametrize("case", list(_NIF_CASES))
+async def test_a_restore_holds_only_the_ended_periods_of_the_taxpayer_it_brought_back(
+        real_engine, real_client, zz_modules, data_dir, _authority, case):
+    """A company restored from a backup files no return period that ended before the restore
+    until the person confirms the authority's records, whatever tax numbers it saves afterwards: the same number in another spelling, a corrected
+    digit, a corrected label, another taxpayer (throughout the period, from inside it or from
+    the restore day), a first number entered only after the restore or a number dated past the
+    period all leave it needing that confirmation, as does a number changed before the backup,
+    and a restore of a backup of that copy needs it again. With the return's module turned off the period is refused
+    for that first and nothing is sent. A period ending on the restore day or later files as any
+    company does: one original goes to the authority."""
+    import celerp_l10n_zzes.compliance as zzes
+    from l10n_b_support import company_tax_ids, settings
+
+    backup_rows, saved, held = _NIF_CASES[case]
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    assert (await company_tax_ids(real_client, auth, _nif_rows(backup_rows))).status_code == 200
+    company = await _return_copy(real_engine, real_client, auth)
+    if case == "restored again":
+        company = await _return_copy(real_engine, real_client, company)
+    elif case == "later period":
+        async with maker(real_engine)() as s:
+            await s.execute(text(
+                "UPDATE companies SET settings = jsonb_set(settings::jsonb, '{returns_held,before}', "
+                "'\"2026-09-30\"')::json WHERE id=:c"), {"c": company["company_id"]})
+            await s.commit()
+    elif saved is not None:
+        restore_day = business_today((await settings(real_client, company)).get("timezone")).isoformat()
+        assert (await company_tax_ids(real_client, company, _nif_rows(saved, restore_day))).status_code == 200
+    digest = None
+    if case == "module off":  # prepare, like every action, is refused once the module is off
+        from celerp.modules import slots
+        digest = await _prepared(real_client, company)
+        slots.unregister_module(COUNTRY_MODULE["zzES"])
+    zzes.CALLS.clear()
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": digest or await _prepared(real_client, company)}
+    r = await post(real_client, company, f"{RETURN}/file", body)
+    await _run(24 * 60 + 1)
+    sent = [c for c in zzes.CALLS if c[0] == "send"]
+    assert r.status_code == (409 if held else 200), r.text[:300]
+    assert not held or case == "module off" or _refused(r, RECONCILE), r.text[:300]  # module off: refused for that first
+    assert bool(view["recovery"]) is held, view["recovery"]
+    assert view["fileable"] is (case != "module off"), view["refusal"]
+    assert len(sent) == (0 if held else 1), sent
+
+
+@pytest.mark.parametrize("case", ["number in lower case", "another taxpayer"])
+async def test_a_restore_holds_the_amendment_of_an_accepted_period_whatever_number_is_saved(
+        real_engine, real_client, zz_modules, data_dir, _authority, case):
+    """A period the authority accepted before the backup, in a company restored from it: whatever
+    tax number is saved after the restore, the period is not amended from the copy until the person
+    confirms the authority's records and nothing is sent; the return shows what to reconcile."""
+    import celerp_l10n_zzes.compliance as zzes
+    from l10n_b_support import company_tax_ids, settings
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    assert (await company_tax_ids(real_client, auth, _nif_rows([(NIF, None)]))).status_code == 200
+    await _accepted_submission(real_client, auth, "file")
+    company = await _return_copy(real_engine, real_client, auth)
+    restore_day = business_today((await settings(real_client, company)).get("timezone")).isoformat()
+    saved = _NIF_CASES[case][1]
+    assert (await company_tax_ids(real_client, company, _nif_rows(saved, restore_day))).status_code == 200
+    zzes.CALLS.clear()
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    body = {"idempotency_key": uuid.uuid4().hex, "reason": "A late invoice", "digest": await _prepared(real_client, company)}
+    r = await post(real_client, company, f"{RETURN}/amend", body)
+    await _run(24 * 60 + 1)
+    assert _refused(r, RECONCILE), r.text[:300]
+    assert view["amendable"] is True and r.json()["detail"]["recovery"] == view["recovery"], view
+    assert [c for c in zzes.CALLS if c[0] == "send"] == []
+
+
+async def _held_stamp(real_engine, company_id) -> dict | None:
+    async with real_engine.connect() as c:
+        return (await c.execute(text("SELECT settings::jsonb -> 'returns_held' FROM companies WHERE id=:c"),
+                                {"c": company_id})).scalar_one()
+
+
+def _current_quarter(today: dt.date) -> str:
+    return f"{today.year}-{(today.month - 1) // 3 + 1}T"
+
+
+# case: (return filed, refusal); the period ended before the restore unless named otherwise.
+_WRITTEN_CASES = {
+    "replaced": (RETURN, RECONCILE),
+    "books changed": (RETURN, RECONCILE),
+    "timezone changed": (RETURN, RECONCILE),
+    "manual return": ("/tax-returns/2550Q/2026-Q3", RECONCILE),
+    "unfinished period": (None, "tax_return.err_not_ended"),
+}
+
+
+@pytest.mark.parametrize("case", list(_WRITTEN_CASES))
+async def test_a_company_written_from_a_copy_files_no_ended_period_unconfirmed_whatever_route_wrote_it(
+        real_engine, real_client, zz_modules, data_dir, _authority, case):
+    """A company replaced by its own backup needs the person's confirmation of the authority's
+    records to file its ended return periods, as a restored copy does; a books or timezone change
+    saved afterwards removes that need from none of them and moves no restore day; a return filed
+    by hand (no authority transport) needs it the same; a period still running on the restore is
+    refused as not ended, not filed early. A refused filing leaves the
+    company's operations, ledger, period lock and the authority untouched."""
+    import celerp_l10n_zzes.compliance as zzes
+    from l10n_b_support import company_tax_ids, settings
+
+    path, refusal = _WRITTEN_CASES[case]
+    auth_country = "zzPH" if case == "manual return" else "zzES"
+    auth = await _governed_company(real_engine, real_client, auth_country)
+    if auth_country == "zzES":
+        assert (await company_tax_ids(real_client, auth, _nif_rows([(NIF, None)]))).status_code == 200
+    if case == "replaced":
+        preview = (await read(real_client, auth["tok"], await download(real_client, auth["tok"]))).json()
+        r = await real_client.post("/company-backups/replace", headers=auth["headers"], json={
+            "upload_token": preview["upload_token"], "mode": "settings",
+            "plan_fingerprint": preview["plan_fingerprint"], "company_name": "InvariantCo"})
+        assert r.status_code == 200 and r.json()["outcome"] == "replaced", r.text
+        company = await _using(real_engine, real_client, await _as(real_engine, auth, r.json()["company_id"]))
+    else:
+        company = await _return_copy(real_engine, real_client, auth, country=auth_country)
+    stamp = await _held_stamp(real_engine, company["company_id"])
+    restore_day = business_today((await settings(real_client, company)).get("timezone"))
+    assert stamp["before"] == restore_day.isoformat() and len(stamp["generation"]) == 32, stamp
+    if case == "books changed":
+        r = await real_client.patch("/companies/me/books", headers=company["headers"], json={"fiscal_year_start": "04-01"})
+        assert r.status_code == 200, r.text
+    elif case == "timezone changed":
+        r = await real_client.patch("/companies/me", headers=company["headers"],
+                                    json={"settings": {"timezone": "Pacific/Kiritimati"}})
+        assert r.status_code == 200, r.text
+    assert await _held_stamp(real_engine, company["company_id"]) == stamp
+    path = path or f"/tax-returns/303/{_current_quarter(restore_day)}"
+    prepared = await post(real_client, company, f"{path}/prepare")
+    assert prepared.status_code == 200, prepared.text
+    before = (await _ops(real_engine, company["company_id"]), await _entries(real_engine, company["company_id"]),
+              await _lock(real_engine, company["company_id"]))
+    zzes.CALLS.clear()
+    view = (await real_client.get(path, headers=company["headers"])).json()
+    r = await post(real_client, company, f"{path}/file",
+                   {"idempotency_key": uuid.uuid4().hex, "digest": prepared.json()["digest"]})
+    await _run(24 * 60 + 1)
+    assert _refused(r, refusal), r.text[:300]
+    held = refusal == RECONCILE
+    assert view["fileable"] is held and bool(view["recovery"]) is held, (view["refusal"], view["recovery"])
+    assert held or view["refusal"]["message_key"] == refusal, view["refusal"]
+    assert [c for c in zzes.CALLS if c[0] == "send"] == []
+    assert (await _ops(real_engine, company["company_id"]), await _entries(real_engine, company["company_id"]),
+            await _lock(real_engine, company["company_id"])) == before
+
+
+@pytest.mark.parametrize("kind", ["invoice", "void"])
+async def test_installation_recovery_sends_nothing_the_backup_held_unsent(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority, kind):
+    """System Recovery from a backup taken while an issue or a cancellation waited to be sent:
+    the installation sent it after the backup and the authority answered, but the recovered
+    database holds it unsent again. The authority may hold it, so the recovered installation
+    neither sends it again nor numbers anything for it: it waits with no answer until an admin
+    records the authority's answer, which settles it as any answer. An operation the backup
+    holds as sent is still queried under its own identity."""
+    from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
+
+    from celerp.services import backup_export, backup_import
+
+    _set_enabled(["celerp-inventory"])
+    (tmp_path / "installation").mkdir()
+    _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    auth = await _governed_company(real_engine, real_client)
+    _authority.SCRIPT.update({"send": "timeout", "query": "timeout"})
+    asked = await _sending(real_client, auth)
+    await _run()
+    asked_op = (await get(real_client, auth, asked))["legal_facts"]["issuing"]
+    _authority.SCRIPT.clear()
+    if kind == "invoice":
+        doc_id = await _sending(real_client, auth)
+        op = (await get(real_client, auth, doc_id))["legal_facts"]["issuing"]
+    else:
+        doc_id, op = await _in_flight(real_client, auth, "void")
+        _authority.SCRIPT["cancel"] = "cancelled"
+    held = await get(real_client, auth, doc_id)
+    with released_migration_history():
+        source = await backup_export.export_full()
+        try:
+            await _run()
+            assert [c[1] for c in _authority.CALLS if c[1] == op] == [op], "the source sent it after the backup"
+            result = await backup_import.run_recovery(source)
+        finally:
+            source.unlink(missing_ok=True)
+    assert result.ok is True, result.error
+    calls = len(_authority.CALLS)
+
+    await _run(operations.RETRY_MINUTES[0] + 1)
+    assert [c[1] for c in _authority.CALLS[calls:]] == [asked_op], "only the operation the backup held as sent is queried"
+    async with maker(real_engine)() as s:
+        assert (await operations.newest(s, uuid.UUID(str(auth["company_id"])), op)).state == "outcome_unknown"
+    owner = await _as(real_engine, auth, auth["company_id"])
+    recovered = await get(real_client, owner, doc_id)
+    assert (recovered["status"], recovered["legal_facts"]["number"]) == (held["status"], held["legal_facts"]["number"]), recovered
+    assert recovered["legal_facts"].get("outcome_unknown") is True, recovered
+    r = await post(real_client, owner, f"/compliance/operations/{op}/outcome", {"state": "accepted", "reference": "AUTH-1"})
+    assert r.status_code == 200, r.text
+    answered = await get(real_client, owner, doc_id)
+    assert answered["status"] == ("void" if kind == "void" else answered["status"]) and answered["status"] != "draft", answered
+    assert answered["legal_facts"].get("outcome_unknown") is None, answered
+
+
+async def test_system_recovery_holds_governed_numbering_until_confirmed(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """System Recovery from a backup taken before the newest governed invoice was accepted: the
+    recovered installation holds the backup's counters, so like a restored copy it gives no
+    governed number until a person confirms the series against the authority's record; once
+    confirmed it continues from the confirmed number with no gap and no reuse. A series no
+    authority governs numbers on as before. A confirmation the backup itself holds (the company was
+    restored and confirmed before it was taken) vouched for that earlier state and is not carried.
+    The recovered company is the installation's own, not one brought from elsewhere: its chart and
+    its connectors' directions are read as before."""
+    from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
+
+    from celerp.accounting_roles import chart_from_elsewhere
+    from celerp.models.company import Company
+    from celerp.services import backup_export, backup_import
+    from celerp.services.company_settings import NUMBERING_CONFIRMED
+    from celerp.services.company_lock import locked_company
+
+    async def settings(company_id) -> dict:
+        async with maker(real_engine)() as s:
+            return dict((await s.get(Company, uuid.UUID(str(company_id)))).settings or {})
+
+    _set_enabled(["celerp-inventory"])
+    (tmp_path / "installation").mkdir()
+    _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    auth = await _governed_company(real_engine, real_client)
+    first = await _sending(real_client, auth)
+    await _run()
+    async with maker(real_engine)() as s:
+        company = await locked_company(s, auth["company_id"])
+        company.settings = {**company.settings, NUMBERING_CONFIRMED: {}}
+        await s.commit()
+    r = await real_client.patch("/docs/sequences/invoice", headers=auth["headers"], json={"confirm": True, "day": ISSUE})
+    assert r.status_code == 200, r.text
+    with released_migration_history():
+        source = await backup_export.export_full()
+        try:
+            lost = await _sending(real_client, auth)
+            await _run()
+            accepted = (await get(real_client, auth, lost))["legal_facts"]["number"]
+            result = await backup_import.run_recovery(source)
+        finally:
+            source.unlink(missing_ok=True)
+    assert result.ok is True, result.error
+    owner = await _as(real_engine, auth, auth["company_id"])
+    assert (await get(real_client, owner, first))["legal_facts"]["number"] != accepted
+    recovered = await settings(auth["company_id"])
+    assert recovered[NUMBERING_CONFIRMED] == {} and not chart_from_elsewhere(recovered)
+    assert "restored_backup" not in recovered, "connectors take the directions of the company's own"
+
+    calls = len(_authority.CALLS)
+    draft, r = await _issue(real_client, owner)
+    assert _unconfirmed(r), r.text
+    await _run()
+    assert len(_authority.CALLS) == calls, "nothing is sent for a number the series has not confirmed"
+    assert not (await get(real_client, owner, draft)).get("legal_facts")
+    quote = await doc(real_client, owner, "quotation", [line(100.0)])
+    assert (await get(real_client, owner, quote)).get("ref_id"), "a series no authority governs numbers on"
+
+    prefix, _, digits = accepted.rpartition("-")
+    r = await real_client.patch("/docs/sequences/invoice", headers=owner["headers"],
+                                json={"confirm": True, "next": int(digits) + 1, "day": ISSUE})
+    assert r.status_code == 200, r.text
+    r = await post(real_client, owner, f"/docs/{draft}/finalize")
+    assert r.status_code == 200 and r.json().get("issuing"), r.text
+    await _run()
+    issued = (await get(real_client, owner, draft))["legal_facts"]["number"]
+    assert issued == f"{prefix}-{int(digits) + 1:0{len(digits)}d}", (accepted, issued)
+
+
+async def test_nothing_is_sent_while_a_recovery_pauses_writes(real_engine, real_client, zz_modules, data_dir, _authority):
+    """While System Recovery pauses writes the scheduler sends nothing: what the recovery
+    restores waiting to be sent is held first (``hold_unsent``), never sent from the old
+    database or the new one mid-replacement. Once writes resume it is sent as before."""
+    from celerp.services.backup_state import writes_paused
+
+    auth = await _governed_company(real_engine, real_client)
+    await _sending(real_client, auth)
+    calls = len(_authority.CALLS)
+    with writes_paused():
+        assert await _run() == 0
+    assert len(_authority.CALLS) == calls, "nothing is sent while writes are paused"
+    assert await _run() == 1
+
+
+@pytest.mark.parametrize("latest", ["oct", "feb"])
+async def test_a_financial_year_s_months_are_ordered_as_the_calendar_runs(monkeypatch, latest):
+    """A financial-year pattern with a month and no year keys each month inside its financial
+    year: in an April year, January 2027 comes after October 2026. Naming October as the latest
+    period the authority's record has numbers in is refused while the copy holds a counter in
+    January; naming February covers March and holds December until it is confirmed, and the
+    Numbering page shows January as the latest period the copy has numbers in."""
+    from celerp.accounting_roles import Refused
+    from celerp.models.company import Company
+    from celerp_docs.sequences import _confirmations, update_sequence
+
+    oct_, nov, dec, jan, feb, mar = (dt.date(2026, 10, 5), dt.date(2026, 11, 5), dt.date(2026, 12, 5),
+                                     dt.date(2027, 1, 5), dt.date(2027, 2, 5), dt.date(2027, 3, 5))
+    company = Company(id="c1", settings={"timezone": "UTC", "fiscal_year_start": "04-01", "sequences": {
+        "invoice": {"prefix": "INV", "pattern": "{PREFIX}-{FY}{MM}-{####}"}}})
+    update_sequence(company, "invoice", next_num=20, day=oct_)
+    update_sequence(company, "invoice", next_num=5, day=jan)
+    company.settings = {**company.settings, "numbering_confirmed": {}}
+    monkeypatch.setattr("celerp_docs.sequences.business_today", lambda tz=None: oct_)
+    monkeypatch.setattr("celerp_docs.sequences.governed", lambda settings, doc_type: True)
+    shown = _confirmations(company.settings, "invoice", "invoice")[0]
+    assert shown["latest_held"].endswith("/01"), shown["latest_held"]
+    if latest == "oct":
+        with pytest.raises(Refused) as refused:
+            update_sequence(company, "invoice", confirm=True, latest=oct_)
+        assert refused.value.detail["params"]["period"].endswith("/01")
+        assert await _claim(monkeypatch, company, nov, None) == _REFUSED
+        return
+    update_sequence(company, "invoice", confirm=True, latest=feb)
+    assert await _claim(monkeypatch, company, mar, None) != _REFUSED
+    assert await _claim(monkeypatch, company, dec, None) == _REFUSED
+
+
+@pytest.mark.parametrize("change", ["set", "moved"])
+async def test_an_authority_range_set_or_moved_after_a_restore_numbers_only_after_its_own_confirmation(
+        monkeypatch, change):
+    """An authority range counts one counter in every period, so the confirmation that covers
+    it is one made with that range in force, naming the next number the authority's record
+    shows in it. A range set on a series confirmed period by period, or one moved to start
+    elsewhere after its confirmation, gives no number until it is confirmed; the Numbering page
+    shows it unconfirmed until then."""
+    from celerp_docs.sequences import _confirmations, update_sequence
+
+    company = _restored_company("range" if change == "moved" else "own")
+    update_sequence(company, "invoice", confirm=True)
+    if change == "moved":
+        assert await _claim(monkeypatch, company, CONFIRM_DAY, None) != _REFUSED, "the confirmed range"
+    moved = {"invoice": {**_RANGE["invoice"], "from": 50, "to": 90}}
+    update_sequence(company, "invoice", authority_range=moved)
+    assert await _claim(monkeypatch, company, CONFIRM_DAY, None) == _REFUSED, "the new range gave a number unconfirmed"
+    assert _confirmations(company.settings, "invoice", "invoice")[0]["periods"] is None
+    update_sequence(company, "invoice", confirm=True, next_num=53)
+    assert await _numbers(monkeypatch, company, CONFIRM_DAY, None) == [53, 54]
+
+
+async def test_a_latest_period_named_while_a_range_is_set_is_checked_against_the_periods_held(monkeypatch):
+    """Naming the latest period the authority's record has numbers in, while the series holds an
+    authority range, is refused when the series holds a counter in a later period, as without a
+    range, so removing the range later leaves that period held until its own confirmation."""
+    from celerp.accounting_roles import Refused
+    from celerp_docs.sequences import update_sequence
+
+    later = _PERIODS["later_1"]
+    company = _restored_company("own", carried_day=later)
+    update_sequence(company, "invoice", authority_range=_RANGE)
+    with pytest.raises(Refused) as refused:
+        update_sequence(company, "invoice", confirm=True, latest=_PERIODS["older"])
+    assert refused.value.detail["message_key"] == "documents.err_numbering_latest_held"
+    update_sequence(company, "invoice", authority_range={})
+    assert await _claim(monkeypatch, company, later, None) == _REFUSED
+
+
+# A latest period named attests the authority's record in the numbering frame it was named in:
+# what the period key reads (sequences._frame): the pattern's period tokens and, for a
+# financial-year pattern, the financial year's start month and the country pack's calendar. Each
+# change of frame (pattern kind at the same depth and back, year depth, the financial year's start
+# moved, a country whose pack names another calendar) with a counter held in the period: before,
+# at and after the latest period, every period of the new frame is held until a confirmation in it
+# names its own latest, whose later periods it then covers.
+_FRAMES = {
+    "calendar month to financial-year month": ("{PREFIX}-{YY}{MM}-{####}", "{PREFIX}-{FY}{MM}-{####}", {}),
+    "financial-year month to calendar month": ("{PREFIX}-{FY}{MM}-{####}", "{PREFIX}-{YY}{MM}-{####}", {}),
+    "calendar year to financial year": ("{PREFIX}-{YY}-{####}", "{PREFIX}-{FY}-{####}", {}),
+    "financial year to calendar year": ("{PREFIX}-{FYYY}-{####}", "{PREFIX}-{YYYY}-{####}", {}),
+    "calendar day to financial-year day": ("{PREFIX}-{YY}{MM}{DD}-{####}", "{PREFIX}-{FY}{MM}{DD}-{####}", {}),
+    "financial year start moved": ("{PREFIX}-{FY}{MM}-{####}", "{PREFIX}-{FY}{MM}-{####}",
+                                   {"fiscal_year_start": "07-01"}),
+    "country pack calendar changed": ("{PREFIX}-{FY}{MM}-{####}", "{PREFIX}-{FY}{MM}-{####}",
+                                      {"localization": {"country": "zzET"}}),
+}
+_LATEST = dt.date(2026, 10, 15)
+_AROUND = {"before": dt.date(2026, 8, 10), "at": dt.date(2026, 10, 20), "after": dt.date(2027, 1, 10)}
+_PACKS = {"zzGR": {"calendar": "gregorian"}, "zzET": {"calendar": "ethiopian"}}
+
+
+def _framed(monkeypatch, pattern: str):
+    """A restored copy numbering invoices with ``pattern``, on a Gregorian country pack."""
+    from types import SimpleNamespace
+
+    import celerp.localization as localization
+    from celerp.services.company_settings import NUMBERING_CONFIRMED
+
+    monkeypatch.setattr(localization, "packs", lambda: _PACKS)
+    return SimpleNamespace(id=None, settings={
+        "fiscal_year_start": "04-01", "timezone": "UTC", "localization": {"country": "zzGR"},
+        NUMBERING_CONFIRMED: {}, "sequences": {"invoice": {"pattern": pattern}}})
+
+
+def _change_frame(company, change: str) -> None:
+    from celerp_docs.sequences import update_sequence
+
+    old, new, settings = _FRAMES[change]
+    company.settings.update(settings)
+    if new != old:
+        update_sequence(company, "invoice", pattern=new)
+
+
+def _held(company, day: dt.date) -> bool:
+    from celerp_docs import sequences as s
+
+    series, _on, period, _n = s._counter(company.settings, "invoice", day, None)
+    return s._unconfirmed(company.settings, series, period)
+
+
+def test_the_frame_grid_changes_every_input_the_period_key_reads(monkeypatch):
+    """Every input of the frame the primitive reads is changed by a cell of the grid."""
+    from celerp_docs import sequences as s
+
+    used = {t for old, new, _ in _FRAMES.values() for p in (old, new) for t in s._PATTERN_TOKENS - {"PREFIX"} if f"{{{t}}}" in p}
+    assert used == s._PATTERN_TOKENS - {"PREFIX"} and {t.strip("{}") for t in s._FY_TOKENS} <= used, used
+    inputs, changed = set(), set()
+    for change, (old, new, _) in _FRAMES.items():
+        company = _framed(monkeypatch, old)
+        before = s._frame(company.settings, old)
+        _change_frame(company, change)
+        after = s._frame(company.settings, new)
+        inputs |= {*before, *after}
+        changed |= {k for k in before.keys() & after.keys() if before[k] != after[k]}
+    assert changed == inputs, f"frame inputs no cell changes: {inputs - changed}"
+
+
+@pytest.mark.parametrize("when", list(_AROUND))
+@pytest.mark.parametrize("change", list(_FRAMES))
+def test_a_latest_period_covers_only_periods_of_its_own_numbering_frame(monkeypatch, change, when):
+    from celerp_docs import sequences as s
+
+    monkeypatch.setattr(s, "governed", lambda settings, doc_type: True)
+    company = _framed(monkeypatch, _FRAMES[change][0])
+    s.update_sequence(company, "invoice", next_num=5, day=_LATEST)  # the copy holds a counter there
+    s.update_sequence(company, "invoice", confirm=True, day=_LATEST, latest=_LATEST)
+    assert not _held(company, dt.date(2027, 6, 1)), "the same frame covers its later periods"
+    _change_frame(company, change)
+    day = _AROUND[when]
+    s.update_sequence(company, "invoice", next_num=5, day=day)  # and one in the period, in the new frame
+    assert _held(company, day), f"{change}: {day} covered by a latest named in another frame"
+    assert _held(company, dt.date(2027, 6, 1)), f"{change}: a later period covered across frames"
+    row = s._confirmations(company.settings, "invoice", "invoice")[0]
+    assert row["after"] is None, f"{change}: the page shows a latest of another frame in force"
+    assert row["latest_held"] == s._counter(company.settings, "invoice", day, None)[2], row
+    # A confirmation in the new frame that names no latest keeps the earlier latest in its own
+    # frame: the period it confirms is covered, the later ones stay held.
+    s.update_sequence(company, "invoice", confirm=True, day=dt.date(2027, 6, 1))
+    assert not _held(company, dt.date(2027, 6, 1)) and _held(company, dt.date(2028, 6, 1)), change
+    # A confirmation in the new frame names its own latest: its later periods are covered, the
+    # period it names and the ones before it stay held.
+    s.update_sequence(company, "invoice", confirm=True, day=dt.date(2027, 6, 1), next_num=5,
+                      latest=dt.date(2027, 6, 1))
+    named = s._counter(company.settings, "invoice", dt.date(2027, 6, 1), None)[2]
+    assert not _held(company, dt.date(2028, 6, 1))
+    assert _held(company, day) == (row["latest_held"] != named), f"{change}: {day} beside the period named"
+
+
+def test_a_latest_period_stored_without_its_frame_covers_nothing(monkeypatch):
+    from celerp.services.company_settings import NUMBERING_CONFIRMED
+
+    company = _framed(monkeypatch, "{PREFIX}-{YY}{MM}-{####}")
+    company.settings[NUMBERING_CONFIRMED] = {"invoice": {"periods": ["2026/10"], "after": "2026/10", "range": None}}
+    assert not _held(company, dt.date(2026, 10, 20))
+    assert _held(company, dt.date(2027, 6, 1)), "a latest period with no frame covered a later period"
+
+
+@pytest.mark.parametrize("change", list(_FRAMES))
+def test_a_counter_of_another_frame_does_not_refuse_a_latest_named_in_this_one(monkeypatch, change):
+    """The copy's counter in a later period of the old frame names no period of the new one, so a
+    latest named in the new frame before it is accepted; a number of the new frame that reads as
+    one the copy gave in the old frame is refused where it is claimed
+    (test_a_number_of_the_new_frame_that_reads_as_one_the_copy_holds_is_refused)."""
+    from celerp_docs import sequences as s
+
+    company = _framed(monkeypatch, _FRAMES[change][0])
+    s.update_sequence(company, "invoice", next_num=5, day=dt.date(2027, 3, 10))
+    _change_frame(company, change)
+    s.update_sequence(company, "invoice", confirm=True, day=dt.date(2026, 12, 1), latest=dt.date(2026, 12, 1))
+    assert not _held(company, dt.date(2028, 6, 1)), change
+
+
+async def test_a_number_of_the_new_frame_that_reads_as_one_the_copy_holds_is_refused(monkeypatch, session):
+    """Calendar 2601 (January 2026) and financial-year 26 month 01 (January 2027 in an April year)
+    read the same: once the copy names a latest period in the new frame, the number it would give in
+    January 2027 is the one its January 2026 invoice holds, and claiming it is refused naming that
+    number, with nothing stored under it twice."""
+    import uuid as _uuid
+
+    from fastapi import HTTPException
+    from sqlalchemy import func, select
+
+    from celerp.models.company import Company
+    from celerp.models.projections import Projection
+    from celerp_docs import sequences as s
+
+    company_id = _uuid.uuid4()
+    session.add(Company(id=company_id, name="FrameCo", slug=f"frame-{company_id.hex[:8]}", settings={}))
+    await session.flush()
+    session.add(Projection(entity_id=f"doc:{_uuid.uuid4()}", company_id=company_id, entity_type="doc", version=1,
+                           state={"doc_type": "invoice", "doc_number": "INV-2601-0001", "ref_id": "INV-2601-0001"},
+                           updated_at=dt.datetime.now(dt.timezone.utc)))
+    await session.commit()
+    company = _framed(monkeypatch, "{PREFIX}-{YY}{MM}-{####}")
+    company.id = company_id
+    monkeypatch.setattr(s, "governed", lambda settings, doc_type: True)
+    s.update_sequence(company, "invoice", next_num=2, day=dt.date(2026, 1, 10))
+    _change_frame(company, "calendar month to financial-year month")
+    s.update_sequence(company, "invoice", confirm=True, day=dt.date(2026, 12, 1), latest=dt.date(2026, 12, 1))
+    assert not _held(company, dt.date(2027, 1, 10))
+    with pytest.raises(HTTPException) as refused:
+        await s.claim_number(session, company, "invoice", dt.date(2027, 1, 10))
+    assert refused.value.detail["message_key"] == "documents.err_doc_number_taken", refused.value.detail
+    assert refused.value.detail["params"]["number"] == "INV-2601-0001", refused.value.detail
+    await session.rollback()
+    held = (await session.execute(select(func.count()).select_from(Projection).where(
+        Projection.company_id == company_id, Projection.state["doc_number"].as_string() == "INV-2601-0001"))).scalar_one()
+    assert held == 1
+
+
+# -- Recovery: a restored company confirms its records inside File and Amend, and records a
+# submission it made elsewhere -----------------------------------------------------------------
+
+MANUAL_RETURN = "/tax-returns/2550Q/2026-Q3"
+
+
+async def _prepared_at(real_client, auth, path: str) -> str:
+    r = await post(real_client, auth, f"{path}/prepare")
+    assert r.status_code == 200, r.text
+    return r.json()["digest"]
+
+
+async def _recovery(real_client, company, path: str = RETURN) -> dict:
+    """What the return page shows a restored company to reconcile: the backup or restore day and
+    the fingerprint a confirmation names."""
+    view = (await real_client.get(path, headers=company["headers"])).json()
+    assert view.get("recovery") and view["recovery"].get("fingerprint"), sorted(view)
+    return view["recovery"]
+
+
+async def _submission(real_client, company, action: str, path: str = RETURN, **extra):
+    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared_at(real_client, company, path), **extra}
+    return body, await post(real_client, company, f"{path}/{action}",
+                            {**body, **({"reason": "A late invoice"} if action == "amend" else {})})
+
+
+def _record_body(kind: str, reference: str, **extra) -> dict:
+    """An authority submission made outside this company (``kind`` "filed" or "amended"), today,
+    accepted, its figures the return's current ones unless ``extra`` gives the boxes."""
+    return {"idempotency_key": uuid.uuid4().hex, "kind": kind, "submitted_on": business_today(None).isoformat(),
+            "reference": reference, "outcome": "accepted", **({"figures_confirmed": True} | extra)}
+
+
+def _answered(r) -> tuple:
+    """The submission a filing, amendment or record answers: what the return stores and the operation."""
+    body = r.json()
+    return body["filed"], body["amendments"], body["operation_id"]
+
+
+async def _cites(real_engine, company_id) -> dict | None:
+    """What the company's newest return operation sent says it amends (``accepted``)."""
+    async with real_engine.connect() as c:
+        row = (await c.execute(text(
+            "SELECT request FROM statutory_operations WHERE company_id=:c AND series LIKE 'return:%' "
+            "AND request IS NOT NULL ORDER BY id DESC LIMIT 1"), {"c": company_id})).scalar_one()
+    return json.loads(row)["accepted"]
+
+
+@pytest.mark.parametrize("country,path", [("zzES", RETURN), ("zzPH", MANUAL_RETURN)], ids=["electronic", "manual"])
+async def test_a_restored_company_files_an_unfiled_period_once_its_records_are_confirmed(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, path):
+    """A routine move to another installation: the backup holds no filing of an ended period. The
+    return names what to reconcile and stays fileable; a filing without the confirmation is
+    refused with nothing written, and with the fingerprint shown it files as any company does,
+    once, the confirmation kept on the filing itself. A retry under the same key answers the same
+    filing; a reused key with another confirmation is no second filing."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, country)
+    company = await _return_copy(real_engine, real_client, auth, country=country)
+    recovery = await _recovery(real_client, company, path)
+    view = (await real_client.get(path, headers=company["headers"])).json()
+    assert view["fileable"] is True and view["refusal"] is None, view["refusal"]
+    zzes.CALLS.clear()
+    before, entries = await _ops(real_engine, company["company_id"]), await _journal(real_engine, company["company_id"])
+
+    _, r = await _submission(real_client, company, "file", path)
+    assert _refused(r, RECONCILE), r.text[:300]
+    assert await _ops(real_engine, company["company_id"]) == before
+    assert await _lock(real_engine, company["company_id"]) is None
+
+    body, r = await _submission(real_client, company, "file", path, reconciled=recovery["fingerprint"])
+    assert r.status_code == 200, r.text[:300]
+    again = await post(real_client, company, f"{path}/file", body)
+    other = await post(real_client, company, f"{path}/file", {**body, "reconciled": "0" * 64})
+    await _run(24 * 60 + 1)
+    assert (again.status_code, _answered(again)) == (200, _answered(r))
+    assert other.status_code != 200 or _answered(other) == _answered(r), other.text[:300]
+    filed = (await real_client.get(path, headers=company["headers"])).json()["filed"]
+    assert filed["reconciled"]["fingerprint"] == recovery["fingerprint"], filed
+    sent = [c for c in zzes.CALLS if c[0] == "send"]
+    assert len(sent) == (1 if country == "zzES" else 0), sent
+    operations = {o.operation_id for o in await _ops(real_engine, company["company_id"])}
+    assert len(operations) == len({o.operation_id for o in before}) + (1 if country == "zzES" else 0), operations
+    assert await _lock(real_engine, company["company_id"]) == "2026-09-30"
+    assert await _journal(real_engine, company["company_id"]) == entries
+
+
+async def test_a_restored_accepted_filing_is_amended_once_confirmed_citing_it(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """The backup holds the authority's acceptance of the filing: the amendment needs the
+    confirmation, then goes to the authority citing that accepted filing."""
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    accepted = await _accepted_submission(real_client, auth, "file")
+    company = await _return_copy(real_engine, real_client, auth)
+    recovery = await _recovery(real_client, company)
+    before = await _ops(real_engine, company["company_id"])
+
+    _, r = await _submission(real_client, company, "amend")
+    assert _refused(r, RECONCILE), r.text[:300]
+    assert await _ops(real_engine, company["company_id"]) == before
+    _, r = await _submission(real_client, company, "amend", reconciled=recovery["fingerprint"])
+    assert r.status_code == 200 and r.json()["operation_id"], r.text[:300]
+    assert await _run(24 * 60 + 1) == 1
+    assert (await _cites(real_engine, company["company_id"]))["operation_id"] == accepted
+
+
+@pytest.mark.parametrize("restored", ["system recovery", "new company"])
+@pytest.mark.parametrize("after_backup", ["original", "amendment"])
+async def test_a_submission_made_after_the_backup_is_recorded_and_the_next_amendment_cites_it(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority,
+        restored, after_backup):
+    """The authority accepted a filing (or an amendment) after the backup was taken. The
+    restored company records it as made elsewhere: nothing is sent, no journal entry is made, an
+    original locks the books as a filing does, an amendment leaves the original standing, and a
+    retry of the record answers the same. The next amendment goes out citing the recorded one."""
+    import celerp_l10n_zzes.compliance as zzes
+    from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
+
+    from celerp.services import backup_export, backup_import
+
+    system = restored == "system recovery"
+    if system:
+        _set_enabled(["celerp-inventory"])
+        (tmp_path / "installation").mkdir()
+        _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    original = await _accepted_submission(real_client, auth, "file") if after_backup == "amendment" else None
+    with released_migration_history():
+        source = await backup_export.export_full() if system else None
+        backup = None if system else await download(real_client, auth["tok"])
+        try:
+            await _accepted_submission(real_client, auth, "amend" if original else "file")
+            lock = await _lock(real_engine, auth["company_id"])
+            if system:
+                result = await backup_import.run_recovery(source)
+                assert result.ok is True, result.error
+        finally:
+            if system:
+                source.unlink(missing_ok=True)
+    company = (await _as(real_engine, auth, auth["company_id"]) if system
+               else await _return_copy(real_engine, real_client, auth, backup))
+    cid = company["company_id"]
+    await _recovery(real_client, company)
+    zzes.CALLS.clear()
+    entries = await _journal(real_engine, cid)
+
+    body = _record_body("amended" if original else "filed", "AEAT-LATE-1", **({"amends": original} if original else {}))
+    r = await post(real_client, company, f"{RETURN}/record", body)
+    assert r.status_code == 200, r.text[:300]
+    again = await post(real_client, company, f"{RETURN}/record", body)
+    assert (again.status_code, _answered(again)) == (200, _answered(r))
+    await _run(24 * 60 + 1)
+    assert [c for c in zzes.CALLS if c[0] == "send"] == []
+    assert await _journal(real_engine, cid) == entries
+    assert await _lock(real_engine, cid) == lock
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    recorded = view["amendments"][-1] if original else view["filed"]
+    assert recorded["external"]["reference"] == "AEAT-LATE-1", recorded
+    assert recorded["external"]["outcome"] == "accepted", recorded
+    if original:
+        assert view["filed"]["operation_id"] == original, view["filed"]
+
+    _, r = await _submission(real_client, company, "amend", reconciled=(await _recovery(real_client, company))["fingerprint"])
+    assert r.status_code == 200, r.text[:300]
+    assert await _run(24 * 60 + 1) == 1
+    assert (await _cites(real_engine, cid))["authority_ids"]["reference"] == "AEAT-LATE-1"
+
+
+async def test_figures_submitted_elsewhere_are_kept_beside_the_calculated_ones(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """A submission made elsewhere with figures that differ from the ones calculated now: the
+    return keeps the figures as submitted and the calculated ones beside them, claims no digest
+    of the current figures, and no journal entry changes."""
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    company = await _return_copy(real_engine, real_client, auth)
+    await _recovery(real_client, company)
+    await _prepared(real_client, company)
+    calculated = (await real_client.get(RETURN, headers=company["headers"])).json()["boxes"]
+    assert calculated, "the return has boxes to differ from"
+    submitted = [{"box": b["box"], "label": b["label"], "base": str(D_(b["base"]) + 10), "tax": str(D_(b["tax"]) + 1)}
+                 for b in calculated]
+    entries = await _journal(real_engine, company["company_id"])
+    body = _record_body("filed", "AEAT-ELSEWHERE", boxes=submitted)
+    body.pop("figures_confirmed")
+    r = await post(real_client, company, f"{RETURN}/record", body)
+    assert r.status_code == 200, r.text[:300]
+    filed = (await real_client.get(RETURN, headers=company["headers"])).json()["filed"]
+    assert [(b["box"], D_(b["base"]), D_(b["tax"])) for b in filed["boxes"]] == \
+        [(b["box"], D_(b["base"]), D_(b["tax"])) for b in submitted], filed
+    assert [(b["box"], D_(b["base"]), D_(b["tax"])) for b in filed["calculated"]] == \
+        [(b["box"], D_(b["base"]), D_(b["tax"])) for b in calculated], filed
+    assert not filed.get("digest"), filed
+    assert await _journal(real_engine, company["company_id"]) == entries
+
+
+def D_(value) -> "Decimal":
+    from decimal import Decimal
+
+    return Decimal(str(value))
+
+
+async def test_a_confirmation_never_answers_a_submission_still_waiting_for_the_authority(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """The backup carries a filing the authority has not answered: confirming the records does
+    not let a second filing through; the answer is recorded first, as for any company."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    _, r = await _submission(real_client, auth, "file")
+    assert r.status_code == 200, r.text
+    company = await _return_copy(real_engine, real_client, auth)
+    recovery = await _recovery(real_client, company)
+    zzes.CALLS.clear()
+    before = await _ops(real_engine, company["company_id"])
+    for action in ("file", "amend"):
+        _, r = await _submission(real_client, company, action, reconciled=recovery["fingerprint"])
+        assert r.status_code == 409, r.text[:300]
+        assert r.json()["detail"]["message_key"] not in (RECONCILE, STALE), r.text[:300]
+    await _run(24 * 60 + 1)
+    assert await _ops(real_engine, company["company_id"]) == before
+    own = {o.operation_id for o in before}
+    assert [c for c in zzes.CALLS if c[0] == "send" and c[1] in own] == []
+
+
+@pytest.mark.parametrize("change", ["another submission", "taxpayer change", "restored again"])
+async def test_a_confirmation_given_before_the_records_changed_is_refused_without_effect(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, change):
+    """The person confirmed what the page showed, then the records changed: a submission recorded,
+    the taxpayer's number changed, or the company restored again. The confirmation no longer
+    names what stands, so the filing or amendment is refused and nothing is opened, sent or locked."""
+    import celerp_l10n_zzes.compliance as zzes
+    from l10n_b_support import company_tax_ids
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    assert (await company_tax_ids(real_client, auth, _nif_rows([(NIF, None)]))).status_code == 200
+    company = await _return_copy(real_engine, real_client, auth)
+    seen = (await _recovery(real_client, company))["fingerprint"]
+    action = "file"
+    if change == "another submission":
+        r = await post(real_client, company, f"{RETURN}/record", _record_body("filed", "AEAT-1"))
+        assert r.status_code == 200, r.text[:300]
+        action = "amend"
+    elif change == "taxpayer change":
+        assert (await company_tax_ids(real_client, company, _nif_rows([(OTHER_NIF, None)]))).status_code == 200
+    else:
+        company = await _return_copy(real_engine, real_client, company)
+    zzes.CALLS.clear()
+    before, lock = await _ops(real_engine, company["company_id"]), await _lock(real_engine, company["company_id"])
+    _, r = await _submission(real_client, company, action, reconciled=seen)
+    await _run(24 * 60 + 1)
+    assert _refused(r, STALE), r.text[:300]
+    assert await _ops(real_engine, company["company_id"]) == before
+    assert await _lock(real_engine, company["company_id"]) == lock
+    assert [c for c in zzes.CALLS if c[0] == "send"] == []
+
+
+async def test_a_filing_and_a_record_of_the_same_period_at_once_stand_as_one_submission(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """A filing and a record of a submission made elsewhere sent at the same moment: the company
+    lock lets one through and the other is refused, so the period stands as filed once."""
+    import asyncio
+
+    import celerp_l10n_zzes.compliance as zzes
+
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    company = await _return_copy(real_engine, real_client, auth)
+    seen = (await _recovery(real_client, company))["fingerprint"]
+    digest = await _prepared(real_client, company)
+    zzes.CALLS.clear()
+    responses = await asyncio.gather(
+        post(real_client, company, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": digest,
+                                                      "reconciled": seen}),
+        post(real_client, company, f"{RETURN}/record", _record_body("filed", "AEAT-RACE")))
+    await _run(24 * 60 + 1)
+    assert sorted(r.status_code for r in responses) == [200, 409], [(r.status_code, r.text[:200]) for r in responses]
+    sent = [c for c in zzes.CALLS if c[0] == "send"]
+    assert len(sent) == (1 if responses[0].status_code == 200 else 0), sent
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    assert view["filed"] and view["amendments"] == [], view
+
+
+async def test_a_record_is_refused_for_the_wrong_person_company_period_or_submission(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """A record of a submission made elsewhere is refused, with nothing written, from a company
+    that was not restored, by a person who may not manage the accounts, for a return period that
+    does not exist, and as an amendment of a submission the return does not hold."""
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    company = await _return_copy(real_engine, real_client, auth)
+    await _recovery(real_client, company)
+
+    r = await post(real_client, auth, f"{RETURN}/record", _record_body("filed", "AEAT-X"))
+    assert r.status_code == 409, r.text[:300]
+    r = await post(real_client, company, "/tax-returns/303/2026-9T/record", _record_body("filed", "AEAT-X"))
+    assert r.status_code in (404, 422), r.text[:300]
+    r = await post(real_client, company, f"{RETURN}/record",
+                   _record_body("amended", "AEAT-X", amends=uuid.uuid4().hex))
+    assert r.status_code in (409, 422), r.text[:300]
+    role = {"c": company["company_id"]}
+    async with maker(real_engine)() as s:
+        role["r"] = (await s.execute(text("SELECT role FROM user_companies WHERE company_id=:c"), role)).scalar_one()
+        await s.execute(text("UPDATE user_companies SET role='viewer' WHERE company_id=:c"), role)
+        await s.commit()
+        tok = await make_authed_token(s, str(auth["user_id"]), str(company["company_id"]), "viewer")
+    viewer = {**company, "tok": tok, "headers": {"Authorization": f"Bearer {tok}"}}
+    r = await post(real_client, viewer, f"{RETURN}/record", _record_body("filed", "AEAT-X"))
+    assert r.status_code == 403, r.text[:300]
+    async with maker(real_engine)() as s:
+        await s.execute(text("UPDATE user_companies SET role=:r WHERE company_id=:c"), role)
+        await s.commit()
+    view = (await real_client.get(RETURN, headers=company["headers"])).json()
+    assert view["filed"] is None and view["amendments"] == [], view
+    assert await _ops(real_engine, company["company_id"]) == []
+
+
+async def test_a_restored_company_prepares_classifies_and_exports_before_any_confirmation(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """Reconciling is only asked at File and Amend: the return is prepared, read and exported first."""
+    auth = await _governed_company(real_engine, real_client, "zzES")
+    company = await _return_copy(real_engine, real_client, auth)
+    await _recovery(real_client, company)
+    await _prepared(real_client, company)
+    assert (await real_client.get(f"{RETURN}/export", headers=company["headers"])).status_code == 200
+
+
+def test_the_assistant_can_never_give_the_records_confirmation():
+    """The assistant files with the person's own access, so the server cannot tell its request
+    apart: the confirmation is left out of what the assistant can send to File and Amend."""
+    from test_helpers import real_agent_app
+
+    from celerp.ai import tools as ai_tools
+    from celerp.routers.tax_returns import Amend, Submission
+
+    assert all("reconciled" in m.model_fields for m in (Submission, Amend)), "File and Amend take a confirmation"
+    caps = ai_tools.compile_agent_capabilities(real_agent_app(), {}, "owner", caller_gates=frozenset())
+    submit = [c for c in caps.values() if c["path"].endswith(("/file", "/amend")) and "/tax-returns/" in c["path"]]
+    assert len(submit) == 2, [c["path"] for c in caps.values() if "/tax-returns/" in c["path"]]
+    for cap in submit:
+        body = cap["tool"]["function"]["parameters"]["properties"]["body"]
+        assert "reconciled" not in body.get("properties", {}), cap["path"]
