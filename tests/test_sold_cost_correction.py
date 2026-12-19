@@ -38,7 +38,7 @@ from test_landed_cost_pools import _po_into
 from test_landed_cost_removals import _writeoff
 from test_posting_roles_older_stock import _without_accounting
 from test_quantity_cost_invariant import _audit_count, _located_item
-from test_receipt_accounting import _return
+from test_receipt_accounting import _doc, _finalize, _receive, _return
 from test_helpers import TZ, company_auth, invoices_booking_one_lot_twice
 
 # The accounts a finalize entry posts cost of goods sold to on a seeded chart.
@@ -784,6 +784,31 @@ def receive(name: str, qty: float, price: float, po: str = "po", **extra):
     return step
 
 
+def receive_unbilled(name: str, qty: float, price: float, po: str = "po", **extra):
+    """Receive ``qty`` at ``price`` into the lot on an order that is made into the bill later."""
+    async def step(client, session, auth, ctx):
+        ctx[po] = await _doc(client, auth, "purchase_order", [{"item_id": ctx[name], "name": "Lot",
+                                                              "quantity": qty, "unit_price": price}], **extra)
+        r = await _receive(client, auth, ctx[po], {"po_line_index": 0, "item_id": ctx[name], "name": "Lot",
+                                                   "quantity_received": qty})
+        assert r.status_code == 200, r.text
+    return step
+
+
+def bill(po: str = "po"):
+    """Make the received order into its bill, which spreads its landed cost over the goods."""
+    async def step(client, session, auth, ctx):
+        await _finalize(client, auth, ctx[po])
+    return step
+
+
+def undo_merge(name: str):
+    async def step(client, session, auth, ctx):
+        r = await client.post(f"/items/{ctx[name]}/undo-merge", headers=auth["headers"])
+        assert r.status_code == 200, r.text
+    return step
+
+
 def send_back(name: str, qty: float, po: str = "po"):
     async def step(client, session, auth, ctx):
         r = await _return(client, auth, ctx[po], ctx[name], qty)
@@ -1034,6 +1059,49 @@ async def test_landed_pools_unchanged_after_split_correction(client, session):
     assert (await _state(session, auth, ctx["a"]))["cost_base"] == typed
     # The lot holds 2 units and the part 1: the part's goods take the same 0.20 a unit.
     assert (await _state(session, auth, ctx["p"]))["cost_base"] == round(part_goods + 0.2, 2)
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_correction_after_an_undone_merge(client, session):
+    """A merge that was undone left the lot its own stock and cost, so the correction is the
+    lot's alone; the undone merge result takes none of it and cannot be corrected itself."""
+    auth, ctx = await _play(client, session, [make("a", 100.0), make("b", 50.0), merge("c", "a", "b"),
+                                              undo_merge("c")])
+    # The undone result holds nothing of its own to correct.
+    assert (await _refused(client, session, auth, ctx["c"], 200.0))["params"]["remaining"] is False
+    before = await _costs(session, auth, ctx, "b", "c")
+    r = await _correct(client, auth, ctx["a"], 120.0)
+    assert r.status_code == 200, r.text
+    assert await _costs(session, auth, ctx, "a") == [120.0]
+    assert await _costs(session, auth, ctx, "b", "c") == before
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_returned_after_partial_sale_keeps_refusing(client, session):
+    """Stock sold off the lot and later returned on a credit note cannot be told apart from
+    the lot's other stock, so the correction is refused and nothing is written."""
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10), sell_part("a", 2, "a1"),
+                                              credit_note_return("a1", qty=2)])
+    detail = await _refused(client, session, auth, ctx["a"], 96.0)
+    assert detail["message_key"] == "inventory.err_restate_returned", detail
+
+
+@pytest.mark.asyncio
+async def test_landed_allocation_after_split_keeps_pools(client, session):
+    """Freight a bill spread over the lot and its part after the split changes their landed
+    pools only: the correction moves the goods cost and leaves every pool as the bill set it."""
+    auth, ctx = await _play(client, session, [make("a", None, qty=0), receive_unbilled("a", 3, 0.5, shipping=1.0),
+                                              split("a", ("p", 1)), bill()])
+    pools = [(await _state(session, auth, ctx[n])).get("landed_costs") for n in ("a", "p")]
+    assert all(pools), pools
+    part_goods = (await _state(session, auth, ctx["p"]))["cost_base"]
+    typed = round((await _state(session, auth, ctx["a"]))["cost_base"] + 0.4, 2)
+    r = await _correct(client, auth, ctx["a"], typed)
+    assert r.status_code == 200, r.text
+    assert [(await _state(session, auth, ctx[n])).get("landed_costs") for n in ("a", "p")] == pools
+    assert [(await _state(session, auth, ctx[n]))["cost_base"] for n in ("a", "p")] == [typed, round(part_goods + 0.2, 2)]
     await assert_settled(client, session, auth)
 
 
@@ -1306,3 +1374,4 @@ async def test_cost_refusal_hides_values_without_cost_visibility(client, session
     detail = await _refused(client, session, auth, ctx["e"], 960.0)
     shown = refusal_text(detail) + repr(detail["params"])
     assert not any(v in shown for v in ("250", "960", "1000", "800")), detail
+
