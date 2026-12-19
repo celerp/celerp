@@ -881,22 +881,30 @@ def misrecord_split_origin(part: str):
     return step
 
 
-def misrecord_split_parts(lot: str, described: bool = False):
-    """The lot's latest split names a part that has no record: in its child ids only, or
-    (``described``) in place of its last part, its detail included."""
+def rewrite_split(lot: str, edit):
+    """The lot's latest split record as ``edit`` (record data, an id no item has) rewrites it."""
     async def step(client, session, auth, ctx):
         row = (await session.execute(select(LedgerEntry).where(
             LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == ctx[lot],
             LedgerEntry.event_type == "item.split").order_by(LedgerEntry.id.desc()).limit(1))).scalars().one()
-        ghost = f"item:{uuid.uuid4().hex}"
-        if described:
-            detail = row.data["children_detail"]
-            row.data = {**row.data, "child_ids": [*row.data["child_ids"][:-1], ghost],
-                        "children_detail": [*detail[:-1], {**detail[-1], "child_id": ghost}]}
-        else:
-            row.data = {**row.data, "child_ids": [*row.data["child_ids"], ghost]}
+        row.data = edit(row.data, f"item:{uuid.uuid4().hex}")
         await session.commit()
     return step
+
+
+def _name_unrecorded_part(data, ghost):  # in the child ids only
+    return {**data, "child_ids": [*data["child_ids"], ghost]}
+
+
+def _replace_last_part(data, ghost):  # child ids and detail agree on a part that has no record
+    detail = data["children_detail"]
+    return {**data, "child_ids": [*data["child_ids"][:-1], ghost],
+            "children_detail": [*detail[:-1], {**detail[-1], "child_id": ghost}]}
+
+
+def _drop_part_quantity(data, ghost):  # the detail no longer says what the lot held before the part
+    detail = data["children_detail"]
+    return {**data, "children_detail": [*detail[:-1], {k: v for k, v in detail[-1].items() if k != "qty_before"}]}
 
 
 async def _play(client, session, steps) -> tuple[dict, dict]:
@@ -1312,10 +1320,12 @@ _BLOCKED = {
     "unknown_cost": ([make("a", None, qty=10), split("a", ("b", 2))], 960.0, True),
     "contradictory_split": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), misrecord_split_origin("b")],
                             960.0, True),
-    "split_names_unrecorded_part": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), misrecord_split_parts("a")],
-                                    960.0, True),
+    "split_names_unrecorded_part": ([make("a", 1000.0, qty=10), split("a", ("b", 2)),
+                                     rewrite_split("a", _name_unrecorded_part)], 960.0, True),
     "split_part_without_record": ([make("a", 1000.0, qty=10), split("a", ("b", 2)),
-                                   misrecord_split_parts("a", described=True)], 960.0, True),
+                                   rewrite_split("a", _replace_last_part)], 960.0, True),
+    "split_part_quantity_missing": ([make("a", 1000.0, qty=10), split("a", ("b", 2)),
+                                     rewrite_split("a", _drop_part_quantity)], 960.0, True),
     "empty_lot": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), adjust("a", 0)], 0.0, False),
     "quantity_patched": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), patch_quantity("a", 8, 6)],
                          960.0, True),
