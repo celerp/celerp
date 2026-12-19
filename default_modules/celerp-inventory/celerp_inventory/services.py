@@ -9,7 +9,7 @@ import math
 import re
 import unicodedata
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
@@ -540,7 +540,7 @@ class _Shortage:
 @dataclass(frozen=True)
 class _Lineage:
     """What survives of a lot's history (_lineage): the parts split off it, in order; the
-    shortages it was counted or adjusted down by, in order; the first surviving movement
+    shortages it was counted or adjusted down by, in the order they happened; the first surviving movement
     no correction can be traced through exactly, as the identifier a user knows it by
     (None when there is none); and whether a lot a split made had its goods cost set on
     its own since."""
@@ -660,8 +660,9 @@ async def _lineage(session: AsyncSession, company_id, entity_id: str, currency: 
     blocked: str | None = None
     edited = split_born = held_any = False
     grown: str | None = None
-    audits: dict[str, _Shortage | None] = {}   # standing audit list -> the shortage it left (None: none)
-    manual: list[_Shortage] = []
+    # Standing counts and manual decreases, in the order they happened: (kind, list or
+    # ledger entry id) -> the shortage it left (None: a count that took nothing).
+    standing: dict[tuple[str, str], _Shortage | None] = {}
     splitting: tuple[dict, object] | None = None  # the lot before a split's own reduction, and its new quantity
     for entry_id, event_type, data, metadata in rows:
         data, metadata = data or {}, metadata or {}
@@ -687,29 +688,31 @@ async def _lineage(session: AsyncSession, company_id, entity_id: str, currency: 
             if splitting is not None:
                 blocked = blocked or label
             splitting = (before, data.get("new_qty"))
-        elif event_type == "item.quantity.adjusted" and data.get("reason") == "audit_undo" and list_id in audits:
-            del audits[list_id]
+        elif (event_type == "item.quantity.adjusted" and data.get("reason") == "audit_undo"
+              and ("audit", list_id) in standing):
+            del standing[("audit", list_id)]
         elif event_type == "item.quantity.adjusted" and data.get("reason") == "audit" and list_id:
-            audits[list_id] = (_Shortage("audit", list_id, str(data.get("doc_number") or list_id),
-                                         qty_before - qty_after) if qty_after < qty_before else None)
+            standing.pop(("audit", list_id), None)
+            standing[("audit", list_id)] = (_Shortage("audit", list_id, str(data.get("doc_number") or list_id),
+                                                      qty_before - qty_after) if qty_after < qty_before else None)
         elif (event_type == "item.quantity.adjusted" and qty_after < qty_before and not metadata
               and not data.get("reason")):
-            manual.append(_Shortage("manual", str(entry_id), label, qty_before - qty_after))
+            standing[("manual", str(entry_id))] = _Shortage("manual", str(entry_id), label, qty_before - qty_after)
         elif event_type in _UNTRACEABLE_COST_EVENTS or qty_after < qty_before:
             blocked = blocked or label
         elif qty_after > qty_before and held_any:
             grown = grown or label
         held_any = held_any or qty_after > 0
-        standing = bool(parts) or bool(manual) or blocked is not None or any(audits.values())
+        moved = bool(parts) or blocked is not None or any(standing.values())
         if (event_type not in ("item.created", "item.snapshot", "item.quantity.adjusted", "item.consumed")
                 and writes_goods_cost(event_type, data)
                 and not (metadata.get("restated_from") or metadata.get("reason") in ("from_split", "from_merge"))):
             edited = edited or split_born
-            if standing and metadata.get("cost_scope") != "retrospective":
+            if moved and metadata.get("cost_scope") != "retrospective":
                 blocked = blocked or label
     if splitting is not None:
         blocked = blocked or lot_label(state, entity_id)
-    shortages = (*manual, *(s for s in audits.values() if s is not None))
+    shortages = tuple(s for s in standing.values() if s is not None)
     if grown and (parts or shortages or blocked):
         blocked = blocked or grown
     return _Lineage(tuple(parts), blocked, edited, shortages)
@@ -896,13 +899,17 @@ class _ShortageMove:
     goes: the lot's inventory account it is booked onto first (origin), then moved off on
     the shortage's own entry's inventory line to that entry's shrinkage line, each a copy
     of the original line without its amounts. Lines are None when nothing was booked for
-    the shortage: Accounting off, or a lot whose stock is not on the books (consigned in)."""
+    the shortage: Accounting off, or a lot whose stock is not on the books (consigned in).
+    ``count_lines``: for the count the lot's latest shortage came from, its lines with the
+    lot's own carrying the corrected cost, so Undo adjustment puts back the corrected
+    cost (None: the count is left as it is)."""
     kind: str
     ref: str
     origin: str | None
     delta: float
     destination: dict | None
     inventory: dict | None
+    count_lines: list[dict] | None = None
 
 
 async def _shortage_moves(session: AsyncSession, company_id, entity_id: str, state: dict, holds: bool,
@@ -1096,6 +1103,19 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
             shortages = await _shortage_moves(session, company_id, entity_id, old, holds, lineage.shortages,
                                               shares[len(lineage.parts):])
             lists += [s.ref for s in shortages if s.kind == "audit"]
+            last = shortages[-1] if shortages else None
+            row = await _read(last.ref) if last is not None and last.kind == "audit" else None
+            lines = [dict(line) for line in ((row.state or {}).get("line_items") or [])] if row is not None else []
+            counted = [line for line in lines if line.get("item_id") == entity_id and line.get("adjusted")]
+            if len(counted) == 1 and isinstance((counted[0].get("prior_cost") or {}).get("cost_base"), (int, float)):
+                # Undo adjustment puts the lot back as it was before the count, which now
+                # includes this correction: the change on what it holds and on what the
+                # count took out.
+                line = counted[0]
+                line["prior_cost"] = {**line["prior_cost"], "cost_base": round_basis(
+                    line["prior_cost"]["cost_base"] + delta + last.delta)}
+                line["adjustment_unit_cost"] = auto_je.lot_unit_cost(new)
+                shortages[-1] = replace(last, count_lines=lines)
         if status == "merged":
             inflow[old["merged_into"]] = round_basis(inflow.get(old["merged_into"], 0.0) + delta)
         planned: dict[str, dict] = {entity_id: new}
@@ -1396,6 +1416,12 @@ async def restate_item_cost(
                 list_id=list_id, scope=f"{list_id}:cost:{identity}:{lot_id}", kind="writeoff_cost",
                 entries=[expense, inventory], recorded=day)
         for move in plan.shortages:
+            if move.count_lines is not None:
+                await emit_event(
+                    session, company_id=company_id, entity_id=move.ref, entity_type="list",
+                    event_type="list.patched", data={"line_items": move.count_lines},
+                    actor_id=actor_id, location_id=None, source=source,
+                    idempotency_key=f"cost-restate-count:{identity}:{move.ref}", metadata_=lineage)
             # The units a count or a manual decrease took out carry their share as a
             # write-off does: booked onto the lot's account, then moved on to the
             # shortage's own shrinkage line, on copies of its original lines.

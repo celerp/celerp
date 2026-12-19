@@ -177,6 +177,7 @@ _SPREADERS = {
     (_DOCS, "sent_back"): "a bill's landed cost over its own units sent back",
     (_INV, "carve_cost"): "a lot's cost over a part and the rest",
     (_INV, "kept"): "carve_cost's share of one amount",
+    (_INV, "_restatement"): "a lot's cost correction over the parts split off it and the units counted or adjusted out of it",
     ("default_modules/celerp-docs/celerp_docs/consignment_buy.py", "_lot_costs"): "a consignment bill line's cost over the lots it buys",
     ("celerp/importers/adapters/odoo/book.py", "read_stock"): "an Odoo stock move's value over its move lines, and a valuation layer over the lots and locations holding the product",
     ("celerp/importers/adapters/exports/steps.py", "spread_taxes"): "a document's tax per code over the lines it was charged on",

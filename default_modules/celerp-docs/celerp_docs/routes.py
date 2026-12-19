@@ -14859,6 +14859,20 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
     }
 
 
+async def _void_cost_corrections(session: AsyncSession, company_id, user, list_id: str, kind: str) -> None:
+    """Void the cost corrections of ``kind`` posted on a write-off's or count's List after
+    it moved stock (restate_item_cost): they belong to the cycle being undone, so they go
+    with its own entry in the same transaction, leaving the restored lots on the books at
+    their corrected costs. They are the corrections the List posted, by the one rule that
+    says what a List posted."""
+    from celerp.services import auto_je
+
+    for adjustment_id in await record_entry_ids(session, company_id, list_id, trigger=f"{kind}.adjusted"):
+        await auto_je.void_for_list_adjustment(
+            session, company_id=company_id, user_id=user.id, list_id=list_id,
+            scope=auto_je.list_adjustment_scope(adjustment_id, kind), kind=kind)
+
+
 @lists_router.post("/{entity_id}/undo-adjust", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Undo the stock adjustment a stock audit applied while stock still matches it.")
 async def undo_audit_adjust(
     entity_id: str, company_id=Depends(get_current_company_id),
@@ -14936,6 +14950,7 @@ async def undo_audit_adjust(
         l.pop("prior_qty", None)
         l.pop("adjustment_unit_cost", None)
         l.pop("prior_cost", None)
+    await _void_cost_corrections(session, company_id, user, entity_id, "audit_cost")
     await auto_je.void_for_audit_adjustment(session, company_id=company_id, user_id=user.id,
                                             list_id=entity_id, cycle=cycle)
     await _emit_list(session, company_id, entity_id, "list.reopened", {"line_items": lines}, user)
@@ -15304,14 +15319,7 @@ async def undo_write_off(
             l.pop("adjusted", None)
             l.pop("disposed_entity_id", None)
             l.pop("disposed_qty", None)
-    # Corrections recorded after the disposal belong to this write-off cycle.
-    # Undo them with the original entry in this same transaction, leaving the
-    # restored lots on the books at their current corrected costs. They are the
-    # corrections this List posted, by the one rule that says what a List posted.
-    for adjustment_id in await record_entry_ids(session, company_id, entity_id, trigger="writeoff_cost.adjusted"):
-        await auto_je.void_for_list_adjustment(
-            session, company_id=company_id, user_id=user.id, list_id=entity_id,
-            scope=auto_je.list_adjustment_scope(adjustment_id, "writeoff_cost"), kind="writeoff_cost")
+    await _void_cost_corrections(session, company_id, user, entity_id, "writeoff_cost")
     await auto_je.void_for_list_adjustment(session, company_id=company_id, user_id=user.id,
                                            list_id=entity_id, kind="writeoff", cycle=cycle)
     await _emit_list(session, company_id, entity_id, "list.reopened", {"line_items": lines}, user)
