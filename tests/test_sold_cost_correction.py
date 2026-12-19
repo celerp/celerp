@@ -1258,6 +1258,24 @@ async def test_shortage_correction_copies_original_dimensions(client, session):
 
 
 @pytest.mark.asyncio
+async def test_shortage_whose_entry_is_not_posted_refuses_correction(client, session):
+    """With Accounting on, a decrease whose own entry is no longer posted leaves nowhere
+    known to carry its share to, so the correction is refused and nothing changes."""
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10), adjust("a", 4)])
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+    ))).scalars().all()
+    [decrease] = [row for row in rows if f"{ctx['a']}:value-changed:" in row.entity_id]
+    decrease.state = {**decrease.state, "status": "void"}
+    await session.commit()
+    r = await _correct(client, auth, ctx["a"], 48.0)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["message_key"].startswith("inventory.err_restate_history")
+    assert await _costs(session, auth, ctx, "a") == [40.0]
+
+
+@pytest.mark.asyncio
 async def test_partial_writeoff_then_correct(client, session):
     steps = [make("a", 100.0, qty=10), writeoff("a", 4)]
     auth, ctx, _ = await _oracle(client, session, steps, "a", 72.0, before=1, early_cost=120.0, raw=("6950",))
