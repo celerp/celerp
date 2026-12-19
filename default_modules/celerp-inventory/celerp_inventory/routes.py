@@ -17,7 +17,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
@@ -36,6 +36,7 @@ from celerp.inventory_codes import (
 )
 from celerp.models.projections import Projection
 from .services import (
+    CostScope,
     HIDDEN_STATUSES,
     exported_cost_text,
     shown_cost,
@@ -344,9 +345,9 @@ class ItemPatch(BaseModel):
     # The item version (the read's _version) a cost editor opened on; a cost change made from
     # an older version is refused under the item's lock. A guard, never part of the event.
     expected_version: int | None = None
-    # How far a cost change reaches (services.COST_SCOPES): through the lot's history, or
+    # How far a cost change reaches (CostScope): through the lot's history, or
     # only the stock it holds. Never part of the event.
-    cost_scope: Literal["retrospective", "remaining"] = "retrospective"
+    cost_scope: CostScope = "retrospective"
 
     @model_validator(mode="after")
     def _version_guards_a_cost(self):
@@ -414,7 +415,7 @@ class PriceBody(BaseModel):
     price_type: str
     new_price: FiniteFloat
     idempotency_key: str | None = None
-    cost_scope: Literal["retrospective", "remaining"] = "retrospective"   # as on ItemPatch
+    cost_scope: CostScope = "retrospective"   # as on ItemPatch
 
     @model_validator(mode="after")
     def _scope_needs_a_cost(self):

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -968,7 +968,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
     """Work out a goods-cost change and its consequences without writing anything.
 
     Reads each lot from locked when it is there, else as currently committed. ``scope`` is
-    the one restate_item_cost was given (COST_SCOPES). Raises CostRestatementConflict when
+    the one restate_item_cost was given (CostScope). Raises CostRestatementConflict when
     the change cannot be carried."""
     from celerp.services import auto_je
     from celerp_inventory.projections import apply_item_event
@@ -1275,7 +1275,7 @@ def final_cost_event(event_type: str, data: dict, state: dict) -> dict:
 # through the lot's history, "remaining" revalues only the stock the lot holds. Every
 # other writer passes no scope: its change is carried only while all of the lot's cost
 # is still traceable, as it always was.
-COST_SCOPES = ("retrospective", "remaining")
+CostScope = Literal["retrospective", "remaining"]
 
 
 def cost_request_digest(entity_id: str, event_type: str, request: dict) -> str:
@@ -1319,7 +1319,7 @@ async def restate_item_cost(
     ``expected_version``, the version of the item its editor opened, a lot whose version
     has moved since is refused under its lock with CostVersionStale, before anything is
     written; a replay of a written change is answered first, so a retry stays one write.
-    ``scope`` is the reach the cost editor chose (COST_SCOPES). ``request`` is the change
+    ``scope`` is the reach the cost editor chose (CostScope). ``request`` is the change
     as the caller received it (default: the data, scope and version given); a key already
     used for a different request is refused.
     """
