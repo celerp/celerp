@@ -471,9 +471,10 @@ async def test_merge_result_cost_stays_unknown_until_every_source_cost_is_known(
 
 
 @pytest.mark.asyncio
-async def test_split_with_no_record_of_its_parts_refuses_correction(client, session, auth):
+@pytest.mark.parametrize("then_split", [False, True])
+async def test_split_with_no_record_of_its_parts_refuses_correction(client, session, auth, then_split):
     """A lot reduced for a split whose record of the parts never followed cannot show where
-    the units went, so the correction is refused."""
+    the units went, even when a later split records its own, so the correction is refused."""
     from celerp.events.engine import emit_event
 
     lot = await _item(client, auth, 100.0, qty=4)
@@ -482,7 +483,8 @@ async def test_split_with_no_record_of_its_parts_refuses_correction(client, sess
                      actor_id=auth["user_id"], location_id=None, source="test",
                      idempotency_key=f"split-{uuid.uuid4().hex}", metadata_={"reason": "split_parent"})
     await session.commit()
-    await _assert_refused(client, session, auth, lot, [], fragment="cannot be traced exactly")
+    watch = [await _split_one(client, auth, lot)] if then_split else []
+    await _assert_refused(client, session, auth, lot, watch, fragment="cannot be traced exactly")
 
 
 @pytest.mark.asyncio
