@@ -77,7 +77,8 @@ async def test_untraceable_disposal_refuses_cost_correction(client, session, aut
 
 
 async def test_writeoff_refusal_explains_next_step(client, session, auth):
-    """A lot that left stock without a write-off is refused in plain words with what to do instead."""
+    """A lot that left stock without a write-off is refused in plain words: nothing is left to
+    revalue, so its earlier accounts need a separate review, which a journal entry can record."""
     from test_consignment_in_sale import _consign
 
     con, lot = await _consign(client, session, auth, qty=2, cost_price=4.0)
@@ -88,5 +89,5 @@ async def test_writeoff_refusal_explains_next_step(client, session, auth):
     edit = await _set_cost(client, auth, lot, 50.0)
     assert edit.status_code == 409, edit.text
     detail = refusal_text(edit.json()["detail"])
-    assert "inventory adjustment" in detail and "journal entry" in detail, detail
+    assert "separate review" in detail and "journal entry" in detail, detail
     assert "verifiably" not in detail and "restated" not in detail, detail

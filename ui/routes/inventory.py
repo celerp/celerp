@@ -2714,13 +2714,26 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             change = _cost_written_back(old_item, typed, form.get("opened"), await _company_currency(_token(request)),
                                         per_unit=field == "cost_price")
             if change:
-                corrections.append(await _patch_cost(_token(request), entity_id, old_item, change, _opened_version(form)))
+                corrections.append(await _patch_cost(_token(request), entity_id, old_item, change, _opened_version(form),
+                                                     _cost_scope(form)))
         except CostRefused as exc:
             return await _refused_cell(request, entity_id, field, refusal_text(exc.detail), typed)
         except APIError as e:
-            if not _is_version_stale(e):
+            if _is_version_stale(e):
+                return _stale(await _refused_cell(request, entity_id, field, error_message(e), None))
+            if e.status != 409 or not isinstance(e.data, dict) or "message_key" not in e.data:
                 raise
-            return _stale(await _refused_cell(request, entity_id, field, error_message(e), None))
+            cell = await _refused_cell(request, entity_id, field, refusal_text(e.data), typed)
+            if (e.data.get("params") or {}).get("remaining") is True and cell.tag == "td":
+                # The API refused only the correction through the lot's history and reports
+                # stock it holds: offer to set the value of that stock alone, resending what
+                # the editor holds with the remaining-stock scope.
+                cell(Button(t("inventory.revalue_remaining"), type="button", cls="btn btn--secondary btn--sm",
+                            hx_patch=f"/api/items/{entity_id}/field/{field}", hx_include="closest td",
+                            hx_vals=json.dumps({**{k: v for k, v in form.items() if k != "value"},
+                                                "cost_scope": "remaining"}),
+                            hx_target="closest td", hx_swap="outerHTML"))
+            return cell
         return None
 
     @app.patch("/api/items/{entity_id}/field/{field}")
@@ -5713,11 +5726,20 @@ def _stale(content) -> Response:
     return html_response(content, status_code=409, headers={"X-Swap-Refusal": "1"})
 
 
-async def _patch_cost(token: str, entity_id: str, old_item: dict, change: dict, opened_version: int | None) -> dict:
+def _cost_scope(form) -> str | None:
+    """The correction scope a cost editor sent: "remaining" from its revaluation offer, else
+    None (the API's default, the correction carried through the lot's history)."""
+    return "remaining" if form.get("cost_scope") == "remaining" else None
+
+
+async def _patch_cost(token: str, entity_id: str, old_item: dict, change: dict, opened_version: int | None,
+                      cost_scope: str | None = None) -> dict:
     """Write the goods-cost change cost_written_back returned, each key with its old value,
-    against the item version its editor opened on (refused with 409 once the item moved)."""
+    against the item version its editor opened on (refused with 409 once the item moved),
+    in ``cost_scope`` when the editor chose one."""
     return await api.patch_item(token, entity_id, {k: {"old": old_item.get(k), **v} for k, v in change.items()},
-                                expected_version=opened_version)
+                                expected_version=opened_version,
+                                **({"cost_scope": cost_scope} if cost_scope else {}))
 
 
 async def _units_by_name(token: str) -> dict:

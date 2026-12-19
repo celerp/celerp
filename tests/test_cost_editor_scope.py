@@ -13,6 +13,7 @@ from bs4 import BeautifulSoup
 import test_ui
 from test_ui import _authed, ui_client  # noqa: F401  (ui_client is a fixture)
 from ui.api_client import APIError
+from ui.i18n import t
 
 # The item and schema the table's own cost-cell tests edit.
 _ITEM, _SCHEMA = test_ui.TestItemRowColumnParity._ITEM, test_ui.TestItemRowColumnParity._SCHEMA
@@ -22,9 +23,9 @@ def _refusal(remaining: bool | None) -> APIError:
     params = {"lot": "LOT-1", "movement": "LOT-1 transformed into LOT-2"}
     if remaining is not None:
         params["remaining"] = remaining
-    message = "The cost of LOT-1 cannot be corrected through its history."
-    return APIError(409, message, data={"message": message, "message_key": "inventory.err_restate_unsupported",
-                                        "params": params})
+    key = "inventory.err_restate_history_held" if remaining else "inventory.err_restate_history"
+    message = t(key, **params)
+    return APIError(409, message, data={"message": message, "message_key": key, "params": params})
 
 
 async def _edit(ui_client, patch_item, **form):

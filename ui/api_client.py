@@ -1643,13 +1643,15 @@ async def get_reorder_suggestion(token: str, entity_id: str) -> dict:
         return _raise(await c.get(f"/items/{entity_id}/reorder-suggestion")).json()
 
 
-async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_version: int | None = None) -> dict:
+async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_version: int | None = None,
+                     cost_scope: str | None = None) -> dict:
     """Patch item fields. Pass a flat {field: value} dict; wraps into {field: {old, new}} format.
 
     Numeric fields (quantity, *_price) are coerced to float so projection state
     never receives string values from inline edits. A cost change may carry the item
     version its editor opened on (``expected_version``): the API refuses it (409) once
-    the item has moved.
+    the item has moved, and the scope of its correction (``cost_scope``; None keeps the
+    API's default, "remaining" revalues only the stock the item holds).
     """
     _NUMERIC = lambda k: k == "quantity" or k.endswith("_price")
     def _coerce(k, v):
@@ -1669,6 +1671,8 @@ async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_
         body: dict = {"fields_changed": wrapped}
         if expected_version is not None:
             body["expected_version"] = expected_version
+        if cost_scope is not None:
+            body["cost_scope"] = cost_scope
         return _raise(await c.patch(f"/items/{entity_id}", json=body)).json()
 
 

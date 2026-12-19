@@ -210,7 +210,8 @@ def _history_refusal(label: str, movement: str, remaining: bool) -> CostRestatem
     return CostRestatementConflict(
         "inventory.err_restate_history",
         f"{label}'s cost cannot be traced exactly through {movement}, so the correction cannot be "
-        "carried into its history automatically", lot=label, movement=movement, remaining=False)
+        "carried into its history automatically. Its earlier accounts may need a separate review, and a journal "
+        "entry can correct them", lot=label, movement=movement, remaining=False)
 
 
 # History that takes stock out of a lot to somewhere no correction can follow exactly.
