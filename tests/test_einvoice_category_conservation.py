@@ -487,7 +487,7 @@ async def test_a_draft_refuses_an_edit_its_stated_group_cannot_carry(client, ses
     bill = await _book(client, auth, await _imported(client, auth, _written(fmt, invoice)))
     _held_as_stated(bill, invoice)
     at21 = [li for li in bill["line_items"] if D(str(li["taxes"][0]["rate"])) == 21]
-    one = {**at21[0], "quantity": 1, "unit_price": 0.13}
+    one = {**at21[0], "quantity": 1, "unit_price": 0.13, "line_total": 0.13}
     edited = [one] + [li for li in bill["line_items"] if li not in at21]
     r = await patch_doc(client, auth, bill["id"], "line_items", edited)
     assert r.status_code == 422, r.text

@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
-from celerp.services.money import discount_from_inputs, document_line_amount, money_display, money_net, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
+from celerp.services.money import allocate_pro_rata, discount_from_inputs, document_line_amount, figure_text, money_display, money_net, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
 from celerp.tax_regimes import (charged, doc_side, doc_tax_lists, doc_tax_rates, line_tax_unset, rate_tax, tax_entries, tax_text,
                                 unreadable_tax, withheld_on_document)
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
@@ -710,20 +710,37 @@ def stated_tax_groups(document: dict, stated: dict[Decimal, Decimal]) -> list[di
 
 def _stated_difference(state: dict, lines: list, shipping_taxes, currency: str) -> tuple[Decimal, Decimal]:
     """Give each rate the tax its document states (STATED_TAXES_FIELD) while the base its taxes
-    apply to is still the stated one: the difference from the recomputed amounts goes to the
-    entry with the largest base (the first of equals). An edit that changes the base drops it,
-    so the tax recomputes from the rate. Returns what it adds to the line tax and the shipping's."""
+    apply to is still the stated one. A group's tax is rounded once over the group, so it may
+    differ from its entries' amounts, each rounded on its own; the difference is shared over the
+    entries (allocate_pro_rata) so that every entry's tax keeps its base's sign: by base over the
+    entries whose base has the difference's sign, else taken off the entries by their amounts,
+    never past zero. A difference the entries cannot carry either way (a stated tax of the sign
+    no entry has, or on bases of zero) is refused by name, at every door the document's money is
+    computed at. An edit that changes the base drops the stated tax, so the tax recomputes from
+    the rate. Returns what it adds to the line tax and the shipping's."""
     groups = _charged_at(lines, shipping_taxes)
     added = {False: to_decimal(0), True: to_decimal(0)}
     for group in state.get(STATED_TAXES_FIELD) or []:
         entries = groups.get(to_decimal(group["rate"]))
         if not entries or round_money(_entries_base(entries), currency) != round_money(group["base"], currency):
             continue
-        tax, on_shipping = max(entries, key=lambda entry: to_decimal(entry[0].get("base") or 0))
-        difference = money_net(round_money(group["tax"], currency),
-                               money_total(t.get("amount") or 0 for t, _ in entries))
-        tax["amount"] = to_stored_float(to_decimal(tax.get("amount") or 0) + difference)
-        added[on_shipping] = money_total((added[on_shipping], difference))
+        stated = round_money(group["tax"], currency)
+        amounts = [to_decimal(tax.get("amount") or 0) for tax, _ in entries]
+        difference = money_net(stated, money_total(amounts))
+        if not difference:
+            continue
+        signed = [to_decimal(tax.get("base") or 0) * to_decimal(1).copy_sign(difference) for tax, _ in entries]
+        if any(base > 0 for base in signed):
+            weights = [max(base, to_decimal(0)) for base in signed]
+        elif abs(difference) <= money_total(abs(amount) for amount in amounts):
+            weights = [abs(amount) for amount in amounts]
+        else:
+            raise HTTPException(status_code=422, detail=catalog_refusal(
+                "documents.err_stated_tax_uncarried", rate=figure_text(to_decimal(group["rate"]).normalize()),
+                tax=money_display(stated, currency)))
+        for (tax, on_shipping), share in zip(entries, allocate_pro_rata(difference, weights, currency), strict=True):
+            tax["amount"] = to_stored_float(to_decimal(tax.get("amount") or 0) + share)
+            added[on_shipping] = money_total((added[on_shipping], share))
     return added[False], added[True]
 
 
