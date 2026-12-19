@@ -918,17 +918,20 @@ async def _submitted(session, company, ret: Return, event: str, idempotency_key:
 
 async def _own_operation(session, company_id, ret: Return, operation_id: str | None) -> str | None:
     """The company's own ``return`` operation of this return that carries the submission first
-    opened as ``operation_id``: that one where the company holds it, else the one a restore
-    carried it as (``tax_return.carried`` keeps the first id as ``restored_from``). None where the
-    company holds no operation for it (a restored copy of a submission the authority answered,
-    or one it rejected)."""
+    opened as ``operation_id``: that one where the company holds it, whether or not the return
+    still shows it (a filing the authority rejected and the return filed again since), else the
+    one a restore carried it as (``tax_return.carried`` keeps the first id as ``restored_from``).
+    None where the company holds no ``return`` operation of this return for it (a restored copy
+    of a submission the authority answered, or one it rejected)."""
     if operation_id is None:
         return None
-    for s in (ret.stored.get("filed") or {}, *(ret.stored.get("amendments") or [])):
-        if operation_id in (s.get("operation_id"), s.get("restored_from")):
-            first = await operations.opening(session, company_id, s.get("operation_id"))
-            return first.operation_id if first and (first.document_id, first.kind) == (ret.entity_id, "return") else None
-    return None
+    first = await operations.opening(session, company_id, operation_id)
+    if first is None:
+        for s in (ret.stored.get("filed") or {}, *(ret.stored.get("amendments") or [])):
+            if s.get("restored_from") == operation_id:
+                first = await operations.opening(session, company_id, s.get("operation_id"))
+                break
+    return first.operation_id if first and (first.document_id, first.kind) == (ret.entity_id, "return") else None
 
 
 async def file(session, company, user_id, rtype: str, period: str, digest: str, idempotency_key: str) -> dict:

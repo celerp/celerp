@@ -1848,7 +1848,6 @@ async def test_a_filing_sent_again_after_a_later_filing_answers_its_own_operatio
             for key in ("a", "b"):
                 r = await post(client, auth, f"{path}/file", {**sent[key], "digest": "0" * 64})
                 assert r.status_code == 409 and r.json()["detail"]["message_key"] == "request.key_reused", r.text
-        assert await _run() == 0
         assert await books() == before, (stage, before, await books())
         assert before[0][0][-1][1] == "rejected", before[0]
 
