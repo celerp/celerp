@@ -732,21 +732,25 @@ RETURN = "/tax-returns/303/2026-3T"
 HELD = "tax_return.err_restored"
 
 
-async def _return_copy(real_engine, real_client, auth, backup: bytes | None = None) -> dict:
+async def _return_copy(real_engine, real_client, auth, backup: bytes | None = None, country: str = "zzES") -> dict:
     """The company's backup (``backup``, else one taken now) restored as a new company that uses
-    the zzES module again."""
+    the ``country`` module again."""
     backup = backup if backup is not None else await download(real_client, auth["tok"])
     r = await restore(real_client, auth["tok"], backup, mode="new_company")
     assert r.status_code == 201, r.text
-    copy = await _as(real_engine, auth, r.json()["company_id"])
-    assert (await store_credential(real_client, copy, COUNTRY_MODULE["zzES"])).status_code == 200
+    return await _using(real_engine, real_client, await _as(real_engine, auth, r.json()["company_id"]), country)
+
+
+async def _using(real_engine, real_client, company: dict, country: str = "zzES") -> dict:
+    """``company``, written from a copy, using the ``country`` module again with its credential stored."""
+    assert (await store_credential(real_client, company, COUNTRY_MODULE[country])).status_code == 200
     async with maker(real_engine)() as s:
         await s.execute(text(
             "UPDATE companies SET settings = jsonb_set(settings::jsonb, '{enabled_modules}', "
             "(settings::jsonb -> 'enabled_modules') || CAST(:m AS jsonb))::json WHERE id=:c"),
-            {"m": json.dumps([COUNTRY_MODULE["zzES"]]), "c": copy["company_id"]})
+            {"m": json.dumps([COUNTRY_MODULE[country]]), "c": company["company_id"]})
         await s.commit()
-    return copy
+    return company
 
 
 async def _prepared(real_client, auth) -> str:
@@ -1207,6 +1211,79 @@ async def test_a_restore_holds_the_amendment_of_an_accepted_period_whatever_numb
     assert _refused(r, HELD), r.text[:300]
     assert view["amendable"] is False and view["refusal"] == r.json()["detail"], view
     assert [c for c in zzes.CALLS if c[0] == "send"] == []
+
+
+async def _held_stamp(real_engine, company_id) -> dict | None:
+    async with real_engine.connect() as c:
+        return (await c.execute(text("SELECT settings::jsonb -> 'returns_held' FROM companies WHERE id=:c"),
+                                {"c": company_id})).scalar_one()
+
+
+def _current_quarter(today: dt.date) -> str:
+    return f"{today.year}-{(today.month - 1) // 3 + 1}T"
+
+
+# case: (return filed, refusal); the period ended before the restore unless named otherwise.
+_HELD_CASES = {
+    "replaced": (RETURN, HELD),
+    "books changed": (RETURN, HELD),
+    "timezone changed": (RETURN, HELD),
+    "manual return": ("/tax-returns/2550Q/2026-Q3", HELD),
+    "unfinished period": (None, "tax_return.err_not_ended"),
+}
+
+
+@pytest.mark.parametrize("case", list(_HELD_CASES))
+async def test_a_company_written_from_a_copy_files_no_period_it_holds_whatever_route_wrote_it(
+        real_engine, real_client, zz_modules, data_dir, _authority, case):
+    """A company replaced by its own backup holds its ended return periods as a restored copy
+    does; a books or timezone change saved afterwards releases none of them and moves no hold
+    day; a return filed by hand (no authority transport) is held the same; a period still running
+    on the restore is refused as not ended, not filed early. A refused filing leaves the
+    company's operations, ledger, period lock and the authority untouched."""
+    import celerp_l10n_zzes.compliance as zzes
+    from l10n_b_support import company_tax_ids, settings
+
+    path, refusal = _HELD_CASES[case]
+    auth_country = "zzPH" if case == "manual return" else "zzES"
+    auth = await _governed_company(real_engine, real_client, auth_country)
+    if auth_country == "zzES":
+        assert (await company_tax_ids(real_client, auth, _nif_rows([(NIF, None)]))).status_code == 200
+    if case == "replaced":
+        preview = (await read(real_client, auth["tok"], await download(real_client, auth["tok"]))).json()
+        r = await real_client.post("/company-backups/replace", headers=auth["headers"], json={
+            "upload_token": preview["upload_token"], "mode": "settings",
+            "plan_fingerprint": preview["plan_fingerprint"], "company_name": "InvariantCo"})
+        assert r.status_code == 200 and r.json()["outcome"] == "replaced", r.text
+        company = await _using(real_engine, real_client, await _as(real_engine, auth, r.json()["company_id"]))
+    else:
+        company = await _return_copy(real_engine, real_client, auth, country=auth_country)
+    stamp = await _held_stamp(real_engine, company["company_id"])
+    restore_day = business_today((await settings(real_client, company)).get("timezone"))
+    assert stamp == {"before": restore_day.isoformat()}, stamp
+    if case == "books changed":
+        r = await real_client.patch("/companies/me/books", headers=company["headers"], json={"fiscal_year_start": "04-01"})
+        assert r.status_code == 200, r.text
+    elif case == "timezone changed":
+        r = await real_client.patch("/companies/me", headers=company["headers"],
+                                    json={"settings": {"timezone": "Pacific/Kiritimati"}})
+        assert r.status_code == 200, r.text
+    assert await _held_stamp(real_engine, company["company_id"]) == stamp
+    path = path or f"/tax-returns/303/{_current_quarter(restore_day)}"
+    prepared = await post(real_client, company, f"{path}/prepare")
+    assert prepared.status_code == 200, prepared.text
+    before = (await _ops(real_engine, company["company_id"]), await _entries(real_engine, company["company_id"]),
+              await _lock(real_engine, company["company_id"]))
+    zzes.CALLS.clear()
+    view = (await real_client.get(path, headers=company["headers"])).json()
+    r = await post(real_client, company, f"{path}/file",
+                   {"idempotency_key": uuid.uuid4().hex, "digest": prepared.json()["digest"]})
+    await _run(24 * 60 + 1)
+    assert _refused(r, refusal), r.text[:300]
+    assert view["fileable"] is False and view["refusal"]["message_key"] == refusal, view["refusal"]
+    assert [c for c in zzes.CALLS if c[0] == "send"] == []
+    assert (await _ops(real_engine, company["company_id"]), await _entries(real_engine, company["company_id"]),
+            await _lock(real_engine, company["company_id"])) == before
 
 
 @pytest.mark.parametrize("kind", ["invoice", "void"])
