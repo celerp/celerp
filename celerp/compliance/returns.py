@@ -794,9 +794,9 @@ async def _confirmed(session, company_id, ret: Return, reconciled: str | None) -
     if recovery is None:
         return None
     if reconciled != recovery["fingerprint"]:
-        key = "tax_return.err_reconcile" if reconciled is None else "tax_return.err_reconcile_stale"
         raise HTTPException(status_code=409, detail={
-            **catalog_refusal(key, period=ret.period, day=recovery["made"] or recovery["day"]), "recovery": recovery})
+            **catalog_refusal("tax_return.err_reconcile" if reconciled is None else "tax_return.err_reconcile_stale",
+                              period=ret.period, day=recovery["made"] or recovery["day"]), "recovery": recovery})
     return {"fingerprint": recovery["fingerprint"], "generation": recovery["generation"],
             "at": datetime.now(timezone.utc).isoformat()}
 

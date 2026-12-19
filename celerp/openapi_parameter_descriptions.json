@@ -1883,5 +1883,9 @@
   },
   "POST /subscriptions/{entity_id}/billing-owner/settle": {
     "path:entity_id": "Identifier of the requested Celerp record."
+  },
+  "POST /tax-returns/{rtype}/{period}/record": {
+    "path:period": "Period of the tax return, as the periods list for its type gives it.",
+    "path:rtype": "Tax return type, as the company's compliance module names it."
   }
 }
