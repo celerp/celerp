@@ -41251,5 +41251,6 @@
     "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_made_after_the_backup_is_recorded_and_the_next_amendment_cites_it[original-new company]": 3.0623184940195642,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_made_after_the_backup_is_recorded_and_the_next_amendment_cites_it[original-system recovery]": 2.96375093300594,
     "tests/test_l10n_c_backup_lifecycle.py::test_figures_submitted_elsewhere_are_kept_beside_the_calculated_ones": 2.3830093519645743,
-    "tests/test_l10n_c_backup_lifecycle.py::test_the_assistant_can_never_give_the_records_confirmation": 5.153922818019055
+    "tests/test_l10n_c_backup_lifecycle.py::test_the_assistant_can_never_give_the_records_confirmation": 5.153922818019055,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_record_is_refused_without_its_figures_day_or_the_newest_submission": 2.9025485209422186
 }
