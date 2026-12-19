@@ -2121,3 +2121,89 @@ def test_the_assistant_can_never_give_the_records_confirmation():
     for cap in submit:
         body = cap["tool"]["function"]["parameters"]["properties"]["body"]
         assert "reconciled" not in body.get("properties", {}), cap["path"]
+
+
+# Where a recorded submission stands with the authority, whichever way the answer was written:
+# zzES 303 has a return transport (the record opens an operation at the stated answer), zzPH 2550Q
+# is filed by hand (the answer is kept only on the submission). A recorded filing stands iff the
+# authority accepted it; a rejected one is filed again, never amended; a rejected amendment leaves
+# the accepted filing standing. The page shows the stated answer, read through ``_authority``.
+_ANSWER_GRID = [(country, path, "filed", outcome, again)
+                for country, path in (("zzES", RETURN), ("zzPH", MANUAL_RETURN))
+                for outcome in ("accepted", "rejected") for again in (False, True)] + [
+               ("zzPH", MANUAL_RETURN, "amended", outcome, again)
+               for outcome in ("accepted", "rejected") for again in (False, True)]
+
+
+async def _recorded_company(real_engine, real_client, country: str) -> dict:
+    auth = await _governed_company(real_engine, real_client, country)
+    if country == "zzES":
+        from l10n_b_support import company_tax_ids
+        assert (await company_tax_ids(real_client, auth, _nif_rows([(NIF, None)]))).status_code == 200
+    return await _return_copy(real_engine, real_client, auth, country=country)
+
+
+@pytest.mark.parametrize("country,path,kind,outcome,again", _ANSWER_GRID,
+                         ids=[f"{c}-{k}-{o}{'-restored' if a else ''}" for c, _, k, o, a in _ANSWER_GRID])
+async def test_a_recorded_submission_stands_as_the_authority_answered_it(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, path, kind, outcome, again):
+    """Recorded, then (``again``) the company restored from its own backup: the view, File, Amend
+    and Record all read the answer the person stated, and only an accepted filing moves the lock."""
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    await _prepared_at(real_client, company, path)
+    extra = {}
+    if kind == "amended":
+        r = await post(real_client, company, f"{path}/record", _record_body("filed", "REF-0"))
+        assert r.status_code == 200, r.text[:300]
+        extra = {"amends": "REF-0"}
+    lock = await _lock(real_engine, cid)
+    r = await post(real_client, company, f"{path}/record", {**_record_body(kind, "REF-1", **extra), "outcome": outcome})
+    assert r.status_code == 200, r.text[:300]
+    moved = kind == "filed" and outcome == "accepted"
+    assert (await _lock(real_engine, cid) != lock) is moved, (lock, await _lock(real_engine, cid))
+    if again:
+        company = await _return_copy(real_engine, real_client, company, country=country)
+
+    stands = kind == "amended" or outcome == "accepted"
+    # A restore drops a filing whose operation the authority rejected as never filed (``end_unsent``).
+    dropped = again and country == "zzES" and not stands
+    view = (await real_client.get(path, headers=company["headers"])).json()
+    assert ((view["authority"] or {}).get("state"), view["submitted"], view["amendable"], view["fileable"]) == (
+        None if dropped else outcome, stands, stands, not stands), (view["status"], view["authority"], view["refusal"])
+    fingerprint = (await _recovery(real_client, company, path))["fingerprint"]
+    if stands:
+        _, r = await _submission(real_client, company, "file", path, reconciled=fingerprint)
+        assert _refused(r, "tax_return.err_overlap"), r.text[:300]
+        r = await post(real_client, company, f"{path}/record", _record_body("filed", "REF-2"))
+        assert _refused(r, "tax_return.err_overlap"), r.text[:300]
+        _, r = await _submission(real_client, company, "amend", path, reconciled=fingerprint)
+    else:
+        _, r = await _submission(real_client, company, "amend", path, reconciled=fingerprint)
+        assert _refused(r, "tax_return.err_nothing_filed"), r.text[:300]
+        r = await post(real_client, company, f"{path}/record", _record_body("amended", "REF-2", amends="REF-1"))
+        assert _refused(r, "tax_return.err_nothing_filed"), r.text[:300]
+        _, r = await _submission(real_client, company, "file", path, reconciled=fingerprint)
+    assert r.status_code == 200, r.text[:300]
+
+
+async def test_an_amendment_sent_after_a_filing_recorded_by_hand_cites_that_filing(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, monkeypatch):
+    """A filing recorded while the module filed the return by hand (no operation), then amended
+    once the module sends returns: the amendment cites the recorded filing, by its reference, as
+    the one the authority accepted and as the newest submission."""
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    await _prepared_at(real_client, company, RETURN)
+    with monkeypatch.context() as m:
+        m.setattr(operations, "awaits_transport", lambda module, kind: False)
+        r = await post(real_client, company, f"{RETURN}/record", _record_body("filed", "AEAT-HAND"))
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["filed"]["operation_id"] is None, r.json()["filed"]
+    _, r = await _submission(real_client, company, "amend", reconciled=(await _recovery(real_client, company))["fingerprint"])
+    assert r.status_code == 200, r.text[:300]
+    cited = {"operation_id": None, "state": "accepted", "authority_ids": {"reference": "AEAT-HAND"}}
+    async with real_engine.connect() as c:
+        sent = json.loads((await c.execute(text(
+            "SELECT request FROM statutory_operations WHERE company_id=:c AND series LIKE 'return:%' "
+            "AND request IS NOT NULL ORDER BY id DESC LIMIT 1"), {"c": company["company_id"]})).scalar_one())
+    assert (sent["amendment"], sent["accepted"], sent["previous"]) == (True, cited, cited), sent
