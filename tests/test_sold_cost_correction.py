@@ -881,13 +881,20 @@ def misrecord_split_origin(part: str):
     return step
 
 
-def misrecord_split_parts(lot: str):
-    """The lot's latest split names a part its own detail does not describe."""
+def misrecord_split_parts(lot: str, described: bool = False):
+    """The lot's latest split names a part that has no record: in its child ids only, or
+    (``described``) in place of its last part, its detail included."""
     async def step(client, session, auth, ctx):
         row = (await session.execute(select(LedgerEntry).where(
             LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == ctx[lot],
             LedgerEntry.event_type == "item.split").order_by(LedgerEntry.id.desc()).limit(1))).scalars().one()
-        row.data = {**row.data, "child_ids": [*row.data["child_ids"], f"item:{uuid.uuid4().hex}"]}
+        ghost = f"item:{uuid.uuid4().hex}"
+        if described:
+            detail = row.data["children_detail"]
+            row.data = {**row.data, "child_ids": [*row.data["child_ids"][:-1], ghost],
+                        "children_detail": [*detail[:-1], {**detail[-1], "child_id": ghost}]}
+        else:
+            row.data = {**row.data, "child_ids": [*row.data["child_ids"], ghost]}
         await session.commit()
     return step
 
@@ -1307,6 +1314,8 @@ _BLOCKED = {
                             960.0, True),
     "split_names_unrecorded_part": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), misrecord_split_parts("a")],
                                     960.0, True),
+    "split_part_without_record": ([make("a", 1000.0, qty=10), split("a", ("b", 2)),
+                                   misrecord_split_parts("a", described=True)], 960.0, True),
     "empty_lot": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), adjust("a", 0)], 0.0, False),
     "quantity_patched": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), patch_quantity("a", 8, 6)],
                          960.0, True),
