@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BUSL-1.1
 """One reader for slots whose entries are ``{"kind", "key", "handler": "module.path:Name"}``.
 
-Each entry registers one value under (kind, key). An entry that names an unknown kind,
+Each entry registers one value under (kind, key). An entry whose kind or key is not a name
+(a string), that names an unknown kind,
 reuses a core key, repeats a key already registered, cannot be created or fails the
 slot's own check is skipped and kept in ``problems``, so the rest of its module still
 loads. Every entry of a module the pack admission refuses (``celerp.modules.pack_admission``)
@@ -68,6 +69,9 @@ class KeyedSlot:
 
             if verdicts.get(module):
                 skip(verdicts[module])
+                continue
+            if not (isinstance(kind, str) and isinstance(key, str)):
+                skip("Its kind and key must each be a name, not a list or number.")
                 continue
             if kind not in rules:
                 skip(f"{kind!r} is not a kind of {self._noun}.")

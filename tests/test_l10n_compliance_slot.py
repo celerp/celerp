@@ -170,3 +170,21 @@ def test_check_no_second_slot_memo():
         if reads_slot and memo:
             offenders.append(rel)
     assert offenders == [], offenders
+
+
+@pytest.mark.parametrize("bad", [["303"], {"k": "303"}, 303, None], ids=["list", "dict", "int", "none"])
+@pytest.mark.parametrize("field", ["key", "kind"])
+def test_an_entry_whose_key_or_kind_is_not_a_name_is_skipped_and_named(field, bad):
+    """The shared keyed slot reader skips an entry it cannot register and names it in ``problems``,
+    so one module's malformed entry never stops the slot loading the others."""
+    from celerp.modules import slots
+    from celerp.modules.keyed_slot import KeyedSlot
+
+    slot = KeyedSlot("tax_compliance", ["return_mapping"], {}, create=lambda h: h, problem=lambda *a: None, noun="entry")
+    good = {"_module": "m1", "kind": "return_mapping", "key": "303", "handler": "json:dumps"}
+    entry = {**good, "_module": "m2", field: bad}
+    if bad is not None:
+        slots.check("tax_compliance", entry)
+    registry = slot._build((entry, good), {})
+    assert registry.modules == {("return_mapping", "303"): ("m1", "m1")}, registry.modules
+    assert [(p["module"], p[field]) for p in registry.problems] == [("m2", bad)], registry.problems
