@@ -1182,6 +1182,30 @@ async def test_manual_decrease_uses_its_recorded_accounts(client, session):
 
 
 @pytest.mark.asyncio
+async def test_shortage_correction_copies_original_dimensions(client, session):
+    """The lines moving a shortage's share carry everything the decrease's own lines
+    carried besides their amounts: accounts, roles and any dimension on them."""
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10), adjust("a", 4)])
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+    ))).scalars().all()
+    [decrease] = [row.state for row in rows if f"{ctx['a']}:value-changed:" in row.entity_id]
+    original = sorted(({k: v for k, v in e.items() if k not in ("debit", "credit")} for e in decrease["entries"]),
+                      key=lambda line: line["account"])
+    r = await _correct(client, auth, ctx["a"], 48.0)
+    assert r.status_code == 200, r.text
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+    ))).scalars().all()
+    [moved] = [row.state for row in rows if f"{ctx['a']}:shortage-moved:" in row.entity_id]
+    assert sorted(({k: v for k, v in e.items() if k not in ("debit", "credit")} for e in moved["entries"]),
+                  key=lambda line: line["account"]) == original
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
 async def test_partial_writeoff_then_correct(client, session):
     steps = [make("a", 100.0, qty=10), writeoff("a", 4)]
     auth, ctx, _ = await _oracle(client, session, steps, "a", 72.0, before=1, early_cost=120.0, raw=("6950",))

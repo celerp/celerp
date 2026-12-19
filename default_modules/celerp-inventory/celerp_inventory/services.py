@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Select, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.accounting_roles import LOT_ACCOUNT_FIELD, Refused, refusal
+from celerp.accounting_roles import LOT_ACCOUNT_FIELD, SCHEMA_KEY, AccountRole, Refused, refusal
 from celerp.connectors.ownership import PRODUCT_CHANNEL_PLATFORMS
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
 from celerp.events.engine import emit_event, find_event_by_idempotency
@@ -890,6 +890,55 @@ async def _sale_of_lot(session: AsyncSession, company_id, entity_id: str, state:
     return _Sale(doc_id=doc_id, doc_number=doc_number)
 
 
+@dataclass(frozen=True)
+class _ShortageMove:
+    """A standing shortage's share of a correction (_Shortage kind and ref) and where it
+    goes: the lot's inventory account it is booked onto first (origin), then moved off on
+    the shortage's own entry's inventory line to that entry's shrinkage line, each a copy
+    of the original line without its amounts. Lines are None when nothing was booked for
+    the shortage: Accounting off, or a lot whose stock is not on the books (consigned in)."""
+    kind: str
+    ref: str
+    origin: str | None
+    delta: float
+    destination: dict | None
+    inventory: dict | None
+
+
+async def _shortage_moves(session: AsyncSession, company_id, entity_id: str, state: dict, holds: bool,
+                          shortages: tuple[_Shortage, ...], shares: list[Decimal]) -> list[_ShortageMove]:
+    """Each of a lot's standing shortages with its share of a correction and the lines of
+    the entry that booked it: a manual decrease's own value change, or the count's posted
+    adjustment. With Accounting on, a shortage of stock on the books whose entry or lines
+    cannot be found is refused (_history_refusal), never guessed. ``holds``: whether the
+    lot holds stock on the books."""
+    from celerp.services.account_roles import split_party_key
+    from celerp.services.ledger_sources import record_entry_ids
+
+    booked = holds and SCHEMA_KEY in await current_settings(session, company_id)
+    origin = lot_account(state) if booked and shortages else None
+    moves = []
+    for shortage, share in zip(shortages, shares):
+        destination = inventory = None
+        if booked and share:
+            je_ids = ([f"je:auto:{entity_id}:value-changed:{shortage.ref}"] if shortage.kind == "manual"
+                      else await record_entry_ids(session, company_id, shortage.ref, trigger="audit.adjusted"))
+            rows = (await session.execute(select(Projection).where(
+                Projection.company_id == company_id, Projection.entity_id.in_(je_ids)))).scalars().all()
+            entries = [e for row in rows if (row.state or {}).get("status") == "posted"
+                       for e in row.state.get("entries") or []]
+            code = split_party_key(origin)[0]
+            debits = [e for e in entries if float(e.get("debit") or 0) > 0
+                      and AccountRole.STOCK_SHRINKAGE.value in (e.get("account_roles") or [])]
+            credits = [e for e in entries if float(e.get("credit") or 0) > 0 and e.get("account") == code]
+            if not debits or not credits:
+                raise _history_refusal(lot_label(state, entity_id), shortage.label, holds)
+            destination, inventory = ({k: v for k, v in line.items() if k not in ("debit", "credit")}
+                                      for line in (debits[0], credits[0]))
+        moves.append(_ShortageMove(shortage.kind, shortage.ref, origin, float(share), destination, inventory))
+    return moves
+
+
 @dataclass
 class _Restatement:
     label: str
@@ -901,7 +950,8 @@ class _Restatement:
     unposted: list[str]                      # lots sold by hand, whose cost no entry carries
     sold: list[tuple[str, str, float]]       # (lot id, inventory account, change in its cost of sale)
     writeoffs: list[tuple[str, str, str, str, float]]  # (lot, list, destination, origin, delta)
-    lists: list[str]                        # write-off lists the correction reads
+    shortages: list[_ShortageMove]           # the lot's standing shortages and their share of the change
+    lists: list[str]                        # write-off and count lists the correction reads
 
 
 async def _restatement(session: AsyncSession, company_id, entity_id: str, event_type: str, data: dict,
@@ -953,16 +1003,20 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                 "inventory.err_restate_cost_used",
                 f"{label}'s cost was already split, transformed, or used, so the correction "
                 "cannot be carried automatically", lot=label)
-    elif cost_changed and (lineage.blocked is not None or lineage.shortages):
+    elif cost_changed and (lineage.blocked is not None or (lineage.shortages and root_qty <= 0)):
+        # Shortages take the change per unit the lot still holds, so a lot counted or
+        # adjusted down to nothing has no unit to take it from.
         raise _history_refusal(label, lineage.blocked or lineage.shortages[0].label, holds)
 
     successors: list[tuple[str, dict]] = []
     restated: list[tuple[str, dict, dict]] = [(entity_id, old, new)]   # (entity_id, before, after)
+    shortages: list[_ShortageMove] = []
+    lists: list[str] = []
     lots = [entity_id]
     # A merge result's known-ness follows its parts' (P3), so a part whose goods cost turns
     # known or unknown at the same value is walked like a value change, with no delta.
     if scope != "remaining" and (cost_changed or goods_cost_known(old) != goods_cost_known(new)) and (
-            status == "merged" or lineage.parts):
+            status == "merged" or lineage.parts or lineage.shortages):
         # A sold or written-off lot with nothing split off it carries its change through its
         # own sale or write-off below. A lot that left with no cost left at cost 0, so
         # adding or clearing a cost moves everything downstream by the whole amount.
@@ -975,12 +1029,13 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                 lot=label)
         if status == "merged" and not old.get("merged_into"):
             raise _lineage_missing(label)
-        if lineage.parts and delta and (root_qty <= 0 or old_basis is None or new_basis is None
-                                        or not goods_cost_known(old)):
-            # Parts take the change per unit the lot holds, which needs a known cost on held units.
-            first = await _read(lineage.parts[0].lot)
-            raise _history_refusal(label, lot_label(first.state or {}, first.entity_id)
-                                   if first is not None else label, holds)
+        if (lineage.parts or lineage.shortages) and delta and (
+                root_qty <= 0 or old_basis is None or new_basis is None or not goods_cost_known(old)):
+            # Parts and shortages take the change per unit the lot holds, which needs a
+            # known cost on held units.
+            first = await _read(lineage.parts[0].lot) if lineage.parts else None
+            raise _history_refusal(label, lot_label(first.state or {}, first.entity_id) if first is not None
+                                   else lineage.shortages[0].label if lineage.shortages else label, holds)
 
         def _onward(state: dict, lin: _Lineage | None) -> list[str]:
             merged = str(state.get("status") or "").lower() == "merged" and state.get("merged_into")
@@ -1028,14 +1083,19 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                 f"{label}: the merge lineage loops back on itself at {stuck}", lot=label, item=stuck)
         lots += [eid for eid in order[1:] if rows[eid] is not None]
 
-        # The parts split off the lot take the change per unit it holds, rounded once over
-        # all of them (allocate_pro_rata); the lot itself keeps the cost typed.
+        # The parts split off the lot and the units counted or adjusted out of it take the
+        # change per unit it holds, rounded once over all of them (allocate_pro_rata); the
+        # lot itself keeps the cost typed.
         inflow: dict[str, float] = {}
-        if lineage.parts and delta:
-            qtys = [to_decimal(p.qty) for p in lineage.parts]
+        if (lineage.parts or lineage.shortages) and delta:
+            qtys = [to_decimal(p.qty) for p in (*lineage.parts, *lineage.shortages)]
             total = round_money(to_decimal(delta) / to_decimal(root_qty) * sum(qtys, Decimal(0)), currency)
-            for part, share in zip(lineage.parts, allocate_pro_rata(total, qtys, currency)):
+            shares = allocate_pro_rata(total, qtys, currency)
+            for part, share in zip(lineage.parts, shares):
                 inflow[part.lot] = round_basis(inflow.get(part.lot, 0.0) + float(share))
+            shortages = await _shortage_moves(session, company_id, entity_id, old, holds, lineage.shortages,
+                                              shares[len(lineage.parts):])
+            lists += [s.ref for s in shortages if s.kind == "audit"]
         if status == "merged":
             inflow[old["merged_into"]] = round_basis(inflow.get(old["merged_into"], 0.0) + delta)
         planned: dict[str, dict] = {entity_id: new}
@@ -1112,7 +1172,6 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
     unposted: list[str] = []
     sold: list[tuple[str, str, float]] = []
     writeoffs: list[tuple[str, str, str, str, float]] = []
-    lists: list[str] = []
     if cost_changed:
         for lot_id, before, after in restated:
             lot_status = str(before.get("status") or "").lower()
@@ -1174,7 +1233,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
         lots=lots,
         docs=sorted({r["doc_id"] for records in repriced.values() for r in records} | set(resold)),
         resold=resold, unposted=unposted, sold=sold,
-        writeoffs=writeoffs, lists=sorted(set(lists)),
+        writeoffs=writeoffs, shortages=shortages, lists=sorted(set(lists)),
     )
 
 
@@ -1300,7 +1359,7 @@ async def restate_item_cost(
             idempotency_key=f"cost-restate:{identity}:{succ_id}",
             metadata_=_metadata(succ_id, lineage),
         )
-    if plan.docs or plan.writeoffs:
+    if plan.docs or plan.writeoffs or plan.shortages:
         if day is None:
             company = await session.get(Company, company_id)
             day = business_date_at(datetime.now(timezone.utc), ((company.settings if company else None) or {}).get("timezone"))
@@ -1336,6 +1395,39 @@ async def restate_item_cost(
                 session, company_id=company_id, user_id=actor_id,
                 list_id=list_id, scope=f"{list_id}:cost:{identity}:{lot_id}", kind="writeoff_cost",
                 entries=[expense, inventory], recorded=day)
+        for move in plan.shortages:
+            # The units a count or a manual decrease took out carry their share as a
+            # write-off does: booked onto the lot's account, then moved on to the
+            # shortage's own shrinkage line, on copies of its original lines.
+            if move.destination is None:
+                continue
+            delta = auto_je.round_money(move.delta, await auto_je.company_currency(session, company_id))
+            if not delta:
+                continue
+            amount = float(abs(delta))
+            if not self_booked(entry):
+                await book_lot_value(
+                    session, company_id, actor_id, move.origin, Decimal(str(delta)),
+                    je_id=f"je:auto:{entity_id}:shortage-restated:{identity}:{move.ref}",
+                    idem=f"cost-restate-shortage:{identity}:{move.ref}", day=day,
+                    metadata={"trigger": "item.cost_restated", "item_id": entity_id,
+                              "shortage": move.ref, "restatement": identity})
+            lines = [{**move.destination, "debit": amount if delta > 0 else 0.0, "credit": amount if delta < 0 else 0.0},
+                     {**move.inventory, "debit": amount if delta < 0 else 0.0, "credit": amount if delta > 0 else 0.0}]
+            if move.kind == "audit":
+                await auto_je.create_for_line_adjustment(
+                    session, company_id=company_id, user_id=actor_id, list_id=move.ref,
+                    scope=f"{move.ref}:cost:{identity}:{entity_id}", kind="audit_cost", entries=lines, recorded=day)
+            else:
+                await auto_je._emit_auto_posted_je(
+                    session, company_id=company_id, user_id=actor_id,
+                    je_id=f"je:auto:{entity_id}:shortage-moved:{identity}:{move.ref}", record_id=None,
+                    idem_create=f"cost-restate-shortage-moved:{identity}:{move.ref}:c",
+                    idem_posted=f"cost-restate-shortage-moved:{identity}:{move.ref}:p",
+                    memo=f"Stock decrease cost correction: {label}", entries=lines,
+                    metadata_={"trigger": "item.cost_restated", "item_id": entity_id,
+                               "shortage": move.ref, "restatement": identity},
+                    ts=day)
         for doc_id in plan.docs:
             adjustment = dict(
                 session=session, company_id=company_id, user_id=actor_id, doc_id=doc_id,

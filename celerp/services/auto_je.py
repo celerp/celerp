@@ -5369,7 +5369,8 @@ async def create_for_mfg_movement(
 
 # Memo prefix per list-adjustment kind; the full memo is "<prefix> <list_id>".
 _ADJUST_MEMO = {"audit": "Inventory audit adjustment", "writeoff": "Inventory write-off",
-                "writeoff_cost": "Inventory write-off cost correction"}
+                "writeoff_cost": "Inventory write-off cost correction",
+                "audit_cost": "Inventory audit cost correction"}
 
 
 def _list_adjustment_je_id(list_id: str, kind: str, cycle: int) -> str:
