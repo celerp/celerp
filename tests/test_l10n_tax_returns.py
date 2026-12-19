@@ -1857,3 +1857,59 @@ async def test_a_filing_sent_again_after_a_later_filing_answers_its_own_operatio
     amended = await submit("amend", "c" * 32, reason="A late invoice")
     assert amended["operation_id"] not in (a, b) and await _run() == 1
     await replay("after an amendment")
+
+
+# What the return shows for its filing: ``own`` (the operation the company opened), ``held``
+# (one the company opened for another return or another document), ``missing`` (none the
+# company holds), ``theirs`` (another company's).
+@pytest.mark.parametrize("sent, shown, answer", [
+    (None, {"operation_id": "own"}, None),
+    ("own", {"operation_id": "missing"}, "own"),
+    ("other return", {"operation_id": "own", "restored_from": "other return"}, None),
+    ("invoice", {"operation_id": "own", "restored_from": "invoice"}, None),
+    ("missing", {"operation_id": "own", "restored_from": "missing"}, "own"),
+    ("missing", {"operation_id": "own", "restored_from": "missing", "amended": True}, "own"),
+    ("missing", {"operation_id": "own"}, None),
+    ("missing", {"operation_id": "gone", "restored_from": "missing"}, None),
+    ("missing", {"operation_id": "invoice", "restored_from": "missing"}, None),
+    ("theirs", {"operation_id": "theirs"}, None),
+    ("theirs", {"operation_id": "own", "restored_from": "theirs"}, "own"),
+], ids=["no-operation", "held-not-shown", "other-return-held", "invoice-held", "carried", "carried-by-amendment",
+        "not-carried", "carried-as-gone", "carried-as-invoice", "another-company", "another-company-carried"])
+async def test_a_submission_sent_again_answers_only_an_operation_of_its_own_return(client, session, zz_modules, data_dir,
+                                                                                   _authority, sent, shown, answer):
+    """The operation a submission sent again answers: the company's own ``return`` operation of
+    this return that opened it, shown on the return or not. Only where the company holds no
+    operation of that id is the one a restore carried it as looked up, and either way an
+    operation of another return, another document or another company is never answered and
+    never makes way for another lookup."""
+    from dataclasses import replace
+
+    from celerp.compliance import operations, returns
+    from celerp.models.company import Company
+
+    auth, g, _loc = await _setup(client, session, "zzES")
+    other, og, _ = await _setup(client, session, "zzES")
+    path = "/tax-returns/303/2026-3T"
+    digest = ok(await post(client, auth, f"{path}/prepare"))["digest"]
+    own = ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": digest}))
+    opening = {"kind": "return", "series": "return:303", "number": "2026-2T", "module": g["module"],
+               "module_version": "0.1.0", "actor": None, "submission": {}}
+    ids = {"own": own["operation_id"], "missing": f"op_{uuid.uuid4().hex}", "gone": f"op_{uuid.uuid4().hex}",
+           "other return": await operations.open_operation(session, auth["company_id"],
+                                                           document_id="tax_return:303:2026-2T", **opening),
+           "invoice": await operations.open_operation(session, auth["company_id"], **{
+               **opening, "document_id": str(uuid.uuid4()), "kind": "invoice", "series": "invoice",
+               "number": "INV-0001"}),
+           "theirs": await operations.open_operation(session, other["company_id"], **{
+               **opening, "document_id": "tax_return:303:2026-3T", "number": "2026-3T", "module": og["module"]})}
+    await session.commit()
+    company = await session.get(Company, auth["company_id"])
+    ret = await returns.resolve(session, company, "303", "2026-3T")
+    assert ret.stored["filed"]["operation_id"] == ids["own"]
+    entry = {k: ids[v] for k, v in shown.items() if k != "amended"}
+    stored = ({**ret.stored, "filed": {"operation_id": ids["gone"]}, "amendments": [entry]} if shown.get("amended")
+              else {**ret.stored, "filed": entry, "amendments": []})
+    got = await returns._own_operation(session, auth["company_id"], replace(ret, stored=stored),
+                                       ids[sent] if sent else None)
+    assert got == (ids[answer] if answer else None), (sent, shown, got, ids)
