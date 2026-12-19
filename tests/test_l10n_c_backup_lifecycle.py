@@ -874,63 +874,136 @@ def _submit_form(actions: str, path: str) -> bool:
     return f'hx-post="{path}/file"' in actions or f'hx-post="{path}/amend"' in actions
 
 
-@pytest.mark.parametrize("submitted", [False, True])
-async def test_a_restored_return_says_why_it_files_elsewhere_whatever_else_it_lists(
-        real_engine, real_client, zz_modules, data_dir, _authority, submitted):
-    """A return a restore holds, filed or not, says first that the period is filed or amended with
-    the tax authority directly, whatever else the return lists to correct, and offers no Mark
-    filed or Amend: Prepare, Export and the figures stay. Sending it to the API all the same is
-    refused and opens, sends, posts and locks nothing. A return no restore holds, and a refusal
-    the user can clear, keep naming the step to take and keep the form."""
+async def _filed_then_copied(real_engine, real_client, submitted: bool) -> tuple[dict, dict]:
+    """A company whose return was sent (accepted when ``submitted``, else rejected), then its
+    backup restored as a new company: the source and the copy."""
     import celerp_l10n_zzes.compliance as zzes
-    from fasthtml.common import to_xml
-    from l10n_b_support import ui
-
-    from celerp.accounting_roles import catalog_refusal
-    from ui.i18n import refusal_text, t
-    from ui.routes.tax_returns import _actions, _next_line
 
     auth = await _governed_company(real_engine, real_client, "zzES")
     zzes.SCRIPT.update({} if submitted else {"send": "rejected"})
     try:
-        r = await post(real_client, auth, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, auth)})
+        r = await post(real_client, auth, f"{RETURN}/file", {"idempotency_key": uuid.uuid4().hex,
+                                                             "digest": await _prepared(real_client, auth)})
         assert r.status_code == 200 and await _run() == 1, r.text
     finally:
         zzes.SCRIPT.clear()
-    copy = await _return_copy(real_engine, real_client, auth)
+    return auth, await _return_copy(real_engine, real_client, auth)
+
+
+_PAGE = f"/reports/tax-returns{RETURN.removeprefix('/tax-returns')}"
+
+
+def _shows(text: str, html: str) -> bool:
+    """``text`` appears in ``html``, its apostrophes written either way."""
+    import html as markup
+
+    return markup.escape(text, quote=False) in html or markup.escape(text) in html
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+async def test_a_restored_return_asks_the_person_to_check_the_authority_then_files_from_the_page(
+        real_engine, real_client, zz_modules, data_dir, _authority, submitted):
+    """A restored company's return of a period that ended before the restore explains, on the
+    return page, that the authority may hold a submission the copy does not and that the old
+    installation must stop filing, beside whatever the return lists to correct. Mark filed or
+    Amend stays on the page with a box the person ticks once the authority's records match;
+    Prepare, Export and the record form for a submission made elsewhere stay too, and an
+    unanswered submission links to its answer in Operations. Sending the form unticked is
+    refused with nothing opened, sent, posted or locked; ticked, the same form goes through and
+    sends one submission. The source company's page asks nothing of this."""
+    import celerp_l10n_zzes.compliance as zzes
+    from fasthtml.common import Div, to_xml
+    from l10n_b_support import ui
+
+    from celerp.compliance import OPERATIONS_PATH
+    from ui.i18n import t
+    from ui.routes.tax_returns import _actions, _next_line, _recovery_panel, _return_section
+
+    auth, copy = await _filed_then_copied(real_engine, real_client, submitted)
     view = (await real_client.get(RETURN, headers=copy["headers"])).json()
-    assert (view["submitted"], view["refusal"]["message_key"]) == (submitted, HELD), view
-    held, page = refusal_text(view["refusal"]), f"/reports/tax-returns{RETURN.removeprefix('/tax-returns')}"
+    recovery = view["recovery"]
+    assert recovery and recovery["made"] and view["refusal"] is None, view
+    explained = t("tax_return.recovery_made", day=recovery["made"])
+    tick = f'name="reconciled" value="{recovery["fingerprint"]}"'
+
+    section = to_xml(_return_section(view, "EUR", []))
+    assert _shows(explained, section) and _shows(_next_line(view), section), section
     for name, condition in {"none": {}, **_REMEDIABLE}.items():
         shown = {**view, **condition}
-        actions = to_xml(_actions(shown))
-        assert _next_line(shown) == held, name
-        assert not _submit_form(actions, page) and f"{page}/prepare" in actions and f"{page}/export" in actions, name
-        for refusal in (None, catalog_refusal("tax_return.err_unanswered")):
-            other = {**shown, "refusal": refusal}
-            line = _next_line(other)
-            assert line != held and _submit_form(to_xml(_actions(other)), page), (name, refusal)
-            assert line == refusal_text(refusal) or not refusal or condition, (name, line)
+        section = to_xml(Div(_recovery_panel(shown), _actions(shown)))
+        assert _shows(explained, section) and _next_line(shown) != explained, name
+        assert tick in section, name
+        assert f"{_PAGE}/prepare" in section and f"{_PAGE}/export" in section, name
+        assert f'hx-post="{_PAGE}/record"' in section, name
+    waiting = {**view, "authority": {"state": "outcome_unknown", "operation": "op", "ids": {}, "message": None}}
+    assert f"{OPERATIONS_PATH}?state=outcome_unknown" in to_xml(_return_section(waiting, "EUR", []))
 
-    shown = await ui(copy, "GET", page)
-    assert shown.status_code == 200 and held.replace("'", "&#x27;") in shown.text, shown.text
-    assert not _submit_form(shown.text, page) and f"{page}/export" in shown.text, shown.text
-    source = await ui(auth, "GET", page)
-    assert source.status_code == 200 and _submit_form(source.text, page) and held not in source.text, source.text
-    assert t("tax_return.btn_amend" if submitted else "tax_return.btn_file") in source.text
+    page = await ui(copy, "GET", _PAGE)
+    assert page.status_code == 200 and _shows(explained, page.text) and tick in page.text, page.text[-3000:]
+    assert _submit_form(page.text, _PAGE) and f'hx-post="{_PAGE}/record"' in page.text
+    source = await ui(auth, "GET", _PAGE)
+    assert source.status_code == 200 and _submit_form(source.text, _PAGE), source.text[-3000:]
+    assert 'name="reconciled"' not in source.text and f"{_PAGE}/record" not in source.text
 
     zzes.CALLS.clear()
-    before = (await _ops(real_engine, copy["company_id"]), await _entries(real_engine, copy["company_id"]),
-              await _lock(real_engine, copy["company_id"]))
+    cid = copy["company_id"]
+    before = (await _ops(real_engine, cid), await _journal(real_engine, cid), await _lock(real_engine, cid))
     action = "amend" if submitted else "file"
-    body = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, copy),
-            **({"reason": "Again"} if submitted else {})}
-    assert _refused(await post(real_client, copy, f"{RETURN}/{action}", body), HELD)
+    form = {"idempotency_key": uuid.uuid4().hex, "digest": await _prepared(real_client, copy),
+            **({"reason": "Corrected"} if submitted else {})}
+    refused = await ui(copy, "POST", f"{_PAGE}/{action}", data=form)
+    assert refused.status_code == 409, refused.text
     await _run(24 * 60 + 1)
-    after = (await _ops(real_engine, copy["company_id"]), await _entries(real_engine, copy["company_id"]),
-             await _lock(real_engine, copy["company_id"]))
-    assert after == before and not [c for c in zzes.CALLS if c[0] == "send"], (before, after, zzes.CALLS)
-    assert (await real_client.get(RETURN, headers=copy["headers"])).json()["submitted"] == submitted
+    assert (await _ops(real_engine, cid), await _journal(real_engine, cid), await _lock(real_engine, cid)) == before
+    assert not [c for c in zzes.CALLS if c[0] == "send"], zzes.CALLS
+
+    done = await ui(copy, "POST", f"{_PAGE}/{action}", data={**form, "reconciled": recovery["fingerprint"]})
+    assert done.status_code == 200, done.text[-3000:]
+    await _run(24 * 60 + 1)
+    assert len([c for c in zzes.CALLS if c[0] == "send"]) == 1, zzes.CALLS
+    after = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    assert after["submitted"] and len(after["amendments"]) == int(submitted), after
+
+
+@pytest.mark.parametrize("submitted", [False, True])
+async def test_a_restored_return_records_a_submission_made_elsewhere_from_the_page(
+        real_engine, real_client, zz_modules, data_dir, _authority, submitted):
+    """The record form on a restored company's return page records a filing (nothing stands)
+    or an amendment of the newest submission (one stands) the person made with the authority
+    elsewhere, with the box figures they submitted: nothing is sent and no journal entry is
+    made, the figures are kept as typed, and the page that comes back offers Amend, never
+    another Mark filed."""
+    from decimal import Decimal
+
+    import celerp_l10n_zzes.compliance as zzes
+    from l10n_b_support import ui
+
+    _, copy = await _filed_then_copied(real_engine, real_client, submitted)
+    cid = copy["company_id"]
+    view = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    page = await ui(copy, "GET", _PAGE)
+    assert f'hx-post="{_PAGE}/record"' in page.text, page.text[-3000:]
+    assert view["boxes"] and all(f'value="{b["box"]}"' in page.text for b in view["boxes"]), view["boxes"]
+    typed = {"base": [str(b["base"]) for b in view["boxes"]], "tax": ["1.00", *[str(b["tax"]) for b in view["boxes"][1:]]]}
+
+    zzes.CALLS.clear()
+    entries = await _journal(real_engine, cid)
+    newest = (view["amendments"] or [view["filed"] or {}])[-1]
+    form = {"idempotency_key": uuid.uuid4().hex, "kind": "amended" if submitted else "filed",
+            "submitted_on": business_today(None).isoformat(), "reference": "AEAT-PAGE", "outcome": "accepted",
+            "box": [b["box"] for b in view["boxes"]], "label": [b["label"] for b in view["boxes"]], **typed,
+            **({"amends": newest.get("operation_id") or newest.get("restored_from")} if submitted else {})}
+    r = await ui(copy, "POST", f"{_PAGE}/record", data=form)
+    assert r.status_code == 200, r.text
+    assert f'hx-post="{_PAGE}/amend"' in r.text and f'hx-post="{_PAGE}/file"' not in r.text, r.text[-3000:]
+    await _run(24 * 60 + 1)
+    assert not [c for c in zzes.CALLS if c[0] == "send"] and await _journal(real_engine, cid) == entries
+    after = (await real_client.get(RETURN, headers=copy["headers"])).json()
+    recorded = (after["amendments"] or [after["filed"]])[-1]
+    assert after["submitted"] and len(after["amendments"]) == int(submitted), after
+    assert recorded["external"]["reference"] == "AEAT-PAGE", recorded
+    kept = {b["box"]: Decimal(str(b["tax"])) for b in recorded["boxes"]}
+    assert kept[view["boxes"][0]["box"]] == Decimal("1.00"), recorded["boxes"]
 
 
 @pytest.mark.parametrize("answer", ["none", "amendment unanswered"])

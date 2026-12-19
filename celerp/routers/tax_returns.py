@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.agent_markers import agent_excluded
 from celerp.compliance import RETURN_ROUTE as _RETURN, RETURNS_PATH, returns
+from celerp.compliance.answers import SUBMITTED
 from celerp.db import get_session
 from celerp.downloads import content_disposition
 from celerp.models.company import Company
@@ -40,12 +41,15 @@ class Digest(BaseModel):
     digest: str = Field(min_length=1, max_length=128, json_schema_extra={"x-celerp-unshown": True})
 
 
-class Submission(Digest):
+class Keyed(BaseModel):
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
+class Submission(Digest, Keyed):
     """A filing or an amendment: ``idempotency_key`` names the one submission, so the same
     request sent again answers the submission already made. ``reconciled`` is the person's
     confirmation that the tax authority's records match the ones a recovered period shows: the
     fingerprint the return gave (``recovery``)."""
-    idempotency_key: str = Field(min_length=1, max_length=128)
     reconciled: str | None = Field(default=None, min_length=1, max_length=64)
 
 
@@ -60,15 +64,14 @@ class BoxFigures(BaseModel):
     tax: str = Field(min_length=1, max_length=40)
 
 
-class External(BaseModel):
+class External(Keyed):
     """A filing or amendment made with the tax authority outside this company, as the person
     states it: when, the authority's reference and answer, the submission it amends, and the
     figures submitted or the confirmation that they were the current ones."""
-    idempotency_key: str = Field(min_length=1, max_length=128)
-    kind: Literal["filed", "amended"]
+    kind: Literal[returns.SUBMISSION_KINDS]
     submitted_on: date
     reference: str = Field(min_length=1, max_length=200)
-    outcome: Literal["accepted", "rejected"]
+    outcome: Literal[SUBMITTED]
     amends: str | None = Field(default=None, min_length=1, max_length=200)
     boxes: list[BoxFigures] | None = Field(default=None, max_length=500)
     figures_confirmed: bool = False
@@ -155,8 +158,9 @@ async def amend(rtype: str, period: str, payload: Amend, company_id=Depends(get_
 async def record(rtype: str, period: str, payload: External, company_id=Depends(get_current_company_id),
                  user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                  session: AsyncSession = Depends(get_session)) -> dict:
-    entry = payload.model_dump(mode="json", exclude_none=True)
-    return await returns.record(session, await _company(session, company_id, lock=True), user.id, rtype, period, entry)
+    entry = payload.model_dump(mode="json", exclude_none=True, exclude=set(Keyed.model_fields))
+    return await returns.record(session, await _company(session, company_id, lock=True), user.id, rtype, period,
+                                payload.idempotency_key, entry)
 
 
 async def _mark(session, company_id, user, rtype, period, action, payload: LineRef, **extra) -> dict:

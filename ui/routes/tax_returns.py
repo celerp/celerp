@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BUSL-1.1
 """Reports > Tax returns: the return types and periods the company's compliance module
 defines, and one return's boxes, lines to classify or exclude, missing withholding
-certificates and the tie to the tax accounts, with Prepare, Export, Mark filed and Amend.
+certificates and the tie to the tax accounts, with Prepare, Export, Mark filed and Amend, and
+for a restored company's past period the record of a submission made elsewhere.
 Every figure and refusal comes from the API (celerp/routers/tax_returns.py)."""
 from __future__ import annotations
 
@@ -11,15 +12,16 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
-from celerp.compliance import RETURN_ROUTE, RETURNS_PATH as LIST
+from celerp.compliance import OPERATIONS_PATH, RETURN_ROUTE, RETURNS_PATH as LIST
+from celerp.compliance.answers import SUBMITTED
 from ui.api_client import APIError
 from ui.components.encode import inert_media_type, safe_url
 from ui.components.operation_key import FIELD, operation_key_input, required_operation_key
 from ui.components.list_page import filter_field, filter_panel, list_page_header, select_field
 from ui.components.report_kit import href
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
-from ui.components.table import (EMPTY, breadcrumbs, bulk_toolbar, display_enum, format_value, searchable_select,
-                                 select_all_th)
+from ui.components.table import (EMPTY, NUM, breadcrumbs, bulk_toolbar, display_enum, format_value,
+                                 searchable_select, select_all_th)
 from ui.config import get_token as _token
 from ui.i18n import get_lang, refusal_text, t
 
@@ -105,16 +107,7 @@ def _list_content(listing: dict, rows: list[dict]) -> FT:
 
 # ── S6 and S7: one return ───────────────────────────────────────────────────
 
-def _restored(ret: dict) -> dict | None:
-    """The API's refusal of a period a restore holds: filed or amended with the authority
-    directly, so nothing the page lists to correct makes it fileable here."""
-    refused = ret.get("refusal")
-    return refused if refused and refused.get("message_key") == "tax_return.err_restored" else None
-
-
 def _next_line(ret: dict) -> str:
-    if held := _restored(ret):
-        return refusal_text(held)
     filed = ret.get("submitted")
     if ret.get("overlap") and not filed:
         return t("tax_return.next_overlap", type=ret["type"], period=ret["overlap"])
@@ -136,29 +129,94 @@ def _next_line(ret: dict) -> str:
 
 def _actions(ret: dict) -> FT:
     """Prepare, Export, Mark filed (confirmed: filing is a statutory submission and cannot be
-    undone) and, once filed, Amend with a reason; neither on a period a restore holds
-    (``_restored``), which the next line explains. The filing or amending form carries its
+    undone) and, once filed, Amend with a reason. On a restored company's past period
+    (``recovery``) the form also carries the box the person ticks once the tax authority's
+    records match the ones shown (``_recovery_panel``). The filing or amending form carries its
     submission's key, new each time the return is shown: a refusal or a lost answer leaves
     the form on the page, so sending it again is the same submission."""
     path = _return_path(ret["type"], ret["period"])
     target = {"hx_target": "#tax-return", "hx_swap": "outerHTML"}
     digest = Input(type="hidden", name="digest", value=ret.get("digest") or "")
     key = operation_key_input()
+    recovery = ret.get("recovery")
+    confirm = Label(Input(type="checkbox", name="reconciled", value=recovery["fingerprint"], required=True),
+                    " ", t("tax_return.recovery_confirm")) if recovery else ""
     parts = [Button(t("tax_return.btn_prepare"), cls="btn btn--secondary btn--sm", hx_post=f"{path}/prepare", **target),
              A(t("btn.export"), href=safe_url(f"{path}/export"), cls="btn btn--secondary btn--sm")]
-    if _restored(ret):
-        return Div(*parts, cls="flex-row gap-sm mb-md")
     if ret.get("submitted"):
-        parts.append(Form(digest, key, Input(type="text", name="reason", required=True, maxlength="500",
+        parts.append(Form(digest, key, confirm, Input(type="text", name="reason", required=True, maxlength="500",
                                         placeholder=t("label.reason"), aria_label=t("label.reason"),
                                         cls="form-input form-input--sm"),
                           Button(t("tax_return.btn_amend"), type="submit", cls="btn btn--primary btn--sm"),
                           hx_post=f"{path}/amend", cls="inline-form", **target))
     else:
-        parts.append(Form(digest, key, Button(t("tax_return.btn_file"), type="submit", cls="btn btn--primary btn--sm"),
+        parts.append(Form(digest, key, confirm, Button(t("tax_return.btn_file"), type="submit", cls="btn btn--primary btn--sm"),
                           hx_post=f"{path}/file", hx_confirm=t("tax_return.file_confirm", end=ret["end"]),
                           cls="inline-form", **target))
     return Div(*parts, cls="flex-row gap-sm mb-md")
+
+
+def _recovery_panel(ret: dict) -> FT | str:
+    """A restored company's past period (``recovery``): the tax authority may hold a filing or
+    amendment the backup does not, so the person checks its records, ticks the box on Mark filed
+    or Amend (``_actions``), records here any submission made elsewhere, and records the answer
+    to an unanswered one in Operations. Each submission the return holds is listed."""
+    recovery = ret.get("recovery")
+    if not recovery:
+        return ""
+    explained = (t("tax_return.recovery_made", day=recovery["made"]) if recovery.get("made")
+                 else t("tax_return.recovery_restored", day=recovery["day"]))
+    held = [s for s in (ret.get("filed") or {}, *(ret.get("amendments") or [])) if s]
+    states = {s["operation"]: s["state"] for s in recovery.get("submissions") or []}
+    rows = [[s.get("date") or EMPTY, _reference(s),
+             display_enum((s.get("external") or {}).get("outcome") or states.get(s.get("operation_id")) or "",
+                          "statutory_operation") or EMPTY] for s in held]
+    waiting = (ret.get("authority") or {}).get("state") == "outcome_unknown"
+    return Div(
+        P(explained, cls="hint"),
+        _table([t("th.date"), t("compliance.th_reference"), t("compliance.th_answer")], rows) if rows
+        else P(t("tax_return.recovery_none"), cls="empty-state-msg"),
+        A(t("tax_return.recovery_unanswered"), href=safe_url(f"{OPERATIONS_PATH}?state=outcome_unknown"))
+        if waiting else "",
+        _record_form(ret, held[-1] if held else None),
+        cls="warning-banner")
+
+
+def _reference(submission: dict) -> str:
+    """How the authority or the operations list names a stored submission: the reference of one
+    recorded as made elsewhere, else its operation, else the one a restore carried it from."""
+    return ((submission.get("external") or {}).get("reference") or submission.get("operation_id")
+            or submission.get("restored_from") or EMPTY)
+
+
+def _record_form(ret: dict, newest: dict | None) -> FT:
+    """Record a filing (nothing stands) or an amendment of the ``newest`` submission made with
+    the tax authority elsewhere: the day, its reference and answer, and the box figures as
+    submitted, the current ones filled in to edit."""
+    path = _return_path(ret["type"], ret["period"])
+    answers = [(s, display_enum(s, "statutory_operation")) for s in SUBMITTED]
+    boxes = [Tr(Td(b["box"], Input(type="hidden", name="box", value=b["box"]),
+                   Input(type="hidden", name="label", value=b["label"])), Td(b["label"]),
+                *[Td(Input(type="text", name=k, value=b[k], required=True, inputmode="decimal",
+                           aria_label=f'{b["box"]} {h}', cls="form-input form-input--sm"), cls=NUM)
+                  for k, h in (("base", t("tax_return.th_base")), ("tax", t("tax_return.th_tax")))],
+                cls="data-row") for b in ret["boxes"]]
+    return Details(Summary(t("tax_return.record_title"), cls="btn btn--secondary btn--sm"), Form(
+        operation_key_input(),
+        Input(type="hidden", name="kind", value="amended" if newest else "filed"),
+        Input(type="hidden", name="amends", value=_reference(newest)) if newest else "",
+        Label(t("tax_return.record_submitted_on"), Input(type="date", name="submitted_on", required=True,
+                                                         cls="form-input")),
+        Label(t("compliance.th_reference"), Input(type="text", name="reference", required=True, maxlength="200",
+                                                  cls="form-input")),
+        Label(t("compliance.th_answer"), Select(*[Option(text, value=key) for key, text in answers], name="outcome",
+                                                cls="form-input")),
+        P(t("tax_return.record_boxes"), cls="hint"),
+        Div(Table(Thead(Tr(Th(t("tax_return.th_box")), Th(t("th.label")), Th(t("tax_return.th_base"), cls=NUM),
+                           Th(t("tax_return.th_tax"), cls=NUM))), Tbody(*boxes), cls="data-table"),
+            cls="table-scroll-wrap"),
+        Button(t("tax_return.record_title"), type="submit", cls="btn btn--primary btn--sm"),
+        hx_post=f"{path}/record", hx_target="#tax-return", hx_swap="outerHTML", cls="form-stack"))
 
 
 def _boxes(ret: dict, cur: str, box: dict | None) -> FT:
@@ -305,6 +363,7 @@ def _return_section(ret: dict, cur: str, codes: list[dict], box: dict | None = N
         Div(error, cls="error-banner") if error else "",
         P(_status(ret.get("status")), " ", str(ret["start"]), " -- ", str(ret["end"]), cls="text-muted"),
         P(_next_line(ret), cls="hint"),
+        _recovery_panel(ret),
         _authority(ret),
         _actions(ret),
         _boxes(ret, cur, box),
@@ -375,6 +434,10 @@ def setup_routes(app):
         except APIError as e:
             return api.refusal_response(e)
 
+    def _confirmed(form) -> dict:
+        """The person's confirmation that the tax authority's records match, when ticked."""
+        return {"reconciled": form["reconciled"]} if form.get("reconciled") else {}
+
     @app.post(_ROUTE + "/prepare")
     async def tax_return_prepare(request: Request, rtype: str, period: str):
         return await _answer(request, rtype, period, "prepare", None)
@@ -382,13 +445,25 @@ def setup_routes(app):
     @app.post(_ROUTE + "/file")
     async def tax_return_file(request: Request, rtype: str, period: str):
         form = await request.form()
-        return await _answer(request, rtype, period, "file", {"digest": form.get("digest") or ""}, form)
+        return await _answer(request, rtype, period, "file", {"digest": form.get("digest") or "", **_confirmed(form)},
+                             form)
 
     @app.post(_ROUTE + "/amend")
     async def tax_return_amend(request: Request, rtype: str, period: str):
         form = await request.form()
-        return await _answer(request, rtype, period, "amend",
-                             {"digest": form.get("digest") or "", "reason": form.get("reason") or ""}, form)
+        return await _answer(request, rtype, period, "amend", {"digest": form.get("digest") or "",
+                                                               "reason": form.get("reason") or "", **_confirmed(form)},
+                             form)
+
+    @app.post(_ROUTE + "/record")
+    async def tax_return_record(request: Request, rtype: str, period: str):
+        """A submission made with the tax authority elsewhere, as the record form states it."""
+        form = await request.form()
+        boxes = [{"box": b, "label": label, "base": base, "tax": tax} for b, label, base, tax in
+                 zip(form.getlist("box"), form.getlist("label"), form.getlist("base"), form.getlist("tax"))]
+        body = {k: form.get(k) or None for k in ("kind", "submitted_on", "reference", "outcome", "amends")}
+        return await _answer(request, rtype, period, "record",
+                             {**{k: v for k, v in body.items() if v is not None}, "boxes": boxes}, form)
 
     @app.post(_ROUTE + "/lines/{action}")
     async def tax_return_lines(request: Request, rtype: str, period: str, action: str):

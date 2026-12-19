@@ -1599,7 +1599,7 @@ async def tax_return(token: str, rtype: str, period: str, box: str | None = None
 
 
 async def tax_return_action(token: str, rtype: str, period: str, action: str, body: dict | None = None) -> dict:
-    """POST a tax return action (prepare, file, amend, lines/classify, lines/exclude,
+    """POST a tax return action (prepare, file, amend, record, lines/classify, lines/exclude,
     lines/unmark); the answer is the return as it stands after it."""
     async with _api_client(token) as c:
         return _raise(await c.post(_tax_return_path(rtype, period, action), json=body)).json()

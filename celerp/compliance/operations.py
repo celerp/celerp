@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal
 from celerp.compliance import credentials, entries, records
+from celerp.compliance.answers import SUBMITTED
 from celerp.compliance.contracts import StatutoryOperationState
 from celerp.models.compliance import StatutoryOperationRow as Row
 
@@ -161,7 +162,7 @@ async def record_operation(session: AsyncSession, company_id, *, document_id: st
     authority gave. It opens at that answer, so the scheduler never sends, queries or cancels
     it; nothing was sent from here, so it holds no request and is no link of the record chain
     (no hashes, no signature)."""
-    if state not in ("accepted", "rejected"):
+    if state not in SUBMITTED:
         raise ValueError(f"a recorded operation opens at the authority's answer: {state!r}")
     return await _opened(session, company_id, document_id=document_id, kind=kind, number=number, state=state,
                          request=None, series=series, module=module, module_version=module_version, actor=actor,

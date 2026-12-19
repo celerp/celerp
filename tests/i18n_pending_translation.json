@@ -16,6 +16,76 @@
     "doc.ordered": {
       "en": "Ordered",
       "params": []
+    },
+    "tax_return.err_reconcile": {
+      "en": "This company was restored from a backup of {day}, so the tax authority may hold a filing or amendment for {period} that this company does not have. Check the authority's records for {period}, tick the box to confirm they match, then try again.",
+      "params": [
+        "day",
+        "period"
+      ]
+    },
+    "tax_return.err_reconcile_stale": {
+      "en": "The records for {period} changed after you confirmed them. Check them against the tax authority's records again, confirm, then try again.",
+      "params": [
+        "period"
+      ]
+    },
+    "tax_return.err_record_unaffected": {
+      "en": "{period} ended after this company was restored, so it files here as usual and there is nothing to record.",
+      "params": [
+        "period"
+      ]
+    },
+    "tax_return.err_record_amends": {
+      "en": "This amendment does not name the newest filing or amendment of this return. Reload the page and record it again.",
+      "params": []
+    },
+    "tax_return.err_record_day": {
+      "en": "Enter the day the tax authority received it, from {earliest} to {today}.",
+      "params": [
+        "earliest",
+        "today"
+      ]
+    },
+    "tax_return.err_record_figures": {
+      "en": "Enter the box figures you submitted, or confirm they were the ones shown here.",
+      "params": []
+    },
+    "tax_return.recovery_made": {
+      "en": "This company was restored from a backup made on {day}. The tax authority may hold a filing or amendment of this period made after that day that this company does not have. Check the authority's records before you file or amend here, and record below any submission made elsewhere. Stop filing returns from the old installation.",
+      "params": [
+        "day"
+      ]
+    },
+    "tax_return.recovery_restored": {
+      "en": "This company was restored on {day} from a backup whose date is not known, so Celerp cannot tell whether it holds every filing and amendment of this period. Check the tax authority's records before you file or amend here, and record below any submission made elsewhere. Stop filing returns from the old installation.",
+      "params": [
+        "day"
+      ]
+    },
+    "tax_return.recovery_none": {
+      "en": "This company holds no filing or amendment of this period.",
+      "params": []
+    },
+    "tax_return.recovery_confirm": {
+      "en": "The tax authority's records for this period match the ones shown here",
+      "params": []
+    },
+    "tax_return.recovery_unanswered": {
+      "en": "Record the tax authority's answer in Tax compliance > Operations",
+      "params": []
+    },
+    "tax_return.record_title": {
+      "en": "Record a submission made elsewhere",
+      "params": []
+    },
+    "tax_return.record_submitted_on": {
+      "en": "Submitted on",
+      "params": []
+    },
+    "tax_return.record_boxes": {
+      "en": "Enter the figures you submitted for each box.",
+      "params": []
     }
   },
   "modules": {

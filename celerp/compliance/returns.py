@@ -54,7 +54,7 @@ STATUSES = ("prepared", "filed", "amended")
 REASON_MAX = 500
 _DOC_TYPES = ("invoice", "credit_note", "bill", "debit_note")
 _UNISSUED = (None, "draft", "void")
-_SUBMITTED = ("filed", "amended")
+SUBMISSION_KINDS = ("filed", "amended")
 _OUT, _IN = R.TAX_OUTPUT.value, R.TAX_INPUT.value
 _GAP_PARTS = ("boxes", "excluded", "settled")
 _INTERNAL = ("roles", "posted")
@@ -109,7 +109,7 @@ def _stands(stored: dict, authority: dict | None) -> bool:
     the filing itself. A rejected filing was never accepted, so it is filed again, not amended;
     a rejected amendment leaves the accepted return it amends standing."""
     status = stored.get("status")
-    return status in _SUBMITTED and not (status == "filed" and (authority or {}).get("state") == "rejected")
+    return status in SUBMISSION_KINDS and not (status == "filed" and (authority or {}).get("state") == "rejected")
 
 
 def _module_failed(rtype: str, settings: dict):
@@ -777,7 +777,7 @@ async def _recovery(session, company_id, ret: Return) -> dict | None:
     sent = await _sent(session, company_id, ret.entity_id, ret.stored)
     history = [{k: s.get(k) for k in ("operation_id", "restored_from", "date", "external")}
                for s in _submissions(ret.stored)]
-    scope = {"company": str(company_id), "taxpayer": _taxpayer(ret), "type": ret.type,
+    scope = {"owner": str(company_id), "taxpayer": _taxpayer(ret), "type": ret.type,
              "dates": sorted({(ret.start, ret.end), (ret.stored.get("start") or ret.start, ret.stored.get("end") or ret.end)}),
              "generation": marker.get("generation"), "module": _module(ret)["module"] or ret.stored.get("module"),
              "sent": [[s["operation"], s["state"], s["ids"]] for s in sent], "history": history}
@@ -1072,7 +1072,7 @@ def _boxes_given(boxes: list[dict], currency: str) -> list[dict]:
              "tax": _money(money_value(b["tax"], currency, zero_ok=True), currency)} for b in boxes]
 
 
-async def record(session, company, user_id, rtype: str, period: str, entry: dict) -> dict:
+async def record(session, company, user_id, rtype: str, period: str, key: str, entry: dict) -> dict:
     """Record a filing or an amendment (``entry["kind"]``) a recovered company (``_recovery``)
     made with the tax authority outside this company, as the person states it: the day it was
     submitted, the authority's reference and answer, and the figures submitted (``boxes``, kept
@@ -1086,11 +1086,10 @@ async def record(session, company, user_id, rtype: str, period: str, entry: dict
     answered the newest submission, for a filing of a period that stands as submitted or
     overlaps one, for an amendment of nothing or of a submission other than the newest, and
     (422) for a day before the newest submission or after today. The record is the one its
-    ``idempotency_key`` names (``_submitted``)."""
+    ``key`` names (``_submitted``)."""
     ret = await resolve(session, company, rtype, period)
     kind = entry["kind"]
-    identity, answer = await _submitted(session, company, ret, f"recorded_{kind}", entry["idempotency_key"],
-                                        {k: v for k, v in entry.items() if k != "idempotency_key"})
+    identity, answer = await _submitted(session, company, ret, f"recorded_{kind}", key, entry)
     if answer is not None:
         return answer
     if await _recovery(session, company.id, ret) is None:
