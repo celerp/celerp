@@ -17,7 +17,7 @@ import ui.api_client as api
 from ui.components.icons import icon, import_icon
 from ui.api_client import APIError
 from ui.components.attrs import hx_vals
-from ui.components.shell import base_shell, page_header, flash, toast_header, page_title, error_flash
+from ui.components.shell import base_shell, page_header, flash, relay_status_dot, toast_header, page_title, error_flash
 from ui.components.cards import cell_edit_actions
 from ui.components.table import EMPTY, editable_cell, searchable_select, unwrap_address
 from celerp.tax_regimes import TAX_TYPES, country_name, missing_pack_refusal, pack_missing, tax_country
@@ -2045,23 +2045,7 @@ def setup_routes(app):
                     data = r.json()
         except Exception:
             pass
-        connected = bool(data.get("connected"))
-        public_url = data.get("public_url") or ""
-        dot_cls = "relay-dot relay-dot--on" if connected else "relay-dot relay-dot--off"
-        if connected and public_url:
-            dot_title = f"{t('msg.relay_connected', lang)}: {public_url}"
-            dot_href = public_url
-            dot_target = "_blank"
-        else:
-            dot_title = t("msg.relay_not_connected", lang)
-            dot_href = "/settings/cloud"
-            dot_target = "_self"
-        dot = Span(
-            A(Span(cls=dot_cls, title=dot_title), href=safe_url(dot_href), target=dot_target,
-              cls="relay-dot-link", onclick="event.stopPropagation()"),
-            id="relay-dot-wrap",
-        )
-        return html_response(dot)
+        return html_response(relay_status_dot(data, lang))
 
     def _cloud_claim_selection(
         matches: list[dict], email: str, iid: str,

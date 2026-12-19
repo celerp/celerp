@@ -17,6 +17,7 @@ from ui.config import COOKIE_NAME, get_claims, get_role
 from ui.i18n import t, get_lang, available_langs, lang_label, may_take, refusal_text, try_again_pattern
 from ui.components.doc_money import DOC_MONEY_JS
 from ui.components.encode import js_value, safe_url
+from ui.components.attrs import tip_attrs
 from ui.components.icons import icon
 from ui.components.branding import favicon_links, logo
 from ui.components.preview_confirm import preview_confirm_script
@@ -1053,7 +1054,8 @@ document.addEventListener('htmx:afterSettle', revealActiveTabs);
 
 
 _INFO_TIP_JS = """
-// One tooltip for every .info-tip icon (info_tip). It lives under <body> with fixed
+// One tooltip for every .info-tip icon (info_tip) and every control with a data-tip of its own
+// (tip_attrs). It lives under <body> with fixed
 // positioning, so no card's overflow can clip it: above the icon when there is room,
 // else below, and always pulled inside the viewport edges. It follows its icon wherever
 // the page moves it (followAnchor), and closes once the icon leaves the viewport. On touch screens a tap on the
@@ -1105,23 +1107,28 @@ _INFO_TIP_JS = """
     if (!owner.isConnected || r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw) hide();
     else place();
   }
-  function tipOf(e) { return e.target && e.target.closest ? e.target.closest('.info-tip') : null; }
+  function tipOf(e) { return e.target && e.target.closest ? e.target.closest('[data-tip]') : null; }
   document.addEventListener('mouseover', function(e) { var t = tipOf(e); if (t && t !== owner) show(t); });
   document.addEventListener('mouseout', function(e) {
     var t = tipOf(e);
     if (t && t === owner && !t.contains(e.relatedTarget) && document.activeElement !== t) hide();
   });
-  document.addEventListener('focusin', function(e) { var t = tipOf(e); if (t) show(t); });
+  // A control shows its tip when the keyboard reaches it, not when a click or a script focuses it.
+  document.addEventListener('focusin', function(e) {
+    var t = tipOf(e);
+    if (t && (t.classList.contains('info-tip') || e.target.matches(':focus-visible'))) show(t);
+  });
   document.addEventListener('focusout', function(e) { if (tipOf(e) === owner) hide(); });
   document.addEventListener('keydown', function(e) { if (e.key === 'Escape') hide(); });
   document.addEventListener('pointerdown', function(e) {
     var t = tipOf(e);
     tapWasOpen = (t && e.pointerType === 'touch') ? (t === owner) : null;
-    if (!t) hide();
+    // Using a control ends its tip; an icon's tip stays until the click decides.
+    if (!t || !t.classList.contains('info-tip')) hide();
   }, true);
   document.addEventListener('click', function(e) {
     var t = tipOf(e);
-    if (!t) return;
+    if (!t || !t.classList.contains('info-tip')) return;
     // An icon inside a <label> must not also toggle the label's checkbox.
     e.preventDefault();
     if (tapWasOpen === null) return;
@@ -1332,6 +1339,10 @@ function _renderNotifs(data) {
     } else {
       badge.style.display = 'none';
     }
+    var bell = badge.closest('.notif-bell-btn');
+    var said = count > 0 ? window.__shellI18n.unreadNotifications.replace('{n}', count) : window.__shellI18n.notifications;
+    bell.setAttribute('aria-label', said);
+    bell.dataset.tip = said;
   }
   if (list) {
     if (!data.items || data.items.length === 0) {
@@ -1798,7 +1809,7 @@ document.addEventListener('DOMContentLoaded', function() {
 _STAR_CTA_JS = """
 // Decorative supporter chrome shares one request queue. Starting it after load keeps
 // these best-effort calls out of the page's interactive relay fan-out, while the cache
-// deduplicates /stars/badge when both the footer and supporter card need it.
+// deduplicates /stars/badge when both the top bar and supporter card need it.
 window.celerpStarFetch = window.celerpStarFetch || (function(){
   var cache = {};
   var queue = new Promise(function(resolve){
@@ -1836,21 +1847,11 @@ window.celerpUseDays = function(record){
   } catch (e) { return 0; }
 };
 (function(){
-  window.celerpStarFetch('/stars/cta?medium=footer').then(function(d){
-    var el = document.getElementById('star-cta');
-    if (!el || !d || !d.url) return;
-    var label = '\\u2605 ' + window.__shellI18n.starOnGithub;
-    if (d.show_count && d.count != null) label = '\\u2605 ' + d.count;  // proof/momentum: star count
-    el.textContent = label;
-    celerpSetUrl(el, 'href', d.url);
-    el.title = d.tooltip || window.__shellI18n.appreciateSupport;
-    el.style.display = '';
-  }).catch(function(){});
   window.celerpStarFetch('/stars/badge').then(function(d){
     var el = document.getElementById('supporter-badge');
     if (!el || !d || !d.badge) return;
     el.textContent = '\\u2605';            // just the gold star
-    el.title = d.badge.label;              // tooltip: e.g. "First Stargazers (#1)"
+    el.dataset.tip = d.badge.label;        // tooltip: e.g. "First Stargazers (#1)"
     el.style.display = '';
   }).catch(function(){});
 })();
@@ -2296,7 +2297,7 @@ def _update_text_key(key: str) -> str:
 def _shell_js_i18n(lang: str = "en") -> dict:
     """Translated strings the static JS bundle needs (R2): resolved here at render
     time and handed to the client as a single config object, never spliced into
-    the JS source. Read by _CLIENT_JS, _NOTIFICATION_JS, _STAR_CTA_JS and
+    the JS source. Read by _CLIENT_JS, _NOTIFICATION_JS and
     _LIST_HINT_JS; the config is injected by client_scripts, before any of them."""
     return {
         "copied": t("shell.copied", lang),
@@ -2307,6 +2308,8 @@ def _shell_js_i18n(lang: str = "en") -> dict:
         "requestFailed": t("shell.request_failed", lang),
         "networkError": t("shell.network_error", lang),
         "markAsRead": t("shell.mark_as_read", lang),
+        "notifications": t("msg.notifications", lang),
+        "unreadNotifications": t("shell.unread_notifications", lang),
         "noNotifications": t("shell.no_notifications", lang),
         "upToDate": t("shell.up_to_date", lang),
         "downloadingVersion": t("shell.js_downloading_version", lang),
@@ -2328,8 +2331,6 @@ def _shell_js_i18n(lang: str = "en") -> dict:
         "updateResultRollbackFailed": t("shell.update_result_rollback_failed", lang),
         "updateBlocked": {code: t(f"shell.update_blocked_{code}", lang) for code in CARD_REASONS},
         "updateReasons": {code: t(reason_key(code), lang) for code in REASON_CODES},
-        "starOnGithub": t("shell.star_on_github", lang),
-        "appreciateSupport": t("shell.appreciate_support", lang),
         "importHint": t("shell.import_hint", lang),
         "demoHint": t("shell.demo_hint", lang),
         "close": t("btn.close", lang),
@@ -2513,9 +2514,6 @@ def _shell_document(*content, nav: FT, title: str = "Celerp", companies: list[di
                     Footer(
                         A(t("msg.powered_by", lang), href="https://www.celerp.com", target="_blank",
                           cls="brand-footer-link"),
-                        A("", id="star-cta", href="#", target="_blank", rel="noopener",
-                          cls="brand-footer-link",
-                          style="display:none;margin-left:16px;color:#d4af37;font-weight:600"),
                         cls="brand-footer",
                     ),
                     cls="content-area",
@@ -2674,6 +2672,22 @@ def search_help(lang: str = "en", panel_id: str = "global-search-help-panel") ->
     )
 
 
+def relay_status_dot(info: dict, lang: str = "en") -> FT:
+    """The dot beside the account email: green while remote access is connected, with a link to
+    the public address, else red with a link to the Remote Access settings. Its tooltip says which."""
+    public_url = info.get("public_url") or ""
+    connected = bool(info.get("connected"))
+    if connected and public_url:
+        text, href, target = f"{t('msg.relay_connected', lang)}: {public_url}", public_url, "_blank"
+    else:
+        text, href, target = t("msg.relay_not_connected", lang), "/settings/cloud", "_self"
+    return Span(
+        A(Span(cls=f"relay-dot relay-dot--{'on' if connected else 'off'}"), href=safe_url(href), target=target,
+          cls="relay-dot-link", onclick="event.stopPropagation()", **tip_attrs(text, label=True)),
+        id="relay-dot-wrap",
+    )
+
+
 def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = None, relay_info: dict | None = None, help_path: str | None = None) -> FT:
     """Top bar with hamburger toggle, global search, and optional company switcher."""
     parts: list[FT] = [
@@ -2739,7 +2753,7 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
                 Span("", id="notif-badge", cls="notif-badge", style="display:none;"),
                 cls="notif-bell-btn",
                 type="button",
-                aria_label=t("msg.notifications", lang),
+                **tip_attrs(t("msg.notifications", lang), label=True),
                 onclick="toggleNotifPanel()",
             ),
             Div(
@@ -2805,28 +2819,11 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
     )
     # User email + relay indicator + logout dropdown
     if user_email:
-        relay_known = relay_info is not None
-        _ri = relay_info or {}
-        connected = bool(_ri.get("connected"))
-        public_url = _ri.get("public_url") or ""
-        dot_cls = "relay-dot relay-dot--on" if connected else "relay-dot relay-dot--off"
-        if connected and public_url:
-            dot_title = f"{t('msg.relay_connected', lang)}: {public_url}"
-            dot_href = public_url
-            dot_target = "_blank"
-        else:
-            dot_title = t("msg.relay_not_connected", lang)
-            dot_href = "/settings/cloud"
-            dot_target = "_self"
-        if relay_known:
-            relay_dot = Span(
-                A(Span(cls=dot_cls, title=dot_title), href=safe_url(dot_href), target=dot_target,
-                  cls="relay-dot-link", onclick="event.stopPropagation()"),
-                id="relay-dot-wrap",
-            )
+        if relay_info is not None:
+            relay_dot = relay_status_dot(relay_info, lang)
         else:
             relay_dot = Span(
-                Span(cls="relay-dot relay-dot--off", title=""),
+                Span(cls="relay-dot relay-dot--off"),
                 id="relay-dot-wrap",
                 hx_get="/topbar-relay-status",
                 hx_trigger="load",
@@ -2837,7 +2834,7 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
             Div(
                 # Email pill = dropdown trigger
                 Div(
-                    Span("", id="supporter-badge", cls="supporter-badge", title="",
+                    Span("", id="supporter-badge", cls="supporter-badge",
                          style="display:none;margin-right:8px;color:#d4af37;font-size:12px"),
                     Span(user_email, cls="user-menu__email-text"),
                     cls="user-menu__trigger",
@@ -3204,7 +3201,7 @@ def _sidebar(active: str, lang: str = "en", role: str = "owner", request=None, s
 
     settings_link = [
         A(Span(icon(icon_name), cls="nav-link__icon"), t(label_key, lang), href=safe_url(href),
-          title=t(tip_key, lang), cls=f"nav-link {'nav-link--active' if active == key else ''}")
+          data_tip=t(tip_key, lang), cls=f"nav-link {'nav-link--active' if active == key else ''}")
         for key, href, label_key, tip_key, icon_name in _footer_links(settings, role)
     ]
     return Nav(

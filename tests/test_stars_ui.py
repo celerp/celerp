@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
-"""Render tests for the GitHub-star UI surfaces (footer CTA, supporter badge,
+"""Render tests for the GitHub-star UI surfaces (supporter badge and
 supporter card). Pure render — no server."""
 from __future__ import annotations
 
@@ -12,14 +12,10 @@ from test_helpers import make_test_token
 from ui.components.shell import _topbar, base_shell, star_supporter_card
 
 
-async def test_footer_cta_present_and_gold():
+async def test_the_footer_asks_for_no_star():
     xml = to_xml(await base_shell(title="t"))
-    assert 'id="star-cta"' in xml
-    assert "/stars/cta?medium=footer" in xml
+    assert "star-cta" not in xml and "medium=footer" not in xml
     assert "/stars/badge" in xml
-    # Gold + bold so it stands out from the grey "Powered by" link.
-    seg = xml.split('id="star-cta"')[1][:140]
-    assert "#d4af37" in seg
 
 
 def test_supporter_badge_slot_in_topbar_for_user():

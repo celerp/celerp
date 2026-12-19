@@ -25,14 +25,14 @@ from ui.components.funds import fund_waiting_banner
 from ui.components.report_kit import (
     csv_amount, csv_response, date_params, fname_date, iso_date_input, period_subtitle, plain_error_response, print_shell,
 )
-from ui.components.shell import page_header, page_title
+from ui.components.shell import page_title
 from ui.components.table import fmt_money
 from ui.config import get_role, get_token as _token
 from ui.i18n import get_lang, t
 from ui.routes.financial_reports import (
     REPORTS, _report_actions, _drill_ledger_href, _error_content, _page, _report_path, report_nav,
 )
-from ui.routes.reports import _date_filter_bar, _get_company, _parse_dates
+from ui.routes.reports import _date_filter_bar, _get_company, _parse_dates, report_header
 from ui.routes.settings_funds import movement_title
 
 _NUM = "cell--number"
@@ -288,7 +288,7 @@ def setup_routes(app):
             actions = ()
             content = _error_content(e)
         title = REPORTS[key][3]
-        return await _page(request, page_header(t(title, get_lang(request)),
+        return await _page(request, report_header(t(title, get_lang(request)),
                                                 *actions), content, title=page_title(title))
 
     async def _balance_sheet(request, token, company):

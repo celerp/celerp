@@ -42,6 +42,7 @@ from celerp.services.business_time import business_today
 from celerp.services.journal_accounts import funds_enabled
 from celerp.services.money import money_total, to_decimal, to_float
 from ui.routes.reports import (
+    report_header,
     OPERATIONAL_REPORTS, _date_filter_bar, _get_company, _parse_dates,
     _resolve_preset,
 )
@@ -163,7 +164,7 @@ def page_params(key: str, d_from: str, d_to: str) -> list[tuple[str, str]]:
 
 
 def report_nav(current_key: str, d_from: str, d_to: str, company: dict) -> FT:
-    """Links from any financial report to every other, carrying the period.
+    """The cards of /reports, names only, on every financial report, carrying the period.
 
     An accountant reads across these reports rather than down one of them: the
     trial balance raises a question the ledger answers, and the answer belongs two
@@ -178,14 +179,13 @@ def report_nav(current_key: str, d_from: str, d_to: str, company: dict) -> FT:
     def _entry(key: str) -> FT:
         label = t(REPORTS[key][3])
         if key == current_key:
-            return Span(label, cls="report-nav-current")
+            return Span(label, cls="quick-link-card quick-link-card--current", aria_current="page")
         return A(label, href=safe_url(href(REPORTS[key][0], page_params(key, d_from, d_to))),
-                 cls="drilldown-link")
+                 cls="quick-link-card")
 
-    return Div(
-        Span(t("acct.reports_nav"), cls="cell--muted"),
+    return Nav(
         *[_entry(key) for key, _desc in financial_cards(company)],
-        id="report-nav", cls="flex-row flex-wrap gap-sm mb-md",
+        id="report-nav", cls="quick-links-grid quick-links-grid--compact", aria_label=t("acct.reports_nav"),
     )
 
 
@@ -650,6 +650,7 @@ def _balance_sheet_view(data: dict, currency: str | None = None, as_of: str = ""
                 cls="section-total",
             ),
             Span(t("acct.balance_checks_out") if balanced else t("acct.imbalance_detected"),
+                 " " if balanced else "", icon("check") if balanced else None,
                  cls="val-chip" if balanced else "val-chip val-chip--alert"),
             cls="valuation-bar",
         ),
@@ -989,7 +990,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t(heading, get_lang(request)), *actions), content,
+        return await _page(request, report_header(t(heading, get_lang(request)), *actions), content,
                            title=page_title(title))
 
     @app.get("/reports/pnl")
@@ -1027,7 +1028,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_balance_sheet", get_lang(request)), *actions),
+        return await _page(request, report_header(t("acct.tab_balance_sheet", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_balance_sheet"))
 
     @app.get("/reports/trial-balance")
@@ -1058,7 +1059,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("rpt.opening_tie_out", get_lang(request)), *actions),
+        return await _page(request, report_header(t("rpt.opening_tie_out", get_lang(request)), *actions),
                            content, title=page_title("rpt.opening_tie_out"))
 
     @app.get("/reports/general-ledger")
@@ -1093,7 +1094,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_general_ledger", get_lang(request)), *actions),
+        return await _page(request, report_header(t("acct.tab_general_ledger", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_general_ledger"))
 
     @app.get("/reports/cash-flow")
@@ -1119,7 +1120,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_cash_flow", get_lang(request)), *actions),
+        return await _page(request, report_header(t("acct.tab_cash_flow", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_cash_flow"))
 
     @app.get("/reports/extended-journal")
@@ -1174,7 +1175,7 @@ def setup_routes(app):
             content = _error_content(e)
             if e.status == 422:
                 content = Div(*bars, content)
-        return await _page(request, page_header(t("acct.tab_extended_journal", get_lang(request)), *actions),
+        return await _page(request, report_header(t("acct.tab_extended_journal", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_extended_journal"))
 
     @app.get("/reports/ledger/{account_code}")
@@ -1207,7 +1208,7 @@ def setup_routes(app):
             _ledger_view(data, currency, date_from=d_from or "", date_to=d_to or ""),
         )
         name = data.get("account_name", account_code)
-        return await _page(request, page_header(t("financial.ledger_heading", code=account_code, name=name)), content,
+        return await _page(request, report_header(t("financial.ledger_heading", code=account_code, name=name)), content,
                            title=t("financial.ledger_code_title", code=account_code) + " - Celerp")
 
     # ── Statement of account ───────────────────────────────────────────────
@@ -1349,7 +1350,7 @@ def setup_routes(app):
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
-            return await _page(request, page_header(t("acct.soa_title", get_lang(request))),
+            return await _page(request, report_header(t("acct.soa_title", get_lang(request))),
                                _error_content(e), title=page_title("acct.soa_title"))
 
         selected = [subject_token(k, i) for k, i in subjects]
@@ -1393,7 +1394,7 @@ def setup_routes(app):
             selector,
             body,
         )
-        return await _page(request, page_header(t("acct.soa_title", get_lang(request)), *actions),
+        return await _page(request, report_header(t("acct.soa_title", get_lang(request)), *actions),
                            content, title=page_title("acct.soa_title"))
 
     # ── Print ──────────────────────────────────────────────────────────────

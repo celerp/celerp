@@ -10,6 +10,7 @@ import re
 from fasthtml.common import *
 from ui.i18n import t, t_or, field_label
 from ui.components.encode import call, EVENT, html_response, js_value, safe_url, THIS
+from ui.components.attrs import tip_attrs
 from ui.components.icons import icon
 from celerp.services.field_schema import MIXED_VALUE
 from celerp.services.line_measures import splitting_allowed
@@ -198,7 +199,7 @@ def status_cards(cards: list[dict], base_url: str, active_status: str | None = N
         ]
         if total is not None:
             inner.append(Span(fmt_money(total, currency), cls="status-card-total"))
-        card = A(*inner, href=safe_url(href), cls=cls, **({"title": title} if title else {}))
+        card = A(*inner, href=safe_url(href), cls=cls, **({"data_tip": title} if title else {}))
         if is_active:
             # Set after the class so the card's markup still opens href, class (pages and tests read it so).
             card.attrs["aria-current"] = "true"
@@ -319,7 +320,7 @@ BULK_TOOLBAR_JS = """
 def select_all_th(lang: str | None = None) -> FT:
     """The header cell that ticks or clears every visible `.bulk-select` row of its table
     (rows are `tr.data-row`), named for screen readers and hover, with the script that runs it."""
-    return Th(Input(type="checkbox", cls="bulk-select-all", title=t("label.select_all", lang)),
+    return Th(Input(type="checkbox", cls="bulk-select-all", aria_label=t("label.select_all", lang)),
               Script(BULK_TOOLBAR_JS), cls="col-checkbox")
 
 
@@ -373,7 +374,7 @@ def filter_th(label: str, col: int, *, center: bool = False, sortable: bool = Fa
     excludes Completed/Cancelled until the user re-checks them."""
     filter_label = t("label.filter_by", label=label)
     attrs = {
-        "data-col": str(col), "aria-label": filter_label,
+        "data-col": str(col),
         "data-i18n-select-all": t("table.select_all_option"),
         "data-i18n-clear-filter": t("table.clear_filter_btn"),
         "data-i18n-blank": t("table.blank_value"),
@@ -382,7 +383,7 @@ def filter_th(label: str, col: int, *, center: bool = False, sortable: bool = Fa
     if default_exclude:
         attrs["data-filter-exclude"] = "␟".join(default_exclude)  # unit-separator: values may contain commas
     inner = [Span(label)] + ([Span(cls="sort-ind")] if sortable else [])
-    inner.append(Button("▾", type="button", cls="colfilter", title=filter_label, **attrs))
+    inner.append(Button("▾", type="button", cls="colfilter", **tip_attrs(filter_label, label=True), **attrs))
     cls = ("colfilter-th" + (" sortable-th" if sortable else "")
            + (" cell--center" if center else "") + (" cell--number" if right else ""))
     return Th(*inner, cls=cls, **({"data-sort": str(col)} if sortable else {}))
@@ -556,11 +557,10 @@ def _filter_funnel_btn(param: str, options: list, selected, label: str = "") -> 
     filter_label = t("label.filter_by", label=label) if label else t("table.filter_generic")
     return Button(
         "▾", type="button", cls="colfilter" + (" colfilter--active" if sel else ""),
-        title=filter_label,
+        **tip_attrs(filter_label, label=True),
         **{"data-param": param,
            "data-options": _json.dumps([[str(v), (lbl if lbl is not None else str(v))] for v, lbl in options]),
            "data-selected": _json.dumps(sel),
-           "aria-label": filter_label,
            "data-i18n-select-all": t("table.select_all_option"),
            "data-i18n-search": t("table.search_ellipsis"),
            "data-i18n-apply": t("btn.apply"),
@@ -883,7 +883,7 @@ def searchable_select(
         selected_record = bool(value and not value.startswith("__"))
         jump = A(icon("eye"), href=safe_url(record_prefix + quote(value, safe="")) if selected_record else None,
                  hidden=not selected_record, cls="combobox-record-link", target="_blank", rel="noopener",
-                 title=t("documents.view_item_details") if record_type == "item" else t("ai.open_record"))
+                 data_tip=t("documents.view_item_details") if record_type == "item" else t("ai.open_record"))
     wrap_attrs: dict = {"cls": "combobox-wrap"}
     if record_prefix:
         wrap_attrs["data_record_prefix"] = record_prefix
@@ -987,7 +987,6 @@ def paired_display_cell(
         Span(
             pri_disp,
             cls="paired-primary",
-            title=t("label.dblclick_to_edit"),
             hx_get=pri_edit,
             hx_target="closest td",
             hx_swap="outerHTML",
@@ -1002,7 +1001,6 @@ def paired_display_cell(
         Span(
             sec_disp,
             cls="paired-secondary",
-            title=t("label.dblclick_to_edit"),
             hx_get=sec_edit,
             hx_target="closest td",
             hx_swap="outerHTML",
@@ -1039,7 +1037,6 @@ def purchase_display_cell(
     pu_span = Span(
         pu_disp,
         cls="paired-primary",
-        title=t("label.dblclick_to_edit"),
         hx_get=pu_edit,
         hx_target="closest td",
         hx_swap="outerHTML",
@@ -1048,11 +1045,10 @@ def purchase_display_cell(
     # No purchase unit: nothing converts yet, so one mark that opens the unit editor, not "-- → 1 --".
     parts = (pu_span,) if pu_val in (None, "") else (
         pu_span,
-        Span(" → ", cls="paired-sep", title=t("table.purchase_unit_conversion_hint")),
+        Span(" → ", cls="paired-sep", data_tip=t("table.purchase_unit_conversion_hint")),
         Span(
             cf_disp,
             cls="paired-secondary",
-            title=t("label.dblclick_to_edit"),
             hx_get=cf_edit,
             hx_target="closest td",
             hx_swap="outerHTML",
@@ -1315,7 +1311,7 @@ def _display_val(value, cell_type: str, currency: str | None = None,
     if cell_type == "image":
         if s:
             return Img(src=safe_url(s), cls="cell-thumbnail", loading="lazy", alt="")
-        return Span("＋", cls="cell-image-empty", title=t("table.drop_image_upload_hint"))
+        return Span("＋", cls="cell-image-empty", data_tip=t("table.drop_image_upload_hint"))
     if cell_type == "textarea":
         # Multi-line text: preserve line breaks on display (CSS white-space: pre-wrap).
         return Span(s, cls="cell-textarea") if s else empty_mark()
@@ -1362,7 +1358,7 @@ def display_cell(
     # edit trigger below is unchanged, so the cell stays fully editable.
     if placeholder not in (None, "") and (value is None or str(value).strip() in ("", EMPTY)):
         inner = Span(str(placeholder), cls="cell-suggestion", style="color:#9aa0a6;",
-                     title=t("table.suggested_value_hint"))
+                     data_tip=t("table.suggested_value_hint"))
     _edit = edit_url or f"/api/items/{entity_id}/field/{field}/edit"
     _safe_id = entity_id.replace(":", "-")
     _safe_field = re.sub(r"[^A-Za-z0-9_-]", "_", field)
@@ -1395,14 +1391,13 @@ def display_cell(
             cls=f"cell cell--image cell--droppable{_x}",
             data_entity_id=entity_id,
             data_col=field,
-            title=t("table.drag_drop_image_upload_hint"),
+            data_tip=t("table.drag_drop_image_upload_hint"),
         )
 
     if link_href and value is not None and str(value).strip() and str(value).strip() != EMPTY:
         return Td(
             A(inner, href=safe_url(link_href), cls="table-link"),
             id=_cell_id,
-            title=t("label.dblclick_to_edit"),
             hx_get=_edit,
             hx_target="this",
             hx_swap="outerHTML",
@@ -1415,7 +1410,6 @@ def display_cell(
         return Td(
             A(inner, href=f"/inventory/{entity_id}", cls="table-link"),
             id=_cell_id,
-            title=t("label.dblclick_to_edit"),
             hx_get=_edit,
             hx_target="this",
             hx_swap="outerHTML",
@@ -1427,7 +1421,6 @@ def display_cell(
     return Td(
         inner,
         id=_cell_id,
-        title=t("label.dblclick_to_edit"),
         hx_get=_edit,
         hx_target="this",
         hx_swap="outerHTML",
@@ -1445,7 +1438,7 @@ def not_applicable_cell(entity_id: str, field: str, message: FT | str = "") -> F
     return Td(
         message or Span(t("table.not_applicable"), cls="cell-na"),
         id=_cell_id,
-        title=t("table.not_applicable_hint"),
+        data_tip=t("table.not_applicable_hint"),
         hx_get=f"/api/items/{entity_id}/field/{field}/edit",
         hx_target="this",
         hx_swap="outerHTML",
@@ -1711,13 +1704,13 @@ def data_table(
                   cls="sort-link"),
                 funnel,
                 cls=th_cls, data_key=key, draggable="true",
-                title=t("table.drag_to_reorder_columns"),
+                data_tip=t("table.drag_to_reorder_columns"),
                 style=th_style,
             )
         return Th(field_label(f), funnel, cls=th_cls, data_key=key, draggable="true",
-                   title=t("table.drag_to_reorder_columns"), style=th_style)
+                   data_tip=t("table.drag_to_reorder_columns"), style=th_style)
 
-    checkbox_th = [Th(Input(type="checkbox", id="select-all-rows", title=t("label.select_all")), cls="col-checkbox")] if show_checkboxes else []
+    checkbox_th = [Th(Input(type="checkbox", id="select-all-rows", aria_label=t("label.select_all")), cls="col-checkbox")] if show_checkboxes else []
     header = Thead(Tr(
         *checkbox_th,
         *([] if match_labels is None else [Th("", cls="col-match")]),
@@ -2676,7 +2669,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
                 cls="btn btn--sm btn--ghost col-mgr-reset-btn",
                 type="button",
                 onclick=reset_onclick,
-                title=t("btn.reset_columns_title"),
+                data_tip=t("btn.reset_columns_title"),
             ),
             cls="column-menu",
             id="col-mgr-menu",
@@ -2850,7 +2843,7 @@ def search_bar(placeholder: str = "", target: str = "#data-table", url: str = ""
         cls="search-input",
         id="search-input",
         onkeydown=enter_js,
-        title=t("table.search_barcode_hint"),
+        data_tip=t("table.search_barcode_hint"),
     )
     # Wrap only when a help affordance is attached (e.g. search_help from
     # ui.components.shell) so pages without one keep their exact markup.

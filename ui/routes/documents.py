@@ -4617,10 +4617,12 @@ def setup_routes(app):
         active_payments = [p for p in payments_list if p["status"] == "active"]
         total_received = money_total(p["amount"] for p in active_payments if p["doc_type"] in ("invoice", "credit_note"))
         total_sent = money_total(p["amount"] for p in active_payments if p["doc_type"] in ("bill", "purchase_order"))
+        net = money_total([total_received, -total_sent])
         summary_bar = Div(
             Span(t("documents.received_total", amount=fmt_money(total_received, currency)), cls="val-chip"),
             Span(t("documents.sent_total", amount=fmt_money(total_sent, currency)), cls="val-chip"),
-            Span(t("documents.net_total", amount=fmt_money(total_received - total_sent, currency)), cls="val-chip val-chip--alert"),
+            Span(t("documents.net_total", amount=fmt_money(net, currency)),
+                 cls="val-chip val-chip--alert" if net < 0 else "val-chip"),
             Span(t("label.list_count", label=t("documents.payments"), count=len(payments_list)), cls="doc-summary-item"),
             cls="valuation-bar",
         )
@@ -4693,7 +4695,6 @@ def setup_routes(app):
         ), cls="table-scroll-wrap")
 
         return await base_shell(
-            breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("documents.payments"), None)]),
             Div(
                 list_page_header(t("documents.payments")),
                 tabs,

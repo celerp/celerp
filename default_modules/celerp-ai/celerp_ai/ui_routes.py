@@ -24,7 +24,8 @@ from ui.components.cloud_gate import (
     is_partner_managed,
 )
 from ui.components.icons import icon
-from ui.components.shell import base_shell, load_error
+from ui.components.shell import base_shell, load_error, page_header, page_title
+from ui.components.table import breadcrumbs
 from ui.config import get_token as _token, get_role
 from ui.i18n import doc_type_label, read_kept, refusal_text, t, t_or, get_lang, tier_label
 from ui.security import not_permitted_redirect
@@ -412,13 +413,15 @@ def setup_ui_routes(app) -> None:
         if not token:
             return RedirectResponse("/login", status_code=302)
         return await base_shell(
+            breadcrumbs([(t("nav.settings"), "/settings/general"), (t("page.ai_settings"), None)]),
+            page_header(t("page.ai_settings")),
             Div(
                 id="ai-settings-content",
                 hx_get="/ai/settings-content",
                 hx_trigger="load",
                 hx_swap="innerHTML",
             ),
-            title="AI Settings - Celerp",
+            title=page_title("page.ai_settings"),
             nav_active="ai",
             request=request,
         )
@@ -454,7 +457,6 @@ def setup_ui_routes(app) -> None:
         )
 
         return Div(
-            H2(t("page.ai_settings"), cls="ai-settings__title"),
             quota_section,
             *([usage_table] if usage_table is not None else []),
             cls="ai-settings",
@@ -2032,7 +2034,8 @@ def _showcase_view(lang: str = "en", *, offer: dict | None = None, owner: bool |
     scenarios_json = json.dumps(scenarios)
     return Div(
         Div(
-            H1(t("page.meet_your_ai_operator"), cls="ai-showcase__headline"),
+            H1(t("nav.ai_assistant"), cls="page-title"),
+            H2(t("page.meet_your_ai_operator"), cls="ai-showcase__headline"),
             P(
                 t("ai.showcase_subtitle", lang),
                 cls="ai-showcase__sub",
@@ -2237,6 +2240,7 @@ def _chat_view(
         # Main chat area
         Div(
             Div(
+                H1(t("nav.ai_assistant", lang), cls="ai-chat__title"),
                 Span(badge, id="ai-quota-display", cls="ai-quota"),
                 *([A(t("msg.buy_more_credits", lang), id="ai-topup-link", href="#",
                      target="_blank", cls="ai-topup-link", style="display:none;")] if paid else []),

@@ -22,6 +22,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
+from ui.components.attrs import tip_attrs
 from ui.components.module_off import can_open
 from ui.components.deleted_items import deleted_items, deleted_label, is_deleted
 from ui.components.demo_items import DEMO_ITEMS_FILTER
@@ -642,14 +643,14 @@ def _split_table_form(preview: dict, *, action: str, target: str, form_id: str,
             label = t("inventory.child")
             trailing = Td(
                 Button(icon("x"), type="button", cls="btn btn--ghost btn--xs split-remove-child-btn",
-                       title=t("inventory.remove_child"),
+                       **tip_attrs(t("inventory.remove_child"), label=True),
                        onclick="var f=this.closest('form');var tr=this.closest('tr');if(tr)tr.remove();splitRecalc(f);"),
                 cls="sp-td sp-remove-td",
             )
         elif allow_add_child:
             label = Span(
                 Button("+", type="button", cls="btn btn--ghost btn--xs split-add-child-btn",
-                       title=t("inventory.add_another_child"), onclick="splitAddChild(this)"),
+                       **tip_attrs(t("inventory.add_another_child"), label=True), onclick="splitAddChild(this)"),
                 " ", t("inventory.child"),
             )
             trailing = None
@@ -750,7 +751,7 @@ def _split_table_form(preview: dict, *, action: str, target: str, form_id: str,
                     Span("", cls="sp-delta-val"),
                     Span(delta_unit, cls="sp-delta-unit"),
                     cls="sp-delta sp-delta-badge",
-                    title=t("inv.split_delta_tooltip"),
+                    data_tip=t("inv.split_delta_tooltip"),
                 )]
                 if _show_delta_badge else []
             ),
@@ -2096,7 +2097,7 @@ def setup_routes(app):
                         if _mfg_on and not _show_mfg and (item.get("inventory_type") or "stocked") == "stocked"
                         and role_has_permission(_item_settings, _item_role, "edit_inventory") else "",
                         A(icon("clipboard-list"), href=f"/inventory/{entity_id}/worksheet/print", target="_blank",
-                          cls="btn btn--ghost btn--icon", title=t("inventory.print_production_worksheet")),
+                          cls="btn btn--ghost btn--icon", **tip_attrs(t("inventory.print_production_worksheet"), label=True)),
                         _print_label_dropdown(entity_id),
                         A(t("inv.back_to_inventory"), href="/inventory", cls="btn btn--secondary"),
                         detail_view_toggle(),
@@ -4107,7 +4108,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                         Span("", cls="sp-delta-val"),
                         Span(_tr_delta_unit, cls="sp-delta-unit"),
                         cls="sp-delta sp-delta-badge",
-                        title=t("inv.split_delta_tooltip"),
+                        data_tip=t("inv.split_delta_tooltip"),
                     )]
                     if _tr_delta else []
                 ),
@@ -5300,7 +5301,7 @@ def _bulk_context_templates(
                 Span("←" if is_rtl() else "→", id="merge-sku-arrow", style="display:none"),
                 Input(
                     type="text", id="merge-resulting-sku", cls="form-input form-input--sm",
-                    placeholder=t("inv.enter_sku"), title=t("inv.enter_sku"), style="display:none",
+                    placeholder=t("inv.enter_sku"), data_tip=t("inv.enter_sku"), style="display:none",
                 ),
                 style="display:flex;align-items:center;gap:0.5rem",
             ),
@@ -5994,7 +5995,7 @@ def _inventory_cell_renderers(schema: list[dict], unit_names: list[str] | None =
                 return Td(
                     Span(
                         f"{fmt} {display_unit(sell_by)}" if fmt not in ("", None) else EMPTY,
-                        title=t("inventory.derived_from_qty"),
+                        data_tip=t("inventory.derived_from_qty"),
                         cls="cell-derived" if fmt not in ("", None) else "cell-derived cell-empty",
                     ),
                     id=f"cell-{_safe_id}-weight",
@@ -6023,7 +6024,7 @@ def _inventory_cell_renderers(schema: list[dict], unit_names: list[str] | None =
                 return Td(
                     Span(
                         fmt if fmt not in ("", None) else EMPTY,
-                        title=t("inventory.derived_from_qty"),
+                        data_tip=t("inventory.derived_from_qty"),
                         cls="cell-derived" if fmt not in ("", None) else "cell-derived cell-empty",
                     ),
                     id=f"cell-{_safe_id}-pieces",
@@ -6431,7 +6432,7 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
                 cls="btn btn--sm btn--ghost col-mgr-reset-btn",
                 type="button",
                 onclick=call("celerpResetColumns", ["inventory"]),
-                title=t("btn.reset_columns_title"),
+                data_tip=t("btn.reset_columns_title"),
             ),
             A(
                 (t("inventory.add_custom_column") if active_cat else t("inventory.manage_category_columns")),
@@ -6587,7 +6588,7 @@ def _print_label_dropdown(entity_id: str) -> FT:
     return Div(
         Button(icon("printer"),
             cls="btn btn--secondary btn--icon",
-            title=t("btn._print_labels"),
+            **tip_attrs(t("btn._print_labels"), label=True),
             onclick=call("celerpToggleOpen", dropdown_id),
         ),
         Div(
@@ -6818,7 +6819,7 @@ def _workflow_gallery(entity_id: str, item: dict) -> FT:
     thumbs = (
         Div(*[
             Button(Img(src=safe_url(_src(f)), alt=f.get("filename", ""), cls="wf-thumb-img", loading="lazy"),
-                   type="button", title=t("inventory.set_main_image"),
+                   type="button", **tip_attrs(t("inventory.set_main_image"), label=True),
                    hx_post=f"/api/items/{entity_id}/gallery-hero/{f['id']}",
                    hx_target="#wf-gallery", hx_swap="outerHTML",
                    cls="wf-thumb" + (" wf-thumb--active" if f is hero else ""))
@@ -6955,8 +6956,8 @@ def _workflow_section(entity_id: str, item: dict) -> FT:
             src = f"/items/{entity_id}/files/{ref['id']}/download"
             inner = [
                 A(Img(src=src, alt=ref.get("filename", ""), cls="wf-ref-img", loading="lazy"),
-                  href=src, target="_blank", title=ref.get("filename", "")),
-                Button("×", type="button", title=t("inventory.remove_reference"), cls="btn btn--xs btn--ghost",
+                  href=src, target="_blank", data_tip=ref.get("filename", "")),
+                Button("×", type="button", **tip_attrs(t("inventory.remove_reference"), label=True), cls="btn btn--xs btn--ghost",
                        hx_post=f"{base}?action=clear_ref&index={idx}", **{k: v for k, v in _struct.items() if k != "hx_post"}),
             ]
         else:
@@ -6966,13 +6967,13 @@ def _workflow_section(entity_id: str, item: dict) -> FT:
     def _row(idx: int, step: dict) -> FT:
         # Cell order must match the filter/sort column indices below (0-based, drag handle is 0).
         return Tr(
-            Td(Span("⠿", cls="wf-drag", draggable="true", title=t("inventory.drag_reorder")), cls="wf-col-drag"),
+            Td(Span("⠿", cls="wf-drag", draggable="true", data_tip=t("inventory.drag_reorder")), cls="wf-col-drag"),
             _workflow_cell(entity_id, idx, "station", step.get("station")),
             _workflow_cell(entity_id, idx, "instructions", step.get("instructions")),
             _workflow_cell(entity_id, idx, "time_value", step.get("time_value")),
             _workflow_cell(entity_id, idx, "time_unit", step.get("time_unit") or "min"),
             _ref_cell(idx, step),
-            Td(Button("×", type="button", title=t("inventory.remove_step"), cls="btn btn--xs btn--ghost",
+            Td(Button("×", type="button", **tip_attrs(t("inventory.remove_step"), label=True), cls="btn btn--xs btn--ghost",
                       hx_post=f"{base}?action=remove&index={idx}", **{k: v for k, v in _struct.items() if k != "hx_post"}),
                cls="cell--actions"),
             cls="wf-row data-row", **{"data-step-id": step.get("id") or f"idx-{idx}"},
@@ -7263,7 +7264,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
             # Unit cost + extended cost are read-only: they come from the component's catalog cost.
             Td(_recipe_money(c.get("unit_cost"), currency), cls="recipe-amount"),
             Td(_recipe_money(c.get("line_cost"), currency), cls="recipe-amount"),
-            Td(Button("×", type="button", title=t("inventory.remove_component"), cls="btn btn--xs btn--ghost",
+            Td(Button("×", type="button", **tip_attrs(t("inventory.remove_component"), label=True), cls="btn btn--xs btn--ghost",
                       hx_post=f"{sec}?action=remove_component&index={i}", **_htmx), cls="cell--actions"),
             cls="data-row recipe-row--orphan" if orphan else "data-row",
         )
@@ -7274,7 +7275,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
         # The Total column therefore always shows a value — never a hidden "--".
         kind = l.get("kind") or "hourly"
         rate_based = kind in _LABOR_RATE_KINDS
-        _na = lambda: Td(EMPTY, cls="recipe-cell--na", title=t("inventory.not_used_labor_type"))
+        _na = lambda: Td(EMPTY, cls="recipe-cell--na", data_tip=t("inventory.not_used_labor_type"))
         if rate_based:
             qty_cell = _recipe_cell(entity_id, "labor", i, "hours", l.get("hours"))
             rate_cell = _recipe_cell(entity_id, "labor", i, "rate", l.get("rate"))
@@ -7287,7 +7288,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
             _recipe_cell(entity_id, "labor", i, "operation", l.get("operation")),
             _recipe_cell(entity_id, "labor", i, "kind", kind),
             qty_cell, rate_cell, total_cell,
-            Td(Button("×", type="button", title=t("inventory.remove_operation"), cls="btn btn--xs btn--ghost",
+            Td(Button("×", type="button", **tip_attrs(t("inventory.remove_operation"), label=True), cls="btn btn--xs btn--ghost",
                       hx_post=f"{sec}?action=remove_labor&index={i}", **_htmx), cls="cell--actions"),
             cls="data-row",
         )
@@ -7296,7 +7297,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
         return Tr(
             _recipe_cell(entity_id, "overhead", i, "description", o.get("description")),
             _recipe_cell(entity_id, "overhead", i, "amount", o.get("amount")),
-            Td(Button("×", type="button", title=t("inventory.remove_cost"), cls="btn btn--xs btn--ghost",
+            Td(Button("×", type="button", **tip_attrs(t("inventory.remove_cost"), label=True), cls="btn btn--xs btn--ghost",
                       hx_post=f"{sec}?action=remove_overhead&index={i}", **_htmx), cls="cell--actions"),
             cls="data-row",
         )
@@ -7312,7 +7313,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
             _recipe_cell(entity_id, "also_produces", i, "cost_share", x.get("cost_share")),
             # The standard cost the share gives it, derived by the roll-up.
             Td(_recipe_money(x.get("unit_cost"), currency), cls="recipe-amount"),
-            Td(Button("×", type="button", title=t("btn.remove"), cls="btn btn--xs btn--ghost",
+            Td(Button("×", type="button", **tip_attrs(t("btn.remove"), label=True), cls="btn btn--xs btn--ghost",
                       hx_post=f"{sec}?action=remove_also&index={i}", **_htmx), cls="cell--actions"),
             cls="data-row",
         )
@@ -8487,12 +8488,12 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
                 Div(
                     Input(type="number", name="batch_qty",
                           placeholder=t("inventory.ph_per_child", unit=sell_by_label),
-                          title=_batch_qty_title,
+                          data_tip=_batch_qty_title,
                           step="any", min="0.001",
                           cls="form-input form-input--sm split-qty-main",
                           oninput="batchSplitPreview(this.form)"),
                     *([Input(type="number", name="batch_complement",
-                             placeholder=_comp_ph, title=_comp_title,
+                             placeholder=_comp_ph, data_tip=_comp_title,
                              step=_comp_step, min="0",
                              cls="form-input form-input--sm split-complement",
                              oninput="batchSplitPreview(this.form)")]
@@ -8500,12 +8501,12 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
                     Span("×", cls="batch-split-sep"),
                     Input(type="number", name="batch_count",
                           placeholder=t("inventory.ph_count"),
-                          title=_batch_count_title,
+                          data_tip=_batch_count_title,
                           step="1", min="2",
                           cls="form-input form-input--sm batch-split-count",
                           oninput="batchSplitPreview(this.form)"),
                     Button(t("btn.confirm"), type="button",
-                           title=t("inv.tooltip.batch_submit"),
+                           data_tip=t("inv.tooltip.batch_submit"),
                            cls="btn btn--primary btn--xs", data_batch_submit=True,
                            onclick="batchSplitSubmit(this.closest('form'))"),
                     cls="action-card-row",

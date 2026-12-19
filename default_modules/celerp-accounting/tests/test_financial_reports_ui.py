@@ -415,7 +415,7 @@ def _nav(text: str) -> str:
     """
     if 'id="report-nav"' not in text:
         return ""
-    return text.split('id="report-nav"', 1)[1].split("</div>", 1)[0]
+    return text.split('id="report-nav"', 1)[1].split("</nav>", 1)[0]
 
 
 @pytest.mark.parametrize("key", sorted(REPORTS))

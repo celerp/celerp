@@ -347,7 +347,7 @@ def _cash_flow_display_cell(code: str, cash_flow_category: str | None) -> FT:
             display,
             hx_get=f"/settings/accounting/chart/{code}/cash-flow/edit",
             hx_target="this", hx_swap="outerHTML", hx_trigger="click",
-            title=t("settings.click_to_edit"), cls="editable-cell",
+            cls="editable-cell",
         ),
     )
 
@@ -383,7 +383,7 @@ def _posting_display_cell(key: str, account: dict | None, error: str | None = No
         P(error, cls="cell-error") if error else None,
         hx_get=f"/settings/accounting/posting-accounts/{key}/edit",
         hx_target="this", hx_swap="outerHTML", hx_trigger="click",
-        title=t("settings.click_to_edit"), cls="cell cell--text cell--clickable",
+        cls="cell cell--text cell--clickable",
     )
 
 
@@ -1080,13 +1080,15 @@ def setup_routes(app):
             tab = "bank-accounts"
 
         msg = request.query_params.get("msg", "").strip()
+        title_key = "settings_accounting.chart_of_accounts" if tab == "chart" else "settings_accounting.finance_settings"
         return await base_shell(
             _section_breadcrumb(t("page.accounting")),
-            page_header(t("settings_accounting.finance_settings")),
+            # The chart has a menu entry of its own, so it is titled as that entry.
+            page_header(t(title_key)),
             flash(msg) if msg else None,
             _accounting_settings_tabs(tab),
             content,
-            title=page_title("settings_accounting.finance_settings"),
+            title=page_title(title_key),
             nav_active="settings-accounting",
             request=request,
         )
