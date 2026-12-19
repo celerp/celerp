@@ -473,7 +473,8 @@ def compile_agent_capabilities(
     ``x-celerp-agent-preview`` ``{flag, token}`` names a change the screen reviews
     first: compile adds a ``<name>_preview`` read that sends the route with ``flag``
     true and returns ``token``, which the change sends back (execute sends ``flag``
-    false on the change).
+    false on the change). ``x-celerp-agent-person`` lists body fields only the person
+    gives (an attestation): compile hides them and execute never sends them.
 
     When ``role`` is supplied, tools whose FastAPI permission dependencies (or
     ``x-celerp-agent-any-permission``) deny that role are omitted before the model
@@ -605,7 +606,10 @@ def compile_agent_capabilities(
                     requires_confirmation and encoding == "json" and isinstance(preview, dict)
                     and set(preview) == {"flag", "token"} and all(isinstance(v, str) and v for v in preview.values())):
                 raise ValueError(f"x-celerp-agent-preview needs a confirm-first JSON change and a flag and token: {path}")
-            for field in (key_field, generated_secret, (preview or {}).get("flag")):
+            person = list(operation.get("x-celerp-agent-person") or [])
+            if not all(isinstance(f, str) and f and "." not in f for f in person):
+                raise ValueError(f"x-celerp-agent-person must list top-level body fields: {path}")
+            for field in (key_field, generated_secret, (preview or {}).get("flag"), *person):
                 if field:
                     if body_schema is None:
                         raise ValueError(f"agent marker names a body field on a route with no body: {path}")
@@ -662,6 +666,7 @@ def compile_agent_capabilities(
                 "encoding": encoding,
                 "uploads": uploads,
                 "key_field": key_field or None,
+                "person_fields": tuple(person),
                 "keyed": keyed,
                 "check_screen": check or None,
                 "card_screen": operation.get("x-celerp-agent-card") or None,
@@ -859,8 +864,11 @@ async def execute_agent_capability(
                 params.append((name, str(item)))
 
     flag = capability.get("preview_flag") or (capability.get("preview") or {}).get("flag")
-    if capability.get("key_field") or capability.get("generated_secret") or flag:
+    person = capability.get("person_fields") or ()
+    if capability.get("key_field") or capability.get("generated_secret") or flag or person:
         body = dict(body or {})
+    for field in person:
+        body.pop(field, None)  # the person's own attestation; the assistant never gives it
     if flag:
         # The preview tool always previews; the change it previews never does.
         body[flag] = bool(capability.get("preview_flag"))

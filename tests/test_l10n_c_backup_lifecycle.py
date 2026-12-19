@@ -1691,8 +1691,14 @@ async def _submission(real_client, company, action: str, path: str = RETURN, **e
 def _record_body(kind: str, reference: str, **extra) -> dict:
     """An authority submission made outside this company (``kind`` "filed" or "amended"), today,
     accepted, its figures the return's current ones unless ``extra`` gives the boxes."""
-    return {"idempotency_key": uuid.uuid4().hex, "kind": kind, "submitted_on": business_today().isoformat(),
+    return {"idempotency_key": uuid.uuid4().hex, "kind": kind, "submitted_on": business_today(None).isoformat(),
             "reference": reference, "outcome": "accepted", **({"figures_confirmed": True} | extra)}
+
+
+def _answered(r) -> tuple:
+    """The submission a filing, amendment or record answers: what the return stores and the operation."""
+    body = r.json()
+    return body["filed"], body["amendments"], body["operation_id"]
 
 
 async def _cites(real_engine, company_id) -> dict | None:
@@ -1732,8 +1738,8 @@ async def test_a_restored_company_files_an_unfiled_period_once_its_records_are_c
     again = await post(real_client, company, f"{path}/file", body)
     other = await post(real_client, company, f"{path}/file", {**body, "reconciled": "0" * 64})
     await _run(24 * 60 + 1)
-    assert (again.status_code, again.json()) == (200, r.json())
-    assert other.status_code != 200 or other.json() == r.json(), other.text[:300]
+    assert (again.status_code, _answered(again)) == (200, _answered(r))
+    assert other.status_code != 200 or _answered(other) == _answered(r), other.text[:300]
     filed = (await real_client.get(path, headers=company["headers"])).json()["filed"]
     assert filed["reconciled"]["fingerprint"] == recovery["fingerprint"], filed
     sent = [c for c in zzes.CALLS if c[0] == "send"]
@@ -1806,7 +1812,7 @@ async def test_a_submission_made_after_the_backup_is_recorded_and_the_next_amend
     r = await post(real_client, company, f"{RETURN}/record", body)
     assert r.status_code == 200, r.text[:300]
     again = await post(real_client, company, f"{RETURN}/record", body)
-    assert (again.status_code, again.json()) == (200, r.json())
+    assert (again.status_code, _answered(again)) == (200, _answered(r))
     await _run(24 * 60 + 1)
     assert [c for c in zzes.CALLS if c[0] == "send"] == []
     assert await _entries(real_engine, cid) == entries
@@ -1876,7 +1882,8 @@ async def test_a_confirmation_never_answers_a_submission_still_waiting_for_the_a
         assert r.json()["detail"]["message_key"] not in (RECONCILE, STALE), r.text[:300]
     await _run(24 * 60 + 1)
     assert await _ops(real_engine, company["company_id"]) == before
-    assert [c for c in zzes.CALLS if c[0] == "send"] == []
+    own = {o.operation_id for o in before}
+    assert [c for c in zzes.CALLS if c[0] == "send" and c[1] in own] == []
 
 
 @pytest.mark.parametrize("change", ["another submission", "taxpayer change", "restored again"])

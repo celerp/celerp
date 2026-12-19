@@ -153,6 +153,21 @@ async def carry_operation(session: AsyncSession, company_id, *, document_id: str
                          series=series, module=module, module_version=module_version, actor=None)
 
 
+async def record_operation(session: AsyncSession, company_id, *, document_id: str, kind: str, series: str,
+                           number: str, module: str, module_version: str, actor: str | None, state: str,
+                           reference: str) -> str:
+    """The operation a company records for a submission made outside it, its id: a person
+    states the authority's answer (``state``, accepted or rejected) and the ``reference`` the
+    authority gave. It opens at that answer, so the scheduler never sends, queries or cancels
+    it; nothing was sent from here, so it holds no request and is no link of the record chain
+    (no hashes, no signature)."""
+    if state not in ("accepted", "rejected"):
+        raise ValueError(f"a recorded operation opens at the authority's answer: {state!r}")
+    return await _opened(session, company_id, document_id=document_id, kind=kind, number=number, state=state,
+                         request=None, series=series, module=module, module_version=module_version, actor=actor,
+                         authority_ref=json.dumps({"reference": reference}))
+
+
 def submission_of(first: Row) -> dict:
     """What the operation opened by ``first`` submits, as frozen when it opened."""
     return json.loads(first.request)

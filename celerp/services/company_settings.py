@@ -33,10 +33,11 @@ RECOGNITION_SETTING = "PUT /accounting/recognition/setting"
 # write starts it empty (company_backup.written_from_copy), so the copy's counters give no number
 # under a tax authority until a person confirms the series (celerp_docs.sequences._confirmation).
 NUMBERING_CONFIRMED = "numbering_confirmed"
-# The same write records ``{before}``: the business day it happened. The tax authority may hold
-# a filing or amendment the copy does not, for any return period ending before that day, so the
-# company files and amends none of them, whatever settings it edits afterwards
-# (celerp.compliance.returns._filing_refused).
+# The same write records ``{before, made, generation}``: the business day it happened, the day the
+# copy was made when known, and an identity of this write. The tax authority may hold a filing or
+# amendment the copy does not, for any return period ending before that day, so each filing or
+# amendment of one carries the person's confirmation that the authority's records match the ones
+# shown, whatever settings the company edits afterwards (celerp.compliance.returns._recovery).
 RETURNS_HELD = "returns_held"
 
 OWNERS: dict[str, str] = {
@@ -113,7 +114,7 @@ OWNERS: dict[str, str] = {
     "upgrade_notice_dismissed": "POST /settings/taxes/upgrade-notice/dismiss",
     "sequences": SYSTEM,  # document numbering, advanced as documents are numbered
     NUMBERING_CONFIRMED: SYSTEM,  # governed series confirmed after a write from a copy (company_backup)
-    RETURNS_HELD: SYSTEM,  # return periods a write from a copy holds (company_backup)
+    RETURNS_HELD: SYSTEM,  # the recovery of a write from a copy (company_backup)
     "self_contact_id": SYSTEM,
     "ai_memory": SYSTEM,
     "recognition_lapsed": SYSTEM,  # when the recognition authorizer was found to have lost it

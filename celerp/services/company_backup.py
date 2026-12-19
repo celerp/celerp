@@ -137,13 +137,20 @@ EXCLUDED_TABLES = {
 }
 
 
-def written_from_copy(settings: dict) -> dict:
+def written_from_copy(settings: dict, made: str | None = None) -> dict:
     """``settings`` of a company whose data was just written from a copy: its governed numbering
     series confirmed for none, whatever the copy held (celerp_docs.sequences._unconfirmed), and
-    its return periods ending before today held (``RETURNS_HELD``, read by
-    celerp.compliance.returns._held)."""
+    the recovery its return periods ending before today are filed or amended under
+    (``RETURNS_HELD``, read by celerp.compliance.returns._recovery): the day of the write, the
+    day the copy was made when ``made`` (its creation time) reads as one, else None, and a new
+    generation for every write, so a confirmation given before a second write names neither."""
+    try:
+        made_on = datetime.fromisoformat(made).date().isoformat() if made else None
+    except ValueError:
+        made_on = None
     return {**settings, NUMBERING_CONFIRMED: {},
-            RETURNS_HELD: {"before": business_today(settings.get("timezone")).isoformat()}}
+            RETURNS_HELD: {"before": business_today(settings.get("timezone")).isoformat(), "made": made_on,
+                           "generation": uuid.uuid4().hex}}
 
 
 # Settings that describe this installation or its people, not the business.
@@ -2023,7 +2030,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     **({"provenance": m["provenance"]} if m.get("provenance") else {}),
                     "team_policy_carried": plan.role_permissions == "source" or replacing is not None,
                 }
-                settings = written_from_copy(settings)
+                settings = written_from_copy(settings, m["created_at"])
                 # The carried team keeps what its roles may do in the current company.
                 if grants:
                     settings["role_grants"] = grants

@@ -873,7 +873,7 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     Clears the restored connectors, records the restore for Celerp Connect
     (``payments.record_recovery``), holds the statutory operations the backup left waiting
     to be sent (``scheduler.hold_unsent``), every company's governed numbering until it is
-    confirmed and its past return periods (``company_backup.written_from_copy``), and ends every session. Returns the enabled
+    confirmed and the recovery of its past return periods (``company_backup.written_from_copy``), and ends every session. Returns the enabled
     modules and whether a restart was scheduled. The caller holds the recovery locks and the recovery marker.
     """
     import asyncio
@@ -904,12 +904,13 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     async with get_session_ctx() as session:
         # What the backup held waiting to be sent may have reached the authority since, and so
         # may later numbers of its governed series (each waits for a person to confirm it) and
-        # filings or amendments of any return period that has ended (held for good).
+        # filings or amendments of any return period that has ended (confirmed against the
+        # authority's records at the next filing or amendment of the period, or recorded).
         ids = (await session.scalars(sa.select(Company.id))).all()
         await lock_company(session, *ids)
         for company_id in ids:
             company = await locked_company(session, company_id)
-            company.settings = written_from_copy(company.settings or {})
+            company.settings = written_from_copy(company.settings or {}, prepared.meta.created_at)
         await scheduler.hold_unsent(session)
         await session.commit()
     await asyncio.to_thread(_swap_roots, prepared)

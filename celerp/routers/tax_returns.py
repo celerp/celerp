@@ -1,14 +1,19 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
 """Tax returns (``celerp.compliance.returns``): list, read, prepare, classify or exclude lines,
-export, file and amend a return the company's compliance module defines."""
+export, file and amend a return the company's compliance module defines, and record a filing or
+amendment of a restored company's past period made with the tax authority elsewhere."""
 from __future__ import annotations
+
+from datetime import date
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.agent_markers import agent_excluded
 from celerp.compliance import RETURN_ROUTE as _RETURN, RETURNS_PATH, returns
 from celerp.db import get_session
 from celerp.downloads import content_disposition
@@ -25,7 +30,10 @@ _READ = {"x-celerp-agent": True}
 # The return's signed-in page: where a change is checked and where the export downloads.
 _SCREEN = RETURNS_PATH + _RETURN
 _CHANGE = {"x-celerp-agent": True, "x-celerp-agent-check": _SCREEN}
-_SUBMIT = {"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key"}
+# A filing or amendment: the person's confirmation of a recovered period's records is theirs
+# alone to give, so the assistant never sends it (``x-celerp-agent-person``).
+_SUBMIT = {"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key",
+           "x-celerp-agent-person": ["reconciled"]}
 
 
 class Digest(BaseModel):
@@ -34,12 +42,36 @@ class Digest(BaseModel):
 
 class Submission(Digest):
     """A filing or an amendment: ``idempotency_key`` names the one submission, so the same
-    request sent again answers the submission already made."""
+    request sent again answers the submission already made. ``reconciled`` is the person's
+    confirmation that the tax authority's records match the ones a recovered period shows: the
+    fingerprint the return gave (``recovery``)."""
     idempotency_key: str = Field(min_length=1, max_length=128)
+    reconciled: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class Amend(Submission):
     reason: str | None = Field(default=None, max_length=2000)
+
+
+class BoxFigures(BaseModel):
+    box: str = Field(min_length=1, max_length=64)
+    label: str = Field(default="", max_length=500)
+    base: str = Field(min_length=1, max_length=40)
+    tax: str = Field(min_length=1, max_length=40)
+
+
+class External(BaseModel):
+    """A filing or amendment made with the tax authority outside this company, as the person
+    states it: when, the authority's reference and answer, the submission it amends, and the
+    figures submitted or the confirmation that they were the current ones."""
+    idempotency_key: str = Field(min_length=1, max_length=128)
+    kind: Literal["filed", "amended"]
+    submitted_on: date
+    reference: str = Field(min_length=1, max_length=200)
+    outcome: Literal["accepted", "rejected"]
+    amends: str | None = Field(default=None, min_length=1, max_length=200)
+    boxes: list[BoxFigures] | None = Field(default=None, max_length=500)
+    figures_confirmed: bool = False
 
 
 class LineRef(Digest):
@@ -108,7 +140,7 @@ async def file(rtype: str, period: str, payload: Submission, company_id=Depends(
                user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                session: AsyncSession = Depends(get_session)) -> dict:
     return await returns.file(session, await _company(session, company_id, lock=True), user.id, rtype, period,
-                              payload.digest, payload.idempotency_key)
+                              payload.digest, payload.idempotency_key, payload.reconciled)
 
 
 @router.post(_RETURN + "/amend", openapi_extra=_SUBMIT, summary="Amend a filed tax return with its current figures and a reason; the filed figures stay on record.")
@@ -116,7 +148,15 @@ async def amend(rtype: str, period: str, payload: Amend, company_id=Depends(get_
                 user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
                 session: AsyncSession = Depends(get_session)) -> dict:
     return await returns.amend(session, await _company(session, company_id, lock=True), user.id, rtype, period,
-                               payload.reason, payload.digest, payload.idempotency_key)
+                               payload.reason, payload.digest, payload.idempotency_key, payload.reconciled)
+
+
+@router.post(_RETURN + "/record", openapi_extra=agent_excluded("authority_statement"), summary="Record a filing or amendment of a restored company's past period that was made with the tax authority elsewhere; nothing is sent.")
+async def record(rtype: str, period: str, payload: External, company_id=Depends(get_current_company_id),
+                 user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
+                 session: AsyncSession = Depends(get_session)) -> dict:
+    entry = payload.model_dump(mode="json", exclude_none=True)
+    return await returns.record(session, await _company(session, company_id, lock=True), user.id, rtype, period, entry)
 
 
 async def _mark(session, company_id, user, rtype, period, action, payload: LineRef, **extra) -> dict:

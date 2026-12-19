@@ -1624,25 +1624,31 @@ class TaxReturnPrepared(BaseModel):
     date: str
 
 
-class TaxReturnFiled(BaseModel):
+# A submission (filed or amended). ``reconciled``: a recovered period's confirmation that the
+# authority's records match the ones shown ({fingerprint, generation, at}; the actor is the
+# event's). ``external``: one made with the authority elsewhere and recorded here
+# ({submitted_on, reference, outcome, recorded_on, amends}), its ``boxes`` as submitted, the
+# ``calculated`` ones beside them when they differ, and then no ``digest``.
+class _Submitted(BaseModel):
     boxes: list[dict]
-    digest: str
+    digest: str | None
     marks: list[str]  # the keys of the line marks the figures used
     operation_id: str | None  # the return operation that carries these figures to the authority
+    reconciled: dict | None = None
+    external: dict | None = None
+    calculated: list[dict] | None = None
+    date: str
+
+
+class TaxReturnFiled(_Submitted):
     module: str | None
     module_name: str | None
     module_version: str
     rule_version: dict | None  # the module's rules in force at the period end
-    date: str
 
 
-class TaxReturnAmended(BaseModel):
-    reason: str
-    boxes: list[dict]
-    digest: str
-    marks: list[str]  # the keys of the line marks the figures used
-    operation_id: str | None  # the return operation that carries these figures to the authority
-    date: str
+class TaxReturnAmended(_Submitted):
+    reason: str | None = None  # None only for one recorded as made elsewhere
 
 
 class TaxReturnAnswered(BaseModel):
