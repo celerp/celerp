@@ -156,11 +156,14 @@ async def test_manual_count_scales_the_basis(client, session, auth):
 
 
 @pytest.mark.asyncio
-async def test_correction_after_a_shortfall_is_refused(client, session, auth):
+async def test_correction_after_a_shortfall_carries_to_what_was_counted_out(client, session, auth):
+    """The lot counted down by hand keeps the cost typed for what it holds."""
     item_id = await _item(client, auth, 100.0, qty=10)
     await _adjust(client, auth, item_id, 4)
     r = await _set_cost(client, auth, item_id, 60.0)
-    assert r.status_code == 409, r.text
+    assert r.status_code == 200, r.text
+    state = await _state(session, auth, item_id)
+    assert (state["quantity"], state["cost_total"]) == (4, 60.0)
 
 
 @pytest.mark.asyncio
@@ -177,16 +180,17 @@ async def test_correction_after_an_undone_audit_carries_the_new_cost(client, ses
 
 
 @pytest.mark.asyncio
-async def test_correction_after_an_audit_that_still_stands_is_refused(client, session, auth):
+async def test_correction_after_an_audit_that_still_stands_carries_the_new_cost(client, session, auth):
     item_id, loc = await _located_item(client, session, auth, 10, 100.0)
     audit, _ = await _audit_count(client, auth, item_id, loc, 4)
     r = await client.post(f"/lists/{audit}/undo-adjust", headers=auth["headers"])
     assert r.status_code == 200, r.text
     await _audit_count(client, auth, item_id, loc, 6)
 
-    r = await _set_cost(client, auth, item_id, 120.0)
-    assert r.status_code == 409, r.text
-    assert (await _state(session, auth, item_id))["cost_total"] == 60.0
+    r = await _set_cost(client, auth, item_id, 72.0)
+    assert r.status_code == 200, r.text
+    state = await _state(session, auth, item_id)
+    assert (state["quantity"], state["cost_total"]) == (6, 72.0)
 
 
 # -- Zero-quantity unit cost with landed cost, promoted by new stock ----------

@@ -31,8 +31,14 @@ from test_cost_restatement import (
     _cogs_adjustments, _doc_cogs, _fulfil, _invoice, _item, _merge, _set_cost, _state, sold_by_hand,
 )
 from ui.i18n import date_text, refusal_text, t
-from stock_books import book_older_opening
+from stock_books import assert_settled, book_older_opening
 from test_consignment_in_sale import _consign
+from test_landed_cost_merge_lineage import _like, _transform
+from test_landed_cost_pools import _po_into
+from test_landed_cost_removals import _writeoff
+from test_posting_roles_older_stock import _startup, _without_accounting
+from test_quantity_cost_invariant import _audit_count, _located_item
+from test_receipt_accounting import _return
 from test_helpers import TZ, company_auth, invoices_booking_one_lot_twice
 
 # The accounts a finalize entry posts cost of goods sold to on a seeded chart.
@@ -96,11 +102,12 @@ async def _run(client, session, auth, steps, lot: str, new_cost, at: int) -> tup
 
 
 async def _oracle(client, session, steps, lot: str, new_cost, *, before: int, late: int | None = None,
-                  early_cost=None):
+                  early_cost=None, raw: tuple[str, ...] = ()):
     """The correction made late (before step `late`, default after everything) books
     the same totals as the correction made before step `before`. ``early_cost`` is what
     the early correction types when the lot then held more than it does late (the same
-    cost per unit over the whole lot). Returns the late world's (auth, ctx, response)."""
+    cost per unit over the whole lot). ``raw`` names accounts whose own totals must match
+    too (the trial balance pools the value sources). Returns the late world's (auth, ctx, response)."""
     late = len(steps) if late is None else late
     early_auth, late_auth = await _new_company(session), await _new_company(session)
     early_cost = new_cost if early_cost is None else early_cost
@@ -109,7 +116,20 @@ async def _oracle(client, session, steps, lot: str, new_cost, *, before: int, la
     ctx, response = await _run(client, session, late_auth, steps, lot, new_cost, late)
     assert response.status_code == 200, response.text
     assert await _trial_balance(session, late_auth) == await _trial_balance(session, early_auth)
+    for account in raw:
+        assert await _raw(session, late_auth, account) == await _raw(session, early_auth, account), account
     return late_auth, ctx, response
+
+
+async def _raw(session, auth, account: str) -> float:
+    """One account's posted total (debit positive)."""
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
+    ))).scalars().all()
+    return round(sum(float(e.get("debit") or 0) - float(e.get("credit") or 0)
+                     for row in rows if (row.state or {}).get("status") == "posted"
+                     for e in row.state.get("entries", []) if e["account"] == account), 2)
 
 
 # -- History steps ---------------------------------------------------------
@@ -129,10 +149,10 @@ def make(name: str, cost, qty: float = 1, **extra):
     return step
 
 
-def consign(name: str, unit_cost: float):
-    """A lot of one unit received on a consignment at ``unit_cost``."""
+def consign(name: str, unit_cost: float, qty: float = 1):
+    """A lot of ``qty`` units received on a consignment at ``unit_cost`` each."""
     async def step(client, session, auth, ctx):
-        _, ctx[name] = await _consign(client, session, auth, qty=1, cost_price=unit_cost)
+        _, ctx[name] = await _consign(client, session, auth, qty=qty, cost_price=unit_cost)
     return step
 
 
@@ -180,7 +200,8 @@ def invoice_part(name: str, qty: float, doc: str = "doc"):
                             "entity_id": ctx[name]}]})
         assert r.status_code == 200, r.text
         ctx[doc] = r.json()["id"]
-        assert (await client.post(f"/docs/{ctx[doc]}/finalize", headers=auth["headers"])).status_code == 200
+        r = await client.post(f"/docs/{ctx[doc]}/finalize", headers=auth["headers"])
+        assert r.status_code == 200, r.text
     return step
 
 
@@ -539,18 +560,18 @@ async def test_void_and_restore_after_the_correction(client, session):
     await _oracle(client, session, steps, "a", 100.0, before=1, late=2)
 
 
-def credit_note_return(name: str, doc: str = "doc"):
+def credit_note_return(name: str, doc: str = "doc", qty: float = 1):
     async def step(client, session, auth, ctx):
         lot = await _state(session, auth, ctx[name])
         r = await client.post("/docs", headers=auth["headers"], json={
             "doc_type": "credit_note", "original_doc_id": ctx[doc], "ref_id": f"CN-{uuid.uuid4().hex[:6]}",
-            "line_items": [{"sku": lot["sku"], "name": "Lot", "quantity": 1, "unit_price": 500.0}],
+            "line_items": [{"sku": lot["sku"], "name": "Lot", "quantity": qty, "unit_price": 500.0 / qty}],
             "total": 500.0})
         assert r.status_code == 200, r.text
         ctx["cn"] = r.json()["id"]
         assert (await client.post(f"/docs/{ctx['cn']}/finalize", headers=auth["headers"])).status_code == 200
         r = await client.post(f"/docs/{ctx['cn']}/receive-return", headers=auth["headers"],
-                              json={"items": [{"sku": lot["sku"], "quantity": 1}]})
+                              json={"items": [{"sku": lot["sku"], "quantity": qty}]})
         assert r.status_code == 200, r.text
     return step
 
@@ -710,3 +731,534 @@ async def test_half_a_cent_recognized_at_finalize_is_kept_at_fulfilment(client, 
         await step(client, session, auth, ctx)
     assert await _doc_cogs(session, auth, ctx["doc"]) == 0.01
     assert await _cogs_adjustments(session, auth, ctx["doc"]) == {}
+
+
+# == Corrections after stock movements ======================================
+# A lot whose stock was split, partly sold, counted short, reduced by hand or partly
+# written off takes a retrospective correction carried through each surviving
+# movement; a history that cannot be attributed exactly is refused, naming the lot or
+# movement, and offers remaining-stock revaluation while the lot holds stock.
+
+def located(name: str, cost: float, qty: float):
+    """A lot of ``qty`` costing ``cost`` in its own warehouse (``name@``), ready to be counted."""
+    async def step(client, session, auth, ctx):
+        ctx[name], ctx[name + "@"] = await _located_item(client, session, auth, qty, cost)
+    return step
+
+
+def audit(name: str, counted: float, lst: str = "count"):
+    """A stock count of the lot's warehouse finding ``counted``, adjusted."""
+    async def step(client, session, auth, ctx):
+        ctx[lst], _ = await _audit_count(client, auth, ctx[name], ctx[name + "@"], counted)
+    return step
+
+
+def undo_audit(lst: str = "count"):
+    async def step(client, session, auth, ctx):
+        r = await client.post(f"/lists/{ctx[lst]}/undo-adjust", headers=auth["headers"])
+        assert r.status_code == 200, r.text
+    return step
+
+
+def writeoff(name: str, qty: float):
+    """Write ``qty`` of the lot off (the part is split off and written off)."""
+    async def step(client, session, auth, ctx):
+        await _writeoff(client, auth, ctx[name], qty)
+    return step
+
+
+def revert_doc_lines(doc: str = "doc"):
+    """Take back every shipped line of the document, by the lots its lines name now."""
+    async def step(client, session, auth, ctx):
+        lines = (await _state(session, auth, ctx[doc]))["line_items"]
+        r = await client.post(f"/docs/{ctx[doc]}/revert-lines", headers=auth["headers"],
+                              json={"line_entity_ids": [ln["entity_id"] for ln in lines if ln.get("entity_id")]})
+        assert r.status_code == 200, r.text
+    return step
+
+
+def receive(name: str, qty: float, price: float, po: str = "po", **extra):
+    """Receive ``qty`` at ``price`` on a purchase order into the lot."""
+    async def step(client, session, auth, ctx):
+        ctx[po] = await _po_into(client, auth, ctx[name], qty, price, **extra)
+    return step
+
+
+def send_back(name: str, qty: float, po: str = "po"):
+    async def step(client, session, auth, ctx):
+        r = await _return(client, auth, ctx[po], ctx[name], qty)
+        assert r.status_code == 200, r.text
+    return step
+
+
+def like(name: str, of: str, cost: float, qty: float):
+    """Other stock of the same product as ``of``, unrelated to it (``qty`` costing ``cost``)."""
+    async def step(client, session, auth, ctx):
+        ctx[name] = await _like(client, session, auth, ctx[of], qty, cost)
+    return step
+
+
+def transform(name: str, child: str):
+    async def step(client, session, auth, ctx):
+        ctx[child] = await _transform(client, auth, ctx[name])
+    return step
+
+
+def consume(name: str, qty: float):
+    async def step(client, session, auth, ctx):
+        await emit_event(session, company_id=auth["company_id"], entity_id=ctx[name], entity_type="item",
+                         event_type="item.consumed", data={"quantity_consumed": qty},
+                         actor_id=auth["user_id"], location_id=None, source="test",
+                         idempotency_key=f"consume-{uuid.uuid4().hex}", metadata_={})
+        await session.commit()
+    return step
+
+
+def set_cost(name: str, value):
+    """A cost typed on the lot on its own (a deliberate later edit)."""
+    async def step(client, session, auth, ctx):
+        r = await _set_cost(client, auth, ctx[name], value)
+        assert r.status_code == 200, r.text
+    return step
+
+
+def misrecord_split_origin(part: str):
+    """The part's own record names another parent than the split that made it."""
+    async def step(client, session, auth, ctx):
+        row = (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == ctx[part],
+            LedgerEntry.event_type == "item.split_from"))).scalars().one()
+        row.data = {**row.data, "parent_id": f"item:{uuid.uuid4().hex}"}
+        await session.commit()
+    return step
+
+
+async def _play(client, session, steps) -> tuple[dict, dict]:
+    auth = await _new_company(session)
+    ctx: dict = {}
+    for step in steps:
+        await step(client, session, auth, ctx)
+    return auth, ctx
+
+
+async def _costs(session, auth, ctx, *names: str) -> list:
+    return [(await _state(session, auth, ctx[n])).get("cost_total") for n in names]
+
+
+async def _cost_events(session, auth, entity_id: str) -> int:
+    session.expire_all()
+    return (await session.execute(select(func.count()).select_from(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == entity_id,
+        LedgerEntry.event_type == "item.cost_adjusted"))).scalar()
+
+
+_SHRINK = SEEDED_TARGETS[R.STOCK_SHRINKAGE]
+
+
+# -- partial sales -----------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("late, early", [(Typed(1080.0), Typed(1200.0)),
+                                         (Typed(12.0, "cost_price"), Typed(12.0, "cost_price"))],
+                         ids=["total", "unit"])
+async def test_partial_sale_then_correct_remaining_lot(client, session, late, early):
+    """100 units at 10, 10 sold, the 90 left corrected to 12 each: the lot holds 1,080, the
+    sold part and its invoice's cost of sale 120, as if 12 had been known all along."""
+    steps = [make("a", 1000.0, qty=100), sell_part("a", 10, "a1")]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", late, before=1, early_cost=early)
+    a = await _state(session, auth, ctx["a"])
+    assert (a["quantity"], a["cost_total"]) == (90, 1080.0)
+    assert await _costs(session, auth, ctx, "a1") == [120.0]
+    assert await _doc_cogs(session, auth, ctx["doc"]) == 120.0
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_lowering_correction_after_partial_sale(client, session):
+    steps = [make("a", 1000.0, qty=100), sell_part("a", 10, "a1")]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 810.0, before=1, early_cost=900.0)
+    assert await _costs(session, auth, ctx, "a", "a1") == [810.0, 90.0]
+    assert await _doc_cogs(session, auth, ctx["doc"]) == 90.0
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_split_child_sale_and_parent_allocation_correct_once(client, session):
+    """The invoice names the lot it was raised on and ships a part split off it: the sale
+    takes the correction once, and an open invoice still holding units of the lot is
+    repriced for those units only."""
+    steps = [make("a", 1000.0, qty=100), sell_part("a", 10, "a1"), invoice_part("a", 5, doc="doc2")]
+    auth, ctx, response = await _oracle(client, session, steps, "a", 1080.0, before=1, early_cost=1200.0)
+    assert (await _doc_cogs(session, auth, ctx["doc"]), await _doc_cogs(session, auth, ctx["doc2"])) == (120.0, 60.0)
+    numbers = {(await _state(session, auth, ctx[d]))["doc_number"]: d for d in ("doc", "doc2")}
+    amounts = {numbers[c["doc_number"]]: c["amount"] for c in response.json()["cost_correction"]["cogs_adjusted"]}
+    assert amounts == {"doc": 20.0, "doc2": 10.0}
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_consigned_partial_sale_correction(client, session):
+    steps = [consign("a", 50.0, qty=10), sell_part("a", 2, "a1")]
+    unit = Typed(70.0, "cost_price")
+    auth, ctx, _ = await _oracle(client, session, steps, "a", unit, before=1, early_cost=unit)
+    assert await _costs(session, auth, ctx, "a", "a1") == [560.0, 140.0]
+
+
+@pytest.mark.asyncio
+async def test_legacy_invoice_partial_sale_correction(client, session):
+    steps = [make("a", 100.0, qty=10), legacy_invoice("a", part=2), fulfil("a"), cogs_backfill()]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 96.0, before=1, early_cost=120.0)
+    assert await _doc_cogs(session, auth, ctx["doc"]) == 24.0
+
+
+@pytest.mark.asyncio
+async def test_partial_sale_correction_with_accounting_off(client, session):
+    auth = await _new_company(session)
+    await _without_accounting(session, auth)
+    ctx: dict = {}
+    await make("a", 100.0, qty=10)(client, session, auth, ctx)
+    await _startup(session)
+    await sell_part("a", 2, "a1")(client, session, auth, ctx)
+    journals = await _count_journals(session, auth)
+    r = await _correct(client, auth, ctx["a"], 96.0)
+    assert r.status_code == 200, r.text
+    assert await _costs(session, auth, ctx, "a", "a1") == [96.0, 24.0]
+    assert await _count_journals(session, auth) == journals
+
+
+async def _count_journals(session, auth) -> int:
+    session.expire_all()
+    return (await session.execute(select(func.count()).select_from(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry"))).scalar()
+
+
+@pytest.mark.asyncio
+async def test_partial_sale_correction_in_locked_period_writes_nothing(client, session):
+    from celerp.services.business_time import business_date_at
+    from celerp.services.company_lock import locked_company
+
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10), sell_part("a", 2, "a1")])
+    company = await locked_company(session, auth["company_id"])
+    lock_date = business_date_at(datetime.now(timezone.utc), TZ)
+    company.settings = {**company.settings, "lock_date": lock_date}
+    await session.commit()
+    before = await _snapshot(session, auth)
+    r = await _correct(client, auth, ctx["a"], 96.0)
+    assert r.status_code == 422, r.text
+    assert refusal_text(r.json()["detail"]) == refusal_text(period_locked_refusal(date_text(date.fromisoformat(lock_date))))
+    assert await _snapshot(session, auth) == before
+
+
+# -- splits and merges -------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_split_children_in_stock_take_the_unit_correction(client, session):
+    steps = [make("a", 1000.0, qty=10), split("a", ("b", 2), ("c", 3))]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 600.0, before=1, early_cost=1200.0)
+    assert await _costs(session, auth, ctx, "a", "b", "c") == [600.0, 240.0, 360.0]
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_repeated_and_nested_splits_read_every_split_event(client, session):
+    """The lot's later split replaces the children its record lists; every part still
+    takes its share, and a part split again passes it on."""
+    steps = [make("a", 1000.0, qty=10), split("a", ("b", 2)), split("a", ("c", 3)), split("b", ("d", 1))]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 600.0, before=1, early_cost=1200.0)
+    assert await _costs(session, auth, ctx, "a", "b", "c", "d") == [600.0, 120.0, 360.0, 120.0]
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_split_part_merged_with_unrelated_stock_is_additive(client, session):
+    """30 units costing 300 merged with stock costing 1,400: a correction of 60 on those 30
+    takes the merged lot from 1,700 to 1,760."""
+    steps = [make("a", 1000.0, qty=100), split("a", ("p", 30)), like("u", "a", 1400.0, qty=20), merge("m", "p", "u")]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 840.0, before=1, early_cost=1200.0)
+    assert await _costs(session, auth, ctx, "a", "m") == [840.0, 1760.0]
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_merged_lot_split_later_distributes_by_its_split(client, session):
+    steps = [make("a", 1000.0, qty=10), split("a", ("p", 4)), like("u", "a", 600.0, qty=6), merge("m", "p", "u"),
+             split("m", ("q", 5))]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 720.0, before=1, early_cost=1200.0)
+    assert await _costs(session, auth, ctx, "a", "m", "q") == [720.0, 540.0, 540.0]
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_converging_paths_emit_one_successor_correction(client, session):
+    """Two parts of the lot merged back together: the merge result takes both shares in
+    one correction."""
+    steps = [make("a", 1000.0, qty=10), split("a", ("b", 2), ("c", 3)), merge("m", "b", "c")]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 600.0, before=1, early_cost=1200.0)
+    assert await _costs(session, auth, ctx, "a", "m") == [600.0, 600.0]
+    assert await _cost_events(session, auth, ctx["m"]) == 1
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_landed_pools_unchanged_after_split_correction(client, session):
+    auth, ctx = await _play(client, session, [make("a", None, qty=0), receive("a", 3, 0.5, shipping=1.0),
+                                              split("a", ("p", 1))])
+    pools = [(await _state(session, auth, ctx[n])).get("landed_costs") for n in ("a", "p")]
+    before = await _costs(session, auth, ctx, "a")
+    typed = round(before[0] + 0.4, 2)
+    r = await _correct(client, auth, ctx["a"], typed)
+    assert r.status_code == 200, r.text
+    assert [(await _state(session, auth, ctx[n])).get("landed_costs") for n in ("a", "p")] == pools
+    assert await _costs(session, auth, ctx, "a") == [typed]
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cost, qty, parts, typed", [
+    (100.0, 3, (1,), 70.0), (10.0, 7, (2, 2), 3.0), (1000.0, 9, (1, 1, 1), 1000.01)])
+async def test_split_correction_rounds_to_currency_precision(client, session, cost, qty, parts, typed):
+    """The parts' correction is the per-unit change over all their units rounded once and
+    shared by quantity to the cent; the lot keeps exactly what was typed."""
+    from celerp.services.money import allocate_pro_rata, round_money
+
+    names = [f"p{i}" for i in range(len(parts))]
+    auth, ctx = await _play(client, session, [make("a", cost, qty=qty), split("a", *zip(names, parts))])
+    [old] = await _costs(session, auth, ctx, "a")
+    held = qty - sum(parts)
+    before = await _costs(session, auth, ctx, *names)
+    r = await _correct(client, auth, ctx["a"], typed)
+    assert r.status_code == 200, r.text
+    per_unit = (Decimal(str(typed)) - Decimal(str(old))) / Decimal(str(held))
+    shares = allocate_pro_rata(round_money(per_unit * sum(parts), "USD"), [Decimal(p) for p in parts], "USD")
+    assert await _costs(session, auth, ctx, "a") == [typed]
+    assert await _costs(session, auth, ctx, *names) == [float(Decimal(str(b)) + s) for b, s in zip(before, shares)]
+    await assert_settled(client, session, auth)
+
+
+# -- counts, manual decreases and write-offs ---------------------------------
+
+@pytest.mark.asyncio
+async def test_audit_shortage_then_correct_books_the_original_destination(client, session):
+    steps = [located("a", 100.0, 10), audit("a", 4)]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 48.0, before=1, early_cost=120.0, raw=(_SHRINK,))
+    assert await _costs(session, auth, ctx, "a") == [48.0]
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_undone_audit_gets_no_shortage_correction(client, session):
+    """A count undone leaves nothing to correct; the count that stands takes its share."""
+    steps = [located("a", 100.0, 10), audit("a", 4, "first"), undo_audit("first"), audit("a", 8, "second")]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 96.0, before=1, early_cost=120.0, raw=(_SHRINK,))
+    assert await _costs(session, auth, ctx, "a") == [96.0]
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_audit_undo_after_shortage_correction(client, session):
+    steps = [located("a", 100.0, 10), audit("a", 4), undo_audit()]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 48.0, before=1, late=2, early_cost=120.0,
+                                 raw=(_SHRINK,))
+    a = await _state(session, auth, ctx["a"])
+    assert (a["quantity"], a["cost_total"]) == (10, 120.0)
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_manual_decrease_uses_its_recorded_accounts(client, session):
+    steps = [make("a", 100.0, qty=10), adjust("a", 4)]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 48.0, before=1, early_cost=120.0, raw=(_SHRINK,))
+    assert await _costs(session, auth, ctx, "a") == [48.0]
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+async def test_partial_writeoff_then_correct(client, session):
+    steps = [make("a", 100.0, qty=10), writeoff("a", 4)]
+    auth, ctx, _ = await _oracle(client, session, steps, "a", 72.0, before=1, early_cost=120.0, raw=("6950",))
+    assert await _costs(session, auth, ctx, "a") == [72.0]
+    await assert_settled(client, session, auth)
+
+
+# -- reversals ---------------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reversal", ["revert_lines", "void", "credit_note"])
+async def test_reversal_after_split_correction_keeps_corrected_value(client, session, reversal):
+    """Ten units sold at 10 corrected to 12: a later permitted reversal brings them back at
+    12 and takes the corrected cost of sale off."""
+    undo = {"revert_lines": [revert_doc_lines()],
+            "void": [revert_doc_lines(), doc_action("void")],
+            "credit_note": [credit_note_return("a1", qty=2)]}[reversal]
+    steps = [make("a", 100.0, qty=10), sell_part("a", 2, "a1"), *undo]
+    auth, _, _ = await _oracle(client, session, steps, "a", 96.0, before=1, late=2, early_cost=120.0)
+    await assert_settled(client, session, auth)
+
+
+# -- history that cannot be attributed exactly --------------------------------
+
+_BLOCKED = {
+    # name: (history, typed on lot "a", whether the lot still holds stock to revalue)
+    "transform": ([make("a", 1000.0, qty=10), transform("a", "t")], 1200.0, False),
+    "consumed": ([make("a", 1000.0, qty=10), consume("a", 2)], 960.0, True),
+    "supplier_return": ([make("a", None, qty=0), receive("a", 10, 10.0), send_back("a", 2)], 96.0, True),
+    "replenished": ([make("a", 100.0, qty=10), adjust("a", 6), adjust("a", 9)], 108.0, True),
+    "mixed_acquisition": ([make("a", 100.0, qty=10), receive("a", 10, 10.0), split("a", ("p", 5))], 180.0, True),
+    "descendant_edited": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), set_cost("b", 250.0)], 960.0, True),
+    "unknown_cost": ([make("a", None, qty=10), split("a", ("b", 2))], 960.0, True),
+    "contradictory_split": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), misrecord_split_origin("b")],
+                            960.0, True),
+    "empty_lot": ([make("a", 1000.0, qty=10), split("a", ("b", 2)), adjust("a", 0)], 0.0, False),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", list(_BLOCKED))
+async def test_blocked_history_refuses_and_offers_revaluation(client, session, case):
+    history, typed, holds_stock = _BLOCKED[case]
+    auth, ctx = await _play(client, session, history)
+    detail = await _refused(client, session, auth, ctx["a"], typed)
+    assert detail["message_key"].startswith("inventory.err_"), detail
+    assert detail["params"].get("movement"), detail
+    assert bool(detail["params"].get("remaining")) is holds_stock, detail
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["partial_sale", "replenished", "descendant_edited", "consumed"])
+async def test_remaining_stock_revaluation_changes_only_held_stock(client, session, case):
+    """Revaluing what the lot holds sets its value and leaves every sale, part and
+    reduction as it was."""
+    history, typed, _ = {"partial_sale": ([make("a", 100.0, qty=10), sell_part("a", 2, "a1")], 96.0, True),
+                         **_BLOCKED}[case]
+    auth, ctx = await _play(client, session, history)
+    others = [n for n in ctx if n not in ("a", "doc", "po") and not n.endswith("@")]
+    before = await _costs(session, auth, ctx, *others)
+    cogs = await _doc_cogs(session, auth, ctx["doc"]) if "doc" in ctx else None
+    r = await _correct(client, auth, ctx["a"], Typed(typed, scope="remaining"))
+    assert r.status_code == 200, r.text
+    assert await _costs(session, auth, ctx, "a") == [typed]
+    assert await _costs(session, auth, ctx, *others) == before
+    if cogs is not None:
+        assert await _doc_cogs(session, auth, ctx["doc"]) == cogs
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["sold", "merged", "disposed", "empty"])
+async def test_remaining_revaluation_refused_for_stock_not_held(client, session, case):
+    history = {"sold": [make("a", 100.0), sell("a")],
+               "merged": [make("a", 100.0), make("b", 50.0), merge("c", "a", "b")],
+               "disposed": [make("a", 100.0, qty=1), writeoff("a", 1)],
+               "empty": [make("a", 100.0, qty=10), adjust("a", 0)]}[case]
+    auth, ctx = await _play(client, session, history)
+    detail = await _refused(client, session, auth, ctx["a"], Typed(120.0, scope="remaining"))
+    assert detail["message_key"] == "inventory.err_revalue_not_held", detail
+
+
+@pytest.mark.asyncio
+async def test_remaining_revaluation_reprices_open_allocations(client, session):
+    """An open invoice holding units of the lot is repriced at the new value; the sale
+    already shipped keeps its cost."""
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10), sell_part("a", 2, "a1"),
+                                              invoice_part("a", 3, doc="doc2")])
+    r = await _correct(client, auth, ctx["a"], Typed(96.0, scope="remaining"))
+    assert r.status_code == 200, r.text
+    assert (await _doc_cogs(session, auth, ctx["doc"]), await _doc_cogs(session, auth, ctx["doc2"])) == (20.0, 36.0)
+    assert await _costs(session, auth, ctx, "a", "a1") == [96.0, 20.0]
+    await assert_settled(client, session, auth)
+
+
+# -- atomicity, replay and the notice ------------------------------------------
+
+@pytest.mark.asyncio
+async def test_failure_after_emission_rolls_back_everything(client, session, monkeypatch):
+    from celerp_inventory import services
+
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10), sell_part("a", 2, "a1")])
+    calls = []
+
+    async def fail(*args, **kwargs):
+        calls.append(kwargs)
+        raise RuntimeError("posting failed")
+
+    monkeypatch.setattr(services, "book_lot_value", fail)
+    before = await _snapshot(session, auth)
+    with contextlib.suppress(RuntimeError):
+        r = await _correct(client, auth, ctx["a"], 96.0)
+        assert r.status_code >= 500, r.text
+    assert calls, "the correction never reached its posting"
+    assert await _snapshot(session, auth) == before
+
+
+@pytest.mark.asyncio
+async def test_same_key_returns_original_consequences(client, session):
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10), sell_part("a", 2, "a1")])
+    key = f"restate-{uuid.uuid4().hex}"
+    first = await _correct(client, auth, ctx["a"], 96.0, key=key)
+    assert first.status_code == 200, first.text
+    before = await _snapshot(session, auth)
+    again = await _correct(client, auth, ctx["a"], 96.0, key=key)
+    assert again.status_code == 200, again.text
+    assert again.json() == first.json()
+    assert await _snapshot(session, auth) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("by", ["route", "route_scope", "service"])
+async def test_same_key_different_request_refused(client, session, by):
+    """A key already used for one correction never answers a different one as done."""
+    from celerp_inventory.services import CostRestatementConflict, restate_item_cost
+
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10)])
+    key = f"restate-{uuid.uuid4().hex}"
+    if by == "service":
+        async def restate(value):
+            return await restate_item_cost(
+                session, auth["company_id"], ctx["a"], event_type="item.pricing.set",
+                data={"price_type": "cost_total", "new_price": value}, actor_id=auth["user_id"],
+                source="test", idempotency_key=key)
+        await restate(120.0)
+        await session.commit()
+        with pytest.raises(CostRestatementConflict):
+            await restate(130.0)
+        await session.rollback()
+    else:
+        assert (await _correct(client, auth, ctx["a"], 120.0, key=key)).status_code == 200
+        before = await _snapshot(session, auth)
+        other = Typed(130.0) if by == "route" else Typed(120.0, scope="remaining")
+        r = await _correct(client, auth, ctx["a"], other, key=key)
+        assert r.status_code == 409, r.text
+        assert await _snapshot(session, auth) == before
+    assert await _costs(session, auth, ctx, "a") == [120.0]
+
+
+@pytest.mark.asyncio
+async def test_correction_notice_names_lots_and_destinations(client, session):
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10), sell_part("a", 2, "a1")])
+    r = await _correct(client, auth, ctx["a"], 96.0)
+    assert r.status_code == 200, r.text
+    notice = r.json()["cost_correction"]
+    sold = [lot for lot in notice["lots"] if (lot.get("before"), lot.get("after")) == (20.0, 24.0)]
+    assert len(sold) == 1 and sold[0].get("label"), notice
+    assert [c["amount"] for c in notice["cogs_adjusted"]] == [4.0], notice
+
+
+@pytest.mark.asyncio
+async def test_cost_refusal_hides_values_without_cost_visibility(client, session):
+    """Someone who may set costs but not see them learns which lots changed and why a
+    correction was refused, never the costs themselves."""
+    from celerp.services.company_lock import locked_company
+
+    auth, ctx = await _play(client, session, [make("a", 100.0, qty=10), sell_part("a", 2, "a1"),
+                                              make("e", 1000.0, qty=10), split("e", ("b", 2)), set_cost("b", 250.0)])
+    company = await locked_company(session, auth["company_id"])
+    company.settings = {**company.settings, "role_grants": {**company.settings.get("role_grants", {}),
+                                                            "view_inventory_costs": []}}
+    await session.commit()
+    r = await _correct(client, auth, ctx["a"], 96.0)
+    assert r.status_code == 200, r.text
+    lots = r.json()["cost_correction"]["lots"]
+    assert lots and all("before" not in lot and "after" not in lot for lot in lots), lots
+    detail = await _refused(client, session, auth, ctx["e"], 960.0)
+    shown = refusal_text(detail) + repr(detail["params"])
+    assert not any(v in shown for v in ("250", "960", "1000", "800")), detail

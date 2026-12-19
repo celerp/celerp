@@ -581,3 +581,36 @@ async def test_kwd_landed_cost_capitalises_every_fils(client, session):
     assert r.status_code == 200, r.text
     assert await _account_net(session, auth["company_id"], "1130-FRT") == 0.0
     assert await _account_net(session, auth["company_id"], "1130-P") == 31.234
+
+
+@pytest.mark.asyncio
+async def test_partial_sale_correction_keeps_money_stock_invariants(client, session):
+    """A lot partly sold in a three-decimal currency and then corrected: the lot holds exactly
+    what was typed, the sold part takes the per-unit change rounded to the fils, and the
+    books carry exactly the stock the lots hold."""
+    from decimal import Decimal
+
+    from celerp.services.money import allocate_pro_rata, round_money
+    from stock_books import assert_settled
+    from test_sold_cost_correction import _last_split_child
+
+    auth = await _auth_company(session, "KWD")
+    sku = f"KWD-CC-{uuid.uuid4().hex[:6]}"
+    lot = await _api_item(client, auth, sku, 7, 1.000)
+    doc = await _invoice(client, auth, lot, sku, 3)
+    r = await client.post(f"/docs/{doc}/fulfill-lines", headers=auth["headers"], json={"line_entity_ids": [lot]})
+    assert r.status_code == 200, r.text
+    sold = await _last_split_child(session, auth, lot)
+    session.expire_all()
+    held, part = [(await session.get(Projection, {"company_id": auth["company_id"], "entity_id": e})).state
+                  for e in (lot, sold)]
+    r = await client.patch(f"/items/{lot}", headers=auth["headers"],
+                           json={"fields_changed": {"cost_total": {"old": None, "new": 0.700}}})
+    assert r.status_code == 200, r.text
+    per_unit = (Decimal("0.700") - Decimal(str(held["cost_total"]))) / Decimal(str(held["quantity"]))
+    [share] = allocate_pro_rata(round_money(per_unit * 3, "KWD"), [Decimal(3)], "KWD")
+    session.expire_all()
+    after = [(await session.get(Projection, {"company_id": auth["company_id"], "entity_id": e})).state["cost_total"]
+             for e in (lot, sold)]
+    assert after == [0.7, float(Decimal(str(part["cost_total"])) + share)]
+    await assert_settled(client, session, auth)
