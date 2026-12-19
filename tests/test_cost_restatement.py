@@ -453,6 +453,22 @@ async def test_broken_lineage_refuses_correction_atomically(client, session, aut
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("corrected", ["known", "unknown"])
+async def test_merge_result_cost_stays_unknown_until_every_source_cost_is_known(client, session, auth, corrected):
+    """A merge result whose goods cost is unknown because one source had none moves by a
+    correction of the other source and stays unknown; entering the missing source's cost
+    makes the result's cost known."""
+    a, b = await _item(client, auth, 100.0), await _item(client, auth, None)
+    c = await _merge(client, auth, [a, b])
+    assert (await _state(session, auth, c)).get("goods_cost_unknown") is True
+    r = await _set_cost(client, auth, a if corrected == "known" else b, 120.0 if corrected == "known" else 50.0)
+    assert r.status_code == 200, r.text
+    state = await _state(session, auth, c)
+    assert state["cost_total"] == (120.0 if corrected == "known" else 150.0)
+    assert bool(state.get("goods_cost_unknown")) is (corrected == "known")
+
+
+@pytest.mark.asyncio
 async def test_history_that_cannot_be_replayed_refuses_correction(client, session, auth):
     """A lot whose recorded history cannot be replayed (an edit with no record of what
     changed) cannot show where its cost went, so the correction is refused."""
