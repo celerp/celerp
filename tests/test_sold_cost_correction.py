@@ -1153,7 +1153,7 @@ async def test_correcting_a_split_child_leaves_parent_and_siblings(client, sessi
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cost, qty, parts, typed", [
-    (100.0, 3, (1,), 70.0), (10.0, 7, (2, 2), 3.0), (1000.0, 9, (1, 1, 1), 1000.01)])
+    (100.0, 3, (1,), 70.0), (10.0, 7, (2, 2), 3.0), (1000.0, 9, (1, 1, 1), 1000.01), (10.0, 6, (4, 1), 2.0)])
 async def test_split_correction_rounds_to_currency_precision(client, session, cost, qty, parts, typed):
     """The parts' correction is the per-unit change over all their units rounded once and
     shared by quantity to the cent; the lot keeps exactly what was typed."""
