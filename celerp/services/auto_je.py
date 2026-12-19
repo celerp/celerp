@@ -5492,7 +5492,8 @@ async def book_opening_inventory(
 
     Computes gap = catalog_cost_total (stocked, non-consignment, non-archived, plus
     ``in_production``: what older releases issued to runs still open while the inventory
-    accounts kept carrying it, lot_origin.in_production) minus the sum of all JE-backed balances on the inventory value accounts
+    accounts kept carrying it, lot_origin.in_production, less what finalized invoices
+    recognized for goods they have not shipped, recognized_unshipped) minus the sum of all JE-backed balances on the inventory value accounts
     (excluding the OB JE itself). The gap is rounded once to the company currency; a positive representable
     amount emits/updates je:auto:opening-inventory:{company_id}, while zero voids the OB JE.
 
@@ -5572,8 +5573,16 @@ async def book_opening_inventory(
                 code = entry.get("account")
                 backed_by_account[code] = backed_by_account.get(code, _Dec("0")) + net
 
-    gap = catalog_total - je_backed
     base_currency = settings.get("currency", "USD")
+    # Goods finalized invoices recognized and have not shipped are still held, but their
+    # cost already left the books at finalize: the opening entry books no gap for them.
+    for code, amount in (await recognized_unshipped(session, company_id)).items():
+        sold = round_money(amount, base_currency)
+        catalog_total -= sold
+        if code in by_lot_account:
+            by_lot_account[code] -= sold
+
+    gap = catalog_total - je_backed
 
     # Current OB JE split (empty if not posted): its opening-inventory debits, per account
     current: dict[str, _Dec] = {}

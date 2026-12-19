@@ -128,3 +128,18 @@ async def test_concurrent_bookings_leave_one_live_entry(committed_engine):
     await asyncio.gather(one("10"), one("10"))
     async with factory() as s:
         assert await _live(s, auth["company_id"]) == pytest.approx(10)
+
+
+async def test_goods_invoiced_and_not_shipped_add_nothing_to_the_opening_entry(client, session, auth):
+    """A finalized invoice relieves the cost of the goods it has not shipped while the lot
+    still holds them, so the lot's value on hand counts that part as given up already and
+    the opening entry books no gap for it."""
+    from stock_books import assert_settled
+    from test_sold_cost_correction import invoice_part, make
+
+    ctx: dict = {}
+    for step in (make("lot", 1000, 100), invoice_part("lot", 5)):
+        await step(client, session, auth, ctx)
+    await _book(session, auth, "0")
+    assert await _live(session, auth["company_id"]) == 0
+    await assert_settled(client, session, auth)

@@ -178,12 +178,16 @@ _DOCS = "default_modules/celerp-docs/celerp_docs/routes.py"
 # value that leaves reaches the books. "value_moved": it posts value_moved itself.
 # "value_boundary": the quantity event is booked by lot_origin.value_boundary, which posts
 # value_moved. "lot_to_lot": the carve moves cost between lots on one account and posts
-# nothing; what each part carries is checked by its own callers below.
+# nothing; what each part carries is checked by its own callers below. "reader": it only reads
+# the division carve_cost makes (to check a recorded split, or to divide a cost correction as
+# the split divided the cost) and carves nothing.
 _CARVERS = {
     (f"{_INV}/services.py", "cost_kept"): "helper",
     (f"{_INV}/services.py", "adjust_item_quantity"): "value_boundary",
     (f"{_INV}/routes.py", "split_item"): "lot_to_lot",
     (f"{_INV}/routes.py", "split_off_child"): "lot_to_lot",
+    (f"{_INV}/services.py", "_split_parts"): "reader",
+    (f"{_INV}/services.py", "_restatement"): "reader",
     (_DOCS, "adjust_audit_record"): "value_moved",
     ("default_modules/celerp-manufacturing/celerp_manufacturing/movements.py", "_issue"): "value_moved",
 }
