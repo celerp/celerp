@@ -449,6 +449,22 @@ async def test_broken_lineage_refuses_correction_atomically(client, session, aut
     await _assert_refused(client, session, auth, a, [c, e], fragment="lineage")
 
 
+@pytest.mark.asyncio
+async def test_history_that_cannot_be_replayed_refuses_correction(client, session, auth):
+    """A lot whose recorded history cannot be replayed (an edit with no record of what
+    changed) cannot show where its cost went, so the correction is refused."""
+    item = await _item(client, auth, 100.0)
+    r = await client.patch(f"/items/{item}", headers=auth["headers"],
+                           json={"fields_changed": {"name": {"old": "Lot", "new": "Lot A"}}})
+    assert r.status_code == 200, r.text
+    edit = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == item,
+        LedgerEntry.event_type == "item.updated"))).scalars().one()
+    edit.data = {"name": "Lot A"}
+    await session.commit()
+    await _assert_refused(client, session, auth, item, [], fragment="cannot be traced exactly")
+
+
 async def sold_by_hand(session, auth, item: str) -> None:
     """A lot an older release let a user mark sold by hand, with no sale document."""
     row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": item})
