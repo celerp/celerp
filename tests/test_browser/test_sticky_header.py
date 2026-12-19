@@ -339,12 +339,12 @@ def test_sideways_scroll_offset_reaches_only_the_box_and_its_shades(page, ui_ser
     page.evaluate(_SCROLL_SIDEWAYS_JS, 20)
     got = page.evaluate("""() => {
       var w = document.querySelector('#data-table-wrap .table-scroll-wrap');
-      var td = w.querySelector('tbody td');
+      var td = w.querySelector('tbody td'), shade = getComputedStyle(w, '::before');
       return {left: w.scrollLeft, box: getComputedStyle(w).getPropertyValue('--scroll-x').trim(),
-              shade: getComputedStyle(w, '::before').left,
+              shade: parseFloat(shade.left) + new DOMMatrix(shade.transform).m41,
               cell: getComputedStyle(td).getPropertyValue('--scroll-x').trim()}; }""")
     assert got["left"] > 0 and got["box"] == f"{got['left']}px", got
-    assert got["shade"] == f"{got['left']}px", f"left shade left the visible edge: {got}"
+    assert got["shade"] == got["left"], f"left shade left the visible edge: {got}"
     assert got["cell"] in ("", "0px"), f"a cell takes the box's scroll offset, so every scroll restyles the table: {got}"
 
 
