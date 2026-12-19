@@ -1626,9 +1626,6 @@ async def get_valuation(
     _price_config = await get_price_config(session, company_id)
     _price_lists: list[dict] = _price_config[0]
     price_totals: dict[str, Decimal] = {pl.get("name", ""): Decimal(0) for pl in _price_lists}
-    # Each status card's value: the rows of that status at cost, for a role that may see costs.
-    _cost_name = next((pl.get("name", "") for pl in _price_lists if is_cost_list_name(pl.get("name", ""))), None)
-    cost_by_status: dict[str, Decimal] = {}
     active_item_count = 0
     for row in rows:
         if row.entity_id not in shown_ids:
@@ -1652,9 +1649,6 @@ async def get_valuation(
             value = _list_value(flat, pl.get("name", ""), currency)
             if value is not None:
                 price_totals[pl.get("name", "")] = money_total((price_totals[pl.get("name", "")], value))
-                if pl.get("name", "") == _cost_name:
-                    st = str(state.get("status") or "").lower()
-                    cost_by_status[st] = money_total((cost_by_status.get(st, Decimal(0)), value))
 
     _cost_pl_names = {pl.get("name", "") for pl in _price_lists if is_cost_list_name(pl.get("name", ""))}
     show_cost = role_has_permission(settings, role, "view_inventory_costs")
@@ -1676,8 +1670,6 @@ async def get_valuation(
         # not (some items may have no category and won't appear in category_counts)
         "total_scoped_count": len(shown),
         "count_by_status": count_by_status,
-        # At cost, by status; absent for a role that may not see costs.
-        **({"cost_by_status": {k: money_text(v, currency) for k, v in cost_by_status.items()}} if show_cost else {}),
     }
     if show_cost:
         result["cost_total"] = money_text(price_totals.get("Cost", Decimal(0)), currency)

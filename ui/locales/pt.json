@@ -356,7 +356,6 @@
   "btn.link_by_email": "Link por e-mail",
   "btn.link_subscription": "Assinatura de link",
   "btn.list_your_modules": "Publique seus módulos",
-  "btn.manage_columns": "Gerenciar colunas",
   "btn.mark_all_read": "Marcar tudo como lido",
   "btn.mark_as_sent": "Marcar como enviado",
   "btn.new_bill": "Nova fatura de fornecedor",
@@ -9707,5 +9706,19 @@
   "inventory.import_category_case": "“{category}” (linhas {rows}) difere de “{use}” apenas nas maiúsculas, então a importação manteria duas categorias.",
   "inventory.import_category_no_schema": "“{category}” (linhas {rows}) ainda não tem campos próprios, então seus itens terão apenas os campos comuns.",
   "inventory.import_use_category": "Usar {category}",
-  "label.list_count": "{label}: {count}"
+  "label.list_count": "{label}: {count}",
+  "btn.columns": "Colunas",
+  "filter.more": "Mais filtros",
+  "inventory.all_price_lists": "Todas as listas de preços",
+  "label.no_invoices_yet": "Ainda não há faturas.",
+  "label.no_production_orders_yet": "Ainda não há ordens de produção.",
+  "label.no_transfers_yet": "Ainda não há transferências.",
+  "label.no_stock_counts_yet": "Ainda não há contagens de estoque.",
+  "label.no_write_offs_yet": "Ainda não há baixas de estoque.",
+  "label.no_delivery_notes_yet": "Ainda não há guias de remessa.",
+  "contacts.card_unpaid_invoices": "Faturas em aberto",
+  "contacts.card_overdue_invoices": "Faturas vencidas",
+  "contacts.card_unpaid_bills": "Contas a pagar",
+  "contacts.card_overdue_bills": "Contas vencidas",
+  "activity.actor_system": "Sistema"
 }

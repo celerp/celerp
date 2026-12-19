@@ -356,7 +356,6 @@
   "btn.link_by_email": "الارتباط عن طريق البريد الإلكتروني",
   "btn.link_subscription": "رابط الاشتراك",
   "btn.list_your_modules": "أدرج وحداتك",
-  "btn.manage_columns": "إدارة الأعمدة",
   "btn.mark_all_read": "وضع علامة على كل قراءة",
   "btn.mark_as_sent": "وضع علامة كمرسل",
   "btn.new_bill": "فاتورة مورد جديدة",
@@ -9707,5 +9706,19 @@
   "inventory.import_category_case": "«{category}» (الصفوف {rows}) يختلف عن «{use}» في حالة الأحرف فقط، لذا سيُبقي الاستيراد فئتين.",
   "inventory.import_category_no_schema": "«{category}» (الصفوف {rows}) ليست له حقول خاصة بعد، لذا تحصل أصنافه على حقول الأصناف المشتركة فقط.",
   "inventory.import_use_category": "استخدام {category}",
-  "label.list_count": "{label}: {count}"
+  "label.list_count": "{label}: {count}",
+  "btn.columns": "الأعمدة",
+  "filter.more": "مرشحات أخرى",
+  "inventory.all_price_lists": "جميع قوائم الأسعار",
+  "label.no_invoices_yet": "لا توجد فواتير بعد.",
+  "label.no_production_orders_yet": "لا توجد أوامر إنتاج بعد.",
+  "label.no_transfers_yet": "لا توجد تحويلات بعد.",
+  "label.no_stock_counts_yet": "لا توجد عمليات جرد بعد.",
+  "label.no_write_offs_yet": "لا توجد عمليات شطب بعد.",
+  "label.no_delivery_notes_yet": "لا توجد إشعارات تسليم بعد.",
+  "contacts.card_unpaid_invoices": "فواتير غير مدفوعة",
+  "contacts.card_overdue_invoices": "فواتير متأخرة",
+  "contacts.card_unpaid_bills": "فواتير موردين غير مدفوعة",
+  "contacts.card_overdue_bills": "فواتير موردين متأخرة",
+  "activity.actor_system": "النظام"
 }

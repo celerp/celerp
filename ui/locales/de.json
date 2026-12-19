@@ -356,7 +356,6 @@
   "btn.link_by_email": "Per E-Mail verknüpfen",
   "btn.link_subscription": "Abonnement verknüpfen",
   "btn.list_your_modules": "Eigene Module eintragen",
-  "btn.manage_columns": "Spalten verwalten",
   "btn.mark_all_read": "Alle als gelesen markieren",
   "btn.mark_as_sent": "Als gesendet markieren",
   "btn.new_bill": "Neue Lieferantenrechnung",
@@ -9707,5 +9706,19 @@
   "inventory.import_category_case": "„{category}“ (Zeilen {rows}) unterscheidet sich nur in der Groß- und Kleinschreibung von „{use}“, daher würde der Import zwei Kategorien behalten.",
   "inventory.import_category_no_schema": "„{category}“ (Zeilen {rows}) hat noch keine eigenen Felder, daher erhalten seine Artikel nur die gemeinsamen Artikelfelder.",
   "inventory.import_use_category": "{category} verwenden",
-  "label.list_count": "{label}: {count}"
+  "label.list_count": "{label}: {count}",
+  "btn.columns": "Spalten",
+  "filter.more": "Weitere Filter",
+  "inventory.all_price_lists": "Alle Preislisten",
+  "label.no_invoices_yet": "Noch keine Rechnungen.",
+  "label.no_production_orders_yet": "Noch keine Produktionsaufträge.",
+  "label.no_transfers_yet": "Noch keine Umlagerungen.",
+  "label.no_stock_counts_yet": "Noch keine Inventuren.",
+  "label.no_write_offs_yet": "Noch keine Abschreibungen.",
+  "label.no_delivery_notes_yet": "Noch keine Lieferscheine.",
+  "contacts.card_unpaid_invoices": "Offene Rechnungen",
+  "contacts.card_overdue_invoices": "Überfällige Rechnungen",
+  "contacts.card_unpaid_bills": "Offene Eingangsrechnungen",
+  "contacts.card_overdue_bills": "Überfällige Eingangsrechnungen",
+  "activity.actor_system": "System"
 }

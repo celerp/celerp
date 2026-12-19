@@ -1628,7 +1628,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 /* ─── Status cards ────────────────────────────────────────────────────── */
 /* Drawn by ui.components.table.status_cards on every page: the cards share the full width. */
 .status-cards {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: var(--spacing-sm); margin-bottom: var(--spacing-md);
 }
 .status-card {
@@ -3762,7 +3762,6 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
   background: var(--c-blue-light); border: 1px solid var(--c-blue-border); border-radius: 6px;
   font-size: 13px; color: var(--c-text); line-height: 1.45; width: 100%; box-sizing: border-box; }
 .info-banner-icon { flex: none; }
-.info-banner-close { margin-left: auto; flex: none; }
 
 /* ── Production Planning board: coverage-status badges + Excel-style column filters ── */
 .badge--peg-covered { background: var(--c-green); color: #fff; border: 1px solid var(--c-green-dark); }
@@ -3878,15 +3877,21 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 .module-import { margin-bottom: 20px; }
 
 /* --- Dashboard "Bring in your data" card and the Import arrow it leads to --- */
-.getting-started-card { background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
-  padding: 16px 20px; margin-bottom: 20px; }
-.getting-started-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.getting-started-head .section-title { margin: 0 0 12px; }
-.getting-started-close { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.getting-started-card { display: flex; align-items: flex-start; gap: 12px; background: var(--c-bg2);
+  border: 1px solid var(--c-border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 20px; }
+.getting-started-card > details { flex: 1; min-width: 0; }
+.getting-started-title { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; list-style: none; }
+.getting-started-title::-webkit-details-marker { display: none; }
+details[open] > .getting-started-title { margin-bottom: 10px; }
+details[open] > .getting-started-title > svg { transform: rotate(90deg); }
+/* Closes a hint or a banner (ui/components/cards.py dismissible). */
+.hint-close { margin-left: auto; flex: none; display: inline-flex; background: none; border: 0; padding: 2px; cursor: pointer; color: var(--c-text2); }
+.hint-close:hover { color: var(--c-text); }
+.hint-close:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; border-radius: 4px; }
+.hint-line { display: flex; align-items: center; gap: 8px; }
+.hint-line > .hint-close { margin-left: 0; }
 .getting-started-forever { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text2); }
 .getting-started-lead { font-size: 13px; margin: 0 0 8px; }
-.getting-started-dismiss { background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer;
-  color: var(--c-text2); padding: 0; }
 .getting-started-links { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .getting-started-link { display: inline-block; padding: 8px 14px; border: 1px solid var(--c-border);
   border-radius: var(--radius); background: var(--c-bg3); color: var(--c-text); text-decoration: none; font-weight: 500; }
@@ -4103,8 +4108,28 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 
 /* List pages (GEN-069): one row of filters with Columns; under the table a footer with the
    totals of every match, then the pager. */
-.list-toolbar { display: flex; align-items: flex-end; gap: var(--spacing-sm); flex-wrap: wrap; margin-bottom: var(--spacing-sm); }
-.list-toolbar > .column-manager-row { margin: 0 0 0 auto; }
+.list-toolbar {
+  display: flex; align-items: flex-end; gap: var(--spacing-sm); flex-wrap: wrap; margin-bottom: var(--spacing-md);
+  padding: var(--panel-pad); background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
+}
+.list-toolbar > .list-filters { flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; gap: var(--spacing-sm); }
+.list-toolbar > .column-manager-row { margin: 0; }
+.list-toolbar .btn { height: var(--control-h); white-space: nowrap; }
+.list-toolbar .filter-field { min-width: 0; }
+.list-toolbar .filter-field--wide { flex: 1 1 160px; }
+.list-toolbar .page-search-wrap, .list-toolbar .search-input { width: 100%; }
+.list-toolbar .filter-select { width: 128px; }
+/* The filters a live search sends again, in the same row as the search box it leaves alone. */
+.filter-group { display: contents; }
+.list-toolbar .combobox-wrap { width: 140px; }
+.list-toolbar .combobox-input { height: var(--control-h); }
+.filter-count { font-weight: 600; color: var(--c-accent2); }
+.filter-more > .doc-more-menu { gap: var(--spacing-sm); padding: 12px; }
+.list-figures { display: flex; flex-wrap: wrap; align-items: center; }
+.list-figures > .doc-more { margin-left: var(--spacing-sm); }
+/* A menu opened from the footer opens upwards. */
+.doc-more--up > .doc-more-menu { top: auto; bottom: calc(100% + 4px); }
+.list-page .doc-more-menu .doc-summary-item::before { content: none; }
 .list-footer { display: flex; flex-direction: column; gap: var(--spacing-xs); margin-top: var(--spacing-sm); }
 .list-footer > * { margin: 0; }
 /* A list page on a tall, wide window (celerp-page.js): only the rows scroll, in a box that ends

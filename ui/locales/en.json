@@ -386,7 +386,6 @@
   "btn.link_by_email": "Link by email",
   "btn.link_subscription": "Link subscription",
   "btn.list_your_modules": "List Your Modules",
-  "btn.manage_columns": "Manage columns",
   "btn.mark_all_read": "Mark all read",
   "btn.mark_as_sent": "Mark as Sent",
   "btn.new_bill": "New Bill",
@@ -9707,5 +9706,19 @@
   "inventory.import_category_case": "“{category}” (rows {rows}) differs only in capital letters from “{use}”, so the import would keep two categories.",
   "inventory.import_category_no_schema": "“{category}” (rows {rows}) has no fields of its own yet, so its items get only the shared item fields.",
   "inventory.import_use_category": "Use {category}",
-  "label.list_count": "{label}: {count}"
+  "label.list_count": "{label}: {count}",
+  "btn.columns": "Columns",
+  "filter.more": "More filters",
+  "inventory.all_price_lists": "All price lists",
+  "label.no_invoices_yet": "No invoices yet.",
+  "label.no_production_orders_yet": "No production orders yet.",
+  "label.no_transfers_yet": "No transfers yet.",
+  "label.no_stock_counts_yet": "No stock counts yet.",
+  "label.no_write_offs_yet": "No write-offs yet.",
+  "label.no_delivery_notes_yet": "No delivery notes yet.",
+  "contacts.card_unpaid_invoices": "Unpaid invoices",
+  "contacts.card_overdue_invoices": "Overdue invoices",
+  "contacts.card_unpaid_bills": "Unpaid bills",
+  "contacts.card_overdue_bills": "Overdue bills",
+  "activity.actor_system": "System"
 }

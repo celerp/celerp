@@ -8,7 +8,7 @@ import math
 import re
 
 from fasthtml.common import *
-from ui.i18n import t, t_or, field_label
+from ui.i18n import sentence, t, t_or, field_label
 from ui.components.encode import call, EVENT, html_response, js_value, safe_url, THIS
 from ui.components.attrs import tip_attrs
 from ui.components.icons import icon
@@ -77,7 +77,7 @@ def doc_href(doc_id, kind: str | None = None) -> str:
 # Keys are schema field keys; "_attr_default" applies to any column not listed here.
 _DEFAULT_COL_WIDTHS: dict[str, int] = {  # px
     "sku": 110,
-    "name": 200,
+    "name": 190,
     "barcode": 130,
     "category": 130,
     "quantity": 110,
@@ -85,7 +85,7 @@ _DEFAULT_COL_WIDTHS: dict[str, int] = {  # px
     "weight": 100,
     "weight_unit": 80,
     "sell_by": 90,
-    "location_name": 140,
+    "location_name": 110,
     "pieces": 80,
     "created_at": 120,
     "updated_at": 120,
@@ -753,7 +753,7 @@ def period_empty_text(period: tuple[str, str, str] | None, lang: str | None = No
     view is not windowed, so the caller's own first-run message stands."""
     if not period or not (period[0] or period[1]):
         return ""
-    return t("filter.empty_period", lang, date_from=period[0] or EMPTY, date_to=period[1] or EMPTY)
+    return sentence("filter.empty_period", lang, date_from=period[0] or EMPTY, date_to=period[1] or EMPTY)
 
 
 def period_all_time_link(period: tuple[str, str, str], lang: str | None = None, cls: str | None = None) -> FT:
@@ -2624,7 +2624,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
   function pickerOrder(){
     return Array.from(menu.querySelectorAll('label[data-col]')).map(function(l){return l.dataset.col;});
   }
-  function syncCB(){var p=loadVis()||{};menu.querySelectorAll('input[type=checkbox]').forEach(function(c){c.checked=p[c.value]!==false;});}
+  function syncCB(){var p=loadVis()||{};menu.querySelectorAll('input[type=checkbox]').forEach(function(c){if(c.value in p)c.checked=p[c.value]!==false;});}
   btn.addEventListener('click',function(e){e.stopPropagation();var o=menu.style.display!=='none';menu.style.display=o?'none':'';if(!o)syncCB();});
   document.addEventListener('click',function(e){if(!btn.contains(e.target)&&!menu.contains(e.target))menu.style.display='none';});
   menu.addEventListener('change',function(e){
@@ -2660,7 +2660,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
 """
     reset_onclick = call("celerpResetColumns", [entity_type])
     return Div(
-        Button(t("btn.manage_columns"), id="col-mgr-btn", cls="btn btn--secondary", type="button"),
+        Button(t("btn.columns"), id="col-mgr-btn", cls="btn btn--secondary", type="button"),
         Div(
             *checkboxes,
             Button(

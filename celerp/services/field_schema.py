@@ -122,9 +122,9 @@ _BASE_FIELDS: list[dict] = [
     {"key": "category",          "label": "Category",          "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 2,  "show_in_table": True, "label_key": "field.label.category"},
     {"key": "quantity",          "label": "Qty",               "type": "number", "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 3,   "show_in_table": True,  "tooltip_key": "field.tooltip.quantity", "label_key": "field.label.quantity"},
     {"key": "sell_by",           "label": "Sell Unit",         "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 3.05,"show_in_table": False, "tooltip_key": "field.tooltip.sell_by", "label_key": "field.label.sell_by"},
-    {"key": "weight",            "label": "Net Weight",        "type": "number", "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 3.02, "show_in_table": True,  "tooltip_key": "field.tooltip.weight", "label_key": "field.label.weight"},
+    {"key": "weight",            "label": "Net Weight",        "type": "number", "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 3.02, "show_in_table": False,  "tooltip_key": "field.tooltip.weight", "label_key": "field.label.weight"},
     {"key": "weight_unit",       "label": "Net Weight Unit",   "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 3.15,"show_in_table": False, "tooltip_key": "field.tooltip.weight_unit", "label_key": "field.label.weight_unit"},
-    {"key": "pieces",            "label": "Pieces",            "type": "number", "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 3.06,"show_in_table": True,  "tooltip_key": "field.tooltip.pieces", "label_key": "field.label.pieces"},
+    {"key": "pieces",            "label": "Pieces",            "type": "number", "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 3.06,"show_in_table": False,  "tooltip_key": "field.tooltip.pieces", "label_key": "field.label.pieces"},
     {"key": "reorder_point",     "label": "Reorder Point",     "type": "number", "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 3.7, "show_in_table": False, "tooltip_key": "field.tooltip.reorder_point", "label_key": "field.label.reorder_point"},
     {"key": "reorder_qty",       "label": "Reorder Qty",       "type": "number", "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 3.72,"show_in_table": False, "tooltip_key": "field.tooltip.reorder_qty", "label_key": "field.label.reorder_qty"},
     {"key": "gross_weight",      "label": "Gross Weight",      "type": "number", "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 3.25,"show_in_table": False, "tooltip_key": "field.tooltip.gross_weight", "label_key": "field.label.gross_weight"},
@@ -137,11 +137,11 @@ _BASE_FIELDS: list[dict] = [
     # Price columns are injected dynamically at position 6+ by _inject_price_columns()
     # Read-only: status changes only through dedicated actions (Make Available, Revert
     # to Draft), never a free-form dropdown edit - same convention as document status.
-    {"key": "status",            "label": "Status",            "type": "status", "editable": False, "required": False, "options": [], "visible_to_roles": [],               "position": 100, "show_in_table": True, "label_key": "field.label.status"},
+    {"key": "status",            "label": "Status",            "type": "status", "editable": False, "required": False, "options": [], "visible_to_roles": [],               "position": 2.5, "show_in_table": True, "label_key": "field.label.status"},
     {"key": "short_description", "label": "Short Description", "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 101, "show_in_table": False, "label_key": "field.label.short_description"},
     {"key": "description",       "label": "Description",       "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 102, "show_in_table": False, "label_key": "field.label.description"},
     {"key": "notes",             "label": "Notes",             "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 103, "show_in_table": False, "label_key": "field.label.notes"},
-    {"key": "barcode",           "label": "Barcode",           "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 104, "show_in_table": True,  "tooltip_key": "field.tooltip.barcode", "label_key": "field.label.barcode"},
+    {"key": "barcode",           "label": "Barcode",           "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 104, "show_in_table": False,  "tooltip_key": "field.tooltip.barcode", "label_key": "field.label.barcode"},
     {"key": "gtin",              "label": "GTIN / UPC / EAN",  "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 104.1, "show_in_table": False, "tooltip_key": "field.tooltip.gtin", "label_key": "field.label.gtin"},
     {"key": "rfid_epc",          "label": "RFID / EPC",        "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 104.2, "show_in_table": False, "tooltip_key": "field.tooltip.rfid_epc", "label_key": "field.label.rfid_epc"},
     {"key": "hs_code",           "label": "HS Code",           "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 104.5, "show_in_table": False, "tooltip_key": "field.tooltip.hs_code", "label_key": "field.label.hs_code"},
@@ -150,7 +150,7 @@ _BASE_FIELDS: list[dict] = [
     {"key": "batch_no",          "label": "Batch / Lot No",    "type": "text",   "editable": True,  "required": False, "options": [],                                            "visible_to_roles": [],               "position": 104.55,"show_in_table": False, "tooltip_key": "field.tooltip.batch_no", "label_key": "field.label.batch_no"},
     {"key": "purchase_sku",              "label": "Purchase SKU",              "type": "text",   "editable": True,  "required": False, "options": [],  "visible_to_roles": [],  "position": 104.6, "show_in_table": False, "tooltip_key": "field.tooltip.purchase_sku", "label_key": "field.label.purchase_sku"},
     {"key": "purchase_name",             "label": "Purchase Name",             "type": "text",   "editable": True,  "required": False, "options": [],  "visible_to_roles": [],  "position": 104.7, "show_in_table": False, "tooltip_key": "field.tooltip.purchase_name", "label_key": "field.label.purchase_name"},
-    {"key": "purchase_unit",             "label": "Purchase Unit",             "type": "text",   "editable": True,  "required": False, "options": [],  "visible_to_roles": [],  "position": 104.8, "show_in_table": True,  "tooltip_key": "field.tooltip.purchase_unit", "label_key": "field.label.purchase_unit"},
+    {"key": "purchase_unit",             "label": "Purchase Unit",             "type": "text",   "editable": True,  "required": False, "options": [],  "visible_to_roles": [],  "position": 104.8, "show_in_table": False,  "tooltip_key": "field.tooltip.purchase_unit", "label_key": "field.label.purchase_unit"},
     {"key": "purchase_conversion_factor","label": "Conversion Factor",         "type": "number", "editable": True,  "required": False, "options": [],  "visible_to_roles": [],  "position": 104.9, "show_in_table": False, "tooltip_key": "field.tooltip.purchase_conversion_factor", "label_key": "field.label.purchase_conversion_factor"},
     {"key": "created_at",        "label": "Created",           "type": "date",   "editable": False, "required": False, "options": [],                                            "visible_to_roles": [],               "position": 107, "show_in_table": False, "label_key": "field.label.created_at"},
     {"key": "updated_at",        "label": "Updated",           "type": "date",   "editable": False, "required": False, "options": [],                                            "visible_to_roles": [],               "position": 108, "show_in_table": False, "label_key": "field.label.updated_at"},
@@ -213,6 +213,8 @@ def _inject_price_columns(base: list[dict], price_lists: list[dict]) -> list[dic
     This column displays ``unit_price × quantity`` and is never stored.
     """
     existing_keys = {f["key"] for f in base}
+    # The list opens with the main sell price; the other price lists are in Columns.
+    main = next((pl.get("name", "") for pl in price_lists if not is_cost_list_name(pl.get("name", ""))), None)
     price_cols = []
     for i, pl in enumerate(price_lists):
         name = pl.get("name", "")
@@ -231,7 +233,7 @@ def _inject_price_columns(base: list[dict], price_lists: list[dict]) -> list[dic
             "options": [],
             "visible_to_roles": ["admin", "manager"] if restricted else [],
             "position": pos,
-            "show_in_table": True,
+            "show_in_table": name == main,
         })
         if restricted:
             # Virtual total column: always paired with the cost price column
@@ -244,7 +246,7 @@ def _inject_price_columns(base: list[dict], price_lists: list[dict]) -> list[dic
                 "options": [],
                 "visible_to_roles": ["admin", "manager"],
                 "position": pos + 0.01,
-                "show_in_table": True,
+                "show_in_table": False,
                 "virtual": True,           # never stored; computed at render time
                 "paired_with": key,        # always moves with this field
             })

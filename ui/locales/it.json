@@ -356,7 +356,6 @@
   "btn.link_by_email": "Collega tramite email",
   "btn.link_subscription": "Collega abbonamento",
   "btn.list_your_modules": "Pubblica i tuoi moduli",
-  "btn.manage_columns": "Gestisci colonne",
   "btn.mark_all_read": "Segna tutto come letto",
   "btn.mark_as_sent": "Segna come inviato",
   "btn.new_bill": "Nuova fattura fornitore",
@@ -9707,5 +9706,19 @@
   "inventory.import_category_case": "«{category}» (righe {rows}) differisce da «{use}» solo per le maiuscole, quindi l’importazione terrebbe due categorie.",
   "inventory.import_category_no_schema": "«{category}» (righe {rows}) non ha ancora campi propri, quindi i suoi articoli avranno solo i campi comuni.",
   "inventory.import_use_category": "Usa {category}",
-  "label.list_count": "{label}: {count}"
+  "label.list_count": "{label}: {count}",
+  "btn.columns": "Colonne",
+  "filter.more": "Altri filtri",
+  "inventory.all_price_lists": "Tutti i listini prezzi",
+  "label.no_invoices_yet": "Ancora nessuna fattura.",
+  "label.no_production_orders_yet": "Ancora nessun ordine di produzione.",
+  "label.no_transfers_yet": "Ancora nessun trasferimento.",
+  "label.no_stock_counts_yet": "Ancora nessun inventario fisico.",
+  "label.no_write_offs_yet": "Ancora nessuno storno di magazzino.",
+  "label.no_delivery_notes_yet": "Ancora nessun documento di trasporto.",
+  "contacts.card_unpaid_invoices": "Fatture da incassare",
+  "contacts.card_overdue_invoices": "Fatture scadute",
+  "contacts.card_unpaid_bills": "Fatture fornitori da pagare",
+  "contacts.card_overdue_bills": "Fatture fornitori scadute",
+  "activity.actor_system": "Sistema"
 }

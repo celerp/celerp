@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 
+from ui.components.cards import dismissible
 from ui.components.icons import icon
 from fasthtml.common import *
 from starlette.requests import Request
@@ -498,7 +499,7 @@ def setup_routes(app):
         return params, date_from, date_to, preset
 
     def _intro(name: str, text: str) -> FT:
-        return Div(Span(icon(name), cls="info-banner-icon"), Span(text), cls="info-banner")
+        return dismissible(f"celerp_hint_{name}", Span(icon(name), cls="info-banner-icon"), Span(text), cls="info-banner")
 
     def _dp_filter_args(request: Request) -> tuple[str, str]:
         """(document-type, search) from the query string. Type is the board's main filter; finer
@@ -624,7 +625,8 @@ def setup_routes(app):
                             url="/manufacturing/search?" + urlencode(search_params), value=q)
         return await base_shell(
             Div(
-                list_page_header(t("manufacturing.work_in_progress")),
+                list_page_header(t("manufacturing.work_in_progress"),
+                                 _new_production_order(await _can_create_order(request, token))),
                 filter_panel(path, filter_field(t("manufacturing.search_wip_label"), search,
                                                 field_id="search-input", wide=True),
                              reset_href=f"{path}?status={quote(active)}" if active != "active" else path,

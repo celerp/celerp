@@ -1,6 +1,7 @@
 """Shared record sections, using the document card's header and body styles."""
-from fasthtml.common import A, Button, Details, Div, H3, P, Span, Summary
-from ui.components.encode import safe_url
+from fasthtml.common import A, Button, Details, Div, H3, P, Script, Span, Summary
+from ui.components.attrs import tip_attrs
+from ui.components.encode import call, safe_url
 from ui.components.icons import icon
 from ui.i18n import t
 
@@ -10,6 +11,18 @@ def cell_edit_actions(*buttons):
     of sitting in the cell, so opening a dropdown or an editor never makes the row taller and
     pushes the fields below it down."""
     return Span(*buttons, cls='cell-edit-actions')
+
+
+def dismissible(key, *content, **attrs):
+    """A hint the reader can close for good: ``key`` is remembered in their browser (the server
+    never sees it), and the script beside it takes the hint out before the page is drawn."""
+    return Div(
+        *content,
+        Button(icon("x"), type="button", cls="hint-close", onclick=call("celerpDismissHint", key),
+               **tip_attrs(t("settings.dismiss"), label=True)),
+        Script("if(localStorage.getItem(document.currentScript.dataset.key))document.currentScript.parentElement.remove();",
+               data_key=key),
+        id=key, **attrs)
 
 
 def section_header(title, *, icon_name=None, extra=None, collapsible=False, summary=None):

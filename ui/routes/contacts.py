@@ -22,7 +22,7 @@ from ui.components.report_kit import date_params
 from ui.api_client import APIError
 from ui.components.attrs import hx_vals
 from ui.components.shell import base_shell, info_tip, page_header, page_title, toast_header
-from ui.components.list_page import filter_field, filter_panel, list_page_header, list_selection_line
+from ui.components.list_page import filter_field, filter_panel, list_footer, list_page_header, list_toolbar
 from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.files import files_error, files_error_block, files_section as _shared_files_section, files_session_expired, linked_files, _DOCUMENT_TAGS
@@ -724,14 +724,38 @@ def _contacts_content(
     return Div(
         own_note,
         table_content,
-        Div(Div(Span(t("label.list_count", label=t("nav.customers" if contact_type == "customer" else "nav.vendors"), count=total),
-                     cls="doc-summary-item"), cls="doc-summary list-footer-totals"),
-            list_selection_line([]),
-            pagination(page, total, per_page, base_url,
-                       f"type={contact_type}&q={_quote_plus(q)}&sort={sort}&dir={sort_dir}".strip("&")),
-            cls="list-footer"),
+        list_footer(Span(t("label.list_count", label=t("nav.customers" if contact_type == "customer" else "nav.vendors"), count=total),
+                         cls="doc-summary-item"),
+                    pagination(page, total, per_page, base_url,
+                               f"type={contact_type}&q={_quote_plus(q)}&sort={sort}&dir={sort_dir}".strip("&"))),
         id="contacts-content", data_list_fill="1",
     )
+
+
+async def _contact_cards(token: str, contact_type: str, label: str, total: int, q: str, currency: str | None,
+                         can_view_documents: bool) -> FT:
+    """The cards above Customers and Vendors: how many there are, and what they owe (customers) or
+    are owed (vendors). Each card counts what it opens, so a search does not change them, and the
+    document cards show only to a role that may open those documents."""
+    doc_type = "invoice" if contact_type == "customer" else "bill"
+    try:
+        if q:
+            total = (await api.list_contacts(token, {"limit": 1, "contact_type": contact_type})).get("total", 0)
+        sm = await api.get_doc_summary(token, {"doc_type": doc_type}) if can_view_documents else None
+    except APIError as e:
+        if e.status == 401:
+            raise
+        sm = None
+    cards = [{"label": label, "count": total, "status": "", "color": "blue"}]
+    if sm:
+        def card(key: str, flag: str, name: str, color: str) -> dict:
+            # The summary values receivables only: a bill card shows its count.
+            return {"label": t(f"contacts.card_{name}_{doc_type}s"), "count": sm.get(f"{key}_count", 0), "color": color,
+                    "total": sm.get(f"{key}_total", 0) if doc_type == "invoice" else None, "_active_key": name,
+                    "_url": f"/docs?type={doc_type}&{flag}=1&preset=all"}
+        cards += [card("awaiting_payment", "awaiting_only", "unpaid", "yellow"),
+                  card("overdue", "overdue_only", "overdue", "red")]
+    return status_cards(cards, f"/contacts/{contact_type}s", "", currency=currency, show_all_card=False)
 
 
 async def _contacts_page_shell(contact_type: str, contacts: list[dict], request: Request, q: str, page: int, total: int, per_page: int, sort: str, sort_dir: str, currency: str | None = None, settings: dict | None = None) -> FT:
@@ -765,9 +789,12 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
                 A(t("btn.export_csv"), href=f"{base_url}/export/csv", cls="btn btn--secondary") if _can_import_export else "",
                 A(import_icon(), t("btn.import"), href="/crm/import/contacts", cls="btn btn--secondary", data_import_hint=True) if _can_import_export else "",
             ),
-            filter_panel(base_url, filter_field(t(f"contacts.search_{nav_key}"), search, field_id="search-input", wide=True),
-                         reset_href=base_url, panel_id="contact-filters"),
-            Div(column_manager(schema, et, layout=layout), cls="column-manager-row"),
+            await _contact_cards(_token(request), contact_type, label, total, q, currency,
+                                 role_has_permission(_settings, _role, "view_documents")),
+            list_toolbar(
+                filter_panel(base_url, filter_field(t(f"contacts.search_{nav_key}"), search, field_id="search-input", wide=True),
+                             reset_href=base_url, panel_id="contact-filters"),
+                column_manager(schema, et, layout=layout)),
             _contacts_bulk_toolbar(),
             _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency, layout),
             Script("""

@@ -1174,6 +1174,17 @@ def _doc_issue_date(tz: str):
     return _func.coalesce(issue, _created_business_day(tz))
 
 
+def _record_currency(company_id):
+    """A document's or list's currency; one stored without a currency is in the company's."""
+    company = select(Company.settings["currency"].as_string()).where(Company.id == company_id).scalar_subquery()
+    return _func.upper(_func.coalesce(_func.nullif(Projection.state["currency"].as_string(), ""), company, "USD"))
+
+
+async def _currencies_used(session: AsyncSession, company_id, *where) -> list[str]:
+    """The currencies of the records ``where`` selects: what the list's Currency filter offers."""
+    return sorted((await session.execute(select(_record_currency(company_id)).where(*where).distinct())).scalars())
+
+
 def _doc_sql_where(company_id: str, f: DocListFilters, tz: str) -> list:
     """The SQL WHERE for ``f`` (company scope included): every filter the DB can evaluate. The
     flag filters (``_doc_flag_rules``) are not here; they run row by row (``_doc_filter``), and
@@ -1201,7 +1212,7 @@ def _doc_sql_where(company_id: str, f: DocListFilters, tz: str) -> list:
     if f.contact_id:
         base_where.append(Projection.state["contact_id"].as_string() == f.contact_id)
     if f.currency:
-        base_where.append(Projection.state["currency"].as_string() == f.currency)
+        base_where.append(_record_currency(company_id) == f.currency.upper())
     if f.accounting_sync:
         excluded = Projection.state["accounting_sync_excluded"].as_boolean()
         base_where.append(excluded.is_(True) if f.accounting_sync == "excluded"
@@ -1547,6 +1558,8 @@ async def get_doc_summary(
         return test is None or test(_doc_display(state))
 
     summary = _doc_summary([s for s, listed in rows if listed and kept(s, keep)], today, base_currency)
+    summary["currencies"] = await _currencies_used(
+        session, company_id, *_doc_sql_where(company_id, DocListFilters(doc_type=filters.doc_type), tz))
     if cards_f == filters:
         return summary | {"cards": summary}
     return summary | {"cards": _doc_summary([s for s, _l in rows if kept(s, card_keep)], today, base_currency)}
@@ -9384,6 +9397,8 @@ class ListIndexFilters:
     date_from: str | None = None
     date_to: str | None = None
     q: str | None = None
+    contact_id: str | None = None
+    currency: str | None = None
     all_issued: bool = False
     converted_to_type: str | None = None
 
@@ -9409,6 +9424,10 @@ def _list_index_where(company_id, f: ListIndexFilters, sort_date) -> list:
         base_where.append(sort_date <= f.date_to)
     if f.q:
         base_where.append(_list_search_where(f.q))
+    if f.contact_id:
+        base_where.append(Projection.state["contact_id"].as_string() == f.contact_id)
+    if f.currency:
+        base_where.append(_record_currency(company_id) == f.currency.upper())
     return base_where
 
 
@@ -9609,6 +9628,8 @@ async def get_list_summary(
         "converted_to_memo_total": money_text(converted_by_type.get("memo", (0, 0))[1], base_currency),
         "converted_to_invoice_total": money_text(converted_by_type.get("invoice", (0, 0))[1], base_currency),
         "unvalued_count": unvalued_count,
+        "currencies": await _currencies_used(
+            session, company_id, *_list_index_where(company_id, ListIndexFilters(list_type=filters.list_type), sort_date)),
     }
 
 

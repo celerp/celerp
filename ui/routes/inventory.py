@@ -33,7 +33,7 @@ from ui.components.item_fields import LEGACY_CORE_KEYS, core_field_key, item_det
 from ui.components.files import files_error, files_section as _shared_files_section, files_session_expired
 from ui.components.operation_key import kept_operation_key, operation_key_vals, required_operation_key
 from ui.components.shell import base_shell, info_tip, minimal_shell, module_active, page_header, search_help, toast_header, page_title
-from ui.components.list_page import filter_field, filter_panel, list_page_header, list_selection_line
+from ui.components.list_page import filter_field, list_footer, list_page_header, list_selection_line, list_toolbar, more_filters, select_field
 from ui.components.encode import (
     as_js,
     call,
@@ -1065,11 +1065,13 @@ async def _render_inventory_fragment(
             return RedirectResponse("/login", status_code=302)
         return _inventory_content_error(p, lang)
     try:
-        content = await _inventory_content(
+        *around, content = await _inventory_content(
             token, p, schema, cat_schemas, col_prefs, company, locations, units, cat_labels,
             lang=lang, role=role, **content_kwargs,
         )
-        return content, _inventory_toolbar(p, company.get("settings") or {}, role, lang, oob=True)
+        for part in around:
+            part.attrs["hx-swap-oob"] = "true"
+        return content, *around, _inventory_toolbar(p, company.get("settings") or {}, role, lang, oob=True)
     except APIError as e:
         if e.status == 401:
             return RedirectResponse("/login", status_code=302)
@@ -1234,12 +1236,13 @@ async def _inventory_content(
     category_display_names: dict,
     lang: str = "en",
     role: str = "owner",
-) -> FT:
-    """Build the #inventory-content fragment (tabs + valuation + cards + table + pagination).
+) -> tuple[FT, FT, FT, FT]:
+    """The inventory list's moving parts: (status cards, filters, Columns, #inventory-content).
 
     Shared by GET /inventory (full page), GET /inventory/content (HTMX partial), and
-    GET /inventory/search (legacy alias). All tab/sort/search HTMX actions target
-    #inventory-content so the entire dynamic section re-renders consistently.
+    GET /inventory/search (legacy alias). Search, sort and paging swap #inventory-content (the
+    table and its footer) and send the other three again out of band, so the search box beside
+    them is never replaced while someone types in it.
     """
     try:
         # One filter set for the rows and their counts: the tabs and status cards count
@@ -1321,22 +1324,15 @@ async def _inventory_content(
     extra_params = urlencode(_base_state(p_with_cols))
     total_items = valuation.get("item_count", 0)
 
-    return Div(
+    cards = Div(_inventory_status_cards(count_by_status, p.get("status", ""), vertical, p, lang=lang,
+                                        sold_total=sold_total, sold_total_missing=sold_total_missing,
+                                        currency=currency), id="inventory-cards")
+    filters = _inventory_filters(p, category_counts, category_label_map, locations, lang)
+    columns = Div(_column_manager(eff_schema, active_cat, visible_cols, col_prefs.get("inventory")),
+                  id="inventory-columns")
+    return cards, filters, columns, Div(
         _holdings_scope_banner(p, holdings_total, currency, holdings_missing),
         _filter_scope_banner(p),
-        # GEN-069: status cards, then one row of filters with Columns, the table, and a footer
-        # with the totals of every match above the pager.
-        _inventory_status_cards(count_by_status, p.get("status", ""), vertical, p, lang=lang,
-                                sold_total=sold_total, sold_total_missing=sold_total_missing,
-                                currency=currency, cost_by_status=valuation.get("cost_by_status")),
-        Div(
-            _inventory_filter_bar(p, category_counts, category_label_map, locations, lang),
-            Div(
-                _column_manager(eff_schema, active_cat, visible_cols, col_prefs.get("inventory")),
-                cls="column-manager-row",
-            ),
-            cls="list-toolbar",
-        ),
         _bulk_toolbar(locations, p, total_items, settings=_settings, role=role,
                       connected_connectors=connected_connectors),
         P(t("inventory.search_not_found", codes=", ".join(not_found)), cls="flash flash--warning")
@@ -1353,14 +1349,13 @@ async def _inventory_content(
             layout=col_prefs.get("inventory"),
             **table_args,
         ) if items else _inventory_empty_state(p, _settings, role),
-        Div(
-            Div(_valuation_bar(aggregates, currency, lang), cls="list-footer-totals"),
-            # The selection spans pages (CelerpSelection): its quantities and weights by unit.
-            list_selection_line([("qty", t("th.quantity", lang), "sell_by"), ("weight", t("th.weight", lang), "weight_unit")],
-                                units={u.get("name", ""): display_unit(u.get("name", "")) for u in units or []},
-                                lang=lang),
+        list_footer(
+            _inventory_totals(aggregates, currency, lang),
             pagination(p["page"], list_total, p["per_page"], "/inventory", extra_params),
-            cls="list-footer",
+            # The selection spans pages (CelerpSelection): its quantities and weights by unit.
+            selection=list_selection_line(
+                [("qty", t("th.quantity", lang), "sell_by"), ("weight", t("th.weight", lang), "weight_unit")],
+                units={u.get("name", ""): display_unit(u.get("name", "")) for u in units or []}, lang=lang),
         ),
         Script(SERVER_FILTER_JS),
         Script(_CLEAR_SELECTION_JS) if p.get("filter") == DEMO_ITEMS_FILTER else None,
@@ -1496,13 +1491,15 @@ def setup_routes(app):
             schema, cat_schemas, col_prefs, locations, units, cat_labels = (
                 await _load_inventory_static_metadata(token)
             )
-            content = await _inventory_content(
+            cards, filters, columns, content = await _inventory_content(
                 token, p, schema, cat_schemas, col_prefs, company, locations, units, cat_labels,
                 lang=lang, role=_role,
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            # The retry sends these three with the list, so their places are kept.
+            cards, filters, columns = Div(id="inventory-cards"), Div(id="inventory-filters"), Div(id="inventory-columns")
             content = _inventory_content_error(p, lang)
 
         # Search must carry the active filters (status/category/type/location/demo list), so searching
@@ -1522,16 +1519,17 @@ def setup_routes(app):
             value=p.get("q", ""),
         )
         search_label = t(_STATUS_SEARCH_LABELS.get(p.get("status") or "available", "inventory.search_any"), lang)
-        # A menu entry fixes the status view (Sold, Archived...), so Reset keeps it and clears the rest.
-        reset_href = "/inventory" + (f"?{urlencode({'status': p['status']})}" if p.get("status") else "")
         # Sold, Archived and Disposed are the same page as Inventory under their own menu entry,
         # and their title is that entry's name (INV-005).
         title_key = _STATUS_VIEW_TITLES.get(p.get("status") or "", "page.inventory")
         return await base_shell(
             Div(
                 list_page_header(t(title_key, lang), _inventory_toolbar(p, _settings, _role, lang)),
-                filter_panel("/inventory", filter_field(search_label, search, field_id="search-input", wide=True),
-                             reset_href=reset_href, lang=lang, panel_id="inventory-filters"),
+                cards,
+                # One row (GEN-069): the search, its filters and Columns.
+                list_toolbar(Form(filter_field(search_label, search, field_id="search-input", wide=True), filters,
+                                  method="get", action="/inventory", cls="list-filters inventory-filters"),
+                             columns),
                 content,
                 Script(_SPLIT_DELTA_JS),
                 Script(_BULK_SPLIT_JS),
@@ -5458,11 +5456,6 @@ _VERTICAL_STATUS_CARDS: dict[str, list[tuple[str, str, str]]] = {
         ("memo_out", "inventory.status_on_memo", "yellow"),
         ("draft", "status.drafts", "gray"),
     ],
-    "wine_spirits": [
-        ("available", "chip.available", "green"),
-        ("reserved", "inventory.status_reserved", "blue"),
-        ("draft", "status.drafts", "gray"),
-    ],
     "food_beverage": [
         ("available", "chip.available", "green"),
         ("reserved", "inventory.status_reserved", "blue"),
@@ -5497,6 +5490,7 @@ _VERTICAL_STATUS_CARDS: dict[str, list[tuple[str, str, str]]] = {
 _DEFAULT_STATUS_CARDS: list[tuple[str, str, str]] = [
     ("available", "chip.available", "green"),
     ("reserved", "inventory.status_reserved", "blue"),
+    ("memo_out", "inventory.status_on_memo", "yellow"),
     ("draft", "status.drafts", "gray"),
 ]
 
@@ -5516,13 +5510,15 @@ _INVENTORY_TYPES = ("stocked", "component", "non_stocked", "service", "freight")
 _FILTER_BAR_PARAMS = ("category", "inventory_type", "location_id", *_RANGE_PARAMS)
 
 
-def _inventory_filter_bar(p: dict, category_counts: dict, label_map: dict | None, locations: list,
-                          lang: str = "en") -> FT:
-    """Category, Type and Location filters and Clear filters, in the URL beside the search and
-    the status card, so the list, its totals and its cards follow them (the API filters before
+def _inventory_filters(p: dict, category_counts: dict, label_map: dict | None, locations: list,
+                       lang: str = "en") -> FT:
+    """The filters beside the inventory search: Category, Type and Location, the quantity and price
+    ranges under More filters, and Clear filters. They live in the URL with the search and the
+    status card, so the list, its totals and its cards follow them (the API filters before
     paging). Every status view (Sold, Archived, Disposed ...) keeps the same bar. Category is the
     only way to pick a category (GEN-069 took out the tab row), so each one shows its count."""
-    keep = {k: v for k, v in _base_state(p).items() if k not in _FILTER_BAR_PARAMS}
+    # The search box sends its own text.
+    keep = {k: v for k, v in _base_state(p).items() if k not in _FILTER_BAR_PARAMS and k != "q"}
 
     def select(name: str, label: str, options: list[tuple[str, str]]) -> FT:
         chosen = p.get(name) or ""
@@ -5530,17 +5526,13 @@ def _inventory_filter_bar(p: dict, category_counts: dict, label_map: dict | None
         # hold no item now: the box keeps whatever is applied instead of dropping it on submit.
         if chosen and chosen not in dict(options):
             options = [*options, (chosen, ", ".join(dict(options).get(v) or names.get(v, v) for v in chosen.split(",")))]
-        return Label(Span(label, cls="filter-label"),
-                     Select(Option(t("doc.all", lang), value=""),
-                            *[Option(text, value=v, selected=(v == chosen)) for v, text in options],
-                            name=name, cls="form-input form-input--sm", onchange="this.form.requestSubmit()"),
-                     cls="filter-field")
+        return select_field(name, label, [("", t("doc.all", lang)), *options], chosen, lang=lang,
+                            on_change=call("this.form.requestSubmit"))
 
     names = label_map or {}
     cats = sorted(category_counts or {})
     locs = [(str(l.get("id") or l.get("location_id")), l.get("name") or "") for l in locations or []
             if l.get("id") or l.get("location_id")]
-    active = any(p.get(k) for k in _FILTER_BAR_PARAMS)
 
     def span(label: str, low: str, high: str) -> FT:
         """A min and a max box that filter on Enter or when left, in the URL like the selects."""
@@ -5548,23 +5540,24 @@ def _inventory_filter_bar(p: dict, category_counts: dict, label_map: dict | None
             return Input(type="number", name=name, value=p.get(name) or "", placeholder=placeholder, step="any",
                          min="0", cls="form-input form-input--sm filter-range-input",
                          aria_label=f"{label} {placeholder}", onchange="this.form.requestSubmit()")
-        return Label(Span(label, cls="filter-label"),
-                     Div(box(low, t("inventory.filter_min", lang)), Span("-", cls="filter-range-sep"),
-                         box(high, t("inventory.filter_max", lang)), cls="filter-range"),
-                     cls="filter-field")
+        return Div(Span(label, cls="filter-field-label"),
+                   Div(box(low, t("inventory.filter_min", lang)), Span("-", cls="filter-range-sep"),
+                       box(high, t("inventory.filter_max", lang)), cls="filter-range"),
+                   cls="filter-field")
 
-    return Form(
+    return Div(
         *[Input(type="hidden", name=k, value=v) for k, v in keep.items()],
         select("category", t("field.label.category", lang),
-               [(c, f"{(label_map or {}).get(c, c)} ({int((category_counts or {}).get(c) or 0)})") for c in cats]),
-        select("inventory_type", t("field.label.inventory_type", lang),
+               [(c, f"{names.get(c, c)} ({int((category_counts or {}).get(c) or 0)})") for c in cats]),
+        select("inventory_type", t("th.type", lang),
                [(v, display_enum(v, "inventory_type")) for v in _INVENTORY_TYPES]),
         select("location_id", t("label.location", lang), locs),
-        span(t("field.label.quantity", lang), "min_qty", "max_qty"),
-        span(t("th.price", lang), "min_price", "max_price"),
+        more_filters(span(t("field.label.quantity", lang), "min_qty", "max_qty"),
+                     span(t("th.price", lang), "min_price", "max_price"),
+                     applied=sum(1 for k in _RANGE_PARAMS if p.get(k)), lang=lang),
         A(t("acct.filter_clear", lang), href="/inventory" + (f"?{urlencode(keep)}" if keep else ""),
-          cls="btn btn--ghost btn--sm") if active else "",
-        method="get", action="/inventory", cls="list-filters inventory-filters",
+          cls="btn btn--ghost btn--sm filter-reset"),
+        id="inventory-filters", cls="filter-group",
     )
 
 
@@ -5574,8 +5567,7 @@ _STATUS_VIEW_TITLES = {"sold": "nav.sold_inventory", "archived": "nav.archived_i
 
 
 def _inventory_status_cards(count_by_status: dict, active_status: str, vertical: str = "", p: dict | None = None, lang: str = "en",
-                            sold_total: float | None = None, sold_total_missing: int = 0, currency: str | None = None,
-                            cost_by_status: dict | None = None) -> FT:
+                            sold_total: float | None = None, sold_total_missing: int = 0, currency: str | None = None) -> FT:
     """Status cards driven by backend count_by_status dict (scoped to active category/status filter).
 
     When a specific status filter is active (sold/archived/etc.), shows a single
@@ -5605,11 +5597,8 @@ def _inventory_status_cards(count_by_status: dict, active_status: str, vertical:
         return status_cards([card], base_url, active_status, currency=currency, show_all_card=False)
 
     _CARD_DEFS = _vertical_status_card_defs(vertical)
-    # Each card's value is its rows at cost, only for a role that may see costs (cost_by_status
-    # is absent otherwise); drafts are never valued.
     cards = [
-        {"label": t(label_key, lang), "count": count_by_status.get(key, 0), "status": key, "color": color,
-         "total": (cost_by_status.get(key) or 0 if cost_by_status is not None and key != "draft" else None)}
+        {"label": t(label_key, lang), "count": count_by_status.get(key, 0), "status": key, "color": color}
         for key, label_key, color in _CARD_DEFS
     ]
     return status_cards(cards, base_url, active_status or None, currency=currency)
@@ -5644,34 +5633,48 @@ def _inventory_empty_state(p: dict, settings: dict, role: str) -> FT:
         hx_post=True, more=more), id="data-table")
 
 
-def _valuation_bar(aggregates: dict, currency: str | None = None, lang: str = "en") -> FT:
-    """Totals chips for exactly the rows the current search and filters return
-    (the list endpoint's ``aggregates``). Each unit keeps its own chip; units are
-    never added together."""
+def _inventory_totals(aggregates: dict, currency: str | None = None, lang: str = "en") -> FT:
+    """The list footer's figures for exactly the rows the current search and filters return (the
+    list endpoint's ``aggregates``): the items, their quantities and weights, and the value at
+    the first sell price list, with every other price list under All price lists. Each unit keeps
+    its own figure; units are never added together."""
     from ui.components.activity import fmt_qty
 
-    def _per_unit(label: str, unit: str, value) -> FT:
-        # The unit heads the chip ("Quantity (piece): 8"): unit names are company data with
+    def figure(text: str) -> FT:
+        return Span(text, cls="doc-summary-item")
+
+    def per_unit(label: str, unit: str, value) -> FT:
+        # The unit heads the figure ("Quantity (piece): 8"): unit names are company data with
         # no plural forms, so "8 piece" cannot be made to agree with its count.
         unit = display_unit(unit)
-        return Span(f"{label} ({unit}): {fmt_qty(value)}" if unit else f"{label}: {fmt_qty(value)}", cls="val-chip")
+        return figure(f"{label} ({unit}): {fmt_qty(value)}" if unit else f"{label}: {fmt_qty(value)}")
 
-    chips = [Span(f"{t('th.items', lang)}: {int(aggregates.get('item_count') or 0):,}", cls="val-chip")]
-    for unit, value in (aggregates.get("quantity_by_unit") or {}).items():
-        chips.append(_per_unit(t("th.quantity", lang), unit, value))
-    for unit, value in (aggregates.get("weight_by_unit") or {}).items():
-        chips.append(_per_unit(t("th.weight", lang), unit, value))
-    if aggregates.get("pieces_total") is not None:
-        chips.append(Span(f"{t('inventory.th_pieces', lang)}: {fmt_qty(aggregates['pieces_total'])}", cls="val-chip"))
     missing = aggregates.get("price_missing") or {}
-    for name, total in (aggregates.get("price_totals") or {}).items():
+
+    def price(name: str, total) -> FT:
         label = f"{price_list_label(name, lang)}: {fmt_money(total, currency)}"
         if missing.get(name):
             # An item missing from the cost list has an unknown cost, not a missing sale price.
             gap = "inventory.cost_unknown_count" if is_cost_list_name(name) else "inventory.sold_without_price"
             label += " (" + t(gap, lang, n=missing[name]) + ")"
-        chips.append(Span(label, cls="val-chip"))
-    return Div(*chips, cls="valuation-bar")
+        return figure(label)
+
+    figures = [figure(f"{t('th.items', lang)}: {int(aggregates.get('item_count') or 0):,}")]
+    figures += [per_unit(t("th.quantity", lang), u, v) for u, v in (aggregates.get("quantity_by_unit") or {}).items()]
+    figures += [per_unit(t("th.weight", lang), u, v) for u, v in (aggregates.get("weight_by_unit") or {}).items()]
+    if aggregates.get("pieces_total") is not None:
+        figures.append(figure(f"{t('inventory.th_pieces', lang)}: {fmt_qty(aggregates['pieces_total'])}"))
+    prices = aggregates.get("price_totals") or {}
+    first = next((n for n in prices if not is_cost_list_name(n)), next(iter(prices), None))
+    if first is not None:
+        figures.append(price(first, prices[first]))
+    if len(prices) > 1:
+        figures.append(Details(
+            Summary(t("inventory.all_price_lists", lang), icon("chevron-down"), cls="btn btn--ghost btn--sm"),
+            Div(*[price(n, v) for n, v in prices.items()], cls="doc-more-menu"),
+            cls="doc-more doc-more--up",
+        ))
+    return Div(*figures, cls="list-figures")
 
 
 def _status_tabs(p: dict, vertical: str = "") -> FT:
@@ -6275,9 +6278,10 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
 
   // Sync checkboxes in menu to the saved visibility
   function syncCheckboxes() {
+    // A column the saved setup does not name keeps its default, as the page drew it.
     var prefs = loadVis() || {};
     menu.querySelectorAll('input[type=checkbox]').forEach(function(cb) {
-      cb.checked = prefs[cb.value] !== false;
+      if (cb.value in prefs) cb.checked = prefs[cb.value] !== false;
     });
   }
 
@@ -6423,7 +6427,7 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
 """
 
     return Div(
-        Button(t("btn.manage_columns"), id="col-mgr-btn", cls="btn btn--secondary", type="button"),
+        Button(t("btn.columns"), id="col-mgr-btn", cls="btn btn--secondary", type="button"),
         Div(
             *checkboxes,
             Button(

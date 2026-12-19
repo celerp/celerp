@@ -356,7 +356,6 @@
   "btn.link_by_email": "Lien par email",
   "btn.link_subscription": "Abonnement au lien",
   "btn.list_your_modules": "Référencer vos modules",
-  "btn.manage_columns": "Gérer les colonnes",
   "btn.mark_all_read": "Marquer tout comme lu",
   "btn.mark_as_sent": "Marquer comme envoyé",
   "btn.new_bill": "Nouvelle facture fournisseur",
@@ -9707,5 +9706,19 @@
   "inventory.import_category_case": "« {category} » (lignes {rows}) ne diffère de « {use} » que par les majuscules : l’import garderait deux catégories.",
   "inventory.import_category_no_schema": "« {category} » (lignes {rows}) n’a pas encore de champs propres : ses articles n’auront que les champs communs.",
   "inventory.import_use_category": "Utiliser {category}",
-  "label.list_count": "{label} : {count}"
+  "label.list_count": "{label} : {count}",
+  "btn.columns": "Colonnes",
+  "filter.more": "Plus de filtres",
+  "inventory.all_price_lists": "Toutes les listes de prix",
+  "label.no_invoices_yet": "Aucune facture pour l'instant.",
+  "label.no_production_orders_yet": "Aucun ordre de production pour l'instant.",
+  "label.no_transfers_yet": "Aucun transfert pour l'instant.",
+  "label.no_stock_counts_yet": "Aucun inventaire pour l'instant.",
+  "label.no_write_offs_yet": "Aucune sortie de stock pour perte pour l'instant.",
+  "label.no_delivery_notes_yet": "Aucun bon de livraison pour l'instant.",
+  "contacts.card_unpaid_invoices": "Factures impayées",
+  "contacts.card_overdue_invoices": "Factures en retard",
+  "contacts.card_unpaid_bills": "Factures fournisseurs à payer",
+  "contacts.card_overdue_bills": "Factures fournisseurs en retard",
+  "activity.actor_system": "Système"
 }

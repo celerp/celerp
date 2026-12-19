@@ -358,7 +358,6 @@
   "btn.link_by_email": "በኢሜይል አገናኝ",
   "btn.link_subscription": "ምዝገባ አገናኝ",
   "btn.list_your_modules": "ሞጁሎችዎን ዘርዝር",
-  "btn.manage_columns": "አምዶችን አስተዳድር",
   "btn.mark_all_read": "ሁሉንም እንደተነበበ ምልክት አድርግ",
   "btn.mark_as_sent": "እንደተላከ ምልክት አድርግ",
   "btn.new_bill": "አዲስ ክፍያ መጠየቂያ",
@@ -9707,5 +9706,19 @@
   "inventory.import_category_case": "“{category}” (ረድፎች {rows}) ከ“{use}” የሚለየው በትልቅ ፊደላት ብቻ ነው፤ ስለዚህ ማስመጣቱ ሁለት ምድቦችን ያስቀምጣል።",
   "inventory.import_category_no_schema": "“{category}” (ረድፎች {rows}) እስካሁን የራሱ መስኮች የሉትም፤ ስለዚህ ዕቃዎቹ የጋራ የዕቃ መስኮችን ብቻ ያገኛሉ።",
   "inventory.import_use_category": "{category}ን ተጠቀም",
-  "label.list_count": "{label}፦ {count}"
+  "label.list_count": "{label}፦ {count}",
+  "btn.columns": "አምዶች",
+  "filter.more": "ተጨማሪ ማጣሪያዎች",
+  "inventory.all_price_lists": "ሁሉም የዋጋ ዝርዝሮች",
+  "label.no_invoices_yet": "እስካሁን ምንም ደረሰኝ የለም።",
+  "label.no_production_orders_yet": "እስካሁን ምንም የምርት ትዕዛዝ የለም።",
+  "label.no_transfers_yet": "እስካሁን ምንም ዝውውር የለም።",
+  "label.no_stock_counts_yet": "እስካሁን ምንም የክምችት ቆጠራ የለም።",
+  "label.no_write_offs_yet": "እስካሁን ምንም የተሰረዘ ክምችት የለም።",
+  "label.no_delivery_notes_yet": "እስካሁን ምንም የማስረከቢያ ሰነድ የለም።",
+  "contacts.card_unpaid_invoices": "ያልተከፈሉ ደረሰኞች",
+  "contacts.card_overdue_invoices": "ጊዜ ያለፈባቸው ደረሰኞች",
+  "contacts.card_unpaid_bills": "ያልተከፈሉ የአቅራቢ ሂሳቦች",
+  "contacts.card_overdue_bills": "ጊዜ ያለፈባቸው የአቅራቢ ሂሳቦች",
+  "activity.actor_system": "ስርዓት"
 }

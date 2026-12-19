@@ -15,11 +15,12 @@ from __future__ import annotations
 import json
 from urllib.parse import parse_qsl
 
-from fasthtml.common import A, Button, Div, Form, Input, Label, Option, Select, Span
+from fasthtml.common import A, Button, Details, Div, Form, Input, Label, Option, Select, Span, Summary
 
 from celerp.services.money import currency_dp
 
 from ui.components.encode import as_js, call, safe_url
+from ui.components.icons import icon
 from ui.components.shell import page_header
 from ui.components.table import currency_symbol
 from ui.i18n import t
@@ -82,6 +83,21 @@ def select_field(name: str, label: str, options: list[tuple[str, str]], value: s
     ), field_id=field_id)
 
 
+def more_filters(*fields, applied: int = 0, lang: str | None = None) -> object:
+    """The filters a page needs less often, behind one More filters button that says how many of
+    them are applied. Escape or a click outside closes it (celerp-page.js, .doc-more)."""
+    return Details(
+        Summary(t("filter.more", lang), Span(str(applied), cls="filter-count") if applied else None,
+                icon("chevron-down"), cls="btn btn--secondary"),
+        Div(*fields, cls="doc-more-menu"), cls="doc-more filter-more",
+    )
+
+
+def list_toolbar(filters, columns="") -> object:
+    """The one row above a list's table (GEN-069): its filters form, then Columns."""
+    return Div(filters, Div(columns, cls="column-manager-row") if columns else "", cls="list-toolbar")
+
+
 def period_fields(date_from: str, date_to: str, preset: str, *, lang: str | None = None) -> tuple:
     """(Period, From, To) for a filter panel. From and To show only for Custom."""
     is_custom = preset == "custom"
@@ -121,7 +137,7 @@ def filter_panel(action: str, *fields, hidden: dict[str, str] | None = None, res
         *fields,
         Div(
             submit,
-            A(t("btn.reset", lang), href=safe_url(reset_href), cls="btn btn--ghost btn--sm filter-reset")
+            A(t("acct.filter_clear", lang), href=safe_url(reset_href), cls="btn btn--ghost btn--sm filter-reset")
             if reset_href is not None else None,
             cls="filter-actions",
         ),

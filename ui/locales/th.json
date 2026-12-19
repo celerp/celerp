@@ -356,7 +356,6 @@
   "btn.link_by_email": "เชื่อมโยงทางอีเมล",
   "btn.link_subscription": "ลิงค์สมัครสมาชิก",
   "btn.list_your_modules": "ลงรายการโมดูลของคุณ",
-  "btn.manage_columns": "จัดการคอลัมน์",
   "btn.mark_all_read": "ทำเครื่องหมายว่าอ่านแล้วทั้งหมด",
   "btn.mark_as_sent": "ทำเครื่องหมายว่าส่งแล้ว",
   "btn.new_bill": "บิลใหม่",
@@ -9707,5 +9706,19 @@
   "inventory.import_category_case": "“{category}” (แถว {rows}) ต่างจาก “{use}” เฉพาะตัวพิมพ์ใหญ่เล็ก การนำเข้าจึงจะได้สองหมวดหมู่",
   "inventory.import_category_no_schema": "“{category}” (แถว {rows}) ยังไม่มีฟิลด์ของตัวเอง สินค้าในหมวดนี้จึงมีเฉพาะฟิลด์สินค้าทั่วไป",
   "inventory.import_use_category": "ใช้ {category}",
-  "label.list_count": "{label}: {count}"
+  "label.list_count": "{label}: {count}",
+  "btn.columns": "คอลัมน์",
+  "filter.more": "ตัวกรองเพิ่มเติม",
+  "inventory.all_price_lists": "รายการราคาทั้งหมด",
+  "label.no_invoices_yet": "ยังไม่มีใบแจ้งหนี้",
+  "label.no_production_orders_yet": "ยังไม่มีใบสั่งผลิต",
+  "label.no_transfers_yet": "ยังไม่มีการโอนย้าย",
+  "label.no_stock_counts_yet": "ยังไม่มีการตรวจนับสต็อก",
+  "label.no_write_offs_yet": "ยังไม่มีการตัดจำหน่าย",
+  "label.no_delivery_notes_yet": "ยังไม่มีใบส่งของ",
+  "contacts.card_unpaid_invoices": "ใบแจ้งหนี้ค้างชำระ",
+  "contacts.card_overdue_invoices": "ใบแจ้งหนี้เกินกำหนด",
+  "contacts.card_unpaid_bills": "บิลค้างชำระ",
+  "contacts.card_overdue_bills": "บิลเกินกำหนด",
+  "activity.actor_system": "ระบบ"
 }

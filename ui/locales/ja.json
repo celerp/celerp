@@ -356,7 +356,6 @@
   "btn.link_by_email": "メールによるリンク",
   "btn.link_subscription": "リンク購読",
   "btn.list_your_modules": "モジュールを掲載する",
-  "btn.manage_columns": "列の管理",
   "btn.mark_all_read": "すべて既読としてマークする",
   "btn.mark_as_sent": "送信済みとしてマークする",
   "btn.new_bill": "新規請求書",
@@ -9707,5 +9706,19 @@
   "inventory.import_category_case": "「{category}」(行 {rows}) は「{use}」と大文字・小文字だけが異なるため、インポートすると 2 つのカテゴリになります。",
   "inventory.import_category_no_schema": "「{category}」(行 {rows}) にはまだ独自の項目がないため、その品目には共通の品目項目だけが付きます。",
   "inventory.import_use_category": "{category} を使う",
-  "label.list_count": "{label}: {count}"
+  "label.list_count": "{label}: {count}",
+  "btn.columns": "列",
+  "filter.more": "その他の絞り込み",
+  "inventory.all_price_lists": "すべての価格表",
+  "label.no_invoices_yet": "請求書はまだありません。",
+  "label.no_production_orders_yet": "製造指図はまだありません。",
+  "label.no_transfers_yet": "在庫移動はまだありません。",
+  "label.no_stock_counts_yet": "棚卸はまだありません。",
+  "label.no_write_offs_yet": "在庫の除却はまだありません。",
+  "label.no_delivery_notes_yet": "納品書はまだありません。",
+  "contacts.card_unpaid_invoices": "未入金の請求書",
+  "contacts.card_overdue_invoices": "期限超過の請求書",
+  "contacts.card_unpaid_bills": "未払いの仕入請求書",
+  "contacts.card_overdue_bills": "期限超過の仕入請求書",
+  "activity.actor_system": "システム"
 }

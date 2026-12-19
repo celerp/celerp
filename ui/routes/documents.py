@@ -33,11 +33,11 @@ from celerp.services.units import (
 )
 from celerp.services.line_measures import identifier_backfill, item_measure_meta, line_identifier, line_label, line_name, measure_locks, measure_sublines, qty_label, resolve_line_measures, splitting_allowed
 from ui.components.shell import base_shell, page_header, toast_header, page_title
-from ui.components.list_page import date_range_select, filter_field, filter_panel, list_footer, list_page_header, list_selection_line, period_fields, select_field
+from ui.components.list_page import date_range_select, filter_field, filter_panel, list_footer, list_page_header, list_selection_line, list_toolbar, more_filters, period_fields, select_field
 from ui.security import attachment_sender, not_permitted_redirect
 from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, FundView, document_meta as fund_document_meta, editor as fund_editor, line_cell as fund_line_cell, save_answer as fund_save_answer, set_all as fund_set_all, shows_funds
-from ui.components.table import search_bar, search_results, EMPTY, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown, status_chip
+from ui.components.table import search_bar, search_results, EMPTY, PARTY_PRELOAD, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown, status_chip
 from celerp.services.background import spawn_background
 from celerp.services.payments import STRIPE
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
@@ -57,7 +57,7 @@ from ui.module_slots import connected_connector_ids, required_connectors, visibl
 from celerp.output.document_context import prepare_document_output
 from ui.components.activity import EVENT_TYPE_LABELS, actor_label, format_timestamp
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
-from ui.components.cards import detail_view_toggle, detail_views, empty_section, section_card, section_header
+from ui.components.cards import detail_view_toggle, detail_views, dismissible, empty_section, section_card, section_header
 from ui.components.files import file_upload_zone, files_error, files_section as _shared_doc_files_section, files_session_expired
 from ui.components.encode import as_js, call, css_string, EVENT, html_response, js_value, raw_html, safe_url, THIS, to_markup
 from ui.components.doc_money import ATTRS as DOC_MONEY_ATTRS, redraw_trigger as doc_money_redraw
@@ -577,6 +577,11 @@ _LIST_NAV: dict[str, tuple[str, str]] = {
 }
 
 
+# What each list type's empty page says; a page of every type says what lists are for.
+_LIST_EMPTY_KEYS = {"transfer": "label.no_transfers_yet", "audit": "label.no_stock_counts_yet",
+                    "writeoff": "label.no_write_offs_yet", "shipping_doc": "label.no_delivery_notes_yet"}
+
+
 def _list_nav(list_type: str | None) -> tuple[str, str]:
     return _LIST_NAV.get(list_type or "", ("page.lists", "lists"))
 
@@ -603,7 +608,7 @@ _PER_PAGE = 50
 _DOC_FLAG_KEYS = ("overdue_only", "awaiting_only", "paid_only", "unfulfilled_only", "not_restocked", "not_stocked")
 _DOC_STATE_KEYS = ("q", "type", "status", "status_in", "contact_id", *_DOC_FLAG_KEYS, "all_issued",
                    "converted_to_type", "view", "ids", "sort", "dir", "per_page", "preset", "from", "to",
-                   "accounting_sync", "fund_choice")
+                   "currency", "accounting_sync", "fund_choice")
 _DOC_BOOL_KEYS = frozenset({*_DOC_FLAG_KEYS, "all_issued"})
 # The keys a status card replaces when clicked; card links carry everything else.
 _DOC_STATUS_KEYS = ("status", "status_in", *_DOC_FLAG_KEYS, "all_issued", "converted_to_type", "view", "ids")
@@ -626,7 +631,7 @@ def _page_number(request: Request) -> int:
 # status cards split, which the API selects by leaving the status filters out. The list
 # summary cards are split by status, so only the narrowing filters travel to theirs.
 _DOC_PAGE_KEYS = ("limit", "offset", "sort", "dir")
-_LIST_SUMMARY_KEYS = ("list_type", "q", "date_from", "date_to")
+_LIST_SUMMARY_KEYS = ("list_type", "q", "contact_id", "currency", "date_from", "date_to")
 
 
 def _summary_params(params: dict, keys: tuple[str, ...]) -> dict:
@@ -651,6 +656,18 @@ def _state_query(state: dict[str, str], *, without: tuple[str, ...] = ()) -> str
     return urlencode({k: v for k, v in state.items() if k not in without})
 
 
+# What narrows a page beyond its type, its status card and its dates.
+_NARROWING_KEYS = ("q", "contact_id", "currency", "accounting_sync", "ids")
+
+
+def _narrowed_url(base: str, state: dict[str, str]) -> str:
+    """The page without its search and filters, when it has any: an empty list then offers the
+    way back to the rest instead of reading as a page with nothing in it."""
+    if not any(state.get(k) for k in _NARROWING_KEYS):
+        return ""
+    return f"/{base}?" + _state_query(state, without=_NARROWING_KEYS)
+
+
 def _list_period(base: str, state: dict[str, str], date_from: str, date_to: str) -> tuple[str, str, str]:
     """The (from, to, All time url) window a /docs or /lists state shows, for its empty state;
     the All time link keeps the rest of the state (type, status, search, sort)."""
@@ -666,7 +683,8 @@ def _doc_api_params(state: dict[str, str], date_from: str, date_to: str, *, limi
     params: dict = {}
     if limit is not None:
         params["limit"], params["offset"] = limit, offset
-    for src, dst in (("q", "q"), ("contact_id", "contact_id"), ("ids", "ids"), ("type", "doc_type")):
+    for src, dst in (("q", "q"), ("contact_id", "contact_id"), ("currency", "currency"),
+                     ("ids", "ids"), ("type", "doc_type")):
         if state.get(src):
             params[dst] = state[src]
     if is_drafts_view:
@@ -726,7 +744,7 @@ async def _doc_list_dates(request: Request, state: dict[str, str], company: dict
     return date_from, date_to, default_preset
 
 
-_LIST_STATE_KEYS = ("q", "type", "status", "converted_to_type", "all_issued", "view", "per_page", "preset", "from", "to")
+_LIST_STATE_KEYS = ("q", "type", "contact_id", "currency", "status", "converted_to_type", "all_issued", "view", "per_page", "preset", "from", "to")
 _LIST_STATUS_KEYS = ("status", "converted_to_type", "all_issued", "view")
 
 
@@ -755,6 +773,9 @@ def _list_api_params(state: dict[str, str], date_from: str, date_to: str, *, lim
         params["q"] = state["q"]
     if state.get("type"):
         params["list_type"] = state["type"]
+    for key in ("contact_id", "currency"):
+        if state.get(key):
+            params[key] = state[key]
     if is_drafts_view:
         params["status"] = "draft"
     elif state.get("all_issued") or (not status and not state.get("converted_to_type")):
@@ -853,12 +874,12 @@ def _docs_content(state: dict[str, str], docs: list[dict], total_count: int,
             currency=currency,
             is_drafts_view=state.get("view") == "drafts" or state.get("status") == "draft",
             period=_list_period("docs", state, date_from, date_to),
+            clear_url=_narrowed_url("docs", state),
         ),
-        Div(Div(totals, cls="list-footer-totals"),
-            list_selection_line([("total", t("th.total", lang)), ("outstanding", t("th.outstanding", lang))],
-                                money=True, currency=currency, lang=lang),
-            pagination(page, total_count, per_page, "/docs", _state_query(state, without=("per_page",))),
-            cls="list-footer"),
+        list_footer(
+            totals, pagination(page, total_count, per_page, "/docs", _state_query(state, without=("per_page",))),
+            selection=list_selection_line([("total", t("th.total", lang)), ("outstanding", t("th.outstanding", lang))],
+                                          money=True, currency=currency, lang=lang)),
         id="doc-content", data_list_fill="1",
     )
 
@@ -868,11 +889,63 @@ def _docs_content(state: dict[str, str], docs: list[dict], total_count: int,
 _DOC_FILTER_ON_CHANGE = call("celerpSubmitWithout", THIS, "[data-unchosen],.period-custom[hidden] input")
 # The panel's own fields; every other state key rides along hidden (the type fixed by the menu
 # entry, the status filter, contact, sort, page size).
-_DOC_PANEL_KEYS = ("q", "accounting_sync", *_DATE_KEYS)
+_DOC_PANEL_KEYS = ("q", "contact_id", "currency", "accounting_sync", *_DATE_KEYS)
 
 
-def _doc_filters(state: dict[str, str], date_from: str, date_to: str, preset: str, lang: str) -> FT:
-    """The /docs filters panel: Search, Records (accounting sync), Period (From / To for Custom).
+def _made_out_to_customer(list_type: str) -> bool:
+    """Whether a /lists page holds lists with a customer and a value: quotations and delivery notes do."""
+    kind = _list_behavior(list_type)
+    return not list_type or kind.money or kind.customs
+
+
+async def _party_options(token: str, state: dict[str, str], side: str) -> list[tuple[str, str]] | None:
+    """The contacts the list's Customer or Vendor filter opens with, the chosen one included.
+    None, so the page shows no such filter, for a role that may not read contacts."""
+    chosen = state.get("contact_id", "")
+    try:
+        found = (await api.list_contacts(token, {"limit": PARTY_PRELOAD, **({"contact_type": side} if side != "all" else {})}))["items"]
+        if chosen and all(c.get("id") != chosen for c in found):
+            found = [await api.get_contact(token, chosen), *found]
+    except APIError as e:
+        if e.status == 401:
+            raise
+        return None
+    return [(c["id"], c.get("name") or EMPTY) for c in found if c.get("id")]
+
+
+def _party_side(doc_type: str) -> str:
+    """Whose documents a /docs page lists: "customer", "vendor", or "all" on the page of every type."""
+    if not doc_type:
+        return "all"
+    return "vendor" if doc_type in SUPPLIER_DOC_TYPES else "customer"
+
+
+def _party_field(parties: list[tuple[str, str]] | None, side: str, chosen: str, on_change: str, lang: str) -> FT | str:
+    """The Customer (Vendor, Contact) filter of a document list: type to search every contact."""
+    if parties is None:
+        return ""
+    every = t("doc.all", lang)
+    label = t("th.contact", lang) if side == "all" else display_enum(side, "contact_type")
+    # Unchosen, the box is empty so typing searches; chosen, it offers the way back to all.
+    picker = searchable_select("contact_id", ([("", every)] if chosen else []) + parties, value=chosen, placeholder=every,
+                               search_url=f"/contacts/search-options?contact_type={side}&add_new=0",
+                               aria_label=label, record_type="filter", onchange=as_js(on_change))
+    # The box only looks contacts up; its text must not travel with the form as a second search.
+    picker.children[0].attrs["form"] = ""
+    return filter_field(label, picker, field_id="filter-contact_id")
+
+
+def _currency_field(used: list[str], chosen: str, on_change: str, lang: str) -> FT:
+    """The Currency filter: the currencies the page's documents are in."""
+    codes = sorted({*used, *([chosen] if chosen else [])})
+    return select_field("currency", t("th.currency", lang), [("", t("doc.all", lang)), *((c, c) for c in codes)], chosen,
+                        lang=lang, on_change=on_change)
+
+
+def _doc_filters(state: dict[str, str], date_from: str, date_to: str, preset: str, lang: str,
+                 parties: list[tuple[str, str]] | None = None, currencies: list[str] | None = None) -> FT:
+    """The /docs filters panel: Search, Customer (or Vendor), Period (From / To for Custom),
+    Currency, and Records (accounting sync) under More filters.
     It sits outside #doc-content, so typing keeps the focus; a select reloads the page with the
     panel's values. The document type is fixed by the menu entry and carried hidden."""
     doc_type = state.get("type", "")
@@ -897,18 +970,24 @@ def _doc_filters(state: dict[str, str], date_from: str, date_to: str, preset: st
         po_status_filter.append(select_field("status", t("label.status", lang), choices,
                                             state.get("status", ""), lang=lang, on_change=_DOC_FILTER_ON_CHANGE))
         hidden_keys += ("status", "status_in", "all_issued", "view")
-    return filter_panel(
+    side = _party_side(doc_type)
+    return list_toolbar(filter_panel(
         "/docs",
         filter_field(caption, search, field_id="search-input", wide=True),
-        select_field("accounting_sync", t("filter.records", lang),
-                     [(choice, t(title, lang)) for choice, title in _ACCOUNTING_SYNC_CHOICES],
-                     state.get("accounting_sync", ""), lang=lang, on_change=_DOC_FILTER_ON_CHANGE),
+        _party_field(parties, side, state.get("contact_id", ""), _DOC_FILTER_ON_CHANGE, lang),
         *po_status_filter,
         *period,
+        _currency_field(currencies or [], state.get("currency", ""), _DOC_FILTER_ON_CHANGE, lang)
+        if doc_type not in _NO_MONEY_DOC_TYPES else "",
+        more_filters(
+            select_field("accounting_sync", t("filter.records", lang),
+                         [(choice, t(title, lang)) for choice, title in _ACCOUNTING_SYNC_CHOICES],
+                         state.get("accounting_sync", ""), lang=lang, on_change=_DOC_FILTER_ON_CHANGE),
+            applied=1 if state.get("accounting_sync") else 0, lang=lang),
         hidden={k: v for k, v in state.items() if k not in hidden_keys},
         reset_href="/docs" + (f"?{urlencode({'type': doc_type})}" if doc_type else ""),
         show_apply=preset == "custom", lang=lang, panel_id="doc-filters",
-    )
+    ))
 
 
 # Moved to the list page kit (GEN-012); the pages not yet on the panel still call it here.
@@ -959,7 +1038,7 @@ def _lists_content(state: dict[str, str], lists: list[dict], total_count: int,
     # The rows fill a tall window under their pinned header and footer, as on /docs.
     return Div(
         Div(_list_table(lists, lang=lang, period=_list_period("lists", state, date_from, date_to),
-                        list_type=list_type), cls="table-scroll-wrap"),
+                        list_type=list_type, clear_url=_narrowed_url("lists", state)), cls="table-scroll-wrap"),
         list_footer(Span(count, cls="doc-summary-item"),
                     pagination(page, total_count, per_page, "/lists", _state_query(state, without=("per_page",))),
                     totals_id="lists-summary"),
@@ -979,8 +1058,10 @@ def _list_type_options(lang: str | None = None) -> list[tuple[str, str]]:
 
 
 def _list_filters(state: dict[str, str], date_from: str, date_to: str, preset: str, lang: str,
-                  *, type_locked: bool = False) -> FT:
-    """The /lists filters panel: Search, Type, Period (From / To for Custom). It sits outside
+                  *, type_locked: bool = False, parties: list[tuple[str, str]] | None = None,
+                  currencies: list[str] | None = None) -> FT:
+    """The /lists filters panel: Search, Type, Period (From / To for Custom), and on the lists
+    made out to a customer Customer and Currency. It sits outside
     #list-content, so typing keeps the focus; a select reloads the page with the panel's values.
     type_locked (SAL-001) keeps the type as a hidden field when a menu entry fixes it."""
     period = period_fields(date_from, date_to, preset, lang=lang)
@@ -989,18 +1070,21 @@ def _list_filters(state: dict[str, str], date_from: str, date_to: str, preset: s
             field.children[1].attrs["data-unchosen"] = "1"
     search = search_bar(placeholder=t("documents.search_ref_customer_short"), target="#list-content",
                         url="/lists/search?" + _state_query(state, without=("q",)), value=state.get("q", ""))
-    return filter_panel(
+    on_change = call("celerpSubmitWithout", THIS, "[data-unchosen],.period-custom[hidden] input")
+    return list_toolbar(filter_panel(
         "/lists",
-        filter_field(t("documents.search_lists", lang), search, field_id="search-input", wide=True),
+        filter_field(t("label.search" if state.get("type") in _LIST_NAV else "documents.search_lists", lang), search, field_id="search-input", wide=True),
         select_field("type", t("th.doc_type", lang), _list_type_options(lang), state.get("type", ""),
                      lang=lang, locked=type_locked, on_change=_LIST_TYPE_ON_CHANGE),
+        _party_field(parties, "customer", state.get("contact_id", ""), on_change, lang),
         *period,
+        _currency_field(currencies, state.get("currency", ""), on_change, lang) if currencies is not None else "",
         *[Input(type="hidden", name=k, value=state[k], cls="list-status-filter")
           for k in _LIST_STATUS_KEYS if state.get(k)],
         hidden={"per_page": state.get("per_page", "")},
         reset_href="/lists?" + urlencode({"type": state["type"]}) if state.get("type") else "/lists",
         show_apply=preset == "custom", lang=lang, panel_id="list-filters",
-    )
+    ))
 
 _DOC_TYPES = ["invoice", "purchase_order", "bill", "receipt", "credit_note", "memo", "consignment_in", "list"]
 # Doc types that support per-line inventory item status display (fetch + render).
@@ -2119,7 +2203,8 @@ def setup_routes(app):
                 ),
                 _doc_type_intro(doc_type),
                 _doc_cards(state, summary, currency, lang),
-                _doc_filters(state, date_from, date_to, preset, lang),
+                _doc_filters(state, date_from, date_to, preset, lang,
+                             await _party_options(token, state, _party_side(doc_type)), chips.get("currencies")),
                 _docs_content(state, docs, total_count, page, per_page, currency, lang, date_from, date_to,
                               totals=_doc_summary_line(state, chips, summary, currency, lang)),
                 cls="list-page",
@@ -5269,7 +5354,10 @@ def setup_routes(app):
                     A(import_icon(), t("btn.import"), href="/lists/import", cls="btn btn--secondary", data_import_hint=True) if role_has_permission(_settings, _role, "import_export_data") else "",
                 ),
                 _list_cards(state, summary, currency=company.get("currency")),
-                _list_filters(state, date_from, date_to, preset, lang),
+                # A stock count, transfer or write-off is made out to no customer and carries no money.
+                _list_filters(state, date_from, date_to, preset, lang, **({
+                    "parties": await _party_options(token, state, "customer"), "currencies": summary.get("currencies") or [],
+                } if _made_out_to_customer(list_type) else {})),
                 # Self-explanatory page: the shipping type says what these are and what to do next.
                 (P(t("lists.shipping_intro", lang), cls="section-hint") if list_type == "shipping_doc" else ""),
                 _lists_content(state, lists, filtered_total, page, per_page, lang, date_from, date_to),
@@ -6215,11 +6303,13 @@ def _doc_table(
     currency: str | None = None,
     is_drafts_view: bool = False,
     period: tuple[str, str, str] | None = None,
+    clear_url: str = "",
 ) -> FT:
-    """``period`` is the (from, to, All time url) window the list shows, for its empty state."""
+    """``period`` is the (from, to, All time url) window the list shows and ``clear_url`` the page
+    without its search and filters, for its empty state."""
     # Per-doc-type empty-state labels: (no_docs_key, create_btn_key)
     _EMPTY_STATE_KEYS: dict[str, tuple[str, str]] = {
-        "invoice": ("label.no_documents_yet", "btn.new_invoice"),
+        "invoice": ("label.no_invoices_yet", "btn.new_invoice"),
         "memo": ("label.no_memos_yet", "btn.new_memo"),
         "bill": ("label.no_bills_yet", "btn.new_bill"),
         "purchase_order": ("label.no_purchase_orders_yet", "btn.new_purchase_order"),
@@ -6228,8 +6318,10 @@ def _doc_table(
         "credit_note": ("label.no_credit_notes_yet", "btn.new_credit_note"),
         "debit_note": ("label.no_supplier_credit_notes_yet", "btn.new_supplier_credit_note"),
         "list":("label.no_lists_yet", "btn.new_list"),
-        "production_order": ("label.no_documents_yet", "btn.new_production_order"),
+        "production_order": ("label.no_production_orders_yet", "btn.new_production_order"),
     }
+    if not docs and clear_url:
+        return Div(empty_state_cta(t("msg.no_results", lang), t("acct.filter_clear", lang), clear_url), id="doc-table")
     if not docs:
         dt_slug = doc_type if doc_type else "invoice"
         empty_keys = _EMPTY_STATE_KEYS.get(dt_slug, ("label.no_documents_yet", "btn.new_document"))
@@ -12228,15 +12320,10 @@ async function celerpCsvImport(input, entityId) {
         # Online-payment discovery: one muted line under the action row on an
         # unpaid, sendable invoice when payments are not connected. Dismissable
         # for good via localStorage (server state never sees the dismissal).
-        Div(
-            P(t("pay.doc_hint"), " ",
-              A(t("pay.send_hint_link"), href="/settings/payments", cls="auth-link"), " ",
-              Button("×", type="button", title=t("settings.dismiss"), aria_label=t("settings.dismiss"),
-                     style="background:none;border:none;cursor:pointer;color:#999;padding:0 4px;font-size:14px;line-height:1;vertical-align:middle;",
-                     onclick="localStorage.setItem('celerp_pay_hint_dismissed','1');document.getElementById('pay-setup-hint').remove()"),
-              cls="form-hint"),
-            Script("if(localStorage.getItem('celerp_pay_hint_dismissed')){var _ph=document.getElementById('pay-setup-hint');if(_ph)_ph.remove();}"),
-            id="pay-setup-hint",
+        dismissible(
+            "celerp_pay_hint_dismissed",
+            Span(t("pay.doc_hint"), " ", A(t("pay.send_hint_link"), href="/settings/payments", cls="auth-link")),
+            cls="form-hint hint-line",
         ) if (share_enabled and not payments_on and not suppress_doc_actions
               and doc_type in ("invoice", "proforma") and not is_draft and _pay_due > 0) else "",
         # Metadata bar: Doc ID | Reference | Original (credit and debit notes) | Issue date | Due date
@@ -12699,12 +12786,12 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
 # with the rows it holds. No money chip adds documents of different types or of the two sides
 # (receivable, payable): the receivable chips total issued invoices only, and a Total sums one
 # type's drafts or voids. The all-types list counts its rows and states the issued-invoice figures.
-_RECEIVABLE_CHIPS = ("ar", "billed", "paid")
+_RECEIVABLE_CHIPS = ("billed", "paid", "ar", "overdue")
 _UNISSUED_CHIPS = ("count", "total")
 _DOC_CHIPS: dict[tuple[str, str], tuple[str, ...]] = {
     ("all", "issued"): ("documents", "issued_invoices", *_RECEIVABLE_CHIPS),
     ("all", "unissued"): ("documents",),
-    ("invoice", "issued"): (*_RECEIVABLE_CHIPS, "count"),
+    ("invoice", "issued"): ("count", *_RECEIVABLE_CHIPS),
     ("invoice", "unissued"): _UNISSUED_CHIPS,
     ("typed", "issued"): ("count",),
     ("typed", "unissued"): _UNISSUED_CHIPS,
@@ -12749,8 +12836,9 @@ def _doc_summary_line(state: dict[str, str], chips: dict, summary: dict, currenc
         "issued_invoices": lambda: f"{t('chip.issued_invoices', lang)}: {chips.get('invoice_count', 0)}",
         "count": lambda: (f"{count_label}: {rows}" if count_label else
                           t("documents.doc_type_count", lang, type=doc_type_label(doc_type), count=rows)),
-        "ar": lambda: f"{t('chip.ar', lang)}: {money('ar_outstanding')}",
-        "billed": lambda: f"{t('chip.billed', lang)}: {money('ar_total')}",
+        "ar": lambda: f"{t('th.outstanding', lang)}: {money('ar_outstanding')}",
+        "billed": lambda: f"{t('chip.total' if doc_type == 'invoice' else 'chip.billed', lang)}: {money('ar_total')}",
+        "overdue": lambda: f"{t('status.overdue', lang)}: {money('overdue_total')}",
         "paid": lambda: f"{t('chip.paid', lang)}: {money('ar_paid')}",
         "total": lambda: (f"{t('chip.total', lang)}: "
                           f"{fmt_money(money_total(v or 0 for v in (chips.get('total_by_status') or {}).values()), currency)}"),
@@ -12793,13 +12881,15 @@ def _new_list_label(list_type: str, lang: str | None = None) -> str:
 
 
 def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str] | None = None,
-                list_type: str = "") -> FT:
+                list_type: str = "", clear_url: str = "") -> FT:
+    if not lists and clear_url:
+        return Div(empty_state_cta(t("msg.no_results", lang), t("acct.filter_clear", lang), clear_url), id="list-table")
     if not lists:
         windowed = period_empty_text(period, lang)
         new_url, posts = _new_list_target(list_type)
         return Div(
-            empty_state_cta(windowed or t("label.no_lists_yet", lang), _new_list_label(list_type, lang), new_url,
-                            hx_post=posts, hint=t("lists.empty_hint", lang),
+            empty_state_cta(windowed or t(_LIST_EMPTY_KEYS.get(list_type, "label.no_lists_yet"), lang), _new_list_label(list_type, lang), new_url,
+                            hx_post=posts, hint=None if list_type else t("lists.empty_hint", lang),
                             more=(period_all_time_link(period, lang, "btn btn--secondary"),) if windowed else ()),
             id="list-table",
         )

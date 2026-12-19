@@ -356,7 +356,6 @@
   "btn.link_by_email": "Liên kết qua email",
   "btn.link_subscription": "Liên kết đăng ký",
   "btn.list_your_modules": "Đăng mô-đun của bạn",
-  "btn.manage_columns": "Quản lý cột",
   "btn.mark_all_read": "Đánh dấu tất cả đã đọc",
   "btn.mark_as_sent": "Đánh dấu là đã gửi",
   "btn.new_bill": "Hóa đơn nhà cung cấp mới",
@@ -9707,5 +9706,19 @@
   "inventory.import_category_case": "“{category}” (dòng {rows}) chỉ khác “{use}” ở chữ hoa, nên lần nhập sẽ giữ hai danh mục.",
   "inventory.import_category_no_schema": "“{category}” (dòng {rows}) chưa có trường riêng, nên hàng hóa của nó chỉ có các trường chung.",
   "inventory.import_use_category": "Dùng {category}",
-  "label.list_count": "{label}: {count}"
+  "label.list_count": "{label}: {count}",
+  "btn.columns": "Cột",
+  "filter.more": "Thêm bộ lọc",
+  "inventory.all_price_lists": "Tất cả bảng giá",
+  "label.no_invoices_yet": "Chưa có hóa đơn nào.",
+  "label.no_production_orders_yet": "Chưa có lệnh sản xuất nào.",
+  "label.no_transfers_yet": "Chưa có phiếu chuyển kho nào.",
+  "label.no_stock_counts_yet": "Chưa có phiếu kiểm kê nào.",
+  "label.no_write_offs_yet": "Chưa có phiếu xóa sổ nào.",
+  "label.no_delivery_notes_yet": "Chưa có phiếu giao hàng nào.",
+  "contacts.card_unpaid_invoices": "Hóa đơn chưa thanh toán",
+  "contacts.card_overdue_invoices": "Hóa đơn quá hạn",
+  "contacts.card_unpaid_bills": "Hóa đơn mua chưa trả",
+  "contacts.card_overdue_bills": "Hóa đơn mua quá hạn",
+  "activity.actor_system": "Hệ thống"
 }
