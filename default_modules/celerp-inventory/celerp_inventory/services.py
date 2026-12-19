@@ -527,19 +527,32 @@ class _Part:
 
 
 @dataclass(frozen=True)
+class _Shortage:
+    """Units a lot lost to a stock count or a manual decrease that still stands: the
+    movement (the count's list, or the decrease's ledger entry id), its kind ("audit" or
+    "manual"), the identifier a user knows it by, and the quantity it took."""
+    kind: str
+    ref: str
+    label: str
+    qty: float
+
+
+@dataclass(frozen=True)
 class _Lineage:
     """What survives of a lot's history (_lineage): the parts split off it, in order; the
-    first surviving movement no correction can be traced through exactly, as the
-    identifier a user knows it by (None when there is none); and whether a lot a split
-    made had its goods cost set on its own since."""
+    shortages it was counted or adjusted down by, in order; the first surviving movement
+    no correction can be traced through exactly, as the identifier a user knows it by
+    (None when there is none); and whether a lot a split made had its goods cost set on
+    its own since."""
     parts: tuple[_Part, ...] = ()
     blocked: str | None = None
     edited: bool = False
+    shortages: tuple[_Shortage, ...] = ()
 
     @property
     def moved(self) -> bool:
         """Whether stock left the lot in a movement that still stands."""
-        return bool(self.parts) or self.blocked is not None
+        return bool(self.parts) or bool(self.shortages) or self.blocked is not None
 
 
 async def _split_origins(session: AsyncSession, company_id, parent_id: str, child_ids: set[str]) -> dict:
@@ -622,6 +635,8 @@ async def _lineage(session: AsyncSession, company_id, entity_id: str, currency: 
       part the correction can follow; its reduction of the lot is the split's, never a
       shortage of its own;
     - an audit that was later undone left nothing behind, so it and its undo cancel out;
+    - a count that still stands below what the lot held, or a decrease typed by hand, is
+      a shortage the correction follows to where its value went;
     - a transform, a consumption, a return to the supplier, a split that does not
       reconcile, and any other reduction of the lot's quantity block the correction;
     - stock added after the lot had held some mixes acquisitions, which blocks once
@@ -632,22 +647,23 @@ async def _lineage(session: AsyncSession, company_id, entity_id: str, currency: 
     from celerp_inventory.projections import apply_item_event
 
     rows = (await session.execute(
-        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.metadata_)
+        select(LedgerEntry.id, LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.metadata_)
         .where(LedgerEntry.company_id == company_id, LedgerEntry.entity_type == "item",
                LedgerEntry.entity_id == entity_id)
         .order_by(LedgerEntry.id)
     )).all()
     origins = await _split_origins(session, company_id, entity_id, {
-        child for event_type, data, _ in rows if event_type == "item.split"
+        child for _, event_type, data, _ in rows if event_type == "item.split"
         for child in (data or {}).get("child_ids") or []})
     state: dict = {}
     parts: list[_Part] = []
     blocked: str | None = None
     edited = split_born = held_any = False
     grown: str | None = None
-    audits: dict[str, tuple[bool, str]] = {}   # standing audit list -> (lowered the lot, its label)
+    audits: dict[str, _Shortage | None] = {}   # standing audit list -> the shortage it left (None: none)
+    manual: list[_Shortage] = []
     splitting: tuple[dict, object] | None = None  # the lot before a split's own reduction, and its new quantity
-    for event_type, data, metadata in rows:
+    for entry_id, event_type, data, metadata in rows:
         data, metadata = data or {}, metadata or {}
         before = state
         try:
@@ -674,13 +690,17 @@ async def _lineage(session: AsyncSession, company_id, entity_id: str, currency: 
         elif event_type == "item.quantity.adjusted" and data.get("reason") == "audit_undo" and list_id in audits:
             del audits[list_id]
         elif event_type == "item.quantity.adjusted" and data.get("reason") == "audit" and list_id:
-            audits[list_id] = (qty_after < qty_before, str(data.get("doc_number") or list_id))
+            audits[list_id] = (_Shortage("audit", list_id, str(data.get("doc_number") or list_id),
+                                         qty_before - qty_after) if qty_after < qty_before else None)
+        elif (event_type == "item.quantity.adjusted" and qty_after < qty_before and not metadata
+              and not data.get("reason")):
+            manual.append(_Shortage("manual", str(entry_id), label, qty_before - qty_after))
         elif event_type in _UNTRACEABLE_COST_EVENTS or qty_after < qty_before:
             blocked = blocked or label
         elif qty_after > qty_before and held_any:
             grown = grown or label
         held_any = held_any or qty_after > 0
-        standing = bool(parts) or blocked is not None or any(low for low, _ in audits.values())
+        standing = bool(parts) or bool(manual) or blocked is not None or any(audits.values())
         if (event_type not in ("item.created", "item.snapshot", "item.quantity.adjusted", "item.consumed")
                 and writes_goods_cost(event_type, data)
                 and not (metadata.get("restated_from") or metadata.get("reason") in ("from_split", "from_merge"))):
@@ -689,10 +709,10 @@ async def _lineage(session: AsyncSession, company_id, entity_id: str, currency: 
                 blocked = blocked or label
     if splitting is not None:
         blocked = blocked or lot_label(state, entity_id)
-    blocked = blocked or next((name for low, name in audits.values() if low), None)
-    if grown and (parts or blocked):
+    shortages = (*manual, *(s for s in audits.values() if s is not None))
+    if grown and (parts or shortages or blocked):
         blocked = blocked or grown
-    return _Lineage(tuple(parts), blocked, edited)
+    return _Lineage(tuple(parts), blocked, edited, shortages)
 
 
 async def _cost_is_traceable(session: AsyncSession, company_id, entity_id: str) -> bool:
@@ -933,8 +953,8 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                 "inventory.err_restate_cost_used",
                 f"{label}'s cost was already split, transformed, or used, so the correction "
                 "cannot be carried automatically", lot=label)
-    elif cost_changed and lineage.blocked is not None:
-        raise _history_refusal(label, lineage.blocked, holds)
+    elif cost_changed and (lineage.blocked is not None or lineage.shortages):
+        raise _history_refusal(label, lineage.blocked or lineage.shortages[0].label, holds)
 
     successors: list[tuple[str, dict]] = []
     restated: list[tuple[str, dict, dict]] = [(entity_id, old, new)]   # (entity_id, before, after)
@@ -1032,7 +1052,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
             state, lin = row.state or {}, lineages[eid]
             current = lot_label(state, eid)
             eligible = (await cost_can_be_restated(session, company_id, eid, state) if scope is None
-                        else lin.blocked is None and not lin.edited)
+                        else lin.blocked is None and not lin.edited and not lin.shortages)
             if not eligible:
                 if not d:
                     continue  # no value to carry; past an untraceable lot its goods cost stays as it is
