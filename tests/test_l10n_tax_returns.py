@@ -746,6 +746,20 @@ async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
     assert ret["reconciliation"]["tax_input"] == {"boxes": 6.0, "excluded": 0.0, "settled": 0.0, "ledger": 6.0}
 
 
+@pytest.mark.parametrize("discount_type, discount", [("percentage", 10.0), ("flat", 200.0)])
+async def test_return_boxes_hold_the_discounted_base_of_each_rate(client, session, zz_modules, discount_type, discount):
+    """A header discount of 10% (or 200 flat) on 1000 at 12% beside 1000 exempt: each box holds the
+    base its tax was charged on, 900 each, the 12% box 108 of tax, and the boxes reconcile to the
+    108 the ledger posted."""
+    auth, c = await _ph(client, session)
+    await _issued(client, auth, "invoice", [line(1000.0, c["vat"]), line(1000.0, c["exempt"])], day(),
+                  discount=discount, discount_type=discount_type)
+    ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert _box(ret, "31A") == (900.0, 108.0)
+    assert _box(ret, "32A") == (900.0, 0.0)
+    assert ret["reconciliation"]["tax_output"] == {"boxes": 108.0, "excluded": 0.0, "settled": 0.0, "ledger": 108.0}
+
+
 async def test_return_places_shipping_and_document_tax(client, session, zz_modules):
     """Every tax a document charges reaches the boxes by the one placement path: the line's, the
     shipping's (the main supply's code by default) and a document tax (listed to classify at the
