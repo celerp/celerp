@@ -583,6 +583,39 @@ async def test_csv_cost_upsert_that_cannot_reconcile_changes_nothing(client, ses
     assert state["cost_total"] == 100.0 and state["name"] == "Lot"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("history", ["counted_down", "split"])
+@pytest.mark.parametrize("caller", ["connector", "batch_import"])
+async def test_callers_outside_the_cost_editor_keep_strict_cost_semantics(client, session, auth, history, caller):
+    """Only the cost editor chooses how far a correction reaches. A store sync and an item
+    import keep refusing a cost change on a lot whose stock moved, and post nothing."""
+    from celerp_inventory.services import CostRestatementConflict, update_item_from_connector
+
+    lot = await _item(client, auth, 100.0, qty=4)
+    if history == "split":
+        await _split_one(client, auth, lot)
+    else:
+        r = await client.post(f"/items/{lot}/adjust", headers=auth["headers"], json={"new_qty": 3})
+        assert r.status_code == 200, r.text
+    before, events = await _state(session, auth, lot), await _count(session, auth)
+    if caller == "connector":
+        with pytest.raises(CostRestatementConflict) as refused:
+            await update_item_from_connector(session, lot, {"cost_price": 40.0}, f"conn-{uuid.uuid4().hex}",
+                                             company_id=auth["company_id"])
+        await session.rollback()
+        assert refused.value.detail["message_key"] == "inventory.err_restate_cost_used"
+    else:
+        record = {"entity_id": lot, "event_type": "item.patched", "source": "csv_import",
+                  "data": {"cost_total": 130.0}, "idempotency_key": f"csv:item:{lot}:patch:{uuid.uuid4().hex}"}
+        r = await client.post("/items/import/batch", headers=auth["headers"], json={"records": [record]})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["updated"] == 0 and any("cannot be carried" in e["message"] for e in body["errors"]), body
+    after = await _state(session, auth, lot)
+    assert (after.get("cost_total"), after.get("cost_price")) == (before.get("cost_total"), before.get("cost_price"))
+    assert await _count(session, auth) == events
+
+
 # -- Zero-quantity unit cost: the API keeps it waiting, the CSV door refuses it ---
 
 async def _set_unit_cost_at_zero(client, auth, item_id: str, path: str) -> None:

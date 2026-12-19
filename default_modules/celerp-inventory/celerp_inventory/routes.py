@@ -17,7 +17,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
@@ -344,12 +344,17 @@ class ItemPatch(BaseModel):
     # The item version (the read's _version) a cost editor opened on; a cost change made from
     # an older version is refused under the item's lock. A guard, never part of the event.
     expected_version: int | None = None
+    # How far a cost change reaches (services.COST_SCOPES): through the lot's history, or
+    # only the stock it holds. Never part of the event.
+    cost_scope: Literal["retrospective", "remaining"] = "retrospective"
 
     @model_validator(mode="after")
     def _version_guards_a_cost(self):
-        """expected_version is checked on cost changes only; sent with none it is refused (422)."""
-        if self.expected_version is not None and not set(self.fields_changed) & COST_ITEM_KEYS:
-            raise ValueError("expected_version is checked on cost changes only")
+        """expected_version and cost_scope apply to cost changes only; sent with none they are
+        refused (422)."""
+        if ({"expected_version", "cost_scope"} & self.model_fields_set
+                and not set(self.fields_changed) & COST_ITEM_KEYS):
+            raise ValueError("expected_version and cost_scope apply to cost changes only")
         return self
 
 
@@ -409,6 +414,14 @@ class PriceBody(BaseModel):
     price_type: str
     new_price: FiniteFloat
     idempotency_key: str | None = None
+    cost_scope: Literal["retrospective", "remaining"] = "retrospective"   # as on ItemPatch
+
+    @model_validator(mode="after")
+    def _scope_needs_a_cost(self):
+        """cost_scope applies to a cost only; sent with a sell price it is refused (422)."""
+        if "cost_scope" in self.model_fields_set and not is_cost_price_type(self.price_type):
+            raise ValueError("cost_scope applies to a cost only")
+        return self
 
 
 def _landed_cost_kind_refused() -> dict:
@@ -2606,13 +2619,17 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     ``cost_total`` here is the item's goods cost, without the landed cost (freight, duty)
     it carries; the list's Cost Total column and the CSV export show goods plus landed
     cost. A new value of null clears the goods cost."""
+    # The cost change as it was asked for, before the fields below are filled in from the item.
+    request = payload.model_dump(exclude={"idempotency_key"})
     if payload.idempotency_key:
         replay = await find_event_by_idempotency(session, company_id, payload.idempotency_key)
         if replay is not None:
             if replay.event_type != "item.updated" or replay.entity_id != entity_id:
                 raise HTTPException(status_code=409, detail=catalog_refusal("contacts.err_resubmitted"))
             if set(payload.fields_changed) & COST_ITEM_KEYS:
-                from celerp_inventory.services import cost_correction_notice
+                from celerp_inventory.services import cost_correction_notice, cost_request_digest
+                if (replay.metadata_ or {}).get("request") != cost_request_digest(entity_id, "item.updated", request):
+                    raise HTTPException(status_code=409, detail=catalog_refusal("contacts.err_resubmitted"))
                 return {"event_id": replay.id, "cost_correction": await cost_correction_notice(session, company_id, replay)}
             return {"event_id": replay.id}
 
@@ -2824,14 +2841,15 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     event = dict(
         entity_id=entity_id,
         event_type="item.updated",
-        data={**payload.model_dump(exclude_none=True, exclude={"expected_version"}),
+        data={**payload.model_dump(exclude_none=True, exclude={"expected_version", "cost_scope"}),
               **(_kept((payload.fields_changed.get("status") or {}).get("new")) if "status" in changed_keys else {})},
         actor_id=user.id,
         source="api",
         idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
     )
     if changed_keys & COST_ITEM_KEYS:
-        return await _restate_cost_or_409(session, company_id, expected_version=payload.expected_version, **event)
+        return await _restate_cost_or_409(session, company_id, expected_version=payload.expected_version,
+                                          scope=payload.cost_scope, request=request, **event)
     entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None, metadata_={}, **event)
     await session.commit()
     return {"event_id": entry.id}
@@ -5030,14 +5048,15 @@ async def set_item_price(entity_id: str, payload: PriceBody, company_id=Depends(
     event = dict(
         entity_id=entity_id,
         event_type="item.pricing.set",
-        data={**payload.model_dump(exclude_none=True),
+        data={**payload.model_dump(exclude_none=True, exclude={"cost_scope"}),
               "old_price": replaced_price(_proj.state or {}, payload.price_type)},
         actor_id=user.id,
         source="api",
         idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
     )
     if is_cost_price_type(payload.price_type):
-        return await _restate_cost_or_409(session, company_id, **event)
+        return await _restate_cost_or_409(session, company_id, scope=payload.cost_scope,
+                                          request=payload.model_dump(exclude={"idempotency_key"}), **event)
     entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None, metadata_={}, **event)
     await session.commit()
     return {"event_id": entry.id}

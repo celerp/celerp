@@ -49,6 +49,7 @@ from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.lot_origin import (
     DELETED,
     book_lot_value,
+    held_value,
     is_deleted,
     place_company_stock,
     recognize_opening_lots,
@@ -724,11 +725,12 @@ class _Restatement:
 
 
 async def _restatement(session: AsyncSession, company_id, entity_id: str, event_type: str, data: dict,
-                       locked: dict[str, Projection]) -> _Restatement:
+                       locked: dict[str, Projection], scope: str | None = None) -> _Restatement:
     """Work out a goods-cost change and its consequences without writing anything.
 
-    Reads each lot from locked when it is there, else as currently committed.
-    Raises CostRestatementConflict when the change cannot be carried."""
+    Reads each lot from locked when it is there, else as currently committed. ``scope`` is
+    the one restate_item_cost was given (COST_SCOPES). Raises CostRestatementConflict when
+    the change cannot be carried."""
     from celerp.services import auto_je
     from celerp_inventory.projections import apply_item_event
 
@@ -754,7 +756,14 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
     cost_refusal = negative_cost_error(label, *event_goods_costs(event_type, data), new_basis)
     if cost_refusal:
         raise CostRestatementConflict.of(cost_refusal)
-    if cost_changed and not await _cost_is_traceable(session, company_id, entity_id, old):
+    if scope == "remaining":
+        # Revaluing what the lot holds leaves its history as it is, so only a lot holding
+        # stock on the books has a value to set.
+        if held_value(root) is None or float(old.get("quantity") or 0) <= 0:
+            raise CostRestatementConflict(
+                "inventory.err_revalue_not_held",
+                f"{label} holds no stock on the books, so there is no remaining stock to revalue", lot=label)
+    elif cost_changed and not await _cost_is_traceable(session, company_id, entity_id, old):
         raise CostRestatementConflict(
             "inventory.err_restate_cost_used",
             f"{label}'s cost was already split, transformed, or used, so the correction "
@@ -918,6 +927,20 @@ def final_cost_event(event_type: str, data: dict, state: dict) -> dict:
     return data
 
 
+# How far a correction typed in the cost editor reaches: "retrospective" carries it
+# through the lot's history, "remaining" revalues only the stock the lot holds. Every
+# other writer passes no scope: its change is carried only while all of the lot's cost
+# is still traceable, as it always was.
+COST_SCOPES = ("retrospective", "remaining")
+
+
+def cost_request_digest(entity_id: str, event_type: str, request: dict) -> str:
+    """The identity of a cost change as it was asked for, bound to its idempotency key in
+    the event's metadata, so a key already used is never answered for a different change."""
+    return hashlib.sha256(json.dumps([entity_id, event_type, request], sort_keys=True, default=str)
+                          .encode()).hexdigest()
+
+
 async def restate_item_cost(
     session: AsyncSession,
     company_id,
@@ -930,6 +953,8 @@ async def restate_item_cost(
     idempotency_key: str,
     day: str | None = None,
     expected_version: int | None = None,
+    scope: str | None = None,
+    request: dict | None = None,
 ) -> LedgerEntry:
     """Apply a goods-cost change to an item and carry its consequences.
 
@@ -951,12 +976,18 @@ async def restate_item_cost(
     ``expected_version``, the version of the item its editor opened, a lot whose version
     has moved since is refused under its lock with CostVersionStale, before anything is
     written; a replay of a written change is answered first, so a retry stays one write.
+    ``scope`` is the reach the cost editor chose (COST_SCOPES). ``request`` is the change
+    as the caller received it (default: the data, scope and version given); a key already
+    used for a different request is refused.
     """
     from celerp.services import auto_je
 
+    asked_for = cost_request_digest(entity_id, event_type, request if request is not None else
+                                    {"data": data, "scope": scope, "expected_version": expected_version})
     replay = await find_event_by_idempotency(session, company_id, idempotency_key)
     if replay is not None:
-        if replay.event_type != event_type or replay.entity_id != entity_id:
+        if (replay.event_type != event_type or replay.entity_id != entity_id
+                or (replay.metadata_ or {}).get("request") != asked_for):
             raise CostRestatementConflict("inventory.err_cost_idempotency_reused")
         return replay
 
@@ -971,12 +1002,12 @@ async def restate_item_cost(
         .execution_options(populate_existing=True)
     )).scalars().first()
     data = final_cost_event(event_type, asked, (root.state or {}) if root is not None else {})
-    unlocked = await _restatement(session, company_id, entity_id, event_type, data, {})
+    unlocked = await _restatement(session, company_id, entity_id, event_type, data, {}, scope)
     await lock_projections(session, company_id, [*unlocked.docs, *unlocked.lists])
     lots = await lock_projections(session, company_id, unlocked.lots)
     if expected_version is not None and lots[entity_id].version != expected_version:
         raise CostVersionStale()
-    plan = await _restatement(session, company_id, entity_id, event_type, data, lots)
+    plan = await _restatement(session, company_id, entity_id, event_type, data, lots, scope)
     if (not set(plan.docs) <= set(unlocked.docs) or not set(plan.lots) <= set(unlocked.lots)
             or not set(plan.lists) <= set(unlocked.lists)
             or final_cost_event(event_type, asked, lots[entity_id].state or {}) != data):
@@ -992,7 +1023,8 @@ async def restate_item_cost(
         session, company_id=company_id, entity_id=entity_id, entity_type="item",
         event_type=event_type, data=data, actor_id=actor_id, location_id=None,
         source=source, idempotency_key=idempotency_key,
-        metadata_=_metadata(entity_id, {"cogs_unposted": plan.unposted} if plan.unposted else {}),
+        metadata_=_metadata(entity_id, {"request": asked_for, **({"cost_scope": scope} if scope else {}),
+                                        **({"cogs_unposted": plan.unposted} if plan.unposted else {})}),
     )
     identity = hashlib.sha256(idempotency_key.encode()).hexdigest()[:24]
     # A production run's completion entry books the re-cost of every lot it produced,

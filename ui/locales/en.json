@@ -7111,6 +7111,7 @@
   "inventory.err_restate_sold_on_unroled": "{lot} was sold on {doc}, but that invoice's entries hold a line on an account with no posting role, so Celerp cannot tell whether its cost of goods sold was posted. Correct it with a journal entry instead.",
   "inventory.err_restate_sold_on_pending": "{lot} was sold on {doc}, whose cost of goods sold Celerp has not posted yet. It is posted the next time Celerp starts, and the cost can be corrected after that.",
   "inventory.err_restate_sold_on_ambiguous": "{lot} was sold on {doc}, whose cost of goods sold was never posted because its lines cannot be matched to exact lots. Correct it with a journal entry instead.",
+  "inventory.err_revalue_not_held": "{lot} holds no stock on the books, so there is no remaining stock to revalue",
   "inventory.err_restate_cost_used": "{lot}'s cost was already split, transformed, or used, so the correction cannot be carried automatically",
   "inventory.err_restate_changed_meanwhile": "{lot} changed while the correction was being applied; try again",
   "inventory.err_restate_merged_part": "{lot} was merged, and a merge result's cost is the sum of its parts, so clearing the cost of one part cannot be carried automatically; correct the merge result's cost instead",
