@@ -39,10 +39,15 @@ async def _merge(client, auth, sources: list[str], **extra) -> str:
     return r.json()["id"]
 
 
-async def _set_cost(client, auth, item_id: str, cost_total, headers=None, key: str | None = None):
-    body = {"fields_changed": {"cost_total": {"old": None, "new": cost_total}}}
+async def _set_cost(client, auth, item_id: str, cost_total, headers=None, key: str | None = None,
+                    scope: str | None = None, field: str = "cost_total"):
+    """Type ``cost_total`` into the item's ``field`` (cost_price: a unit cost), with the
+    correction scope the person chose when one is given."""
+    body = {"fields_changed": {field: {"old": None, "new": cost_total}}}
     if key:
         body["idempotency_key"] = key
+    if scope:
+        body["cost_scope"] = scope
     return await client.patch(f"/items/{item_id}", headers=headers or auth["headers"], json=body)
 
 
@@ -341,22 +346,76 @@ async def _assert_refused(client, session, auth, root: str, watch: list[str], *,
     assert await _count(session, auth) == events
 
 
-@pytest.mark.asyncio
-async def test_split_root_refuses_correction(client, session, auth):
-    item = await _item(client, auth, 100.0, qty=2)
-    r = await client.post(f"/items/{item}/split", headers=auth["headers"],
-                          json={"children": [{"quantity": 1}]})
+async def _split_one(client, auth, lot: str) -> str:
+    r = await client.post(f"/items/{lot}/split", headers=auth["headers"], json={"children": [{"quantity": 1}]})
     assert r.status_code == 200, r.text
-    await _assert_refused(client, session, auth, item, [], fragment="cannot be carried")
+    return r.json()["children"][0]["id"]
 
 
 @pytest.mark.asyncio
-async def test_split_result_refuses_correction(client, session, auth):
+async def test_split_root_carries_its_correction_to_the_part(client, session, auth):
+    """The lot keeps the cost typed for what it holds; the part split off gets the same
+    correction per unit."""
+    item = await _item(client, auth, 100.0, qty=2)
+    part = await _split_one(client, auth, item)
+    r = await _set_cost(client, auth, item, 60.0)
+    assert r.status_code == 200, r.text
+    assert (await _cost(session, auth, item), await _cost(session, auth, part)) == (60.0, 60.0)
+
+
+@pytest.mark.asyncio
+async def test_split_result_shares_the_merged_correction_by_its_split(client, session, auth):
+    """A merge result split later shares a source's correction by the quantities of that split."""
     a, b = await _item(client, auth, 100.0, qty=2), await _item(client, auth, 50.0, qty=2)
     c = await _merge(client, auth, [a, b])
-    r = await client.post(f"/items/{c}/split", headers=auth["headers"], json={"children": [{"quantity": 1}]})
+    part = await _split_one(client, auth, c)
+    r = await _set_cost(client, auth, a, 120.0)
     assert r.status_code == 200, r.text
-    await _assert_refused(client, session, auth, a, [c], fragment="cannot be carried")
+    assert [await _cost(session, auth, x) for x in (a, c, part)] == [120.0, 127.5, 42.5]
+
+
+@pytest.mark.asyncio
+async def test_split_meanwhile_refuses_and_writes_nothing(client, session, auth, monkeypatch):
+    """A part split off the lot after the correction was planned and before its lots were
+    locked is a lot the plan did not see: the correction is refused and nothing is written."""
+    from celerp_inventory import services
+    from celerp_inventory.routes import split_off_child
+
+    item = await _item(client, auth, 100.0, qty=10)
+    await _split_one(client, auth, item)
+    planned = services._restatement
+    calls = []
+
+    async def split_between_plans(session_, company_id, *args, **kwargs):
+        plan = await planned(session_, company_id, *args, **kwargs)
+        if not calls:
+            calls.append(plan)
+            row = await session_.get(Projection, {"company_id": company_id, "entity_id": item})
+            await split_off_child(session_, company_id=company_id, user_id=auth["user_id"], parent_proj=row,
+                                  child_qty=1, action="ship")
+        return plan
+
+    monkeypatch.setattr(services, "_restatement", split_between_plans)
+    events, cost = await _count(session, auth), await _cost(session, auth, item)
+    r = await _set_cost(client, auth, item, 90.0)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["message_key"] == "inventory.err_restate_changed_meanwhile"
+    assert calls, "the correction was never planned"
+    assert await _count(session, auth) == events
+    assert await _cost(session, auth, item) == cost
+
+
+@pytest.mark.asyncio
+async def test_manufacturing_eligibility_unchanged_for_split_lots(client, session, auth):
+    """Manufacturing records a run's final cost only on lots whose cost is all on them or
+    went whole into a merge or sale; a split lot stays outside that, whatever a person may
+    now correct by hand."""
+    from celerp_inventory.services import cost_can_be_restated
+
+    item = await _item(client, auth, 100.0, qty=2)
+    await _split_one(client, auth, item)
+    state = await _state(session, auth, item)
+    assert await cost_can_be_restated(session, auth["company_id"], item, state) is False
 
 
 @pytest.mark.asyncio

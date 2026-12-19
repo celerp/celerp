@@ -13,8 +13,11 @@ from __future__ import annotations
 
 from celerp.accounting_roles import period_locked_refusal
 
+import contextlib
 import uuid
+from dataclasses import dataclass
 from datetime import date, datetime, timezone
+from decimal import Decimal
 
 import pytest
 from sqlalchemy import func, select, text
@@ -66,25 +69,42 @@ async def _trial_balance(session, auth) -> dict[str, float]:
     return {acct: round(v, 2) for acct, v in sorted(totals.items()) if round(v, 2)}
 
 
+@dataclass(frozen=True)
+class Typed:
+    """A cost typed into the cost editor: the field it went into (cost_price: per unit) and
+    the scope the person chose (None: the editor's default)."""
+    value: object
+    field: str = "cost_total"
+    scope: str | None = None
+
+
+async def _correct(client, auth, item_id: str, new_cost, key: str | None = None):
+    typed = new_cost if isinstance(new_cost, Typed) else Typed(new_cost)
+    return await _set_cost(client, auth, item_id, typed.value, key=key, scope=typed.scope, field=typed.field)
+
+
 async def _run(client, session, auth, steps, lot: str, new_cost, at: int) -> tuple[dict, object]:
     """Play the history with the correction inserted before step `at`."""
     ctx: dict = {}
     response = None
     for i, step in enumerate([*steps[:at], EDIT, *steps[at:]]):
         if step == EDIT:
-            response = await _set_cost(client, auth, ctx[lot], new_cost)
+            response = await _correct(client, auth, ctx[lot], new_cost)
         else:
             await step(client, session, auth, ctx)
     return ctx, response
 
 
-async def _oracle(client, session, steps, lot: str, new_cost, *, before: int, late: int | None = None):
+async def _oracle(client, session, steps, lot: str, new_cost, *, before: int, late: int | None = None,
+                  early_cost=None):
     """The correction made late (before step `late`, default after everything) books
-    the same totals as the correction made before step `before`. Returns the late
-    world's (auth, ctx, response)."""
+    the same totals as the correction made before step `before`. ``early_cost`` is what
+    the early correction types when the lot then held more than it does late (the same
+    cost per unit over the whole lot). Returns the late world's (auth, ctx, response)."""
     late = len(steps) if late is None else late
     early_auth, late_auth = await _new_company(session), await _new_company(session)
-    _, early = await _run(client, session, early_auth, steps, lot, new_cost, before)
+    early_cost = new_cost if early_cost is None else early_cost
+    _, early = await _run(client, session, early_auth, steps, lot, early_cost, before)
     assert early.status_code == 200, early.text
     ctx, response = await _run(client, session, late_auth, steps, lot, new_cost, late)
     assert response.status_code == 200, response.text
@@ -141,6 +161,57 @@ def sell(*names: str, doc: str = "doc"):
     return step
 
 
+async def _last_split_child(session, auth, parent: str) -> str:
+    """The part the parent's latest split made (a partial sale splits the sold part off)."""
+    session.expire_all()
+    row = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == parent,
+        LedgerEntry.event_type == "item.split").order_by(LedgerEntry.id.desc()).limit(1))).scalars().one()
+    return row.data["child_ids"][-1]
+
+
+def invoice_part(name: str, qty: float, doc: str = "doc"):
+    """Finalize an invoice for ``qty`` of the lot, on one line."""
+    async def step(client, session, auth, ctx):
+        lot = await _state(session, auth, ctx[name])
+        r = await client.post("/docs", headers=auth["headers"], json={
+            "doc_type": "invoice", "ref_id": f"INV-{uuid.uuid4().hex[:6]}", "total": 500.0,
+            "line_items": [{"sku": lot["sku"], "name": "Lot", "quantity": qty, "unit_price": 500.0 / qty,
+                            "entity_id": ctx[name]}]})
+        assert r.status_code == 200, r.text
+        ctx[doc] = r.json()["id"]
+        assert (await client.post(f"/docs/{ctx[doc]}/finalize", headers=auth["headers"])).status_code == 200
+    return step
+
+
+def sell_part(name: str, qty: float, sold: str, doc: str = "doc"):
+    """Invoice and ship ``qty`` of the lot; the part shipped is ``sold``, the lot keeps the rest."""
+    async def step(client, session, auth, ctx):
+        await invoice_part(name, qty, doc=doc)(client, session, auth, ctx)
+        await _fulfil(client, ctx[doc], auth, ctx[name])
+        ctx[sold] = await _last_split_child(session, auth, ctx[name])
+    return step
+
+
+def split(name: str, *parts: tuple[str, float]):
+    """Split parts (name, quantity) off the lot by hand."""
+    async def step(client, session, auth, ctx):
+        r = await client.post(f"/items/{ctx[name]}/split", headers=auth["headers"],
+                              json={"children": [{"quantity": q} for _, q in parts]})
+        assert r.status_code == 200, r.text
+        for (part, _), child in zip(parts, r.json()["children"]):
+            ctx[part] = child["id"]
+    return step
+
+
+def adjust(name: str, qty: float):
+    """Count the lot by hand to ``qty``."""
+    async def step(client, session, auth, ctx):
+        r = await client.post(f"/items/{ctx[name]}/adjust", headers=auth["headers"], json={"new_qty": qty})
+        assert r.status_code == 200, r.text
+    return step
+
+
 def doc_action(action: str, doc: str = "doc", **body):
     async def step(client, session, auth, ctx):
         r = await client.post(f"/docs/{ctx[doc]}/{action}", headers=auth["headers"], json=body)
@@ -183,10 +254,12 @@ def manual_inventory_je(amount: float):
 # carried no cost of goods sold, which was posted at fulfillment (or later, by
 # the one-time backfill).
 
-def legacy_invoice(*names: str, doc: str = "doc"):
-    """An invoice finalized the way releases before COGS-at-finalize did."""
+def legacy_invoice(*names: str, doc: str = "doc", part: float | None = None):
+    """An invoice finalized the way releases before COGS-at-finalize did (of ``part`` of
+    the one lot named when given)."""
     async def step(client, session, auth, ctx):
-        await invoice(*names, doc=doc)(client, session, auth, ctx)
+        issue = invoice(*names, doc=doc) if part is None else invoice_part(names[0], part, doc=doc)
+        await issue(client, session, auth, ctx)
         je_id = f"je:auto:{ctx[doc]}:fin"
         row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": je_id})
         cogs_free = [e for e in row.state["entries"] if e["account"] not in _COGS_ACCOUNTS]
@@ -251,7 +324,7 @@ async def _snapshot(session, auth) -> tuple:
 
 async def _refused(client, session, auth, item_id: str, new_cost, *fragments: str):
     before = await _snapshot(session, auth)
-    r = await _set_cost(client, auth, item_id, new_cost)
+    r = await _correct(client, auth, item_id, new_cost)
     assert r.status_code == 409, r.text
     for fragment in fragments:
         assert fragment in refusal_text(r.json()["detail"]), r.json()["detail"]
