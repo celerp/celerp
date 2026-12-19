@@ -987,18 +987,21 @@ async def test_legacy_invoice_partial_sale_correction(client, session):
 
 
 @pytest.mark.asyncio
-async def test_split_correction_with_accounting_off(client, session):
-    """With Accounting off the correction reaches the part split off the lot and posts
-    nothing. (A sale is not possible there: an invoice needs the lot's inventory account.)"""
+@pytest.mark.parametrize("moved", ["split", "decreased"])
+async def test_split_correction_with_accounting_off(client, session, moved):
+    """With Accounting off the correction reaches the part split off the lot, or passes a
+    decrease by hand, and posts nothing. (A sale is not possible there: an invoice needs
+    the lot's inventory account.)"""
     auth = await _new_company(session)
     await _without_accounting(session, auth)
     ctx: dict = {}
     await make("a", 100.0, qty=10)(client, session, auth, ctx)
-    await split("a", ("a1", 2))(client, session, auth, ctx)
+    await (split("a", ("a1", 2)) if moved == "split" else adjust("a", 8))(client, session, auth, ctx)
     journals = await _count_journals(session, auth)
     r = await _correct(client, auth, ctx["a"], 96.0)
     assert r.status_code == 200, r.text
-    assert await _costs(session, auth, ctx, "a", "a1") == [96.0, 24.0]
+    assert await _costs(session, auth, ctx, *(("a", "a1") if moved == "split" else ("a",))) == (
+        [96.0, 24.0] if moved == "split" else [96.0])
     assert await _count_journals(session, auth) == journals
 
 
