@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import LOT_ACCOUNT_FIELD, SCHEMA_KEY, AccountRole, Refused, refusal
 from celerp.connectors.ownership import PRODUCT_CHANNEL_PLATFORMS
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
-from celerp.events.engine import emit_event, find_event_by_idempotency
+from celerp.events.engine import emit_event, find_event_by_idempotency, request_fingerprint
 from celerp.importers.results import BatchImportResult as _BatchImportResult, ImportOutcome, record_refused
 from celerp.importers.schema import IMPORT_ITEM_STATUSES
 from celerp.inventory_codes import (
@@ -1281,8 +1281,7 @@ COST_SCOPES = ("retrospective", "remaining")
 def cost_request_digest(entity_id: str, event_type: str, request: dict) -> str:
     """The identity of a cost change as it was asked for, bound to its idempotency key in
     the event's metadata, so a key already used is never answered for a different change."""
-    return hashlib.sha256(json.dumps([entity_id, event_type, request], sort_keys=True, default=str)
-                          .encode()).hexdigest()
+    return request_fingerprint([entity_id, event_type, request])
 
 
 async def restate_item_cost(
