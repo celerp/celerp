@@ -5629,10 +5629,11 @@ def _inventory_empty_state(p: dict, settings: dict, role: str) -> FT:
         return Div(empty_state_cta(t("inventory.no_status_items", status=label.lower())), id="data-table")
     if active_q:
         return Div(empty_state_cta(t("inventory.no_results_for", q=active_q)), id="data-table")
-    if any(p.get(k) for k in _FILTER_BAR_PARAMS):
-        rest = {k: v for k, v in _base_state(p).items() if k not in _FILTER_BAR_PARAMS}
+    # Any other filter in the URL (the bar's, a column's, a contact's goods, a source) found nothing.
+    shown = {k: v for k, v in _base_state(p).items() if k in ("sort", "dir", "per_page", "cols")}
+    if shown != _base_state(p):
         return Div(empty_state_cta(t("msg.no_results"), t("acct.filter_clear"),
-                                   "/inventory" + (f"?{urlencode(rest)}" if rest else "")), id="data-table")
+                                   "/inventory" + (f"?{urlencode(shown)}" if shown else "")), id="data-table")
     can_add = role_has_permission(settings, role, "edit_inventory")
     can_import = role_has_permission(settings, role, "import_export_data")
     more = (A(import_icon(), t("inventory.import_from_csv"), href="/inventory/import",

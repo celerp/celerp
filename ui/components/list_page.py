@@ -188,6 +188,7 @@ def list_selection_line(sums: list[tuple], *, money: bool = False, currency: str
     spec = [{"field": s[0], "label": s[1], **({"unit": s[2], "units": units or {}} if len(s) > 2 else {}),
              **({"money": True} if money else {})} for s in sums]
     # Money is shown as fmt_money shows it: the currency's symbol and decimal places.
-    money_fmt = {"data_symbol": currency_symbol(currency), "data_dp": str(currency_dp(currency or "USD"))} if money else {}
+    money_fmt = {"data_symbol": currency_symbol(currency), "data_dp": str(currency_dp(currency or "USD")),
+                 "data_unvalued": t("chip.not_in_totals", lang)} if money else {}
     return Span(hidden=True, cls="doc-summary list-footer-selected", aria_live="polite",
                 data_n=t("label.n_selected", lang), data_sums=json.dumps(spec), **money_fmt)

@@ -3,6 +3,8 @@
 """List cards, inventory filters and empty states agree with the rows they describe."""
 from __future__ import annotations
 
+import re
+
 import pytest
 from fasthtml.common import to_xml
 
@@ -28,11 +30,14 @@ def test_valid_until_is_edited_as_a_date():
     assert "valid_until" in docs._LIST_DATE_FIELDS
 
 
-def test_a_selection_marks_rows_in_another_currency():
+def test_a_selection_adds_up_in_the_company_currency():
+    """As the cards: at the document's own rate, and out of the totals when it has none."""
     rows = [{"entity_id": "doc:1", "doc_type": "invoice", "total": "10", "currency": "USD"},
-            {"entity_id": "doc:2", "doc_type": "invoice", "total": "10", "currency": "EUR"}]
+            {"entity_id": "doc:2", "doc_type": "invoice", "total": "10", "currency": "EUR", "conversion_rate": 1.5},
+            {"entity_id": "doc:3", "doc_type": "invoice", "total": "10", "currency": "EUR"}]
     html = to_xml(docs._doc_table(rows, doc_type="invoice", currency="USD"))
-    assert html.count("data-foreign") == 1
+    assert re.findall(r'data-total="([^"]*)"', html) == ["10.0", "15.0", "0.0"]
+    assert html.count("data-unvalued") == 1
 
 
 def test_the_filter_bar_keeps_several_values_of_one_column():
@@ -43,7 +48,7 @@ def test_the_filter_bar_keeps_several_values_of_one_column():
         assert label is None or f">{label}<" in html
 
 
-@pytest.mark.parametrize("key", ["min_price", "max_qty", "category", "location_id"])
+@pytest.mark.parametrize("key", ["min_price", "max_qty", "category", "location_id", "on_memo_to", "source", "skus"])
 def test_no_match_never_reads_as_an_empty_inventory(key):
     html = to_xml(inv._inventory_empty_state({key: "1"}, {}, "owner"))
     assert "No items in inventory" not in html and "Clear" in html and 'href="/inventory"' in html

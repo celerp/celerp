@@ -592,8 +592,7 @@
       var by = {};
       rows.forEach(function (r) {
         var v = parseFloat(r[s.field]);
-        // A row in another currency is left out, as the status cards' totals leave it out.
-        if (!isFinite(v) || !v || (s.money && r.foreign)) return;
+        if (!isFinite(v) || !v) return;
         var unit = s.unit ? (r[s.unit] || '') : '';
         by[unit] = (by[unit] || 0) + v;
       });
@@ -602,6 +601,8 @@
         parts.push(label + ': ' + (s.money ? money(by[unit], sel) : amount(by[unit])));
       });
     });
+    var unvalued = rows.filter(function (r) { return r.unvalued; }).length;
+    if (unvalued && sel.dataset.unvalued) parts.push(sel.dataset.unvalued.replace('{n}', unvalued));
     sel.replaceChildren.apply(sel, parts.map(function (p) {
       var s = document.createElement('span'); s.className = 'doc-summary-item'; s.textContent = p; return s;
     }));

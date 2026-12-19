@@ -58,3 +58,12 @@ def test_returned_goods_nobody_can_trace_show_no_figure():
            "line_items": [{"sku": "A", "name": "Ring", "quantity": 4, "quantity_received": 4}]}
     html = to_xml(_line_balance_section(doc))
     assert html.count("cell-empty") == 4 and "doc-line-balance\">" not in html.replace('id="doc-line-balance">', "")
+
+
+def test_a_freight_line_never_blanks_the_goods_returned():
+    doc = {"doc_type": "purchase_order", "status": "partial_returned", "returned_items": [{"quantity_returned": 3}],
+           "line_items": [{"sku": "R", "name": "Ring", "quantity": 10, "quantity_received": 10,
+                           "quantity_sent_back": 3, "quantity_brought_in": 10},
+                          {"name": "Freight", "receive_as": "expense", "quantity": 1, "quantity_received": 1}]}
+    html = to_xml(_line_balance_section(doc))
+    assert "cell-empty" not in html and 'class="doc-line-balance"' in html

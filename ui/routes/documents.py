@@ -45,7 +45,7 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_overdue_document, is_owed, outstanding_balance
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
-from celerp.services.money import (currency_dp, document_line_amount, money_text, money_total, own_currency, rate_dp, round_money,
+from celerp.services.money import (currency_dp, doc_rate, document_line_amount, money_text, money_total, own_currency, rate_dp, round_money,
                                    round_rate, to_decimal, to_float)
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
 from celerp.tax_regimes import (default_line_taxes, holds_tax, legacy_line_taxes, line_tax, line_tax_unset,
@@ -1194,10 +1194,12 @@ def _line_balance_section(doc: dict) -> FT | str:
 
     def sent_back(li: dict) -> float | None:
         """What the line sent back, in its own unit: the API traces it in stock units. None when
-        goods went back but cannot be traced to this line."""
+        goods went back but cannot be traced to this line; an expense or asset line never sends
+        any back."""
         back = li.get("quantity_sent_back")
         if back is None:
-            return None if doc.get("returned_items") and num(li.get("quantity_received")) else 0.0
+            untraced = doc.get("returned_items") and num(li.get("quantity_received")) and line_receive_kind(li) == "stock"
+            return None if untraced else 0.0
         came = num(li.get("quantity_brought_in"))
         return round(num(back) * num(li.get("quantity_received")) / came, 6) if came else num(back)
 
@@ -6190,6 +6192,18 @@ def setup_routes(app):
         return _writeoff_display_cell(entity_id, line_id, field, value, opts, labels)
 
 
+def _selection_rate(doc: dict, currency: str | None) -> float | None:
+    """The rate a selected document's amounts are added up at in the company currency; None when
+    it has none that can be used."""
+    if not currency:
+        return 1.0
+    try:
+        rate = doc_rate(doc, currency)
+    except (ArithmeticError, TypeError, ValueError):
+        return None
+    return None if rate is None else float(rate)
+
+
 def _doc_table(
     docs: list[dict],
     sort: str = "date",
@@ -6255,15 +6269,18 @@ def _doc_table(
         total_amount = d.get("total")
         outstanding_amount = d.get("amount_outstanding")
         outstanding = to_float(outstanding_amount or 0)
+        # In the company currency, as the status cards value it; a row with no usable rate is
+        # left out of the selection's totals, which then say so.
+        rate = _selection_rate(d, currency)
         checkbox_td = [Td(Input(type="checkbox", cls="doc-row-select", value=eid, data_list_row="1",
                      # What the row shows, for the footer's selected totals (GEN-069).
-                     data_total=str(to_float(total_amount or 0)),
-                     **({"data_foreign": "1"} if d.get("currency") and currency and d["currency"] != currency else {}),
+                     data_total=str(to_float(total_amount or 0) * (rate or 0)),
+                     **({"data_unvalued": "1"} if rate is None else {}),
                      data_contact_id=d.get("contact_id") or "",
                      # Consignee identity for the bulk-ship mixed-customer check;
                      # mirrors how the API groups (id first, typed name as fallback).
                      data_contact_key=d.get("contact_id") or d.get("contact_name") or d.get("customer_name") or "",
-                     data_outstanding=str(outstanding)),
+                     data_outstanding=str(outstanding * (rate or 0))),
                      cls="col-checkbox")] if show_checkboxes else []
         money_tds = [] if no_money else [
             Td(format_value(total_amount, "money", currency), cls="cell--number"),
