@@ -41164,5 +41164,18 @@
     "tests/test_l10n_tax_returns.py::test_return_boxes_hold_the_discounted_base_of_each_rate[flat-200.0]": 0.6542627289891243,
     "tests/test_l10n_tax_returns.py::test_return_boxes_hold_the_discounted_base_of_each_rate[percentage-10.0]": 0.34107498900266364,
     "tests/test_tax_legacy_upgrade.py::test_migration_moves_a_withholding_held_as_a_header_tax_rate[0.0-970.0-30.0]": 0.11223795003024861,
-    "tests/test_tax_legacy_upgrade.py::test_migration_moves_a_withholding_held_as_a_header_tax_rate[100.0-873.0-27.0]": 0.08749546197941527
+    "tests/test_tax_legacy_upgrade.py::test_migration_moves_a_withholding_held_as_a_header_tax_rate[100.0-873.0-27.0]": 0.08749546197941527,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_company_written_from_a_copy_files_no_period_it_holds_whatever_route_wrote_it[books changed]": 2.829287125990959,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_company_written_from_a_copy_files_no_period_it_holds_whatever_route_wrote_it[manual return]": 2.4735520289686974,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_company_written_from_a_copy_files_no_period_it_holds_whatever_route_wrote_it[replaced]": 3.1678978560084943,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_company_written_from_a_copy_files_no_period_it_holds_whatever_route_wrote_it[timezone changed]": 2.5529237870068755,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_company_written_from_a_copy_files_no_period_it_holds_whatever_route_wrote_it[unfinished period]": 2.521927187946858,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restored_return_says_why_it_files_elsewhere_whatever_else_it_lists[False]": 2.9603018789784983,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_restored_return_says_why_it_files_elsewhere_whatever_else_it_lists[True]": 3.0664704060181975,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[accepted]": 2.1888290130300447,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[amendment unanswered]": 2.1155943410121836,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[copied twice]": 2.91967330002808,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[filing unanswered]": 1.982535488990834,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[rejected]": 2.0674461989838164,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_submission_sent_again_after_a_restore_answers_the_one_it_made_and_sends_nothing[system recovery]": 2.9526584769773763
 }
