@@ -109,3 +109,31 @@ def test_contact_and_asset_pages_keep_to_the_detail_width(page, ui_server, api, 
         assert width <= 1040 + 56 + 1, (path, width)
         _open(page, ui_server, path, 390, 844)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), path
+
+
+def test_a_search_shows_its_results_from_the_top_of_the_box(page, ui_server, api):
+    """The planning board's search swaps the table inside its scroll box, which stays: a reader
+    scrolled down the board sees the new results from their first row, not from the old offset."""
+    def add(path, body):
+        r = api.post(path, json=body)
+        assert r.status_code in (200, 201), r.text
+        return r.json()["id"]
+
+    made = add("/items", {"status": "available", "sku": "TOP-RING", "name": "Top ring", "quantity": 0,
+                          "sell_by": "piece"})
+    metal = add("/items", {"status": "available", "sku": "TOP-GOLD", "name": "Top gold", "quantity": 100,
+                           "sell_by": "piece", "inventory_type": "component"})
+    r = api.put(f"/manufacturing/items/{made}/recipe", json={
+        "output_qty": 1, "components": [{"item_id": metal, "quantity": 1}], "labor": [], "overhead": []})
+    assert r.status_code == 200, r.text
+    for _ in range(40):
+        doc = add("/docs", {"doc_type": "invoice", "total": 10, "line_items": [
+            {"item_id": made, "sku": "TOP-RING", "name": "Top ring", "quantity": 1, "unit_price": 10}]})
+        assert api.post(f"/docs/{doc}/finalize").status_code in (200, 201)
+    _open(page, ui_server, "/manufacturing")
+    page.wait_for_selector("[data-list-fill] .table-scroll-wrap.rows-scroll", timeout=10000)
+    box = "document.querySelector('[data-list-fill] .table-scroll-wrap')"
+    assert page.evaluate(f"({box}.scrollTop = 600, {box}.scrollTop)") == 600
+    with page.expect_response(lambda r: "/manufacturing/to-make-search" in r.url):
+        page.locator("#search-input").fill("TOP-RING")
+    page.wait_for_function(f"{box}.classList.contains('rows-scroll') && {box}.scrollTop === 0", timeout=5000)

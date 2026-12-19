@@ -532,6 +532,13 @@
   }
   document.addEventListener('DOMContentLoaded', later);
   window.addEventListener('resize', later);
+  // A search's results start at their first row, also where the box outlives the swap (the
+  // planning board and the work orders swap the table inside it).
+  document.addEventListener('htmx:afterSwap', function (ev) {
+    var by = ev.detail.requestConfig && ev.detail.requestConfig.elt;
+    if (!by || !by.matches('.search-input')) return;
+    document.querySelectorAll('[data-list-fill] .table-scroll-wrap').forEach(function (w) { w.scrollTop = 0; });
+  });
   document.addEventListener('htmx:afterSettle', later);
   if (roomy && roomy.addEventListener) roomy.addEventListener('change', later);
 
