@@ -389,11 +389,10 @@ def classified(document: dict, settings: dict) -> dict:
     its code, its rate and share), on a line, the shipping or the document, under the company's
     one purchase code that charges the same tax on the issue date: the same rate, a 0% rate too,
     under the category the file states, on the same share of the amount (matching_tax,
-    en16931.categories_of). A code is taken only when it charges the tax as declared: never a
-    compound code (a declared tax is charged on the amount alone), and only while the document
-    still computes the figures it was received with (its groups, tax, total and what is withheld),
-    so a code made compound, withholding, or otherwise charging differently books nothing apart
-    from the file. A tax no
+    en16931.categories_of). A code is taken exactly when the document still computes the figures
+    it was received with under it (its groups, tax, total and what is withheld), whatever the
+    code's shape: a compound or reordered code that charges the same figures is taken, and a code
+    that would charge other figures books nothing apart from the file. A tax no
     code charges that way, or several do, keeps the supplier's category and no code id, for the
     user to pick on the draft. Only a document read from an e-invoice states its groups
     (STATED_TAXES_FIELD) and its taxes' categories; a shared document's taxes are the sender's
@@ -416,10 +415,7 @@ def classified(document: dict, settings: dict) -> dict:
                                  categories_of(str(tax.get("code") or "")), tax_share(tax.get("base_fraction")))
             if match is None:
                 continue
-            snapshot = line_tax(match, day, "purchase")
-            if snapshot.get("is_compound"):
-                continue
-            taxes[i] = snapshot
+            taxes[i] = line_tax(match, day, "purchase")
             try:
                 held = _figures(out) == declared
             except HTTPException:
