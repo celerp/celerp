@@ -1108,7 +1108,11 @@ _INFO_TIP_JS = """
     else place();
   }
   function tipOf(e) { return e.target && e.target.closest ? e.target.closest('[data-tip]') : null; }
-  document.addEventListener('mouseover', function(e) { var t = tipOf(e); if (t && t !== owner) show(t); });
+  document.addEventListener('mouseover', function(e) {
+    var t = tipOf(e), a = document.activeElement;
+    // Not over a field being edited inside the cell the tip explains.
+    if (t && t !== owner && !(a !== t && t.contains(a))) show(t);
+  });
   document.addEventListener('mouseout', function(e) {
     var t = tipOf(e);
     if (t && t === owner && !t.contains(e.relatedTarget) && document.activeElement !== t) hide();

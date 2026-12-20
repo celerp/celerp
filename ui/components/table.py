@@ -191,6 +191,8 @@ def status_cards(cards: list[dict], base_url: str, active_status: str | None = N
     "All" card (status=None/"") is prepended unless show_all_card=False.
     total_override: if provided, the "All" card shows this count instead of summing cards.
     """
+    any_total = any(c.get("total") is not None for c in cards)
+
     def _card(label: str, count: int, total: float | None, status: str | None, color: str, href_override: str | None = None, active_key: str | None = None, title: str | None = None) -> FT:
         _cmp = active_key if active_key is not None else (status or "")
         is_active = (active_status or "") == _cmp
@@ -208,6 +210,8 @@ def status_cards(cards: list[dict], base_url: str, active_status: str | None = N
         ]
         if total is not None:
             inner.append(Span(fmt_money(total, currency), cls="status-card-total"))
+        elif any_total:  # an empty line keeps the row's counts level
+            inner.append(Span("\u00a0", cls="status-card-total", aria_hidden="true"))
         card = A(*inner, href=safe_url(href), cls=cls, **({"data_tip": title} if title else {}))
         if is_active:
             # Set after the class so the card's markup still opens href, class (pages and tests read it so).

@@ -7,7 +7,7 @@ from __future__ import annotations
 from bs4 import BeautifulSoup
 from fasthtml.common import Img, Td, to_xml
 
-from ui.components.table import searchable_select, shows_empty
+from ui.components.table import searchable_select, shows_empty, status_cards
 from ui.routes.documents import _doc_filters, _list_filters
 
 
@@ -35,3 +35,10 @@ def test_the_link_beside_a_picker_has_a_name():
 
 def test_a_picture_is_not_an_empty_field():
     assert shows_empty(Td("--")) and not shows_empty(Td(Img(src="/x.png")))
+
+
+def test_counts_stay_level_when_only_some_cards_have_a_total():
+    cards = [{"label": "Open", "count": 2, "total": 5.0, "status": "open"}]
+    row = _soup(status_cards(cards, "/x"))
+    assert [len(c.select(".status-card-total")) for c in row.select(".status-card")] == [1, 1]
+    assert not _soup(status_cards([{"label": "A", "count": 1, "status": "a"}], "/x")).select(".status-card-total")
