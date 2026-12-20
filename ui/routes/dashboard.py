@@ -1021,7 +1021,7 @@ async def _getting_started_card(token: str, settings: dict, role: str) -> FT | N
     # One line until it is opened; the close button is beside it, never inside the summary.
     return Div(
         Details(
-            Summary(icon("chevron-right"), t("dashboard.getting_started_title"), cls="getting-started-title"),
+            Summary(icon("chevron-down"), t("dashboard.getting_started_title"), cls="getting-started-title"),
             P(t("dashboard.getting_started_from_spreadsheet"), cls="getting-started-lead"),
             Div(*links, cls="getting-started-links"),
             _getting_started_ai_line(settings, role),

@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from .inline_edit import open_item_menu
 
 pytestmark = pytest.mark.browser
 
@@ -86,6 +87,7 @@ def test_components_filter_tab_and_split_box_layout(page, ui_server, api):
     # Item 4: on a splittable item, the split card renders the shared split table
     # (mother row + child row + add-child button + Confirm), the same UI as bulk split.
     page.goto(f"{ui_server}/inventory/{item}?tab=details", wait_until="domcontentloaded")
+    open_item_menu(page, "Split")
     page.wait_for_selector(".action-card .split-preview-table", timeout=10000)
     form = page.locator(".action-card form:has(.split-preview-table)")
     assert form.locator(".mother-qty-input").count() == 1, "editable mother row must render"

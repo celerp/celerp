@@ -778,7 +778,6 @@
   "inv.additional_product_image": "Imagem adicional do produto",
   "inv.archive": "Arquivar",
   "inv.writeoff": "Dar baixa",
-  "inv.back_to_inventory": "Voltar ao inventário",
   "inv.batch_split": "Divisão em lote",
   "inv.configure_measurement_units_available_for_inventor": "Configure unidades de medida disponíveis para itens de inventário. Clique em Etiqueta ou Decimais para editar.",
   "inv.create_template": "Criar modelo",
@@ -2808,7 +2807,6 @@
   "inventory.status_on_memo": "Em nota",
   "inventory.status_reserved": "Reservado",
   "inventory.step_gone_reload": "Esta etapa não existe mais. Selecione Tentar novamente.",
-  "inventory.tab_activity": "Atividade",
   "inventory.th_component": "Componente",
   "inventory.th_component_sku": "SKU do componente",
   "inventory.th_cost_total": "Custo total",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "Linha {n}: {field} ultrapassa os {limit} caracteres que pode conter.",
   "acct.recon_block_header_too_long": "{field} ultrapassa os {limit} caracteres que pode conter.",
   "ai.err_file_not_found": "O Celerp não conseguiu encontrar este arquivo. Ele pode ter sido removido. Envie-o novamente.",
-  "bank.list_title": "Contas bancárias",
   "bank.list_intro": "Abra uma conta bancária para ver os lançamentos dos extratos ou arraste um novo extrato para a página dessa conta.",
   "bank.page_title": "Linhas bancárias: {bank}",
   "bank.page_intro": "Cada linha dos extratos deste banco, agrupada por quem recebeu o dinheiro ou de quem ele veio. Marque os grupos cuja sugestão está correta e lance-os, ou responda a cada linha individualmente.",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "Faturas vencidas",
   "contacts.card_unpaid_bills": "Contas a pagar",
   "contacts.card_overdue_bills": "Contas vencidas",
-  "activity.actor_system": "Sistema"
+  "activity.actor_system": "Sistema",
+  "inventory.empty_fields": "Campos vazios ({n})",
+  "inventory.tip_split": "Dividir este estoque em lotes menores",
+  "inventory.tip_duplicate": "Criar um novo item em rascunho com os mesmos dados",
+  "inventory.tip_more": "Arquivar, devolver e outras ações"
 }

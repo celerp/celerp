@@ -432,7 +432,7 @@
     if (!list && key) show(root, key);
     document.querySelectorAll('.detail-view-toggle').forEach(function (b) {
       var t = list ? b.dataset.titleTabs : b.dataset.titleList;
-      b.title = t; b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', list ? 'true' : 'false');
+      b.dataset.tip = t; b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', list ? 'true' : 'false');
     });
     if (keepPlace && list && key) {
       var pane = root.querySelector('#dv-pane-' + key);
@@ -654,7 +654,11 @@
     if (menu.getBoundingClientRect().right > document.documentElement.clientWidth) menu.classList.add('doc-more-menu--end');
   }, true);
   document.addEventListener('click', function (ev) {
-    document.querySelectorAll('.doc-more[open]').forEach(function (d) { if (!d.contains(ev.target)) close(d); });
+    // The path as it was when clicked: the click may have redrawn its own button. Answering a
+    // dialog the menu opened leaves the menu as it is.
+    if (ev.target.closest && ev.target.closest('dialog')) return;
+    var path = ev.composedPath();
+    document.querySelectorAll('.doc-more[open]').forEach(function (d) { if (!path.includes(d)) close(d); });
   });
   document.addEventListener('keydown', function (ev) {
     // A dialog opened from the menu takes Escape first, and so does a field that handles it

@@ -778,7 +778,6 @@
   "inv.additional_product_image": "صورة منتج إضافية",
   "inv.archive": "أرشفة",
   "inv.writeoff": "شطب",
-  "inv.back_to_inventory": "العودة إلى المخزون",
   "inv.batch_split": "تقسيم دفعي",
   "inv.configure_measurement_units_available_for_inventor": "تكوين وحدات القياس المتاحة لعناصر المخزون. انقر فوق التسمية أو الكسور العشرية للتحرير.",
   "inv.create_template": "إنشاء قالب",
@@ -2808,7 +2807,6 @@
   "inventory.status_on_memo": "في المذكرة",
   "inventory.status_reserved": "محجوز",
   "inventory.step_gone_reload": "لم تعد هذه الخطوة موجودة. اختر إعادة المحاولة.",
-  "inventory.tab_activity": "النشاط",
   "inventory.th_component": "المكون",
   "inventory.th_component_sku": "رمز SKU للمكون",
   "inventory.th_cost_total": "إجمالي التكلفة",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "السطر {n}: {field} أطول من {limit} حرفًا يمكن حفظها.",
   "acct.recon_block_header_too_long": "{field} أطول من {limit} حرفًا يمكن حفظها.",
   "ai.err_file_not_found": "لم يتمكن برنامج Celerp من العثور على هذا الملف. ربما تم حذفه. يرجى إعادة تحميله.",
-  "bank.list_title": "الحسابات المصرفية",
   "bank.list_intro": "افتح حسابًا بنكيًا لعرض حركات كشف الحساب، أو اسحب كشفًا جديدًا وأفلته في صفحته.",
   "bank.page_title": "حركات الحساب البنكي: {bank}",
   "bank.page_intro": "كل سطر من كشوف هذا البنك، مصنف حسب الجهة التي ذهبت إليها الأموال أو جاءت منها. حدد المجموعات التي يكون اقتراحها صحيحاً ورحِّلها، أو أجب عن سطر واحد بمفرده.",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "فواتير متأخرة",
   "contacts.card_unpaid_bills": "فواتير موردين غير مدفوعة",
   "contacts.card_overdue_bills": "فواتير موردين متأخرة",
-  "activity.actor_system": "النظام"
+  "activity.actor_system": "النظام",
+  "inventory.empty_fields": "الحقول الفارغة ({n})",
+  "inventory.tip_split": "تقسيم هذا المخزون إلى دفعات أصغر",
+  "inventory.tip_duplicate": "إنشاء صنف مسودة جديد بنفس التفاصيل",
+  "inventory.tip_more": "الأرشفة والإرجاع وإجراءات أخرى"
 }

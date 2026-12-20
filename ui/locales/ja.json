@@ -778,7 +778,6 @@
   "inv.additional_product_image": "追加商品画像",
   "inv.archive": "アーカイブ",
   "inv.writeoff": "除却",
-  "inv.back_to_inventory": "在庫に戻る",
   "inv.batch_split": "一括分割",
   "inv.configure_measurement_units_available_for_inventor": "在庫品目に使用できる測定単位を構成します。編集するには、「ラベル」または「小数点」をクリックします。",
   "inv.create_template": "テンプレートの作成",
@@ -2808,7 +2807,6 @@
   "inventory.status_on_memo": "委託中",
   "inventory.status_reserved": "予約済み",
   "inventory.step_gone_reload": "この手順はもう存在しません。「再試行」を選んでください。",
-  "inventory.tab_activity": "アクティビティ",
   "inventory.th_component": "コンポーネント",
   "inventory.th_component_sku": "コンポーネント SKU",
   "inventory.th_cost_total": "コスト合計",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "行 {n}: {field} が保存できる {limit} 文字を超えています。",
   "acct.recon_block_header_too_long": "{field} が保存できる {limit} 文字を超えています。",
   "ai.err_file_not_found": "Celerpはこのファイルを見つけることができませんでした。削除された可能性があります。再度アップロードしてください。",
-  "bank.list_title": "銀行口座",
   "bank.list_intro": "銀行口座を開いて明細を確認するか、そのページに新しい明細をドロップしてください。",
   "bank.page_title": "銀行明細の取引: {bank}",
   "bank.page_intro": "この銀行の明細書の各行を、お金の支払先または入金元ごとにグループ分けしています。提案が正しいグループにチェックを入れて記帳するか、各行に個別に回答してください。",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "期限超過の請求書",
   "contacts.card_unpaid_bills": "未払いの仕入請求書",
   "contacts.card_overdue_bills": "期限超過の仕入請求書",
-  "activity.actor_system": "システム"
+  "activity.actor_system": "システム",
+  "inventory.empty_fields": "空の項目 ({n})",
+  "inventory.tip_split": "この在庫を小さなロットに分割します",
+  "inventory.tip_duplicate": "同じ内容で新しい下書き品目を作成します",
+  "inventory.tip_more": "アーカイブ、返品、その他の操作"
 }

@@ -834,7 +834,6 @@
   "inv.active_batch": "ንቁ ስብስብ፦ ",
   "inv.additional_product_image": "ተጨማሪ የምርት ምስል",
   "inv.archive": "ወደ ማህደር አስገባ",
-  "inv.back_to_inventory": "ወደ ክምችት ተመለስ",
   "inv.batch_split": "የስብስብ ክፍፍል",
   "inv.configure_measurement_units_available_for_inventor": "ለክምችት ዕቃዎች የሚገኙ የመለኪያ አሃዶችን ያዋቅሩ። ለማስተካከል መለያ ወይም አስርዮሽ ላይ ጠቅ ያድርጉ።",
   "inv.create_template": "አብነት ፍጠር",
@@ -3036,7 +3035,6 @@
   "inventory.status_on_memo": "በማስታወሻ ላይ",
   "inventory.status_reserved": "የተጠበቀ",
   "inventory.step_gone_reload": "ይህ ደረጃ ከአሁን በኋላ የለም። እንደገና ሞክር ይምረጡ።",
-  "inventory.tab_activity": "እንቅስቃሴ",
   "inventory.th_component": "አካል",
   "inventory.th_component_sku": "አካል SKU",
   "inventory.th_cost_total": "ወጪ ጠቅላላ",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "መስመር {n}: {field} ሊይዘው ከሚችለው {limit} ቁምፊ በላይ ረጅም ነው።",
   "acct.recon_block_header_too_long": "{field} ሊይዘው ከሚችለው {limit} ቁምፊ በላይ ረጅም ነው።",
   "ai.err_file_not_found": "Celerp ይህንን ፋይል ማግኘት አልቻለም። ተወግዶ ሊሆን ይችላል። እንደገና ይስቀሉት።",
-  "bank.list_title": "የባንክ ሂሳቦች",
   "bank.list_intro": "የባንክ ሂሳብ መግለጫ መስመሮችን ለማየት ሂሳቡን ይክፈቱ፣ ወይም አዲስ መግለጫ በዚያ ገጽ ላይ ይስቀሉ።",
   "bank.page_title": "የባንክ መስመሮች፡ {bank}",
   "bank.page_intro": "ከዚህ ባንክ መግለጫዎች ውስጥ ያለው እያንዳንዱ መስመር፣ ገንዘቡ ወደ ማን እንደሄደ ወይም ከማን እንደመጣ በቡድን ተመድቧል። ጥቆማቸው ትክክል የሆኑ ቡድኖችን ምልክት ያድርጉ እና ያስፍሯቸው፣ ወይም መስመርን በተናጠል ይመልሱ።",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "ጊዜ ያለፈባቸው ደረሰኞች",
   "contacts.card_unpaid_bills": "ያልተከፈሉ የአቅራቢ ሂሳቦች",
   "contacts.card_overdue_bills": "ጊዜ ያለፈባቸው የአቅራቢ ሂሳቦች",
-  "activity.actor_system": "ስርዓት"
+  "activity.actor_system": "ስርዓት",
+  "inventory.empty_fields": "ባዶ መስኮች ({n})",
+  "inventory.tip_split": "ይህን ክምችት ወደ ትናንሽ ክፍሎች ይክፈሉ",
+  "inventory.tip_duplicate": "በተመሳሳይ ዝርዝሮች አዲስ ረቂቅ ዕቃ ይፍጠሩ",
+  "inventory.tip_more": "ወደ ማህደር ማስገባት፣ መመለስ እና ሌሎች ተግባራት"
 }

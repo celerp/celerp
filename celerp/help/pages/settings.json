@@ -6,7 +6,7 @@
   "routes": ["/settings/general?tab=password", "/settings/menu"],
   "permission": null,
   "order": 1,
-  "checked": "163064400693a47473e7673fbee14b070de65ede39c431576c81175baf3aa309",
+  "checked": "e7ec2a0c5f3a094f431c457d10b9c1864fa2942af2184d4454de8555fa408456",
   "steps": [
     {
       "text": "Open {settings} from the sidebar footer. Every signed-in role can use this page's Password tab to set a new one, entering it twice as {confirm}; admins also see Company, Users and Backup tabs here, and the owner also sees {menu}, where they choose what the sidebar offers.",

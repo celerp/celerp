@@ -52,8 +52,8 @@ def test_renamed_price_column_label_is_user_data():
 
 
 def test_valuation_chips_translate_system_price_lists():
-    from ui.routes.inventory import _valuation_bar
-    bar = _in_lang("de", lambda: _valuation_bar(
+    from ui.routes.inventory import _inventory_totals
+    bar = _in_lang("de", lambda: _inventory_totals(
         {"item_count": 3, "price_totals": {"Retail": 10, "Cost": 4, "VIP": 7}}, "USD", "de"))
     html = str(bar)
     assert "Einzelhandel:" in html and "Kosten:" in html and "VIP:" in html

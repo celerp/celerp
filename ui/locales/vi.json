@@ -778,7 +778,6 @@
   "inv.additional_product_image": "Hình ảnh sản phẩm bổ sung",
   "inv.archive": "Lưu trữ",
   "inv.writeoff": "Xóa sổ",
-  "inv.back_to_inventory": "Quay lại hàng tồn kho",
   "inv.batch_split": "Tách theo lô",
   "inv.configure_measurement_units_available_for_inventor": "Cấu hình các đơn vị đo lường có sẵn cho các mặt hàng tồn kho. Nhấn vào Nhãn hoặc Số thập phân để chỉnh sửa.",
   "inv.create_template": "Tạo mẫu",
@@ -2808,7 +2807,6 @@
   "inventory.status_on_memo": "Trên ghi chú",
   "inventory.status_reserved": "Đã đặt trước",
   "inventory.step_gone_reload": "Bước này không còn tồn tại. Hãy chọn Thử lại.",
-  "inventory.tab_activity": "Hoạt động",
   "inventory.th_component": "Thành phần",
   "inventory.th_component_sku": "Mã SKU thành phần",
   "inventory.th_cost_total": "Tổng chi phí",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "Dòng {n}: {field} dài hơn {limit} ký tự cho phép.",
   "acct.recon_block_header_too_long": "{field} dài hơn {limit} ký tự cho phép.",
   "ai.err_file_not_found": "Celerp không tìm thấy tệp này. Có thể tệp đã bị xóa. Vui lòng tải lại tệp.",
-  "bank.list_title": "Tài khoản ngân hàng",
   "bank.list_intro": "Mở tài khoản ngân hàng để xem các giao dịch trên sao kê, hoặc kéo thả bản sao kê mới vào trang của tài khoản đó.",
   "bank.page_title": "Giao dịch trên sao kê ngân hàng: {bank}",
   "bank.page_intro": "Mỗi dòng trong sao kê ngân hàng này được nhóm theo người nhận hoặc người gửi tiền. Hãy đánh dấu vào các nhóm có gợi ý đúng và ghi sổ chúng, hoặc trả lời từng dòng riêng lẻ.",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "Hóa đơn quá hạn",
   "contacts.card_unpaid_bills": "Hóa đơn mua chưa trả",
   "contacts.card_overdue_bills": "Hóa đơn mua quá hạn",
-  "activity.actor_system": "Hệ thống"
+  "activity.actor_system": "Hệ thống",
+  "inventory.empty_fields": "Trường trống ({n})",
+  "inventory.tip_split": "Chia lượng tồn này thành các lô nhỏ hơn",
+  "inventory.tip_duplicate": "Tạo mặt hàng nháp mới với cùng thông tin",
+  "inventory.tip_more": "Lưu trữ, trả lại và các thao tác khác"
 }

@@ -3659,7 +3659,7 @@ class TestColumnManager:
 
     @pytest.mark.asyncio
     async def test_column_manager_renders(self, ui_client):
-        """Inventory page must include 'Manage columns' button."""
+        """Inventory page must include the Columns button."""
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
@@ -3667,7 +3667,6 @@ class TestColumnManager:
             patch("ui.api_client.get_valuation", new=AsyncMock(return_value=_VALUATION)),
         ):
             r = await ui_client.get("/inventory")
-        assert b"Manage columns" in r.content
         assert b"column-manager" in r.content
 
     @pytest.mark.asyncio
@@ -3774,7 +3773,7 @@ class TestPhase2DeepPolish:
         ):
             r = await ui_client.get("/inventory/gc:123")
         assert r.status_code == 200
-        assert b"Back to inventory" in r.content
+        assert b'href="/inventory"' in r.content
 
     @pytest.mark.asyncio
     async def test_item_history_page_renders_with_pagination(self, ui_client):
@@ -5255,7 +5254,7 @@ class TestSprint5ItemActions:
 
     @pytest.mark.asyncio
     async def test_item_detail_has_actions_panel(self, ui_client):
-        """Item detail page shows compact action cards grid."""
+        """Item detail page shows the item's actions."""
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
@@ -5271,7 +5270,7 @@ class TestSprint5ItemActions:
         ):
             r = await ui_client.get("/inventory/gc:123")
         assert r.status_code == 200
-        assert b"action-cards-grid" in r.content
+        assert b'id="item-advanced-panel"' in r.content
         assert b"Split" in r.content
         assert b"Duplicate" in r.content
         assert b"Adjust Stock" not in r.content
@@ -13092,8 +13091,8 @@ class TestInventoryItemDetailFixes:
         html = r.content.decode()
         # Old "Actions" heading/section must not appear
         assert "actions-panel" not in html
-        # Compact action cards grid must be present
-        assert "action-cards-grid" in html
+        # The actions are in the page header
+        assert 'id="item-advanced-panel"' in html.split('class="page-header', 1)[1].split('id="item-summary"', 1)[0]
         assert "Split" in html
 
     @pytest.mark.asyncio
@@ -15829,10 +15828,10 @@ class TestFieldSchemaBarcode:
         assert "created_at" in keys
         assert "updated_at" in keys
 
-    def test_barcode_show_in_table(self):
+    def test_barcode_is_a_column_to_switch_on(self):
         from celerp.services.field_schema import DEFAULT_ITEM_SCHEMA
         barcode = next(f for f in DEFAULT_ITEM_SCHEMA if f["key"] == "barcode")
-        assert barcode["show_in_table"] is True
+        assert barcode["show_in_table"] is False
 
 
 

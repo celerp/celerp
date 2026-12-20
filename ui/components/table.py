@@ -34,6 +34,13 @@ def empty_mark() -> FT:
 INACTIVE_ITEM_STATUSES: frozenset[str] = frozenset({"archived", "expired", "sold", "memo_out", "disposed"})
 
 
+def shows_empty(cell) -> bool:
+    """Whether a value cell shows nothing but the empty mark."""
+    def text(el) -> str:
+        return el if isinstance(el, str) else "".join(text(c) for c in getattr(el, "children", ()) or ())
+    return text(cell).strip() in ("", EMPTY)
+
+
 def display_enum(raw_value, domain: str | None = None) -> str:
     """Human-facing label for a raw enum/status value. DISPLAY ONLY: the raw value
     stays canonical everywhere else (APIs, filters, URL params, persistence,
@@ -113,8 +120,8 @@ def doc_status_badge(doc_type: str | None, status: str | None) -> str | FT:
 # waiting (blue), part done (amber), done (green), late (red). Any other status reads blue.
 _CHIP_TONES = {
     "gray": {"draft", "pro_forma", "void", "cancelled", "converted", "archived", "disposed", "deleted", "merged"},
-    "amber": {"partial", "partially_received", "partial_returned", "partially_returned", "partially_applied"},
-    "green": {"paid", "closed", "received", "returned", "applied", "accepted", "completed", "fulfilled"},
+    "amber": {"partial", "partially_received", "partial_returned", "partially_returned", "partially_applied", "memo_out"},
+    "green": {"available", "paid", "closed", "received", "returned", "applied", "accepted", "completed", "fulfilled"},
     "red": {"overdue", "expired"},
 }
 

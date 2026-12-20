@@ -773,9 +773,10 @@ def _list_api_params(state: dict[str, str], date_from: str, date_to: str, *, lim
         params["q"] = state["q"]
     if state.get("type"):
         params["list_type"] = state["type"]
-    for key in ("contact_id", "currency"):
-        if state.get(key):
-            params[key] = state[key]
+    if state.get("contact_id"):
+        params["contact_id"] = state["contact_id"]
+    if state.get("currency"):
+        params["currency"] = state["currency"]
     if is_drafts_view:
         params["status"] = "draft"
     elif state.get("all_issued") or (not status and not state.get("converted_to_type")):
@@ -8319,7 +8320,7 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
     elif doc_type in ("memo", "consignment_in"):
         facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue), fact(t("doc.return_by"), due),
                  fact(t("th.items"), str(len(doc.get("line_items") or []))), fact(t("th.value"), total, key=True)]
-    elif doc_type in ("credit_note", "debit_note"):
+    elif doc_type in _NOTE_TARGETS:
         orig = (A(original.get("ref_id") or original.get("doc_number") or doc.get("original_doc_id"),
                   href=safe_url(doc_href(doc["original_doc_id"])), cls="table-link") if original else None)
         facts = [fact(t("doc.original_label", doc_type=doc_type_label((original or {}).get("doc_type", ""))) if original
@@ -8366,6 +8367,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 connected_connectors: set[str] | None = None, note_targets: list | None = None, original: dict | None = None,
                 draw_targets: list | None = None, funds: list | None = None, fund_open: dict | None = None,
                 void_event: dict | None = None) -> FT:
+    from celerp_docs.doc_projections import UNISSUED_STATUSES
     def _pick(*keys: str):
         for k in keys:
             if k in doc and doc.get(k) is not None:
@@ -12296,7 +12298,7 @@ async function celerpCsvImport(input, entityId) {
     # The primary action of an issued invoice, bill or credit memo is its own payment or apply
     # form further down; the header points to it (the form keeps its own permission check).
     _primary_fallback = None
-    if (doc_type in ("invoice", "bill", "credit_note", "debit_note") and status not in ("draft", "void")
+    if (doc_type in _POSTING_DOC_TYPES and status not in UNISSUED_STATUSES
             and _can_pay and _pay_due > 0 and not suppress_doc_actions):
         _note = _NOTE_TARGETS.get(doc_type)
         _primary_fallback = A(t(_note["apply_title"]) if _note else t("btn.record_payment"),
@@ -12683,6 +12685,8 @@ class _DocCard(NamedTuple):
     total: str | None = None
 
 
+# Every status a document with something still to pay, apply or make can have.
+_UNPAID = ("status_in", "awaiting_payment,final,partial,sent")
 _DOC_CARD_KINDS: dict[str, _DocCard] = {
     # The list with no status filter: every document but the drafts.
     "all": _DocCard("doc.all", "blue", (), count="total_count"),
@@ -12701,15 +12705,14 @@ _DOC_CARD_KINDS: dict[str, _DocCard] = {
     "received": _DocCard("enum.doc_status.received", "green-dark", (("status", "received"),)),
     "partial_returned": _DocCard("enum.doc_status.partial_returned", "yellow", (("status", "partial_returned"),)),
     "returned": _DocCard("enum.doc_status.returned", "gray", (("status", "returned"),)),
-    "open": _DocCard("connectors.open", "blue", (("status_in", "awaiting_payment,final,partial,sent"),)),
+    "open": _DocCard("connectors.open", "blue", (_UNPAID,)),
     "converted": _DocCard("status.converted", "green", (("status", "converted"),)),
     # Goods out with the customer on a memo, or in from the consignor on a consignment in.
     "out": _DocCard("status.out", "blue", (("status_in", "final,partial,partial_returned,partially_received,received,sent"),)),
     "in": _DocCard("status.in", "blue", (("status_in", "final,partially_received,received"),)),
     "closed": _DocCard("enum.doc_status.closed", "green", (("status", "closed"),)),
     # A credit memo with a balance still to apply or refund, valued at what is left of it.
-    "unapplied": _DocCard("doc.unapplied", "yellow", (("status_in", "awaiting_payment,final,partial,sent"),),
-                          total="open_credit_total"),
+    "unapplied": _DocCard("doc.unapplied", "yellow", (_UNPAID,), total="open_credit_total"),
     "applied": _DocCard("status.applied", "green", (("status", "paid"),)),
     "void": _DocCard("enum.doc_status.void", "gray", (("status", "void"),)),
 }
@@ -12718,17 +12721,19 @@ _DOC_CARD_KINDS: dict[str, _DocCard] = {
 # they show: "receivable" every card's total (the invoice list, where every row is an invoice),
 # "status" the totals of the cards linked by status (one type's documents in that status), None
 # none (the all-types list would add documents of different types and of both sides).
+_ANY_TYPE_CARDS = ("all", "draft", "awaiting_payment", "overdue", "paid", "void")
+_NOTE_CARDS = ("all", "draft", "all_issued", "unapplied", "applied", "void")
 _DOC_CARDS: dict[str, tuple[tuple[str, ...], str | None]] = {
-    "all": (("all", "draft", "awaiting_payment", "paid", "overdue", "void"), None),
+    "all": (_ANY_TYPE_CARDS, None),
     "invoice": (("pro_forma", "all_issued", "awaiting_payment", "overdue", "unfulfilled", "paid", "void"), "receivable"),
-    "bill": (("all", "draft", "awaiting_payment", "overdue", "paid", "void"), "status"),
-    "credit_note": (("all", "draft", "all_issued", "unapplied", "applied", "void"), "status"),
-    "debit_note": (("all", "draft", "all_issued", "unapplied", "applied", "void"), "status"),
+    "bill": (_ANY_TYPE_CARDS, "status"),
+    "credit_note": (_NOTE_CARDS, "status"),
+    "debit_note": (_NOTE_CARDS, "status"),
     "memo": (("all", "draft", "out", "partial_returned", "overdue", "closed", "void"), "status"),
     "consignment_in": (("all", "draft", "in", "partial_returned", "closed", "void"), "status"),
     "purchase_order": (("all", "draft", "sent", "partially_received", "received", "partial_returned", "returned", "void"), "status"),
     "production_order": (("all", "draft", "open", "void"), None),
-    "typed": (("all", "draft", "awaiting_payment", "paid", "overdue", "void"), "status"),
+    "typed": (_ANY_TYPE_CARDS, "status"),
 }
 
 
@@ -12803,10 +12808,11 @@ _DOC_CHIPS: dict[tuple[str, str], tuple[str, ...]] = {
 def _doc_view_class(params: dict) -> str:
     """"unissued" when the list query admits only drafts or voids, else "issued" (it admits an
     issued status, alone or with drafts or voids)."""
+    from celerp_docs.doc_projections import UNISSUED_STATUSES
     if params.get("all_issued"):
         return "issued"
     admitted = {params["status"]} if params.get("status") else set(filter(None, (params.get("status_in") or "").split(",")))
-    return "unissued" if admitted and admitted <= {"draft", "void"} else "issued"
+    return "unissued" if admitted and admitted <= UNISSUED_STATUSES else "issued"
 
 
 def _doc_chip_group(doc_type: str) -> str:
@@ -12837,7 +12843,9 @@ def _doc_summary_line(state: dict[str, str], chips: dict, summary: dict, currenc
         "count": lambda: (f"{count_label}: {rows}" if count_label else
                           t("documents.doc_type_count", lang, type=doc_type_label(doc_type), count=rows)),
         "ar": lambda: f"{t('th.outstanding', lang)}: {money('ar_outstanding')}",
-        "billed": lambda: f"{t('chip.total' if doc_type == 'invoice' else 'chip.billed', lang)}: {money('ar_total')}",
+        # Issued invoices only: beside drafts or other types it is what was billed, not a total of the rows.
+        "billed": lambda: (f"{t('chip.total' if doc_type == 'invoice' and not state.get('status_in') else 'chip.billed', lang)}: "
+                           f"{money('ar_total')}"),
         "overdue": lambda: f"{t('status.overdue', lang)}: {money('overdue_total')}",
         "paid": lambda: f"{t('chip.paid', lang)}: {money('ar_paid')}",
         "total": lambda: (f"{t('chip.total', lang)}: "
@@ -12939,6 +12947,7 @@ def _list_status_cards(summary: dict, active_status: str = "", converted_to_type
     The Draft card counts every draft, like the drafts view it opens, unless the user chose a date range.
     On quotations each card also shows the value quoted (GEN-070) in the company currency; a quotation
     in another currency is only counted, and the cards say how many the values leave out."""
+    from celerp_docs.doc_projections import UNISSUED_STATUSES
     count_by_status = summary.get("count_by_status", {})
     draft_cnt          = count_by_status.get("draft", 0) if dates_chosen else summary.get("draft_count", 0)
     all_issued_cnt     = summary.get("all_issued_count", 0)
@@ -12952,7 +12961,7 @@ def _list_status_cards(summary: dict, active_status: str = "", converted_to_type
         return float(amount or 0) if valued else None
 
     draft_total   = value(by_total.get("draft") if dates_chosen else summary.get("draft_total"))
-    issued_total  = value(sum(float(v or 0) for st, v in by_total.items() if st not in ("draft", "void")))
+    issued_total  = value(sum(float(v or 0) for st, v in by_total.items() if st not in UNISSUED_STATUSES))
     memo_total    = value(summary.get("converted_to_memo_total"))
     invoice_total = value(summary.get("converted_to_invoice_total"))
     void_total    = value(by_total.get("void"))

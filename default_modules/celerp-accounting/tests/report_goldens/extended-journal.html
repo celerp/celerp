@@ -108,7 +108,7 @@
 <label for="filter-max_amount" class="filter-field-label">Max amount</label>          <input type="text" inputmode="decimal" name="max_amount" value="" class="form-input form-input--sm" id="filter-max_amount">
         </div>
         <div class="filter-actions">
-<button type="submit" class="btn btn--secondary btn--sm period-custom">Apply</button><a href="/reports/extended-journal?from=2026-01-01&amp;to=2026-03-31" class="btn btn--ghost btn--sm filter-reset">Reset</a>        </div>
+<button type="submit" class="btn btn--secondary btn--sm period-custom">Apply</button><a href="/reports/extended-journal?from=2026-01-01&amp;to=2026-03-31" class="btn btn--ghost btn--sm filter-reset">Clear filters</a>        </div>
 </form>    </div>
     <div data-table="journal-table" data-count-label="{n} selected" data-empty-msg="Select at least one row first." id="bulkbar-journal-table" class="bulkbar bulk-action-bar">
 <span class="bulk-count">0 selected</span><select data-actions='[{"value": "void", "label": "Void selected", "method": "post", "url": "/accounting/journal/bulk-void?date_from=2026-01-01&amp;date_to=2026-03-31&amp;limit=50&amp;items=1", "confirm": "Void the selected journal entries ({n})? A void stays on the record and cannot be undone.", "fields": true}]' class="bulk-action-select"><option value="" disabled selected>Action...</option><option value="void">Void selected</option></select><button type="button" class="btn btn--xs btn--ghost bulk-clear">Clear</button>      <div class="bulk-fields">

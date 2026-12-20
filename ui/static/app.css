@@ -1681,6 +1681,8 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
   .list-filters .filter-field--wide { flex-basis: 100%; }
   .list-filters .filter-actions { margin-left: 0; }
 }
+.filter-range { display: flex; align-items: center; gap: var(--spacing-xs); }
+.filter-range-input { width: 84px; min-width: 0; }
 .filter-actions { display: flex; align-items: center; gap: var(--spacing-sm); margin-left: auto; }
 .filter-actions .btn { height: var(--control-h); }
 .filter-actions [hidden] { display: none; }
@@ -1692,8 +1694,6 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .list-page .page-subtitle { font-size: 13px; color: var(--c-text2); }
 .list-page .doc-summary-item + .doc-summary-item::before { content: "\00b7"; margin: 0 8px; }
 .list-page .doc-summary-alert { color: var(--c-red); }
-.filter-range { display: flex; align-items: center; gap: var(--spacing-xs); }
-.filter-range-input { width: 84px; min-width: 0; }
 
 /* ─── Empty state CTA ─────────────────────────────────────────────────── */
 .empty-state-cta {
@@ -3883,7 +3883,8 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 .getting-started-title { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; list-style: none; }
 .getting-started-title::-webkit-details-marker { display: none; }
 details[open] > .getting-started-title { margin-bottom: 10px; }
-details[open] > .getting-started-title > svg { transform: rotate(90deg); }
+.getting-started-title > svg { transform: rotate(-90deg); }
+details[open] > .getting-started-title > svg { transform: none; }
 /* Closes a hint or a banner (ui/components/cards.py dismissible). */
 .hint-close { margin-left: auto; flex: none; display: inline-flex; background: none; border: 0; padding: 2px; cursor: pointer; color: var(--c-text2); }
 .hint-close:hover { color: var(--c-text); }
@@ -4105,6 +4106,19 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 /* A void document (GEN-067): its key amount is struck through. */
 .doc-detail--void .doc-summary-fact--key .meta-value { text-decoration: line-through; color: var(--c-text2); }
 .gl-impact-none { margin: var(--spacing-sm) 14px; }
+
+/* The item page's action forms, opened from its header, and its folded empty fields. */
+.item-action-menu { left: auto; right: 0; width: 300px; max-width: calc(100vw - 32px); max-height: 70vh; overflow: auto; }
+.item-action-menu--wide { width: 560px; }
+.item-action-menu .action-card { border: 0; padding: 6px; }
+/* On a narrow screen a menu spans the header instead of hanging off the side of it. */
+@media (max-width: 900px) {
+  .page-header:has(.item-action-menu) { position: relative; }
+  .doc-more:has(> .item-action-menu) { position: static; }
+  .item-action-menu { left: 0; right: 0; width: auto; max-width: none; top: 100%; }
+}
+.empty-fields-toggle { padding: 9px 14px; font-size: 12px; color: var(--c-accent2); cursor: pointer; border-top: 1px solid var(--c-border); }
+.empty-fields-toggle:focus-visible { outline: 2px solid var(--c-accent); outline-offset: -2px; }
 
 /* List pages (GEN-069): one row of filters with Columns; under the table a footer with the
    totals of every match, then the pager. */

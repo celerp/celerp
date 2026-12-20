@@ -778,7 +778,6 @@
   "inv.additional_product_image": "Imagen adicional del producto",
   "inv.archive": "Archivar",
   "inv.writeoff": "Dar de baja",
-  "inv.back_to_inventory": "Volver al inventario",
   "inv.batch_split": "División por lotes",
   "inv.configure_measurement_units_available_for_inventor": "Configure las unidades de medida disponibles para los artículos del inventario. Haga clic en Etiqueta o Decimales para editar.",
   "inv.create_template": "Crear plantilla",
@@ -2808,7 +2807,6 @@
   "inventory.status_on_memo": "En consignación",
   "inventory.status_reserved": "Reservado",
   "inventory.step_gone_reload": "Este paso ya no existe. Seleccione Reintentar.",
-  "inventory.tab_activity": "Actividad",
   "inventory.th_component": "Componente",
   "inventory.th_component_sku": "SKU del componente",
   "inventory.th_cost_total": "Coste total",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "Línea {n}: {field} supera los {limit} caracteres que puede contener.",
   "acct.recon_block_header_too_long": "{field} supera los {limit} caracteres que puede contener.",
   "ai.err_file_not_found": "Celerp no pudo encontrar este archivo. Es posible que haya sido eliminado. Vuelva a subirlo.",
-  "bank.list_title": "Cuentas bancarias",
   "bank.list_intro": "Abra una cuenta bancaria para ver los movimientos de sus extractos, o arrastre un extracto nuevo a su página.",
   "bank.page_title": "Líneas bancarias: {bank}",
   "bank.page_intro": "Cada línea de los extractos de este banco, agrupadas según a quién se pagó o de quién vino el dinero. Marque los grupos cuya sugerencia sea correcta y contabilícelos, o responda a una línea individualmente.",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "Facturas vencidas",
   "contacts.card_unpaid_bills": "Facturas de proveedor por pagar",
   "contacts.card_overdue_bills": "Facturas de proveedor vencidas",
-  "activity.actor_system": "Sistema"
+  "activity.actor_system": "Sistema",
+  "inventory.empty_fields": "Campos vacíos ({n})",
+  "inventory.tip_split": "Dividir estas existencias en lotes más pequeños",
+  "inventory.tip_duplicate": "Crear un nuevo artículo en borrador con los mismos datos",
+  "inventory.tip_more": "Archivar, devolver y otras acciones"
 }

@@ -778,7 +778,6 @@
   "inv.additional_product_image": "Gambar produk tambahan",
   "inv.archive": "Arsipkan",
   "inv.writeoff": "Hapus buku",
-  "inv.back_to_inventory": "Kembali ke inventaris",
   "inv.batch_split": "Pisah Massal",
   "inv.configure_measurement_units_available_for_inventor": "Konfigurasikan unit pengukuran yang tersedia untuk item inventaris. Klik Label atau Desimal untuk mengedit.",
   "inv.create_template": "Buat templat",
@@ -2808,7 +2807,6 @@
   "inventory.status_on_memo": "Di Catatan",
   "inventory.status_reserved": "Dicadangkan",
   "inventory.step_gone_reload": "Langkah ini sudah tidak ada. Pilih Coba lagi.",
-  "inventory.tab_activity": "Aktivitas",
   "inventory.th_component": "Komponen",
   "inventory.th_component_sku": "SKU Komponen",
   "inventory.th_cost_total": "Total Biaya",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "Baris {n}: {field} lebih panjang dari {limit} karakter yang dapat ditampung.",
   "acct.recon_block_header_too_long": "{field} lebih panjang dari {limit} karakter yang dapat ditampung.",
   "ai.err_file_not_found": "Celerp tidak dapat menemukan file ini. File tersebut mungkin telah dihapus. Unggah kembali.",
-  "bank.list_title": "Rekening bank",
   "bank.list_intro": "Buka rekening bank untuk melihat baris rekening korannya, atau seret rekening koran baru ke halamannya.",
   "bank.page_title": "Transaksi rekening bank: {bank}",
   "bank.page_intro": "Setiap baris dari rekening koran bank ini, dikelompokkan berdasarkan siapa penerima atau pengirim uangnya. Centang kelompok yang sarannya benar lalu posting, atau jawab setiap baris secara terpisah.",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "Faktur lewat jatuh tempo",
   "contacts.card_unpaid_bills": "Tagihan belum dibayar",
   "contacts.card_overdue_bills": "Tagihan lewat jatuh tempo",
-  "activity.actor_system": "Sistem"
+  "activity.actor_system": "Sistem",
+  "inventory.empty_fields": "Kolom kosong ({n})",
+  "inventory.tip_split": "Bagi stok ini menjadi lot yang lebih kecil",
+  "inventory.tip_duplicate": "Buat barang draf baru dengan detail yang sama",
+  "inventory.tip_more": "Arsipkan, kembalikan, dan tindakan lain"
 }

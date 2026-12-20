@@ -76,10 +76,10 @@ def test_empty_mark_css_resets_the_monospace_font():
 
 
 def test_quantity_and_weight_chips_name_the_unit_without_a_plural_form():
-    from ui.routes.inventory import _valuation_bar
-    bar = to_xml(_valuation_bar({
+    from ui.routes.inventory import _inventory_totals
+    bar = to_xml(_inventory_totals({
         "item_count": 3, "quantity_by_unit": {"piece": 8, "carat": 1},
         "weight_by_unit": {"carat": 4.5}, "pieces_total": None,
     }, lang="en"))
-    chips = [html.unescape(c) for c in re.findall(r'<span class="val-chip">(.*?)</span>', bar, re.S)]
+    chips = [html.unescape(c) for c in re.findall(r'<span class="doc-summary-item">(.*?)</span>', bar, re.S)]
     assert chips == ["Items: 3", "Quantity (piece): 8", "Quantity (carat): 1", "Weight (carat): 4.5"]

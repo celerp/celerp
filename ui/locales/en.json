@@ -971,7 +971,6 @@
   "inv.additional_product_image": "Additional product image",
   "inv.archive": "Archive",
   "inv.writeoff": "Write off",
-  "inv.back_to_inventory": "Back to inventory",
   "inv.batch_split": "Batch Split",
   "inv.configure_measurement_units_available_for_inventor": "Configure measurement units available for inventory items. Click Label or Decimals to edit.",
   "inv.create_template": "Create template",
@@ -3124,7 +3123,6 @@
   "inventory.status_on_memo": "On Memo",
   "inventory.status_reserved": "Reserved",
   "inventory.step_gone_reload": "This step no longer exists. Select Try again.",
-  "inventory.tab_activity": "Activity",
   "inventory.th_component": "Component",
   "inventory.th_component_sku": "Component SKU",
   "inventory.th_cost_total": "Cost Total",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "Line {n}: {field} is longer than the {limit} characters it can hold.",
   "acct.recon_block_header_too_long": "{field} is longer than the {limit} characters it can hold.",
   "ai.err_file_not_found": "Celerp couldn't find this file. It may have been removed. Upload it again.",
-  "bank.list_title": "Bank accounts",
   "bank.list_intro": "Open a bank to see its statement lines, or drop a new statement on its page.",
   "bank.page_title": "Bank lines: {bank}",
   "bank.page_intro": "Each line from this bank's statements, grouped by who the money went to or came from. Tick the groups whose suggestion is right and post them, or answer a line on its own.",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "Overdue invoices",
   "contacts.card_unpaid_bills": "Unpaid bills",
   "contacts.card_overdue_bills": "Overdue bills",
-  "activity.actor_system": "System"
+  "activity.actor_system": "System",
+  "inventory.empty_fields": "Empty fields ({n})",
+  "inventory.tip_split": "Split this stock into smaller lots",
+  "inventory.tip_duplicate": "Make a new draft item with the same details",
+  "inventory.tip_more": "Archive, return and other actions"
 }

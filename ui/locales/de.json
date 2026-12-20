@@ -778,7 +778,6 @@
   "inv.additional_product_image": "Zusätzliches Produktbild",
   "inv.archive": "Archivieren",
   "inv.writeoff": "Abschreiben",
-  "inv.back_to_inventory": "Zurück zum Lager",
   "inv.batch_split": "Stapelteilung",
   "inv.configure_measurement_units_available_for_inventor": "Maßeinheiten für Lagerartikel konfigurieren. Klicken Sie auf Bezeichnung oder Dezimalstellen zum Bearbeiten.",
   "inv.create_template": "Vorlage erstellen",
@@ -2809,7 +2808,6 @@
   "inventory.status_on_memo": "In Kommission",
   "inventory.status_reserved": "Reserviert",
   "inventory.step_gone_reload": "Dieser Schritt existiert nicht mehr. Wählen Sie „Erneut versuchen“.",
-  "inventory.tab_activity": "Aktivität",
   "inventory.th_component": "Komponente",
   "inventory.th_component_sku": "Komponenten-SKU",
   "inventory.th_cost_total": "Gesamtkosten",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "Zeile {n}: {field} ist länger als die {limit} Zeichen, die es fassen kann.",
   "acct.recon_block_header_too_long": "{field} ist länger als die {limit} Zeichen, die es fassen kann.",
   "ai.err_file_not_found": "Celerp konnte diese Datei nicht finden. Sie wurde möglicherweise gelöscht. Bitte laden Sie sie erneut hoch.",
-  "bank.list_title": "Bankkonten",
   "bank.list_intro": "Öffnen Sie ein Bankkonto, um die Kontoauszugszeilen anzuzeigen, oder fügen Sie einen neuen Kontoauszug auf dieser Seite hinzu.",
   "bank.page_title": "Bankzeilen: {bank}",
   "bank.page_intro": "Jede Zeile aus den Kontoauszügen dieser Bank ist nach Empfänger bzw. Absender gruppiert. Markieren Sie die Gruppen, deren Vorschlag zutrifft, und buchen Sie sie, oder beantworten Sie eine Zeile einzeln.",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "Überfällige Rechnungen",
   "contacts.card_unpaid_bills": "Offene Eingangsrechnungen",
   "contacts.card_overdue_bills": "Überfällige Eingangsrechnungen",
-  "activity.actor_system": "System"
+  "activity.actor_system": "System",
+  "inventory.empty_fields": "Leere Felder ({n})",
+  "inventory.tip_split": "Diesen Bestand in kleinere Lose aufteilen",
+  "inventory.tip_duplicate": "Neuen Artikelentwurf mit denselben Angaben anlegen",
+  "inventory.tip_more": "Archivieren, zurückgeben und weitere Aktionen"
 }

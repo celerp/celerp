@@ -122,5 +122,5 @@ def test_workflow_station_edit_sortfilter_reorder_ref(page, ui_server, api):
     page.screenshot(path=str(SHOTS / "workflow.png"), full_page=True)
 
     # Remove the second step.
-    page.locator("#workflow-section tr.wf-row button[title='Remove step']").nth(1).click()
+    page.locator("#workflow-section tr.wf-row button[aria-label='Remove step']").nth(1).click()
     _wait(api, item, lambda s: len(s) == 1)

@@ -99,5 +99,5 @@ def detail_view_toggle():
     """The square button that switches a record between tab view and list view (GEN-066). Its
     tooltip names the view it switches to; the browser keeps the choice for every record."""
     return Button(icon('rows-3'), type='button', cls='btn btn--ghost btn--icon detail-view-toggle',
-                  title=t('doc.view_as_list'), aria_label=t('doc.view_as_list'),
+                  **tip_attrs(t('doc.view_as_list'), label=True),
                   data_title_list=t('doc.view_as_list'), data_title_tabs=t('doc.view_as_tabs'))

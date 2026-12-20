@@ -71,5 +71,6 @@ async def test_contact_search_still_returns_the_same_contacts():
     assert fake.await_args.args[1]["q"] == "beta"
     assert "Beta Ltd" in r.text and "Acme Corp" not in r.text
     r, fake = await _get("/contacts/customers", {"q": "beta"})
-    assert fake.await_args.args[1]["q"] == "beta"
+    # One read for the rows, and one without the search for the card that counts every customer.
+    assert [call.args[1].get("q") for call in fake.await_args_list] == ["beta", None]
     assert "Beta Ltd" in r.text and "Acme Corp" not in r.text

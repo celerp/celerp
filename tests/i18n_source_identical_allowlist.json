@@ -110,6 +110,7 @@
   "de": [
     "acct.source_system",
     "acct.tab_journal",
+    "activity.actor_system",
     "ai.section_query",
     "attr.form",
     "attr.format",

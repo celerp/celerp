@@ -778,7 +778,6 @@
   "inv.additional_product_image": "Image produit supplémentaire",
   "inv.archive": "Archiver",
   "inv.writeoff": "Passer en perte",
-  "inv.back_to_inventory": "Retour à l'inventaire",
   "inv.batch_split": "Fractionnement par lot",
   "inv.configure_measurement_units_available_for_inventor": "Configurez les unités de mesure disponibles pour les articles en stock. Cliquez sur Étiquette ou Décimales pour modifier.",
   "inv.create_template": "Créer un modèle",
@@ -2809,7 +2808,6 @@
   "inventory.status_on_memo": "En consignation",
   "inventory.status_reserved": "Réservé",
   "inventory.step_gone_reload": "Cette étape n'existe plus. Sélectionnez « Réessayer ».",
-  "inventory.tab_activity": "Activité",
   "inventory.th_component": "Composant",
   "inventory.th_component_sku": "Référence du composant",
   "inventory.th_cost_total": "Total des coûts",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "Ligne {n} : {field} dépasse les {limit} caractères qu'il peut contenir.",
   "acct.recon_block_header_too_long": "{field} dépasse les {limit} caractères qu'il peut contenir.",
   "ai.err_file_not_found": "Celerp n'a pas trouvé ce fichier. Il a peut-être été supprimé. Veuillez l'importer à nouveau.",
-  "bank.list_title": "Comptes bancaires",
   "bank.list_intro": "Ouvrez un compte bancaire pour consulter ses lignes de relevé, ou déposez un nouveau relevé sur sa page.",
   "bank.page_title": "Lignes du relevé bancaire : {bank}",
   "bank.page_intro": "Chaque ligne des relevés de cette banque, regroupée selon le destinataire ou l'émetteur des fonds. Cochez les groupes dont la suggestion est correcte et comptabilisez-les, ou répondez à une ligne individuellement.",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "Factures en retard",
   "contacts.card_unpaid_bills": "Factures fournisseurs à payer",
   "contacts.card_overdue_bills": "Factures fournisseurs en retard",
-  "activity.actor_system": "Système"
+  "activity.actor_system": "Système",
+  "inventory.empty_fields": "Champs vides ({n})",
+  "inventory.tip_split": "Diviser ce stock en lots plus petits",
+  "inventory.tip_duplicate": "Créer un nouvel article en brouillon avec les mêmes informations",
+  "inventory.tip_more": "Archiver, retourner et autres actions"
 }

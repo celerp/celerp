@@ -6,7 +6,7 @@
   "routes": ["/docs?type=purchase_order", "/docs?type=bill", "/docs?type=debit_note", "/docs?type=consignment_in"],
   "permission": "view_documents",
   "order": 2,
-  "checked": "8199a50145eba45ce00155611d1cf3a54de9f7d73cf57d8b9f0a4702def2c1bb",
+  "checked": "9cdcb1fbf238b2a421c46c69136f9a26a42b3ee59d6b5e1d1a8b670e0e40becb",
   "steps": [
     {
       "text": "The sidebar groups purchasing documents into {po}, {bill}, {scn} and {ci}. Each opens the same document list filtered to that type. A company outside the jewelry, watch and precious-metal trades starts with {ci} hidden; the owner shows it again on {menu}.",

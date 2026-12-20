@@ -338,8 +338,8 @@ async def _render_chips(monkeypatch, p: dict, aggregates: dict) -> tuple[list[st
         "tok", _params(**p), [], {}, {}, _COMPANY, [], [{"name": "piece"}], {},
         lang="en", role="owner",
     )
-    bar = re.search(r'<div class="valuation-bar">(.*?)</div>', to_xml(ft), re.S)
-    chips = [html.unescape(c).strip() for c in re.findall(r'<span class="val-chip">(.*?)</span>', bar.group(1), re.S)]
+    totals = to_xml(ft).split('<div class="list-figures">', 1)[1]
+    chips = [html.unescape(c).strip() for c in re.findall(r'<span class="doc-summary-item">(.*?)</span>', totals, re.S)]
     return chips, sent
 
 
@@ -356,6 +356,8 @@ async def test_ui_chip_bar_renders_list_aggregates(monkeypatch):
         "Weight (carat): 21.4",
         "Weight (gram): 12",
         "Pieces: 342",
+        "Retail: $21,900.50 (3 without a price)",
+        # Under All price lists: every one of them, the first sell price again included.
         "Cost: $12,450.00",
         "Retail: $21,900.50 (3 without a price)",
     ]

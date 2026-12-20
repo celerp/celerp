@@ -45,7 +45,7 @@ from ui.components.encode import (
     safe_url,
     THIS,
 )
-from ui.components.table import fmt_money, data_table, search_bar, pagination, per_page_value, EMPTY, empty_mark, breadcrumbs, status_cards, empty_state_cta, add_new_option, searchable_select, currency_symbol, SERVER_FILTER_JS, filter_th, sortable_th, table_pager, COLUMN_FILTER_JS, ENHANCED_TABLE_JS, date_range_filter, display_enum, display_unit, doc_href, status_chip
+from ui.components.table import shows_empty, fmt_money, data_table, search_bar, pagination, per_page_value, EMPTY, empty_mark, breadcrumbs, status_cards, empty_state_cta, add_new_option, searchable_select, currency_symbol, SERVER_FILTER_JS, filter_th, sortable_th, table_pager, COLUMN_FILTER_JS, ENHANCED_TABLE_JS, date_range_filter, display_enum, display_unit, doc_href, status_chip
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services import import_stage
 from celerp.services.ledger_display import run_reference
@@ -1243,65 +1243,59 @@ async def _inventory_content(
     GET /inventory/search (legacy alias). Search, sort and paging swap #inventory-content (the
     table and its footer) and send the other three again out of band, so the search box beside
     them is never replaced while someone types in it.
+
+    A failed read raises APIError: both callers show _inventory_content_error for it, and send a
+    signed-out person to the login page.
     """
-    try:
-        # One filter set for the rows and their counts: the tabs and status cards count
-        # exactly what the list shows for the same search and filters.
-        row_filters: dict = {}
-        if p["q"]:
-            row_filters["q"] = p["q"]
-        if p.get("skus"):
-            row_filters["skus"] = p["skus"]
-        if p["status"]:
-            row_filters["status"] = p["status"]
-        if p["category"]:
-            row_filters["category"] = p["category"]
-        if p.get("inventory_type"):
-            row_filters["inventory_type"] = p["inventory_type"]
-        if p.get("location_id"):
-            row_filters["location_id"] = p["location_id"]
-        row_filters.update({k: p[k] for k in _RANGE_PARAMS if p.get(k)})
-        if p.get("source"):
-            row_filters["source"] = p["source"]
-        if p.get("filter"):
-            row_filters["filter"] = p["filter"]
-        if p.get("on_memo_to"):
-            row_filters["on_memo_to"] = p["on_memo_to"]
-        if p.get("consigned_from"):
-            row_filters["consigned_from"] = p["consigned_from"]
-        for akey, aval in (p.get("attr_filters") or {}).items():
-            if aval:
-                row_filters[f"attr.{akey}"] = aval
-        valuation = await api.get_valuation(token, row_filters)
-        params: dict = {**row_filters, "limit": p["per_page"], "offset": (p["page"] - 1) * p["per_page"]}
-        if p["sort"]:
-            params["sort"] = p["sort"]
-            params["dir"] = p["dir"]
-        items_resp = await api.list_items(token, params)
-        items = items_resp.get("items", [])
-        # Pagination must reflect the SAME filters as the rows (incl. the search `q`), not the
-        # valuation's unfiltered item_count - otherwise a search shows pages that don't exist
-        # and clicking them lands on a blank page.
-        list_total = items_resp.get("total", len(items))
-        # Present only under a contact holdings scope: the value of the whole scoped set.
-        holdings_total = items_resp.get("value_total")
-        holdings_missing = int(items_resp.get("value_total_missing") or 0)
-        # Present only on the sold view: realized value of the whole filtered set.
-        sold_total = items_resp.get("sold_total")
-        sold_total_missing = int(items_resp.get("sold_total_missing") or 0)
-        attribute_facets = items_resp.get("attribute_facets", {})
-        # Totals of the same filtered set as the rows, refreshed with them.
-        aggregates = items_resp.get("aggregates") or {}
-        # Scoped barcode/RFID/GTIN/SKU values that matched no item (a scan with no lot).
-        not_found = items_resp.get("not_found") or []
-    except APIError as e:
-        # 401 belongs to the caller's auth handler; every other read failure gets
-        # an explicit, retryable error - never a blank table pretending the
-        # catalog is empty. The static metadata (units, category labels) is
-        # already resolved by the shared snapshot before this function runs.
-        if e.status == 401:
-            raise
-        return _inventory_content_error(p, lang)
+    # One filter set for the rows and their counts: the tabs and status cards count
+    # exactly what the list shows for the same search and filters.
+    row_filters: dict = {}
+    if p["q"]:
+        row_filters["q"] = p["q"]
+    if p.get("skus"):
+        row_filters["skus"] = p["skus"]
+    if p["status"]:
+        row_filters["status"] = p["status"]
+    if p["category"]:
+        row_filters["category"] = p["category"]
+    if p.get("inventory_type"):
+        row_filters["inventory_type"] = p["inventory_type"]
+    if p.get("location_id"):
+        row_filters["location_id"] = p["location_id"]
+    row_filters.update({k: p[k] for k in _RANGE_PARAMS if p.get(k)})
+    if p.get("source"):
+        row_filters["source"] = p["source"]
+    if p.get("filter"):
+        row_filters["filter"] = p["filter"]
+    if p.get("on_memo_to"):
+        row_filters["on_memo_to"] = p["on_memo_to"]
+    if p.get("consigned_from"):
+        row_filters["consigned_from"] = p["consigned_from"]
+    for akey, aval in (p.get("attr_filters") or {}).items():
+        if aval:
+            row_filters[f"attr.{akey}"] = aval
+    valuation = await api.get_valuation(token, row_filters)
+    params: dict = {**row_filters, "limit": p["per_page"], "offset": (p["page"] - 1) * p["per_page"]}
+    if p["sort"]:
+        params["sort"] = p["sort"]
+        params["dir"] = p["dir"]
+    items_resp = await api.list_items(token, params)
+    items = items_resp.get("items", [])
+    # Pagination must reflect the SAME filters as the rows (incl. the search `q`), not the
+    # valuation's unfiltered item_count - otherwise a search shows pages that don't exist
+    # and clicking them lands on a blank page.
+    list_total = items_resp.get("total", len(items))
+    # Present only under a contact holdings scope: the value of the whole scoped set.
+    holdings_total = items_resp.get("value_total")
+    holdings_missing = int(items_resp.get("value_total_missing") or 0)
+    # Present only on the sold view: realized value of the whole filtered set.
+    sold_total = items_resp.get("sold_total")
+    sold_total_missing = int(items_resp.get("sold_total_missing") or 0)
+    attribute_facets = items_resp.get("attribute_facets", {})
+    # Totals of the same filtered set as the rows, refreshed with them.
+    aggregates = items_resp.get("aggregates") or {}
+    # Scoped barcode/RFID/GTIN/SKU values that matched no item (a scan with no lot).
+    not_found = items_resp.get("not_found") or []
     # Units and category display names come from the shared metadata snapshot,
     # not a per-render round-trip.
     category_label_map: dict = category_labels(category_display_names)
@@ -2084,36 +2078,42 @@ def setup_routes(app):
         )
         return await base_shell(
             breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("nav.inventory"), "/inventory"), (item.get("name") or item.get("sku") or entity_id, None)]),
-            page_header(Span(item.get("name") or item.get("sku") or entity_id, " ",
-                             status_chip("item", item.get("status"), domain="item_status"))),
-            Div(
-                Div(_make_available_btn, cls="doc-actions-left"),
-                Div(
-                    Div(
-                        A(t("inventory.add_recipe"), href=f"/inventory/{entity_id}?tab=manufacturing&recipe=new",
-                          cls="btn btn--secondary")
-                        if _mfg_on and not _show_mfg and (item.get("inventory_type") or "stocked") == "stocked"
-                        and role_has_permission(_item_settings, _item_role, "edit_inventory") else "",
-                        A(icon("clipboard-list"), href=f"/inventory/{entity_id}/worksheet/print", target="_blank",
-                          cls="btn btn--ghost btn--icon", **tip_attrs(t("inventory.print_production_worksheet"), label=True)),
-                        _print_label_dropdown(entity_id),
-                        A(t("inv.back_to_inventory"), href="/inventory", cls="btn btn--secondary"),
-                        detail_view_toggle(),
-                        cls="doc-actions-print",
-                    ),
-                    cls="doc-actions-right-group",
-                ),
-                cls="doc-actions",
-            ),
-            Span("", id="item-header-error"),
+            # Before the Split menu, which works out its running difference as it is drawn.
             Script(_SPLIT_DELTA_JS),
             Script(_BULK_SPLIT_JS),
-            _item_detail_tabs(entity_id, item, detail_fields, pricing_fields, ledger, currency, active_tab, category_names, price_lists=price_lists, cell_renderers=detail_renderers, base_price_list=base_price_list, split_preview=split_preview, role=_item_role, settings=_item_settings, connected_connectors=_item_connectors,
+            page_header(
+                Span(item.get("name") or item.get("sku") or entity_id, " ",
+                     status_chip("item", item.get("status"), domain="item_status")),
+                _make_available_btn,
+                _advanced_panel(entity_id, item, split_preview, role=_item_role, settings=_item_settings,
+                                connected_connectors=_item_connectors),
+                _print_label_dropdown(entity_id),
+                detail_view_toggle(),
+            ),
+            Span("", id="item-header-error"),
+            Span("", id="item-action-error"),
+            _item_summary_strip(entity_id, item, price_lists, currency, category_names),
+            _item_detail_tabs(entity_id, item, detail_fields, pricing_fields, ledger, currency, active_tab, category_names, price_lists=price_lists, cell_renderers=detail_renderers, base_price_list=base_price_list, role=_item_role, settings=_item_settings, connected_connectors=_item_connectors,
                               deleted_parents=deleted_parents, manufacturing=_show_mfg),
             title=page_title("page.item_detail"),
             nav_active="inventory",
             request=request,
         )
+
+    @app.get("/api/items/{entity_id}/summary-strip")
+    async def item_summary_strip(request: Request, entity_id: str):
+        """The item page's key facts again, after a field on the page was saved."""
+        token = _token(request)
+        if not token:
+            return Response("", status_code=401)
+        try:
+            item, company, price_lists, category_names = await asyncio.gather(
+                api.get_item(token, entity_id), api.get_company(token), api.get_price_lists(token),
+                api.get_category_labels(token),
+            )
+        except APIError as e:
+            return api.refusal_response(e)
+        return _item_summary_strip(entity_id, item, price_lists, company.get("currency"), category_names)
 
     @app.get("/inventory/{entity_id}/history")
     async def item_history_page(request: Request, entity_id: str):
@@ -3300,8 +3300,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
 
     @app.get("/api/items/{entity_id}/advanced-panel")
     async def item_advanced_panel(request: Request, entity_id: str):
-        """Return the item operations (actions) card fragment. Used by the item-detail page to
-        refresh the Split card in place after the allow_splitting toggle changes."""
+        """Return the item header's actions fragment. Used by the item-detail page to
+        refresh Split in place after the allow_splitting toggle changes."""
         token = _token(request)
         if not token:
             return Response("", status_code=401)
@@ -5503,9 +5503,6 @@ def _vertical_status_card_defs(vertical: str) -> list[tuple[str, str, str]]:
     return _VERTICAL_STATUS_CARDS.get(vertical, _DEFAULT_STATUS_CARDS)
 
 
-_INVENTORY_TYPES = ("stocked", "component", "non_stocked", "service", "freight")
-
-
 # The filters the bar under the status cards sets.
 _FILTER_BAR_PARAMS = ("category", "inventory_type", "location_id", *_RANGE_PARAMS)
 
@@ -5541,7 +5538,7 @@ def _inventory_filters(p: dict, category_counts: dict, label_map: dict | None, l
                          min="0", cls="form-input form-input--sm filter-range-input",
                          aria_label=f"{label} {placeholder}", onchange="this.form.requestSubmit()")
         return Div(Span(label, cls="filter-field-label"),
-                   Div(box(low, t("inventory.filter_min", lang)), Span("-", cls="filter-range-sep"),
+                   Div(box(low, t("inventory.filter_min", lang)), Span("-", cls="text-muted"),
                        box(high, t("inventory.filter_max", lang)), cls="filter-range"),
                    cls="filter-field")
 
@@ -5550,7 +5547,7 @@ def _inventory_filters(p: dict, category_counts: dict, label_map: dict | None, l
         select("category", t("field.label.category", lang),
                [(c, f"{names.get(c, c)} ({int((category_counts or {}).get(c) or 0)})") for c in cats]),
         select("inventory_type", t("th.type", lang),
-               [(v, display_enum(v, "inventory_type")) for v in _INVENTORY_TYPES]),
+               [(v, display_enum(v, "inventory_type")) for v in _INVENTORY_TYPE_SLUGS]),
         select("location_id", t("label.location", lang), locs),
         more_filters(span(t("field.label.quantity", lang), "min_qty", "max_qty"),
                      span(t("th.price", lang), "min_price", "max_price"),
@@ -7678,7 +7675,6 @@ def _item_detail_tabs(
     price_lists: list[dict] | None = None,
     cell_renderers: dict | None = None,
     base_price_list: str = "",
-    split_preview: dict | None = None,
     role: str = "owner",
     settings: dict | None = None,
     connected_connectors: set[str] | None = None,
@@ -7687,7 +7683,7 @@ def _item_detail_tabs(
     manufacturing: bool,
 ) -> FT:
     """The item's sections in the shared tab and list views (GEN-025): Details, Pricing,
-    Manufacturing (only where it applies: _manufacturing_applies), Files and Activity. Every section is in the
+    Manufacturing (only where it applies: _manufacturing_applies), Files and History. Every section is in the
     page; ``active_tab`` (an old ?tab= link) opens its tab first."""
     if price_lists:
         # _pricing_form owns its own Cost / Sell-prices grid; no single-column wrapper.
@@ -7722,7 +7718,7 @@ def _item_detail_tabs(
                       deleted=deleted_parents, docs_on=can_open({"settings": settings}, "celerp-docs")),
         cls="detail-grid detail-grid--single",
     )
-    # Details: core fields left, attributes right, then the item's operations.
+    # Details: core fields left, attributes right.
     left = [f for f in detail_fields if f.get("key") in _ITEM_CORE_KEYS]
     right = [f for f in detail_fields if f.get("key") not in _ITEM_CORE_KEYS]
     details = (
@@ -7734,8 +7730,6 @@ def _item_detail_tabs(
             ) if right else Div(id="item-attributes-section"),
             cls="detail-grid",
         ),
-        _advanced_panel(entity_id, item, split_preview, role=role, settings=settings,
-                        connected_connectors=connected_connectors),
     )
     return detail_views([
         ("details", t("th.details"), None, details),
@@ -7743,7 +7737,7 @@ def _item_detail_tabs(
         ("manufacturing", t("nav.manufacturing"), None, production),
         ("files", t("label.files"), len(item.get("files") or item.get("attachments") or []),
          (_item_files_section(entity_id, item, show_preview=True),)),
-        ("activity", t("inventory.tab_activity"), None, (activity,)),
+        ("activity", t("inventory.breadcrumb_history"), None, (activity,)),
     ], label=t("page.item_detail"), initial=active_tab)
 
 
@@ -8022,10 +8016,54 @@ def _detail_table(entity_id: str, item: dict, fields: list[dict], title: str | N
                P(f["help_text"], cls="form-hint") if f.get("help_text") else None, cls="detail-label"),
             cell,
         )
+    rows = [_row(f) for f in fields]
+    filled = [row for row in rows if not shows_empty(row.children[1])]
+    empty = [row for row in rows if shows_empty(row.children[1])]
+
+    def table(some: list) -> FT:
+        return Table(Tbody(*some), cls="detail-table doc-card-table")
+
+    # Fields with nothing in them fold away behind one line; a draft is still being filled in.
     return section_card(
         title,
-        Table(Tbody(*[_row(f) for f in fields]), cls="detail-table doc-card-table"),
-        icon_name="package",
+        table(filled) if filled else "",
+        Details(Summary(t("inventory.empty_fields", n=len(empty)), cls="empty-fields-toggle"), table(empty),
+                cls="empty-fields", open=is_draft(item) or None) if empty else "",
+        icon_name="package", collapsible=True, open=True,
+    )
+
+
+def _item_summary_strip(entity_id: str, item: dict, price_lists: list[dict] | None, currency: str | None,
+                        category_names: dict) -> FT:
+    """The six facts an item is looked up for, under its title. A role that may not see costs
+    reads the reorder point in the cost's place. A saved field on the page loads them again."""
+    from ui.components.activity import fmt_qty
+
+    def fact(label: str, value, key: bool = False) -> FT:
+        return Div(Div(label, cls="meta-label"), Div(EMPTY if value in (None, "") else value, cls="meta-value"),
+                   cls="doc-summary-fact" + (" doc-summary-fact--key" if key else ""))
+
+    def unit_price(name: str):
+        price = resolve_price(item, name)
+        return fmt_rate(price, currency) if price else None
+
+    def measure(value):
+        return None if value in (None, "") else f"{fmt_qty(value)} {display_unit(item.get('sell_by') or '')}".strip()
+
+    names = [pl.get("name", "") for pl in price_lists or []]
+    cost = next((n for n in names if is_cost_list_name(n)), None)
+    sell = next((n for n in names if not is_cost_list_name(n)), None)
+    category = item.get("category") or ""
+    return Div(
+        fact(t("field.label.quantity"), measure(item.get("quantity"))),
+        fact(t("label.location"), item.get("location_name")),
+        fact(t("field.label.category"), category_labels(category_names).get(category, category)),
+        fact(t("th.type"), display_enum(item.get("inventory_type") or "stocked", "inventory_type")),
+        fact(price_list_label(cost), unit_price(cost)) if cost else fact(t("field.label.reorder_point"), measure(item.get("reorder_point"))),
+        fact(price_list_label(sell), unit_price(sell), key=True) if sell else "",
+        id="item-summary", cls="doc-summary-strip",
+        hx_get=f"/api/items/{quote(entity_id, safe='')}/summary-strip", hx_swap="outerHTML",
+        hx_trigger="htmx:afterRequest[detail.successful&&detail.requestConfig.verb!='get'] from:body delay:150ms",
     )
 
 
@@ -8426,7 +8464,8 @@ function batchSplitSubmit(form) {
 
 def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = None, role: str = "owner", settings: dict | None = None,
                     connected_connectors: set[str] | None = None) -> FT:
-    """Compact item operations grid: Split, Duplicate, Expire, Dispose."""
+    """The item header's actions: Split and Duplicate, then every other one under More. Each
+    opens its own small form; one is open at a time (celerp-page.js, .doc-more)."""
     current_qty = float(item.get("quantity", 0) or 0)
 
     module_item_actions = [
@@ -8559,7 +8598,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
             Strong(icon("hourglass"), " ", t("inv.u23f3_expire"), cls="action-card-title"),
             Div(
                 Input(type="text", name="reason", placeholder=t("inventory.ph_reason"), cls="form-input form-input--sm"),
-                Button(t("btn.go"), type="submit", cls="btn btn--danger btn--xs"),
+                Button(t("btn.go"), type="submit", cls="btn btn--secondary btn--xs"),
                 cls="action-card-row",
             ),
             hx_post=f"/api/items/{entity_id}/expire",
@@ -8575,7 +8614,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
             Strong(icon("archive"), " ", t("inv.u1f4e6_archive"), cls="action-card-title"),
             Div(
                 Input(type="text", name="reason", placeholder=t("inventory.ph_reason"), cls="form-input form-input--sm"),
-                Button(t("btn.go"), type="submit", cls="btn btn--danger btn--xs"),
+                Button(t("btn.go"), type="submit", cls="btn btn--secondary btn--xs"),
                 cls="action-card-row",
             ),
             hx_post=f"/api/items/{entity_id}/archive",
@@ -8650,7 +8689,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
                 Div(
                     Input(type="number", name="quantity", value=str(current_qty),
                           step="any", min="0", max=str(current_qty), cls="form-input form-input--sm"),
-                    Button(t("btn.go"), type="submit", cls="btn btn--danger btn--xs"),
+                    Button(t("btn.go"), type="submit", cls="btn btn--secondary btn--xs"),
                     cls="action-card-row",
                 ),
                 hx_post=f"/api/items/{entity_id}/return-to-vendor",
@@ -8679,24 +8718,26 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
             cls="action-card",
         )
 
-    return section_card(
-        t("th.actions"),
-        Span("", id="item-action-error"),
-        Div(
-            split_card,
-            duplicate_card,
-            Div(Strong(t("inventory.lifecycle_actions"), cls="action-card-title"),
-                *lifecycle_cards, cls="action-card") if lifecycle_cards else None,
-            rtv_card,
-            bbi_card,
-            cls="action-cards-grid",
-        ),
-        P(t("inv.to_merge_items_select_multiple_from_the_inventory"), cls="form-hint mt-sm"),
-        *([Div(*module_item_actions, cls="actions-group mt-sm")] if module_item_actions else []),
-        id="item-advanced-panel",
-        collapsible=True,
-        open=True,
-        icon_name="scissors",
-        body_cls="recipe-block",
+    def menu(label: str, tip: str, *content, wide: bool = False) -> FT:
+        return Details(Summary(label, icon("chevron-down"), cls="btn btn--secondary", **tip_attrs(tip)),
+                       Div(*content, cls="doc-more-menu item-action-menu" + (" item-action-menu--wide" if wide else "")),
+                       cls="doc-more")
+
+    more = [
+        A(t("inventory.print_production_worksheet"), href=f"/inventory/{entity_id}/worksheet/print",
+          target="_blank", cls="btn btn--ghost"),
+        A(t("inventory.add_recipe"), href=f"/inventory/{entity_id}?tab=manufacturing&recipe=new", cls="btn btn--ghost")
+        if module_active(settings or {}, "celerp-manufacturing") and not _manufacturing_applies(item, True)
+        and (item.get("inventory_type") or "stocked") == "stocked"
+        and role_has_permission(settings or {}, role, "edit_inventory") else None,
+        *module_item_actions,
+        *lifecycle_cards, rtv_card, bbi_card,
+        P(t("inv.to_merge_items_select_multiple_from_the_inventory"), cls="form-hint"),
+    ]
+    return Div(
+        menu(t("inv.u2702_split"), t("inventory.tip_split"), split_card, wide=True) if split_card else "",
+        menu(t("inv.u0001f4cb_duplicate"), t("inventory.tip_duplicate"), duplicate_card),
+        menu(t("btn.more"), t("inventory.tip_more"), *[m for m in more if m]),
+        id="item-advanced-panel", cls="filter-group",
     )
 

@@ -139,13 +139,12 @@ def test_account_form_translates_type_and_status_options():
     assert "XX_ACTIVE" in html   # is_active option
 
 
-def test_tabs_and_click_to_edit_translate():
+def test_tabs_and_cash_flow_label_translate():
     tabs_html = to_xml(_accounting_settings_tabs("chart"))
     assert "XX_TABBANK" in tabs_html
     assert "XX_COA" in tabs_html
     cell_html = to_xml(_cash_flow_display_cell("1000", "operating"))
     assert "XX_OPERATING" in cell_html   # display_enum cash flow label
-    assert "XX_CLICKEDIT" in cell_html    # click-to-edit tooltip
 
 
 def test_page_title_uses_translated_key():

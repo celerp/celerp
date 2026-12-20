@@ -778,7 +778,6 @@
   "inv.additional_product_image": "Immagine prodotto aggiuntiva",
   "inv.archive": "Archivia",
   "inv.writeoff": "Storna",
-  "inv.back_to_inventory": "Torna all'inventario",
   "inv.batch_split": "Divisione in batch",
   "inv.configure_measurement_units_available_for_inventor": "Configura le unità di misura disponibili per gli articoli di inventario. Clicca su Etichetta o Decimali per modificare.",
   "inv.create_template": "Crea modello",
@@ -2809,7 +2808,6 @@
   "inventory.status_on_memo": "Su promemoria",
   "inventory.status_reserved": "Riservato",
   "inventory.step_gone_reload": "Questo passaggio non esiste più. Seleziona Riprova.",
-  "inventory.tab_activity": "Attività",
   "inventory.th_component": "Componente",
   "inventory.th_component_sku": "SKU del componente",
   "inventory.th_cost_total": "Totale costi",
@@ -8596,7 +8594,6 @@
   "acct.recon_block_too_long": "Riga {n}: {field} supera i {limit} caratteri che può contenere.",
   "acct.recon_block_header_too_long": "{field} supera i {limit} caratteri che può contenere.",
   "ai.err_file_not_found": "Celerp non è riuscito a trovare questo file. Potrebbe essere stato rimosso. Caricalo di nuovo.",
-  "bank.list_title": "Conti bancari",
   "bank.list_intro": "Apri un conto bancario per vedere i movimenti dei suoi estratti conto, oppure trascina un nuovo estratto conto sulla sua pagina.",
   "bank.page_title": "Movimenti del conto bancario: {bank}",
   "bank.page_intro": "Ogni riga degli estratti conto di questa banca, raggruppata in base a chi ha ricevuto o inviato il denaro. Seleziona i gruppi il cui suggerimento è corretto e registrali, oppure rispondi a una singola riga.",
@@ -9720,5 +9717,9 @@
   "contacts.card_overdue_invoices": "Fatture scadute",
   "contacts.card_unpaid_bills": "Fatture fornitori da pagare",
   "contacts.card_overdue_bills": "Fatture fornitori scadute",
-  "activity.actor_system": "Sistema"
+  "activity.actor_system": "Sistema",
+  "inventory.empty_fields": "Campi vuoti ({n})",
+  "inventory.tip_split": "Dividi questa giacenza in lotti più piccoli",
+  "inventory.tip_duplicate": "Crea un nuovo articolo in bozza con gli stessi dati",
+  "inventory.tip_more": "Archivia, restituisci e altre azioni"
 }

@@ -20,6 +20,7 @@ from ui.components.encode import safe_url
 from test_encode import URL_VECTORS
 from .conftest import _test_db, answer_in_app, set_session_cookies
 from .test_from_items_tax_e2e import _demo_company
+from .inline_edit import open_item_menu
 
 pytestmark = pytest.mark.browser
 
@@ -88,6 +89,7 @@ def test_sell_by_unit_shown_as_text_in_batch_split(page, api_server, ui_server, 
         ctx, tab = _tab(page, ui_server, token)
         try:
             tab.goto(f"/inventory/{item_id}", wait_until="domcontentloaded")
+            open_item_menu(tab, "Split")
             tab.locator("select.split-mode").first.select_option("batch")
             form = tab.locator("form:has([name=batch_count])").first
             form.locator("[name=batch_qty]").fill("2", force=True)
