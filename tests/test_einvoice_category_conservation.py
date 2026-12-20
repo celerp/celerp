@@ -502,3 +502,53 @@ def _held_as_stated(document: dict, invoice) -> None:
     for li in document["line_items"]:
         for tax in li["taxes"]:
             assert D(str(tax["amount"])) * D(str(tax["base"])) >= 0, li
+
+
+# A received e-invoice whose taxes match company purchase codes books with the file's groups after
+# those codes are renamed, retagged or removed, and a refusal never strands the document.
+_CHANGED_ROWS = [code("IVA 21", 21, "purchase"), code("Exento", 0, "purchase", "exempt")]
+
+
+def _changed(saved: dict, change: str) -> list[dict]:
+    rows = list(saved.values())
+    if change == "rename":
+        return [{**r, "name": r["name"] + " (compras)"} for r in rows]
+    if change == "retag":
+        return [{**r, "report_tags": ["box1"]} if r["name"] == "IVA 21" else r for r in rows]
+    if change == "remove":
+        return [r for r in rows if r["name"] != "Exento"]
+    return rows
+
+
+@pytest.mark.parametrize("change", ["rename", "retag", "remove", "none"])
+async def test_book_after_code_change(client, session, change):
+    from test_helpers import save_taxes
+
+    auth = await zz_company(client, session, "zzES", "EUR")
+    saved = await codes(client, auth, _CHANGED_ROWS, "purchase")
+    rid = await _imported(client, auth, _written("ubl", _MIXED))
+    if change != "none":
+        r = await save_taxes(client, auth["headers"], _changed(saved, change), "purchase")
+        assert r.status_code == 200, r.text
+    r = await client.post(f"/docs/received/{rid}/book", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    bill = ok(await client.get(f"/docs/{r.json()['id']}", headers=auth["headers"]))
+    assert _booked_groups(bill) == _source_groups(_MIXED)
+    assert D(str(bill["total"])) == _MIXED.payable
+
+
+@pytest.mark.parametrize("change", ["rename", "retag", "remove"])
+async def test_wayout(client, session, change):
+    from test_helpers import save_taxes
+
+    auth = await zz_company(client, session, "zzES", "EUR")
+    saved = await codes(client, auth, _CHANGED_ROWS, "purchase")
+    rid = await _imported(client, auth, _written("ubl", _MIXED))
+    r = await save_taxes(client, auth["headers"], _changed(saved, change), "purchase")
+    assert r.status_code == 200, r.text
+    r = await client.post(f"/docs/received/{rid}/book", headers=auth["headers"])
+    first = r.status_code
+    await _import(client, auth, _written("ubl", _MIXED))
+    await _stored(client, auth, rid)
+    r3 = await client.post(f"/docs/received/{rid}/book", headers=auth["headers"])
+    assert first == 200, f"first booking refused {first}; after re-import {r3.status_code}"

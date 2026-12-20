@@ -17,7 +17,7 @@ from l10n_b_support import ui, zz_company
 from l10n_c_support import data_dir, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import COUNTRY_MODULE, admit, zz_modules  # noqa: F401 (fixture)
 from tax_legacy_support import _emit_doc, _old_tax
-from tax_money_support import code, codes, doc, finalized, get, line, ok, pay, post, upload
+from tax_money_support import code, codes, doc, finalized, get, line, ok, patch_doc, pay, post, upload
 from test_l10n_c_issuance import _authority, _run, _setup  # noqa: F401 (fixture)
 from ui.i18n import t
 
@@ -1913,3 +1913,91 @@ async def test_a_submission_sent_again_answers_only_an_operation_of_its_own_retu
     got = await returns._own_operation(session, auth["company_id"], replace(ret, stored=stored),
                                        ids[sent] if sent else None)
     assert got == (ids[answer] if answer else None), (sent, shown, got, ids)
+
+
+# A classify or exclude mark decides the figure of exactly the line the person marked, through any
+# later edit of the document, or stops applying; it never moves to another line.
+_MARKED_ITEMS = [{"description": "Ours", "quantity": 1, "unit_price": 1000.0, "line_total": 1000.0,
+                  "taxes": [{**_old_tax("Old VAT 7%", 7.0, 0), "amount": 70.0}]},
+                 {"description": "Not ours", "quantity": 1, "unit_price": 500.0, "line_total": 500.0,
+                  "taxes": [{**_old_tax("Old VAT 7%", 7.0, 0), "amount": 35.0}]}]
+
+
+async def _two_line_marked(client, session, zz_modules, data_dir) -> tuple[dict, str, str]:
+    """A zzES company with an issued two-line invoice from before tax codes, its first line
+    classified under IVA 21 and its second excluded as not ours; answers (auth, doc id, period)."""
+    from celerp.services.auto_je import _emit_auto_posted_je
+
+    auth, c = await _es(client, session)
+    per = period("zzES")
+    doc_id = "doc:OLD-2L"
+    await _emit_doc(session, auth, doc_id, {
+        "doc_type": "invoice", "status": "final", "ref_id": "OLD-2L", "contact_name": "Buyer", "issue_date": day(),
+        "currency": "EUR", "subtotal": 1500.0, "tax": 105.0, "total": 1605.0, "amount_paid": 0.0,
+        "amount_outstanding": 1605.0, "line_items": _MARKED_ITEMS})
+    await _emit_auto_posted_je(
+        session, company_id=auth["company_id"], user_id=auth["user_id"], je_id=f"je:auto:{doc_id}:fin",
+        record_id=doc_id, idem_create=uuid.uuid4().hex, idem_posted=uuid.uuid4().hex, memo="OLD-2L",
+        metadata_={"source_doc": doc_id}, ts=f"{day()}T00:00:00+00:00",
+        entries=[{"account": "1120", "debit": 1605.0, "credit": 0.0},
+                 {"account": "4100", "debit": 0.0, "credit": 1500.0},
+                 {"account": "2120", "debit": 0.0, "credit": 105.0}])
+    await session.commit()
+    lines = _path("303", per, "lines")
+    ret = await _prepare(client, auth, "303", per)
+    ok(await post(client, auth, f"{lines}/exclude", {"doc_id": doc_id, "line_index": 1, "reason": "Not ours",
+                                                     "digest": ret["digest"]}))
+    ok(await post(client, auth, f"{lines}/classify", {"doc_id": doc_id, "line_index": 0, "code_id": c["iva"],
+                                                      "digest": (await _prepare(client, auth, "303", per))["digest"]}))
+    return auth, doc_id, per
+
+
+async def test_exclusion_follows_the_line_not_its_position(client, session, zz_modules, data_dir):
+    auth, doc_id, per = await _two_line_marked(client, session, zz_modules, data_dir)
+    r = await post(client, auth, f"/docs/{doc_id}/revert-to-draft", {})
+    assert r.status_code == 200, r.text
+    r = await patch_doc(client, auth, doc_id, "line_items", list(reversed(_MARKED_ITEMS)))
+    assert r.status_code == 200, r.text
+    r = await post(client, auth, f"/docs/{doc_id}/finalize")
+    assert r.status_code == 200, r.text
+    ret = await _prepare(client, auth, "303", per)
+    assert [e.get("base") for e in ret["excluded"]] in ([500.0], []), ret["excluded"]
+
+
+_FRESH = {"description": "Fresh", "quantity": 1, "unit_price": 200.0, "line_total": 200.0,
+          "taxes": [{**_old_tax("Old VAT 7%", 7.0, 0), "amount": 14.0}]}
+_EDITS = {
+    "reorder": lambda ls: list(reversed(ls)),
+    "insert": lambda ls: [_FRESH, *ls],
+    "remove_excluded": lambda ls: [ls[0]],
+    "remove_classified": lambda ls: [ls[1]],
+    "reissue": lambda ls: ls,
+}
+
+
+@pytest.mark.parametrize("edit", list(_EDITS))
+async def test_a_mark_decides_only_the_line_it_was_made_on(client, session, zz_modules, data_dir, edit):
+    """Oracle from the lines' own amounts: the classified line (1000.00 at 21%) alone is placed in
+    box 03 while it exists, the excluded line (500.00) alone is excluded while it exists, a line
+    added after the marks is unclassified, and a line that is gone is neither placed nor excluded."""
+    auth, doc_id, per = await _two_line_marked(client, session, zz_modules, data_dir)
+    before = await _prepare(client, auth, "303", per)
+    assert [(e["base"], e["reason"]) for e in before["excluded"]] == [(500.0, "Not ours")], before["excluded"]
+    assert before["unclassified"] == [], before["unclassified"]
+    assert _box(before, "03") == (1000.0, 70.0), before["boxes"]
+    r = await post(client, auth, f"/docs/{doc_id}/revert-to-draft", {})
+    assert r.status_code == 200, r.text
+    stored = (await get(client, auth, doc_id))["line_items"]
+    assert all(li.get("line_id") for li in stored), stored
+    kept = _EDITS[edit](stored)
+    r = await patch_doc(client, auth, doc_id, "line_items", kept)
+    assert r.status_code == 200, r.text
+    r = await post(client, auth, f"/docs/{doc_id}/finalize")
+    assert r.status_code == 200, r.text
+    ret = await _prepare(client, auth, "303", per)
+    descriptions = {li["description"] for li in kept}
+    assert [(e["base"], e["reason"]) for e in ret["excluded"]] == (
+        [(500.0, "Not ours")] if "Not ours" in descriptions else []), ret["excluded"]
+    assert sorted(u["base"] for u in ret["unclassified"]) == ([200.0] if "Fresh" in descriptions else []), \
+        ret["unclassified"]
+    assert _box(ret, "03") == ((1000.0, 70.0) if "Ours" in descriptions else (0.0, 0.0)), ret["boxes"]

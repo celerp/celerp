@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import html
 import json
+import re
 import uuid
 from unittest.mock import AsyncMock, patch
 
@@ -19,6 +21,7 @@ from sqlalchemy import text
 from celerp.compliance import operations
 from celerp.services.business_time import business_today
 from company_backup_support import download, read, restore, settle
+from l10n_b_support import ui
 from l10n_c_support import COUNTRY_MODULE, data_dir, first_location, governed, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from migration_support import code_config, maker, real_client, real_engine  # noqa: F401 (fixture)
@@ -923,7 +926,6 @@ async def test_a_restored_return_asks_the_person_to_check_the_authority_then_fil
     sends one submission. The source company's page asks nothing of this."""
     import celerp_l10n_zzes.compliance as zzes
     from fasthtml.common import Div, to_xml
-    from l10n_b_support import ui
 
     from celerp.compliance import OPERATIONS_PATH
     from ui.i18n import t
@@ -986,7 +988,6 @@ async def test_a_restored_return_records_a_submission_made_elsewhere_from_the_pa
     from decimal import Decimal
 
     import celerp_l10n_zzes.compliance as zzes
-    from l10n_b_support import ui
     from ui.i18n import english, t
 
     _, copy = await _filed_then_copied(real_engine, real_client, submitted)
@@ -3140,3 +3141,88 @@ async def test_an_external_submission_s_identity_and_lineage_through_mixed_histo
         new = [t for t, _, _ in after["events"][len(before["events"]):] if t in _SUBMITTED_EVENTS]
         assert new == ["tax_return.filed"], new
         assert len(after["sends"]) == (1 if responses[0].status_code == 200 else 0), after["sends"]
+
+
+# RECOVERY-UI: only a person records an external submission, so the return page is the only door
+# to ``record``. Every record refusal that names a step the person takes is driven through the page
+# from the state that reaches it, the step is then taken through the same page form, and the oracle
+# is storage: the refusal leaves it unchanged, the step writes what the person entered. The API
+# control takes the same step without the page and stays green, so a red is the page's.
+_RECORD_PATHS = {"zzES": RETURN, "zzPH": MANUAL_RETURN}
+_RECORD_CELLS = [(c, s) for c in _RECORD_PATHS for s in ("duplicate", "ambiguous")]
+
+
+def _page(path: str) -> str:
+    return "/reports/tax-returns" + path.removeprefix("/tax-returns")
+
+
+async def _reach(real_client, company, path, step):
+    """The state whose record refusal names the acknowledgement step; answers (reference, refusal)."""
+    if step == "duplicate":
+        await _prior(real_client, company, path, "filed accepted")
+        return "PRIOR-0", "tax_return.err_record_duplicate"
+    await _prior(real_client, company, path, "prepared")
+    await _recorded(real_client, company, path, "REC-1", submitted_on="2026-10-20")
+    return "REC-1", "tax_return.err_record_ambiguous"
+
+
+def _form_of(page: str) -> tuple[str, dict]:
+    form = re.search(r'<form[^>]*hx-post="[^"]*/record".*?</form>', page, re.S).group(0)
+    hidden = {n: html.unescape(v) for n, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', form)}
+    return form, hidden
+
+
+def _filled(hidden: dict, reference: str, **extra) -> dict:
+    return {**hidden, "idempotency_key": uuid.uuid4().hex, "submitted_on": business_today(None).isoformat(),
+            "reference": reference, "outcome": "accepted", "figures_confirmed": "1", **extra}
+
+
+def _holds(storage: dict, ack: str) -> bool:
+    """The write stored what the person entered: in the projection row or the event it appended."""
+    return ack in repr(storage["state"]) or any(ack in repr(e) for e in storage["events"])
+
+
+@pytest.mark.parametrize("country,step", _RECORD_CELLS, ids=[f"{c}-{s}" for c, s in _RECORD_CELLS])
+async def test_the_step_a_record_refusal_names_is_taken_on_the_page(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, step):
+    path = _RECORD_PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    reference, refusal = await _reach(real_client, company, path, step)
+    form, hidden = _form_of((await ui(company, "GET", _page(path))).text)
+    before = await _storage(real_engine, cid, path)
+    r = await ui(company, "POST", f"{_page(path)}/record", data=_filled(hidden, reference))
+    assert r.status_code == 409 and "acknowledgement" in r.text, (r.status_code, r.text[:200])
+    assert await _storage(real_engine, cid, path) == before
+    assert 'name="acknowledgement"' in form, "the record form has no acknowledgement field"
+    r = await ui(company, "POST", f"{_page(path)}/record", data=_filled(hidden, reference, acknowledgement="ACK-2"))
+    assert r.status_code == 200, (r.status_code, r.text[:200])
+    assert _holds(await _storage(real_engine, cid, path), "ACK-2"), "the page dropped the acknowledgement"
+
+
+@pytest.mark.parametrize("country,step", _RECORD_CELLS, ids=[f"{c}-{s}" for c, s in _RECORD_CELLS])
+async def test_control_the_api_takes_the_same_step(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, step):
+    path = _RECORD_PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    reference, refusal = await _reach(real_client, company, path, step)
+    shown = await _shown(real_client, company, path)
+    kind = "amended" if step == "ambiguous" else None
+    r = await post(real_client, company, f"{path}/record", _recording(shown, reference, kind=kind))
+    assert _refused_key(r, refusal), r.text[:300]
+    r = await post(real_client, company, f"{path}/record",
+                   _recording(shown, reference, kind=kind, acknowledgement="ACK-2"))
+    assert r.status_code == 200, r.text[:300]
+    assert _holds(await _storage(real_engine, cid, path), "ACK-2")
+
+
+def test_every_record_refusal_has_a_page_cell():
+    """The catalog's record refusals are the grid's cells, read at run time, so a refusal added to
+    the writer without a page cell fails here."""
+    from pathlib import Path
+
+    catalog = json.loads((Path(__file__).resolve().parents[1] / "ui" / "locales" / "en.json").read_text())
+    refusals = {k for k in catalog if k.startswith("tax_return.err_record_")}
+    assert refusals, "no record refusal in the catalog"
+    assert refusals == {f"tax_return.err_record_{step}" for _, step in _RECORD_CELLS}, sorted(refusals)
