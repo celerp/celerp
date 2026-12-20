@@ -36,7 +36,7 @@ def test_a_selection_adds_up_in_the_company_currency():
             {"entity_id": "doc:2", "doc_type": "invoice", "total": "10", "currency": "EUR", "conversion_rate": 1.5},
             {"entity_id": "doc:3", "doc_type": "invoice", "total": "10", "currency": "EUR"}]
     html = to_xml(docs._doc_table(rows, doc_type="invoice", currency="USD"))
-    assert re.findall(r'data-total="([^"]*)"', html) == ["10.0", "15.0", "0.0"]
+    assert re.findall(r'data-total="([^"]*)"', html) == ["10.00", "15.00", "0.00"]
     assert html.count("data-unvalued") == 1
 
 

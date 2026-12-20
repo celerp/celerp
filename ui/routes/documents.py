@@ -1281,8 +1281,8 @@ def _line_balance_section(doc: dict) -> FT | str:
     if doc_type not in _LINE_BALANCE_KINDS or not lines:
         return ""
 
-    def num(v) -> float:
-        return float(v or 0)
+    def num(qty) -> float:
+        return float(qty or 0)
 
     def sent_back(li: dict) -> float | None:
         """What the line sent back, in its own unit: the API traces it in stock units. None when
@@ -1299,20 +1299,20 @@ def _line_balance_section(doc: dict) -> FT | str:
         if v is None:
             return Td(empty_mark(), cls="cell--number")
         unit = li.get("unit") or li.get("sell_by") or ""
-        return Td(f"{v:g}" + (f" {display_unit(unit)}" if unit else ""), cls="cell--number")
+        return Td(fmt_qty(v) + (f" {display_unit(unit)}" if unit else ""), cls="cell--number")
 
     if doc_type == "purchase_order":
         heads = (t("th.ordered"), t("documents.status_received"), t("documents.line_label_returned"), t("th.outstanding"))
         figures = [(num(li.get("quantity")), num(li.get("quantity_received")), sent_back(li),
                     max(0.0, num(li.get("quantity")) - num(li.get("quantity_received")))) for li in lines]
-        moved = sum(f[1] for f in figures)
+        moved = sum(line_qty[1] for line_qty in figures)
         balance = "doc.receipts_balance"
         empty = "doc.receipts_empty"
     elif doc_type == "consignment_in":
         heads = (t("documents.status_received"), t("documents.line_label_returned"), t("doc.still_held"))
         figures = [(num(li.get("quantity_received")), back := sent_back(li),
                     None if back is None else max(0.0, num(li.get("quantity_received")) - back)) for li in lines]
-        moved = sum(f[0] for f in figures)
+        moved = sum(line_qty[0] for line_qty in figures)
         balance = "doc.returns_in_balance"
         empty = "doc.returns_in_empty"
     else:
@@ -1321,22 +1321,23 @@ def _line_balance_section(doc: dict) -> FT | str:
         figures = [(num(li.get("quantity")),
                     max(0.0, num(li.get("quantity")) - num(li.get("out_quantity", li.get("quantity")))),
                     num(li.get("out_quantity", li.get("quantity")))) for li in lines]
-        moved = sum(f[1] for f in figures) if doc.get("status") != "draft" else 0
+        moved = sum(line_qty[1] for line_qty in figures) if doc.get("status") != "draft" else 0
         balance = "doc.returns_memo_balance"
         empty = "doc.returns_memo_empty"
     if moved <= 1e-9:
         return Div(empty_section(t(empty)), cls="doc-section", id="doc-line-balance")
     # A column holding a figure nobody can trace has no total, and then no balance line either.
-    totals = [None if any(f[i] is None for f in figures) else sum(f[i] for f in figures) for i in range(len(heads))]
+    totals = [None if any(line_qty[i] is None for line_qty in figures) else sum(line_qty[i] for line_qty in figures)
+              for i in range(len(heads))]
     return Div(
         Table(
             Thead(Tr(Th(t("th.sku")), Th(t("th.description")), *[Th(h, cls="cell--number") for h in heads])),
             Tbody(*[Tr(Td(li.get("sku") or EMPTY, cls="cell--nowrap"), Td(li.get("name") or li.get("description") or EMPTY),
                        *[qty(v, li) for v in f]) for li, f in zip(lines, figures)]),
-            Tfoot(Tr(Td(t("th.total"), colspan="2"), *[Td(empty_mark() if v is None else f"{v:g}", cls="cell--number") for v in totals])),
+            Tfoot(Tr(Td(t("th.total"), colspan="2"), *[Td(empty_mark() if v is None else fmt_qty(v), cls="cell--number") for v in totals])),
             cls="data-table",
         ),
-        P(t(balance, **{k: f"{v:g}" for k, v in zip(("a", "b", "c", "d"), totals)}), cls="doc-line-balance")
+        P(t(balance, **{k: fmt_qty(v) for k, v in zip(("a", "b", "c", "d"), totals)}), cls="doc-line-balance")
         if None not in totals else "",
         cls="doc-section", id="doc-line-balance",
     )
@@ -4696,8 +4697,8 @@ def setup_routes(app):
         _card_dates = urlencode({k: v for k in _DATE_KEYS if (v := request.query_params.get(k, ""))})
         _card_dates = f"&{_card_dates}" if _card_dates else ""
 
-        def _standing(key: str) -> float:
-            return sum(p["amount"] for p in payments_list if p["status"] == "active" and in_tab[key](p))
+        def _standing(key: str) -> Decimal:
+            return money_total(p["amount"] for p in payments_list if p["status"] == "active" and in_tab[key](p))
 
         tabs = status_cards([
             {"label": t(label), "count": sum(1 for p in payments_list if in_tab[key](p)), "status": key,
@@ -6379,7 +6380,7 @@ def _doc_table(
         rate = _selection_rate(d, currency)
         checkbox_td = [Td(Input(type="checkbox", cls="doc-row-select", value=eid, data_list_row="1",
                      # What the row shows, for the footer's selected totals (GEN-069).
-                     data_total=str(to_float(total_amount or 0) * (rate or 0)),
+                     data_total=money_text(to_decimal(total_amount) * to_decimal(rate), currency),
                      **({"data_unvalued": "1"} if rate is None else {}),
                      data_contact_id=d.get("contact_id") or "",
                      # Consignee identity for the bulk-ship mixed-customer check;
@@ -12183,9 +12184,9 @@ async function celerpCsvImport(input, entityId) {
             cls="total-row total-row--final"),
         # An issued invoice or bill says what was paid and what is still due under its total (GEN-067).
         *([Div(Span(t("label.paid"), cls="total-label"),
-               Span(fmt_money(float(doc.get("amount_paid") or 0), currency), cls="total-value"), cls="total-row"),
+               Span(fmt_money(doc.get("amount_paid") or 0, currency), cls="total-value"), cls="total-row"),
            Div(Span(t("doc.balance_due"), cls="total-label total-label--final"),
-               Span(fmt_money(float(outstanding_value or 0), currency), cls="total-value total-value--final"),
+               Span(fmt_money(outstanding_value or 0, currency), cls="total-value total-value--final"),
                cls="total-row total-row--balance")]
           if doc_type in ("invoice", "bill") and not is_draft and status != "void" else []),
         # Conversion note: shown only when doc currency differs from company base currency
@@ -12969,11 +12970,11 @@ def _list_status_cards(summary: dict, active_status: str = "", converted_to_type
     valued = list_type == "quotation"
     by_total = summary.get("total_by_status") or {}
 
-    def value(amount) -> float | None:
-        return float(amount or 0) if valued else None
+    def value(amount) -> Decimal | None:
+        return to_decimal(amount) if valued else None
 
     draft_total   = value(by_total.get("draft") if dates_chosen else summary.get("draft_total"))
-    issued_total  = value(sum(float(v or 0) for st, v in by_total.items() if st not in UNISSUED_STATUSES))
+    issued_total  = value(money_total(v for st, v in by_total.items() if st not in UNISSUED_STATUSES))
     memo_total    = value(summary.get("converted_to_memo_total"))
     invoice_total = value(summary.get("converted_to_invoice_total"))
     void_total    = value(by_total.get("void"))

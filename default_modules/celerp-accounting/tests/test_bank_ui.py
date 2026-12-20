@@ -657,7 +657,7 @@ async def test_post_ticked_names_matched_entries_only_when_there_are_some(ui_cli
 
 async def test_the_bank_page_reads_the_view_and_search_it_was_asked_for_and_leads_back(ui_client):
     """A view the page does not have opens the lines still to do; the search reaches
-    the read; Back goes to the bank list."""
+    the read; the breadcrumb goes back to the bank list."""
     from ui.i18n import t
     patches = _api(_TABLE)
     mocks = [p.start() for p in patches]
@@ -669,4 +669,4 @@ async def test_the_bank_page_reads_the_view_and_search_it_was_asked_for_and_lead
             p.stop()
     assert r.status_code == 200, r.text
     assert mocks[2].await_args.kwargs == {"view": "open", "q": "rent"}
-    assert re.search(rf'<a [^>]*href="/accounting/reconcile/start"[^>]*>{re.escape(t("btn.back"))}<', r.text)
+    assert re.search(rf'<a [^>]*href="/accounting/reconcile/start"[^>]*>{re.escape(t("nav.reconcile"))}<', r.text)
