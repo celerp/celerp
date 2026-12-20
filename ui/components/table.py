@@ -113,16 +113,16 @@ def doc_status_shown(doc_type: str | None, status: str | None) -> str:
     return _DOC_STATUS_SHOWN_AS.get((doc_type or "", status or ""), status or "")
 
 
-def doc_status_badge(doc_type: str | None, status: str | None) -> str | FT:
-    """A document's status badge, in the user's language."""
-    return format_value(doc_status_shown(doc_type, status), "badge", domain="doc_status")
+def doc_status_badge(doc_type: str | None, status: str | None, overdue: bool = False) -> str | FT:
+    """A document's status badge, in the user's language. ``overdue`` as in status_chip."""
+    return format_value("overdue" if overdue else doc_status_shown(doc_type, status), "badge", domain="doc_status")
 
 
 # The tone of a status chip, by what the status means for the reader: not live (gray), live and
-# waiting (blue), part done (amber), done (green), late (red). Any other status reads blue.
+# waiting (blue), owed or part done (amber), done (green), late (red). Any other status reads blue.
 _CHIP_TONES = {
     "gray": {"draft", "pro_forma", "void", "cancelled", "converted", "archived", "disposed", "deleted", "merged"},
-    "amber": {"partial", "partially_received", "partial_returned", "partially_returned", "partially_applied", "memo_out"},
+    "amber": {"awaiting_payment", "partial", "partially_received", "partial_returned", "partially_returned", "partially_applied", "memo_out"},
     "green": {"available", "paid", "closed", "received", "returned", "applied", "accepted", "completed", "fulfilled"},
     "red": {"overdue", "expired"},
 }

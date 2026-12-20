@@ -56,6 +56,7 @@ async def test_a_logo_is_stored_read_back_and_kept_in_the_settings(owner_ui, fmt
     (picture(fmt="GIF"), "logo.gif", "image/gif"),
     (b"\x89PNG\r\n\x1a\nnot really", "logo.png", "image/png"),
     (b"", "logo.png", "image/png"),
+    (picture(5000, 5000), "logo.png", "image/png"),  # small to send, large to open
 ])
 async def test_anything_but_a_png_jpg_or_webp_picture_is_refused(owner_ui, content, name, mime):
     r = await owner_ui.api.post(_LOGO, files=_file(content, name, mime))

@@ -37,7 +37,6 @@ _XX = {
     "enum.inventory_type.stocked": "XX_TYPE_STOCKED",
     "enum.labor_kind.hourly": "XX_KIND_HOURLY",
     # module-dict / tuple label
-    "inventory.all_types": "XX_ALL_TYPES",
     # table header
     "inventory.th_station": "XX_TH_STATION",
     # JS data-attr value

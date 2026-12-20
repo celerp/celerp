@@ -190,7 +190,7 @@ def form_fields(form, fields: type[_Fields]) -> _Fields:
 _THUMB_MAX_SIDE = 160
 # Largest image (in pixels) a thumbnail is decoded from; bigger uploads keep their original and
 # get no preview, so one oversized upload can never pin the process on decoding it.
-MAX_IMAGE_PIXELS = 40_000_000
+_MAX_IMAGE_PIXELS = 40_000_000
 _THUMB_MIME = "image/jpeg"
 
 logger = logging.getLogger(__name__)
@@ -837,7 +837,7 @@ def thumbnail_id(att_id: str) -> str:
 def make_thumbnail(content: bytes, mime: str) -> bytes | None:
     """Return a JPEG thumbnail (longest side ``_THUMB_MAX_SIDE``) or None.
 
-    None for non-image mimes, for images above ``MAX_IMAGE_PIXELS`` and for bytes
+    None for non-image mimes, for images above ``_MAX_IMAGE_PIXELS`` and for bytes
     Pillow cannot decode: the original upload is kept either way and the list simply
     shows no preview. Pillow decodes synchronously; callers on the event loop run this
     in a thread.
@@ -848,7 +848,7 @@ def make_thumbnail(content: bytes, mime: str) -> bytes | None:
 
     try:
         with Image.open(io.BytesIO(content)) as im:
-            if im.width * im.height > MAX_IMAGE_PIXELS:
+            if im.width * im.height > _MAX_IMAGE_PIXELS:
                 logger.warning("thumbnail skipped: %sx%s image exceeds the pixel limit", im.width, im.height)
                 return None
             # JPEG decodes straight to a reduced size; other formats ignore the hint.

@@ -61,7 +61,7 @@ from ui.module_slots import (
 from celerp.services.cost_visibility import COST_ITEM_KEYS
 from celerp.services.field_schema import AMOUNT_EDIT_GATED_KEYS, COST_SCHEMA_KEYS, SYSTEM_ITEM_KEYS, builtin_label_keys, cost_columns, out_of_category_keys, out_of_category_refusal
 from celerp.services.field_schema import union_category_attr_keys as _union_category_attr_keys
-from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, PRICE_LISTS_FALLBACK, is_cost_list_name, is_derived, is_price_item_key, price_key, price_lists_in, resolve_price
+from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, PRICE_LISTS_FALLBACK, is_cost_list_name, is_derived, is_price_item_key, price_key, price_lists_in, resolve_price, stored_price
 from celerp.events.schemas import _WORKFLOW_TIME_UNITS
 from celerp.importers.tabular import known_headers
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
@@ -1496,14 +1496,9 @@ def setup_routes(app):
             cards, filters, columns = Div(id="inventory-cards"), Div(id="inventory-filters"), Div(id="inventory-columns")
             content = _inventory_content_error(p, lang)
 
-        # Search must carry the active filters (status/category/type/location/demo list), so searching
-        # inside e.g. Sold inventory stays scoped to sold instead of falling back to the default active set.
-        _search_filters = {k: v for k, v in (
-            ("status", p.get("status")), ("category", p.get("category")),
-            ("inventory_type", p.get("inventory_type")), ("location_id", p.get("location_id")),
-            ("filter", p.get("filter")), *((k, p.get(k)) for k in _RANGE_PARAMS),
-        ) if v}
-        _search_url = "/inventory/content" + (f"?{urlencode(_search_filters)}" if _search_filters else "")
+        # Search keeps everything else the page shows (its filters, contact scope, sort and columns), so
+        # searching inside Sold stays in Sold instead of falling back to the default active set.
+        _search_url = "/inventory/content?" + urlencode(_base_state({**p, "q": ""}))
 
         search = search_bar(
             placeholder=t("msg.search_inventory_placeholder", lang),
@@ -8046,8 +8041,8 @@ def _item_summary_strip(entity_id: str, item: dict, price_lists: list[dict] | No
                    cls="doc-summary-fact" + (" doc-summary-fact--key" if key else ""))
 
     def unit_price(name: str):
-        price = resolve_price(item, name)
-        return fmt_rate(price, currency) if price else None
+        price = stored_price(item, name)
+        return None if price is None else fmt_rate(price, currency)
 
     def measure(value):
         return None if value in (None, "") else f"{fmt_qty(value)} {display_unit(item.get('sell_by') or '')}".strip()

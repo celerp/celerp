@@ -286,7 +286,7 @@ def _local_panel(modules: list[dict], lang: str = "en",
                 toggle_btn = Button(t("btn.disable", lang),
                     title=t("modules.required_by", lang, names=", ".join(dependents)),
                     disabled=True,
-                    cls="btn btn--sm btn--danger btn--disabled",
+                    cls="btn btn--sm btn--secondary btn--disabled",
                 )
             else:
                 toggle_btn = Button(t("btn.disable", lang),
@@ -294,7 +294,7 @@ def _local_panel(modules: list[dict], lang: str = "en",
                     hx_target="#local-modules-panel",
                     hx_swap="outerHTML",
                     hx_disabled_elt="this",
-                    cls="btn btn--sm btn--danger",
+                    cls="btn btn--sm btn--secondary",
                 )
         else:
             toggle_btn = Button(t("btn.enable", lang),

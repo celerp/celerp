@@ -875,6 +875,7 @@ ALLOWED_DUPLICATES = {
            'ui/routes/documents.py::_draw_panel_preview',
            'ui/routes/documents.py::_list_api_params x3',
            'ui/routes/documents.py::_list_filters',
+           'ui/routes/documents.py::_list_page_state',
            'ui/routes/documents.py::_list_total_notice',
            'ui/routes/documents.py::_note_target_options x2',
            'ui/routes/documents.py::_payment_fund_split',

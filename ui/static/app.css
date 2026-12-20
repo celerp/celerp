@@ -676,19 +676,19 @@ input[type="number"] { text-align: right; }
 .badge__doc-link:hover { color: inherit; }
 .badge--draft { background: rgba(148,163,184,0.15); color: var(--c-draft); border: 1px solid rgba(148,163,184,0.3); }
 /* Document payment status badges */
-.badge--paid { background: var(--c-green); color: #fff; border: 1px solid var(--c-green-dark); }
-.badge--overdue { background: var(--c-red); color: #fff; border: 1px solid var(--c-red); }
+.badge--paid { background: var(--c-green-badge-bg); color: var(--c-green-text); border: 1px solid var(--c-green-badge-bg); }
+.badge--overdue { background: var(--c-red-bg); color: var(--c-red-text); border: 1px solid var(--c-red-bg); }
 .badge--void { background: var(--c-slate); color: #fff; border: 1px solid var(--c-slate-dark); }
 /* Where a record or line from outside came from (a connected company, an import). */
 .badge--origin { background: rgba(139,148,172,0.1); color: var(--c-text2); border: 1px dashed rgba(139,148,172,0.4); }
 .fund-set-all { display: flex; align-items: center; margin: 0.5rem 0; }
-.badge--sent { background: rgba(14,165,122,0.15); color: var(--c-accent); border: 1px solid rgba(14,165,122,0.3); }
 .badge--accepted { background: rgba(34,197,94,0.15); color: var(--c-green); border: 1px solid rgba(34,197,94,0.3); }
 .badge--sale { background: rgba(14,165,122,0.12); color: var(--c-accent); border: 1px solid rgba(14,165,122,0.3); }
 .badge--consignment { background: rgba(168,85,247,0.12); color: var(--c-purple); border: 1px solid rgba(168,85,247,0.3); }
 .badge--open { background: rgba(234,179,8,0.15); color: var(--c-yellow); border: 1px solid rgba(234,179,8,0.3); }
 .badge--awaiting-payment, .badge--partial, .badge--partially-received, .badge--partial-returned { background: rgba(234,179,8,0.15); color: var(--c-yellow); border: 1px solid rgba(234,179,8,0.3); }
-.badge--final { background: rgba(14,165,122,0.15); color: var(--c-accent); border: 1px solid rgba(14,165,122,0.3); }
+/* Live and waiting: the colours of the title's blue chip (status_chip). */
+.badge--sent, .badge--final, .badge--issued { background: var(--c-blue-light); color: var(--c-blue-dark); border: 1px solid var(--c-blue-border); }
 /* Other existing badges */
 .badge--invoice { background: rgba(14,165,122,0.12); color: var(--c-accent); border: 1px solid rgba(14,165,122,0.3); }
 .badge--purchase-order, .badge--purchase_order { background: rgba(249,115,22,0.12); color: var(--c-orange); border: 1px solid rgba(249,115,22,0.3); }
@@ -1589,9 +1589,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .actions-panel { margin-top: 24px; }
 .actions-section { margin-bottom: 12px; }
 .actions-section > summary { cursor: pointer; }
-.actions-group { display: flex; flex-direction: column; gap: 16px; padding: 8px 0; }
 /* Advanced panel — replaces old actions-panel */
-/* Advanced panel replaced by action-cards-grid */
 
 /* ─── Receive/refund sections ─────────────────────────────────────────── */
 .receive-section, .refund-section, .void-section { margin-top: 12px; }
@@ -1771,7 +1769,6 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .brand-footer-link { font-size: 11px; color: var(--c-text2); text-decoration: none; opacity: 0.7; }
 .brand-footer-link:hover { opacity: 1; color: var(--c-accent); }
 /* The star stays with its words when the footer wraps. */
-#star-cta { white-space: nowrap; }
 
 /* ─── Document-level branding (visible in doc detail + survives print) ── */
 .doc-brand-footer { text-align: center; margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--c-border); }
@@ -2628,7 +2625,6 @@ th.cell--right { text-align: right !important; }
 /* ── Filter bar ───────────────────────────────────────────────────────────── */
 
 /* ─── Action cards grid (item detail) ─────────────────────────────── */
-.action-cards-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }
 .action-card { border: 1px solid var(--c-border); border-radius: var(--radius); padding: 10px 12px; background: var(--c-bg2); }
 .action-card--disabled { opacity: 0.55; cursor: not-allowed; }
 .action-card-title { display: block; font-size: 12px; font-weight: 600; margin-bottom: 6px; }
@@ -2649,7 +2645,6 @@ th.cell--right { text-align: right !important; }
 .form-input--width-lg { width: 200px; }
 .form-input--sm { padding: 4px 8px; font-size: 12px; height: 28px; }
 .btn--xs { padding: 3px 10px; font-size: 11px; height: 28px; }
-@media (max-width: 640px) { .action-cards-grid { grid-template-columns: 1fr; } }
 
 /* ─── Print label dropdown (item detail header) ──────────────────── */
 .print-label-wrapper { position: relative; display: inline-block; }
@@ -4081,7 +4076,8 @@ details.doc-section:not([open]) > .section-header { border-bottom: 0; }
 details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 /* The field grid inside a document card; other pages keep the plain .detail-grid. */
 .doc-detail .detail-grid { gap: 0 var(--spacing-md); padding: var(--spacing-sm) 0; margin-bottom: 0; }
-.doc-section .detail-grid > .form-group { flex-direction: column; align-items: stretch; gap: var(--spacing-xs); }
+.doc-section .detail-grid > .form-group { flex-flow: column nowrap; align-items: stretch; gap: var(--spacing-xs); }
+.doc-section .detail-grid > .form-group > .form-hint { flex-basis: auto; }
 .doc-section .detail-grid > .form-group > .form-label { min-width: 0; }
 .detail-grid > hr, .detail-grid-subtitle { grid-column: 1 / -1; }
 .detail-grid-subtitle { display: flex; align-items: center; gap: var(--spacing-sm); padding: var(--spacing-sm) 14px 0; border-top: 1px solid var(--c-border); }

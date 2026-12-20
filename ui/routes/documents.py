@@ -757,6 +757,10 @@ def _list_page_state(request: Request) -> dict[str, str]:
             value = "1" if value in ("1", "true") else ""
         if value:
             state[key] = value
+    if not _made_out_to_customer(state.get("type", "")):
+        # The page has no Customer or Currency filter, so a choice left from another type must not narrow it.
+        state.pop("contact_id", None)
+        state.pop("currency", None)
     return state
 
 
@@ -858,7 +862,7 @@ def _doc_cards(state: dict[str, str], summary: dict, currency: str | None, lang:
 
 def _docs_content(state: dict[str, str], docs: list[dict], total_count: int,
                   page: int, per_page: int, currency: str | None, lang: str,
-                  date_from: str = "", date_to: str = "", totals: FT | str = "") -> FT:
+                  date_from: str = "", date_to: str = "", totals: FT | str = "", today: str = "") -> FT:
     """Table and footer for a document list state: the page embeds it and the live search
     replaces it (with the cards out of band), so all of them always describe the same result
     set. The footer (GEN-069) holds ``totals``, the figures of every match, over the pager."""
@@ -876,6 +880,7 @@ def _docs_content(state: dict[str, str], docs: list[dict], total_count: int,
             is_drafts_view=state.get("view") == "drafts" or state.get("status") == "draft",
             period=_list_period("docs", state, date_from, date_to),
             clear_url=_narrowed_url("docs", state),
+            today=today,
         ),
         list_footer(
             totals, pagination(page, total_count, per_page, "/docs", _state_query(state, without=("per_page",))),
@@ -1071,7 +1076,7 @@ def _list_filters(state: dict[str, str], date_from: str, date_to: str, preset: s
     if not any(state.get(k) for k in _DATE_KEYS):
         for field in period:
             field.children[1].attrs["data-unchosen"] = "1"
-    search = search_bar(placeholder=t("documents.search_ref_customer_short"), target="#list-content",
+    search = search_bar(placeholder=t("documents.search_ref_customer_short" if _made_out_to_customer(state.get("type", "")) else "documents.search_doc_ref"), target="#list-content",
                         url="/lists/search?" + _state_query(state, without=("q",)), value=state.get("q", ""))
     on_change = call("celerpSubmitWithout", THIS, "[data-unchosen],.period-custom[hidden] input")
     return list_toolbar(filter_panel(
@@ -1751,12 +1756,12 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
         value = ([_line_number_field("", name=f"items[{i}][unit_cost]", min="0", step="any",
                                      value=row.get("unit_cost") or "", placeholder=t("documents.receive_unit_value"),
                                      aria_label=t("documents.receive_unit_value"), style="width:9em;",
-                                     cls="li-measure-input", required=True)]
+                                     cls="form-input li-measure-input", required=True)]
                  if row.get("unit_cost") or (row.get("sku") and row["sku"] in value_for) else [])
         return Div(*product,
                    *([Input(type="hidden", name=f"items[{i}][item_id]", value=row["item_id"])] if row.get("item_id") else []),
                    _line_number_field(row.get("unit") or "", name=f"items[{i}][quantity]", min="0", step="any",
-                                      value=row.get("quantity") or "", style="width:6em;", cls="li-qty-input"),
+                                      value=row.get("quantity") or "", style="width:6em;", cls="form-input li-qty-input"),
                    *value, cls="receive-row inline-form-row")
 
     if all(row.get("name") for row in rows):
@@ -2209,7 +2214,8 @@ def setup_routes(app):
                 _doc_filters(state, date_from, date_to, preset, lang,
                              await _party_options(token, state, _party_side(doc_type)), chips.get("currencies")),
                 _docs_content(state, docs, total_count, page, per_page, currency, lang, date_from, date_to,
-                              totals=_doc_summary_line(state, chips, summary, currency, lang)),
+                              totals=_doc_summary_line(state, chips, summary, currency, lang),
+                          today=business_today(company.get("timezone")).isoformat()),
                 cls="list-page",
             ),
             title=page_title(section_label_key),
@@ -2239,7 +2245,8 @@ def setup_routes(app):
         currency = company.get("currency") or None
         return search_results(
             _docs_content(state, docs, total_count, page, per_page, currency, lang, date_from, date_to,
-                          totals=_doc_summary_line(state, chips, summary, currency, lang)),
+                          totals=_doc_summary_line(state, chips, summary, currency, lang),
+                          today=business_today(company.get("timezone")).isoformat()),
             "/docs?" + _state_query(state),
             _doc_cards(state, summary, currency, lang, oob=True),
             _export_link("docs", state, can_export, oob=True),
@@ -4729,7 +4736,7 @@ def setup_routes(app):
         filters = filter_panel(
             "/payments",
             filter_field(
-                t("documents.search_doc_ref"),
+                t("label.search"),
                 Input(type="search", name="q", value=q, placeholder=t("documents.search_doc_ref"),
                       cls="form-input",
                       onchange=call("celerpGoWith", THIS, f"/payments?tab={_tab_enc}&q=",
@@ -6307,9 +6314,11 @@ def _doc_table(
     is_drafts_view: bool = False,
     period: tuple[str, str, str] | None = None,
     clear_url: str = "",
+    today: str = "",
 ) -> FT:
     """``period`` is the (from, to, All time url) window the list shows and ``clear_url`` the page
-    without its search and filters, for its empty state."""
+    without its search and filters, for its empty state. ``today`` is the company's business day,
+    which says what is overdue."""
     # Per-doc-type empty-state labels: (no_docs_key, create_btn_key)
     _EMPTY_STATE_KEYS: dict[str, tuple[str, str]] = {
         "invoice": ("label.no_invoices_yet", "btn.new_invoice"),
@@ -6393,7 +6402,7 @@ def _doc_table(
             Td(format_value(issue_date, "date")),
             *([Td(format_value(d.get("_updated_at"), "date"))] if is_drafts_view else [Td(format_value(due_date, "date"))]),
             *money_tds,
-            Td(doc_status_badge(d.get("doc_type"), d.get("status"))),
+            Td(doc_status_badge(d.get("doc_type"), d.get("status"), bool(today) and is_overdue_document(d, today))),
             Td(t("documents.accounting_sync_excluded") if d.get("accounting_sync_excluded")
                else t("documents.accounting_sync_included")),
             id=f"doc-{eid}",
@@ -6769,7 +6778,7 @@ def _tc_dropdown(entity_id: str, doc: dict, tc_templates: list[dict], doc_type: 
                 hx_target="closest .doc-section",
                 hx_swap="outerHTML",
                 hx_trigger="change",
-                cls="form-select",
+                cls="filter-select",
                 onchange=select_js,
             ) if is_draft else P(current or "--", cls="meta-value"),
             cls="form-group",
@@ -7223,7 +7232,7 @@ def _shipment_fields(doc: dict, entity_id: str, is_draft: bool) -> list:
             *[Option(label, value=val, selected=(val == current)) for val, label in options],
             name="value",
             onchange=call('_celerpPatchListField', THIS, _url),
-            cls="form-select",
+            cls="filter-select",
         )
 
     def _country_cell(field: str) -> FT:
@@ -8287,7 +8296,7 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
     not_set = t("doc.not_set")
 
     def fact(label: str, value, key: bool = False) -> FT:
-        shown = value if (value not in (None, "") and not (isinstance(value, str) and not value.strip())) else not_set
+        shown = value if (value not in (None, "") and not (isinstance(value, str) and not value.strip())) else Span(not_set, cls="text-muted")
         # Some labels are shared with forms, where they end with a colon; in the strip none does.
         return Div(Div(label.rstrip().rstrip(":：").rstrip(), cls="meta-label"), Div(shown, cls="meta-value"),
                    cls="doc-summary-fact" + (" doc-summary-fact--key" if key else ""))
@@ -8489,7 +8498,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                     onchange=(
                         call('_celerpPatchListField', THIS, f"/lists/{entity_id}/field/list_type", is_draft)
                     ),
-                    cls="form-select",
+                    cls="filter-select",
                 ),
                 cls="list-type-bar",
                 style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem;",
@@ -12256,8 +12265,9 @@ async function celerpCsvImport(input, entityId) {
     # Lists show the friendly, type-aware lifecycle label (Sent / In transit / Counting / Converted /
     # Adjusted / ...), matching the page title, not the raw spine enum. Status is lifecycle-driven,
     # so it is read-only here for lists.
-    _status_field = P(_list_status_label(doc), cls="meta-value") if is_list else (
-        doc_status_badge(doc_type, status) if doc_type == "purchase_order" else _cell("status", status))
+    _status_field = Div(status_chip("list", _list_status_key(doc)) if is_list else
+                        status_chip(doc_type, status, is_overdue_document(doc, business_today(tz).isoformat())),
+                        cls="meta-value")
     _contact_rows.append(Div(Div(t("doc.status"), cls="form-label"), _status_field, *_slot_badges, cls="form-group"))
     # A converted quotation points at the document it became.
     _converted_to = list_fact(doc, "converted_to") if is_list else None

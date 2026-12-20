@@ -1,7 +1,6 @@
 {
   "am": [
     "account.email_placeholder",
-    "btn.u00d7",
     "chip.ar",
     "cloud.plan_ai_name",
     "cloud.plan_cloud_name",
@@ -62,7 +61,6 @@
   ],
   "ar": [
     "account.email_placeholder",
-    "btn.u00d7",
     "cloud.plan_ai_name",
     "cloud.plan_cloud_name",
     "company_backup.file_failed",
@@ -118,7 +116,6 @@
     "attr.region",
     "attr.sensor",
     "attr.version",
-    "btn.u00d7",
     "category.banknote",
     "category.comic",
     "category.film_video",
@@ -260,7 +257,6 @@
     "attr.material",
     "attr.metal",
     "attr.sensor",
-    "btn.u00d7",
     "chip.total",
     "cloud.plan_ai_name",
     "cloud.plan_cloud_name",
@@ -377,7 +373,6 @@
     "attr.volume_l",
     "bank.th_suggestion",
     "bank.view_questions",
-    "btn.u00d7",
     "category.sculpture",
     "chip.total",
     "cloud.plan_ai_name",
@@ -543,7 +538,6 @@
     "attr.sensor",
     "attr.volume_l",
     "btn.transfer",
-    "btn.u00d7",
     "category.film_video",
     "category.laptop",
     "category.tablet",
@@ -683,7 +677,6 @@
   "it": [
     "ai.section_path",
     "attr.volume_l",
-    "btn.u00d7",
     "category.tablet",
     "cloud.plan_ai_name",
     "cloud.plan_cloud_name",
@@ -797,7 +790,6 @@
     "account.email_placeholder",
     "attr.cpu",
     "attr.os",
-    "btn.u00d7",
     "cloud.plan_ai_name",
     "cloud.plan_cloud_name",
     "company_backup.file_failed",
@@ -860,7 +852,6 @@
     "attr.sensor",
     "attr.volume_l",
     "attr.volume_ml",
-    "btn.u00d7",
     "category.tablet",
     "chip.total",
     "cloud.plan_ai_name",
@@ -969,7 +960,6 @@
   ],
   "th": [
     "account.email_placeholder",
-    "btn.u00d7",
     "cloud.plan_ai_name",
     "cloud.plan_cloud_name",
     "company_backup.file_failed",
@@ -1026,7 +1016,6 @@
     "th.sku"
   ],
   "vi": [
-    "btn.u00d7",
     "cloud.plan_ai_name",
     "cloud.plan_cloud_name",
     "company.logo",

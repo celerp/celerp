@@ -12,9 +12,10 @@ import io
 from fastapi import HTTPException
 
 from celerp.accounting_roles import refused
-from celerp.services.attachments import MAX_IMAGE_PIXELS, company_file_name, delete_stored_file
+from celerp.services.attachments import company_file_name, delete_stored_file
 
 MAX_LOGO_BYTES = 2 * 1024 * 1024
+_MAX_LOGO_PIXELS = 16_000_000  # a small file can hold a huge picture, and opening it takes the memory
 # The picture formats taken, by the name Pillow reads the content as, never by the file's own name.
 LOGO_FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp"}
 
@@ -29,7 +30,7 @@ def logo_mime(content: bytes) -> str:
     try:
         with Image.open(io.BytesIO(content), formats=list(LOGO_FORMATS)) as im:
             mime = LOGO_FORMATS[im.format]
-            if im.width * im.height > MAX_IMAGE_PIXELS:
+            if im.width * im.height > _MAX_LOGO_PIXELS:
                 raise ValueError("too many pixels to open")
             im.load()
     except Exception:  # whatever Pillow raises on bytes that are not such a picture

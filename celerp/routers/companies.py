@@ -564,9 +564,10 @@ async def set_logo(request: Request, company_id=Depends(get_current_company_id),
         content = await upload.read()
         mime = await asyncio.to_thread(logo_mime, content)
         async with storing(session, company_id) as store:
+            # Stored before the company is locked, so a slow store holds up none of its other work.
+            meta = await store.file(content, upload.filename, mime)
             company = await locked_company(session, company_id)
             before = (company.settings or {}).get("logo")
-            meta = await store.file(content, upload.filename, mime)
             logo = {k: meta[k] for k in ("url", "filename", "size", "mime")}
             company.settings = {**(company.settings or {}), "logo": logo}
     await _drop_old_logo(company_id, before)
