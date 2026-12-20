@@ -5,7 +5,7 @@
 Playwright audit: inventory item detail page and category-column rendering.
 
 Tests:
-1. Item detail page loads with tabbed layout (Details / Pricing / Activity)
+1. Item detail page loads with tabbed layout (Details / Pricing / History)
 2. Tabs navigate correctly
 3. Category field renders as a select (not free text)
 4. Inline edit works for text and select fields
@@ -47,14 +47,14 @@ def test_item(api):
 # ── DETAIL-01: page loads with tabs ──────────────────────────────────────────
 
 def test_item_detail_loads_with_tabs(page, ui_server, test_item):
-    """DETAIL-01: Item detail page must load and show Details/Pricing/Activity tabs."""
+    """DETAIL-01: Item detail page must load and show Details/Pricing/History tabs."""
     page.goto(f"{ui_server}/inventory/{test_item['id']}", wait_until="domcontentloaded")
     _assert_no_crash(page, "item detail page load")
 
     body = page.locator("body").inner_text()
     assert "Details" in body, "Expected 'Details' tab"
     assert "Pricing" in body, "Expected 'Pricing' tab"
-    assert "Activity" in body, "Expected 'Activity' tab"
+    assert "History" in body, "Expected 'History' tab"
 
 
 # ── DETAIL-02: tab navigation ─────────────────────────────────────────────────
@@ -97,7 +97,7 @@ def test_pricing_tab_autosaves_no_button_two_cards(page, ui_server, api, test_it
 
 
 def test_item_detail_activity_tab_loads(page, ui_server, test_item):
-    """DETAIL-03: Clicking Activity tab must load without crash."""
+    """DETAIL-03: Clicking History tab must load without crash."""
     page.goto(f"{ui_server}/inventory/{test_item['id']}?tab=activity", wait_until="domcontentloaded")
     _assert_no_crash(page, "activity tab")
 

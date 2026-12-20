@@ -301,6 +301,7 @@ def test_a_switch_to_pieces_with_no_piece_count_says_what_to_enter_then_takes_it
     expect(page.locator(EDITING)).to_have_count(0, timeout=6000)
     settled(page, SCOPE)
 
+    page.locator("details.empty-fields", has=page.locator('td[data-col="pieces"]')).locator("summary").click()
     set_cell(page, "pieces", 4, scope=SCOPE)
     page.dblclick('td[data-col="quantity"] span.paired-secondary')
     box = page.locator(f"{EDITING} .combobox-input")
