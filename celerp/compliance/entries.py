@@ -21,6 +21,7 @@ from celerp.compliance.answers import InvalidAnswer, validate_answer
 from celerp.compliance.contracts import TaxComplianceKind
 from celerp.compliance import obligation
 from celerp.compliance.obligation import KEY
+from celerp.modules import pack_admission
 from celerp.modules.keyed_slot import KeyedSlot, display_name, manifest_of
 
 _log = logging.getLogger(__name__)
@@ -87,13 +88,13 @@ def module_version(module: str) -> str:
 
 def rule_version(module: str, day: date) -> dict | None:
     """``{"version", "schema_version"}`` of the newest rule change in ``module``'s manifest
-    in force on ``day``; None when it declares none in force. Install and the slot reader
-    refuse a manifest whose changes are malformed (``celerp.modules.pack_admission``)."""
-    changes = [c for c in manifest_of(module).get("rule_changes") or []
+    in force on ``day``, read in force order (``pack_admission.rule_changes``); None when it
+    declares none in force or its admission keys are malformed."""
+    changes = [c for c in pack_admission.rule_changes(manifest_of(module))
                if date.fromisoformat(c["effective"]) <= day]
     if not changes:
         return None
-    newest = max(changes, key=lambda c: c["effective"])
+    newest = changes[-1]
     return {"version": newest["version"], "schema_version": newest["schema_version"]}
 
 

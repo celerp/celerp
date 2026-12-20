@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.compliance import APPROVAL_PATH, CREDENTIALS_PATH, SETTINGS_PATH, credentials, entries, gate, obligation
 from celerp.compliance.guard import version_refusal
 from celerp.models.company import Company
+from celerp.modules import pack_admission
 from celerp.modules.boundary import is_running
 from celerp.modules.keyed_slot import manifest_of
 from celerp.services.business_time import business_today
@@ -50,9 +51,9 @@ def _permits(settings: dict, day: date) -> dict:
 
 
 def rule_changes(module: str, day: date) -> list[dict]:
-    """The module's rule changes coming into force after ``day``, soonest first."""
-    return sorted((c for c in manifest_of(module).get("rule_changes") or [] if date.fromisoformat(c["effective"]) > day),
-                  key=lambda c: c["effective"])
+    """The module's rule changes coming into force after ``day``, in force order
+    (``pack_admission.rule_changes``); none when its admission keys are malformed."""
+    return [c for c in pack_admission.rule_changes(manifest_of(module)) if date.fromisoformat(c["effective"]) > day]
 
 
 def _ending_ranges(settings: dict, day: date) -> list[dict]:

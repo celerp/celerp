@@ -34,6 +34,12 @@ def _day(value) -> date | None:
         return None
 
 
+def _in_force_order(changes: list[dict]) -> list[dict]:
+    """``changes`` by effective day, then in declared order: the one order admission accepts
+    rule changes in and every reader reads them in."""
+    return sorted(changes, key=lambda c: _day(c["effective"]))
+
+
 def _rule_changes_problem(changes) -> str | None:
     if not isinstance(changes, list) or not all(isinstance(c, dict) for c in changes):
         return "rule_changes"
@@ -44,7 +50,7 @@ def _rule_changes_problem(changes) -> str | None:
         summary = change.get("summary", "")
         if not isinstance(summary, str) or len(summary) > SUMMARY_MAX:
             return "rule_changes.summary"
-    ordered = sorted(changes, key=lambda c: _day(c["effective"]))
+    ordered = _in_force_order(changes)
     versions = [version_tuple(c["version"]) for c in ordered]
     if any(later <= earlier for earlier, later in zip(versions, versions[1:])):
         return "rule_changes.effective"
@@ -59,6 +65,16 @@ def manifest_problem(manifest: dict) -> str | None:
     if "min_pack_version" in manifest and not is_version(manifest["min_pack_version"]):
         return "min_pack_version"
     return _rule_changes_problem(manifest.get("rule_changes", []))
+
+
+def rule_changes(manifest: dict) -> list[dict]:
+    """The manifest's rule changes in force order (by day, then in declared order), each day
+    spelled YYYY-MM-DD; none when its admission keys are malformed, so a refused manifest is
+    never read."""
+    if manifest_problem(manifest) is not None:
+        return []
+    return [{**c, "effective": _day(c["effective"]).isoformat()}
+            for c in _in_force_order(manifest.get("rule_changes", []))]
 
 
 def unmet_needs(manifest: dict) -> str | None:
