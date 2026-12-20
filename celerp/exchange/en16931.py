@@ -221,7 +221,9 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     naming it when EN 16931 cannot state it: a line or the shipping whose taxes are no single VAT
     group or no single rate, an out-of-scope group beside another (BR-O-11), a breakdown that does not add up to
     the document's tax (BR-CO-14), line taxes rounded one by one that leave a group a whole currency unit
-    from its rate (BR-CO-17), or any other rule our own import checks (check), as a file our
+    from its rate (BR-CO-17), a term every file states that the document lacks (its customer, the
+    company's name, its number or issue date: _UNSTATED), or any other rule our own import checks
+    (check), as a file our
     own import refuses is never sent: the invoice is held to our import's own check of the
     document it would book (routes_share.einvoice_document) before it is returned."""
     from celerp_docs.routes_share import einvoice_document
@@ -240,8 +242,16 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     except _GroupTaxOverUnit as exc:
         raise Unexportable("err_group_tax_rounding", doc_id=doc_id) from exc
     except Unreadable as exc:
+        if exc.refusal["message_key"] == "exchange.unreadable.missing" and exc.refusal["params"]["term"] in _UNSTATED:
+            raise Unexportable(_UNSTATED[exc.refusal["params"]["term"]], doc_id=doc_id) from exc
         raise Unexportable("err_unexportable", doc_id=doc_id, reason=exc.refusal) from exc
     return invoice
+
+
+# A mandatory term (mandatory) an issued document can leave empty, as the message naming what
+# the user adds: the others are always written (from_document).
+_UNSTATED = {"BT-1": "err_no_number", "BT-2": "err_no_issue_date", "BT-27": "err_no_seller",
+             "BT-44": "err_no_customer"}
 
 
 def _discount_shares(discount: Decimal, items: list, gross: list[Decimal], currency: str) -> list[Decimal]:
@@ -435,9 +445,27 @@ def _close(term: str, stated: Decimal, computed: Decimal, tolerance: Decimal, wh
         raise Unreadable("mismatch", term=term, stated=number(stated), what=what, computed=number(computed))
 
 
+def mandatory(invoice: Invoice) -> Invoice:
+    """``invoice`` when every term EN 16931 makes mandatory as text is stated: the number (BT-1),
+    issue date (BT-2), type code (BT-3), currency (BT-5), seller's and buyer's names (BT-27,
+    BT-44), and each line's id and VAT category (BT-126, BT-151) and each group's category
+    (BT-118). One that is absent or blank raises Unreadable naming it. The one rule of which
+    terms a file must state: both readers apply it to the invoice they read and check() to every
+    invoice, so an export is refused exactly when our own import would refuse its file."""
+    terms = [("BT-1", invoice.number), ("BT-2", invoice.issue_date), ("BT-3", invoice.type_code),
+             ("BT-5", invoice.currency), ("BT-27", invoice.seller.name), ("BT-44", invoice.buyer.name)]
+    for line in invoice.lines:
+        terms += [("BT-126", line.id), ("BT-151", line.category)]
+    terms += [("BT-118", sub.category) for sub in invoice.tax_subtotals]
+    for term, value in terms:
+        if not (value or "").strip():
+            raise Unreadable("missing", term=term)
+    return invoice
+
+
 def check(invoice: Invoice) -> None:
     """The V7 rules of a received invoice's terms, each failure raising Unreadable naming the
-    term: field lengths and formats, the type code, the currency, every line's amount, and the
+    term: the mandatory terms (mandatory), field lengths and formats, the type code, the currency, every line's amount, and the
     document totals (BG-22) and tax breakdown (BG-23) against the lines, within one minor unit
     per line, and the amount due (BT-115) exactly BT-112 - BT-113 + BT-114, as all three are the
     file's own and nothing is recomputed from them. A group's tax (BT-117) is its rate of its taxable amount within one minor unit for
@@ -451,6 +479,7 @@ def check(invoice: Invoice) -> None:
     from celerp.services.currencies import CURRENCY_CODES
     from celerp.services.money import currency_dp
 
+    mandatory(invoice)
     if len(invoice.number) > _MAX_NUMBER:
         raise Unreadable("too_long", term="BT-1", max=_MAX_NUMBER)
     _iso_date(invoice.issue_date, "BT-2")

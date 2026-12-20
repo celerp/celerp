@@ -414,7 +414,8 @@ REFUSAL_FIXES = {
     "reconciliation.no_client_user": ("/settings/general?tab=users", "settings.tab_users", "manage_company_settings"),
     **{f"exchange.err_{reason}": _OPEN_DOCUMENT
        for reason in ("out_of_scope_mixed", "line_taxes", "shipping_taxes", "line_rate", "shipping_rate",
-                      "group_tax_rounding", "unexportable")},
+                      "group_tax_rounding", "unexportable", "no_customer", "no_number", "no_issue_date")},
+    "exchange.err_no_seller": ("/settings/general?tab=company", "settings.tab_company", "manage_company_settings"),
     "localization.err_calendar_unknown": ("/settings/sales?tab=numbering", "settings_sales.tab_numbering",
                                           "manage_company_settings"),
     **{f"compliance.issue_{reason}": fix for reasons, fix in (

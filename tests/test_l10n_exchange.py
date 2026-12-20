@@ -408,6 +408,7 @@ def test_export_refuses_a_group_tax_its_own_import_check_refuses():
     from celerp.exchange.en16931 import Unexportable, exported
 
     doc = {"doc_type": "invoice", "currency": "EUR", "ref_id": "I1", "issue_date": "2026-10-01", "tax": "30.00",
+           "company_name": "Seller", "contact_company_name": "Buyer",
            "total": "130.00", "line_items": [{"description": "x", "quantity": 1, "unit_price": 100, "line_total": 100,
                                               "taxes": [{"code": "S", "rate": 21, "amount": "30.00", "category": "standard"}]}]}
     with pytest.raises(Unexportable) as refused:
