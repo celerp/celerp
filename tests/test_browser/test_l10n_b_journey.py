@@ -24,8 +24,13 @@ from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from tax_legacy_support import old_contact, upgrade_identities
 from tax_money_support import code, codes, doc, finalized, get, line, ok, pay, post
 from test_l10n_tax_identities import _contact_tax_ids
+from test_l10n_c_backup_lifecycle import (_IDENTITY, MANUAL_RETURN, NIF, RETURN, SUBMISSION, _governed_company,
+                                         _recorded, _recorded_company, _recovery, _return_copy, _shown,
+                                         _nif_rows, _storage, _submission, _written)
+from test_l10n_c_issuance import _authority  # noqa: F401 (fixture)
 from test_l10n_tax_returns import _old_invoice, _path, day, end, period
 from test_migration_lifecycle import _member_token
+from celerp.compliance import RETURNS_PATH
 from ui.i18n import t
 
 from .conftest import set_session_cookies
@@ -311,5 +316,227 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, data_dir, monke
     ctx, tab = _tab(page, ui_server, vtoken, f"/docs/{d['irpf']['id']}")
     try:
         expect(tab.get_by_text(t("doc.download_ubl"), exact=True)).to_be_visible()
+    finally:
+        ctx.close()
+
+
+# The recovery journeys of a restored company's past period: each drives the return page and
+# checks what the one write left in storage (``_written``), or that a refusal left storage as it was.
+_JOURNEYS = {"record an original unprepared": "zzES", "rejected then accepted original": "zzPH",
+             "amendment after a rejected amendment": "zzES", "amendment of a hand filing": "zzPH",
+             "historical boxes": "zzPH", "historical and current figures": "zzES",
+             "reconcile then record": "zzES", "stale context": "zzPH"}
+_RETURN_OF = {"zzES": RETURN, "zzPH": MANUAL_RETURN}
+
+
+def _db(api_server: str, step):
+    """``step(client, engine)`` against the running API and the test database."""
+    return _run(api_server, lambda client, session: step(client, session.bind))
+
+
+def _record_form(tab):
+    """The return page's record form, opened."""
+    form = tab.locator("#tax-return form[hx-post$='/record']")
+    tab.locator("#tax-return details:has(form[hx-post$='/record']) > summary").click()
+    return form
+
+
+def _hidden(form, name: str) -> str:
+    return form.locator(f"input[name={name}]").input_value()
+
+
+def _box_row(form, i: int):
+    return form.locator("tr[data-box-row]").nth(i)
+
+
+def _fill(form, reference: str, outcome: str = "accepted", day: str | None = None, confirmed: bool = True) -> dict:
+    """Fill the record form as a person does; answers the request it will send, read from the form."""
+    from celerp.services.business_time import business_today
+
+    day = day or business_today(None).isoformat()
+    form.locator("input[name=submitted_on]").fill(day)
+    form.locator("input[name=reference]").fill(reference)
+    form.locator("select[name=outcome]").select_option(outcome)
+    form.locator("input[name=figures_confirmed]").set_checked(confirmed)
+    return {"idempotency_key": _hidden(form, "idempotency_key"), "kind": _hidden(form, "kind"),
+            "submitted_on": day, "reference": reference, "outcome": outcome}
+
+
+def _send(tab, form):
+    with tab.expect_response(lambda r: r.url.endswith("/record") and r.request.method == "POST") as answer:
+        form.locator("button[type=submit]").click()
+    tab.wait_for_load_state("networkidle")
+    return answer.value
+
+
+def _set_box(row, box: str, label: str, base: str, tax: str) -> None:
+    for name, value in (("box", box), ("label", label), ("base", base), ("tax", tax)):
+        row.locator(f"input[name={name}]").fill(value)
+
+
+_HISTORICAL = [("H-1", "Output tax as filed then", "0", "-12.50"), ("H-2", "Input tax as filed then", "-100.25", "0.00")]
+
+
+@pytest.mark.parametrize("journey", list(_JOURNEYS))
+def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, data_dir, _authority,  # noqa: F811
+                                     journey):
+    """A restored company's past period, through the return page: the record form offers an
+    original while the return does not stand as submitted and an amendment of the accepted
+    submission once it does, under the fingerprint of the history shown; it takes the figures of
+    the time or confirms the ones shown; it waits while a submission's answer is unknown, and
+    after a stale refusal shows the refreshed history with the figures typed kept. Each write is
+    read back from storage."""
+    from decimal import Decimal
+
+    from playwright.sync_api import expect
+
+    import celerp_l10n_zzes.compliance as zzes
+
+    country = _JOURNEYS[journey]
+    path, identity = _RETURN_OF[country], _IDENTITY[_RETURN_OF[country]]
+    storage = lambda company: _db(api_server, lambda c, e: _storage(e, company["company_id"], path))  # noqa: E731
+    shown = lambda company: _db(api_server, lambda c, e: _shown(c, company, path))  # noqa: E731
+
+    async def setup(client, engine):
+        company, baseline, op = None, None, None
+        if journey == "reconcile then record":
+            # A filing sent before the backup whose answer never came: the copy carries it unanswered.
+            auth = await _governed_company(engine, client, "zzES")
+            assert (await company_tax_ids(client, auth, _nif_rows([(NIF, None)]))).status_code == 200
+            zzes.SCRIPT.update({"send": "timeout", "query": "timeout"})
+            try:
+                _, r = await _submission(client, auth, "file", path)
+                assert r.status_code == 200 and r.json()["operation_id"], r.text[:300]
+                company = await _return_copy(engine, client, auth)
+            finally:
+                zzes.SCRIPT.clear()
+            op = (await _shown(client, company, path))["filed"]["operation_id"]
+        else:
+            company = await _recorded_company(engine, client, country)
+        if journey == "amendment after a rejected amendment":
+            baseline = await _recorded(client, company, path, "REC-1")
+            await _recorded(client, company, path, "REC-2", outcome="rejected")
+        elif journey == "amendment of a hand filing":
+            fingerprint = (await _recovery(client, company, path))["fingerprint"]
+            body, r = await _submission(client, company, "file", path, reconciled=fingerprint)
+            assert r.status_code == 200 and not r.json().get("operation_id"), r.text[:300]
+            baseline = SUBMISSION + body["idempotency_key"]
+        elif journey == "historical and current figures":
+            boxes = [{"box": b, "label": label, "base": base, "tax": tax} for b, label, base, tax in _HISTORICAL]
+            baseline = await _recorded(client, company, path, "REC-1", boxes=boxes, submitted_on="2026-10-20")
+        return company, baseline, op
+
+    company, baseline, op = _db(api_server, setup)
+    view = shown(company)
+    page_path = RETURNS_PATH + path.removeprefix("/tax-returns")
+    ctx, tab = _tab(page, ui_server, company["tok"], page_path)
+    try:
+        if journey == "reconcile then record":
+            # Nothing can be recorded while the authority's answer is unknown: the page says so and
+            # leads to the reconciliation, then to the record of the filing made again.
+            assert tab.locator("#tax-return form[hx-post$='/record']").count() == 0
+            assert [c for c in zzes.CALLS if c[1] == op] == []
+            tab.locator("#tax-return a[href*='state=outcome_unknown']").click()
+            tab.wait_for_load_state("domcontentloaded")
+            row = tab.locator("tr", has=tab.locator(f"form[hx-post$='/{op}/outcome']"))
+            row.locator("summary").click()
+            row.locator("select[name=state]").select_option("rejected")
+            row.locator("input[name=reference]").fill("AUTH-1")
+            with tab.expect_response(lambda r: r.url.endswith(f"/{op}/outcome")) as answered:
+                row.locator("button[type=submit]").click()
+            assert answered.value.status == 200
+            after = storage(company)
+            assert [o[:2] for o in after["operations"] if o[0] == op][-1:] == [(op, "rejected")], after["operations"]
+            tab.goto(f"{ui_server}{page_path}", wait_until="domcontentloaded")
+            view = shown(company)
+
+        form = _record_form(tab)
+        expect(form).to_be_visible()
+        submitted = bool(view["submitted"])
+        assert _hidden(form, "kind") == ("amended" if submitted else "filed"), journey
+        assert _hidden(form, "reconciled") == view["recovery"]["fingerprint"]
+        if submitted:
+            # The predecessor is the accepted submission's own id, never a reference shown for it.
+            assert _hidden(form, "amends") == view["recovery"]["accepted"] == baseline, (journey, baseline)
+        else:
+            assert form.locator("input[name=amends]").count() == 0
+
+        if journey == "historical and current figures":
+            # The history shows the submission as stored: the day submitted and the day recorded,
+            # the authority's reference (never the local operation), who answered, the figures of
+            # the time and the calculated ones where they differ.
+            history = tab.locator("#tax-return [data-history]")
+            text = history.inner_text()
+            stored = view["filed"]
+            assert "REC-1" in text and (not stored.get("operation_id") or stored["operation_id"] not in text), text
+            assert history.locator("time[datetime='2026-10-20']").count() == 1
+            assert history.locator(f"time[datetime='{stored['external']['recorded_on']}']").count() == 1
+            for b, _, _, _ in _HISTORICAL:
+                assert b in text, (b, text)
+            for b in view["boxes"]:
+                assert b["box"] in text, (b["box"], text)
+            return
+
+        before = storage(company)
+        if journey == "stale context":
+            # Figures typed from the paper return, then another submission recorded meanwhile.
+            row = _box_row(form, 0)
+            row.locator("input[name=tax]").fill("123.45")
+            form.locator("input[name=figures_confirmed]").set_checked(False)
+            rec1 = _db(api_server, lambda c, e: _recorded(c, company, path, "REC-1"))
+            before = storage(company)
+            _fill(form, "REC-2", confirmed=False)
+            _send(tab, form)
+            assert storage(company) == before, "a stale record wrote"
+            expect(tab.locator("#tax-return .error-banner")).to_be_visible()
+            view = shown(company)
+            form = tab.locator("#tax-return form[hx-post$='/record']")
+            assert _hidden(form, "kind") == "amended" and _hidden(form, "amends") == rec1
+            assert _hidden(form, "reconciled") == view["recovery"]["fingerprint"]
+            assert _box_row(form, 0).locator("input[name=tax]").input_value() == "123.45"
+            assert "REC-1" in tab.locator("#tax-return [data-history]").inner_text()
+            body = _fill(form, "REC-2", confirmed=False)
+            assert _send(tab, form).ok
+            data = _written(before, storage(company), body, identity, rec1)
+            assert Decimal(str(data["boxes"][0]["tax"])) == Decimal("123.45"), data["boxes"]
+            return
+
+        if journey == "historical boxes":
+            # The boxes of the time: the first edited, the rest removed, one added; a row left
+            # without its box is refused with nothing written, then completed.
+            rows = form.locator("tr[data-box-row]")
+            while rows.count() > 1:
+                rows.nth(1).locator("[data-box-remove]").click()
+            _set_box(_box_row(form, 0), *_HISTORICAL[0])
+            form.locator("[data-box-add]").click()
+            assert rows.count() == 2
+            _set_box(_box_row(form, 1), "", *_HISTORICAL[1][1:])
+            body = _fill(form, "REC-1", confirmed=False)
+            assert not _send(tab, form).ok
+            assert storage(company) == before, "an incomplete set of boxes wrote"
+            form = tab.locator("#tax-return form[hx-post$='/record']")
+            _box_row(form, 1).locator("input[name=box]").fill(_HISTORICAL[1][0])
+            assert _send(tab, form).ok
+            data = _written(before, storage(company), body, identity, None)
+            assert [(b["box"], b["label"], Decimal(str(b["base"])), Decimal(str(b["tax"]))) for b in data["boxes"]] == \
+                [(b, label, Decimal(base), Decimal(tax)) for b, label, base, tax in _HISTORICAL], data["boxes"]
+            assert data.get("marks") is None and [b["box"] for b in data["calculated"]] == [b["box"] for b in view["boxes"]]
+            return
+
+        if journey == "rejected then accepted original":
+            body = _fill(form, "REC-1", outcome="rejected")
+            assert _send(tab, form).ok
+            _written(before, storage(company), body, identity, None)
+            before = storage(company)
+            form = _record_form(tab)
+            assert _hidden(form, "kind") == "filed"
+            assert form.locator("input[name=amends]").count() == 0
+
+        body = _fill(form, "REC-3" if submitted else "REC-2" if journey.startswith("rejected") else "REC-1")
+        assert _send(tab, form).ok
+        after = storage(company)
+        _written(before, after, body, identity, baseline)
+        if journey == "record an original unprepared":
+            assert "tax_return.prepared" not in [e[0] for e in after["events"]], after["events"]
     finally:
         ctx.close()
