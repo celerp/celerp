@@ -9721,5 +9721,11 @@
   "inventory.empty_fields": "Kolom kosong ({n})",
   "inventory.tip_split": "Bagi stok ini menjadi lot yang lebih kecil",
   "inventory.tip_duplicate": "Buat barang draf baru dengan detail yang sama",
-  "inventory.tip_more": "Arsipkan, kembalikan, dan tindakan lain"
+  "inventory.tip_more": "Arsipkan, kembalikan, dan tindakan lain",
+  "company.logo": "Logo",
+  "company.logo_upload": "Unggah",
+  "company.logo_replace": "Ganti",
+  "company.logo_hint": "Ditampilkan di samping logo Celerp di menu samping. PNG, JPG, atau WebP, maksimal {mb} MB.",
+  "company.logo_confirm_remove": "Hapus logo perusahaan?",
+  "company.err_logo_not_a_picture": "File ini tidak bisa dipakai sebagai logo. Pilih gambar PNG, JPG, atau WebP."
 }

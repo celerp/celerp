@@ -16,6 +16,7 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.security import attachment_sender, upload_sender_of
+from ui.components.branding import sidebar_logos
 from ui.components.icons import icon, import_icon
 from ui.components.module_off import can_open
 from ui.components.report_kit import date_params
@@ -1380,7 +1381,7 @@ def setup_routes(app):
         # type for roles that may change it) on the right, then the
         # billing/shipping address book, then tabs. Files is the FIRST tab (the company's whole file
         # library, with a quick-upload dropzone); Documents/Notes/Activity follow. No tags / financial cards.
-        from ui.routes.settings import _company_settings_card
+        from ui.routes.settings import _company_settings_card, company_logo_card
         from ui.i18n import get_lang
         try:
             files_html = await _company_files_section(token)
@@ -1401,7 +1402,7 @@ def setup_routes(app):
                     can_change_business_type=role_has_permission(
                         company.get("settings") or {}, api.role_from_company(company),
                         "manage_company_lifecycle"),
-                ), cls="detail-col-right"),
+                ), company_logo_card(company, get_lang(request)), cls="detail-col-right"),
                 cls="detail-layout",
             ),
             _addresses_section(contact),
@@ -1412,6 +1413,41 @@ def setup_routes(app):
             title=page_title("settings.company_details"), nav_active="company-details",
             extra_head=_phone_head_items(), request=request,
         )
+
+    @app.post("/finance/company-logo")
+    async def company_logo_upload(request: Request):
+        from ui.routes.settings import _check_permission
+        if (r := await _check_permission(request, "manage_company_settings")):
+            return r
+        file = (await request.form()).get("file")
+        if not hasattr(file, "read"):
+            return await _company_logo_reply(request, t("msg.no_file_provided"))
+        try:
+            await api.set_company_logo(_token(request), await file.read(), file.filename or "logo",
+                                       file.content_type or "application/octet-stream")
+        except APIError as e:
+            api.raise_if_signed_out(e)
+            return await _company_logo_reply(request, api.error_message(e))
+        return await _company_logo_reply(request)
+
+    @app.delete("/finance/company-logo")
+    async def company_logo_remove(request: Request):
+        from ui.routes.settings import _check_permission
+        if (r := await _check_permission(request, "manage_company_settings")):
+            return r
+        try:
+            await api.remove_company_logo(_token(request))
+        except APIError as e:
+            api.raise_if_signed_out(e)
+            return await _company_logo_reply(request, api.error_message(e))
+        return await _company_logo_reply(request)
+
+    async def _company_logo_reply(request: Request, error: str = "") -> tuple:
+        """The logo card as it now stands, with the top of the side menu following it."""
+        from ui.routes.settings import company_logo_card
+        company = await api.get_company(_token(request))
+        return (company_logo_card(company, get_lang(request), error, focus=True),
+                sidebar_logos(company.get("settings"), company.get("name") or "", hx_swap_oob="true"))
 
     async def _company_files_section(token: str, **section_kwargs) -> FT:
         """Aggregate + render the read-only company-wide files section (company docs + item images +

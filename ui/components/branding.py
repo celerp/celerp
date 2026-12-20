@@ -12,8 +12,9 @@ the partner link ends.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.parse import quote
 
-from fasthtml.common import FT, Img, Link
+from fasthtml.common import A, Div, FT, Img, Link
 
 from ui.components.cloud_gate import is_partner_managed
 
@@ -43,6 +44,23 @@ def logo(cls: str) -> FT:
     """The logo image, styled by ``cls`` (``sidebar-logo`` or ``auth-logo``)."""
     mark = current_mark()
     return Img(src=f"/static/{mark.logo}", alt=mark.name, cls=cls)
+
+
+def company_logo(settings: dict | None, name: str = "") -> FT | None:
+    """The company's own logo (Company Details), or None when it has none. Its address changes
+    with the file, so a replaced logo shows at once."""
+    own = (settings or {}).get("logo")
+    if not own:
+        return None
+    return Img(src=f"/company-logo/{quote(own['url'].rpartition('/')[2])}", alt=name, cls="company-logo")
+
+
+def sidebar_logos(settings: dict | None = None, company_name: str = "", **attrs) -> FT:
+    """The top of the side menu: the Celerp logo, always in the same place, and the company's own
+    logo to the right of it when it has one."""
+    own = company_logo(settings, company_name)
+    return Div(A(logo("sidebar-logo"), href="/dashboard"), *([Div(own, cls="sidebar-company")] if own else []),
+               id="sidebar-logos", cls=f"sidebar-logo-wrap{' sidebar-logo-wrap--company' if own else ''}", **attrs)
 
 
 def favicon_links() -> tuple[FT, ...]:

@@ -9721,5 +9721,11 @@
   "inventory.empty_fields": "Empty fields ({n})",
   "inventory.tip_split": "Split this stock into smaller lots",
   "inventory.tip_duplicate": "Make a new draft item with the same details",
-  "inventory.tip_more": "Archive, return and other actions"
+  "inventory.tip_more": "Archive, return and other actions",
+  "company.logo": "Logo",
+  "company.logo_upload": "Upload",
+  "company.logo_replace": "Replace",
+  "company.logo_hint": "Shown beside the Celerp logo in the side menu. PNG, JPG or WebP, up to {mb} MB.",
+  "company.logo_confirm_remove": "Remove the company logo?",
+  "company.err_logo_not_a_picture": "This file can't be used as a logo. Choose a PNG, JPG or WebP picture."
 }

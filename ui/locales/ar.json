@@ -9721,5 +9721,11 @@
   "inventory.empty_fields": "الحقول الفارغة ({n})",
   "inventory.tip_split": "تقسيم هذا المخزون إلى دفعات أصغر",
   "inventory.tip_duplicate": "إنشاء صنف مسودة جديد بنفس التفاصيل",
-  "inventory.tip_more": "الأرشفة والإرجاع وإجراءات أخرى"
+  "inventory.tip_more": "الأرشفة والإرجاع وإجراءات أخرى",
+  "company.logo": "الشعار",
+  "company.logo_upload": "رفع",
+  "company.logo_replace": "استبدال",
+  "company.logo_hint": "يظهر بجانب شعار Celerp في القائمة الجانبية. PNG أو JPG أو WebP، حتى {mb} ميغابايت.",
+  "company.logo_confirm_remove": "هل تريد إزالة شعار الشركة؟",
+  "company.err_logo_not_a_picture": "لا يمكن استخدام هذا الملف كشعار. اختر صورة PNG أو JPG أو WebP."
 }

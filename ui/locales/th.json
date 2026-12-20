@@ -9721,5 +9721,11 @@
   "inventory.empty_fields": "ช่องที่ยังว่าง ({n})",
   "inventory.tip_split": "แบ่งสต็อกนี้เป็นล็อตย่อย",
   "inventory.tip_duplicate": "สร้างสินค้าฉบับร่างใหม่ด้วยรายละเอียดเดียวกัน",
-  "inventory.tip_more": "เก็บถาวร ส่งคืน และการดำเนินการอื่น ๆ"
+  "inventory.tip_more": "เก็บถาวร ส่งคืน และการดำเนินการอื่น ๆ",
+  "company.logo": "โลโก้",
+  "company.logo_upload": "อัปโหลด",
+  "company.logo_replace": "เปลี่ยน",
+  "company.logo_hint": "แสดงข้างโลโก้ Celerp ในเมนูด้านข้าง รองรับ PNG, JPG หรือ WebP ขนาดไม่เกิน {mb} MB",
+  "company.logo_confirm_remove": "ลบโลโก้บริษัทหรือไม่",
+  "company.err_logo_not_a_picture": "ไฟล์นี้ใช้เป็นโลโก้ไม่ได้ โปรดเลือกรูป PNG, JPG หรือ WebP"
 }

@@ -9721,5 +9721,11 @@
   "inventory.empty_fields": "空の項目 ({n})",
   "inventory.tip_split": "この在庫を小さなロットに分割します",
   "inventory.tip_duplicate": "同じ内容で新しい下書き品目を作成します",
-  "inventory.tip_more": "アーカイブ、返品、その他の操作"
+  "inventory.tip_more": "アーカイブ、返品、その他の操作",
+  "company.logo": "ロゴ",
+  "company.logo_upload": "アップロード",
+  "company.logo_replace": "差し替え",
+  "company.logo_hint": "サイドメニューのCelerpロゴの横に表示されます。PNG、JPG、WebP、{mb} MBまで。",
+  "company.logo_confirm_remove": "会社のロゴを削除しますか？",
+  "company.err_logo_not_a_picture": "このファイルはロゴに使えません。PNG、JPG、WebPの画像を選んでください。"
 }

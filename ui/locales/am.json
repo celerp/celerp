@@ -9721,5 +9721,11 @@
   "inventory.empty_fields": "ባዶ መስኮች ({n})",
   "inventory.tip_split": "ይህን ክምችት ወደ ትናንሽ ክፍሎች ይክፈሉ",
   "inventory.tip_duplicate": "በተመሳሳይ ዝርዝሮች አዲስ ረቂቅ ዕቃ ይፍጠሩ",
-  "inventory.tip_more": "ወደ ማህደር ማስገባት፣ መመለስ እና ሌሎች ተግባራት"
+  "inventory.tip_more": "ወደ ማህደር ማስገባት፣ መመለስ እና ሌሎች ተግባራት",
+  "company.logo": "አርማ",
+  "company.logo_upload": "ስቀል",
+  "company.logo_replace": "ተካ",
+  "company.logo_hint": "በጎን ምናሌው ከCelerp አርማ አጠገብ ይታያል። PNG፣ JPG ወይም WebP፣ እስከ {mb} MB።",
+  "company.logo_confirm_remove": "የኩባንያው አርማ ይወገድ?",
+  "company.err_logo_not_a_picture": "ይህ ፋይል እንደ አርማ ሊያገለግል አይችልም። PNG፣ JPG ወይም WebP ምስል ይምረጡ።"
 }

@@ -9721,5 +9721,11 @@
   "inventory.empty_fields": "Leere Felder ({n})",
   "inventory.tip_split": "Diesen Bestand in kleinere Lose aufteilen",
   "inventory.tip_duplicate": "Neuen Artikelentwurf mit denselben Angaben anlegen",
-  "inventory.tip_more": "Archivieren, zurückgeben und weitere Aktionen"
+  "inventory.tip_more": "Archivieren, zurückgeben und weitere Aktionen",
+  "company.logo": "Logo",
+  "company.logo_upload": "Hochladen",
+  "company.logo_replace": "Ersetzen",
+  "company.logo_hint": "Wird im Seitenmenü neben dem Celerp-Logo angezeigt. PNG, JPG oder WebP, bis zu {mb} MB.",
+  "company.logo_confirm_remove": "Firmenlogo entfernen?",
+  "company.err_logo_not_a_picture": "Diese Datei kann nicht als Logo verwendet werden. Wählen Sie ein PNG-, JPG- oder WebP-Bild."
 }

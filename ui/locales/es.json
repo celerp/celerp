@@ -9721,5 +9721,11 @@
   "inventory.empty_fields": "Campos vacíos ({n})",
   "inventory.tip_split": "Dividir estas existencias en lotes más pequeños",
   "inventory.tip_duplicate": "Crear un nuevo artículo en borrador con los mismos datos",
-  "inventory.tip_more": "Archivar, devolver y otras acciones"
+  "inventory.tip_more": "Archivar, devolver y otras acciones",
+  "company.logo": "Logotipo",
+  "company.logo_upload": "Subir",
+  "company.logo_replace": "Reemplazar",
+  "company.logo_hint": "Se muestra junto al logotipo de Celerp en el menú lateral. PNG, JPG o WebP, hasta {mb} MB.",
+  "company.logo_confirm_remove": "¿Quitar el logotipo de la empresa?",
+  "company.err_logo_not_a_picture": "Este archivo no se puede usar como logotipo. Elija una imagen PNG, JPG o WebP."
 }

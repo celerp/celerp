@@ -664,6 +664,18 @@ async def proxy_attachment(request: Request, path: str) -> Response:
     return Response(content=r.content, media_type=inert_media_type(r.headers.get("content-type", "application/octet-stream")),
                     status_code=r.status_code)
 
+@app.route("/company-logo/{name}")
+async def proxy_company_logo(request: Request, name: str) -> Response:
+    # The API reads the logo of the session's own company; ``name`` only makes the address
+    # change when the logo does, so a browser may keep what it got.
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        return RedirectResponse("/login", status_code=302)
+    import ui.api_client as api
+    content, media_type = await api.get_company_logo(token)
+    return Response(content, media_type=inert_media_type(media_type),
+                    headers={"Cache-Control": "private, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
 @app.route("/static/try-again/{lang}.js")
 async def try_again_pattern_js(request: Request, lang: str) -> Response:
     # Versioned by content in its address (client_scripts), so it is kept for good, but only

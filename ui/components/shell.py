@@ -19,7 +19,7 @@ from ui.components.doc_money import DOC_MONEY_JS
 from ui.components.encode import js_value, safe_url
 from ui.components.attrs import tip_attrs
 from ui.components.icons import icon
-from ui.components.branding import favicon_links, logo
+from ui.components.branding import favicon_links, logo, sidebar_logos
 from ui.components.preview_confirm import preview_confirm_script
 from ui.components.table import searchable_select
 
@@ -2531,15 +2531,12 @@ def _minimal_sidebar() -> FT:
     Used by `minimal_shell` for pages rendered with no authorization context, so no
     permission-dependent nav is ever computed or shown."""
     return Nav(
-        Div(
-            A(logo("sidebar-logo"), href="/dashboard"),
-            cls="sidebar-logo-wrap",
-        ),
+        sidebar_logos(),
         cls="sidebar",
     )
 
 
-async def base_shell(*content, title: str = "Celerp", nav_active: str = "", companies: list[dict] | None = None, extra_head: list | None = None, lang: str = "en", request=None, company_settings: dict | None = None, help_path: str | None = None) -> FT:
+async def base_shell(*content, title: str = "Celerp", nav_active: str = "", companies: list[dict] | None = None, extra_head: list | None = None, lang: str = "en", request=None, company_settings: dict | None = None, company_name: str | None = None, help_path: str | None = None) -> FT:
     """Outer chrome: permission-filtered sidebar nav + top header + content area.
 
     ``help_path`` is the screen the top bar Help panel looks up, for a page whose
@@ -2547,18 +2544,22 @@ async def base_shell(*content, title: str = "Celerp", nav_active: str = "", comp
     the panel uses the browser's address."""
     from ui.config import get_token
     role = get_role(request) if request is not None else "owner"
-    if company_settings is None:
-        company_settings = {}
+    # A company with its own logo needs its name too (the logo's alt text), so a page that has
+    # read only the settings still gets both.
+    if company_settings is None or (company_settings.get("logo") and company_name is None):
+        company_settings = company_settings or {}
         if request is not None and (_tok := get_token(request)):
             try:
                 import ui.api_client as _api
                 _co = await _api.get_company(_tok)
-                company_settings = (_co.get("settings") if isinstance(_co, dict) else {}) or {}
+                company_settings = _co.get("settings") or {}
+                company_name = _co.get("name")
             except Exception:
-                company_settings = {}
+                pass
     if request is not None:
         lang = get_lang(request)
-    sidebar = _sidebar(nav_active, lang=lang, role=role, request=request, settings=company_settings)
+    sidebar = _sidebar(nav_active, lang=lang, role=role, request=request, settings=company_settings,
+                       company_name=company_name or "")
     return _shell_document(
         *await _recovery_outcome_notice(request), *content, nav=sidebar, title=title, companies=companies,
         extra_head=extra_head, lang=lang, request=request, help_path=help_path,
@@ -3116,7 +3117,8 @@ def menu_pages(settings: dict | None, role: str, lang: str) -> list[tuple[str, s
     return pages
 
 
-def _sidebar(active: str, lang: str = "en", role: str = "owner", request=None, settings: dict | None = None) -> FT:
+def _sidebar(active: str, lang: str = "en", role: str = "owner", request=None, settings: dict | None = None,
+             company_name: str = "") -> FT:
     """Build sidebar entirely from module nav slots + kernel entries."""
     from collections import defaultdict
 
@@ -3205,10 +3207,7 @@ def _sidebar(active: str, lang: str = "en", role: str = "owner", request=None, s
         for key, href, label_key, tip_key, icon_name in _footer_links(settings, role)
     ]
     return Nav(
-        Div(
-            A(logo("sidebar-logo"), href="/dashboard"),
-            cls="sidebar-logo-wrap",
-        ),
+        sidebar_logos(settings, company_name),
         *sections,
         *empty_state,
         Div(

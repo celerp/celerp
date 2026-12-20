@@ -62,10 +62,13 @@ from celerp.services.terms import terms_templates
 from celerp.services.payment_terms import DEFAULT_PAYMENT_TERMS, company_payment_terms
 from celerp.services.business_time import business_timezone
 from celerp.services.company_settings import BOOKS_KEYS, record_change, require_general
+from celerp.services.attachments import read_company_file, storing, upload_body, uploaded_form
+from celerp.services.company_logo import MAX_LOGO_BYTES, delete_logo_file, logo_mime
 from celerp.services.company_lock import lock_company, lock_company_for_deletion, locked_company
 from celerp.services.journal_accounts import CATEGORY_INCOME_ACCOUNTS, require_income_account, CHART_MODULE
 from celerp.services.recognition import GIFT_CATEGORIES
 from celerp.services.tax_seed_notice import reconcile_tax_seed_notices
+from ui.components.encode import inert_media_type
 from ui.i18n import t
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -514,7 +517,7 @@ async def commercial_state(_: None = require_permission("manage_integrations")) 
     }
 
 
-@router.patch("/me", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/general"}, summary="Change the company's profile, such as its name, address, tax number or logo.")
+@router.patch("/me", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/general"}, summary="Change the company's profile, such as its name, address or tax number.")
 async def patch_me(payload: CompanyPatch, company_id=Depends(get_current_company_id), _: None = require_permission("manage_company_settings"), session: AsyncSession = Depends(get_session)) -> dict:
     company = await locked_company(session, company_id)
     if company is None:
@@ -537,6 +540,58 @@ async def patch_me(payload: CompanyPatch, company_id=Depends(get_current_company
         company.settings = merged
     await session.commit()
     return {"ok": True}
+
+
+_LOGO_AGENT = {"x-celerp-agent": True, "x-celerp-agent-check": "/finance/company-details"}
+
+
+@router.get("/me/logo", openapi_extra=agent_excluded("internal"))
+async def get_logo(company_id=Depends(get_current_company_id), session: AsyncSession = Depends(get_session)) -> Response:
+    """The company's own logo, for its signed-in users only."""
+    logo = ((await session.get(Company, company_id)).settings or {}).get("logo")
+    content = await read_company_file(company_id, logo["url"], MAX_LOGO_BYTES) if logo else None
+    if content is None:
+        raise HTTPException(status_code=404, detail=t("error.err_not_found"))
+    return Response(content, media_type=inert_media_type(logo["mime"]), headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/me/logo", openapi_extra={**upload_body(), **_LOGO_AGENT}, summary="Set the company's logo, a PNG, JPG or WebP picture, replacing the one it has.")
+async def set_logo(request: Request, company_id=Depends(get_current_company_id),
+                   _: None = require_permission("manage_company_settings"),
+                   session: AsyncSession = Depends(get_session)) -> dict:
+    async with uploaded_form(request, session) as form:
+        upload = form["file"]
+        content = await upload.read()
+        mime = await asyncio.to_thread(logo_mime, content)
+        async with storing(session, company_id) as store:
+            company = await locked_company(session, company_id)
+            before = (company.settings or {}).get("logo")
+            meta = await store.file(content, upload.filename, mime)
+            logo = {k: meta[k] for k in ("url", "filename", "size", "mime")}
+            company.settings = {**(company.settings or {}), "logo": logo}
+    await _drop_old_logo(company_id, before)
+    return {"logo": logo}
+
+
+@router.delete("/me/logo", openapi_extra=_LOGO_AGENT, summary="Remove the company's logo.")
+async def remove_logo(company_id=Depends(get_current_company_id), _: None = require_permission("manage_company_settings"),
+                      session: AsyncSession = Depends(get_session)) -> dict:
+    company = await locked_company(session, company_id)
+    if company is None:
+        raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
+    before = (company.settings or {}).get("logo")
+    company.settings = {k: v for k, v in (company.settings or {}).items() if k != "logo"}
+    await session.commit()
+    await _drop_old_logo(company_id, before)
+    return {"ok": True}
+
+
+async def _drop_old_logo(company_id, logo: dict | None) -> None:
+    """The change is saved by now, so a file that cannot be deleted is left behind, not an error."""
+    try:
+        await delete_logo_file(company_id, logo)
+    except Exception:
+        logger.warning("could not delete the old logo of company %s", company_id, exc_info=True)
 
 
 class BooksPatch(BaseModel):

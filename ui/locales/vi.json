@@ -9721,5 +9721,11 @@
   "inventory.empty_fields": "Trường trống ({n})",
   "inventory.tip_split": "Chia lượng tồn này thành các lô nhỏ hơn",
   "inventory.tip_duplicate": "Tạo mặt hàng nháp mới với cùng thông tin",
-  "inventory.tip_more": "Lưu trữ, trả lại và các thao tác khác"
+  "inventory.tip_more": "Lưu trữ, trả lại và các thao tác khác",
+  "company.logo": "Logo",
+  "company.logo_upload": "Tải lên",
+  "company.logo_replace": "Thay thế",
+  "company.logo_hint": "Hiển thị bên cạnh logo Celerp trong menu bên. PNG, JPG hoặc WebP, tối đa {mb} MB.",
+  "company.logo_confirm_remove": "Xóa logo công ty?",
+  "company.err_logo_not_a_picture": "Không thể dùng tệp này làm logo. Hãy chọn ảnh PNG, JPG hoặc WebP."
 }

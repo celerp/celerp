@@ -1535,6 +1535,7 @@ def setup_routes(app):
             lang=lang,
             request=request,
             company_settings=_settings,
+            company_name=company.get("name"),
         )
 
     @app.get("/inventory/content")
