@@ -15,6 +15,7 @@ import ui.api_client as api
 from celerp.compliance import OPERATIONS_PATH, RETURN_ROUTE, RETURNS_PATH as LIST
 from celerp.compliance.answers import SUBMITTED
 from celerp.compliance.operations import OPEN_STATES
+from celerp.compliance.returns import BOX_AMOUNTS, BOX_FIELDS
 from ui.api_client import APIError
 from ui.components.encode import inert_media_type, safe_url
 from ui.components.operation_key import FIELD, operation_key_input, required_operation_key
@@ -29,7 +30,6 @@ from ui.i18n import get_lang, refusal_text, t
 _ROUTE = LIST + RETURN_ROUTE
 _STATUSES = ("prepared", "filed", "amended")
 _LINE_ACTIONS = ("classify", "exclude", "unmark")
-_BOX_FIELDS = ("box", "label", "base", "tax")  # one box of the record form, as its columns
 
 
 def _return_path(rtype: str, period: str, action: str = "") -> str:
@@ -226,8 +226,8 @@ def _box_row(box: dict) -> FT:
     """One box of the record form, every field editable, removable."""
     heads = (t("tax_return.th_box"), t("th.label"), t("tax_return.th_base"), t("tax_return.th_tax"))
     return Tr(*[Td(Input(type="text", name=k, value=box.get(k, ""), aria_label=h,
-                         cls="form-input form-input--sm", **({"inputmode": "decimal"} if k in ("base", "tax") else {})),
-                   cls=NUM if k in ("base", "tax") else None) for k, h in zip(_BOX_FIELDS, heads)],
+                         cls="form-input form-input--sm", **({"inputmode": "decimal"} if k in BOX_AMOUNTS else {})),
+                   cls=NUM if k in BOX_AMOUNTS else None) for k, h in zip(BOX_FIELDS, heads)],
               Td(Button(t("btn.remove"), type="button", data_box_remove="", onclick="this.closest('tr').remove()",
                         cls="btn btn--ghost btn--sm")),
               data_box_row="", cls="data-row")
@@ -527,8 +527,8 @@ def setup_routes(app):
     async def tax_return_record(request: Request, rtype: str, period: str):
         """A submission made with the tax authority elsewhere, as the record form states it."""
         form = await request.form()
-        columns = [form.getlist(k) for k in _BOX_FIELDS]
-        typed = [dict(zip(_BOX_FIELDS, row)) for row in zip(*columns)]
+        columns = [form.getlist(k) for k in BOX_FIELDS]
+        typed = [dict(zip(BOX_FIELDS, row)) for row in zip(*columns)]
         confirmed = bool(form.get("figures_confirmed"))
         if not confirmed and (len({len(c) for c in columns}) > 1
                               or any(not (b["box"] and b["base"] and b["tax"]) for b in typed)):

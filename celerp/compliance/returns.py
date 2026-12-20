@@ -65,11 +65,18 @@ _NO_BOX_STEPS = {
     ("credit", False): "tax_return.no_box_step_credit", ("credit", True): "tax_return.no_box_step_credit_amend",
     ("unmark", False): "tax_return.no_box_step_unmark", ("unmark", True): "tax_return.no_box_step_unmark_amend",
 }
+BOX_AMOUNTS = ("base", "tax")  # a box's figures
+BOX_FIELDS = ("box", "label", *BOX_AMOUNTS)  # one box as a return shows and records it
 _BOX_LINE = ("doc_id", "ref_id", "line_index", "source", "kind", "date", "memo", "entries", "base", "tax")
 
 
+def refusal(key: str, **params) -> dict:
+    """The return refusal ``key`` of the message catalog, with its parameters."""
+    return catalog_refusal(f"tax_return.{key}", **params)
+
+
 def refuse(status: int, key: str, **params):
-    raise HTTPException(status_code=status, detail=catalog_refusal(f"tax_return.{key}", **params))
+    raise HTTPException(status_code=status, detail=refusal(key, **params))
 
 
 def entity_id(rtype: str, period: str) -> str:
@@ -848,7 +855,7 @@ async def _reviewed(session, company_id, ret: Return, given: str | None, key: st
     recovery = await _recovery(session, company_id, ret)
     if recovery is not None and given != recovery["fingerprint"]:
         raise HTTPException(status_code=409, detail={
-            **catalog_refusal(f"tax_return.{key}", period=ret.period, day=recovery["made"] or recovery["day"]),
+            **refusal(key, period=ret.period, day=recovery["made"] or recovery["day"]),
             "recovery": recovery})
     return recovery
 
@@ -944,7 +951,7 @@ def _module(ret: Return) -> dict:
 
 def _figures(figures: dict) -> list[dict]:
     """The boxes as a return shows and records them: each box's summary, without its lines."""
-    return [{k: b[k] for k in ("box", "label", "base", "tax")} for b in figures["boxes"]]
+    return [{k: b[k] for k in BOX_FIELDS} for b in figures["boxes"]]
 
 
 async def prepare(session, company, user_id, rtype: str, period: str) -> dict:
@@ -1186,8 +1193,8 @@ async def _refuse_resubmission(session, company_id, ret: Return, entry: dict) ->
     found = next((h for h in same if h["acknowledgement"] or h["day"] == entry["submitted_on"]), None)
     if found or same:
         held = found or same[0]
-        raise HTTPException(status_code=409, detail={**catalog_refusal(
-            f"tax_return.{'err_record_duplicate' if found else 'err_record_ambiguous'}",
+        raise HTTPException(status_code=409, detail={**refusal(
+            "err_record_duplicate" if found else "err_record_ambiguous",
             reference=held["reference"], day=held["day"] or "--"), "held": held})
 
 

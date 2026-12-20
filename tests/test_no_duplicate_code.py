@@ -5218,7 +5218,7 @@ ALLOWED_DUPLICATES = {
            'celerp/modules/loader.py::<module> x2',
            'celerp/modules/slots.py::<module>',
            "value ('str', 'tax_compliance')"): _VOCABULARY,
-    _group('celerp/compliance/returns.py::refuse',
+    _group('celerp/compliance/returns.py::refusal',
            'celerp/modules/slots.py::<module>',
            'celerp/projections/handlers/tax_return.py::PREFIX',
            "value ('str', 'tax_return.')"): _VOCABULARY,
