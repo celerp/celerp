@@ -254,7 +254,8 @@ def test_no_box_step_ends_in_the_action_the_return_can_take(status, step):
     """A submitted return is amended, never filed again (err_overlap), so its step ends in Amend."""
     from celerp.compliance import returns
 
-    ret = returns.Return("2550Q", "2026-Q3", "2026-07-01", "2026-09-30", [], {}, {"status": status}, "USD", None)
+    ret = returns.Return("2550Q", "2026-Q3", "2026-07-01", "2026-09-30", [], {}, {"status": status}, "USD", None,
+                          ("2026-07-01", "2026-09-30"))
     answer = returns._no_box(ret, ["INV-1"], step)["params"]["step"]
     submitted = status in ("filed", "amended")
     assert answer["message_key"] == f"tax_return.no_box_step_{step}" + ("_amend" if submitted else "")

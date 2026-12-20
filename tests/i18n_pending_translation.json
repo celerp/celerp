@@ -82,6 +82,45 @@
     "tax_return.record_boxes": {
       "en": "Enter the figures you submitted for each box.",
       "params": []
+    },
+    "tax_return.err_period_changed": {
+      "en": "The {type} return for {period} was filed for {start} to {end}, but the tax module now dates this period {now_start} to {now_end}. The return keeps the dates it was filed with, so nothing more can be filed, amended or recorded against the new dates. Correct it directly with the tax authority.",
+      "params": [
+        "end",
+        "now_end",
+        "now_start",
+        "period",
+        "start",
+        "type"
+      ]
+    },
+    "tax_return.err_record_stale": {
+      "en": "The records for {period} changed after this page was loaded. Review the refreshed return, then record the submission again.",
+      "params": [
+        "period"
+      ]
+    },
+    "tax_return.err_record_figures_both": {
+      "en": "Enter the box figures you submitted, or confirm the figures shown here. Not both.",
+      "params": []
+    },
+    "tax_return.err_record_duplicate": {
+      "en": "This return already holds the submission {reference} made on {day}, so it is not recorded again. If this is another submission with the same reference, enter the acknowledgement the tax authority gave it.",
+      "params": [
+        "day",
+        "reference"
+      ]
+    },
+    "tax_return.err_record_ambiguous": {
+      "en": "This return already holds a submission with the reference {reference}, made on {day}, and nothing tells the two apart. Enter the acknowledgement the tax authority gave this submission, then record it.",
+      "params": [
+        "day",
+        "reference"
+      ]
+    },
+    "tax_return.err_record_amends": {
+      "en": "This amendment does not name the accepted filing or amendment of this return. Select Try again, then record it again.",
+      "params": []
     }
   },
   "modules": {

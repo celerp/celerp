@@ -82,9 +82,11 @@ def _type_period(entity: str) -> tuple[str, str]:
 
 @dataclass(frozen=True)
 class Return:
-    """One return of a company: its type and period, the module's dates and boxes, the
-    company's settings, what is stored for it (an empty dict before any event) and where its
-    newest filing stands with the tax authority (None when none was sent)."""
+    """One return of a company: its type and period, its dates (the ones it was filed with once
+    a filing is stored, else the module's), the module's boxes, the company's settings, what is
+    stored for it (an empty dict before any event), where its newest filing stands with the tax
+    authority (None when none was sent) and the dates the module's calendar gives the period now
+    (``calendar``; the stored ones with no module in use)."""
     type: str
     period: str
     start: str
@@ -94,6 +96,7 @@ class Return:
     stored: dict
     currency: str
     authority: dict | None
+    calendar: tuple[str, str]
 
     @property
     def entity_id(self) -> str:
@@ -239,8 +242,8 @@ async def resolve(session, company, rtype: str, period: str, *, live: bool = Tru
             refuse(422, "err_type", type=rtype)
         if live:
             raise HTTPException(status_code=409, detail=_module_off(rtype, stored))
-        return Return(rtype, period, stored.get("start", ""), stored.get("end", ""), [], settings, stored, currency,
-                      authority)
+        dates = (stored.get("start", ""), stored.get("end", ""))
+        return Return(rtype, period, *dates, [], settings, stored, currency, authority, dates)
     row = next((p for p in periods(settings, rtype, business_today(settings.get("timezone")))
                 if p["period"] == period), None)
     if row is None:
@@ -248,7 +251,19 @@ async def resolve(session, company, rtype: str, period: str, *, live: bool = Tru
     boxes = ask("return_mapping", rtype, settings, "boxes", rtype)
     if boxes is NOT_CHECKED or boxes is None:
         _module_failed(rtype, settings)
-    return Return(rtype, period, row["start"], row["end"], boxes, settings, stored, currency, authority)
+    calendar = (row["start"], row["end"])
+    # A statutory filing keeps the period it was filed for, whatever the calendar says later.
+    dates = (stored["start"], stored["end"]) if stored.get("filed") else calendar
+    return Return(rtype, period, *dates, boxes, settings, stored, currency, authority, calendar)
+
+
+def _period_changed(ret: Return) -> dict | None:
+    """The refusal of a submission of a return filed for other dates than the module's calendar
+    gives its period now (the filing keeps them; nothing is submitted against the new ones), else None."""
+    if ret.calendar == (ret.start, ret.end):
+        return None
+    return catalog_refusal("tax_return.err_period_changed", type=ret.type, period=ret.period, start=ret.start,
+                           end=ret.end, now_start=ret.calendar[0], now_end=ret.calendar[1])
 
 
 async def _docs(session, company_id) -> dict[str, dict]:
@@ -747,15 +762,21 @@ def _unfileable(ret: Return, figures: dict) -> dict | None:
 async def _filing_refused(session, company_id, ret: Return, figures: dict, today, action: str) -> dict | None:
     """Why the return cannot be filed (``action`` "file") or amended ("amend"), as the refusal's
     detail; None when it can. The one evaluation its readiness (``_view``), its filing and its
-    amendment read. A filing: the period has not ended, or a submitted return of the type covers
-    its dates (``overlap``: it is amended there, never filed again). An amendment: the authority
+    amendment read. Both: the module's calendar now gives the period other dates than it was
+    filed with (``_period_changed``). A filing: the period has not ended, the return stands as
+    submitted, or a submitted return of the type covers its dates (``overlap``: it is amended
+    there, never filed again). An amendment: the authority
     has not answered the newest submission. Both: the figures cannot be submitted
     (``_unfileable``), or what the return's module would send could not be sent
     (``operations.submission_refusal``: its return transport not running, no readable credential).
     A period of a company written from a copy is filed and amended the same way, with the person's
     confirmation of the authority's records (``_confirmed``), which answers none of these."""
+    if changed := _period_changed(ret):
+        return changed
     if action == "file" and ret.end >= today.isoformat():
         return catalog_refusal("tax_return.err_not_ended", period=ret.period, end=ret.end)
+    if action == "file" and ret.submitted:
+        return catalog_refusal("tax_return.err_overlap", type=ret.type, period=ret.period)
     if action == "file" and figures["overlap"]:
         return catalog_refusal("tax_return.err_overlap", type=ret.type, period=figures["overlap"])
     if refused := _unfileable(ret, figures):
@@ -795,7 +816,8 @@ async def _recovery(session, company_id, ret: Return) -> dict | None:
     history = [{k: s.get(k) for k in ("operation_id", "restored_from", "date", "external")}
                for s in _submissions(ret.stored)]
     scope = {"owner": str(company_id), "taxpayer": _taxpayer(ret), "type": ret.type,
-             "dates": sorted({(ret.start, ret.end), (ret.stored.get("start") or ret.start, ret.stored.get("end") or ret.end)}),
+             "return": ret.entity_id, "dates": sorted({ret.calendar, (ret.start, ret.end),
+                                                     (ret.stored.get("start") or ret.start, ret.stored.get("end") or ret.end)}),
              "generation": marker.get("generation"), "module": _module(ret)["module"] or ret.stored.get("module"),
              "sent": [[s["operation"], s["state"], s["ids"]] for s in sent], "history": history}
     return {"day": marker["before"], "made": marker.get("made"), "generation": marker.get("generation"),
@@ -946,7 +968,9 @@ async def _submit(session, company, user_id, ret: Return, event: str, data: dict
     One made with the authority elsewhere (``external``, ``record``) sends nothing: its operation
     opens at the answer the person states (``operations.record_operation``)."""
     module, operation_id = _module(ret)["module"], None
-    submitted = {**data, "boxes": boxes, "digest": digest, "marks": _marks(ret), "date": _today(ret)}
+    # A new original establishes the return it files: its type, period and dates.
+    period = {"type": ret.type, "period": ret.period, "start": ret.start, "end": ret.end} if event == "filed" else {}
+    submitted = {**data, **period, "boxes": boxes, "digest": digest, "marks": _marks(ret), "date": _today(ret)}
     if module and operations.awaits_transport(module, "return") and external:
         operation_id = await operations.record_operation(
             session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{ret.type}",

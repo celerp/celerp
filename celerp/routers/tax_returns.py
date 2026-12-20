@@ -66,15 +66,21 @@ class BoxFigures(BaseModel):
 
 class External(Keyed):
     """A filing or amendment made with the tax authority outside this company, as the person
-    states it: when, the authority's reference and answer, the submission it amends, and the
-    figures submitted or the confirmation that they were the current ones."""
+    states it: when, the authority's reference and answer (with the acknowledgement that tells
+    apart submissions sharing a reference), the submission it amends (the accepted one the
+    return names, ``recovery.accepted``), and either the figures submitted or the confirmation
+    that they were the figures shown (``figures_confirmed`` with their ``digest``). ``reconciled``
+    is the fingerprint of the recovered period the person reviewed (``recovery``)."""
     kind: Literal[returns.SUBMISSION_KINDS]
     submitted_on: date
     reference: str = Field(min_length=1, max_length=200)
+    acknowledgement: str | None = Field(default=None, min_length=1, max_length=200)
     outcome: Literal[SUBMITTED]
     amends: str | None = Field(default=None, min_length=1, max_length=200)
     boxes: list[BoxFigures] | None = Field(default=None, max_length=500)
     figures_confirmed: bool = False
+    digest: str | None = Field(default=None, min_length=1, max_length=128)
+    reconciled: str = Field(min_length=1, max_length=64)
 
 
 class LineRef(Digest):

@@ -1640,7 +1640,13 @@ class _Submitted(BaseModel):
     date: str
 
 
+# A filing establishes the return it files by itself: its type, period and dates (absent only
+# from a filing recorded before filings carried them, whose return a prepare had established).
 class TaxReturnFiled(_Submitted):
+    type: str | None = None
+    period: str | None = None
+    start: str | None = None
+    end: str | None = None
     module: str | None
     module_name: str | None
     module_version: str

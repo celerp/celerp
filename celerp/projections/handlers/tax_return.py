@@ -25,6 +25,8 @@ def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
                                              "module", "module_name")})
         current["status"] = current.get("status") or "prepared"
     elif kind == "filed":
+        # The filing establishes the return's period by itself; one that carries none keeps it.
+        current.update({k: data[k] for k in ("type", "period", "start", "end") if data.get(k) is not None})
         current.update({"status": "filed", "filed": dict(data), "module": data["module"],
                         "module_name": data["module_name"]})
     elif kind == "amended":
