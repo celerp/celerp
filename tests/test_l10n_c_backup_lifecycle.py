@@ -13,6 +13,7 @@ import html
 import json
 import re
 import uuid
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -30,6 +31,7 @@ from test_l10n_c_issuance import _authority, _run  # noqa: F401 (autouse fixture
 from test_l10n_country_update import _apply_country
 from test_money_stock_and_contact_invariants import _auth_company, make_authed_token
 from test_ui import _authed, ui_client  # noqa: F401 (fixture)
+from ui.components.operation_key import FIELD
 
 
 async def _governed_company(real_engine, real_client, country: str = "zzPH") -> dict:
@@ -3144,85 +3146,315 @@ async def test_an_external_submission_s_identity_and_lineage_through_mixed_histo
 
 
 # RECOVERY-UI: only a person records an external submission, so the return page is the only door
-# to ``record``. Every record refusal that names a step the person takes is driven through the page
-# from the state that reaches it, the step is then taken through the same page form, and the oracle
-# is storage: the refusal leaves it unchanged, the step writes what the person entered. The API
-# control takes the same step without the page and stays green, so a red is the page's.
+# to ``record``. One cell per refusal the record path can raise (the census reads them from the
+# writer at run time), driven through the page from the state that reaches it; the oracle is
+# storage. Three kinds: a step the refusal names is taken on the same page form (``_STEPS``); a
+# state with no page step shows no record form (``_NO_FORM``); a request the page never builds
+# (``_NEVER_BUILT``) is refused when built by hand, and the form as rendered records.
 _RECORD_PATHS = {"zzES": RETURN, "zzPH": MANUAL_RETURN}
-_RECORD_CELLS = [(c, s) for c in _RECORD_PATHS for s in ("duplicate", "ambiguous")]
+_EN = json.loads((Path(__file__).resolve().parents[1] / "ui" / "locales" / "en.json").read_text())
 
 
 def _page(path: str) -> str:
     return "/reports/tax-returns" + path.removeprefix("/tax-returns")
 
 
-async def _reach(real_client, company, path, step):
-    """The state whose record refusal names the acknowledgement step; answers (reference, refusal)."""
-    if step == "duplicate":
-        await _prior(real_client, company, path, "filed accepted")
-        return "PRIOR-0", "tax_return.err_record_duplicate"
-    await _prior(real_client, company, path, "prepared")
-    await _recorded(real_client, company, path, "REC-1", submitted_on="2026-10-20")
-    return "REC-1", "tax_return.err_record_ambiguous"
+def _form_of(page: str) -> str | None:
+    """The record form of a return page as the browser posts it (its row template left out)."""
+    found = re.search(r'<form[^>]*hx-post="[^"]*/record".*?</form>', page, re.S)
+    return found and re.sub(r"<template>.*?</template>", "", found.group(0), flags=re.S)
 
 
-def _form_of(page: str) -> tuple[str, dict]:
-    form = re.search(r'<form[^>]*hx-post="[^"]*/record".*?</form>', page, re.S).group(0)
-    hidden = {n: html.unescape(v) for n, v in re.findall(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', form)}
-    return form, hidden
+def _fields(form: str) -> dict[str, list[str]]:
+    """Every field the form sends as rendered: inputs by value (a checkbox only when checked),
+    each select's selected option (else its first)."""
+    sent: dict[str, list[str]] = {}
+    for tag in re.findall(r"<input\b[^>]*>", form):
+        attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
+        if "name" not in attrs or (attrs.get("type") == "checkbox" and not re.search(r"\schecked\b", tag)):
+            continue
+        sent.setdefault(attrs["name"], []).append(html.unescape(attrs.get("value", "")))
+    for name, body in re.findall(r'<select[^>]*name="([^"]+)"[^>]*>(.*?)</select>', form, re.S):
+        options = re.findall(r"<option([^>]*)>", body)
+        chosen = next((o for o in options if re.search(r"\sselected\b", o)), options[0])
+        sent[name] = [html.unescape(re.search(r'value="([^"]*)"', chosen).group(1))]
+    return sent
 
 
-def _filled(hidden: dict, reference: str, **extra) -> dict:
-    return {**hidden, "idempotency_key": uuid.uuid4().hex, "submitted_on": business_today(None).isoformat(),
-            "reference": reference, "outcome": "accepted", "figures_confirmed": "1", **extra}
+def _entered(sent: dict, reference: str, *, confirm: bool = True, **over) -> dict:
+    """The form as a person fills it: the day (today), the reference, accepted, the figures
+    confirmed or the box rows as shown, then ``over`` (a field set to None is left empty)."""
+    filled = {**sent, "submitted_on": [business_today(None).isoformat()], "reference": [reference],
+              "outcome": ["accepted"], **({"figures_confirmed": ["1"]} if confirm else {})}
+    for k, v in over.items():
+        filled[k] = [] if v is None else (v if isinstance(v, list) else [v])
+    return filled
 
 
-def _holds(storage: dict, ack: str) -> bool:
+def _said(r, key: str) -> bool:
+    """The response shows the catalog's message for ``key`` (its longest literal part)."""
+    part = max(re.split(r"\{[^}]*\}", _EN[key]), key=len).strip()
+    return part in html.unescape(r.text)
+
+
+def _holds(storage: dict, value: str) -> bool:
     """The write stored what the person entered: in the projection row or the event it appended."""
-    return ack in repr(storage["state"]) or any(ack in repr(e) for e in storage["events"])
+    return value in repr(storage["state"]) or any(value in repr(e) for e in storage["events"])
 
 
-@pytest.mark.parametrize("country,step", _RECORD_CELLS, ids=[f"{c}-{s}" for c, s in _RECORD_CELLS])
-async def test_the_step_a_record_refusal_names_is_taken_on_the_page(
-        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, step):
+async def _form(company, path: str) -> str:
+    form = _form_of((await ui(company, "GET", _page(path))).text)
+    assert form, "the page offers no record form"
+    return form
+
+
+async def _record_page(company, path: str, data: dict):
+    return await ui(company, "POST", f"{_page(path)}/record", data=data)
+
+
+def _rows(sent: dict, change) -> dict:
+    """The box rows as shown, changed by ``change`` (a list of rows -> a list of rows)."""
+    rows = [dict(zip(BOX_KEYS, r)) for r in zip(*(sent[k] for k in BOX_KEYS))]
+    assert rows, "the record form shows no box rows"
+    rows = change(rows)
+    return {k: [r[k] for r in rows] for k in BOX_KEYS}
+
+
+BOX_KEYS = ("box", "label", "base", "tax")
+
+
+def _row0(**change):
+    return lambda rows: [{**rows[0], **change}, *rows[1:]]
+
+
+# step -> (state, the form as refused, the form after the named step, the value the step stores).
+# The refused form and the step are posted under the same operation key, the form's own.
+_STEPS = {
+    "tax_return.err_record_duplicate": (
+        "filed accepted", lambda s: _entered(s, "PRIOR-0"), lambda s: _entered(s, "PRIOR-0", acknowledgement="ACK-2"),
+        "ACK-2"),
+    "tax_return.err_record_ambiguous": (
+        "recorded on another day", lambda s: _entered(s, "REC-1"),
+        lambda s: _entered(s, "REC-1", acknowledgement="ACK-2"), "ACK-2"),
+    "tax_return.err_record_day": (
+        "prepared", lambda s: _entered(s, "REC-7", submitted_on="2999-01-01"), lambda s: _entered(s, "REC-7"),
+        "REC-7"),
+    "tax_return.err_record_box_twice": (
+        "prepared", lambda s: _entered(s, "REC-7", confirm=False, **_rows(s, lambda rows: rows + rows[:1])),
+        lambda s: _entered(s, "REC-7", confirm=False), "REC-7"),
+    "tax_return.err_record_rows": (
+        "prepared", lambda s: _entered(s, "REC-7", confirm=False, **_rows(s, _row0(tax=""))),
+        lambda s: _entered(s, "REC-7", confirm=False), "REC-7"),
+    "tax_return.err_record_figures": (
+        "prepared", lambda s: _entered(s, "REC-7", confirm=False, **{k: None for k in BOX_KEYS}),
+        lambda s: _entered(s, "REC-7", **{k: None for k in BOX_KEYS}), "REC-7"),
+    "acct.err_amount_minor_unit": (
+        "prepared", lambda s: _entered(s, "REC-7", confirm=False, **_rows(s, _row0(base="10.001"))),
+        lambda s: _entered(s, "REC-7", confirm=False, **_rows(s, _row0(base="10.01"))), "REC-7"),
+    "money.err_amount_too_large": (
+        "prepared", lambda s: _entered(s, "REC-7", confirm=False, **_rows(s, _row0(base="9" * 30))),
+        lambda s: _entered(s, "REC-7", confirm=False), "REC-7"),
+    "error.invalid_input_fields": (
+        "prepared", lambda s: _entered(s, "REC-7", confirm=False, **_rows(s, _row0(tax="abc"))),
+        lambda s: _entered(s, "REC-7", confirm=False), "REC-7"),
+}
+# A refusal that comes back as the refreshed return (the history or the figures moved after the
+# page was shown): the step is the re-rendered form, sent as it comes back with what was typed.
+_REFRESHED = {"tax_return.err_record_stale": "another submission", "tax_return.err_stale": "figures confirmed"}
+# A state with no step on this page: the page shows no record form in it.
+_NO_FORM = ("tax_return.err_record_unaffected", "tax_return.err_period_changed", "tax_return.err_unanswered",
+            "tax_return.err_overlap")
+# A request the page never builds: by hand it is refused, the form as rendered records.
+_NEVER_BUILT = {
+    "tax_return.err_record_figures_both": (
+        "prepared", lambda view: _recording(view, "REC-9", boxes=_stated(view), figures_confirmed=True,
+                                            digest=view["digest"])),
+    "tax_return.err_record_amends": (
+        "accepted then rejected amendment", lambda view: _recording(view, "REC-9", amends=SUBMISSION + "other")),
+    "tax_return.err_nothing_filed": (
+        "prepared", lambda view: _recording(view, "REC-9", kind="amended", amends=SUBMISSION + "other")),
+}
+_KEY_REUSED = "request.key_reused"
+_CELLS = [*_STEPS, *_REFRESHED, *_NO_FORM, *_NEVER_BUILT, _KEY_REUSED]
+# The waiting state needs a submission the authority has not answered: only a transport sends one.
+_RECORD_GRID = [(c, k) for c in _RECORD_PATHS for k in _CELLS if not (k == "tax_return.err_unanswered" and c == "zzPH")]
+
+
+async def _state(real_engine, real_client, monkeypatch, country: str, state: str) -> tuple[dict, str]:
+    """A restored company with its return brought to ``state``; answers it and the return's path."""
     path = _RECORD_PATHS[country]
+    if state == "not restored":
+        company = await _governed_company(real_engine, real_client, country)
+        await _prepared_at(real_client, company, path)
+        return company, path
     company = await _recorded_company(real_engine, real_client, country)
+    if state == "recorded on another day":
+        await _prior(real_client, company, path, "prepared")
+        await _recorded(real_client, company, path, "REC-1", submitted_on="2026-10-20")
+    elif state == "waiting":
+        await _prior(real_client, company, path, "prepared")
+        r = await _submit_as(real_client, company, path, monkeypatch, "transport", "none", "filed", "SENT-1")
+        assert r.status_code == 200, r.text[:300]
+    elif state in ("period moved", "overlapped"):
+        await _prior(real_client, company, path, "filed accepted")
+        if state == "period moved":
+            _calendar(monkeypatch, country, moved={_IDENTITY[path][1]: {"start": "2026-07-15", "end": "2026-10-14"}})
+        else:
+            _calendar(monkeypatch, country, rows=[{"period": "2026-09", "start": "2026-09-01", "end": "2026-09-30"}])
+            path = f"{path.rsplit('/', 1)[0]}/2026-09"
+    else:
+        await _prior(real_client, company, path, state)
+    return company, path
+
+
+_NO_FORM_STATE = {"tax_return.err_record_unaffected": "not restored", "tax_return.err_period_changed": "period moved",
+                  "tax_return.err_unanswered": "waiting", "tax_return.err_overlap": "overlapped"}
+
+
+@pytest.mark.parametrize("country,key", _RECORD_GRID, ids=[f"{c}-{k}" for c, k in _RECORD_GRID])
+async def test_every_record_refusal_is_answered_on_the_return_page(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, monkeypatch, country, key):
+    if key in _NO_FORM:
+        company, path = await _state(real_engine, real_client, monkeypatch, country, _NO_FORM_STATE[key])
+        if key != "tax_return.err_record_unaffected":
+            # The writer refuses the record this state would take, so the page must not offer it.
+            r = await post(real_client, company, f"{path}/record", _recording(await _shown(real_client, company, path),
+                                                                            "REC-9"))
+            assert _refused_key(r, key), r.text[:300]
+        page = (await ui(company, "GET", _page(path))).text
+        assert _form_of(page) is None, "the page offers a record form the writer refuses"
+        return
+
+    if key in _NEVER_BUILT:
+        state, built = _NEVER_BUILT[key]
+        company, path = await _state(real_engine, real_client, monkeypatch, country, state)
+        cid = company["company_id"]
+        form = await _form(company, path)
+        before = await _storage(real_engine, cid, path)
+        r = await post(real_client, company, f"{path}/record", built(await _shown(real_client, company, path)))
+        assert _refused_key(r, key), r.text[:300]
+        assert await _storage(real_engine, cid, path) == before
+        sent = _fields(form)
+        r = await _record_page(company, path, _entered(sent, "REC-7", confirm=key.endswith("figures_both")))
+        assert r.status_code == 200 and not _said(r, key), (r.status_code, r.text[:300])
+        assert _holds(await _storage(real_engine, cid, path), "REC-7"), "the form as rendered was not recorded"
+        return
+
+    if key == _KEY_REUSED:
+        # Sent, its answer lost, then sent again changed under the same key: refused; the page
+        # reloaded (Try again) carries a new key and records it.
+        company, path = await _state(real_engine, real_client, monkeypatch, country, "prepared")
+        cid = company["company_id"]
+        sent = _fields(await _form(company, path))
+        assert (await _record_page(company, path, _entered(sent, "REC-7"))).status_code == 200
+        before = await _storage(real_engine, cid, path)
+        r = await _record_page(company, path, _entered(sent, "REC-8", acknowledgement="ACK-8"))
+        assert r.status_code == 409 and _said(r, key), (r.status_code, r.text[:300])
+        assert await _storage(real_engine, cid, path) == before
+        again = _fields(await _form(company, path))
+        assert again[FIELD] != sent[FIELD]
+        r = await _record_page(company, path, _entered(again, "REC-8", acknowledgement="ACK-8"))
+        assert r.status_code == 200, (r.status_code, r.text[:300])
+        assert _holds(await _storage(real_engine, cid, path), "ACK-8")
+        return
+
+    if key in _REFRESHED:
+        company, path = await _state(real_engine, real_client, monkeypatch, country, "prepared")
+        sent = _fields(await _form(company, path))
+        confirm = key == "tax_return.err_stale"
+        company = await _changed(real_engine, real_client, monkeypatch, company, country, path, _REFRESHED[key], 0)
+        cid = company["company_id"]
+        before = await _storage(real_engine, cid, path)
+        r = await _record_page(company, path, _entered(sent, "REC-7", confirm=confirm, acknowledgement="ACK-7",
+                                                       outcome="rejected"))
+        assert r.status_code == 200 and _said(r, key), (r.status_code, r.text[:300])
+        assert await _storage(real_engine, cid, path) == before
+        form = _form_of(r.text)
+        assert form, "the refreshed return offers no record form"
+        kept = _fields(form)
+        assert {k: kept.get(k) for k in ("reference", "acknowledgement", "outcome", "submitted_on", FIELD)} == {
+            "reference": ["REC-7"], "acknowledgement": ["ACK-7"], "outcome": ["rejected"],
+            "submitted_on": [business_today(None).isoformat()], FIELD: sent[FIELD]}, kept
+        assert ("figures_confirmed" in kept) == confirm, kept
+        r = await _record_page(company, path, kept)
+        assert r.status_code == 200 and not _said(r, key), (r.status_code, r.text[:300])
+        assert _holds(await _storage(real_engine, cid, path), "ACK-7"), "the re-rendered form was not recorded"
+        return
+
+    state, refused, step, stored = _STEPS[key]
+    company, path = await _state(real_engine, real_client, monkeypatch, country, state)
     cid = company["company_id"]
-    reference, refusal = await _reach(real_client, company, path, step)
-    form, hidden = _form_of((await ui(company, "GET", _page(path))).text)
+    sent = _fields(await _form(company, path))
     before = await _storage(real_engine, cid, path)
-    r = await ui(company, "POST", f"{_page(path)}/record", data=_filled(hidden, reference))
-    assert r.status_code == 409 and "acknowledgement" in r.text, (r.status_code, r.text[:200])
+    r = await _record_page(company, path, refused(sent))
+    assert r.status_code in (409, 422) and _said(r, key), (r.status_code, r.text[:300])
     assert await _storage(real_engine, cid, path) == before
-    assert 'name="acknowledgement"' in form, "the record form has no acknowledgement field"
-    r = await ui(company, "POST", f"{_page(path)}/record", data=_filled(hidden, reference, acknowledgement="ACK-2"))
-    assert r.status_code == 200, (r.status_code, r.text[:200])
-    assert _holds(await _storage(real_engine, cid, path), "ACK-2"), "the page dropped the acknowledgement"
+    # The refusal is plain text; the form stays in place under its key, the step taken on it.
+    assert "acknowledgement" in sent or "acknowledgement" not in repr(step(sent)), "the form has no acknowledgement field"
+    r = await _record_page(company, path, step(sent))
+    assert r.status_code == 200, (r.status_code, r.text[:300])
+    assert _holds(await _storage(real_engine, cid, path), stored), "the page dropped what was entered"
 
 
-@pytest.mark.parametrize("country,step", _RECORD_CELLS, ids=[f"{c}-{s}" for c, s in _RECORD_CELLS])
-async def test_control_the_api_takes_the_same_step(
-        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, step):
-    path = _RECORD_PATHS[country]
-    company = await _recorded_company(real_engine, real_client, country)
-    cid = company["company_id"]
-    reference, refusal = await _reach(real_client, company, path, step)
-    shown = await _shown(real_client, company, path)
-    kind = "amended" if step == "ambiguous" else None
-    r = await post(real_client, company, f"{path}/record", _recording(shown, reference, kind=kind))
-    assert _refused_key(r, refusal), r.text[:300]
-    r = await post(real_client, company, f"{path}/record",
-                   _recording(shown, reference, kind=kind, acknowledgement="ACK-2"))
-    assert r.status_code == 200, r.text[:300]
-    assert _holds(await _storage(real_engine, cid, path), "ACK-2")
+def _record_path_refusals() -> tuple[set[str], set[str]]:
+    """The refusal keys ``returns.record`` can raise, read from its source: every key at a raise,
+    a ``refuse`` call, a module-local helper given the key to refuse with, or a refusal the
+    module hands to ``_refuse_unfileable``, through every module-local function it reaches;
+    and the names of the functions it reaches. Keys ``read`` raises too refuse the page itself
+    before any form is shown, so they are not the record form's."""
+    import ast
+    import inspect
+
+    from celerp.compliance import returns
+
+    tree = ast.parse(inspect.getsource(returns))
+    fns = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    key_re = re.compile(r"(tax_return\.)?err_[a-z_]+")
+
+    def keys(node) -> set[str]:
+        return {c.value if "." in c.value else f"tax_return.{c.value}" for c in ast.walk(node)
+                if isinstance(c, ast.Constant) and isinstance(c.value, str) and key_re.fullmatch(c.value)}
+
+    def raised(entry: str) -> tuple[set[str], set[str]]:
+        seen, found, called = set(), set(), set()
+
+        def walk(name: str) -> None:
+            if name in seen:
+                return
+            seen.add(name)
+            for n in ast.walk(fns[name]):
+                if isinstance(n, ast.Raise):
+                    found.update(keys(n))
+                if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)):
+                    continue
+                called.add(n.func.id)
+                if n.func.id == "refuse":
+                    found.update(keys(n))
+                elif n.func.id == "_refuse_unfileable":
+                    for a in n.args:
+                        if isinstance(a, ast.Call) and isinstance(a.func, ast.Name) and a.func.id in fns:
+                            found.update(*[keys(r) for r in ast.walk(fns[a.func.id]) if isinstance(r, ast.Return)])
+                elif n.func.id in fns:
+                    found.update(keys(ast.Tuple(elts=list(n.args), ctx=ast.Load())))
+                if n.func.id in fns:
+                    walk(n.func.id)
+        walk(entry)
+        return found, called
+
+    record, called = raised("record")
+    return record - raised("read")[0], called
 
 
 def test_every_record_refusal_has_a_page_cell():
-    """The catalog's record refusals are the grid's cells, read at run time, so a refusal added to
-    the writer without a page cell fails here."""
-    from pathlib import Path
-
-    catalog = json.loads((Path(__file__).resolve().parents[1] / "ui" / "locales" / "en.json").read_text())
-    refusals = {k for k in catalog if k.startswith("tax_return.err_record_")}
-    assert refusals, "no record refusal in the catalog"
-    assert refusals == {f"tax_return.err_record_{step}" for _, step in _RECORD_CELLS}, sorted(refusals)
+    """The refusals the record path raises are the grid's cells, read from the writer at run
+    time, so a refusal added to it without a page cell fails here. Beside the module's own: the
+    request's (its box amounts read as ``ExactAmount``: text that is no number, a figure past
+    what the books hold), the amount reader's (``money_value``: finer than the currency's minor
+    unit; it is given only finite figures below that bound), the request key's (``keyed_event``)
+    and the page's own incomplete-row refusal."""
+    refusals, called = _record_path_refusals()
+    assert {"money_value", "keyed_event"} <= called, called
+    refusals |= {"error.invalid_input_fields", "money.err_amount_too_large", "acct.err_amount_minor_unit",
+                 _KEY_REUSED, "tax_return.err_record_rows"}
+    assert refusals == set(_CELLS), (sorted(refusals - set(_CELLS)), sorted(set(_CELLS) - refusals))
+    assert all(k in _EN for k in refusals), sorted(k for k in refusals if k not in _EN)
