@@ -6732,7 +6732,7 @@ def _collection_status(collection: dict | None, tz: str | None) -> FT | str:
     """How the invoice's automatic collection through Celerp Connect stands; nothing for an
     invoice that is not collected."""
     from celerp.services.business_time import business_date_of
-    from celerp.services.collection import IN_FLIGHT, STOP_REASONS
+    from celerp.services.collection import IN_FLIGHT, stopped_why
     state = (collection or {}).get("state")
     if not state:
         return ""
@@ -6752,8 +6752,8 @@ def _collection_status(collection: dict | None, tz: str | None) -> FT | str:
     elif state == "succeeded":
         text = t("collection.status_succeeded")
     elif state == "stopped":
-        reason = collection.get("reason") or ""
-        why = t(f"collection.stopped_{reason}") if reason in STOP_REASONS else t("collection.stopped_cloud", reason=reason or EMPTY)
+        why_key, why_params = stopped_why(collection.get("reason") or EMPTY)
+        why = t(why_key, **why_params)
         text = t("collection.status_stopped", reason=why)
     elif state == "canceled":
         text = t("collection.status_canceled")
