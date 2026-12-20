@@ -26,7 +26,7 @@ from l10n_b_support import ui
 from l10n_c_support import COUNTRY_MODULE, data_dir, first_location, governed, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from migration_support import code_config, maker, real_client, real_engine  # noqa: F401 (fixture)
-from tax_money_support import ISSUE, doc, get, line, post
+from tax_money_support import ISSUE, doc, get, line, post, sale
 from test_l10n_c_issuance import _authority, _run  # noqa: F401 (autouse fixture)
 from test_l10n_country_update import _apply_country
 from test_money_stock_and_contact_invariants import _auth_company, make_authed_token
@@ -49,7 +49,7 @@ async def _governed_company(real_engine, real_client, country: str = "zzPH") -> 
 async def _sending(real_client, auth) -> str:
     """An invoice sent to the tax authority with no answer yet."""
     loc = await first_location(real_client, auth)
-    doc_id = await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc)
+    doc_id = await sale(real_client, auth, [line(100.0)], from_location_id=loc)
     r = await post(real_client, auth, f"/docs/{doc_id}/finalize")
     assert r.status_code == 200 and r.json().get("issuing"), r.text
     return doc_id
@@ -85,7 +85,7 @@ async def test_replace_and_reset_refused_once_anything_was_sent(real_engine, rea
 
 async def _issue(real_client, auth):
     loc = await first_location(real_client, auth)
-    doc_id = await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc)
+    doc_id = await sale(real_client, auth, [line(100.0)], from_location_id=loc)
     return doc_id, await post(real_client, auth, f"/docs/{doc_id}/finalize")
 
 
@@ -104,7 +104,7 @@ def _unconfirmed(r) -> bool:
 
 async def _dated(real_client, auth, day: dt.date) -> str:
     loc = await first_location(real_client, auth)
-    return await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc, issue_date=day.isoformat())
+    return await sale(real_client, auth, [line(100.0)], from_location_id=loc, issue_date=day.isoformat())
 
 
 def _refused(r, key: str) -> bool:

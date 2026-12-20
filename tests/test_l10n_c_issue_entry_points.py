@@ -16,7 +16,7 @@ from l10n_b_support import zz_company
 from l10n_c_support import data_dir, first_location, governed  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from migration_support import maker, real_client, real_engine  # noqa: F401 (fixture)
-from tax_money_support import doc, get, line, post
+from tax_money_support import contact, doc, get, line, patch_doc, post, sale
 
 pytestmark = pytest.mark.usefixtures("zz_modules", "data_dir")
 
@@ -29,7 +29,7 @@ async def _send_a_draft(client, auth, loc) -> None:
 
 
 IMPORTED_INVOICE = {"doc_type": "invoice", "status": "final", "ref_id": "IMP-9001", "issue_date": "2026-09-10",
-                    "currency": "USD", "total": 100.0, "line_items": [line(100.0)]}
+                    "contact_name": "Customer Co", "currency": "USD", "total": 100.0, "line_items": [line(100.0)]}
 
 
 async def _import_single(client, auth, doc_id: str, data: dict):
@@ -111,6 +111,29 @@ async def _governed_company(client, engine) -> dict:
         await s.commit()
     assert made.rowcount == 1
     return auth
+
+
+async def _customer_added(client, engine, auth) -> None:
+    """A person adds a customer to the one synced draft: the platform's record names none, and
+    every e-invoice a governed issue sends names its buyer."""
+    [draft] = await _docs(engine, auth)
+    cid = await contact(client, auth, "Customer Co", "customer")
+    assert (await patch_doc(client, auth, draft["entity_id"], "contact_id", cid)).status_code == 200
+
+
+async def _shop_order_issued(client, engine, monkeypatch, auth) -> None:
+    """SHOPIFY_ORDER synced into the governed company: the first run keeps it a draft listed as
+    waiting for its customer, with nothing opened for the authority; once a person adds the
+    customer, the next run issues it."""
+    first = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
+    [waiting] = first.attention
+    assert first.errors is None, first
+    assert waiting["reason"]["message_key"] == "exchange.err_no_customer", waiting
+    [draft] = await _docs(engine, auth)
+    assert draft["status"] == "draft" and not draft.get("legal_facts") and await _operations(engine, auth) == 0
+    await _customer_added(client, engine, auth)
+    issued = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
+    assert issued.errors is None and issued.attention == [], issued
 
 
 def _unchecked(docs: list[dict]) -> list[tuple]:
@@ -293,8 +316,7 @@ async def test_shop_order_in_a_governed_company_is_issued_through_the_check(real
     its legal facts with a number of the governed series, its operation is opened for the
     authority, and the run reports no error and nothing waiting, also when the order comes again."""
     auth = await _governed_company(real_client, real_engine)
-    result = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
-    assert result.errors is None and result.created == 1 and result.attention == [], result
+    await _shop_order_issued(real_client, real_engine, monkeypatch, auth)
     [invoice] = await _docs(real_engine, auth)
     assert invoice["legal_facts"]["number"] not in (None, "", SHOPIFY_ORDER["name"]), invoice
     assert await _operations(real_engine, auth) == 1
@@ -325,7 +347,7 @@ async def _issued_shop_invoice(client, engine, monkeypatch, when: str) -> tuple[
     """A governed company and its invoice of SHOPIFY_ORDER, sent to the authority (``before``
     its answer) or accepted (``after``)."""
     auth = await _governed_company(client, engine)
-    await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
+    await _shop_order_issued(client, engine, monkeypatch, auth)
     if when == "after":
         await _accept()
     [invoice] = await _docs(engine, auth)
@@ -445,6 +467,7 @@ async def test_shop_order_whose_issue_is_refused_waits_as_a_draft_with_the_reaso
     assert await _operations(real_engine, auth) == 0
 
     monkeypatch.setattr(credentials, "readable_handle", readable)
+    await _customer_added(real_client, real_engine, auth)
     result = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER])
     [invoice] = await _docs(real_engine, auth)
     assert result.errors is None and result.attention == [] and invoice["legal_facts"]["number"], (result, invoice)
@@ -477,6 +500,7 @@ async def test_invoice_issued_in_an_accounting_system_is_never_issued_again(
     r = await post(real_client, auth, url)
     assert r.status_code == 409 and r.json()["detail"]["message_key"] == "compliance.issue_issued_elsewhere", r.text
     assert await _docs(real_engine, auth) == [invoice] and await _operations(real_engine, auth) == 0
+    await _customer_added(real_client, real_engine, auth)
 
     r = await post(real_client, auth, url, {"provenance": way, "authority_reference": "AUTH-77"})
     assert r.status_code == 200, r.text
@@ -593,7 +617,7 @@ async def test_the_assistant_issues_through_the_same_door_as_the_screen(real_cli
             final["legal_facts"]["authority"]) == (True, "IMP-9001", "import", {"reference": "AUTH-77"}), final
     assert await _operations(real_engine, auth) == 0
 
-    plain = await doc(real_client, auth, "invoice", [line(100.0)], from_location_id=loc)
+    plain = await sale(real_client, auth, [line(100.0)], from_location_id=loc)
     issued = await tools.execute_agent_capability(app, bearer, tool, {"path": {"entity_id": plain}}, "call-3")
     assert issued["ok"] and await _operations(real_engine, auth) == 1, issued
 

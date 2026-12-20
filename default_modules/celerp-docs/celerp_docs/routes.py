@@ -3299,7 +3299,10 @@ async def finalize_document(
     _later = [("credit_note_currency", lambda: credit_note_currency(
         _cn_invoice_state, _base_currency, _initial_doc_state.get("currency"),
         _initial_doc_state.get("conversion_rate")))] if doc_type == "credit_note" and _cn_invoice_state else []
-    if refused := await pre_issue_refusal(session, _company, entity_id, _initial_doc_state, _day, _later,
+    # Checked as the document its file is made of (the names an export and the issue's
+    # submission fill from the company and the contact), so the pre-check refuses what they would.
+    _checked, _ = await _prepared_doc(session, company_id, {**_initial_doc_state, "entity_id": entity_id})
+    if refused := await pre_issue_refusal(session, _company, entity_id, _checked, _day, _later,
                                           branch_numbered(settings, doc_type)):
         raise HTTPException(status_code=409, detail=refused)
 

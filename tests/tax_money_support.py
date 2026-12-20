@@ -17,7 +17,7 @@ from test_helpers import TAX_LIST_PATHS, save_taxes
 from test_tax_acceptance_matrix import _books, _moved
 
 __all__ = ["_account_net", "_auth_company", "_moved", "ISSUE", "PAID", "SUPPLIER", "company", "codes",
-           "code", "line", "doc", "finalized", "get", "patch_doc", "pay", "post", "ok", "roles", "upload", "contact",
+           "code", "line", "doc", "sale", "finalized", "get", "patch_doc", "pay", "post", "ok", "roles", "upload", "contact",
            "figures", "every_path", "unbalanced_entries", "rebuild_divergence", "role_funds"]
 
 ISSUE = "2026-10-01"
@@ -53,6 +53,14 @@ async def doc(client, auth, doc_type: str, lines: list[dict], **fields) -> str:
     r = await client.post("/docs", headers=auth["headers"], json=body)
     assert r.status_code == 200, r.text
     return r.json()["id"]
+
+
+async def sale(client, auth, lines: list[dict], doc_type: str = "invoice", **fields) -> str:
+    """A sales draft (``doc``) billed to a customer of its own unless ``fields`` name the contact,
+    as every e-invoice a governed issue sends names its buyer."""
+    if "contact_id" not in fields:
+        fields["contact_id"] = await contact(client, auth, "Customer Co", "customer")
+    return await doc(client, auth, doc_type, lines, **fields)
 
 
 async def get(client, auth, doc_id: str) -> dict:

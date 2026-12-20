@@ -93,7 +93,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::_page',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/upkeep.py::tell_reminders',
            "value ('str', 'fixed_assets')"): _QUEUED,
-    _group('celerp/accounting_roles.py::<module> x7',
+    _group('celerp/accounting_roles.py::<module> x8',
            'celerp/routers/companies.py::_import_tax_rows',
            'celerp/routers/companies.py::batch_import_settings',
            'celerp/routers/companies.py::create_category',

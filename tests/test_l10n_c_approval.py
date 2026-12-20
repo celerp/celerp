@@ -23,7 +23,7 @@ from l10n_c_support import (  # noqa: F401 (fixtures)
 )
 from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
 from migration_support import maker, real_client, real_engine  # noqa: F401 (fixture)
-from tax_money_support import doc, finalized, line, ok, post
+from tax_money_support import finalized, line, ok, post, sale
 from test_update_service import FakeSteps, _staged, cfg_dir  # noqa: F401 (fixture)
 
 from celerp.services import update
@@ -284,7 +284,7 @@ async def test_module_update_staged_until_approved(client, session, monkeypatch,
         assert WAITING in page.text and name in page.text and "/settings/tax-compliance/approval" in page.text
         # The pinned version keeps issuing.
         es = await zz_company(client, session, "zzES")
-        es_doc = await doc(client, es, "invoice", [line(50.0)])
+        es_doc = await sale(client, es, [line(50.0)])
         assert (await finalized(client, es, es_doc))["status"] == "final"
 
         # A newer candidate stored while the evidence of 0.2.0 is read refuses the record of 0.2.0.
@@ -558,7 +558,7 @@ async def test_a_changed_core_tax_calculation_is_held_by_the_fiscal_check(client
     assert held["held"] is True and held["differences"] == ["book", "invoice", "journal"]
 
     monkeypatch.setattr(gate, "STARTUP", changed)
-    doc_id = await doc(client, auth, "invoice", [line(100.0)])
+    doc_id = await sale(client, auth, [line(100.0)])
     r = await client.post(f"/docs/{doc_id}/finalize", headers=auth["headers"], json={})
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["params"]["reason"] == "startup_check"
@@ -587,7 +587,7 @@ async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, z
     monkeypatch.setattr(gate, "STARTUP", gate.startup_check())
     assert gate.STARTUP
 
-    doc_id = await doc(client, auth, "invoice", [line(100.0)])
+    doc_id = await sale(client, auth, [line(100.0)])
     r = await client.post(f"/docs/{doc_id}/finalize", headers=auth["headers"], json={})
     assert r.status_code == 409, r.text
     detail = r.json()["detail"]
@@ -595,7 +595,7 @@ async def test_startup_fixture_mismatch_blocks_governed_issue(client, session, z
     s1 = await ui(auth, "GET", "/settings/tax-compliance")
     assert detail["params"]["next_step"] in s1.text or "fiscal check" in s1.text.lower()
 
-    other = await doc(client, plain, "invoice", [line(100.0)])
+    other = await sale(client, plain, [line(100.0)])
     assert (await finalized(client, plain, other))["status"] == "final"
 
 
@@ -738,7 +738,7 @@ async def test_issue_refuses_a_package_other_than_the_approved_content(client, s
             install_from_zip(_rebuilt(package) if swap == "other_content" else package)
         assert (module_content_digest(module_dir / ZZPH) == approved) is (swap == "identical")
         await records.refresh_pins(session)
-        doc_id = await doc(client, a, "invoice", [line(100.0)])
+        doc_id = await sale(client, a, [line(100.0)])
         r = await client.post(f"/docs/{doc_id}/finalize", headers=a["headers"], json={})
         ready = (await checklist._approval(session, a["company_id"], ZZPH, version))["ready"]
         if swap == "identical":
@@ -792,7 +792,7 @@ async def test_authority_doors_refuse_a_package_issue_refuses(client, session, m
         a = await taxpayer()
         per = period("zzPH")
         if door in ("void", "cancel", "delivery"):
-            subject = await doc(client, a, "invoice", [line(100.0)])
+            subject = await sale(client, a, [line(100.0)])
             ok(await post(client, a, f"/docs/{subject}/finalize"))
             await _run()
             document = subject
@@ -805,7 +805,7 @@ async def test_authority_doors_refuse_a_package_issue_refuses(client, session, m
         _swapped(monkeypatch, module_dir, swap)
         await records.refresh_pins(session)
 
-        draft = await doc(client, a, "invoice", [line(100.0)])
+        draft = await sale(client, a, [line(100.0)])
         issue = await post(client, a, f"/docs/{draft}/finalize")
         session.expire_all()
         opened = await operations.for_document(session, a["company_id"], document)
@@ -839,7 +839,7 @@ async def test_an_opened_issue_waits_unsent_until_its_package_is_approved_again(
 
     for taxpayer in _waits(client, session, monkeypatch, module_dir):
         a = await taxpayer()
-        draft = await doc(client, a, "invoice", [line(100.0)])
+        draft = await sale(client, a, [line(100.0)])
         operation = ok(await post(client, a, f"/docs/{draft}/finalize"))["issuing"]
         _swapped(monkeypatch, module_dir, "changed_in_place")
         await records.refresh_pins(session)

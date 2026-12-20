@@ -25,7 +25,7 @@ from l10n_b_support import patch_contact, ui, zz_company
 from l10n_c_support import FROM, data_dir, first_location, governed, op_company  # noqa: F401 (fixture)
 from l10n_compliance_support import MODULES, admit, zz_modules  # noqa: F401 (fixture)
 from migration_support import maker, real_client, real_engine  # noqa: F401 (fixture)
-from tax_money_support import code, codes, contact, doc, get, line, ok, patch_doc, pay, post
+from tax_money_support import code, codes, contact, doc, get, line, ok, patch_doc, pay, post, sale
 
 ISSUED = "Issued under a tax authority obligation"
 SENDING = "Sending to the tax authority; wait for its answer"
@@ -60,7 +60,9 @@ async def _setup(client, session, country: str = "zzPH", **kwargs):
 
 
 async def _draft(client, auth, loc: str, lines=None, doc_type: str = "invoice", **fields) -> str:
-    return await doc(client, auth, doc_type, lines or [line(100.0)], from_location_id=loc, **fields)
+    if doc_type in ("bill", "debit_note"):
+        return await doc(client, auth, doc_type, lines or [line(100.0)], from_location_id=loc, **fields)
+    return await sale(client, auth, lines or [line(100.0)], doc_type, from_location_id=loc, **fields)
 
 
 async def _issue(client, auth, doc_id: str) -> str:

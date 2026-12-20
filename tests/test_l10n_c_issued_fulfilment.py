@@ -15,6 +15,7 @@ from l10n_b_support import zz_company  # noqa: F401
 from l10n_c_support import data_dir, first_location, governed  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from line_actions_support import line, line_ids
+from tax_money_support import contact
 from test_l10n_c_issuance import _authority, _run  # noqa: F401 (fixture)
 
 pytestmark = pytest.mark.asyncio
@@ -32,7 +33,8 @@ async def _issued_two_lines(client, session, lot_qty=2):
                                                          "status": "available", "location_id": loc})
         assert r.status_code == 200, r.text
         ids.append(r.json()["id"])
-    r = await client.post("/docs", headers=h, json={"doc_type": "invoice", "from_location_id": loc,
+    buyer = await contact(client, auth, "Customer Co", "customer")
+    r = await client.post("/docs", headers=h, json={"doc_type": "invoice", "from_location_id": loc, "contact_id": buyer,
                                                     "line_items": [line(ids[0], 2, sku="PRV-A"), line(ids[1], 2, sku="PRV-B")]})
     assert r.status_code == 200, r.text
     d = r.json()["id"]
