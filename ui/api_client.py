@@ -1206,11 +1206,11 @@ async def get_commercial_state(token: str, timeout: float = 3.0) -> dict:
         return _raise(await c.get("/companies/commercial-state")).json()
 
 
-async def get_company_logo(token: str) -> tuple[bytes, str]:
-    """The company's own logo and its media type."""
+async def get_company_logo(token: str) -> tuple[bytes, str, str]:
+    """The company's own logo, its media type and its file name."""
     async with _api_client(token) as c:
         r = _raise(await c.get("/companies/me/logo"))
-        return r.content, r.headers["content-type"]
+        return r.content, r.headers["content-type"], r.headers["etag"].strip('"')
 
 
 async def set_company_logo(token: str, content: bytes, filename: str, content_type: str) -> dict:

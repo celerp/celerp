@@ -2114,6 +2114,7 @@ def setup_routes(app):
             )
         except APIError as e:
             return api.refusal_response(e)
+        price_lists = _with_draft_cost_list(price_lists, item, company.get("settings") or {}, _get_role(request))
         return _item_summary_strip(entity_id, item, price_lists, company.get("currency"), category_names)
 
     @app.get("/inventory/{entity_id}/history")

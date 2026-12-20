@@ -4140,6 +4140,7 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 }
 .list-toolbar > .list-filters { flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; gap: var(--spacing-sm); }
 .list-toolbar > .column-manager-row { margin: 0; }
+.list-page p.form-hint { margin-bottom: var(--spacing-sm); }
 .list-toolbar .btn { height: var(--control-h); white-space: nowrap; }
 .list-toolbar .filter-field { min-width: 0; }
 .list-toolbar .filter-field--wide { flex: 1 1 160px; }

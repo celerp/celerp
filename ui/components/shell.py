@@ -1114,13 +1114,16 @@ _INFO_TIP_JS = """
     if (t && t === owner && !t.contains(e.relatedTarget) && document.activeElement !== t) hide();
   });
   // A control shows its tip when the keyboard reaches it, not when a click or a script focuses it.
+  // A clicked text field counts as :focus-visible too, so the last press is remembered.
+  var pointed = false;
   document.addEventListener('focusin', function(e) {
     var t = tipOf(e);
-    if (t && (t.classList.contains('info-tip') || e.target.matches(':focus-visible'))) show(t);
+    if (t && (t.classList.contains('info-tip') || (!pointed && e.target.matches(':focus-visible')))) show(t);
   });
   document.addEventListener('focusout', function(e) { if (tipOf(e) === owner) hide(); });
-  document.addEventListener('keydown', function(e) { if (e.key === 'Escape') hide(); });
+  document.addEventListener('keydown', function(e) { pointed = false; if (e.key === 'Escape') hide(); });
   document.addEventListener('pointerdown', function(e) {
+    pointed = true;
     var t = tipOf(e);
     tapWasOpen = (t && e.pointerType === 'touch') ? (t === owner) : null;
     // Using a control ends its tip; an icon's tip stays until the click decides.

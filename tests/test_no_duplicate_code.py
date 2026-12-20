@@ -2912,6 +2912,7 @@ ALLOWED_DUPLICATES = {
            'ui/routes/inventory.py::setup_routes.item_detail x8',
            'ui/routes/inventory.py::setup_routes.item_duplicate',
            'ui/routes/inventory.py::setup_routes.item_price',
+           'ui/routes/inventory.py::setup_routes.item_summary_strip',
            'ui/routes/inventory.py::setup_routes.item_upload_thumbnail',
            'ui/routes/inventory_channels.py::setup_routes._item_block',
            'ui/routes/manufacturing.py::_can_create_order',

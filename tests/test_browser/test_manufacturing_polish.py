@@ -142,7 +142,7 @@ def test_in_production_esc_cancels_inline_edit(page, ui_server, api):
     )
 
     # Double-click the Due cell in our run row to open the inline date editor.
-    due_cell = page.locator("#mfg-table .editable-cell[title='Double-click to set a due date']").first
+    due_cell = page.locator("#mfg-table .editable-cell[data-tip='Double-click to set a due date']").first
     due_cell.dblclick()
 
     # The date input should now be visible inside the editable-cell.

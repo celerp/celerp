@@ -922,9 +922,10 @@ def _party_side(doc_type: str) -> str:
 
 
 def _party_field(parties: list[tuple[str, str]] | None, side: str, chosen: str, on_change: str, lang: str) -> FT | str:
-    """The Customer (Vendor, Contact) filter of a document list: type to search every contact."""
+    """The Customer (Vendor, Contact) filter of a document list: type to search every contact.
+    Contacts that cannot be read leave no picker, but a contact already chosen stays chosen."""
     if parties is None:
-        return ""
+        return Input(type="hidden", name="contact_id", value=chosen) if chosen else ""
     every = t("doc.all", lang)
     label = t("th.contact", lang) if side == "all" else display_enum(side, "contact_type")
     # Unchosen, the box is empty so typing searches; chosen, it offers the way back to all.
@@ -969,7 +970,8 @@ def _doc_filters(state: dict[str, str], date_from: str, date_to: str, preset: st
             if status := dict(card.link).get("status"):  # the All card sets none: the first choice is its list
                 choices.append((status, t(card.label, lang)))
         po_status_filter.append(select_field("status", t("label.status", lang), choices,
-                                            state.get("status", ""), lang=lang, on_change=_DOC_FILTER_ON_CHANGE))
+                                            "draft" if state.get("view") == "drafts" else state.get("status", ""),
+                                            lang=lang, on_change=_DOC_FILTER_ON_CHANGE))
         hidden_keys += ("status", "status_in", "all_issued", "view")
     side = _party_side(doc_type)
     return list_toolbar(filter_panel(
@@ -5342,9 +5344,9 @@ def setup_routes(app):
             _new_btn = A(_new_list_label(list_type, lang), href=safe_url(_new_url), cls="btn btn--primary")
         elif list_type == "shipping_doc":
             _new_btn = Button(_new_list_label(list_type, lang), hx_post=_new_url,
-                              hx_swap="none", cls="btn btn--primary", title=t("documents.new_shipping_doc_tooltip"))
+                              hx_swap="none", cls="btn btn--primary", data_tip=t("documents.new_shipping_doc_tooltip"))
         else:
-            _new_btn = Button(_new_list_label(list_type, lang), hx_post=_new_url, hx_swap="none", cls="btn btn--primary", title=t("documents.new_list_tooltip"))
+            _new_btn = Button(_new_list_label(list_type, lang), hx_post=_new_url, hx_swap="none", cls="btn btn--primary", data_tip=t("documents.new_list_tooltip"))
         export_link = _export_link("lists", state, role_has_permission(_settings, _role, "import_export_data"))
         return await base_shell(
             Div(
@@ -6398,7 +6400,7 @@ def _doc_table(
             cls="data-row",
         )
 
-    checkbox_th = [Th(Input(type="checkbox", id="doc-select-all", title=t("label.select_all")), cls="col-checkbox")] if show_checkboxes else []
+    checkbox_th = [Th(Input(type="checkbox", id="doc-select-all", aria_label=t("label.select_all")), cls="col-checkbox")] if show_checkboxes else []
 
     # Bulk action bar (hidden by default, shown when checkboxes selected)
     # Uses the same dropdown-then-confirm pattern as _li_bulk_toolbar for consistency.
@@ -6564,7 +6566,7 @@ def _doc_table(
                 _th(t("documents.th_last_updated"), "updated") if is_drafts_view else _th(t("documents.th_due"), "due"),
                 *([] if no_money else [_th(t("th.total"), "total", "cell--number"), _th(t("th.outstanding"), "outstanding", "cell--number")]),
                 _th(t("th.status"), "status"),
-                Th(t("documents.th_accounting_sync"), title=t("documents.accounting_sync")),
+                Th(t("documents.th_accounting_sync"), data_tip=t("documents.accounting_sync")),
             )),
             Tbody(*[_row(d) for d in docs]),
             cls="data-table sticky-head",

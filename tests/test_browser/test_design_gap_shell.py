@@ -83,12 +83,22 @@ def test_the_connection_dot_and_the_bell_explain_themselves_to_mouse_and_keyboar
     page.locator(".notif-bell-btn").focus()
     bubble.wait_for(state="visible")
     assert page.locator(".notif-bell-btn").get_attribute("aria-describedby") == "info-tip-bubble"
+    # Clicking into a search box opens no bubble over what the user types; tabbing to it does.
+    page.keyboard.press("Escape")
+    _open(page, ui_server, "/docs")
+    page.locator("#search-input").click()
+    page.mouse.move(0, 0)
+    page.keyboard.type("a")
+    page.wait_for_timeout(300)
+    assert bubble.count() == 0
+    _open(page, ui_server, "/dashboard")
     # A tooltip never swallows the click of the control it explains.
     page.locator(".notif-bell-btn").click()
     page.locator("#notif-panel").wait_for(state="visible")
 
 
-@pytest.mark.parametrize("path", ["/inventory", "/settings/accounting?tab=chart", "/settings/labels"])
+@pytest.mark.parametrize("path", ["/inventory", "/docs", "/docs?type=purchase_order", "/lists?type=quotation", "/manufacturing",
+                                  "/manufacturing/production", "/settings/accounting?tab=chart", "/settings/labels"])
 def test_help_text_is_never_a_native_tooltip(page, ui_server, stocked_item, path):
     _open(page, ui_server, path)
     left = page.evaluate("""() => [...document.querySelectorAll('#main-content [title], .topbar [title]')]

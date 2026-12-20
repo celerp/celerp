@@ -131,6 +131,8 @@ async def test_the_header_is_unchanged_without_a_logo_and_gains_one_with_it(owne
         assert celerp == bare.select_one("img") and company["alt"] == "Owner UI Co", path
     served = await owner_ui.get(company["src"])
     assert served.content == picture() and "private" in served.headers["cache-control"]
+    stale = await owner_ui.get("/company-logo/of-another-company.png")
+    assert stale.headers["cache-control"] == "no-store"  # never kept under another logo's address
     await owner_ui.api.delete(_LOGO)
     assert str(_header((await owner_ui.get("/dashboard")).text)) == str(bare)
 

@@ -35,8 +35,10 @@ INACTIVE_ITEM_STATUSES: frozenset[str] = frozenset({"archived", "expired", "sold
 
 
 def shows_empty(cell) -> bool:
-    """Whether a value cell shows nothing but the empty mark."""
+    """Whether a value cell shows nothing but the empty mark; a picture is a value."""
     def text(el) -> str:
+        if getattr(el, "tag", "") == "img":
+            return "img"
         return el if isinstance(el, str) else "".join(text(c) for c in getattr(el, "children", ()) or ())
     return text(cell).strip() in ("", EMPTY)
 
@@ -890,7 +892,7 @@ def searchable_select(
         selected_record = bool(value and not value.startswith("__"))
         jump = A(icon("eye"), href=safe_url(record_prefix + quote(value, safe="")) if selected_record else None,
                  hidden=not selected_record, cls="combobox-record-link", target="_blank", rel="noopener",
-                 data_tip=t("documents.view_item_details") if record_type == "item" else t("ai.open_record"))
+                 **tip_attrs(t("documents.view_item_details") if record_type == "item" else t("ai.open_record"), label=True))
     wrap_attrs: dict = {"cls": "combobox-wrap"}
     if record_prefix:
         wrap_attrs["data_record_prefix"] = record_prefix

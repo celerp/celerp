@@ -62,7 +62,7 @@ from celerp.services.terms import terms_templates
 from celerp.services.payment_terms import DEFAULT_PAYMENT_TERMS, company_payment_terms
 from celerp.services.business_time import business_timezone
 from celerp.services.company_settings import BOOKS_KEYS, record_change, require_general
-from celerp.services.attachments import read_company_file, storing, upload_body, uploaded_form
+from celerp.services.attachments import company_file_name, read_company_file, storing, upload_body, uploaded_form
 from celerp.services.company_logo import MAX_LOGO_BYTES, delete_logo_file, logo_mime
 from celerp.services.company_lock import lock_company, lock_company_for_deletion, locked_company
 from celerp.services.journal_accounts import CATEGORY_INCOME_ACCOUNTS, require_income_account, CHART_MODULE
@@ -552,7 +552,7 @@ async def get_logo(company_id=Depends(get_current_company_id), session: AsyncSes
     content = await read_company_file(company_id, logo["url"], MAX_LOGO_BYTES) if logo else None
     if content is None:
         raise HTTPException(status_code=404, detail=t("error.err_not_found"))
-    return Response(content, media_type=inert_media_type(logo["mime"]), headers={"X-Content-Type-Options": "nosniff"})
+    return Response(content, media_type=inert_media_type(logo["mime"]), headers={"X-Content-Type-Options": "nosniff", "ETag": f'"{company_file_name(company_id, logo["url"])}"'})
 
 
 @router.post("/me/logo", openapi_extra={**upload_body(), **_LOGO_AGENT}, summary="Set the company's logo, a PNG, JPG or WebP picture, replacing the one it has.")
