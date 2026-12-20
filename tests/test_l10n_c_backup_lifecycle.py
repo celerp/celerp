@@ -18,7 +18,7 @@ from sqlalchemy import text
 
 from celerp.compliance import operations
 from celerp.services.business_time import business_today
-from company_backup_support import download, read, restore
+from company_backup_support import download, read, restore, settle
 from l10n_c_support import COUNTRY_MODULE, data_dir, first_location, governed, store_credential  # noqa: F401 (fixture)
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from migration_support import code_config, maker, real_client, real_engine  # noqa: F401 (fixture)
@@ -2468,3 +2468,593 @@ async def test_the_newest_submission_decides_where_the_return_stands(
             "SELECT request FROM statutory_operations WHERE company_id=:c AND series LIKE 'return:%' "
             "AND request IS NOT NULL ORDER BY id DESC LIMIT 1"), {"c": company["company_id"]})).scalar_one())
     assert (sent["amendment"], sent["previous"], sent["accepted"]) == (stands, cites[-1], accepted), sent
+
+
+# Family proofs of the statutory record writer. A writer is proven over its own input space:
+# the return's prior state x a change of context between the page shown and the request x the
+# request's key, on a module with a return transport (zzES) and one without (zzPH). The oracle
+# is what storage holds immediately after the one write (the return's projection, its ledger
+# events with their keys and predecessor ids, the statutory operations, journal entries and lock
+# date), or, for a refusal, the same reads unchanged; never the return page or the response.
+# Every refusal has a control that succeeds, so a writer refusing everything stays red.
+
+SUBMISSION = "tax_return:submission:"
+_ENTITY = {RETURN: "tax_return:303:2026-3T", MANUAL_RETURN: "tax_return:2550Q:2026-Q3"}
+_IDENTITY = {RETURN: ("303", "2026-3T", "2026-07-01", "2026-09-30"),
+             MANUAL_RETURN: ("2550Q", "2026-Q3", "2026-07-01", "2026-09-30")}
+_PRIORS = ("never prepared", "prepared", "filed accepted", "filed rejected", "accepted then rejected amendment")
+_SUBMITTED_EVENTS = ("tax_return.filed", "tax_return.amended")
+
+
+def _return_class(country: str):
+    """The fixture module's return calendar and boxes, patched to change them."""
+    if country == "zzES":
+        from celerp_l10n_zzes.compliance import Modelo303
+        return Modelo303
+    from celerp_l10n_zzph.compliance import Vat2550Q
+    return Vat2550Q
+
+
+def _loaded(value):
+    return value if isinstance(value, (dict, list)) or value is None else json.loads(value)
+
+
+async def _storage(real_engine, company_id, path: str) -> dict:
+    """What a write leaves, read straight from storage."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    async with real_engine.connect() as c:
+        row = (await c.execute(text("SELECT version, state FROM projections WHERE company_id=:c AND entity_id=:e"),
+                               {"c": company_id, "e": _ENTITY[path]})).first()
+        events = (await c.execute(text(
+            "SELECT event_type, idempotency_key, data FROM ledger WHERE company_id=:c AND entity_id=:e ORDER BY id"),
+            {"c": company_id, "e": _ENTITY[path]})).all()
+    return {"version": row[0] if row else None, "state": _loaded(row[1]) if row else {},
+            "events": [(t, k, _loaded(d)) for t, k, d in events],
+            "operations": [tuple(o) for o in await _ops(real_engine, company_id)],
+            "journal": await _journal(real_engine, company_id), "lock": await _lock(real_engine, company_id),
+            "sends": [c for c in zzes.CALLS if c[0] == "send"]}
+
+
+async def _shown(real_client, company, path: str) -> dict:
+    r = await real_client.get(path, headers=company["headers"])
+    assert r.status_code == 200, r.text[:300]
+    return r.json()
+
+
+def _recording(view: dict, reference: str, *, outcome: str = "accepted", boxes: list | None = None,
+               kind: str | None = None, **extra) -> dict:
+    """The record request the return page builds from what it showed (``view``): an original
+    while the return does not stand as submitted, else an amendment of the accepted submission
+    the recovery names; under the fingerprint shown; the figures shown confirmed with their
+    digest unless ``boxes`` gives the ones submitted."""
+    recovery = view.get("recovery") or {}
+    kind = kind or ("amended" if view["submitted"] else "filed")
+    figures = {"boxes": boxes} if boxes is not None else {"figures_confirmed": True, "digest": view["digest"]}
+    return {"idempotency_key": uuid.uuid4().hex, "kind": kind, "submitted_on": business_today(None).isoformat(),
+            "reference": reference, "outcome": outcome, "reconciled": recovery.get("fingerprint"),
+            **({"amends": recovery.get("accepted")} if kind == "amended" else {}), **figures, **extra}
+
+
+def _stated(view: dict, change: int = 0) -> list[dict]:
+    """The figures shown, as a person types them from the submission made elsewhere."""
+    return [{"box": b["box"], "label": b["label"], "base": str(D_(b["base"]) + change), "tax": str(D_(b["tax"]) + change)}
+            for b in view["boxes"]]
+
+
+async def _recorded(real_client, company, path: str, reference: str, **kw) -> str:
+    """Record a submission from what the page shows; answers its immutable id."""
+    body = _recording(await _shown(real_client, company, path), reference, **kw)
+    r = await post(real_client, company, f"{path}/record", body)
+    assert r.status_code == 200, r.text[:300]
+    return SUBMISSION + body["idempotency_key"]
+
+
+async def _prior(real_client, company, path: str, prior: str) -> str | None:
+    """The return brought to ``prior`` by records; answers the id of its accepted submission."""
+    if prior == "never prepared":
+        return None
+    await _prepared_at(real_client, company, path)
+    accepted = None
+    if prior in ("filed accepted", "accepted then rejected amendment"):
+        accepted = await _recorded(real_client, company, path, "PRIOR-0")
+    elif prior == "filed rejected":
+        await _recorded(real_client, company, path, "PRIOR-0", outcome="rejected")
+    if prior == "accepted then rejected amendment":
+        await _recorded(real_client, company, path, "PRIOR-1", outcome="rejected")
+    return accepted
+
+
+def _identity_of(view: dict) -> tuple:
+    return view["type"], view["period"], view["start"], view["end"]
+
+
+def _written(before: dict, after: dict, body: dict, identity: tuple, baseline: str | None) -> dict:
+    """Check the one submission a successful record wrote, from storage: one event under the
+    request's key carrying that key as its immutable id, the facts as stated, the recording day
+    and actor apart from the day submitted, an amendment naming the accepted submission it
+    corrects by that one's id, an original carrying the return's full period; one operation
+    opened at its answer on a module with a return transport and none without; nothing sent, no
+    journal entry, the lock moved to the period end only by an accepted original."""
+    assert after["events"][:len(before["events"])] == before["events"], "earlier events rewritten"
+    new = [e for e in after["events"][len(before["events"]):] if e[0] in _SUBMITTED_EVENTS]
+    key = SUBMISSION + body["idempotency_key"]
+    assert [(t, k) for t, k, _ in new] == [(f"tax_return.{body['kind']}", key)], new
+    data = new[0][2]
+    external = data.get("external") or {}
+    assert (data.get("submission"), external.get("submitted_on"), external.get("reference"),
+            external.get("outcome")) == (key, body["submitted_on"], body["reference"], body["outcome"]), data
+    assert data.get("date") == body["submitted_on"], data
+    assert external.get("recorded_on") == business_today(None).isoformat() and external.get("recorded_by"), external
+    if body["kind"] == "amended":
+        assert baseline and external.get("amends") == baseline, (external, baseline)
+        assert baseline in {k for _, k, _ in before["events"]}, "the predecessor is not a stored submission"
+    else:
+        assert tuple(data.get(k) for k in ("type", "period", "start", "end")) == identity, data
+        assert tuple(after["state"].get(k) for k in ("type", "period", "start", "end")) == identity, after["state"]
+    stored = (after["state"].get("amendments") or [None])[-1] if body["kind"] == "amended" else after["state"].get("filed")
+    assert (stored or {}).get("submission") == key, stored
+    assert (after["version"] or 0) > (before["version"] or 0)
+    opened = {o[0] for o in after["operations"]} - {o[0] for o in before["operations"]}
+    assert opened == ({data["operation_id"]} if data.get("operation_id") else set()), (opened, data)
+    assert (after["sends"], after["journal"]) == (before["sends"], before["journal"])
+    end = identity[3]
+    moves = body["kind"] == "filed" and body["outcome"] == "accepted" and (before["lock"] or "") < end
+    assert after["lock"] == (end if moves else before["lock"]), (before["lock"], after["lock"])
+    return data
+
+
+def _refused_key(r, key: str) -> bool:
+    return r.status_code in (409, 422) and isinstance(r.json().get("detail"), dict) \
+        and r.json()["detail"].get("message_key") == key
+
+
+_IDENTITY_WRITERS = [(country, writer) for country, writers in
+                     (("zzES", ("record unprepared", "record prepared", "hand file", "transport file")),
+                      ("zzPH", ("record unprepared", "record prepared", "file"))) for writer in writers]
+
+
+async def _modules_off(real_engine, company_id, country: str) -> None:
+    async with maker(real_engine)() as s:
+        await s.execute(text(
+            "UPDATE companies SET settings = jsonb_set(settings::jsonb, '{enabled_modules}', "
+            "(settings::jsonb -> 'enabled_modules') - CAST(:m AS text))::json WHERE id=:c"),
+            {"m": COUNTRY_MODULE[country], "c": company_id})
+        await s.commit()
+
+
+def _calendar(monkeypatch, country: str, rows: list[dict] | None = None, moved: dict | None = None) -> None:
+    """The module's calendar now: ``rows`` added before its own, and the periods ``moved`` names
+    given other dates under the same id."""
+    cls = _return_class(country)
+    own = cls.periods
+
+    def periods(return_type, today):
+        return [*(rows or []), *({**p, **(moved or {}).get(p["period"], {})} for p in own(return_type, today))]
+    monkeypatch.setattr(cls, "periods", staticmethod(periods))
+
+
+@pytest.mark.parametrize("country,writer", _IDENTITY_WRITERS, ids=[f"{c}-{w}" for c, w in _IDENTITY_WRITERS])
+async def test_a_filing_establishes_the_return_s_full_period_by_itself(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, monkeypatch, country, writer):
+    """Every new original, whichever writer makes it, carries the return's type, period and dates
+    on its own event, so the stored return holds them straight after the write. A filing recorded
+    with nothing prepared before it is then listed with its dates, read with its module off,
+    refuses another original and an overlapping period of another calendar, takes an amendment,
+    keeps its dates through a portable restore and a replay, and keeps them when the module's
+    calendar later gives the period other dates, refusing a submission against those."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    path = _PATHS[country]
+    identity = _IDENTITY[path]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    if writer != "record unprepared":
+        await _prepared_at(real_client, company, path)
+    shown = await _shown(real_client, company, path)
+    before = await _storage(real_engine, cid, path)
+    if writer.startswith("record"):
+        body = _recording(shown, "REC-1")
+        r = await post(real_client, company, f"{path}/record", body)
+        assert r.status_code == 200, r.text[:300]
+        _written(before, await _storage(real_engine, cid, path), body, identity, None)
+    else:
+        with monkeypatch.context() as m:
+            if writer == "hand file":
+                m.setattr(operations, "awaits_transport", lambda module, kind: False)
+            _, r = await _submission(real_client, company, "file", path, reconciled=shown["recovery"]["fingerprint"])
+        assert r.status_code == 200, r.text[:300]
+        if writer == "transport file":
+            assert await _run() == 1
+    after = await _storage(real_engine, cid, path)
+    [filed] = [d for t, _, d in after["events"] if t == "tax_return.filed"]
+    assert tuple(filed.get(k) for k in ("type", "period", "start", "end")) == identity, filed
+    if writer != "record unprepared":
+        return
+
+    # Listed with its dates, and read with its module off, before anything is prepared.
+    rows = (await real_client.get("/tax-returns", headers=company["headers"])).json()["returns"]
+    assert [(r["type"], r["period"], r["start"], r["end"]) for r in rows] == [identity], rows
+    # Another original of the period, and an overlapping period of another calendar, are refused.
+    stands = await _storage(real_engine, cid, path)
+    r = await post(real_client, company, f"{path}/record", _recording(await _shown(real_client, company, path),
+                                                                    "REC-2", kind="filed"))
+    assert _refused_key(r, "tax_return.err_overlap"), r.text[:300]
+    with monkeypatch.context() as m:
+        _calendar(m, country, rows=[{"period": "2026-09", "start": "2026-09-01", "end": "2026-09-30"}])
+        alternative = f"{path.rsplit('/', 1)[0]}/2026-09"
+        r = await post(real_client, company, f"{alternative}/record",
+                       _recording(await _shown(real_client, company, alternative), "REC-3"))
+        assert _refused_key(r, "tax_return.err_overlap"), r.text[:300]
+    assert await _storage(real_engine, cid, path) == stands
+    await _modules_off(real_engine, cid, country)
+    off = await _shown(real_client, company, path)
+    assert _identity_of(off) == identity, off
+    rows = (await real_client.get("/tax-returns", headers=company["headers"])).json()["returns"]
+    assert [(r["type"], r["period"], r["start"], r["end"]) for r in rows] == [identity], rows
+    await _using(real_engine, real_client, company, country)
+
+    _, r = await _submission(real_client, company, "file", path,
+                             reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+    assert _refused_key(r, "tax_return.err_overlap"), r.text[:300]
+    accepted = SUBMISSION + body["idempotency_key"]
+    before = await _storage(real_engine, cid, path)
+    amendment = _recording(await _shown(real_client, company, path), "REC-4")
+    r = await post(real_client, company, f"{path}/record", amendment)
+    assert r.status_code == 200, r.text[:300]
+    _written(before, await _storage(real_engine, cid, path), amendment, identity, accepted)
+
+    # A replay builds the return the writes stored; a portable restore carries it.
+    stored = (await _storage(real_engine, cid, path))["state"]
+    await settle(real_engine, cid)
+    assert (await _storage(real_engine, cid, path))["state"] == stored
+    copy = await _return_copy(real_engine, real_client, company, country=country)
+    held = (await _storage(real_engine, copy["company_id"], path))["state"]
+    assert tuple(held.get(k) for k in ("type", "period", "start", "end")) == identity, held
+
+    # The module's calendar now gives the period other dates: the return keeps the dates it was
+    # filed with, and a submission against the other ones is refused with no effect.
+    with monkeypatch.context() as m:
+        _calendar(m, country, moved={identity[1]: {"start": "2026-07-15", "end": "2026-10-14"}})
+        view = await _shown(real_client, copy, path)
+        assert _identity_of(view) == identity, _identity_of(view)
+        zzes.CALLS.clear()
+        before = await _storage(real_engine, copy["company_id"], path)
+        r = await post(real_client, copy, f"{path}/record", _recording(view, "REC-5"))
+        assert _refused_key(r, "tax_return.err_period_changed"), r.text[:300]
+        assert await _storage(real_engine, copy["company_id"], path) == before
+
+
+@pytest.mark.parametrize("country", ["zzES", "zzPH"])
+async def test_a_recorded_filing_keeps_its_period_and_stands_once_through_a_full_recovery(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority, country):
+    """A filing recorded with nothing prepared, then the installation recovered from a full
+    backup: the return keeps its full period, the same submission recorded again under a fresh
+    key is refused naming it, and the next amendment corrects it by its id."""
+    from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
+
+    from celerp.services import backup_export, backup_import
+
+    _set_enabled(["celerp-inventory"])
+    (tmp_path / "installation").mkdir()
+    _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    body = _recording(await _shown(real_client, company, path), "REC-1")
+    r = await post(real_client, company, f"{path}/record", body)
+    assert r.status_code == 200, r.text[:300]
+    with released_migration_history():
+        source = await backup_export.export_full()
+        try:
+            result = await backup_import.run_recovery(source)
+            assert result.ok is True, result.error
+        finally:
+            source.unlink(missing_ok=True)
+    company = await _as(real_engine, company, company["company_id"])
+    cid = company["company_id"]
+    state = (await _storage(real_engine, cid, path))["state"]
+    assert tuple(state.get(k) for k in ("type", "period", "start", "end")) == _IDENTITY[path], state
+    view = await _shown(real_client, company, path)
+    before = await _storage(real_engine, cid, path)
+    again = {**body, "idempotency_key": uuid.uuid4().hex, "reconciled": view["recovery"]["fingerprint"]}
+    r = await post(real_client, company, f"{path}/record", again)
+    assert _refused_key(r, "tax_return.err_record_duplicate"), r.text[:300]
+    assert await _storage(real_engine, cid, path) == before
+    amendment = _recording(view, "REC-2")
+    r = await post(real_client, company, f"{path}/record", amendment)
+    assert r.status_code == 200, r.text[:300]
+    _written(before, await _storage(real_engine, cid, path), amendment, _IDENTITY[path],
+             SUBMISSION + body["idempotency_key"])
+
+
+_CHANGES = ("none", "restore", "taxpayer", "another submission", "figures confirmed", "figures stated", "period")
+_BINDING_GRID = [(country, prior, change) for country in ("zzES", "zzPH") for prior in _PRIORS for change in _CHANGES]
+
+
+async def _changed(real_engine, real_client, monkeypatch, company, country: str, path: str, change: str,
+                   n: int) -> dict:
+    """``change`` made after the page was shown (the ``n``th time); answers the company written to."""
+    from l10n_b_support import company_tax_ids
+
+    if change == "restore":
+        return await _return_copy(real_engine, real_client, company, country=country)
+    if change == "taxpayer":
+        rows = (_nif_rows([((OTHER_NIF, NEXT_NIF)[n % 2], None)]) if country == "zzES"
+                else [{"scheme": "ph-tin", "number": ("123456789", "987654321")[n % 2], "label": "", "valid_from": None}])
+        assert (await company_tax_ids(real_client, company, rows)).status_code == 200
+    elif change == "another submission":
+        await _recorded(real_client, company, path, f"OTHER-{n}", outcome="rejected")
+    elif change.startswith("figures"):
+        cls = _return_class(country)
+        own = cls.boxes
+        monkeypatch.setattr(cls, "boxes", staticmethod(
+            lambda return_type: [{**b, "label": f"{b['label']} ({n})"} if i == 0 else b
+                                 for i, b in enumerate(own(return_type))]))
+    elif change == "period":
+        _calendar(monkeypatch, country, moved={_IDENTITY[path][1]: {"start": f"2026-07-0{n + 2}"}})
+    return company
+
+
+@pytest.mark.parametrize("country,prior,change", _BINDING_GRID, ids=[f"{c}-{p}-{x}" for c, p, x in _BINDING_GRID])
+async def test_a_record_against_a_changed_context_or_figures_is_refused_without_effect(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, monkeypatch, country, prior, change):
+    """A record request built from the page shown, then the context changed before it ran:
+    another restore, the taxpayer's identity, another submission or answer, the calculated
+    figures it confirmed, or the period's dates. It is refused with nothing written, and refused
+    again when retried; the request built from the refreshed page goes through. Figures stated
+    as submitted do not depend on the calculated ones, so their change refuses nothing. The
+    committed request retried after a later change answers what it did and writes nothing."""
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    baseline = await _prior(real_client, company, path, prior)
+    stated = change == "figures stated"
+    shown = await _shown(real_client, company, path)
+    body = _recording(shown, "REC-1", boxes=_stated(shown, 3) if stated else None)
+    company = await _changed(real_engine, real_client, monkeypatch, company, country, path, change, 0)
+    cid = company["company_id"]
+    before = await _storage(real_engine, cid, path)
+    r = await post(real_client, company, f"{path}/record", body)
+    if change not in ("none", "figures stated"):
+        key = "tax_return.err_stale" if change == "figures confirmed" else "tax_return.err_record_stale"
+        assert _refused_key(r, key), r.text[:300]
+        assert await _storage(real_engine, cid, path) == before
+        r = await post(real_client, company, f"{path}/record", body)
+        assert _refused_key(r, key), r.text[:300]
+        assert await _storage(real_engine, cid, path) == before
+        shown = await _shown(real_client, company, path)
+        body = _recording(shown, "REC-1")
+        if change == "period" and prior not in ("never prepared", "prepared"):
+            # A submission stored under the period's earlier dates keeps them: none is made against the new ones.
+            r = await post(real_client, company, f"{path}/record", body)
+            assert _refused_key(r, "tax_return.err_period_changed"), r.text[:300]
+            assert await _storage(real_engine, cid, path) == before
+            return
+        r = await post(real_client, company, f"{path}/record", body)
+    assert r.status_code == 200, r.text[:300]
+    # A rejected amendment recorded in between leaves the accepted submission as the one amended.
+    _written(before, await _storage(real_engine, cid, path), body, _identity_of(shown), baseline)
+
+    if change != "none":
+        company = await _changed(real_engine, real_client, monkeypatch, company, country, path, change, 1)
+        cid = company["company_id"]
+    before = await _storage(real_engine, cid, path)
+    r = await post(real_client, company, f"{path}/record", body)
+    assert r.status_code == 200, r.text[:300]
+    assert await _storage(real_engine, cid, path) == before
+
+
+_BAD_FIGURES = {
+    "both modes": (lambda view: {"boxes": _stated(view), "figures_confirmed": True, "digest": view["digest"]},
+                   "tax_return.err_record_figures_both"),
+    "neither mode": (lambda view: {}, "tax_return.err_record_figures"),
+    "confirmed without its digest": (lambda view: {"figures_confirmed": True}, "tax_return.err_record_figures"),
+    "the same box twice": (lambda view: {"boxes": _stated(view) + _stated(view)[:1]}, None),
+    "a box with no id": (lambda view: {"boxes": [{**_stated(view)[0], "box": ""}]}, None),
+    "a fraction of a cent": (lambda view: {"boxes": [{**_stated(view)[0], "base": "10.001"}]}, None),
+    "not a number": (lambda view: {"boxes": [{**_stated(view)[0], "tax": "NaN"}]}, None),
+    "infinite": (lambda view: {"boxes": [{**_stated(view)[0], "base": "Infinity"}]}, None),
+    "an amount missing": (lambda view: {"boxes": [{k: v for k, v in _stated(view)[0].items() if k != "tax"}]}, None),
+    "no boxes": (lambda view: {"boxes": []}, None),
+}
+
+
+@pytest.mark.parametrize("country", ["zzES", "zzPH"])
+@pytest.mark.parametrize("case", list(_BAD_FIGURES))
+async def test_a_record_s_figures_are_the_ones_submitted_or_the_ones_confirmed(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, case):
+    """A record states its figures one way: the boxes as submitted elsewhere, each amount exact
+    at the currency's minor unit and each box once, or a confirmation of the calculated figures
+    shown, named by their digest. Anything else is refused with nothing written. The control:
+    boxes of the time, zero and negative amounts among them, are kept exactly as stated, with
+    the calculated ones beside them, and no claim that today's marks produced them."""
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    view = await _shown(real_client, company, path)
+    make, key = _BAD_FIGURES[case]
+    body = {k: v for k, v in _recording(view, "REC-1").items() if k not in ("figures_confirmed", "digest")}
+    before = await _storage(real_engine, cid, path)
+    r = await post(real_client, company, f"{path}/record", {**body, **make(view)})
+    assert r.status_code == 422 and (key is None or _refused_key(r, key)), r.text[:300]
+    assert await _storage(real_engine, cid, path) == before
+    boxes = [{"box": "H-1", "label": "Output tax as filed then", "base": "0", "tax": "-12.50"},
+             {"box": "H-2", "label": "Input tax as filed then", "base": "-100.25", "tax": "0.00"}]
+    body = {**body, "boxes": boxes}
+    r = await post(real_client, company, f"{path}/record", body)
+    assert r.status_code == 200, r.text[:300]
+    data = _written(before, await _storage(real_engine, cid, path), body, _IDENTITY[path], None)
+    assert [(b["box"], b["label"], D_(b["base"]), D_(b["tax"])) for b in data["boxes"]] == \
+        [(b["box"], b["label"], D_(b["base"]), D_(b["tax"])) for b in boxes], data["boxes"]
+    assert [b["box"] for b in data["calculated"]] == [b["box"] for b in view["boxes"]], data
+    assert data.get("marks") is None and not data.get("digest"), data
+
+
+_REQUESTS = ("exact retry", "fresh key same submission", "fresh key conflicting facts", "fresh key new submission")
+_IDENTITY_GRID = [(country, prior, request) for country in ("zzES", "zzPH") for prior in _PRIORS
+                  for request in _REQUESTS]
+
+
+@pytest.mark.parametrize("country,prior,request_", _IDENTITY_GRID, ids=[f"{c}-{p}-{q}" for c, p, q in _IDENTITY_GRID])
+async def test_one_external_submission_stands_once_and_amends_the_accepted_one(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, prior, request_):
+    """A submission recorded, then a second request: the exact retry answers it and writes
+    nothing; the same submission (kind, reference, day) under a fresh key is refused naming the
+    record that holds it, also when the facts given differ; a new submission goes through as the
+    next one, an amendment correcting the accepted submission by its id. The amendment of a
+    return whose newest amendment was rejected corrects the accepted one, never the rejected."""
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    baseline = await _prior(real_client, company, path, prior)
+    shown = await _shown(real_client, company, path)
+    # Submitted elsewhere before the day it is recorded, where the history allows an earlier day.
+    earlier = {"submitted_on": "2026-10-20"} if prior in ("never prepared", "prepared") else {}
+    body = _recording(shown, "REC-1", **earlier)
+    before = await _storage(real_engine, cid, path)
+    r = await post(real_client, company, f"{path}/record", body)
+    assert r.status_code == 200, r.text[:300]
+    _written(before, await _storage(real_engine, cid, path), body, _identity_of(shown), baseline)
+    baseline = SUBMISSION + body["idempotency_key"]
+
+    shown = await _shown(real_client, company, path)
+    before = await _storage(real_engine, cid, path)
+    fresh = {"idempotency_key": uuid.uuid4().hex, "reconciled": shown["recovery"]["fingerprint"],
+             "digest": shown["digest"]}
+    if request_ == "exact retry":
+        r = await post(real_client, company, f"{path}/record", body)
+        assert r.status_code == 200, r.text[:300]
+    elif request_ in ("fresh key same submission", "fresh key conflicting facts"):
+        facts = {"outcome": "rejected"} if request_ == "fresh key conflicting facts" else {}
+        r = await post(real_client, company, f"{path}/record", {**body, **fresh, **facts})
+        assert _refused_key(r, "tax_return.err_record_duplicate"), r.text[:300]
+        assert "REC-1" in r.json()["detail"]["message"], r.json()["detail"]
+    else:
+        nxt = _recording(shown, "REC-2")
+        r = await post(real_client, company, f"{path}/record", nxt)
+        assert r.status_code == 200, r.text[:300]
+        assert nxt["kind"] == "amended", nxt
+        _written(before, await _storage(real_engine, cid, path), nxt, _identity_of(shown), baseline)
+        return
+    assert await _storage(real_engine, cid, path) == before
+
+
+_LINEAGE_CASES = [("zzES", "shared reference"), ("zzPH", "shared reference"), ("zzES", "hand filing"),
+                  ("zzPH", "hand filing"), ("zzES", "sent filing, recorded amendment, sent amendment"),
+                  ("zzES", "sent filing, recorded rejected amendment, sent amendment"),
+                  ("zzES", "after a portable restore"), ("zzPH", "after a portable restore"),
+                  ("zzES", "same submission at once"), ("zzPH", "same submission at once"),
+                  ("zzES", "filing and record at once")]
+
+
+@pytest.mark.parametrize("country,case", _LINEAGE_CASES, ids=[f"{c}-{x}" for c, x in _LINEAGE_CASES])
+async def test_an_external_submission_s_identity_and_lineage_through_mixed_histories(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, monkeypatch, country, case):
+    """Histories that mix submissions sent, filed by hand and recorded: distinct amendments that
+    share the authority's reference are told apart by their acknowledgement; an amendment of a
+    filing made by hand corrects it by its id, with no operation or answer invented; one sent
+    after a recorded amendment cites it, and after a rejected recorded amendment cites the
+    accepted filing as what it amends; a duplicate is refused after a restore; two requests for
+    one submission at once, or a filing and a record at once, stand as one submission."""
+    import asyncio
+
+    import celerp_l10n_zzes.compliance as zzes
+
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    identity = _IDENTITY[path]
+    await _prepared_at(real_client, company, path)
+
+    async def record(body):
+        before = await _storage(real_engine, cid, path)
+        r = await post(real_client, company, f"{path}/record", body)
+        assert r.status_code == 200, r.text[:300]
+        return before
+
+    if case == "shared reference":
+        filing = await _recorded(real_client, company, path, "PRIOR-0")
+        first = _recording(await _shown(real_client, company, path), "SAME", acknowledgement="ACK-1")
+        _written(await record(first), await _storage(real_engine, cid, path), first, identity, filing)
+        second = _recording(await _shown(real_client, company, path), "SAME", acknowledgement="ACK-2")
+        _written(await record(second), await _storage(real_engine, cid, path), second, identity,
+                 SUBMISSION + first["idempotency_key"])
+        shown = await _shown(real_client, company, path)
+        before = await _storage(real_engine, cid, path)
+        r = await post(real_client, company, f"{path}/record", {**second, "idempotency_key": uuid.uuid4().hex,
+                                                                 "reconciled": shown["recovery"]["fingerprint"],
+                                                                 "digest": shown["digest"]})
+        assert _refused_key(r, "tax_return.err_record_duplicate"), r.text[:300]
+        assert await _storage(real_engine, cid, path) == before
+    elif case == "hand filing":
+        with monkeypatch.context() as m:
+            m.setattr(operations, "awaits_transport", lambda module, kind: False)
+            body, r = await _submission(real_client, company, "file", path,
+                                        reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+        assert r.status_code == 200, r.text[:300]
+        shown = await _shown(real_client, company, path)
+        assert shown["recovery"].get("accepted") == SUBMISSION + body["idempotency_key"], shown["recovery"]
+        amendment = _recording(shown, "REC-1")
+        data = _written(await record(amendment), await _storage(real_engine, cid, path), amendment, identity,
+                        SUBMISSION + body["idempotency_key"])
+        filed = (await _storage(real_engine, cid, path))["state"]["filed"]
+        assert filed.get("operation_id") is None and "authority" not in filed, filed
+        assert data["external"]["amends"] != "--"
+    elif case.startswith("sent filing"):
+        _, r = await _submission(real_client, company, "file", path,
+                                 reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+        assert r.status_code == 200 and await _run() == 1, r.text[:300]
+        sent = r.json()["operation_id"]
+        outcome = "rejected" if "rejected" in case else "accepted"
+        await _recorded(real_client, company, path, "REC-1", outcome=outcome)
+        _, r = await _submission(real_client, company, "amend", path,
+                                 reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+        assert r.status_code == 200, r.text[:300]
+        assert await _run(24 * 60 + 1) == 1
+        async with real_engine.connect() as c:
+            request = json.loads((await c.execute(text(
+                "SELECT request FROM statutory_operations WHERE company_id=:c AND series LIKE 'return:%' "
+                "AND request IS NOT NULL ORDER BY id DESC LIMIT 1"), {"c": cid})).scalar_one())
+        recorded = {"state": outcome, "authority_ids": {"reference": "REC-1"}}
+        assert {k: request["previous"].get(k) for k in recorded} == recorded, request["previous"]
+        if outcome == "accepted":
+            assert {k: request["accepted"].get(k) for k in recorded} == recorded, request["accepted"]
+        else:
+            assert request["accepted"]["operation_id"] == sent, request["accepted"]
+    elif case == "after a portable restore":
+        filing = await _recorded(real_client, company, path, "REC-1")
+        copy = await _return_copy(real_engine, real_client, company, country=country)
+        shown = await _shown(real_client, copy, path)
+        before = await _storage(real_engine, copy["company_id"], path)
+        again = _recording(shown, "REC-1", kind="filed")
+        r = await post(real_client, copy, f"{path}/record", again)
+        assert _refused_key(r, "tax_return.err_record_duplicate"), r.text[:300]
+        assert await _storage(real_engine, copy["company_id"], path) == before
+        amendment = _recording(shown, "REC-2")
+        r = await post(real_client, copy, f"{path}/record", amendment)
+        assert r.status_code == 200, r.text[:300]
+        _written(before, await _storage(real_engine, copy["company_id"], path), amendment, identity, filing)
+    elif case == "same submission at once":
+        shown = await _shown(real_client, company, path)
+        bodies = [_recording(shown, "REC-1"), _recording(shown, "REC-1")]
+        before = await _storage(real_engine, cid, path)
+        responses = await asyncio.gather(*(post(real_client, company, f"{path}/record", b) for b in bodies))
+        assert sorted(r.status_code for r in responses) == [200, 409], [(r.status_code, r.text[:200]) for r in responses]
+        [won] = [b for b, r in zip(bodies, responses) if r.status_code == 200]
+        [lost] = [r for r in responses if r.status_code == 409]
+        assert _refused_key(lost, "tax_return.err_record_duplicate"), lost.text[:300]
+        _written(before, await _storage(real_engine, cid, path), won, identity, None)
+    else:  # filing and record at once
+        shown = await _shown(real_client, company, path)
+        digest = await _prepared_at(real_client, company, path)
+        zzes.CALLS.clear()
+        before = await _storage(real_engine, cid, path)
+        responses = await asyncio.gather(
+            post(real_client, company, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": digest,
+                                                       "reconciled": shown["recovery"]["fingerprint"]}),
+            post(real_client, company, f"{path}/record", _recording(shown, "REC-RACE")))
+        await _run(24 * 60 + 1)
+        assert sorted(r.status_code for r in responses) == [200, 409], [(r.status_code, r.text[:200]) for r in responses]
+        after = await _storage(real_engine, cid, path)
+        new = [t for t, _, _ in after["events"][len(before["events"]):] if t in _SUBMITTED_EVENTS]
+        assert new == ["tax_return.filed"], new
+        assert len(after["sends"]) == (1 if responses[0].status_code == 200 else 0), after["sends"]
