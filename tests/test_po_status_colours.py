@@ -14,7 +14,7 @@ _CSS = (Path(__file__).resolve().parent.parent / "ui" / "static" / "app.css").re
 # The colour variables of app.css, by the family a reader sees. --c-green holds the accent's
 # teal, a different colour from --c-green-dark.
 _FAMILY = {"c-accent": "teal", "c-yellow": "yellow", "c-green": "teal", "c-green-dark": "green",
-           "c-text2": "gray", "c-draft": "gray", "c-slate": "gray", "c-red": "red", "c-orange": "orange"}
+           "c-blue": "blue", "c-blue-dark": "blue", "c-amber-dark": "yellow", "c-text2": "gray", "c-draft": "gray", "c-slate": "gray", "c-red": "red", "c-orange": "orange"}
 
 
 def _rule_family(selector: str, prop_order: tuple[str, ...]) -> str | None:
@@ -39,7 +39,7 @@ def _badge_family(html: str) -> str | None:
 def _po_statuses():
     from ui.routes.documents import _DOC_CARDS
 
-    return _DOC_CARDS["purchase_order"][0]
+    return [kind for kind in _DOC_CARDS["purchase_order"][0] if kind != "all"]  # no document is "all"
 
 
 @pytest.mark.parametrize("status", _po_statuses())

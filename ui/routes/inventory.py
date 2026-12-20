@@ -828,7 +828,7 @@ def _base_state(p: dict, include_page: bool = False) -> dict:
     state = {}
     for k in ("q", "skus", "status", "category", "inventory_type", "location_id", *_RANGE_PARAMS, "source", "filter",
               "on_memo_to", "consigned_from", "sort", "dir"):
-        if p.get(k):
+        if p.get(k) and (k != "dir" or p.get("sort")):  # a direction means nothing without a sort
             state[k] = p[k]
     for akey, aval in (p.get("attr_filters") or {}).items():
         if aval:
@@ -1498,7 +1498,8 @@ def setup_routes(app):
 
         # Search keeps everything else the page shows (its filters, contact scope, sort and columns), so
         # searching inside Sold stays in Sold instead of falling back to the default active set.
-        _search_url = "/inventory/content?" + urlencode(_base_state({**p, "q": ""}))
+        _search_state = urlencode(_base_state({**p, "q": ""}))
+        _search_url = "/inventory/content" + (f"?{_search_state}" if _search_state else "")
 
         search = search_bar(
             placeholder=t("msg.search_inventory_placeholder", lang),

@@ -12266,7 +12266,7 @@ async function celerpCsvImport(input, entityId) {
     # Adjusted / ...), matching the page title, not the raw spine enum. Status is lifecycle-driven,
     # so it is read-only here for lists.
     _status_field = Div(status_chip("list", _list_status_key(doc)) if is_list else
-                        status_chip(doc_type, status, is_overdue_document(doc, business_today(tz).isoformat())),
+                        doc_status_badge(doc_type, status, is_overdue_document(doc, business_today(tz).isoformat())),
                         cls="meta-value")
     _contact_rows.append(Div(Div(t("doc.status"), cls="form-label"), _status_field, *_slot_badges, cls="form-group"))
     # A converted quotation points at the document it became.

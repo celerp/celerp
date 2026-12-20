@@ -757,7 +757,7 @@ async def _contact_cards(token: str, contact_type: str, label: str, total: int, 
         cards += [card("awaiting_payment", "awaiting_only", "unpaid", "yellow"),
                   card("overdue", "overdue_only", "overdue", "red")]
     shown = status_cards(cards, f"/contacts/{contact_type}s", "", currency=currency, show_all_card=False)
-    unvalued = (sm or {}).get("invoice_unvalued_count") if doc_type == "invoice" else 0
+    unvalued = (sm or {}).get("awaiting_unvalued_count") if doc_type == "invoice" else 0
     return Div(shown, P(t("chip.not_in_totals", n=unvalued), cls="doc-summary-item doc-summary-alert")) if unvalued else shown
 
 

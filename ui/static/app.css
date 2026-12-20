@@ -686,9 +686,8 @@ input[type="number"] { text-align: right; }
 .badge--sale { background: rgba(14,165,122,0.12); color: var(--c-accent); border: 1px solid rgba(14,165,122,0.3); }
 .badge--consignment { background: rgba(168,85,247,0.12); color: var(--c-purple); border: 1px solid rgba(168,85,247,0.3); }
 .badge--open { background: rgba(234,179,8,0.15); color: var(--c-yellow); border: 1px solid rgba(234,179,8,0.3); }
-.badge--awaiting-payment, .badge--partial, .badge--partially-received, .badge--partial-returned { background: rgba(234,179,8,0.15); color: var(--c-yellow); border: 1px solid rgba(234,179,8,0.3); }
-/* Live and waiting: the colours of the title's blue chip (status_chip). */
-.badge--sent, .badge--final, .badge--issued { background: var(--c-blue-light); color: var(--c-blue-dark); border: 1px solid var(--c-blue-border); }
+.badge--awaiting-payment, .badge--partial, .badge--partially-received, .badge--partial-returned { background: var(--c-amber-badge-bg); color: var(--c-amber-dark); border: 1px solid var(--c-amber-badge-bg); }
+.badge--sent, .badge--final, .badge--issued { /* as the title's blue chip */ background: var(--c-blue-light); color: var(--c-blue-dark); border: 1px solid var(--c-blue-border); }
 /* Other existing badges */
 .badge--invoice { background: rgba(14,165,122,0.12); color: var(--c-accent); border: 1px solid rgba(14,165,122,0.3); }
 .badge--purchase-order, .badge--purchase_order { background: rgba(249,115,22,0.12); color: var(--c-orange); border: 1px solid rgba(249,115,22,0.3); }
@@ -1647,7 +1646,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .status-card--green-dark { border-left: 3px solid var(--c-green-dark); }
 .status-card--yellow { border-left: 3px solid var(--c-yellow); }
 .status-card--red { border-left: 3px solid var(--c-red); }
-.status-card--blue { border-left: 3px solid var(--c-accent); }
+.status-card--blue { border-left: 3px solid var(--c-blue); }
 .status-card--gray { border-left: 3px solid var(--c-text2); }
 .status-card-label { overflow-wrap: anywhere; hyphens: auto;
   font-size: 10px; color: var(--c-text2); text-transform: uppercase; letter-spacing: 0.04em;
@@ -1660,7 +1659,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .status-card--green-dark .status-card-label::before { background: var(--c-green-dark); }
 .status-card--yellow .status-card-label::before { background: var(--c-yellow); }
 .status-card--red .status-card-label::before { background: var(--c-red); }
-.status-card--blue .status-card-label::before { background: var(--c-accent); }
+.status-card--blue .status-card-label::before { background: var(--c-blue); }
 .status-card-count { font-size: 24px; font-weight: 700; font-family: var(--font-mono); color: var(--c-text); line-height: 1.2; margin-top: auto; }
 .status-card-total { font-size: 13px; font-family: var(--font-mono); color: var(--c-text2); }
 
@@ -1768,7 +1767,6 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .brand-footer { text-align: center; padding: 10px 0 8px; border-top: 1px solid var(--c-border); margin-top: auto; }
 .brand-footer-link { font-size: 11px; color: var(--c-text2); text-decoration: none; opacity: 0.7; }
 .brand-footer-link:hover { opacity: 1; color: var(--c-accent); }
-/* The star stays with its words when the footer wraps. */
 
 /* ─── Document-level branding (visible in doc detail + survives print) ── */
 .doc-brand-footer { text-align: center; margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--c-border); }

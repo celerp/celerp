@@ -3074,7 +3074,7 @@ class TestDocumentPolish:
         """Document list status column must render badge pills."""
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.list_docs", new=AsyncMock(return_value={"items": _DOCS, "total": len(_DOCS)})),
+            patch("ui.api_client.list_docs", new=AsyncMock(return_value={"items": [{**_DOCS[0], "due_date": None}], "total": 1})),
             patch("ui.api_client.get_doc_summary", new=AsyncMock(return_value=_DOC_SUMMARY)),
         ):
             r = await ui_client.get("/docs")
@@ -3106,7 +3106,7 @@ class TestDocumentPolish:
     @pytest.mark.asyncio
     async def test_doc_table_awaiting_payment_status_uses_badge_class(self, ui_client):
         """Underscore statuses must normalize to hyphen badge classes."""
-        docs = [{**_DOCS[0], "status": "awaiting_payment"}]
+        docs = [{**_DOCS[0], "status": "awaiting_payment", "due_date": None}]
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.list_docs", new=AsyncMock(return_value=docs)),
@@ -12781,7 +12781,7 @@ class TestDocContactBoxLayout:
     @pytest.mark.asyncio
     async def test_payment_terms_in_contact_section(self, ui_client):
         """payment_terms editable cell appears in the Contact box (before list items)."""
-        doc = {**_DOC_DETAIL, "payment_terms": "Net 30", "status": "sent"}
+        doc = {**_DOC_DETAIL, "payment_terms": "Net 30", "status": "sent", "due_date": None}
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)),

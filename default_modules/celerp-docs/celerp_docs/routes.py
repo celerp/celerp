@@ -1539,7 +1539,7 @@ async def get_doc_summary(
 
     Totals are in the company currency (``_doc_base_amounts``). A document that cannot be valued
     there is left out of every total and counted in ``unvalued_count`` (and, when it is an issued
-    invoice, in ``invoice_unvalued_count``). ``open_credit_total`` is
+    invoice, in ``invoice_unvalued_count``, and among the unpaid ones in ``awaiting_unvalued_count``). ``open_credit_total`` is
     what the open credit notes and supplier credit notes still have to apply or refund
     (``is_open_credit``, the rule the aging reports net them by). ``total_by_status`` totals the
     documents of every type by status. A sort the list refuses is refused here too."""
@@ -1578,6 +1578,7 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
     invoice_count = 0
     unvalued_count = 0
     invoice_unvalued_count = 0
+    awaiting_unvalued_count = 0
 
     def add(key: str, amounts: dict[str, Decimal] | None, field: str) -> None:
         if amounts is not None:
@@ -1598,6 +1599,7 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
         for flag, rule in rules.items():
             if rule(shown):
                 flag_counts[flag] += 1
+                awaiting_unvalued_count += flag == "awaiting_only" and dt == "invoice" and amounts is None
                 money = _DOC_FLAG_FIGURES[flag][1]
                 if money and dt == "invoice":
                     add(money[0], amounts, money[1])
@@ -1643,6 +1645,7 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
         "unfulfilled_total": money["unfulfilled"],
         "unvalued_count": unvalued_count,
         "invoice_unvalued_count": invoice_unvalued_count,
+        "awaiting_unvalued_count": awaiting_unvalued_count,
         "open_credit_total": money["open_credit"],
         "count_by_status": count_by_status,
         "total_by_status": {k: money_text(v, base_currency) for k, v in total_by_status.items()},
