@@ -827,7 +827,7 @@ def _refuse_unfileable(detail: dict | None) -> None:
 def _submission(stored: dict) -> dict:
     """The newest submission of a return's stored state: its last amendment, else the filing;
     empty while nothing is filed."""
-    return (stored.get("amendments") or [stored.get("filed") or {}])[-1]
+    return (_submissions(stored) or [{}])[-1]
 
 
 def _marks(ret: Return) -> list[str]:
@@ -994,7 +994,7 @@ async def _own_operation(session, company_id, ret: Return, operation_id: str | N
         return None
     first = await operations.opening(session, company_id, operation_id)
     if first is None:
-        for s in (ret.stored.get("filed") or {}, *(ret.stored.get("amendments") or [])):
+        for s in _submissions(ret.stored):
             if s.get("restored_from") == operation_id:
                 first = await operations.opening(session, company_id, s.get("operation_id"))
                 break
