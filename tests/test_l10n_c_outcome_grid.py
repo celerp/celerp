@@ -238,9 +238,10 @@ def _cited(authority: dict | None) -> dict | None:
 def _submitted(recorded: dict, period: str, amendment: bool, previous: dict | None = None,
                accepted: dict | None = None) -> dict:
     """What the operation of a recorded filing or amendment carries: its figures, type and period
-    (the operation names itself, so its id is not among them), whether it amends, and the
-    submissions before it that it cites: the newest and the newest the authority accepted."""
-    return {**{k: v for k, v in recorded.items() if k != "operation_id"}, "type": "303", "period": period,
+    (the operation names itself, so its id is not among them, and the submission's own key stays
+    on the stored record), whether it amends, and the submissions before it that it cites: the
+    newest and the newest the authority accepted."""
+    return {**{k: v for k, v in recorded.items() if k not in ("operation_id", "submission")}, "type": "303", "period": period,
             "amendment": amendment, "previous": previous, "accepted": accepted}
 
 
