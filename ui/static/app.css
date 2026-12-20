@@ -1646,7 +1646,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .status-card--red { border-left: 3px solid var(--c-red); }
 .status-card--blue { border-left: 3px solid var(--c-accent); }
 .status-card--gray { border-left: 3px solid var(--c-text2); }
-.status-card-label {
+.status-card-label { overflow-wrap: anywhere; hyphens: auto;
   font-size: 10px; color: var(--c-text2); text-transform: uppercase; letter-spacing: 0.04em;
   display: flex; align-items: center; gap: 6px;
 }
@@ -4132,6 +4132,12 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 .list-toolbar .filter-field { min-width: 0; }
 .list-toolbar .filter-field--wide { flex: 1 1 160px; }
 .list-toolbar .page-search-wrap, .list-toolbar .search-input { width: 100%; }
+@media (max-width: 1100px) { .list-toolbar .filter-field--wide { flex-basis: 220px; } }
+@media (max-width: 768px) {
+  .list-toolbar { margin-inline: -15px; }
+  .list-toolbar > .list-filters { flex-basis: 100%; margin-inline: 0; }
+  .list-toolbar .filter-field--wide { flex-basis: 100%; }
+}
 .list-toolbar .filter-select { width: 128px; }
 /* The filters a live search sends again, in the same row as the search box it leaves alone. */
 .filter-group { display: contents; }

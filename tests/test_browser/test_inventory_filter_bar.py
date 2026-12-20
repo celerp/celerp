@@ -52,10 +52,12 @@ def test_each_filter_alone_and_combined(page, ui_server, api, seeded):
     assert _skus(page, tag) == [f"F{tag}-0"]
     assert page.locator(".inventory-filters select[name='inventory_type']").input_value() == "stocked"
 
+    # Clear filters empties the whole row, the search with it, as on every list.
     with page.expect_navigation():
         page.locator(".inventory-filters a", has_text="Clear filters").click()
+    assert not any(k in page.url for k in ("q=", "category=", "inventory_type="))
+    page.goto(f"{ui_server}/inventory?q=F{tag}", wait_until="domcontentloaded")
     page.wait_for_selector("#data-table", timeout=10000)
-    assert _skus(page, tag) == [f"F{tag}-0", f"F{tag}-1", f"F{tag}-2"] and f"q=F{tag}" in page.url
 
     _pick(page, "location_id", b)
     assert _skus(page, tag) == [f"F{tag}-1", f"F{tag}-2"]
@@ -75,6 +77,8 @@ def ranged(api):
 
 
 def _fill(page, name, value):
+    if not page.locator(".filter-more[open]").count():  # the ranges sit under More filters
+        page.locator(".filter-more > summary").click()
     with page.expect_navigation():
         page.locator(f".inventory-filters input[name='{name}']").fill(value)
         page.locator(f".inventory-filters input[name='{name}']").press("Enter")
@@ -110,5 +114,4 @@ def test_price_and_quantity_ranges(page, ui_server, api, ranged):
     assert "min_price=25" in page.url and got() == [f"R{tag}-2"]
     with page.expect_navigation():
         page.locator(".inventory-filters a", has_text="Clear filters").click()
-    page.wait_for_selector("#data-table", timeout=10000)
-    assert "min_" not in page.url and "max_" not in page.url and got() == every
+    assert not any(k in page.url for k in ("q=", "min_", "max_"))
