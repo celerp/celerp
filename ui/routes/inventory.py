@@ -8,6 +8,7 @@ import csv
 import io
 import hashlib
 import json
+import math
 import logging
 import re
 import uuid
@@ -817,7 +818,10 @@ _RANGE_PARAMS = ("min_qty", "max_qty", "min_price", "max_price")
 
 def _number_param(raw: str) -> str:
     """A range bound as typed when it is a finite number, else empty (a stray word is no filter)."""
-    return raw.strip() if to_float(raw, tolerant=True) is not None else ""
+    try:
+        return raw.strip() if math.isfinite(to_float(raw)) else ""
+    except (TypeError, ValueError):
+        return ""
 
 
 def _base_state(p: dict, include_page: bool = False) -> dict:

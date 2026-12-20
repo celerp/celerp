@@ -1281,21 +1281,21 @@ def _line_balance_section(doc: dict) -> FT | str:
     if doc_type not in _LINE_BALANCE_KINDS or not lines:
         return ""
 
-    def num(qty) -> float:
-        return float(qty or 0)
+    def num(qty) -> Decimal:
+        return to_decimal(qty)
 
-    def sent_back(li: dict) -> float | None:
+    def sent_back(li: dict) -> Decimal | None:
         """What the line sent back, in its own unit: the API traces it in stock units. None when
         goods went back but cannot be traced to this line; an expense or asset line never sends
         any back."""
         back = li.get("quantity_sent_back")
         if back is None:
             untraced = doc.get("returned_items") and num(li.get("quantity_received")) and line_receive_kind(li) == "stock"
-            return None if untraced else 0.0
+            return None if untraced else Decimal(0)
         came = num(li.get("quantity_brought_in"))
         return round(num(back) * num(li.get("quantity_received")) / came, 6) if came else num(back)
 
-    def qty(v: float | None, li: dict) -> FT:
+    def qty(v: Decimal | None, li: dict) -> FT:
         if v is None:
             return Td(empty_mark(), cls="cell--number")
         unit = li.get("unit") or li.get("sell_by") or ""
@@ -1304,14 +1304,14 @@ def _line_balance_section(doc: dict) -> FT | str:
     if doc_type == "purchase_order":
         heads = (t("th.ordered"), t("documents.status_received"), t("documents.line_label_returned"), t("th.outstanding"))
         figures = [(num(li.get("quantity")), num(li.get("quantity_received")), sent_back(li),
-                    max(0.0, num(li.get("quantity")) - num(li.get("quantity_received")))) for li in lines]
+                    max(Decimal(0), num(li.get("quantity")) - num(li.get("quantity_received")))) for li in lines]
         moved = sum(line_qty[1] for line_qty in figures)
         balance = "doc.receipts_balance"
         empty = "doc.receipts_empty"
     elif doc_type == "consignment_in":
         heads = (t("documents.status_received"), t("documents.line_label_returned"), t("doc.still_held"))
         figures = [(num(li.get("quantity_received")), back := sent_back(li),
-                    None if back is None else max(0.0, num(li.get("quantity_received")) - back)) for li in lines]
+                    None if back is None else max(Decimal(0), num(li.get("quantity_received")) - back)) for li in lines]
         moved = sum(line_qty[0] for line_qty in figures)
         balance = "doc.returns_in_balance"
         empty = "doc.returns_in_empty"
@@ -1319,7 +1319,7 @@ def _line_balance_section(doc: dict) -> FT | str:
         # A memo line's goods that are no longer out came back.
         heads = (t("th.quantity"), t("documents.line_label_returned"), t("doc.still_out"))
         figures = [(num(li.get("quantity")),
-                    max(0.0, num(li.get("quantity")) - num(li.get("out_quantity", li.get("quantity")))),
+                    max(Decimal(0), num(li.get("quantity")) - num(li.get("out_quantity", li.get("quantity")))),
                     num(li.get("out_quantity", li.get("quantity")))) for li in lines]
         moved = sum(line_qty[1] for line_qty in figures) if doc.get("status") != "draft" else 0
         balance = "doc.returns_memo_balance"
@@ -6386,7 +6386,7 @@ def _doc_table(
                      # Consignee identity for the bulk-ship mixed-customer check;
                      # mirrors how the API groups (id first, typed name as fallback).
                      data_contact_key=d.get("contact_id") or d.get("contact_name") or d.get("customer_name") or "",
-                     data_outstanding=str(outstanding * (rate or 0))),
+                     data_outstanding=money_text(to_decimal(outstanding_amount) * to_decimal(rate), currency)),
                      cls="col-checkbox")] if show_checkboxes else []
         money_tds = [] if no_money else [
             Td(format_value(total_amount, "money", currency), cls="cell--number"),

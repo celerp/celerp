@@ -346,7 +346,7 @@ async def test_doc_summary_totals_are_in_the_company_currency(client, session):
     await _seed_docs(session, company_id, {
         f"doc:{uuid.uuid4()}": {"currency": base, "total": 100.0, "amount_outstanding": 100.0},
         f"doc:{uuid.uuid4()}": {"currency": foreign, "conversion_rate": 2, "total": 10.0, "amount_outstanding": 10.0},
-        f"doc:{uuid.uuid4()}": {"currency": foreign, "total": 1000.0, "amount_outstanding": 1000.0},
+        f"doc:{uuid.uuid4()}": {"status": "sent", "currency": foreign, "total": 1000.0, "amount_outstanding": 1000.0},
         f"doc:{uuid.uuid4()}": {"currency": base, "total": None, "total_amount": 7.0,
                                 "outstanding_balance": 7.0},
     })
@@ -358,6 +358,7 @@ async def test_doc_summary_totals_are_in_the_company_currency(client, session):
     assert body["ar_outstanding"] == "127.00"
     assert body["unvalued_count"] == 1
     assert body["invoice_unvalued_count"] == 1
+    assert body["awaiting_unvalued_count"] == 1
     assert body["invoice_count"] == 4
 
 

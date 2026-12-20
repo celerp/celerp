@@ -22,6 +22,14 @@ def test_memo_counts_what_is_no_longer_out_as_back():
     assert "Sent 6, 3 came back; 3 still out" in html
 
 
+def test_part_quantities_add_up_without_float_noise():
+    doc = {"doc_type": "purchase_order", "status": "sent", "line_items": [
+        {"sku": "A", "name": "Wire", "quantity": 10, "quantity_received": 9.9},
+        {"sku": "B", "name": "Chain", "quantity": 0.2, "quantity_received": 0.1}]}
+    assert _cells(to_xml(_line_balance_section(doc))) == ["10", "9.9", "0", "0.1", "0.2", "0.1", "0", "0.1",
+                                                          "10.2", "10", "0", "0.2"]
+
+
 def test_consignment_in_holds_what_it_did_not_send_back():
     doc = {"doc_type": "consignment_in", "status": "received", "line_items": [
         {"sku": "A", "name": "Ring", "quantity": 4, "quantity_received": 4, "quantity_sent_back": 1}]}

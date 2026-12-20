@@ -10,7 +10,7 @@ from starlette.requests import Request
 
 from ui.components.table import searchable_select, shows_empty, status_cards, status_chip
 from ui.routes.documents import _doc_filters, _doc_table, _list_filters, _list_page_state
-from ui.routes.inventory import _item_summary_strip
+from ui.routes.inventory import _item_summary_strip, _number_param
 
 
 def _soup(node):
@@ -65,3 +65,7 @@ def test_a_stored_price_of_zero_is_shown_and_a_missing_one_is_not():
     zero = to_xml(_item_summary_strip("item:1", {"Retail": 0}, lists, "USD", {}))
     none = to_xml(_item_summary_strip("item:1", {}, lists, "USD", {}))
     assert "0.00" in zero and "0.00" not in none
+
+
+def test_a_range_bound_is_kept_only_when_the_list_can_filter_by_it():
+    assert [_number_param(v) for v in (" 10 ", "1e3", "1,000", "nan", "ten")] == ["10", "1e3", "", "", ""]
