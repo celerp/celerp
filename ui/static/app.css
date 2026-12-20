@@ -4149,6 +4149,10 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
   .list-toolbar { margin-inline: -15px; }
   .list-toolbar > .list-filters { flex-basis: 100%; margin-inline: 0; }
   .list-toolbar .filter-field--wide { flex-basis: 100%; }
+  /* More filters opens across the row, not off the side of it. */
+  .list-toolbar:has(.filter-more) { position: relative; }
+  .filter-more { position: static; }
+  .filter-more > .doc-more-menu { left: 0; right: 0; width: auto; max-width: none; top: 100%; }
 }
 .list-toolbar .filter-select { width: 128px; }
 /* The filters a live search sends again, in the same row as the search box it leaves alone. */
