@@ -1627,12 +1627,15 @@ class TaxReturnPrepared(BaseModel):
 # A submission (filed or amended). ``reconciled``: a recovered period's confirmation that the
 # authority's records match the ones shown ({fingerprint, generation, at}; the actor is the
 # event's). ``external``: one made with the authority elsewhere and recorded here
-# ({submitted_on, reference, outcome, recorded_on, amends}), its ``boxes`` as submitted, the
-# ``calculated`` ones beside them when they differ, and then no ``digest``.
+# ({submitted_on, reference, acknowledgement, outcome, recorded_on, recorded_by, amends: the
+# ``submission`` id of the one it corrects}), dated the day it was submitted, its ``boxes`` as
+# submitted with the ``calculated`` ones beside them when they differ, and then no ``digest`` and
+# no ``marks``. ``submission``: the submission's immutable id, the key it was recorded under.
 class _Submitted(BaseModel):
     boxes: list[dict]
     digest: str | None
-    marks: list[str]  # the keys of the line marks the figures used
+    marks: list[str] | None  # the keys of the line marks calculated figures used
+    submission: str | None = None
     operation_id: str | None  # the return operation that carries these figures to the authority
     reconciled: dict | None = None
     external: dict | None = None

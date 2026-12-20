@@ -9676,6 +9676,7 @@
   "tax_return.err_record_amends": "This amendment does not name the accepted filing or amendment of this return. Select Try again, then record it again.",
   "tax_return.err_record_day": "Enter the day the tax authority received it, from {earliest} to {today}.",
   "tax_return.err_record_figures": "Enter the box figures you submitted, or confirm they were the ones shown here.",
+  "tax_return.err_record_box_twice": "The box {box} is entered twice. Enter each box once, as it was submitted.",
   "tax_return.err_record_ambiguous": "This return already holds a submission with the reference {reference}, made on {day}, and nothing tells the two apart. Enter the acknowledgement the tax authority gave this submission, then record it.",
   "tax_return.err_record_duplicate": "This return already holds the submission {reference} made on {day}, so it is not recorded again. If this is another submission with the same reference, enter the acknowledgement the tax authority gave it.",
   "tax_return.err_record_figures_both": "Enter the box figures you submitted, or confirm the figures shown here. Not both.",

@@ -37,6 +37,7 @@ from celerp.compliance import operations
 from celerp.compliance.answers import SUBMITTED
 from celerp.compliance.entries import NOT_CHECKED, ask, keys, module_name, module_version, rule_version, serving
 from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
+from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
@@ -148,23 +149,36 @@ async def _sent(session, company_id, entity: str, stored: dict) -> list[dict]:
     the return keeps for it (a restored company: ``end_unsent`` carries every unanswered one as an
     operation the company holds, so an operation is never without one), else, for one made
     elsewhere and recorded with no operation, the answer the person stated, else (filed or
-    amended by hand, sent by no operation) no answer (``state`` None)."""
+    amended by hand, sent by no operation) no answer (``state`` None). A submission whose
+    operation the company does not hold and whose answer it never kept stands unanswered
+    (``outcome_unknown``). Each carries the stored submission's immutable id (``submission``;
+    None for an operation no stored submission names)."""
     live = {o.operation_id: _answer(await operations.newest(session, company_id, o.operation_id))
             for o in await operations.for_document(session, company_id, entity) if o.kind == "return"}
     submissions = _submissions(stored)
     named = {s.get("operation_id") for s in submissions}
-    sent = [answer for operation, answer in live.items() if operation not in named]
+    sent = [{**answer, "submission": None} for operation, answer in live.items() if operation not in named]
     for s in submissions:
         if s.get("operation_id") in live:
-            sent.append(live[s["operation_id"]])
+            answer = live[s["operation_id"]]
         elif s.get("operation_id"):
-            sent.append(s["authority"])
+            answer = s.get("authority") or {"operation": s["operation_id"], "state": "outcome_unknown",
+                                            "message": "", "ids": {}}
         elif s.get("external"):
-            sent.append({"operation": None, "state": s["external"]["outcome"], "message": "",
-                         "ids": {"reference": s["external"]["reference"]}})
+            answer = {"operation": None, "state": s["external"]["outcome"], "message": "",
+                      "ids": {"reference": s["external"]["reference"]}}
         else:
-            sent.append({"operation": None, "state": None, "message": "", "ids": {}})
+            answer = {"operation": None, "state": None, "message": "", "ids": {}}
+        sent.append({**answer, "submission": s.get("submission")})
     return sent
+
+
+def _accepted(sent: list[dict]) -> dict | None:
+    """The return's effective submission (``_sent``), the one an amendment corrects: the newest
+    the authority accepted, or filed or amended by hand (sent by no operation, it stands with no
+    answer); None while there is none. A rejected or unanswered one never is."""
+    return next((s for s in reversed(sent)
+                 if s["state"] == "accepted" or (s["operation"] is None and s["state"] is None)), None)
 
 
 async def _authority(session, company_id, entity: str, stored: dict) -> dict | None:
@@ -805,15 +819,16 @@ async def _recovery(session, company_id, ret: Return) -> dict | None:
     copy (``RETURNS_HELD``), else None: every period whose current or stored dates end before
     the business day of the write, when the authority may hold a submission the copy does not.
     The day of the write and the day the copy was made (None when unknown), the submissions
-    the return holds, and the fingerprint a confirmation names: of the company, the taxpayer
-    identities of the period, the type and dates, the write, the module, and every submission
-    with where it stands and the authority's ids. Only the system's stamp decides; no setting
+    the return holds, the id of the one an amendment corrects (``accepted``, ``_accepted``), and
+    the fingerprint a request names: of the company, the taxpayer identities of the period, the
+    return and its dates (filed, stored and the calendar's now), the write, the module, and every
+    submission by its id with where it stands and the authority's ids. Only the system's stamp decides; no setting
     the company edits afterwards removes it, and a change to any of these makes it another."""
     marker = ret.settings.get(RETURNS_HELD)
     if not marker or min(ret.end, ret.stored.get("end") or ret.end) >= marker["before"]:
         return None
     sent = await _sent(session, company_id, ret.entity_id, ret.stored)
-    history = [{k: s.get(k) for k in ("operation_id", "restored_from", "date", "external")}
+    history = [{k: s.get(k) for k in ("submission", "operation_id", "restored_from", "date", "external")}
                for s in _submissions(ret.stored)]
     scope = {"owner": str(company_id), "taxpayer": _taxpayer(ret), "type": ret.type,
              "return": ret.entity_id, "dates": sorted({ret.calendar, (ret.start, ret.end),
@@ -821,23 +836,32 @@ async def _recovery(session, company_id, ret: Return) -> dict | None:
              "generation": marker.get("generation"), "module": _module(ret)["module"] or ret.stored.get("module"),
              "sent": [[s["operation"], s["state"], s["ids"]] for s in sent], "history": history}
     return {"day": marker["before"], "made": marker.get("made"), "generation": marker.get("generation"),
-            "submissions": sent, "fingerprint": request_fingerprint(scope)}
+            "submissions": sent, "accepted": (_accepted(sent) or {}).get("submission"),
+            "fingerprint": request_fingerprint(scope)}
+
+
+async def _reviewed(session, company_id, ret: Return, given: str | None, key: str) -> dict | None:
+    """The recovered period (``_recovery``) a request was made in, named by the fingerprint
+    ``given`` the person reviewed; None for any other period. 409 (``key``) when what stands now
+    is another (another submission, answer, taxpayer identity, write from a copy, return or
+    dates), with it to review."""
+    recovery = await _recovery(session, company_id, ret)
+    if recovery is not None and given != recovery["fingerprint"]:
+        raise HTTPException(status_code=409, detail={
+            **catalog_refusal(f"tax_return.{key}", period=ret.period, day=recovery["made"] or recovery["day"]),
+            "recovery": recovery})
+    return recovery
 
 
 async def _confirmed(session, company_id, ret: Return, reconciled: str | None) -> dict | None:
-    """The confirmation a filing or amendment of a recovered period (``_recovery``) records,
-    None for any other period. 409 when the person gave none (``err_reconcile``) or one of
-    records that have changed since (``err_reconcile_stale``: another submission, answer,
-    taxpayer identity or write from a copy), with what stands now to review."""
-    recovery = await _recovery(session, company_id, ret)
-    if recovery is None:
-        return None
-    if reconciled != recovery["fingerprint"]:
-        raise HTTPException(status_code=409, detail={
-            **catalog_refusal("tax_return.err_reconcile" if reconciled is None else "tax_return.err_reconcile_stale",
-                              period=ret.period, day=recovery["made"] or recovery["day"]), "recovery": recovery})
-    return {"fingerprint": recovery["fingerprint"], "generation": recovery["generation"],
-            "at": datetime.now(timezone.utc).isoformat()}
+    """The confirmation a filing or amendment of a recovered period (``_reviewed``) records:
+    that the authority's records match the ones shown; None for any other period. 409 when the
+    person gave none (``err_reconcile``) or one of records that have changed since
+    (``err_reconcile_stale``)."""
+    recovery = await _reviewed(session, company_id, ret, reconciled,
+                               "err_reconcile" if reconciled is None else "err_reconcile_stale")
+    return recovery and {"fingerprint": recovery["fingerprint"], "generation": recovery["generation"],
+                         "at": datetime.now(timezone.utc).isoformat()}
 
 
 def _refuse_unfileable(detail: dict | None) -> None:
@@ -897,13 +921,14 @@ async def read(session, company, rtype: str, period: str, box: str | None = None
 
 async def _record(session, company, user_id, ret: Return, event: str, data: dict, *, key: str | None = None,
                   request: dict | None = None) -> None:
-    """Record ``event`` on the return; under ``key`` bound to ``request`` when the event has an
-    identity a repeat resolves to (``keyed_event``)."""
+    """Record ``event`` on the return, dated the company's business day unless ``data`` gives
+    its ``date``; under ``key`` bound to ``request`` when the event has an identity a repeat
+    resolves to (``keyed_event``)."""
     await emit_event(session, company_id=company.id, entity_id=ret.entity_id, entity_type=ENTITY,
                      event_type=f"{ENTITY}.{event}", actor_id=user_id, location_id=None, source="api",
                      idempotency_key=key or uuid.uuid4().hex,
                      metadata_={"request": request_fingerprint(request)} if request else {},
-                     data={**data, "date": _today(ret)})
+                     data={"date": _today(ret), **data})
 
 
 def _today(ret: Return) -> str:
@@ -957,20 +982,23 @@ async def _overlap(session, company_id, ret: Return) -> str | None:
 async def _submit(session, company, user_id, ret: Return, event: str, data: dict, boxes: list[dict],
                   digest: str | None, *, key: str, request: dict, confirmed: dict | None = None,
                   external: dict | None = None) -> str | None:
-    """Record a submission (the filing or an amendment) with its boxes and the marks in force.
+    """Record a submission (the filing or an amendment) with its boxes and, for figures calculated
+    here (named by their ``digest``), the marks in force (None for ones stated as submitted elsewhere).
     When the return's module has a ``return`` transport the submission opens the ``return``
     operation, which freezes these figures and is what the scheduler sends; its id is recorded on the event and
     answered (None without a transport). The operation says whether it amends (``amendment``:
     a filing, also one filed again after a rejection, does not) and cites the return's earlier
     submissions (``_cited``; None where there is none): ``previous``, the newest, and
-    ``accepted``, the newest the authority accepted, which is what an amendment amends. The
+    ``accepted``, the effective one an amendment amends (``_accepted``). The event carries its
+    key as the submission's immutable id (``submission``), whatever later restores it. The
     person's confirmation of a recovered period (``_confirmed``) is kept on the event, never sent.
     One made with the authority elsewhere (``external``, ``record``) sends nothing: its operation
     opens at the answer the person states (``operations.record_operation``)."""
     module, operation_id = _module(ret)["module"], None
     # A new original establishes the return it files: its type, period and dates.
     period = {"type": ret.type, "period": ret.period, "start": ret.start, "end": ret.end} if event == "filed" else {}
-    submitted = {**data, **period, "boxes": boxes, "digest": digest, "marks": _marks(ret), "date": _today(ret)}
+    submitted = {"date": _today(ret), **data, **period, "boxes": boxes, "digest": digest,
+                 "marks": _marks(ret) if digest else None}
     if module and operations.awaits_transport(module, "return") and external:
         operation_id = await operations.record_operation(
             session, company.id, document_id=ret.entity_id, kind="return", series=f"return:{ret.type}",
@@ -984,9 +1012,9 @@ async def _submit(session, company, user_id, ret: Return, event: str, data: dict
             actor=str(user_id) if user_id else None,
             submission={**submitted, "type": ret.type, "period": ret.period, "amendment": event == "amended",
                         "previous": _cited(next(reversed(earlier), None)),
-                        "accepted": _cited(next((s for s in reversed(earlier) if s["state"] == "accepted"), None))})
+                        "accepted": _cited(_accepted(earlier))})
     await _record(session, company, user_id, ret, event, {
-        **submitted, "operation_id": operation_id, **({"reconciled": confirmed} if confirmed else {}),
+        **submitted, "submission": key, "operation_id": operation_id, **({"reconciled": confirmed} if confirmed else {}),
         **({"external": external} if external else {})}, key=key, request=request)
     return operation_id
 
@@ -1106,72 +1134,131 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
             "operation_id": operation_id}
 
 
-def _names(submission: dict) -> set:
-    """What identifies a stored submission as a later one names it: its operation, the one a
-    restore carried it from, and the reference of one recorded as made elsewhere."""
-    return {submission.get("operation_id"), submission.get("restored_from"),
-            (submission.get("external") or {}).get("reference")} - {None}
-
-
 def _boxes_given(boxes: list[dict], currency: str) -> list[dict]:
     """Boxes as a person typed them from a submission made elsewhere, kept as they were
     submitted (the box and label of the time, whatever the module calls them now), each amount
-    read at the currency's minor unit."""
+    read at the currency's minor unit (``money_value``: 422 for one finer, not finite or too
+    large); 422 for a box given twice."""
+    given = [b["box"] for b in boxes]
+    if twice := next((box for i, box in enumerate(given) if box in given[:i]), None):
+        refuse(422, "err_record_box_twice", box=twice)
     return [{"box": b["box"], "label": b["label"], "base": _money(money_value(b["base"], currency, zero_ok=True), currency),
              "tax": _money(money_value(b["tax"], currency, zero_ok=True), currency)} for b in boxes]
+
+
+async def _held(session, company_id, ret: Return) -> list[dict]:
+    """Every submission the return was ever given, read from its events (also one no longer
+    stored: a rejected filing another replaced, or a restore dropped), as the authority knows
+    it: its reference, the acknowledgement that tells apart ones sharing it (None where none
+    was given) and the day submitted. A recorded one as the person stated it; a sent one by
+    each id the authority answered it with (``tax_return.answered``) or answers it with now."""
+    rows = (await session.execute(select(LedgerEntry.event_type, LedgerEntry.data).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id == ret.entity_id,
+        LedgerEntry.event_type.in_([f"{ENTITY}.{e}" for e in (*SUBMISSION_KINDS, "answered")]))
+        .order_by(LedgerEntry.id))).all()
+    held, days, ids, recorded = [], {}, {}, set()
+    for event, data in rows:
+        if event == f"{ENTITY}.answered":
+            ids.setdefault(data["operation"], set()).update(map(str, (data.get("ids") or {}).values()))
+        elif data.get("external"):
+            held.append({"reference": data["external"]["reference"], "day": data["external"]["submitted_on"],
+                         "acknowledgement": data["external"].get("acknowledgement")})
+            recorded.add(data.get("operation_id"))
+        elif data.get("operation_id"):
+            days[data["operation_id"]] = data["date"]
+    for s in await _sent(session, company_id, ret.entity_id, ret.stored):
+        if s["operation"]:
+            ids.setdefault(s["operation"], set()).update(map(str, s["ids"].values()))
+    return held + [{"reference": reference, "day": days.get(operation, ""), "acknowledgement": None}
+                   for operation, references in ids.items() if operation not in recorded
+                   for reference in sorted(references)]
+
+
+async def _refuse_held(session, company_id, ret: Return, entry: dict) -> None:
+    """409 when the submission ``entry`` states is one the return already holds (``_held``):
+    the same reference with the same acknowledgement, or with none on either and the same day
+    (``err_record_duplicate``); or with none on either and another day, so nothing tells them
+    apart (``err_record_ambiguous``: the acknowledgement does). Authority references are not
+    taken as unique; the refusal names the submission held."""
+    same = [h for h in await _held(session, company_id, ret) if h["reference"] == entry["reference"]
+            and h["acknowledgement"] == entry.get("acknowledgement")]
+    found = next((h for h in same if h["acknowledgement"] or h["day"] == entry["submitted_on"]), None)
+    if found or same:
+        held = found or same[0]
+        raise HTTPException(status_code=409, detail={**catalog_refusal(
+            f"tax_return.{'err_record_duplicate' if found else 'err_record_ambiguous'}",
+            reference=held["reference"], day=held["day"] or "--"), "held": held})
+
+
+def _figures_stated(ret: Return, entry: dict, figures: dict) -> tuple[list[dict], str | None]:
+    """The figures a record states and their digest, in exactly one way: the boxes as submitted
+    elsewhere (``_boxes_given``; no digest: what produced them then is not known), or the
+    figures shown confirmed by their ``digest``, which must be the one calculated now (409
+    ``err_stale`` otherwise). 422 for both or neither."""
+    if entry.get("boxes") is not None and entry.get("figures_confirmed"):
+        refuse(422, "err_record_figures_both")
+    if entry.get("boxes"):
+        return _boxes_given(entry["boxes"], ret.currency), None
+    if not entry.get("figures_confirmed") or not entry.get("digest") or entry.get("boxes") is not None:
+        refuse(422, "err_record_figures")
+    if entry["digest"] != figures["digest"]:
+        refuse(409, "err_stale")
+    return _figures(figures), figures["digest"]
 
 
 async def record(session, company, user_id, rtype: str, period: str, key: str, entry: dict) -> dict:
     """Record a filing or an amendment (``entry["kind"]``) a recovered company (``_recovery``)
     made with the tax authority outside this company, as the person states it: the day it was
-    submitted, the authority's reference and answer, and the figures submitted (``boxes``, kept
-    as submitted, with the ones calculated now beside them when they differ) or the current
-    ones (``figures_confirmed``). It is the return's ordinary ``filed`` or ``amended`` event,
+    submitted, the authority's reference (and acknowledgement) and answer, and its figures
+    (``_figures_stated``, with the ones calculated now beside stated ones that differ). It is
+    the return's ordinary ``filed`` or ``amended`` event, dated the day it was submitted and
     marked ``external`` with who recorded it and when, so it stands in its place as any
     submission does. Nothing is sent: a module with a return transport gets an operation that
     opens at the stated answer (``operations.record_operation``), and the answer is kept on the
     return (``answered``); no journal entry is made. An accepted filing locks the books as a
-    filing does. Refused (409) for a period that is not recovered, while the authority has not
-    answered the newest submission, for a filing of a period that stands as submitted or
-    overlaps one, for an amendment of nothing or of a submission other than the newest, and
-    (422) for a day before the newest submission or after today. The record is the one its
-    ``key`` names (``_submitted``)."""
+    filing does. The record is the one its ``key`` names (``_submitted``). Otherwise, in this
+    order, refused (409) for a period that is not recovered, for a request made in another
+    context than the one that stands now (``err_record_stale``: the ``reconciled`` fingerprint
+    the person reviewed), for a submission the return already holds (``_refuse_held``), while
+    the authority has not answered the newest submission, for a filing of a period that stands
+    as submitted or overlaps one, for an amendment of nothing or of another submission than the
+    effective one (``amends``: ``_accepted``, bound by the fingerprint), for a period filed for
+    other dates (``_period_changed``), (422) for a day before the newest submission or after
+    today, and for figures not stated one way."""
     ret = await resolve(session, company, rtype, period)
     kind = entry["kind"]
     identity, answer = await _submitted(session, company, ret, f"recorded_{kind}", key, entry)
     if answer is not None:
         return answer
-    if await _recovery(session, company.id, ret) is None:
+    recovery = await _reviewed(session, company.id, ret, entry["reconciled"], "err_record_stale")
+    if recovery is None:
         refuse(409, "err_record_unaffected", period=period)
+    await _refuse_held(session, company.id, ret, entry)
     if ret.authority and ret.authority["state"] in operations.OPEN_STATES:
         raise HTTPException(status_code=409, detail=catalog_refusal("tax_return.err_unanswered"))
     figures = await _compute(session, company.id, ret)
-    newest = _submission(ret.stored)
     if kind == "filed" and (ret.submitted or figures["overlap"]):
         refuse(409, "err_overlap", type=ret.type, period=figures["overlap"] or ret.period)
     if kind == "amended" and not ret.submitted:
         refuse(409, "err_nothing_filed")
-    names = _names(newest)
-    if kind == "amended" and (entry.get("amends") not in names if names else entry.get("amends") is not None):
+    if kind == "amended" and (recovery["accepted"] is None or entry.get("amends") != recovery["accepted"]):
         refuse(409, "err_record_amends")
+    _refuse_unfileable(_period_changed(ret))
     today = _today(ret)
-    after = (newest.get("external") or {}).get("submitted_on") or newest.get("date") or ""
+    after = max((s.get("date") or "" for s in _submissions(ret.stored)), default="")
     if not after <= entry["submitted_on"] <= today:
         refuse(422, "err_record_day", earliest=after or "--", today=today)
+    boxes, digest = _figures_stated(ret, entry, figures)
     calculated = _figures(figures)
-    if entry.get("boxes"):
-        boxes = _boxes_given(entry["boxes"], ret.currency)
-    elif entry.get("figures_confirmed"):
-        boxes = calculated
-    else:
-        refuse(422, "err_record_figures")
-    same = boxes == calculated
     external = {"submitted_on": entry["submitted_on"], "reference": entry["reference"], "outcome": entry["outcome"],
-                "recorded_on": today, **({"amends": entry.get("amends")} if kind == "amended" else {})}
+                "recorded_on": today, "recorded_by": str(user_id) if user_id else None,
+                **({"acknowledgement": entry["acknowledgement"]} if entry.get("acknowledgement") else {}),
+                **({"amends": entry["amends"]} if kind == "amended" else {})}
     operation_id = await _submit(
         session, company, user_id, ret, kind,
-        {**(_filing(ret) if kind == "filed" else {}), **({} if same else {"calculated": calculated})},
-        boxes, figures["digest"] if same else None, **identity, external=external)
+        {**(_filing(ret) if kind == "filed" else {}), "date": entry["submitted_on"],
+         **({} if boxes == calculated else {"calculated": calculated})},
+        boxes, digest, **identity, external=external)
     if operation_id:
         await answered(session, company, operation_id, user_id)
     if kind == "filed" and entry["outcome"] == "accepted":
