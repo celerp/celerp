@@ -1146,7 +1146,7 @@ def _boxes_given(boxes: list[dict], currency: str) -> list[dict]:
              "tax": _money(money_value(b["tax"], currency, zero_ok=True), currency)} for b in boxes]
 
 
-async def _held(session, company_id, ret: Return) -> list[dict]:
+async def _every_submission(session, company_id, ret: Return) -> list[dict]:
     """Every submission the return was ever given, read from its events (also one no longer
     stored: a rejected filing another replaced, or a restore dropped), as the authority knows
     it: its reference, the acknowledgement that tells apart ones sharing it (None where none
@@ -1174,14 +1174,15 @@ async def _held(session, company_id, ret: Return) -> list[dict]:
                    for reference in sorted(references)]
 
 
-async def _refuse_held(session, company_id, ret: Return, entry: dict) -> None:
-    """409 when the submission ``entry`` states is one the return already holds (``_held``):
+async def _refuse_resubmission(session, company_id, ret: Return, entry: dict) -> None:
+    """409 when the submission ``entry`` states is one the return already holds
+    (``_every_submission``):
     the same reference with the same acknowledgement, or with none on either and the same day
     (``err_record_duplicate``); or with none on either and another day, so nothing tells them
     apart (``err_record_ambiguous``: the acknowledgement does). Authority references are not
     taken as unique; the refusal names the submission held."""
-    same = [h for h in await _held(session, company_id, ret) if h["reference"] == entry["reference"]
-            and h["acknowledgement"] == entry.get("acknowledgement")]
+    same = [h for h in await _every_submission(session, company_id, ret)
+            if h["reference"] == entry["reference"] and h["acknowledgement"] == entry.get("acknowledgement")]
     found = next((h for h in same if h["acknowledgement"] or h["day"] == entry["submitted_on"]), None)
     if found or same:
         held = found or same[0]
@@ -1219,7 +1220,7 @@ async def record(session, company, user_id, rtype: str, period: str, key: str, e
     filing does. The record is the one its ``key`` names (``_submitted``). Otherwise, in this
     order, refused (409) for a period that is not recovered, for a request made in another
     context than the one that stands now (``err_record_stale``: the ``reconciled`` fingerprint
-    the person reviewed), for a submission the return already holds (``_refuse_held``), while
+    the person reviewed), for a submission the return already holds (``_refuse_resubmission``), while
     the authority has not answered the newest submission, for a filing of a period that stands
     as submitted or overlaps one, for an amendment of nothing or of another submission than the
     effective one (``amends``: ``_accepted``, bound by the fingerprint), for a period filed for
@@ -1233,7 +1234,7 @@ async def record(session, company, user_id, rtype: str, period: str, key: str, e
     recovery = await _reviewed(session, company.id, ret, entry["reconciled"], "err_record_stale")
     if recovery is None:
         refuse(409, "err_record_unaffected", period=period)
-    await _refuse_held(session, company.id, ret, entry)
+    await _refuse_resubmission(session, company.id, ret, entry)
     if ret.authority and ret.authority["state"] in operations.OPEN_STATES:
         raise HTTPException(status_code=409, detail=catalog_refusal("tax_return.err_unanswered"))
     figures = await _compute(session, company.id, ret)

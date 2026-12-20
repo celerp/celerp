@@ -41236,7 +41236,6 @@
     "tests/test_l10n_c_backup_lifecycle.py::test_a_confirmation_given_before_the_records_changed_is_refused_without_effect[restored again]": 3.802830077998806,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_confirmation_given_before_the_records_changed_is_refused_without_effect[taxpayer change]": 2.70701277902117,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_confirmation_never_answers_a_submission_still_waiting_for_the_authority": 2.8452784429537132,
-    "tests/test_l10n_c_backup_lifecycle.py::test_a_filing_and_a_record_of_the_same_period_at_once_stand_as_one_submission": 2.6283817339572124,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_record_is_refused_for_the_wrong_person_company_period_or_submission": 2.5900694869924337,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_restored_accepted_filing_is_amended_once_confirmed_citing_it": 2.935836969933007,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_restored_company_files_an_unfiled_period_once_its_records_are_confirmed[electronic]": 2.7533163159969263,
