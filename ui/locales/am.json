@@ -9938,6 +9938,7 @@
   "exchange.unreadable.line_rate": "በመስመር {line} ያለው BT-152 {rate} ነው፤ መጠኑ ከ0 እስከ 100 መሆን አለበት።",
   "exchange.unreadable.line_charge": "በመስመር {line} ያለው BG-28፦ ለአንድ መስመር የተጨመረ ክፍያ በሂሳብ መመዝገብ አይቻልም። ላኪው በመስመሩ ዋጋ ውስጥ እንዲያካትተው ይጠይቁ።",
   "exchange.unreadable.category": "{term} የተ.እ.ታ ምድብ {category} ይገልጻል፤ ይህ ምድብ እዚህ መመዝገብ አይችልም። የትኛው ምድብ እንደሚመለከት ላኪውን ይጠይቁ፣ ወይም ሂሳቡን በእጅ ያስገቡ።",
+  "exchange.unreadable.self_assessed_rate": "{term} የተ.እ.ታ ምድብ {category}ን በ{rate}% ይገልጻል። በዚህ ምድብ ታክሱን የሚያሰላው ገዢው ስለሆነ የአቅራቢው ፋይል በ0% ይገልጸዋል። ላኪው ፋይሉን እንዲያስተካክል ይጠይቁ፣ ወይም ሂሳቡን በእጅ ያስገቡ።",
   "exchange.unreadable.line_base_quantity": "በመስመር {line} ያለው BT-149 ከ0 በላይ መሆን አለበት።",
   "exchange.unreadable.missing": "{term} የለም።",
   "exchange.unreadable.no_lines": "BG-25 የለም፤ የክፍያ መጠየቂያ ሰነዱ የዝርዝር መስመሮች የሉትም።",

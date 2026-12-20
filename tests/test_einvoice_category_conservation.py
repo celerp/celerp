@@ -604,3 +604,26 @@ async def test_a_sender_revision_after_a_code_rename_updates_the_draft_under_the
     assert D(str(bill["total"])) == revised.payable
     names = {t.get("code") for li in bill["line_items"] for t in li["taxes"] if t.get("code_id")}
     assert names == {"IVA 21 (compras)", "Exento (compras)"}, names
+
+
+@pytest.mark.parametrize("category", ["AE", "K"])
+@pytest.mark.parametrize("where", ["line", "allowance", "charge", "control"])
+def test_a_self_assessed_group_with_a_rate_is_unreadable(category, where):
+    """Reverse charge (AE) and self-assessed import (K) are the buyer's to assess: the supplier
+    charges none, so the file states them at 0% (EN 16931 BR-AE-05, BR-AE-06, BR-AE-08). A rate
+    on one is refused naming the term, never read as tax the supplier charged."""
+    from celerp.exchange.en16931 import Unreadable, check
+
+    rate = 0 if where == "control" else 21
+    lines = ((D("100.00"), category, rate),) if where in ("line", "control") else ((D("100.00"), "S", 21),)
+    extra = ((D("10.00"), category, rate),)
+    invoice = _invoice(lines, charges=extra if where == "charge" else (),
+                       allowances=extra if where == "allowance" else ())
+    if where == "control":
+        check(invoice)
+        return
+    with pytest.raises(Unreadable) as refused:
+        check(invoice)
+    term = {"line": "BT-152", "allowance": "BT-96", "charge": "BT-103"}[where]
+    assert refused.value.refusal["message_key"] == "exchange.unreadable.self_assessed_rate", refused.value.refusal
+    assert term in str(refused.value) and category in str(refused.value), str(refused.value)

@@ -9938,6 +9938,7 @@
   "exchange.unreadable.line_rate": "BT-152 de la ligne {line} vaut {rate} : le taux doit être compris entre 0 et 100.",
   "exchange.unreadable.line_charge": "BG-28 à la ligne {line} : une charge de ligne ne peut pas être comptabilisée. Demandez à l'expéditeur de l'inclure dans le prix de la ligne.",
   "exchange.unreadable.category": "{term} indique la catégorie de TVA {category}, qui ne peut pas être comptabilisée ici. Demandez à l'expéditeur quelle catégorie s'applique, ou saisissez la facture à la main.",
+  "exchange.unreadable.self_assessed_rate": "{term} indique la catégorie de TVA {category} à {rate} %. Dans cette catégorie, la taxe est déclarée par l'acheteur, donc le fichier du fournisseur l'indique à 0 %. Demandez à l'expéditeur de corriger le fichier, ou saisissez la facture à la main.",
   "exchange.unreadable.line_base_quantity": "BT-149 de la ligne {line} doit être supérieur à 0.",
   "exchange.unreadable.missing": "{term} est manquant.",
   "exchange.unreadable.no_lines": "BG-25 est manquant : la facture ne contient aucune ligne.",

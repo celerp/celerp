@@ -9938,6 +9938,7 @@
   "exchange.unreadable.line_rate": "明細行 {line} の BT-152 は {rate} です。税率は 0～100 の範囲でなければなりません。",
   "exchange.unreadable.line_charge": "明細行 {line} の BG-28：明細行ごとの追加料金は計上できません。送信元に、追加料金をその明細行の価格に含めるよう依頼してください。",
   "exchange.unreadable.category": "{term} は VAT 区分 {category} を示していますが、この区分はここでは計上できません。どの区分が該当するか送信元に確認するか、請求書を手動で入力してください。",
+  "exchange.unreadable.self_assessed_rate": "{term} は VAT 区分 {category} を {rate}% としています。この区分の税は買い手が申告するため、仕入先のファイルでは 0% となります。送信者にファイルの修正を依頼するか、請求書を手入力してください。",
   "exchange.unreadable.line_base_quantity": "明細行 {line} の BT-149 は 0 より大きい値でなければなりません。",
   "exchange.unreadable.missing": "{term} がありません。",
   "exchange.unreadable.no_lines": "BG-25 がありません。請求書に明細行がありません。",

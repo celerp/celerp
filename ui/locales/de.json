@@ -9938,6 +9938,7 @@
   "exchange.unreadable.line_rate": "BT-152 in Zeile {line} ist {rate}: Der Steuersatz muss zwischen 0 und 100 liegen.",
   "exchange.unreadable.line_charge": "BG-28 in Zeile {line}: Ein Zuschlag auf Positionsebene kann nicht gebucht werden. Bitten Sie den Absender, ihn in den Positionspreis einzurechnen.",
   "exchange.unreadable.category": "{term} gibt die USt-Kategorie {category} an, die hier nicht gebucht werden kann. Fragen Sie den Absender, welche Kategorie gilt, oder erfassen Sie die Rechnung von Hand.",
+  "exchange.unreadable.self_assessed_rate": "{term} gibt die USt-Kategorie {category} mit {rate} % an. In dieser Kategorie erklärt der Käufer die Steuer, daher gibt die Datei des Lieferanten sie mit 0 % an. Bitten Sie den Absender, die Datei zu korrigieren, oder erfassen Sie die Rechnung von Hand.",
   "exchange.unreadable.line_base_quantity": "BT-149 in Zeile {line} muss größer als 0 sein.",
   "exchange.unreadable.missing": "{term} fehlt.",
   "exchange.unreadable.no_lines": "BG-25 fehlt: Die Rechnung enthält keine Positionen.",

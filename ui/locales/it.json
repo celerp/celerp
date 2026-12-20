@@ -9938,6 +9938,7 @@
   "exchange.unreadable.line_rate": "BT-152 della riga {line} è {rate}: l'aliquota deve essere compresa tra 0 e 100.",
   "exchange.unreadable.line_charge": "BG-28 nella riga {line}: un addebito di riga non può essere contabilizzato. Chiedi al mittente di includerlo nel prezzo della riga.",
   "exchange.unreadable.category": "{term} indica la categoria IVA {category}, che qui non può essere registrata. Chieda al mittente quale categoria si applica, oppure inserisca la fattura a mano.",
+  "exchange.unreadable.self_assessed_rate": "{term} indica la categoria IVA {category} al {rate}%. In questa categoria l'imposta è dichiarata dall'acquirente, quindi il file del fornitore la indica allo 0%. Chieda al mittente di correggere il file o registri la fattura a mano.",
   "exchange.unreadable.line_base_quantity": "BT-149 della riga {line} deve essere maggiore di 0.",
   "exchange.unreadable.missing": "Manca {term}.",
   "exchange.unreadable.no_lines": "Manca BG-25: la fattura non contiene righe.",

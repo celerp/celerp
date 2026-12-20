@@ -11,6 +11,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from xml.etree.ElementTree import Element, ParseError
 
 from celerp.services.money import allocate_pro_rata, money_net, money_total, round_money, round_places, to_decimal, to_float
+from celerp.tax_regimes import SELF_ASSESSED
 
 CUSTOMIZATION = "urn:cen.eu:en16931:2017"
 INVOICE, CREDIT_NOTE = "380", "381"
@@ -444,7 +445,9 @@ def check(invoice: Invoice) -> None:
     own, and always under one whole currency unit from that rate rounded to two decimals (the
     slack BR-CO-17 is validated with). A VAT category (BT-151, BT-95, BT-102, BT-118) other than
     the ones a document books (_CATEGORY_CODES) is refused naming it: nothing is booked under
-    another category in its place."""
+    another category in its place. A self-assessed category (reverse charge, import) is the
+    buyer's to assess, so a rate on it (BR-AE-05, BR-AE-06, BR-AE-08) is refused naming the
+    term: tax the file states under it is never read as tax the supplier charged."""
     from celerp.services.currencies import CURRENCY_CODES
     from celerp.services.money import currency_dp
 
@@ -463,12 +466,15 @@ def check(invoice: Invoice) -> None:
     seller_id = invoice.seller.tax_id
     if seller_id is not None and (len(seller_id) > _MAX_SELLER_ID or any(ord(c) < 32 for c in seller_id)):
         raise Unreadable("seller_id", max=_MAX_SELLER_ID)
-    stated = [("BT-151", line.category) for line in invoice.lines]
-    stated += [("BT-102" if a.charge else "BT-95", a.category) for a in invoice.allowances]
-    stated += [("BT-118", sub.category) for sub in invoice.tax_subtotals]
-    for term, category in stated:
+    stated = [("BT-151", line.category, "BT-152", line.rate) for line in invoice.lines]
+    stated += [("BT-102", a.category, "BT-103", a.rate) if a.charge else ("BT-95", a.category, "BT-96", a.rate)
+               for a in invoice.allowances]
+    stated += [("BT-118", sub.category, "BT-119", sub.rate) for sub in invoice.tax_subtotals]
+    for term, category, rate_term, rate in stated:
         if category not in _BOOKABLE:
             raise Unreadable("category", term=term, category=category[:_MAX_CATEGORY])
+        if rate and categories_of(category) & set(SELF_ASSESSED):
+            raise Unreadable("self_assessed_rate", term=rate_term, category=category, rate=number(rate))
 
     unit = Decimal(1).scaleb(-currency_dp(invoice.currency))
     taxable: dict[tuple[str, Decimal], Decimal] = {}
