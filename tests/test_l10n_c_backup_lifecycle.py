@@ -982,11 +982,12 @@ async def test_a_restored_return_records_a_submission_made_elsewhere_from_the_pa
     or an amendment of the newest submission (one stands) the person made with the authority
     elsewhere, with the box figures they submitted: nothing is sent and no journal entry is
     made, the figures are kept as typed, and the page that comes back offers Amend, never
-    another Mark filed."""
+    another Mark filed. A form with a row left without its box is refused first, writing nothing."""
     from decimal import Decimal
 
     import celerp_l10n_zzes.compliance as zzes
     from l10n_b_support import ui
+    from ui.i18n import english, t
 
     _, copy = await _filed_then_copied(real_engine, real_client, submitted)
     cid = copy["company_id"]
@@ -1005,6 +1006,12 @@ async def test_a_restored_return_records_a_submission_made_elsewhere_from_the_pa
             "reference": "AEAT-PAGE", "outcome": "accepted",
             "box": [b["box"] for b in view["boxes"]], "label": [b["label"] for b in view["boxes"]], **typed,
             **{k: v for k, v in shown.items() if v is not None}}
+    r = await ui(copy, "POST", f"{_PAGE}/record", data={**form, "box": ["", *form["box"][1:]]})
+    with english():
+        incomplete = t("tax_return.err_record_rows")
+    assert r.status_code == 422 and r.text == incomplete, r.text
+    assert await _ops(real_engine, cid) == [] and await _journal(real_engine, cid) == entries
+    assert (await real_client.get(RETURN, headers=copy["headers"])).json()["submitted"] == submitted
     r = await ui(copy, "POST", f"{_PAGE}/record", data=form)
     assert r.status_code == 200, r.text
     assert f'hx-post="{_PAGE}/amend"' in r.text and f'hx-post="{_PAGE}/file"' not in r.text, r.text[-3000:]
@@ -2047,7 +2054,7 @@ async def test_a_record_is_refused_without_its_figures_day_or_the_newest_submiss
         code_config, real_engine, real_client, zz_modules, data_dir, _authority):
     """A record of a submission made elsewhere names what to give: the box figures or the
     confirmation that they were the ones shown, a day from the newest submission to today, and,
-    for an amendment, the newest submission it amends. A refused record writes nothing."""
+    for an amendment, the newest submission it amends; each box once. A refused record writes nothing."""
     auth = await _governed_company(real_engine, real_client, "zzES")
     company = await _return_copy(real_engine, real_client, auth)
     await _recovery(real_client, company)
@@ -2064,6 +2071,10 @@ async def test_a_record_is_refused_without_its_figures_day_or_the_newest_submiss
     tomorrow = (business_today(None) + dt.timedelta(days=1)).isoformat()
     r = await post(real_client, company, f"{RETURN}/record", _recording(shown, "AEAT-X", submitted_on=tomorrow))
     assert refused(r, 422, "tax_return.err_record_day"), r.text[:300]
+    stated = _stated(shown)
+    r = await post(real_client, company, f"{RETURN}/record", _recording(shown, "AEAT-X", boxes=[*stated, stated[0]]))
+    assert refused(r, 422, "tax_return.err_record_box_twice"), r.text[:300]
+    assert r.json()["detail"]["params"]["box"] == stated[0]["box"], r.text[:300]
     view = (await real_client.get(RETURN, headers=company["headers"])).json()
     assert view["filed"] is None and view["amendments"] == [], view
     assert await _ops(real_engine, company["company_id"]) == []
