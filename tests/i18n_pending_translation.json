@@ -127,6 +127,46 @@
       "params": [
         "box"
       ]
+    },
+    "tax_return.record_waiting": {
+      "en": "The tax authority has not answered the newest submission of this period yet, so another one can't be recorded. Record its answer first, then come back here.",
+      "params": []
+    },
+    "tax_return.source_recorded": {
+      "en": "Recorded by a person",
+      "params": []
+    },
+    "tax_return.source_sent": {
+      "en": "Sent from Celerp",
+      "params": []
+    },
+    "tax_return.source_hand": {
+      "en": "Marked filed here, not sent",
+      "params": []
+    },
+    "tax_return.th_recorded_on": {
+      "en": "Recorded on",
+      "params": []
+    },
+    "tax_return.th_submitted_figures": {
+      "en": "Figures submitted",
+      "params": []
+    },
+    "tax_return.th_calculated_figures": {
+      "en": "Calculated now",
+      "params": []
+    },
+    "tax_return.record_confirmed": {
+      "en": "The figures submitted were the ones shown on this page (the boxes below are then not used)",
+      "params": []
+    },
+    "tax_return.record_add_box": {
+      "en": "Add box",
+      "params": []
+    },
+    "tax_return.err_record_rows": {
+      "en": "Each box needs its box number, base and tax. Complete or remove the incomplete row, then record the submission again.",
+      "params": []
     }
   },
   "modules": {

@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from fasthtml.common import *
 from starlette.requests import Request
-from starlette.responses import RedirectResponse, Response
+from starlette.responses import PlainTextResponse, RedirectResponse, Response
 
 import ui.api_client as api
 from celerp.compliance import OPERATIONS_PATH, RETURN_ROUTE, RETURNS_PATH as LIST
 from celerp.compliance.answers import SUBMITTED
+from celerp.compliance.operations import OPEN_STATES
 from ui.api_client import APIError
 from ui.components.encode import inert_media_type, safe_url
 from ui.components.operation_key import FIELD, operation_key_input, required_operation_key
@@ -28,6 +29,7 @@ from ui.i18n import get_lang, refusal_text, t
 _ROUTE = LIST + RETURN_ROUTE
 _STATUSES = ("prepared", "filed", "amended")
 _LINE_ACTIONS = ("classify", "exclude", "unmark")
+_BOX_FIELDS = ("box", "label", "base", "tax")  # one box of the record form, as its columns
 
 
 def _return_path(rtype: str, period: str, action: str = "") -> str:
@@ -156,11 +158,13 @@ def _actions(ret: dict) -> FT:
     return Div(*parts, cls="flex-row gap-sm mb-md")
 
 
-def _recovery_panel(ret: dict) -> FT | str:
+def _recovery_panel(ret: dict, cur: str = "", typed: list[dict] | None = None) -> FT | str:
     """A restored company's past period (``recovery``): the tax authority may hold a filing or
     amendment the backup does not, so the person checks its records, ticks the box on Mark filed
-    or Amend (``_actions``), records here any submission made elsewhere, and records the answer
-    to an unanswered one in Operations. Each submission the return holds is listed with its own
+    or Amend (``_actions``), records here any submission made elsewhere (``_record_form``, with
+    the boxes a refused record carried kept as ``typed``), and records the answer to an
+    unanswered one in Operations first: nothing more is recorded while the authority has not
+    answered. Each submission the return holds is listed as stored (``_history``) with its own
     answer: ``recovery.submissions`` ends with one position per held submission, in the same order."""
     recovery = ret.get("recovery")
     if not recovery:
@@ -169,52 +173,101 @@ def _recovery_panel(ret: dict) -> FT | str:
                  else t("tax_return.recovery_restored", day=recovery["day"]))
     held = [s for s in (ret.get("filed") or {}, *(ret.get("amendments") or [])) if s]
     sent = recovery.get("submissions") or []
-    rows = [[s.get("date") or EMPTY, _reference(s), display_enum(answer["state"] or "", "statutory_operation") or EMPTY]
-            for s, answer in zip(held, sent[len(sent) - len(held):])]
-    waiting = (ret.get("authority") or {}).get("state") == "outcome_unknown"
+    waiting = (ret.get("authority") or {}).get("state") in OPEN_STATES
     return Div(
         P(explained, cls="hint"),
-        _table([t("th.date"), t("compliance.th_reference"), t("compliance.th_answer")], rows) if rows
+        _history(held, sent[len(sent) - len(held):], cur) if held
         else P(t("tax_return.recovery_none"), cls="empty-state-msg"),
-        A(t("tax_return.recovery_unanswered"), href=safe_url(f"{OPERATIONS_PATH}?state=outcome_unknown"))
-        if waiting else "",
-        _record_form(ret, held[-1] if held else None),
+        Div(P(t("tax_return.record_waiting"), cls="hint"),
+            A(t("tax_return.recovery_unanswered"), href=safe_url(f"{OPERATIONS_PATH}?state=outcome_unknown")))
+        if waiting else _record_form(ret, typed),
         cls="warning-banner")
 
 
-def _reference(submission: dict) -> str:
-    """How the authority or the operations list names a stored submission: the reference of one
-    recorded as made elsewhere, else its operation, else the one a restore carried it from."""
-    return ((submission.get("external") or {}).get("reference") or submission.get("operation_id")
-            or submission.get("restored_from") or EMPTY)
+def _day(day: str | None) -> FT | str:
+    return Time(format_value(day, "date"), datetime=day) if day else EMPTY
 
 
-def _record_form(ret: dict, newest: dict | None) -> FT:
-    """Record a filing (nothing stands) or an amendment of the ``newest`` submission made with
-    the tax authority elsewhere: the day, its reference and answer, and the box figures as
-    submitted, the current ones filled in to edit."""
+def _figures_text(boxes: list[dict] | None, cur: str) -> str:
+    """A submission's box figures, each box with its base and its tax."""
+    return "; ".join(f'{b["box"]}: {format_value(b["base"], "money", cur)} / {format_value(b["tax"], "money", cur)}'
+                     for b in boxes or []) or EMPTY
+
+
+def _history(held: list[dict], answers: list[dict], cur: str) -> FT:
+    """The submissions the return holds, each as stored: the day it was submitted and, for one
+    recorded by a person, the day it was recorded when another; the authority's reference (never
+    the local operation); its answer and whether the authority sent it or a person recorded it;
+    the figures submitted and, where they differ, the ones calculated now."""
+    rows = []
+    for s, answer in zip(held, answers):
+        external = s.get("external") or {}
+        recorded = external.get("recorded_on")
+        source = ("tax_return.source_recorded" if external else
+                  "tax_return.source_sent" if s.get("operation_id") else "tax_return.source_hand")
+        rows.append([_day(s.get("date")), _reference(s, answer),
+                     display_enum(answer["state"] or "", "statutory_operation") or EMPTY,
+                     _day(recorded) if recorded != s.get("date") else EMPTY, t(source),
+                     _figures_text(s.get("boxes"), cur),
+                     _figures_text(s["calculated"], cur) if s.get("calculated") else EMPTY])
+    return Div(_table([t("tax_return.th_submitted_on"), t("compliance.th_reference"), t("compliance.th_answer"),
+                       t("tax_return.th_recorded_on"), t("th.source"), t("tax_return.th_submitted_figures"),
+                       t("tax_return.th_calculated_figures")], rows), data_history="")
+
+
+def _reference(submission: dict, answer: dict) -> str:
+    """How the tax authority names a stored submission: the reference of one recorded as made
+    elsewhere, else the ids its answer carries; never the local operation."""
+    return ((submission.get("external") or {}).get("reference")
+            or ", ".join(str(v) for v in (answer.get("ids") or {}).values()) or EMPTY)
+
+
+def _box_row(box: dict) -> FT:
+    """One box of the record form, every field editable, removable."""
+    heads = (t("tax_return.th_box"), t("th.label"), t("tax_return.th_base"), t("tax_return.th_tax"))
+    return Tr(*[Td(Input(type="text", name=k, value=box.get(k, ""), required=k != "label", aria_label=h,
+                         cls="form-input form-input--sm", **({"inputmode": "decimal"} if k in ("base", "tax") else {})),
+                   cls=NUM if k in ("base", "tax") else None) for k, h in zip(_BOX_FIELDS, heads)],
+              Td(Button(t("btn.remove"), type="button", data_box_remove="", onclick="this.closest('tr').remove()",
+                        cls="btn btn--ghost btn--sm")),
+              data_box_row="", cls="data-row")
+
+
+def _record_form(ret: dict, typed: list[dict] | None = None) -> FT:
+    """Record a submission made with the tax authority elsewhere: a filing while the return does
+    not stand as submitted (``ret["submitted"]``, whatever was attempted before), else an
+    amendment of its accepted submission (``recovery.accepted``), under the fingerprint of the
+    recovered period shown (``reconciled``). The day, the reference and the answer, and either
+    the box figures submitted then (the current ones filled in to edit, boxes added or removed
+    for a return of another box set; ``typed`` instead when a refused record carried them) or
+    the confirmation that they were the figures shown (``figures_confirmed`` with their ``digest``)."""
     path = _return_path(ret["type"], ret["period"])
+    recovery = ret["recovery"]
+    submitted = bool(ret.get("submitted"))
     answers = [(s, display_enum(s, "statutory_operation")) for s in SUBMITTED]
-    boxes = [Tr(Td(b["box"], Input(type="hidden", name="box", value=b["box"]),
-                   Input(type="hidden", name="label", value=b["label"])), Td(b["label"]),
-                *[Td(Input(type="text", name=k, value=b[k], required=True, inputmode="decimal",
-                           aria_label=f'{b["box"]} {h}', cls="form-input form-input--sm"), cls=NUM)
-                  for k, h in (("base", t("tax_return.th_base")), ("tax", t("tax_return.th_tax")))],
-                cls="data-row") for b in ret["boxes"]]
+    head = Thead(Tr(Th(t("tax_return.th_box")), Th(t("th.label")), Th(t("tax_return.th_base"), cls=NUM),
+                    Th(t("tax_return.th_tax"), cls=NUM), Th("")))
+    add = ("var f=this.closest('form');"
+           "f.querySelector('tbody').appendChild(f.querySelector('template').content.cloneNode(true))")
     return Details(Summary(t("tax_return.record_title"), cls="btn btn--secondary btn--sm"), Form(
         operation_key_input(),
-        Input(type="hidden", name="kind", value="amended" if newest else "filed"),
-        Input(type="hidden", name="amends", value=_reference(newest)) if newest else "",
+        Input(type="hidden", name="kind", value="amended" if submitted else "filed"),
+        Input(type="hidden", name="reconciled", value=recovery["fingerprint"]),
+        Input(type="hidden", name="amends", value=recovery.get("accepted") or "") if submitted else "",
+        Input(type="hidden", name="digest", value=ret.get("digest") or ""),
         Label(t("tax_return.record_submitted_on"), Input(type="date", name="submitted_on", required=True,
                                                          cls="form-input")),
         Label(t("compliance.th_reference"), Input(type="text", name="reference", required=True, maxlength="200",
                                                   cls="form-input")),
         Label(t("compliance.th_answer"), Select(*[Option(text, value=key) for key, text in answers], name="outcome",
                                                 cls="form-input")),
+        Label(Input(type="checkbox", name="figures_confirmed", value="1"), " ", t("tax_return.record_confirmed")),
         P(t("tax_return.record_boxes"), cls="hint"),
-        Div(Table(Thead(Tr(Th(t("tax_return.th_box")), Th(t("th.label")), Th(t("tax_return.th_base"), cls=NUM),
-                           Th(t("tax_return.th_tax"), cls=NUM))), Tbody(*boxes), cls="data-table"),
+        Div(Table(head, Tbody(*[_box_row(b) for b in (ret["boxes"] if typed is None else typed)]), cls="data-table"),
             cls="table-scroll-wrap"),
+        Template(_box_row({})),
+        Button(t("tax_return.record_add_box"), type="button", data_box_add="", onclick=add,
+               cls="btn btn--secondary btn--sm"),
         Button(t("tax_return.record_title"), type="submit", cls="btn btn--primary btn--sm"),
         hx_post=f"{path}/record", hx_target="#tax-return", hx_swap="outerHTML", cls="form-stack"))
 
@@ -358,12 +411,14 @@ def _amendments(ret: dict, cur: str) -> FT:
                                              for a in reversed(ret["amendments"])]))
 
 
-def _return_section(ret: dict, cur: str, codes: list[dict], box: dict | None = None, error: str = "") -> FT:
+def _return_section(ret: dict, cur: str, codes: list[dict], box: dict | None = None, error: str = "",
+                    typed: list[dict] | None = None) -> FT:
+    """The return's page body; ``typed`` keeps the boxes of a record refused (``_recovery_panel``)."""
     return Div(
         Div(error, cls="error-banner") if error else "",
         P(_status(ret.get("status")), " ", str(ret["start"]), " -- ", str(ret["end"]), cls="text-muted"),
         P(_next_line(ret), cls="hint"),
-        _recovery_panel(ret),
+        _recovery_panel(ret, cur, typed),
         _authority(ret),
         _actions(ret),
         _boxes(ret, cur, box),
@@ -422,9 +477,13 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         return await _detail(request, token, rtype, period, request.query_params.get("box") or None)
 
-    async def _answer(request: Request, rtype: str, period: str, action: str, body: dict | None, form=None):
+    async def _answer(request: Request, rtype: str, period: str, action: str, body: dict | None, form=None,
+                      typed: list[dict] | None = None):
         """The return section after ``action``, or the refusal as the page's error text. A
-        submission (``form`` given) is sent under the key its form carried."""
+        submission (``form`` given) is sent under the key its form carried. A record refused
+        because the period's history changed since the page was shown comes back as the
+        refreshed return with the refusal above it and the boxes as ``typed``, to review before
+        recording again: nothing is recorded until the person sends it under the new history."""
         token = _token(request)
         try:
             if form is not None:
@@ -432,7 +491,14 @@ def setup_routes(app):
             ret = await api.tax_return_action(token, rtype, period, action, body)
             return _return_section(ret, *await _context(token))
         except APIError as e:
+            if (e.data or {}).get("message_key") != "tax_return.err_record_stale":
+                return api.refusal_response(e)
+            refused = api.error_message(e)
+        try:
+            ret = await api.tax_return(token, rtype, period)
+        except APIError as e:
             return api.refusal_response(e)
+        return _return_section(ret, *await _context(token), error=refused, typed=typed)
 
     def _confirmed(form) -> dict:
         """The person's confirmation that the tax authority's records match, when ticked."""
@@ -459,11 +525,16 @@ def setup_routes(app):
     async def tax_return_record(request: Request, rtype: str, period: str):
         """A submission made with the tax authority elsewhere, as the record form states it."""
         form = await request.form()
-        boxes = [{"box": b, "label": label, "base": base, "tax": tax} for b, label, base, tax in
-                 zip(form.getlist("box"), form.getlist("label"), form.getlist("base"), form.getlist("tax"))]
-        body = {k: form.get(k) or None for k in ("kind", "submitted_on", "reference", "outcome", "amends")}
+        columns = [form.getlist(k) for k in _BOX_FIELDS]
+        typed = [dict(zip(_BOX_FIELDS, row)) for row in zip(*columns)]
+        confirmed = bool(form.get("figures_confirmed"))
+        if not confirmed and (len({len(c) for c in columns}) > 1
+                              or any(not (b["box"] and b["base"] and b["tax"]) for b in typed)):
+            return PlainTextResponse(t("tax_return.err_record_rows"), status_code=422)
+        body = {k: form.get(k) or None for k in ("kind", "submitted_on", "reference", "outcome", "amends", "reconciled")}
+        figures = {"figures_confirmed": True, "digest": form.get("digest") or None} if confirmed else {"boxes": typed}
         return await _answer(request, rtype, period, "record",
-                             {**{k: v for k, v in body.items() if v is not None}, "boxes": boxes}, form)
+                             {**{k: v for k, v in body.items() if v is not None}, **figures}, form, typed)
 
     @app.post(_ROUTE + "/lines/{action}")
     async def tax_return_lines(request: Request, rtype: str, period: str, action: str):

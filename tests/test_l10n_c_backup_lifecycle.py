@@ -870,6 +870,16 @@ _REMEDIABLE = {"overlap": {"overlap": "2026-2T"}, "in_flight": {"in_flight": ["I
                "unreconciled": {"unreconciled": [{"account": "2120"}]}, "unboxed": {"unboxed": [{"code": "x"}]}}
 
 
+def _hidden_in(page: str, name: str) -> str | None:
+    """The value of the record form's hidden field ``name`` on a return page, None when absent."""
+    import html
+    import re
+
+    form = re.search(r'<form[^>]*hx-post="[^"]*/record".*?</form>', page, re.S).group(0)
+    found = re.search(rf'<input type="hidden" name="{name}" value="([^"]*)"', form)
+    return html.unescape(found.group(1)) if found else None
+
+
 def _submit_form(actions: str, path: str) -> bool:
     return f'hx-post="{path}/file"' in actions or f'hx-post="{path}/amend"' in actions
 
@@ -988,11 +998,13 @@ async def test_a_restored_return_records_a_submission_made_elsewhere_from_the_pa
 
     zzes.CALLS.clear()
     entries = await _journal(real_engine, cid)
-    newest = (view["amendments"] or [view["filed"] or {}])[-1]
-    form = {"idempotency_key": uuid.uuid4().hex, "kind": "amended" if submitted else "filed",
-            "submitted_on": business_today(None).isoformat(), "reference": "AEAT-PAGE", "outcome": "accepted",
+    shown = {name: _hidden_in(page.text, name) for name in ("kind", "reconciled", "amends")}
+    assert shown == {"kind": "amended" if submitted else "filed", "reconciled": view["recovery"]["fingerprint"],
+                     "amends": view["recovery"]["accepted"] if submitted else None}, shown
+    form = {"idempotency_key": uuid.uuid4().hex, "submitted_on": business_today(None).isoformat(),
+            "reference": "AEAT-PAGE", "outcome": "accepted",
             "box": [b["box"] for b in view["boxes"]], "label": [b["label"] for b in view["boxes"]], **typed,
-            **({"amends": newest.get("operation_id") or newest.get("restored_from")} if submitted else {})}
+            **{k: v for k, v in shown.items() if v is not None}}
     r = await ui(copy, "POST", f"{_PAGE}/record", data=form)
     assert r.status_code == 200, r.text
     assert f'hx-post="{_PAGE}/amend"' in r.text and f'hx-post="{_PAGE}/file"' not in r.text, r.text[-3000:]
