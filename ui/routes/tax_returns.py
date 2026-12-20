@@ -210,7 +210,7 @@ def _history(held: list[dict], answers: list[dict], cur: str) -> FT:
                      _day(recorded) if recorded != s.get("date") else EMPTY, t(source),
                      _figures_text(s.get("boxes"), cur),
                      _figures_text(s["calculated"], cur) if s.get("calculated") else EMPTY])
-    return Div(_table([t("tax_return.th_submitted_on"), t("compliance.th_reference"), t("compliance.th_answer"),
+    return Div(_table([t("tax_return.record_submitted_on"), t("compliance.th_reference"), t("compliance.th_answer"),
                        t("tax_return.th_recorded_on"), t("th.source"), t("tax_return.th_submitted_figures"),
                        t("tax_return.th_calculated_figures")], rows), data_history="")
 
