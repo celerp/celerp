@@ -39,7 +39,8 @@ def test_item_tabs_share_one_working_file_picker_and_distinct_print_controls(pag
     assert len(api.get(f'/items/{iid}').json().get('files') or []) == 1
     worksheet = page.locator('a[href$="/worksheet/print"]')
     labels = page.locator('.print-label-wrapper > button')
-    assert worksheet.get_attribute('title') != labels.get_attribute('title')
-    assert worksheet.locator('svg').inner_html() != labels.locator('svg').inner_html()
+    # The worksheet is named in the More menu; the label printer is an icon with its own name.
+    assert worksheet.text_content().strip() == 'Print production worksheet'
+    assert labels.get_attribute('aria-label') not in (None, '', 'Print production worksheet')
     page.emulate_media(media='print')
     expect(card.locator('a.file-link', has_text='inventory.pdf')).to_be_visible()

@@ -6,7 +6,7 @@
   "routes": ["/manufacturing/production", "/manufacturing/runs/{run_id}/reconcile"],
   "permission": "manage_manufacturing",
   "order": 2,
-  "checked": "199cef47c80689e5885e37d4734018e9ae98ad3d22b706c10e1289071e6acc32",
+  "checked": "25498cfd22c0be7670a4d8547b87f09848dd161cb07586e3840c40b1f0de0c3d",
   "steps": [
     {
       "text": "Open {wip} from the sidebar to see production runs on the floor.",

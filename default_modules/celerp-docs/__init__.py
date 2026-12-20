@@ -26,7 +26,7 @@ PLUGIN_MANIFEST = {
             {"group": "Purchasing Documents", "key": "vendor-bills", "href": "/docs?type=bill", "help": "docs.purchasing-documents", "label": "Vendor Bills", "label_key": "nav.vendor_bills", "order": 26.5, "permission": "view_documents"},
             {"group": "Purchasing Documents", "key": "supplier-credit-notes", "href": "/docs?type=debit_note", "help": "docs.purchasing-documents", "label": "Vendor Credit Memos", "label_key": "nav.supplier_credit_notes", "order": 26.8, "permission": "view_documents"},
             {"group": "Purchasing Documents", "key": "consignment-in", "href": "/docs?type=consignment_in", "help": "docs.purchasing-documents", "label": "Consignment In", "label_key": "nav.consignment_in", "order": 27, "permission": "view_documents"},
-            {"group": "Finance", "key": "payments", "href": "/payments", "help": "docs.payments", "label": "Online Payments", "label_key": "nav.payments", "order": 51.5, "permission": "view_payments"},
+            {"group": "Finance", "key": "payments", "href": "/payments", "help": "docs.payments", "label": "Payments", "label_key": "documents.payments", "order": 51.5, "permission": "view_payments"},
         ],
         "on_modules_ready": [
             {"handler": "celerp_docs.received_legacy:move_legacy_imports_hook"},

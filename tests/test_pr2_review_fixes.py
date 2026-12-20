@@ -42,7 +42,7 @@ def test_a_selection_adds_up_in_the_company_currency():
 
 def test_the_filter_bar_keeps_several_values_of_one_column():
     p = {"location_id": "l1,l2", "inventory_type": "stocked,component", "category": "gone"}
-    html = to_xml(inv._inventory_filter_bar(p, {"Rings": 2}, None, [{"id": "l1", "name": "Shop"}, {"id": "l2", "name": "Store"}]))
+    html = to_xml(inv._inventory_filters(p, {"Rings": 2}, None, [{"id": "l1", "name": "Shop"}, {"id": "l2", "name": "Store"}]))
     for value, label in (("l1,l2", "Shop, Store"), ("stocked,component", None), ("gone", "gone")):
         assert f'<option value="{value}" selected' in html
         assert label is None or f">{label}<" in html

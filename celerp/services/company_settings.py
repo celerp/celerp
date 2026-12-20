@@ -63,6 +63,7 @@ OWNERS: dict[str, str] = {
     # Who authorized an unattended operation, and when (consents.recognition {by, at}).
     "consents": RECOGNITION_SETTING,
     # Lists and schemas with their own pages.
+    "logo": "POST /companies/me/logo",
     "role_grants": "PATCH /companies/me/role-permissions",
     "nav_overrides": "PATCH /companies/me/nav-overrides",
     "vertical": "POST /companies/me/business-type",

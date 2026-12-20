@@ -5,13 +5,16 @@ from fasthtml.common import to_xml
 from ui.routes.inventory import _advanced_panel
 
 
-def test_actions_use_shared_collapsible_card_and_confirmation_pattern():
+def test_actions_are_three_menus_and_ask_before_they_run():
     item = {'quantity': 1, 'status': 'available'}
     card = BeautifulSoup(to_xml(_advanced_panel('item:test', item)), 'html.parser')
-    assert card.select_one('details.doc-section#item-advanced-panel > summary.section-header')
+    menus = card.select('#item-advanced-panel > details.doc-more > summary')
+    assert [m.get_text(strip=True) for m in menus] == ['Split', 'Duplicate', 'More']
+    assert all(m['data-tip'] for m in menus)
     for action in ('expire', 'archive', 'revert-to-draft'):
         form = card.select_one(f'form[hx-post$="/{action}"]')
         assert form and form['hx-confirm']
+        assert 'btn--danger' not in form.button['class']  # red is for Dispose and Delete
     restricted = to_xml(_advanced_panel('item:test', item, role='viewer'))
     assert '/revert-to-draft' not in restricted
 

@@ -15,7 +15,7 @@ from starlette.responses import PlainTextResponse, RedirectResponse
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
-from ui.components.table import EMPTY, empty_state_cta, fmt_money
+from ui.components.table import EMPTY, breadcrumbs, empty_state_cta, fmt_money
 from ui.config import PAYMENT_TERMS_URL, get_token as _token, get_role as _get_role
 from ui.i18n import t, get_lang, category_label
 from celerp.services.business_time import business_today
@@ -70,6 +70,11 @@ def _is_htmx(request: Request) -> bool:
     return request.headers.get("HX-Request") == "true"
 
 
+def report_header(title: str, *actions) -> FT:
+    """The top of one report: the way back to the Reports page, then its title and actions."""
+    return Div(breadcrumbs([(t("page.reports"), "/reports"), (title, None)]), page_header(title, *actions))
+
+
 async def _page_or_fragment(request: Request, *content, title: str, nav_active: str) -> FT:
     """Return full shell or HTMX fragment depending on request type."""
     if _is_htmx(request):
@@ -97,7 +102,7 @@ def setup_routes(app):
         date_from, date_to, preset = _parse_dates(request, company)
         sort = request.query_params.get("sort", "outstanding")
         sort_dir = request.query_params.get("dir", "desc")
-        header = page_header(t(title_key), A(t("label.back"), href="/reports", cls="btn btn--secondary"))
+        header = report_header(t(title_key))
         try:
             data = await fetch(token, params={"date_from": date_from, "date_to": date_to} if date_from else None)
         except APIError as e:
@@ -137,11 +142,7 @@ def setup_routes(app):
             params["date_from"] = date_from
         if date_to:
             params["date_to"] = date_to
-        header = page_header(
-            t(title_key),
-            _group_by_filter(group_by, path, first_option=first_option),
-            A(t("label.back"), href="/reports", cls="btn btn--secondary"),
-        )
+        header = report_header(t(title_key), _group_by_filter(group_by, path, first_option=first_option))
         try:
             data = await fetch(token, params)
         except APIError as e:
@@ -185,8 +186,7 @@ def setup_routes(app):
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             if e.status == 403:
-                header = page_header(t("page.expiring_items"),
-                                     A(t("label.back"), href="/reports", cls="btn btn--secondary"))
+                header = report_header(t("page.expiring_items"))
                 return await _page_or_fragment(request, header, Div(t("perm.page_no_access"), cls="error-banner"),
                                                title=page_title("page.expiring_items"), nav_active="reports")
             data = {"count": 0, "days_threshold": days, "lines": []}
@@ -196,7 +196,7 @@ def setup_routes(app):
             category_names = {}
 
         content = [
-            page_header(t("page.expiring_items"), A(t("label.back"), href="/reports", cls="btn btn--secondary")),
+            report_header(t("page.expiring_items")),
             _expiring_view(data, days=days, category_names=category_names),
         ]
         return await _page_or_fragment(request, *content, title=page_title("page.expiring_items"), nav_active="reports")

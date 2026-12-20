@@ -6,7 +6,7 @@
   "routes": ["/finance/company-details"],
   "permission": "manage_company_settings",
   "order": 5,
-  "checked": "174792f5c82acf9fd45b3e2b46861e0fc673801ed64b604173eb002885d8a363",
+  "checked": "3c9ade81d49373ac268248c1ee6ec30cba0ef4c64ad860f99e7bb3ee2369fdcd",
   "steps": [
     {
       "text": "{title} holds your own company's contact record. {hint}",
@@ -15,8 +15,8 @@
       "capture": {"route": "/finance/company-details", "selector": "main", "actions": [], "evidence": ["{title}", "{hint}"]}
     },
     {
-      "text": "Fill in the name, {bill} and {ship}, email and phone; each change is saved as you go, and {files} keeps documents such as registration papers.",
-      "labels": {"bill": "page.billing_addresses", "ship": "page.shipping_addresses", "files": "label.files"},
+      "text": "Fill in the name, {bill} and {ship}, email and phone; each change is saved as you go, and {files} keeps documents such as registration papers. Under {logo} you can upload your own logo, which shows beside the Celerp logo in the side menu.",
+      "labels": {"logo": "company.logo", "bill": "page.billing_addresses", "ship": "page.shipping_addresses", "files": "label.files"},
       "image": "img/finance-company-details-2.webp",
       "capture": {"route": "/finance/company-details", "selector": "main", "actions": [], "evidence": ["{bill}", "{ship}", "{files}"]}
     },

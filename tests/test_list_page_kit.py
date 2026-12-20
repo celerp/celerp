@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-Proprietary
 
 """The list page kit (GEN-012, ui/components/list_page.py): header with a summary line, labelled
-filter fields, and one GET filters panel whose Reset is a link and whose Apply is a submit."""
+filter fields, and one GET filters panel whose Clear filters is a link and whose Apply is a submit."""
 
 from __future__ import annotations
 
@@ -147,7 +147,7 @@ def test_panel_is_one_get_form_that_carries_the_hidden_state():
 def test_panel_reset_is_a_link_and_apply_is_a_submit():
     soup = _panel()
     reset = soup.select_one(".filter-actions a.filter-reset")
-    assert reset["href"] == "/lists" and reset.get_text() == "Reset"
+    assert reset["href"] == "/lists" and reset.get_text() == "Clear filters"
     apply = soup.select_one(".filter-actions button")
     assert apply["type"] == "submit" and apply.get_text() == "Apply"
 
@@ -187,7 +187,7 @@ def test_list_page_css_holds_only_page_layout_and_the_cards_fill_the_width():
     selectors = [s.strip() for rule in re.findall(r"([^{}]+)\{", block) for s in rule.split(",")]
     assert selectors and all(s.startswith(".list-page ") for s in selectors), selectors
     cards = re.search(r"^\.status-cards\s*\{([^}]*)\}", css, re.M).group(1)
-    assert "repeat(auto-fit, minmax(120px, 1fr))" in cards
+    assert "repeat(auto-fit, minmax(112px, 1fr))" in cards
 
 
 def test_new_keys_follow_date_range_in_every_locale():

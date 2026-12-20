@@ -646,7 +646,9 @@
   },
   "GET /lists": {
     "query:all_issued": "Whether to include all issued documents regardless of other open-state filters.",
+    "query:contact_id": "Identifier of the customer, supplier, or other CRM contact.",
     "query:converted_to_type": "Document type used to filter records that were converted to the specified target type.",
+    "query:currency": "Currency code; a record saved without one counts as the company currency.",
     "query:date_from": "Start date for the requested reporting or search period.",
     "query:date_to": "End date for the requested reporting or search period.",
     "query:exclude_status": "Status value to exclude from the result.",
@@ -677,7 +679,9 @@
   "GET /lists/export/csv": {
     "query:all_issued": "Whether to include all issued documents regardless of other open-state filters.",
     "query:cols": "Comma-separated column names to export, in the order they should appear. Omit for the default columns.",
+    "query:contact_id": "Identifier of the customer, supplier, or other CRM contact.",
     "query:converted_to_type": "Document type used to filter records that were converted to the specified target type.",
+    "query:currency": "Currency code; a record saved without one counts as the company currency.",
     "query:date_from": "Start date for the requested reporting or search period.",
     "query:date_to": "End date for the requested reporting or search period.",
     "query:exclude_status": "Status value to exclude from the result.",
@@ -690,7 +694,9 @@
   },
   "GET /lists/summary": {
     "query:all_issued": "Whether to include all issued documents regardless of other open-state filters.",
+    "query:contact_id": "Identifier of the customer, supplier, or other CRM contact.",
     "query:converted_to_type": "Document type used to filter records that were converted to the specified target type.",
+    "query:currency": "Currency code; a record saved without one counts as the company currency.",
     "query:date_from": "Start date for the requested reporting or search period.",
     "query:date_to": "End date for the requested reporting or search period.",
     "query:exclude_status": "Status value to exclude from the result.",

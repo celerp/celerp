@@ -38,6 +38,7 @@ from ui.components.journal import (
     FUND_CHANGE_PATH, JOURNAL_TABLE_ID, journal_rows, journal_table, journal_void_toast,
 )
 from ui.components.table import (
+    breadcrumbs,
     EMPTY, PARTY_PRELOAD, PARTY_SEARCH_URL, empty_state_cta, fmt_money, party_options,
     searchable_select,
 )
@@ -240,6 +241,7 @@ def setup_routes(app):
                              for k in SIDES if isinstance(line.get(k), float)}}
                  for line in lines]
         return await base_shell(
+            breadcrumbs([(t("page.accounting"), "/accounting"), (t("acct.new_journal_entry", get_lang(request)), None)]),
             page_header(t("acct.new_journal_entry", get_lang(request))),
             _journal_entry_form(accounts, ts, memo, lines, idem_token, error,
                                 date_from=date_from, date_to=date_to,

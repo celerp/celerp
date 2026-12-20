@@ -31,13 +31,10 @@ from ui.i18n import t
 from ui.components.encode import raw_html, safe_url
 
 
-_ISO_DATE_FORMAT = "YYYY-MM-DD"  # the format itself, the same in every language
-
-
 def iso_date_input(**attrs) -> FT:
     """A report date filter written as YYYY-MM-DD, the format the report tables show,
     not in the browser's locale format as a native date input would."""
-    return Input(type="text", inputmode="numeric", placeholder=_ISO_DATE_FORMAT, maxlength="10",
+    return Input(type="text", inputmode="numeric", placeholder="YYYY-MM-DD", maxlength="10",
                  pattern=r"\d{4}-\d{2}-\d{2}", autocomplete="off", **attrs)
 
 # SVG icons (matching documents.py style)

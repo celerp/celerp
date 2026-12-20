@@ -6,7 +6,7 @@
   "routes": ["/contacts/customers", "/contacts/{contact_id}"],
   "permission": "view_contacts",
   "order": 1,
-  "checked": "615e58e687b1ad2f5f027427053da0c1fb48809125911346348fece961682fa6",
+  "checked": "5b4cf0c131e71e67f6f33b00ee3e035e15e5ac01eadc8a5782d83f6f2e3d1268",
   "steps": [
     {
       "text": "Open {cust} from the sidebar to see the customer list.",

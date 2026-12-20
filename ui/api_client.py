@@ -1206,6 +1206,23 @@ async def get_commercial_state(token: str, timeout: float = 3.0) -> dict:
         return _raise(await c.get("/companies/commercial-state")).json()
 
 
+async def get_company_logo(token: str) -> tuple[bytes, str, str]:
+    """The company's own logo, its media type and its file name."""
+    async with _api_client(token) as c:
+        r = _raise(await c.get("/companies/me/logo"))
+        return r.content, r.headers["content-type"], r.headers["etag"].strip('"')
+
+
+async def set_company_logo(token: str, content: bytes, filename: str, content_type: str) -> dict:
+    async with _bulk_api_client(token) as c:
+        return _raise(await c.post("/companies/me/logo", files={"file": (filename, content, content_type)})).json()
+
+
+async def remove_company_logo(token: str) -> None:
+    async with _api_client(token) as c:
+        _raise(await c.delete("/companies/me/logo"))
+
+
 async def patch_company(token: str, data: dict) -> dict:
     """Patch company. Only the changed settings keys are sent (the API merges them),
     so keys owned by dedicated endpoints are never echoed back through this door; the

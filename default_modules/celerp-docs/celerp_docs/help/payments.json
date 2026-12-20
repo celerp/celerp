@@ -13,7 +13,7 @@
   ],
   "permission": "view_payments",
   "order": 5,
-  "checked": "7d31148ba07107da4f7f63de62b3b8cd75e01a54e1405ec2e7ca53c66fdb2689",
+  "checked": "72af36d42f54c1e93b75799322da105e0f568b8de412da7b53fa185f995feba8",
   "steps": [
     {
       "text": "Open {pay} from the sidebar to see every payment across your documents.",

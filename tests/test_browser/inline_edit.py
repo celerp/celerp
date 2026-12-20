@@ -90,3 +90,8 @@ def set_cell(page, col, value, *, scope, kind="text", confirm=False):
             if attempt:
                 raise
             cancel_editor(page, scope)
+
+
+def open_item_menu(page, name):
+    """Open the Split, Duplicate or More menu of an item page's header."""
+    page.locator("#item-advanced-panel > details > summary", has_text=name).click()

@@ -56,9 +56,9 @@
   --c-chart-4: #5ec269;
   --c-chart-5: #b07ce8;
   --c-chart-6: #e8913c;
-  --c-sidebar: 220px;
+  --c-sidebar: 240px;
   /* One height for the top bar and the logo block above the sidebar menu, so they line up. */
-  --bar-h: 44px;
+  --bar-h: 56px;
   --c-row-h: 32px;
   --detail-max: 1040px;
   /* The ink of shadows and scroll shades, as r,g,b for rgba(var(--shadow-rgb), alpha). */
@@ -253,6 +253,11 @@ a:hover { text-decoration: underline; }
 }
 .sidebar-logo-wrap { height: var(--bar-h); padding: var(--spacing-xs) var(--spacing-sm); border-bottom: 1px solid var(--c-border); display: flex; align-items: center; justify-content: center; }
 .sidebar-logo { display: block; max-width: 100%; max-height: calc(var(--bar-h) - var(--spacing-sm) - 1px); width: auto; height: auto; object-fit: contain; }
+/* With a company logo the Celerp logo stays in the middle column, exactly where it is without one. */
+.sidebar-logo-wrap--company { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.sidebar-logo-wrap--company > a { grid-column: 2; }
+.sidebar-company { grid-column: 3; display: flex; align-items: center; height: 32px; min-width: 0; margin-left: 8px; padding-left: 8px; border-left: 1px solid var(--c-border); }
+.company-logo { display: block; width: auto; height: auto; max-width: min(120px, 100%); max-height: 32px; object-fit: contain; }
 .nav-link {
   display: block;
   padding: 9px 16px;
@@ -306,8 +311,8 @@ a:hover { text-decoration: underline; }
 }
 @media (max-width: 768px) {
   .sidebar {
-    position: fixed; left: -var(--c-sidebar); z-index: 100;
-    transition: left 0.25s ease; left: -220px;
+    position: fixed; left: calc(-1 * var(--c-sidebar)); z-index: 100;
+    transition: left 0.25s ease;
   }
   .sidebar.sidebar--open { left: 0; }
   .sidebar-toggle { display: block; }
@@ -536,13 +541,9 @@ th.cell--number { font-family: inherit; }
 .cell--clickable {
   cursor: pointer;
   position: relative;
-  /* Persistent subtle underline so user knows the field is editable at rest */
-  border-bottom: 1px dashed rgba(14,165,122,0.35) !important;
 }
-.cell--clickable:hover {
-  background: rgba(14,165,122,0.07);
-  border-bottom-color: var(--c-accent) !important;
-}
+/* Plain at rest; the tint and the pencil show on the cell under the pointer or the focus. */
+.cell--clickable:is(:hover, :focus-visible) { background: rgba(14,165,122,0.07); }
 
 /* Posting accounts: a status's explanation wraps inside its column. */
 .posting-accounts td p { white-space: normal; max-width: 360px; margin: 4px 0 0; }
@@ -552,7 +553,7 @@ th.cell--number { font-family: inherit; }
 .posting-choices select, .posting-choices .combobox-wrap { width: 100%; }
 
 /* Shared pencil icon on hover, with no extra HTML. */
-.cell--clickable:hover::after {
+.cell--clickable:is(:hover, :focus-visible)::after {
   content: "";
   position: absolute;
   right: 4px;
@@ -587,14 +588,12 @@ th.cell--number { font-family: inherit; }
 .cell--paired .paired-primary,
 .cell--paired .paired-secondary {
   cursor: pointer;
-  border-bottom: 1px dashed rgba(14,165,122,0.35);
   border-radius: 2px;
   padding: 0 2px;
 }
 .cell--paired .paired-primary:hover,
 .cell--paired .paired-secondary:hover {
   background: rgba(14,165,122,0.07);
-  border-bottom-color: var(--c-accent);
 }
 /* Read-only paired spans (amount or sell unit without edit_inventory_amounts):
    drop the click-to-edit affordance so they do not read as editable. Placed after
@@ -602,12 +601,10 @@ th.cell--number { font-family: inherit; }
 .cell--paired .paired-primary--readonly,
 .cell--paired .paired-secondary--readonly {
   cursor: default;
-  border-bottom: none;
 }
 .cell--paired .paired-primary--readonly:hover,
 .cell--paired .paired-secondary--readonly:hover {
   background: none;
-  border-bottom-color: transparent;
 }
 .cell--paired .paired-sep { color: var(--c-text-muted, #888); user-select: none; }
 .cell--paired .paired-tertiary { color: var(--c-text-muted, #888); font-style: italic; cursor: default; user-select: none; }
@@ -779,6 +776,10 @@ input[type="number"] { text-align: right; }
   display: block;
 }
 .quick-link-card:hover { border-color: var(--c-accent); background: var(--c-bg3); text-decoration: none; }
+/* The same cards with names only: every report over the one being read, which is named, not linked. */
+.quick-links-grid--compact { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 8px; margin-bottom: var(--spacing-md); }
+.quick-links-grid--compact .quick-link-card { margin: 0; padding: 8px 12px; font-size: 12px; font-weight: 500; }
+.quick-link-card--current { border-color: var(--c-accent); background: var(--c-bg3); }
 .quick-link-desc { font-size: 11px; color: var(--c-text2); margin-top: 4px; }
 
 /* ─── Detail card ─────────────────────────────────────────────────────── */
@@ -1009,13 +1010,13 @@ input[type="number"] { text-align: right; }
 .measure-pcs { flex: 0 1 13%; min-width: 0; display: inline-flex; align-items: center; justify-content: flex-start; gap: 2px; white-space: nowrap; overflow: hidden; }
 .measure-weight { flex: 0 1 17%; min-width: 0; display: inline-flex; align-items: center; justify-content: flex-start; gap: 2px; white-space: nowrap; overflow: hidden; }
 /* Match the inventory paired cells (.paired-primary / .paired-secondary): inline,
-   no box — value with a dashed accent underline when editable, muted unit, and
+   no box, the value underlined under the pointer or the focus when editable, muted unit, and
    lighter italic text when locked. */
 .cell-input--measure {
     flex: 0 0 auto; field-sizing: content; width: auto; min-width: 1.2ch; max-width: 100%;
     height: auto; padding: 0 1px; text-align: left;
     background: transparent; border: none; outline: none; box-shadow: none;
-    border-bottom: 1px dashed rgba(14,165,122,0.35); border-radius: 2px;
+    border-bottom: 1px solid transparent; border-radius: 2px;
     color: var(--c-text); font-size: 12px;
 }
 .cell-input--measure:hover:not(:disabled),
@@ -1101,8 +1102,6 @@ input[type="number"] { text-align: right; }
 .section-total { font-size: 12px; padding: 6px 10px; text-align: right; border-top: 1px solid var(--c-border); color: var(--c-text2); }
 .drilldown-link { color: inherit; text-decoration: underline dotted; text-underline-offset: 2px; }
 .drilldown-link:hover { color: var(--c-accent); }
-/* The report being read, in the strip that links to the others: named, not linked. */
-.report-nav-current { font-weight: 600; }
 .cell--negative { color: var(--c-danger, #b91c1c); }
 .report-subtotal { padding: 8px 10px; background: var(--c-bg3); border: 1px solid var(--c-border); border-radius: var(--radius); margin-bottom: 12px; font-size: 13px; }
 .report-total { margin-top: 16px; padding: 12px 16px; background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius); }
@@ -1634,7 +1633,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 /* ─── Status cards ────────────────────────────────────────────────────── */
 /* Drawn by ui.components.table.status_cards on every page: the cards share the full width. */
 .status-cards {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: var(--spacing-sm); margin-bottom: var(--spacing-md);
 }
 .status-card {
@@ -1652,7 +1651,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .status-card--red { border-left: 3px solid var(--c-red); }
 .status-card--blue { border-left: 3px solid var(--c-accent); }
 .status-card--gray { border-left: 3px solid var(--c-text2); }
-.status-card-label {
+.status-card-label { overflow-wrap: anywhere; hyphens: auto;
   font-size: 10px; color: var(--c-text2); text-transform: uppercase; letter-spacing: 0.04em;
   display: flex; align-items: center; gap: 6px;
 }
@@ -1687,6 +1686,8 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
   .list-filters .filter-field--wide { flex-basis: 100%; }
   .list-filters .filter-actions { margin-left: 0; }
 }
+.filter-range { display: flex; align-items: center; gap: var(--spacing-xs); }
+.filter-range-input { width: 84px; min-width: 0; }
 .filter-actions { display: flex; align-items: center; gap: var(--spacing-sm); margin-left: auto; }
 .filter-actions .btn { height: var(--control-h); }
 .filter-actions [hidden] { display: none; }
@@ -1698,8 +1699,6 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .list-page .page-subtitle { font-size: 13px; color: var(--c-text2); }
 .list-page .doc-summary-item + .doc-summary-item::before { content: "\00b7"; margin: 0 8px; }
 .list-page .doc-summary-alert { color: var(--c-red); }
-.filter-range { display: flex; align-items: center; gap: var(--spacing-xs); }
-.filter-range-input { width: 84px; min-width: 0; }
 
 /* ─── Empty state CTA ─────────────────────────────────────────────────── */
 .empty-state-cta {
@@ -2249,7 +2248,7 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .records-read-only a.btn:not(.btn--ghost), .records-read-only .file-drop-zone,
 .records-read-only .write-only { display: none; }
 .records-read-only .editable-cell, .records-read-only [hx-get$="/edit"] { pointer-events: none; cursor: default; }
-.records-read-only .cell--clickable { pointer-events: none; cursor: default; border-bottom: 1px solid var(--c-border) !important; }
+.records-read-only .cell--clickable { pointer-events: none; cursor: default; }
 /* The work a module would leave open, listed under its Turn off button. */
 .module-turn-off { margin-top: 6px; max-width: 320px; text-align: left; white-space: normal; }
 .module-turn-off ul { margin: 2px 0 6px; padding-left: 18px; }
@@ -2292,9 +2291,6 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 @media (max-width: 900px) { .deal-detail-layout { grid-template-columns: 1fr; } }
 
 /* ─── Settings restructure (phase 6) ─────────────────────────────────── */
-.settings-breadcrumb { font-size: 14px; color: var(--c-text2); margin-bottom: 16px; }
-.breadcrumb-sep { color: var(--c-text2); margin: 0 4px; }
-.breadcrumb-current { color: var(--c-text2); }
 .schema-card { border: 1px solid var(--c-border); border-radius: 8px; padding: 12px 16px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
 .schema-card:hover { background: var(--c-bg3); }
 .schema-card-info { display: flex; align-items: center; gap: 4px; }
@@ -2561,6 +2557,13 @@ th.cell--right { text-align: right !important; }
 .section-card { margin-bottom: 1.5rem; }
 /* Contact Info / Settings cards: inset the header + table so they aren't flush against the card border. */
 .detail-card.section-card { padding: 12px 14px; }
+.company-logo-preview { display: flex; margin-bottom: 10px; }
+.company-logo-preview .company-logo { max-width: min(240px, 100%); max-height: 64px; }
+.company-logo-actions { display: flex; gap: 8px; margin-bottom: 8px; }
+/* A file picker drawn as a button: the field itself is out of sight but keeps the keyboard. */
+.file-btn { position: relative; cursor: pointer; }
+.file-btn input { position: absolute; inset: 0; width: 100%; opacity: 0; pointer-events: none; }
+.file-btn:focus-within { outline: 2px solid var(--c-accent); outline-offset: 2px; }
 .inline-form { border: 1px solid var(--c-border); border-radius: var(--radius); padding: 1rem; margin-top: 0.5rem; background: var(--c-bg-alt, #f8f9fa); }
 .inline-form .form-row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: end; margin-bottom: 0.5rem; }
 .inline-form .form-group { flex: 1; min-width: 120px; }
@@ -2958,6 +2961,7 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 
 /* ── AI quota badge (chat header) ─────────────────────────────────── */
 .ai-chat__header { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; border-bottom: 1px solid var(--c-border); background: var(--c-bg2); }
+.ai-chat__title { font-size: 15px; font-weight: 600; white-space: nowrap; }
 .ai-chat__header .ai-quota { font-size: 0.8rem; color: var(--c-text2); }
 .ai-chat__new { margin-inline-start: auto; display: inline-flex; align-items: center; gap: 0.35rem; }
 .ai-quota--low { color: var(--c-danger, #ef4444); font-weight: 600; }
@@ -3039,7 +3043,6 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 
 /* ── AI Settings page ─────────────────────────────────────────────────────── */
 .ai-settings { max-width: 720px; padding: 1.5rem 0; }
-.ai-settings__title { font-size: 1.4rem; font-weight: 700; margin-bottom: 1.5rem; }
 .ai-settings__section-title { font-size: 1rem; font-weight: 600; margin-bottom: 0.75rem; }
 .ai-settings__local-msg { color: var(--c-text2); font-size: 0.9rem; }
 .ai-settings__error { color: var(--c-danger, #ef4444); font-size: 0.9rem; }
@@ -3771,7 +3774,6 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
   background: var(--c-blue-light); border: 1px solid var(--c-blue-border); border-radius: 6px;
   font-size: 13px; color: var(--c-text); line-height: 1.45; width: 100%; box-sizing: border-box; }
 .info-banner-icon { flex: none; }
-.info-banner-close { margin-left: auto; flex: none; }
 
 /* ── Production Planning board: coverage-status badges + Excel-style column filters ── */
 .badge--peg-covered { background: var(--c-green); color: #fff; border: 1px solid var(--c-green-dark); }
@@ -3887,15 +3889,22 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 .module-import { margin-bottom: 20px; }
 
 /* --- Dashboard "Bring in your data" card and the Import arrow it leads to --- */
-.getting-started-card { background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
-  padding: 16px 20px; margin-bottom: 20px; }
-.getting-started-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.getting-started-head .section-title { margin: 0 0 12px; }
-.getting-started-close { display: flex; align-items: center; gap: 12px; margin-left: auto; }
+.getting-started-card { display: flex; align-items: flex-start; gap: 12px; background: var(--c-bg2);
+  border: 1px solid var(--c-border); border-radius: var(--radius); padding: 10px 14px; margin-bottom: 20px; }
+.getting-started-card > details { flex: 1; min-width: 0; }
+.getting-started-title { display: flex; align-items: center; gap: 8px; font-weight: 600; cursor: pointer; list-style: none; }
+.getting-started-title::-webkit-details-marker { display: none; }
+details[open] > .getting-started-title { margin-bottom: 10px; }
+.getting-started-title > svg { transform: rotate(-90deg); }
+details[open] > .getting-started-title > svg { transform: none; }
+/* Closes a hint or a banner (ui/components/cards.py dismissible). */
+.hint-close { margin-left: auto; flex: none; display: inline-flex; background: none; border: 0; padding: 2px; cursor: pointer; color: var(--c-text2); }
+.hint-close:hover { color: var(--c-text); }
+.hint-close:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 1px; border-radius: 4px; }
+.hint-line { display: flex; align-items: center; gap: 8px; }
+.hint-line > .hint-close { margin-left: 0; }
 .getting-started-forever { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--c-text2); }
 .getting-started-lead { font-size: 13px; margin: 0 0 8px; }
-.getting-started-dismiss { background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer;
-  color: var(--c-text2); padding: 0; }
 .getting-started-links { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .getting-started-link { display: inline-block; padding: 8px 14px; border: 1px solid var(--c-border);
   border-radius: var(--radius); background: var(--c-bg3); color: var(--c-text); text-decoration: none; font-weight: 500; }
@@ -4110,10 +4119,54 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 .doc-detail--void .doc-summary-fact--key .meta-value { text-decoration: line-through; color: var(--c-text2); }
 .gl-impact-none { margin: var(--spacing-sm) 14px; }
 
+/* The item page's action forms, opened from its header, and its folded empty fields. */
+.item-action-menu { left: auto; right: 0; width: 300px; max-width: calc(100vw - 32px); max-height: 70vh; overflow: auto; }
+.item-action-menu--wide { width: 560px; }
+.item-action-menu .action-card { border: 0; padding: 6px; }
+/* On a narrow screen a menu spans the header instead of hanging off the side of it. */
+@media (max-width: 900px) {
+  .page-header:has(.item-action-menu) { position: relative; }
+  .doc-more:has(> .item-action-menu) { position: static; }
+  .item-action-menu { left: 0; right: 0; width: auto; max-width: none; top: 100%; }
+}
+.empty-fields-toggle { padding: 9px 14px; font-size: 12px; color: var(--c-accent2); cursor: pointer; border-top: 1px solid var(--c-border); }
+.empty-fields-toggle:focus-visible { outline: 2px solid var(--c-accent); outline-offset: -2px; }
+
 /* List pages (GEN-069): one row of filters with Columns; under the table a footer with the
    totals of every match, then the pager. */
-.list-toolbar { display: flex; align-items: flex-end; gap: var(--spacing-sm); flex-wrap: wrap; margin-bottom: var(--spacing-sm); }
-.list-toolbar > .column-manager-row { margin: 0 0 0 auto; }
+.list-toolbar {
+  display: flex; align-items: flex-end; gap: var(--spacing-sm); flex-wrap: wrap; margin-bottom: var(--spacing-md);
+  padding: var(--panel-pad); background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
+}
+.list-toolbar > .list-filters { flex: 1; min-width: 0; margin: 0; padding: 0; border: 0; gap: var(--spacing-sm); }
+.list-toolbar > .column-manager-row { margin: 0; }
+.list-page p.form-hint { margin-bottom: var(--spacing-sm); }
+.list-toolbar .btn { height: var(--control-h); white-space: nowrap; }
+.list-toolbar .filter-field { min-width: 0; }
+.list-toolbar .filter-field--wide { flex: 1 1 160px; }
+.list-toolbar .page-search-wrap, .list-toolbar .search-input { width: 100%; }
+@media (max-width: 1100px) { .list-toolbar .filter-field--wide { flex-basis: 220px; } }
+@media (max-width: 768px) {
+  .list-toolbar { margin-inline: -15px; }
+  .list-toolbar > .list-filters { flex-basis: 100%; margin-inline: 0; }
+  .list-toolbar .filter-field--wide { flex-basis: 100%; }
+  /* More filters opens across the row, not off the side of it. */
+  .list-toolbar:has(.filter-more) { position: relative; }
+  .filter-more { position: static; }
+  .filter-more > .doc-more-menu { left: 0; right: 0; width: auto; max-width: none; top: 100%; }
+}
+.list-toolbar .filter-select { width: 128px; }
+/* The filters a live search sends again, in the same row as the search box it leaves alone. */
+.filter-group { display: contents; }
+.list-toolbar .combobox-wrap { width: 140px; }
+.list-toolbar .combobox-input { height: var(--control-h); }
+.filter-count { font-weight: 600; color: var(--c-accent2); }
+.filter-more > .doc-more-menu { gap: var(--spacing-sm); padding: 12px; }
+.list-figures { display: flex; flex-wrap: wrap; align-items: center; }
+.list-figures > .doc-more { margin-left: var(--spacing-sm); }
+/* A menu opened from the footer opens upwards. */
+.doc-more--up > .doc-more-menu { top: auto; bottom: calc(100% + 4px); }
+.list-page .doc-more-menu .doc-summary-item::before { content: none; }
 .list-footer { display: flex; flex-direction: column; gap: var(--spacing-xs); margin-top: var(--spacing-sm); }
 .list-footer > * { margin: 0; }
 /* A list page on a tall, wide window (celerp-page.js): only the rows scroll, in a box that ends

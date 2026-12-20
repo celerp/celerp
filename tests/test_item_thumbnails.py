@@ -357,9 +357,9 @@ def test_make_thumbnail_honors_exif_orientation():
 
 def test_make_thumbnail_refuses_oversized_images(monkeypatch):
     """An image above the pixel bound is never decoded: no thumbnail, no error."""
-    monkeypatch.setattr(att_svc, "_MAX_IMAGE_PIXELS", 1000)
+    monkeypatch.setattr(att_svc, "MAX_IMAGE_PIXELS", 1000)
     assert att_svc.make_thumbnail(_png(640, 400), "image/png") is None
-    monkeypatch.setattr(att_svc, "_MAX_IMAGE_PIXELS", 40_000_000)
+    monkeypatch.setattr(att_svc, "MAX_IMAGE_PIXELS", 40_000_000)
     assert att_svc.make_thumbnail(_png(640, 400), "image/png") is not None
 
 

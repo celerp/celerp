@@ -9,6 +9,8 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page, expect
 
+from .conftest import open_getting_started
+
 pytestmark = pytest.mark.browser
 
 # Each icon is checked against the first one seen, so one icon serves every button.
@@ -95,8 +97,7 @@ def test_card_says_import_from_a_spreadsheet_over_one_icon(page: Page, fresh_com
     from ui.i18n import t
     page.set_viewport_size({"width": width, "height": 900})
     page.goto("/dashboard")
-    card = page.locator("#getting-started-card")
-    expect(card).to_be_visible()
+    card = open_getting_started(page)
     lead = card.locator(".getting-started-lead")
     expect(lead).to_have_text(t("dashboard.getting_started_from_spreadsheet"))
     links = card.locator(".getting-started-link")

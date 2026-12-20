@@ -2930,7 +2930,7 @@ class TestCSSConsistency:
     async def test_paired_readonly_cell_not_editable_css(self):
         """A paired cell rendered read-only (a role lacking the amount permission)
         must not look clickable: both --readonly halves drop the pointer cursor and
-        the dashed underline the editable paired cells carry.
+        the hover tint of the editable paired cells, which carry no underline at rest.
 
         Red at merge-base: no .paired-primary--readonly / .paired-secondary--readonly
         styling exists yet.
@@ -2946,7 +2946,8 @@ class TestCSSConsistency:
         assert m, "no rule targeting .paired-primary--readonly"
         block = m.group(0)
         assert re.search(r"cursor:\s*default", block), block
-        assert re.search(r"border-bottom:\s*none", block), block
+        assert re.search(r"--readonly:hover\s*\{\s*background:\s*none", css)
+        assert "1px dashed rgba(14,165,122" not in css
 
     @pytest.mark.asyncio
     async def test_column_manager_css_exists(self):
@@ -3658,7 +3659,7 @@ class TestColumnManager:
 
     @pytest.mark.asyncio
     async def test_column_manager_renders(self, ui_client):
-        """Inventory page must include 'Manage columns' button."""
+        """Inventory page must include the Columns button."""
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
@@ -3666,7 +3667,6 @@ class TestColumnManager:
             patch("ui.api_client.get_valuation", new=AsyncMock(return_value=_VALUATION)),
         ):
             r = await ui_client.get("/inventory")
-        assert b"Manage columns" in r.content
         assert b"column-manager" in r.content
 
     @pytest.mark.asyncio
@@ -3773,7 +3773,7 @@ class TestPhase2DeepPolish:
         ):
             r = await ui_client.get("/inventory/gc:123")
         assert r.status_code == 200
-        assert b"Back to inventory" in r.content
+        assert b'href="/inventory"' in r.content
 
     @pytest.mark.asyncio
     async def test_item_history_page_renders_with_pagination(self, ui_client):
@@ -4048,14 +4048,14 @@ class TestCollapsibleSidebar:
 
     def test_sidebar_footer_links_carry_tooltips(self):
         """The four kernel footer links explain themselves before the click:
-        each carries a title tooltip describing what the page is for."""
+        each carries the shared tooltip describing what the page is for."""
         from fasthtml.common import to_xml
         from ui.components.shell import _sidebar
         html = to_xml(_sidebar("dashboard", lang="en", role="owner"))
-        assert 'title="Your company name, address, tax and bank details' in html
-        assert 'title="Company-wide preferences, user accounts, backups' in html
-        assert 'title="Install, update, or remove the modules' in html
-        assert 'title="Let your team use Celerp from other devices' in html
+        assert 'data-tip="Your company name, address, tax and bank details' in html
+        assert 'data-tip="Company-wide preferences, user accounts, backups' in html
+        assert 'data-tip="Install, update, or remove the modules' in html
+        assert 'data-tip="Let your team use Celerp from other devices' in html
 
     @pytest.mark.asyncio
     async def test_sidebar_no_duplicate_settings_links(self, ui_client):
@@ -5254,7 +5254,7 @@ class TestSprint5ItemActions:
 
     @pytest.mark.asyncio
     async def test_item_detail_has_actions_panel(self, ui_client):
-        """Item detail page shows compact action cards grid."""
+        """Item detail page shows the item's actions."""
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
@@ -5270,7 +5270,7 @@ class TestSprint5ItemActions:
         ):
             r = await ui_client.get("/inventory/gc:123")
         assert r.status_code == 200
-        assert b"action-cards-grid" in r.content
+        assert b'id="item-advanced-panel"' in r.content
         assert b"Split" in r.content
         assert b"Duplicate" in r.content
         assert b"Adjust Stock" not in r.content
@@ -13091,8 +13091,8 @@ class TestInventoryItemDetailFixes:
         html = r.content.decode()
         # Old "Actions" heading/section must not appear
         assert "actions-panel" not in html
-        # Compact action cards grid must be present
-        assert "action-cards-grid" in html
+        # The actions are in the page header
+        assert 'id="item-advanced-panel"' in html.split('class="page-header', 1)[1].split('id="item-summary"', 1)[0]
         assert "Split" in html
 
     @pytest.mark.asyncio
@@ -15828,10 +15828,10 @@ class TestFieldSchemaBarcode:
         assert "created_at" in keys
         assert "updated_at" in keys
 
-    def test_barcode_show_in_table(self):
+    def test_barcode_is_a_column_to_switch_on(self):
         from celerp.services.field_schema import DEFAULT_ITEM_SCHEMA
         barcode = next(f for f in DEFAULT_ITEM_SCHEMA if f["key"] == "barcode")
-        assert barcode["show_in_table"] is True
+        assert barcode["show_in_table"] is False
 
 
 
@@ -20253,7 +20253,7 @@ class TestChartOfAccountsAddEdit:
         assert 'class="editable-cell"' in body
         assert 'hx-get="/settings/accounting/chart/1000/cash-flow/edit"' in body
         assert 'hx-trigger="click"' in body
-        assert 'title="Click to edit"' in body
+        assert 'title="Click to edit"' not in body
 
     @pytest.mark.asyncio
     async def test_chart_table_cash_flow_cell_shows_dash_and_stays_clickable_when_unset(self, ui_client):

@@ -7,6 +7,11 @@
       "reason": "date format hint, not prose"
     },
     {
+      "file": "ui/components/report_kit.py",
+      "text": "YYYY-MM-DD",
+      "reason": "date format hint, not prose"
+    },
+    {
       "file": "ui/components/table.py",
       "text": "{...} ct",
       "reason": "unit abbreviation (canonical, like a currency code)"

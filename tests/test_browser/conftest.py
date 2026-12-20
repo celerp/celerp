@@ -451,6 +451,13 @@ def css_class(name: str) -> re.Pattern:
     return re.compile(rf"(^|\s){re.escape(name)}(\s|$)")
 
 
+def open_getting_started(page):
+    """The dashboard's "Bring in your data" card, opened: it is one line until then."""
+    card = page.locator("#getting-started-card")
+    card.locator("summary").click()
+    return card
+
+
 def wait_for_topbar(page) -> None:
     """Waits until the top bar's help button and company switcher have loaded in place of
     their placeholders. Both arrive after the page's load event and, on a phone, add a top

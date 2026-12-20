@@ -6,7 +6,7 @@
   "routes": ["/inventory", "/inventory/import", "/inventory/import/draft/{csv_ref}"],
   "permission": "import_export_data",
   "order": 2,
-  "checked": "5ee847d056f11e57614f7f690eca3c054d2e56fc10627ecb376166b7a9f61899",
+  "checked": "ae34a8aeb9eed09c8df98e4969ad027a73338536d0d7b250b69461158eb2dd04",
   "steps": [
     {
       "text": "On {inv}, use {exp} to download the current list, or {imp} to start an import.",

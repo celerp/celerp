@@ -6,7 +6,7 @@ import uuid
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import answer_confirms
+from .conftest import answer_confirms, open_more
 from .test_batch05_uploads import PDF
 from .test_receive_and_return_lines import _select_all_and_act
 
@@ -31,6 +31,7 @@ def test_po_mark_sent_and_receive(page, ui_server, api, width):
     answer_confirms(page)
     url = f"{ui_server}/docs/{order}"
     page.goto(url)
+    open_more(page)
     page.get_by_role("button", name="Mark as Sent", exact=True).click()
     expect(page.locator(".badge").get_by_text("Sent", exact=True)).to_be_visible()
     _select_all_and_act(page, "li-fulfill", "li-bulk-fulfill-btn")

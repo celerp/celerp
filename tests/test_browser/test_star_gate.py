@@ -15,6 +15,8 @@ import psycopg2
 import pytest
 from playwright.sync_api import Page, expect
 
+from .conftest import open_getting_started
+
 pytestmark = pytest.mark.browser
 
 _DAY1 = datetime(2026, 3, 2, 10, 0, 0)
@@ -79,7 +81,7 @@ def test_star_waits_for_import_card_to_go(page: Page, fresh_company):
     expect(page.locator("#star-supporter-card")).to_have_count(0)
     assert asked == []
     # Closed for good ("Don't show this again"), the slot passes to the star card.
-    page.locator("#getting-started-forever").check()
+    open_getting_started(page).locator("#getting-started-forever").check()
     page.locator("#getting-started-dismiss").click()
     expect(page.locator("#getting-started-card")).to_have_count(0)
     expect(page.locator("#star-supporter-card")).to_be_visible()

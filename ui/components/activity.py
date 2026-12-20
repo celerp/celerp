@@ -946,11 +946,14 @@ def _is_uuid(s: str) -> bool:
 
 def actor_label(e: dict) -> str:
     """Who made a change, for display: "Automatically" for work nobody started by hand, a name,
-    a name carried in from a company backup marked as such, or "--" when there is none to show."""
+    a name carried in from a company backup marked as such, "System" when nobody is recorded (the
+    app made the change itself), or "--" for a user whose name is no longer known."""
     if e.get("actor_automatic"):
         return t("activity.actor_automatic")
     actor = str(e.get("actor_name") or e.get("actor") or e.get("actor_id") or "")
-    if not actor or _is_uuid(actor):
+    if not actor:
+        return t("activity.actor_system")
+    if _is_uuid(actor):
         return "--"
     return t("activity.actor_historical", name=actor) if e.get("actor_historical") else actor
 

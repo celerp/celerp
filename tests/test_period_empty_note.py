@@ -10,7 +10,7 @@ from ui.components.journal import journal_table
 
 
 def _assert_note(html: str, href: str) -> None:
-    assert "2025-11-02" in html and "2026-11-02" in html
+    assert "2 Nov 2025 to 2 Nov 2026" in html
     assert f'href="{href}"' in html
     assert "All time" in html
 
@@ -18,7 +18,7 @@ def _assert_note(html: str, href: str) -> None:
 def test_empty_document_list_names_its_window():
     html = to_xml(_doc_table([], doc_type="invoice", lang="en",
                              period=("2025-11-02", "2026-11-02", "/docs?preset=all&type=invoice")))
-    assert "No documents yet." not in html
+    assert "No invoices yet." not in html
     _assert_note(html, "/docs?preset=all&amp;type=invoice")
 
 
@@ -36,7 +36,7 @@ def test_empty_reports_name_their_window():
 
 def test_unwindowed_empty_list_keeps_its_first_run_message():
     html = to_xml(_doc_table([], doc_type="invoice", lang="en"))
-    assert "No documents yet." in html and "All time" not in html
+    assert "No invoices yet." in html and "All time" not in html
 
 
 def test_empty_pnl_names_its_window():

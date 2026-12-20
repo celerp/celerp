@@ -27,7 +27,7 @@ _TYPES = ("", "invoice", "quotation", "bill", "credit_note")
 _UNISSUED_VIEWS = ("view=drafts", "status=void", "status_in=draft,void")
 _VIEWS = ("", "all_issued=1", *_UNISSUED_VIEWS, "status_in=draft,sent", "converted_to_type=invoice")
 # Chips that state an amount, and the documents each one may total.
-_RECEIVABLE = {"AR": "amount_outstanding", "Billed": "total", "Paid": "amount_paid"}
+_RECEIVABLE = {"Outstanding": "amount_outstanding", "Billed": "total", "Paid": "amount_paid"}
 
 
 async def _doc(api, doc_type: str, contact: dict, total: float, steps=("finalize",), **extra) -> str:
@@ -56,6 +56,9 @@ async def _check_view(owner_ui, url: str, doc_type: str, view: str) -> tuple[str
         if label in _RECEIVABLE:
             field = _RECEIVABLE[label]
             assert value == fmt_money(sum(float(d.get(field) or 0) for d in issued), None), (url, label, chips)
+        elif label == "Overdue":
+            late = [d for d in issued if str(d.get("due_date") or _day()) < _day()]
+            assert value == fmt_money(sum(float(d.get("amount_outstanding") or 0) for d in late), None), (url, chips)
         elif label == "Total":
             # A Total sums one type's rows: never on the all-types list, never across types.
             assert doc_type, (url, chips)

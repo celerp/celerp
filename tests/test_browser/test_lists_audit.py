@@ -94,14 +94,15 @@ def test_status_cards_present(page: Page, ui_server: str, api):
 
 # ── LA-04: New List button ────────────────────────────────────────────────────
 
-def test_new_list_empty_state_shows_two_buttons(page: Page, ui_server: str, api):
-    """LA-04a: When the Lists table is empty, there are two 'New Quotation' controls (the
-    unfiltered Lists page makes a quotation): the toolbar button and the empty-state CTA. Force the empty
-    render with a no-match search so this is deterministic regardless of session."""
+def test_a_search_with_no_match_offers_to_clear_it_not_a_new_list(page: Page, ui_server: str, api):
+    """LA-04a: A search that matches nothing says so and offers the way back to the rest; the
+    header keeps the one 'New Quotation' button."""
     page.goto(f"{ui_server}/lists?q=zzz-no-such-list-zzz", wait_until="domcontentloaded")
-    expect(page.locator("#list-table .empty-state-cta-btn")).to_be_visible()
-    assert page.locator("button:has-text('New Quotation')").count() == 2, \
-        "Empty Lists page should show the toolbar + empty-state 'New Quotation' buttons"
+    clear = page.locator("#list-table .empty-state-cta-btn")
+    expect(clear).to_have_text("Clear filters")
+    assert page.locator("button:has-text('New Quotation')").count() == 1
+    clear.click()
+    page.wait_for_url(lambda url: "zzz" not in url)
 
 
 def test_new_list_button_creates_and_redirects(page: Page, ui_server: str, api):

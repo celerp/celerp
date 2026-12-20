@@ -80,6 +80,9 @@ def _drag_handle(page, th_sel, dx):
 
 def _run_resize_check(page, ui_server, api, path, table):
     # the page fixture forgets saved widths, so this measures from the schema defaults
+    # A window the table already overflows: one that fits is stretched to fill it, and every
+    # column gives that slack back as soon as the dragged one makes the table overflow.
+    page.set_viewport_size({"width": 1000, "height": 800})
     page.goto(f"{ui_server}{path}", wait_until="domcontentloaded")
     page.wait_for_selector("#data-table thead th[data-key] .col-resize-handle", timeout=5000)
 

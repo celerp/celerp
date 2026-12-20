@@ -92,6 +92,7 @@ _FIELD_TYPE_MAP = {k: t for k, _label, t in _COMMON_FIELDS}
 # Default templates live in presets.py (shared with the API, which seeds them on first read).
 from .service import _SIZES, BARCODE_HEIGHT_DEFAULT, FIELD_NUMBERS, LABEL_NUMBERS, LabelNumberError, label_number, label_size, printable_template
 from .service import display_label as _svc_display_label
+from ui.components.attrs import tip_attrs
 from ui.components.encode import html_response, js_value, safe_url
 
 # The human-readable barcode number is a fallback for keying the code by hand, so it
@@ -640,13 +641,13 @@ def _templates_list(templates: list[dict], active_id: str | None = None) -> obje
                 cls=f"template-list-item{'  template-list-item--active' if is_active else ''}",
             ),
             Button(
-                "x",
+                icon("x"),
                 hx_delete=f"/settings/labels/{tid}",
                 hx_target="#label-settings-root",
                 hx_swap="outerHTML",
                 hx_confirm=t("labels.delete_template_confirm", name=tpl['name']),
                 cls="btn btn--sm btn--icon btn--danger",
-                title=t("btn.delete"),
+                **tip_attrs(t("btn.delete"), label=True),
             ),
             cls="template-list-entry",
         ))
@@ -730,25 +731,25 @@ def _field_row_compact(
         ),
         Input(type="text", name=f"fields[{idx}][label]", value=label_val,
               cls="form-input form-input--sm fld-label fld-label-input",
-              placeholder=t("labels.display_label"), title=t("labels.display_label_hint"),
+              placeholder=t("labels.display_label"), **tip_attrs(t("labels.display_label_hint")),
               oninput="this._userEdited=true; labelEditorUpdatePreview()"),
-        Button(t("btn.u00d7"),
+        Button(icon("x"),
             type="button",
             onclick="this.closest('.field-row-compact').remove(); labelEditorUpdatePreview()",
             cls="btn btn--icon btn--danger",
-            title=t("labels.remove_field"),
+            **tip_attrs(t("labels.remove_field"), label=True),
         ),
         Input(type="hidden", name=f"fields[{idx}][type]", value=ftype, cls="fld-type"),
         Input(type="hidden", name=f"fields[{idx}][x]", value=field.get("x", ""), cls="fld-x"),
         Input(type="hidden", name=f"fields[{idx}][y]", value=field.get("y", ""), cls="fld-y"),
         Input(type="number", name=f"fields[{idx}][fontSize]", value=field.get("fontSize", ""),
               cls="form-input form-input--sm fld-fs",
-              **_limits("fontSize"), placeholder=t("labels.font_size"), title=t("labels.font_size_hint"),
+              **_limits("fontSize"), placeholder=t("labels.font_size"), **tip_attrs(t("labels.font_size_hint")),
               style="width:60px;" if is_text else "display:none;width:60px;",
               oninput="labelEditorUpdatePreview()"),
         Input(type="number", name=f"fields[{idx}][barcode_height]", value=field.get("barcode_height", ""),
               cls="form-input form-input--sm fld-bh",
-              **_limits("barcode_height"), placeholder=t("labels.bar_height"), title=t("labels.bar_height_hint"),
+              **_limits("barcode_height"), placeholder=t("labels.bar_height"), **tip_attrs(t("labels.bar_height_hint")),
               style="width:60px;" if ftype == "barcode" else "display:none;width:60px;",
               oninput="labelEditorUpdatePreview()"),
         # Bold has always been stored on the field and honoured by the renderers;
@@ -758,7 +759,7 @@ def _field_row_compact(
             Input(type="checkbox", name=f"fields[{idx}][bold]", value="true", cls="fld-bold",
                   checked=bool(field.get("bold")), onchange="labelEditorUpdatePreview()"),
             B("B"),
-            cls="fld-bold-wrap", title=t("labels.bold_hint"),
+            cls="fld-bold-wrap", **tip_attrs(t("labels.bold_hint")),
             style=None if is_text else "display:none;",
         ),
         cls="field-row-compact",
@@ -921,10 +922,12 @@ def _label_settings_root(
     ft = _ft()
     Div, Style = ft["Div"], ft["Style"]
     from ui.components.table import breadcrumbs
-    crumbs = breadcrumbs([("Inventory", "/inventory"), (ft["Span"](icon("settings"), t("settings_inventory.page_header")), "/settings/inventory"), ("Labels", None)])
+    from ui.components.shell import page_header
+    crumbs = breadcrumbs([(t("nav.inventory"), "/inventory"), (ft["Span"](icon("settings"), t("settings_inventory.page_header")), "/settings/inventory"), (t("nav.labels"), None)])
     return Div(
         Style(_LABELS_CSS, id="labels-css"),
         crumbs,
+        page_header(t("nav.labels")),
         _flash(flash, flash_kind) if flash else Div(),
         Div(
             _templates_list(templates, active_id),

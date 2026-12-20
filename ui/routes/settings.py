@@ -14,13 +14,15 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
+from ui.components.branding import company_logo
 from ui.components.icons import icon, import_icon
 from ui.api_client import APIError
 from ui.components.attrs import hx_vals
-from ui.components.shell import base_shell, page_header, flash, toast_header, page_title, error_flash
+from ui.components.shell import base_shell, page_header, flash, relay_status_dot, toast_header, page_title, error_flash
 from ui.components.cards import cell_edit_actions
 from ui.components.table import EMPTY, editable_cell, searchable_select, unwrap_address
 from celerp.tax_regimes import TAX_TYPES, country_name, missing_pack_refusal, pack_missing, tax_country
+from celerp.services.company_logo import LOGO_FORMATS, MAX_LOGO_BYTES
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
 from celerp.services.periods import FISCAL_YEAR_STARTS
 from celerp.services.units import plain_number
@@ -2045,23 +2047,7 @@ def setup_routes(app):
                     data = r.json()
         except Exception:
             pass
-        connected = bool(data.get("connected"))
-        public_url = data.get("public_url") or ""
-        dot_cls = "relay-dot relay-dot--on" if connected else "relay-dot relay-dot--off"
-        if connected and public_url:
-            dot_title = f"{t('msg.relay_connected', lang)}: {public_url}"
-            dot_href = public_url
-            dot_target = "_blank"
-        else:
-            dot_title = t("msg.relay_not_connected", lang)
-            dot_href = "/settings/cloud"
-            dot_target = "_self"
-        dot = Span(
-            A(Span(cls=dot_cls, title=dot_title), href=safe_url(dot_href), target=dot_target,
-              cls="relay-dot-link", onclick="event.stopPropagation()"),
-            id="relay-dot-wrap",
-        )
-        return html_response(dot)
+        return html_response(relay_status_dot(data, lang))
 
     def _cloud_claim_selection(
         matches: list[dict], email: str, iid: str,
@@ -3204,6 +3190,31 @@ def _company_settings_card(company: dict, lang: str = "en", can_change_business_
             cls="detail-table",
         ),
         cls="detail-card section-card",
+    )
+
+
+def company_logo_card(company: dict, lang: str = "en", error: str = "", focus: bool = False) -> FT:
+    """The company's own logo on Company Details: upload, replace or remove it, with the logo in
+    use shown. ``focus`` puts the keyboard back on the card after a change redrew it."""
+    own = company_logo(company.get("settings"), company.get("name") or "")
+    change = dict(hx_target="#company-logo-card", hx_swap="outerHTML")
+    return Div(
+        H3(t("company.logo", lang), cls="section-title"),
+        Div(own, cls="company-logo-preview") if own else None,
+        Div(
+            Label(t("company.logo_replace" if own else "company.logo_upload", lang),
+                  Input(type="file", name="file", id="company-logo-file", accept=",".join(LOGO_FORMATS.values()),
+                        aria_describedby="company-logo-hint", autofocus=focus, hx_post="/finance/company-logo",
+                        hx_trigger="change", hx_encoding="multipart/form-data", **change),
+                  cls="btn btn--sm btn--secondary file-btn"),
+            Button(t("btn.remove", lang), type="button", hx_delete="/finance/company-logo",
+                   hx_confirm=t("company.logo_confirm_remove", lang), cls="btn btn--sm btn--outline btn--danger",
+                   **change) if own else None,
+            cls="company-logo-actions",
+        ),
+        P(error, cls="cell-error", role="alert") if error else None,
+        P(t("company.logo_hint", lang, mb=MAX_LOGO_BYTES // 1024 // 1024), id="company-logo-hint", cls="form-hint"),
+        id="company-logo-card", cls="detail-card section-card",
     )
 
 

@@ -6,7 +6,7 @@
   "routes": ["/settings/general?tab=users", "/settings/users/new"],
   "permission": "manage_users",
   "order": 4,
-  "checked": "f4f08cb3b6a8da5c41a0ffbc82000ec5f2bf59d512d6543ddbb3d6006793275b",
+  "checked": "0988dc2d2601211fdd915bfbfac246327e9180b297b39c11c54eecec421f9b1c",
   "steps": [
     {
       "text": "On the Users tab in Global Config, use {create} to add a teammate with a name, email, temporary password and role.",

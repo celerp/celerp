@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 
+from ui.components.cards import dismissible
 from ui.components.icons import icon
 from fasthtml.common import *
 from starlette.requests import Request
@@ -22,7 +23,7 @@ from ui.components.deleted_items import deleted_items, deleted_label
 from ui.components.module_off import can_open
 from ui.components.posting_accounts import account_picker, distinct_name
 from ui.components.list_page import (DATE_KEYS, filter_field, filter_panel, list_footer, list_footer_totals,
-                                     list_page_header)
+                                     list_page_header, list_toolbar)
 from ui.components.shell import base_shell, page_header, page_title, toast_header
 from ui.components.table import (EMPTY, select_all_th, empty_mark, status_cards, empty_state_cta, format_value, search_bar, search_results,
                                  bulk_toolbar, filter_th, display_enum, breadcrumbs, COLUMN_FILTER_JS, doc_href)
@@ -135,14 +136,14 @@ def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
         Div(due or EMPTY, cls="editable-cell" + (" cell--alert" if overdue else ""),
             hx_get=f"/manufacturing/runs/{rid}/edit/due_date?{urlencode({'current': due or ''})}",
             hx_target="this", hx_swap="innerHTML", hx_trigger="dblclick",
-            title=t("manufacturing.set_due_date_hint")),
+            data_tip=t("manufacturing.set_due_date_hint")),
         cls="cell--center",
     )
     prio_cell = Td(
         Div(_priority_badge(order.get("priority")), cls="editable-cell",
             hx_get=f"/manufacturing/runs/{rid}/edit/priority?{urlencode({'current': order.get('priority') or ''})}",
             hx_target="this", hx_swap="innerHTML", hx_trigger="dblclick",
-            title=t("manufacturing.set_priority_hint")),
+            data_tip=t("manufacturing.set_priority_hint")),
         cls="cell--center",
     )
     src_id, src_no = order.get("source_doc_id"), order.get("source_doc_number")
@@ -356,7 +357,7 @@ def _wc_cell(wc_id: str, field: str, value, *, align: str = "left") -> FT:
         Div(disp, cls="editable-cell",
             hx_get=f"/manufacturing/work-centers/{wc_id}/edit/{field}?{urlencode({'current': '' if value is None else value})}",
             hx_target="this", hx_swap="innerHTML", hx_trigger="dblclick",
-            title=t("label.dblclick_to_edit")),
+            data_tip=t("label.dblclick_to_edit")),
         cls=f"cell--{align}",
     )
 
@@ -498,7 +499,7 @@ def setup_routes(app):
         return params, date_from, date_to, preset
 
     def _intro(name: str, text: str) -> FT:
-        return Div(Span(icon(name), cls="info-banner-icon"), Span(text), cls="info-banner")
+        return dismissible(f"celerp_hint_{name}", Span(icon(name), cls="info-banner-icon"), Span(text), cls="info-banner")
 
     def _dp_filter_args(request: Request) -> tuple[str, str]:
         """(document-type, search) from the query string. Type is the board's main filter; finer
@@ -537,8 +538,6 @@ def setup_routes(app):
         lines = _dp_search(_demand_filter(all_lines, dtype), q)
         can_create = await _can_create_order(request, token)
         body = (
-            _intro("chart-column", t("manufacturing.demand_intro")),
-            _type_filter_bar(all_lines, dtype),
             bulk_toolbar("mfg-table", [
                 {"value": "make", "label": t("manufacturing.action_make_selected"),
                  "method": "post", "url": f"/manufacturing/make-selected?type={dtype}"},
@@ -558,10 +557,12 @@ def setup_routes(app):
         return await base_shell(
             Div(
                 list_page_header(t("manufacturing.demand_planning"), _new_production_order(can_create)),
-                filter_panel(path, filter_field(t("manufacturing.search_demand_label"), search,
+                _intro("chart-column", t("manufacturing.demand_intro")),
+                _type_filter_bar(all_lines, dtype),
+                list_toolbar(filter_panel(path, filter_field(t("manufacturing.search_demand_label"), search,
                                                 field_id="search-input", wide=True),
                              reset_href=f"{path}?type={quote(dtype)}" if dtype != "all" else path,
-                             panel_id="manufacturing-filters"),
+                             panel_id="manufacturing-filters")),
                 *body,
                 cls="list-page",
             ),
@@ -592,8 +593,6 @@ def setup_routes(app):
         shown = _searched_runs(orders_all, active, q)
         path = "/manufacturing/production"
         body = (
-            _intro("factory", t("manufacturing.wip_intro")),
-            _mfg_status_cards(orders_all, active, path),
             bulk_toolbar("mfg-table", [
                 {"value": "start", "label": t("btn.start"), "method": "post",
                  "url": f"/manufacturing/runs/bulk/start?status={active}"},
@@ -624,11 +623,14 @@ def setup_routes(app):
                             url="/manufacturing/search?" + urlencode(search_params), value=q)
         return await base_shell(
             Div(
-                list_page_header(t("manufacturing.work_in_progress")),
-                filter_panel(path, filter_field(t("manufacturing.search_wip_label"), search,
+                list_page_header(t("manufacturing.work_in_progress"),
+                                 _new_production_order(await _can_create_order(request, token))),
+                _intro("factory", t("manufacturing.wip_intro")),
+                _mfg_status_cards(orders_all, active, path),
+                list_toolbar(filter_panel(path, filter_field(t("manufacturing.search_wip_label"), search,
                                                 field_id="search-input", wide=True),
                              reset_href=f"{path}?status={quote(active)}" if active != "active" else path,
-                             panel_id="production-filters"),
+                             panel_id="production-filters")),
                 *body,
                 cls="list-page",
             ),

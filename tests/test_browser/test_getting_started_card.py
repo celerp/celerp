@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from playwright.sync_api import Page, expect
 
+from .conftest import open_getting_started
 from .start_options_checks import assert_start_options_layout
 
 pytestmark = pytest.mark.browser
@@ -29,7 +30,7 @@ def test_card_options_side_by_side_and_flush_left(page: Page, fresh_company, wid
     page.set_viewport_size({"width": width, "height": 900})
     page.set_extra_http_headers({"Accept-Language": f"{lang};q=0.9"})
     page.goto("/dashboard")
-    expect(page.locator(_CARD)).to_be_visible()
+    open_getting_started(page)
     assert_start_options_layout(page, _CARD, cat["setup.option_restore_title"], cat["setup.option_move_title"])
 
 
@@ -47,7 +48,7 @@ def test_close_without_tick_comes_back_on_reload(page: Page, fresh_company):
 def test_close_with_tick_stays_gone_after_reload(page: Page, fresh_company):
     cat = _catalog("en")
     page.goto("/dashboard")
-    card = page.locator(_CARD)
+    card = open_getting_started(page)
     box = card.get_by_label(cat["dashboard.getting_started_forever"])
     expect(box).to_be_visible()
     box.check()
