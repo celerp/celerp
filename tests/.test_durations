@@ -41720,5 +41720,6 @@
     "tests/test_browser/test_l10n_b_journey.py::test_recovery_recording_journeys[chromium-reconcile then record]": 3.9629027619375847,
     "tests/test_browser/test_l10n_b_journey.py::test_recovery_recording_journeys[chromium-record an original unprepared]": 3.1499247460160404,
     "tests/test_browser/test_l10n_b_journey.py::test_recovery_recording_journeys[chromium-rejected then accepted original]": 3.2777067769202404,
-    "tests/test_browser/test_l10n_b_journey.py::test_recovery_recording_journeys[chromium-stale context]": 3.682785986980889
+    "tests/test_browser/test_l10n_b_journey.py::test_recovery_recording_journeys[chromium-stale context]": 3.682785986980889,
+    "default_modules/celerp-subscriptions/tests/test_collection_open_rest.py::test_an_attempt_cloud_refuses_for_asking_more_than_the_first_tells_the_company": 2.124809666071087
 }
