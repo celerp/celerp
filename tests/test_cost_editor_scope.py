@@ -5,13 +5,16 @@ movement blocks it and, while the lot still holds stock and the person may set c
 offers to revalue the remaining stock only, which resends the cost with that scope."""
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from bs4 import BeautifulSoup
 
 import test_ui
 from test_ui import _authed, ui_client  # noqa: F401  (ui_client is a fixture)
+from ui import api_client as api
 from ui.api_client import APIError
 from ui.i18n import t
 
@@ -82,3 +85,17 @@ async def test_revaluation_resends_the_cost_with_its_scope(ui_client):
     assert r.status_code == 200, r.text
     assert patch_item.await_args.kwargs.get("cost_scope") == "remaining", patch_item.await_args
 
+
+@pytest.mark.asyncio
+async def test_the_api_client_sends_the_scope_only_when_given():
+    sent = []
+
+    def answer(request):
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    with patch("ui.api_client._get_transport", new=lambda: httpx.MockTransport(answer)):
+        await api.patch_item("tok", "item:1", {"cost_price": 12}, cost_scope="remaining")
+        await api.patch_item("tok", "item:1", {"cost_price": 12})
+
+    assert [body.get("cost_scope") for body in sent] == ["remaining", None], sent
