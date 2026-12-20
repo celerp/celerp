@@ -1422,7 +1422,7 @@ async def test_line_misclassified_before_filing_is_moved_to_its_box_by_amendment
     ret = await _prepare(client, auth, "2550Q", per)
     [row] = ret["unclassified"]
     body = {"doc_id": row["doc_id"], "line_index": row["line_index"]}
-    key = f"{row['doc_id']}:{row['line_index']}"
+    key = f"{row['doc_id']}:{row['line']}"
     ok(await post(client, auth, f"{lines}/classify", {**body, "digest": ret["digest"], "code_id": c["VAT 12"]["id"]}))
     ret = await _prepare(client, auth, "2550Q", per)
     ok(await _file(client, auth, "2550Q", per, ret["digest"]))
@@ -1524,12 +1524,14 @@ async def test_every_mark_action_leads_to_a_recorded_return_in_every_state(clien
     amount = {cell: float(2 ** n) for n, cell in enumerate(cells)}
     memo = {cell: f"{cell[0]} then {cell[1]}" for cell in cells}
     where: dict[tuple, dict] = {}
+    named: dict[tuple, str] = {}  # each cell's line, as a mark records it
 
     async def prepared() -> dict:
         ret = ok(await post(client, auth, f"{path}/prepare"))
         for row in ret["unclassified"]:
-            where[next(cell for cell in cells if memo[cell] == row["ref_id"])] = {
-                "doc_id": row["doc_id"], "line_index": row["line_index"]}
+            cell = next(cell for cell in cells if memo[cell] == row["ref_id"])
+            where[cell] = {"doc_id": row["doc_id"], "line_index": row["line_index"]}
+            named[cell] = f"{row['doc_id']}:{row['line']}"
         return ret
 
     async def posted(line_state: str) -> None:
@@ -1561,7 +1563,7 @@ async def test_every_mark_action_leads_to_a_recorded_return_in_every_state(clien
     for cell in cells:
         if cell[0] != "unclassified":
             assert (await marked({"classified": "classify", "excluded": "exclude"}[cell[0]], cell, first)).status_code == 200
-    used = sorted(f"{w['doc_id']}:{w['line_index']}" for w in where.values())
+    used = sorted(named.values())
     ret = await prepared()
     in_first = sum(amount[cell] for cell in cells if cell[0] == "classified")
     assert figures(ret) == (in_first, 0.0, {where[cell]["doc_id"] for cell in cells if cell[0] == "excluded"})
@@ -1610,7 +1612,7 @@ async def test_every_mark_action_leads_to_a_recorded_return_in_every_state(clien
     assert figures(await prepared()) == (0.0, in_other, {where[cell]["doc_id"] for cell in cells if cell[1] == "exclude"})
     newest = (done["amendments"] or [done["filed"]])[-1]
     assert _box(newest, "03")[1] == 0.0 and _box(newest, "28")[1] == in_other
-    assert newest["marks"] == sorted(f"{w['doc_id']}:{w['line_index']}" for w in where.values())
+    assert newest["marks"] == sorted(named.values())
     if state != "prepared":
         # The earlier submissions stay as they were recorded, and the correction reaches the authority.
         after = [await _events(session, auth, f"tax_return.{event}") for event in ("filed", "amended")]
@@ -2001,3 +2003,61 @@ async def test_a_mark_decides_only_the_line_it_was_made_on(client, session, zz_m
     assert sorted(u["base"] for u in ret["unclassified"]) == ([200.0] if "Fresh" in descriptions else []), \
         ret["unclassified"]
     assert _box(ret, "03") == ((1000.0, 70.0) if "Ours" in descriptions else (0.0, 0.0)), ret["boxes"]
+
+
+async def test_a_reorder_posted_without_line_ids_leaves_both_lines_unclassified(client, session, zz_modules, data_dir):
+    """Lines reordered and posted without their ids are new lines (normalize_line_ids: neither
+    keeps its position's item or description): neither mark lands on the other line, both lines
+    show as unclassified, and the return is refused for filing until they are marked again."""
+    auth, doc_id, per = await _two_line_marked(client, session, zz_modules, data_dir)
+    r = await post(client, auth, f"/docs/{doc_id}/revert-to-draft", {})
+    assert r.status_code == 200, r.text
+    stored = (await get(client, auth, doc_id))["line_items"]
+    bare = [{k: v for k, v in li.items() if k != "line_id"} for li in reversed(stored)]
+    r = await patch_doc(client, auth, doc_id, "line_items", bare)
+    assert r.status_code == 200, r.text
+    r = await post(client, auth, f"/docs/{doc_id}/finalize")
+    assert r.status_code == 200, r.text
+    ret = await _prepare(client, auth, "303", per)
+    assert ret["excluded"] == [], ret["excluded"]
+    assert _box(ret, "03") == (0.0, 0.0), ret["boxes"]
+    assert sorted(u["base"] for u in ret["unclassified"]) == [500.0, 1000.0], ret["unclassified"]
+    assert not ret["fileable"], ret
+
+
+async def test_a_mark_on_tax_no_line_carries_stays_on_it_when_the_lines_change(client, session, zz_modules, data_dir):
+    """Output tax an invoice's entry moved with no line to carry it is one row of its own; a mark
+    names it by its role, so it keeps deciding that row when the document's line count changes."""
+    from celerp.events.engine import emit_event
+    from celerp.services.auto_je import _emit_auto_posted_je
+
+    auth, _ = await _es(client, session)
+    per = period("zzES")
+    doc_id = "doc:ENTRY-ROW"
+    items = [{"description": name, "quantity": 1, "unit_price": 500.0, "line_total": 500.0, "taxes": []}
+             for name in ("First", "Second")]
+    await _emit_doc(session, auth, doc_id, {
+        "doc_type": "invoice", "status": "final", "ref_id": "ENTRY-ROW", "contact_name": "Buyer",
+        "issue_date": day(), "currency": "EUR", "subtotal": 1000.0, "tax": 0.0, "total": 1000.0,
+        "amount_paid": 0.0, "amount_outstanding": 1000.0, "line_items": items})
+    await _emit_auto_posted_je(
+        session, company_id=auth["company_id"], user_id=auth["user_id"], je_id=f"je:auto:{doc_id}:fin",
+        record_id=doc_id, idem_create=uuid.uuid4().hex, idem_posted=uuid.uuid4().hex, memo="ENTRY-ROW",
+        metadata_={"source_doc": doc_id}, ts=f"{day()}T00:00:00+00:00",
+        entries=[{"account": "1120", "debit": 1070.0, "credit": 0.0},
+                 {"account": "4100", "debit": 0.0, "credit": 1000.0},
+                 {"account": "2120", "debit": 0.0, "credit": 70.0}])
+    await session.commit()
+    ret = await _prepare(client, auth, "303", per)
+    [row] = ret["unclassified"]
+    assert row["source"] == "entry" and row["tax"] == 70.0, row
+    ok(await post(client, auth, f"{_path('303', per, 'lines')}/exclude", {
+        "doc_id": doc_id, "line_index": row["line_index"], "reason": "Not ours", "digest": ret["digest"]}))
+    await emit_event(session, company_id=auth["company_id"], entity_id=doc_id, entity_type="doc",
+                     event_type="doc.updated", actor_id=auth["user_id"], location_id=None, source="api",
+                     idempotency_key=uuid.uuid4().hex, metadata_={},
+                     data={"fields_changed": {"line_items": {"old": items, "new": items[:1]}}})
+    await session.commit()
+    ret = await _prepare(client, auth, "303", per)
+    assert [(e["source"], e["tax"]) for e in ret["excluded"]] == [("entry", 70.0)], ret["excluded"]
+    assert ret["unclassified"] == [], ret["unclassified"]

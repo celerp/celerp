@@ -39,7 +39,7 @@ from celerp.services.auth import get_current_company_id, get_current_role, get_c
 from celerp.services.company_lock import lock_company
 from celerp.services.money import round_money
 from celerp.services.permissions import get_current_company_settings, require_permission
-from celerp.tax_regimes import tax_entries
+from celerp.tax_regimes import CHARGE_TAX_LISTS, tax_entries
 from celerp_docs.doc_money import STATED_TAXES_FIELD, line_tax_definition, list_totals
 from ui.i18n import t
 
@@ -444,7 +444,7 @@ def managed_fields(document: dict, target: BookTarget) -> dict:
         return fields
     for key, absent in _DOC_TOTALS.items():
         fields[key] = document.get(key) or absent
-    for key in ("shipping_taxes", "doc_taxes"):
+    for key in CHARGE_TAX_LISTS:
         fields[key] = _to_build(fields[key])
     fields[STATED_TAXES_FIELD] = document.get(STATED_TAXES_FIELD) or None
     if target.type == "bill":

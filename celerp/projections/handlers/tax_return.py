@@ -18,7 +18,7 @@ def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
     current = deepcopy(state)
     kind = event_type.removeprefix(PREFIX)
     marks = current.setdefault("marks", {})
-    key = f"{data.get('doc_id')}:{data.get('line_index')}"
+    key = f"{data.get('doc_id')}:{data.get('line')}"
     if kind == "prepared":
         # A later prepare never takes a filed return back to prepared.
         current.update({k: data[k] for k in ("type", "period", "start", "end", "digest", "boxes",

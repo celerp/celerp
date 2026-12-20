@@ -1680,7 +1680,7 @@ class TaxReturnCarried(BaseModel):
 
 class TaxReturnLineClassified(BaseModel):
     doc_id: str
-    line_index: int
+    line: str  # the line's stable name (its line id, else its source; returns._rows), never its position
     code_id: str
     report_tags: list[str]
     date: str
@@ -1688,14 +1688,14 @@ class TaxReturnLineClassified(BaseModel):
 
 class TaxReturnLineExcluded(BaseModel):
     doc_id: str
-    line_index: int
+    line: str  # the line's stable name (its line id, else its source; returns._rows), never its position
     reason: str
     date: str
 
 
 class TaxReturnLineUnmarked(BaseModel):
     doc_id: str
-    line_index: int
+    line: str  # the line's stable name (its line id, else its source; returns._rows), never its position
     date: str
 
 

@@ -67,7 +67,7 @@ _NO_BOX_STEPS = {
 }
 BOX_AMOUNTS = ("base", "tax")  # a box's figures
 BOX_FIELDS = ("box", "label", *BOX_AMOUNTS)  # one box as a return shows and records it
-_BOX_LINE = ("doc_id", "ref_id", "line_index", "source", "kind", "date", "memo", "entries", "base", "tax")
+_BOX_LINE = ("doc_id", "ref_id", "line_index", "line", "source", "kind", "date", "memo", "entries", "base", "tax")
 
 
 def refusal(key: str, **params) -> dict:
@@ -318,6 +318,19 @@ def _money(value: Decimal, currency: str) -> float:
     return to_stored_float(round_money(value, currency))
 
 
+def _line_ids(doc_id: str, doc: dict) -> list[str]:
+    """Each line's stable name: its own line id (document_lines; an older line without one, the
+    id fill_line_ids derives for it). A mark is kept under it, never the line's position, so it
+    decides the line it was made on through any later edit of the document (reorder, insert,
+    remove, reissue) or stops applying when that line is gone. The shipping and the document
+    taxes, one each per document, are named by their source (_sources)."""
+    from celerp.services.document_lines import fill_line_ids
+
+    held = {"line_items": doc.get("line_items") or []}
+    fill_line_ids(held, doc_id)
+    return [line["line_id"] for line in held["line_items"] if isinstance(line, dict)]
+
+
 def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]:
     """Every tax a document charges as (position, source, base, taxes), from the tax lists its
     entry books (doc_tax_lists): each line at its index, then the shipping and the document
@@ -518,12 +531,14 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
     placed, unclassified, excluded = [], [], []
     side, sign = doc_side(doc.get("doc_type")), doc_sign(doc.get("doc_type"))
     dcur, side_role = _doc_currency(doc, ret.currency), (_OUT if side == "sales" else _IN,)
+    ids = _line_ids(doc_id, doc)
     for index, source, source_base, taxes in _sources(doc, dcur):
-        mark = marks.get(f"{doc_id}:{index}")
+        line = ids[index] if index < len(ids) else source
+        mark = marks.get(f"{doc_id}:{line}")
         loose = [t for t in taxes if _unclassified(t)]
         if loose and accrual and (mark is None or mark["kind"] == "exclude"):
-            row = {"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index, "source": source,
-                   "base": _money(sign * accrual * source_base, dcur), "roles": side_role}
+            row = {"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index, "line": line,
+                   "source": source, "base": _money(sign * accrual * source_base, dcur), "roles": side_role}
             if mark is None:
                 unclassified.append({**row, "tax": _money(sign * accrual * money_total(
                     t.get("amount") or 0 for t in loose), dcur)})
@@ -540,7 +555,7 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
             if not factor:
                 continue
             base = source_base if tax.get("base") is None else to_decimal(tax["base"])
-            placed.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
+            placed.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index, "line": line,
                            "source": source, "side": side,
                            "tags": sorted(tags), "roles": _posts_to(side, tax, ret.settings),
                            "base": _money(sign * base * factor, dcur),
@@ -646,18 +661,19 @@ def _entry_rows(key: str, ref: str, offset: int, side: str | None, amounts: dict
                 marks: dict, out: tuple[list, list, list], kind: str | None = None) -> None:
     """Tax a record's entries moved on a role with no line of a document to carry it, one row per
     role at ``offset`` (output, then input), in the list its mark puts it: unclassified until the
-    user classifies it (placed under the code's report tags) or excludes it. ``side`` is the
+    user classifies it (placed under the code's report tags) or excludes it. A mark names the row
+    by its role ("entry:<role>"), never its position, which moves with the document's lines. ``side`` is the
     document's, else the role's (output tax a sale's, input tax a purchase's)."""
     placed, unclassified, excluded = out
     for role, amount in amounts.items():
-        index = offset + (0 if role == _OUT else 1)
-        row = {"doc_id": key, "ref_id": ref, "line_index": index, "source": "entry",
+        index, line = offset + (0 if role == _OUT else 1), f"entry:{role}"
+        row = {"doc_id": key, "ref_id": ref, "line_index": index, "line": line, "source": "entry",
                "side": side or ("sales" if role == _OUT else "purchase"), "date": record["day"],
                "memo": record["memo"], "entries": record["entries"], "base": 0.0,
                "tax": to_stored_float(amount), "roles": (role,), "posted": {role: to_stored_float(amount)}}
         if kind:
             row["kind"] = kind
-        mark = marks.get(f"{key}:{index}")
+        mark = marks.get(f"{key}:{line}")
         if mark is None:
             unclassified.append(row)
         elif mark["kind"] == "exclude":
@@ -1299,18 +1315,18 @@ async def mark(session, company, user_id, rtype: str, period: str, action: str, 
     found = await session.get(Projection, {"company_id": company.id, "entity_id": doc_id})
     doc = found.state if found is not None and found.entity_type == "doc" and found.state.get(
         "doc_type") in _DOC_TYPES else None
-    key = f"{doc_id}:{line_index}"
-    line = next((u for u in figures["unclassified"] if u["doc_id"] == doc_id and u["line_index"] == line_index), None)
-    marked = key in (ret.stored.get("marks") or {})
-    if doc is None and line is None and not marked:
-        refuse(404, "err_doc")
     listed = (*figures["unclassified"], *figures["excluded"], *figures["unboxed"],
               *(row for box in figures["boxes"] for row in box["lines"]))
-    ref = (doc or {}).get("ref_id") or next((row["ref_id"] for row in listed if row["doc_id"] == doc_id
-                                             and row["line_index"] == line_index and row["ref_id"]), doc_id)
+    at = [row for row in listed if row["doc_id"] == doc_id and row["line_index"] == line_index]
+    named = next((row["line"] for row in at), None)
+    key = f"{doc_id}:{named}"
+    line = next((u for u in figures["unclassified"] if u["doc_id"] == doc_id and u["line_index"] == line_index), None)
+    marked = named is not None and key in (ret.stored.get("marks") or {})
+    if doc is None and line is None and not marked:
+        refuse(404, "err_doc")
+    ref = (doc or {}).get("ref_id") or next((row["ref_id"] for row in at if row["ref_id"]), doc_id)
     if action == "unmark":
-        if not marked and any(row["doc_id"] == doc_id and row["line_index"] == line_index
-                              for row in figures["unboxed"]):
+        if not marked and any(row in figures["unboxed"] for row in at):
             raise HTTPException(status_code=422, detail=_no_box(ret, [str(ref)], "credit"))
         if not marked:
             refuse(422, "err_not_marked", line=line_index + 1, ref=ref)
@@ -1325,7 +1341,7 @@ async def mark(session, company, user_id, rtype: str, period: str, action: str, 
     if digest != figures["digest"]:
         refuse(409, "err_stale")
     event = {"classify": "line_classified", "exclude": "line_excluded", "unmark": "line_unmarked"}[action]
-    await _record(session, company, user_id, ret, event, {"doc_id": doc_id, "line_index": line_index, **data})
+    await _record(session, company, user_id, ret, event, {"doc_id": doc_id, "line": named, **data})
     await session.commit()
     ret = await resolve(session, company, rtype, period)
     return await _view(session, company.id, ret, await _compute(session, company.id, ret),

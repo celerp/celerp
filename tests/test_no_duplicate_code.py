@@ -747,6 +747,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/migration_sink.py::DocsMigrationSink.reconcile x3',
            'default_modules/celerp-docs/celerp_docs/migration_sink.py::_base_currency',
            'default_modules/celerp-docs/celerp_docs/migration_sink.py::_doc_record',
+           'default_modules/celerp-docs/celerp_docs/received.py::_figures',
            'default_modules/celerp-docs/celerp_docs/received.py::_fits x2',
            'default_modules/celerp-docs/celerp_docs/received.py::_summary x2',
            'default_modules/celerp-docs/celerp_docs/received.py::apply_received_event x2',
