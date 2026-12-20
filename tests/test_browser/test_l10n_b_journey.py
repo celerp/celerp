@@ -326,7 +326,7 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, data_dir, monke
 _JOURNEYS = {"record an original unprepared": "zzES", "rejected then accepted original": "zzPH",
              "amendment after a rejected amendment": "zzES", "amendment of a hand filing": "zzPH",
              "historical boxes": "zzPH", "historical and current figures": "zzES",
-             "reconcile then record": "zzES", "stale context": "zzPH"}
+             "reconcile then record": "zzES", "stale context": "zzPH", "duplicate reference": "zzES"}
 _RETURN_OF = {"zzES": RETURN, "zzPH": MANUAL_RETURN}
 
 
@@ -414,9 +414,10 @@ def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, da
             op = (await _shown(client, company, path))["filed"]["operation_id"]
         else:
             company = await _recorded_company(engine, client, country)
-        if journey == "amendment after a rejected amendment":
+        if journey in ("amendment after a rejected amendment", "duplicate reference"):
             baseline = await _recorded(client, company, path, "REC-1")
-            await _recorded(client, company, path, "REC-2", outcome="rejected")
+            if journey != "duplicate reference":
+                await _recorded(client, company, path, "REC-2", outcome="rejected")
         elif journey == "amendment of a hand filing":
             fingerprint = (await _recovery(client, company, path))["fingerprint"]
             body, r = await _submission(client, company, "file", path, reconciled=fingerprint)
@@ -522,6 +523,22 @@ def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, da
             assert [(b["box"], b["label"], Decimal(str(b["base"])), Decimal(str(b["tax"]))) for b in data["boxes"]] == \
                 [(b, label, Decimal(base), Decimal(tax)) for b, label, base, tax in _HISTORICAL], data["boxes"]
             assert data.get("marks") is None and [b["box"] for b in data["calculated"]] == [b["box"] for b in view["boxes"]]
+            return
+
+        if journey == "duplicate reference":
+            # The authority's reference of the accepted filing typed again: refused as the same
+            # submission with nothing written. The acknowledgement that tells the two apart is
+            # entered on the same form, sent under the same key, and records the amendment.
+            body = _fill(form, "REC-1")
+            refused = _send(tab, form)
+            assert refused.status == 409 and "REC-1" in refused.text(), (refused.status, refused.text())
+            expect(tab.locator("#global-ui-error")).to_contain_text(refused.text())
+            assert storage(company) == before, "a duplicate record wrote"
+            assert _hidden(form, "idempotency_key") == body["idempotency_key"]
+            form.locator("input[name=acknowledgement]").fill("ACK-2")
+            assert _send(tab, form).ok
+            data = _written(before, storage(company), body, identity, baseline)
+            assert data["external"].get("acknowledgement") == "ACK-2", data["external"]
             return
 
         if journey == "rejected then accepted original":
