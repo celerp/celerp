@@ -118,10 +118,6 @@
         "reference"
       ]
     },
-    "tax_return.err_record_amends": {
-      "en": "This amendment does not name the accepted filing or amendment of this return. Select Try again, then record it again.",
-      "params": []
-    },
     "tax_return.err_record_box_twice": {
       "en": "The box {box} is entered twice. Enter each box once, as it was submitted.",
       "params": [
