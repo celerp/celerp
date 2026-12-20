@@ -62,7 +62,7 @@ PINNED = {
     "celerp/compliance/obligation.py": "49fe8d52085165ed",
     "celerp/compliance/operations.py": "6660098c0e40f74b",
     "celerp/compliance/records.py": "e7d1d41661ce3959",
-    "celerp/compliance/returns.py": "ea37c85008233267",
+    "celerp/compliance/returns.py": "75885c6f650176ec",
     "celerp/compliance/scheduler.py": "c950cccc7948ebce",
     "celerp/config.py": "ac2c619a1b22e00d",
     "celerp/config_store.py": "4a148b496f94e234",

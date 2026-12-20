@@ -160,17 +160,17 @@ def _recovery_panel(ret: dict) -> FT | str:
     """A restored company's past period (``recovery``): the tax authority may hold a filing or
     amendment the backup does not, so the person checks its records, ticks the box on Mark filed
     or Amend (``_actions``), records here any submission made elsewhere, and records the answer
-    to an unanswered one in Operations. Each submission the return holds is listed."""
+    to an unanswered one in Operations. Each submission the return holds is listed with its own
+    answer: ``recovery.submissions`` ends with one position per held submission, in the same order."""
     recovery = ret.get("recovery")
     if not recovery:
         return ""
     explained = (t("tax_return.recovery_made", day=recovery["made"]) if recovery.get("made")
                  else t("tax_return.recovery_restored", day=recovery["day"]))
     held = [s for s in (ret.get("filed") or {}, *(ret.get("amendments") or [])) if s]
-    states = {s["operation"]: s["state"] for s in recovery.get("submissions") or []}
-    rows = [[s.get("date") or EMPTY, _reference(s),
-             display_enum((s.get("external") or {}).get("outcome") or states.get(s.get("operation_id")) or "",
-                          "statutory_operation") or EMPTY] for s in held]
+    sent = recovery.get("submissions") or []
+    rows = [[s.get("date") or EMPTY, _reference(s), display_enum(answer["state"] or "", "statutory_operation") or EMPTY]
+            for s, answer in zip(held, sent[len(sent) - len(held):])]
     waiting = (ret.get("authority") or {}).get("state") == "outcome_unknown"
     return Div(
         P(explained, cls="hint"),

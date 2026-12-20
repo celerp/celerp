@@ -2275,8 +2275,11 @@ async def test_the_newest_recorded_submission_counts_whichever_writer_recorded_e
 # (accepted, rejected, or not answered yet). zzES 303 has a return transport (the hand writers
 # switch it off for their write), zzPH 2550Q is filed by hand. With ``after`` the earlier
 # submission amends an accepted recorded filing, so it is an amendment; without, it is the filing.
-# A pair whose newest submission is made by hand is also read again after the company is
-# restored from its own backup (``again``). Oracle: the return page (authority, submitted,
+# Every pair that stores its newest submission is also read again after the company is restored
+# from its own backup (``again``): a restore is itself a writer (``end_unsent``: a submission the
+# authority rejected through an operation is dropped, an unanswered one is carried as the copy's
+# own operation, an answered one keeps its answer), and afterwards every operation a stored
+# submission names is held by the copy or carries its answer. Oracle: the return page (authority, submitted,
 # fileable, amendable), the doors it offers and refuses, and what the next submission the module
 # sends cites as ``previous`` and ``accepted``; a pair the product refuses asserts the refusal.
 _WRITERS = {"zzES": ("hand", "recorded hand", "recorded transport", "transport"), "zzPH": ("hand", "recorded hand")}
@@ -2292,7 +2295,7 @@ def _submitters(country: str) -> list[tuple[str, str]]:
 _PAIR_GRID = [(country, after, earlier, newest, again)
               for country in _WRITERS for after in (False, True)
               for earlier in _submitters(country) for newest in _submitters(country)
-              for again in ((False, True) if newest[0] == "hand" and earlier != ("transport", "none") else (False,))]
+              for again in ((False, True) if earlier != ("transport", "none") else (False,))]
 
 
 def _pair_id(cell) -> str:
@@ -2353,7 +2356,10 @@ def _answers_shown(view: dict) -> list[str]:
     from fasthtml.common import to_xml
     from ui.routes.tax_returns import _recovery_panel
 
-    table = re.search(r"<table.*?</table>", to_xml(_recovery_panel(view)), re.S).group(0)
+    panel = to_xml(_recovery_panel(view))
+    if "empty-state-msg" in panel:  # the return holds no submission
+        return []
+    table = re.search(r"<table.*?</table>", panel, re.S).group(0)
     rows = [re.findall(r"<td[^>]*>(.*?)</td>", row, re.S) for row in re.findall(r"<tr[^>]*>(.*?)</tr>", table, re.S)]
     return [html.unescape(re.sub(r"<[^>]+>", "", row[2])).strip() for row in rows if row]
 
@@ -2361,7 +2367,8 @@ def _answers_shown(view: dict) -> list[str]:
 def _answer_shown(writer: str, answer: str) -> str:
     from ui.components.table import EMPTY, display_enum
 
-    return EMPTY if writer == "hand" else display_enum("pending" if answer == "none" else answer, "statutory_operation")
+    shown = {"none": "pending", "carried": "outcome_unknown"}.get(answer, answer)
+    return EMPTY if writer == "hand" else display_enum(shown, "statutory_operation")
 
 
 @pytest.mark.parametrize("country,after,earlier,newest,again", _PAIR_GRID, ids=[_pair_id(c) for c in _PAIR_GRID])
@@ -2401,15 +2408,32 @@ async def test_the_newest_submission_decides_where_the_return_stands(
     if newest[0] == "hand":
         assert stored.get("operation_id") is None and stored.get("external") is None, stored
     written.append((*newest, kind, stored["operation_id"], "REF-2"))
+    # The submissions the return holds: a filing another filing replaced is no longer held.
+    held = [w for i, w in enumerate(written) if not (w[2] == "filed" and any(x[2] == "filed" for x in written[i + 1:]))]
     if again:
         company = await _return_copy(real_engine, real_client, company, country=country)
+        # A restore drops a submission the authority rejected through an operation as never made,
+        # and carries an unanswered one as the copy's own operation, still waiting for its answer.
+        held = [w for w in held if not (w[0].endswith("transport") and w[1] == "rejected")]
+        view = (await real_client.get(path, headers=company["headers"])).json()
+        copied = [s for s in (view["filed"] or {}, *(view["amendments"] or [])) if s]
+        carried = {s["restored_from"]: s["operation_id"] for s in copied if s.get("restored_from")}
+        held = [(w, "carried", k, carried[o], ref) if a == "none" and w == "transport" else (w, a, k, o, ref)
+                for w, a, k, o, ref in held]
+        async with real_engine.connect() as c:
+            own = set((await c.execute(text(
+                "SELECT DISTINCT operation_id FROM statutory_operations WHERE company_id=:c"),
+                {"c": company["company_id"]})).scalars())
+        assert all(str(s["operation_id"]) in {str(o) for o in own}
+                   or (s.get("authority") or {}).get("state") in ("accepted", "rejected")
+                   for s in copied if s.get("operation_id")), copied
 
-    writer, answer, _, operation_id, reference = written[-1]
-    open_newest = (writer, answer) == ("transport", "none")
-    stands = kind == "amended" or answer != "rejected"
+    writer, answer, kind, operation_id, reference = held[-1] if held else (None, None, "filed", None, None)
+    open_newest = writer == "transport" and answer in ("none", "carried")
+    stands = bool(held) and (kind == "amended" or answer != "rejected")
     view = (await real_client.get(path, headers=company["headers"])).json()
     authority = view["authority"]
-    if writer == "hand":
+    if writer in ("hand", None):
         assert authority is None, authority
     else:
         assert (authority or {}).get("operation") == operation_id, authority
@@ -2419,10 +2443,7 @@ async def test_the_newest_submission_decides_where_the_return_stands(
     assert (view["submitted"], view["fileable"], view["amendable"]) == (stands, not stands, stands and not open_newest), (
         view["status"], authority, view["refusal"])
 
-    # Each submission the return holds shows its own answer: a filing another filing replaced, and
-    # one rejected through an operation before a restore, are no longer held.
-    held = [w for i, w in enumerate(written) if not (w[2] == "filed" and any(x[2] == "filed" for x in written[i + 1:]))
-            and not (again and w[0].endswith("transport") and w[1] == "rejected")]
+    # Each submission the return holds shows its own answer.
     assert _answers_shown(view) == [_answer_shown(w, a) for w, a, *_ in held], view["recovery"]
 
     reconciled = (await _recovery(real_client, company, path))["fingerprint"]
@@ -2439,10 +2460,9 @@ async def test_the_newest_submission_decides_where_the_return_stands(
     assert r.status_code == 200, r.text[:300]
     if country == "zzPH":
         return
-    # A restore drops a submission the authority rejected through an operation as never made.
-    kept = [w for w in written if not (again and w[0].endswith("transport") and w[1] == "rejected")]
-    cites = [_expected_cite(w, a, o, ref) for w, a, _, o, ref in kept]
-    accepted = next((c for c in reversed(cites) if c["state"] == "accepted"), None)
+    # A filing another filing replaced was rejected, so it is neither the newest nor the accepted one.
+    cites = [_expected_cite(w, a, o, ref) for w, a, _, o, ref in held] or [None]
+    accepted = next((c for c in reversed(cites) if c and c["state"] == "accepted"), None)
     async with real_engine.connect() as c:
         sent = json.loads((await c.execute(text(
             "SELECT request FROM statutory_operations WHERE company_id=:c AND series LIKE 'return:%' "

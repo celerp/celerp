@@ -142,27 +142,33 @@ async def _sent(session, company_id, entity: str, stored: dict) -> list[dict]:
     first each ``return`` operation of the company no stored submission names (a rejected filing
     another filing replaced), then each stored submission in its order (filed, then amendments),
     each read once: its operation at its newest state where the company holds it, else the answer
-    the return keeps for it (a restored company: ``end_unsent``), else, for one made elsewhere and
-    recorded with no operation, the answer the person stated."""
+    the return keeps for it (a restored company: ``end_unsent`` carries every unanswered one as an
+    operation the company holds, so an operation is never without one), else, for one made
+    elsewhere and recorded with no operation, the answer the person stated, else (filed or
+    amended by hand, sent by no operation) no answer (``state`` None)."""
     live = {o.operation_id: _answer(await operations.newest(session, company_id, o.operation_id))
             for o in await operations.for_document(session, company_id, entity) if o.kind == "return"}
-    submissions = [s for s in (stored.get("filed") or {}, *(stored.get("amendments") or [])) if s]
+    submissions = _submissions(stored)
     named = {s.get("operation_id") for s in submissions}
     sent = [answer for operation, answer in live.items() if operation not in named]
     for s in submissions:
         if s.get("operation_id") in live:
             sent.append(live[s["operation_id"]])
-        elif s.get("operation_id") and s.get("authority"):
+        elif s.get("operation_id"):
             sent.append(s["authority"])
-        elif not s.get("operation_id") and s.get("external"):
+        elif s.get("external"):
             sent.append({"operation": None, "state": s["external"]["outcome"], "message": "",
                          "ids": {"reference": s["external"]["reference"]}})
+        else:
+            sent.append({"operation": None, "state": None, "message": "", "ids": {}})
     return sent
 
 
 async def _authority(session, company_id, entity: str, stored: dict) -> dict | None:
-    """Where the return's newest submission stands with the authority, or None when none was sent."""
-    return next(reversed(await _sent(session, company_id, entity, stored)), None)
+    """Where the return's newest submission stands with the authority, or None when none was
+    sent or the newest was filed or amended by hand (no answer: an older one never shows through it)."""
+    newest = next(reversed(await _sent(session, company_id, entity, stored)), None)
+    return newest if newest and newest["state"] is not None else None
 
 
 async def answered(session, company, operation_id: str, actor=None) -> None:
@@ -192,7 +198,7 @@ async def end_unsent(session, company) -> None:
         .order_by(Projection.entity_id))).all()
     today = business_today((company.settings or {}).get("timezone")).isoformat()
     for entity, state in rows:
-        submissions = [s for s in (state.get("filed") or {}, *(state.get("amendments") or [])) if s.get("operation_id")]
+        submissions = [s for s in _submissions(state) if s.get("operation_id")]
         for s in submissions:
             if (s.get("authority") or {}).get("state") in SUBMITTED:
                 continue
