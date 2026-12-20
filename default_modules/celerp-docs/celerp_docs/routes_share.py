@@ -45,7 +45,7 @@ from celerp.schemas.numbers import within_money_limit
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import end_before_waiting, lock_company
 from celerp.services.money import document_line_amount, round_money, to_decimal, to_float, to_stored_float
-from celerp.services.permissions import get_current_company_settings, require_permission
+from celerp.services.permissions import require_permission
 from celerp.services.outbound_url import validate_public_base_url
 from celerp.output.doc_print import (
     IMPORT_ACCEPT_URL, INVOICE_LAYOUT_DOC_TYPES,
@@ -879,46 +879,23 @@ async def import_bundle_upload(
     return await _import_bundle(bundle, company_id, user.id, session, None)
 
 
-def _purchase_codes(document: dict, company_settings: dict) -> None:
-    """Give each received tax, on a line, the shipping or the document (doc_tax_lists), the
-    company's one purchase tax code that charges the same tax on the issue date: the same rate,
-    a 0% rate too, under the VAT category the file states, on the same share of the amount
-    (matching_tax, en16931.categories_of), so the bill books under that code. A tax no purchase
-    code charges that way, or several do, keeps the supplier's category as its code and no code
-    id, for the user to pick one: VAT the supplier charged is never booked under a reverse charge
-    code at the same rate, nor a tax on part of the shipping under a code on all of it."""
-    from celerp.exchange.en16931 import categories_of
-    from celerp.localization.taxcodes import tax_share
-    from celerp.tax_regimes import line_tax, matching_tax, side_taxes, tax_day, taxes_for
-
-    day = tax_day(document, company_settings.get("timezone"))
-    codes = taxes_for(side_taxes(company_settings, "bill"), "bill")
-    for taxes in doc_tax_lists(document):
-        for i, tax in enumerate(taxes if isinstance(taxes, list) else []):
-            if not isinstance(tax, dict):
-                continue
-            match = matching_tax(codes, "", float(tax.get("rate") or 0), day,
-                                 categories_of(str(tax.get("code") or "")), tax_share(tax.get("base_fraction")))
-            if match is not None:
-                taxes[i] = line_tax(match, day, "purchase")
-
-
-def einvoice_document(invoice, company_settings: dict) -> dict:
+def einvoice_document(invoice) -> dict:
     """The document a received e-invoice files as: its terms checked (en16931.check), then the
     shared-bundle allowlist and money computed once from the net each line states (BT-131,
     already bound by the check), so the bill owes what the supplier asks; a shared bundle's lines
     are recomputed, an e-invoice's are not. The recompute is held to the file within the check's
-    tolerance; then each rate takes the tax the file states, each line tax the company's purchase
-    code (_purchase_codes), and the money is computed as the booking computes it. The document
-    returned is held to the file exactly (check_recomputed booked). Raises en16931.Unreadable
-    naming the term a file fails."""
+    tolerance; then each rate takes the tax the file states and the money is computed as the
+    booking computes it. Each tax keeps the supplier's declaration (its category as its code, its
+    rate and share): the company's own code is picked when the document is booked
+    (received.classified), so a later change to the company's codes never changes what was
+    received. The document returned is held to the file exactly (check_recomputed booked).
+    Raises en16931.Unreadable naming the term a file fails."""
     from celerp.exchange import en16931
 
     en16931.check(invoice)
     document = _sanitize_bundle_doc(en16931.to_document(invoice), stated_nets=True)
     en16931.check_recomputed(invoice, document)
     document[STATED_TAXES_FIELD] = stated_tax_groups(document, en16931.stated_tax(invoice))
-    _purchase_codes(document, company_settings)
     document.update(document_money(document, document["line_items"], invoice.currency, keep_unrated_tax=False))
     en16931.check_recomputed(invoice, document, booked=True)
     return document
@@ -930,7 +907,6 @@ async def import_einvoice(
     company_id: _uuid.UUID = Depends(get_current_company_id),
     _: None = require_permission("edit_documents"),
     user=Depends(get_current_user),
-    company_settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> Response:
     """File a received EN 16931 e-invoice (multipart field ``file``) under Received with the
@@ -947,7 +923,7 @@ async def import_einvoice(
         filename = (upload.filename or "e-invoice.xml")[:_MAX_STR]
     try:
         invoice = read(raw)
-        document = einvoice_document(invoice, company_settings)
+        document = einvoice_document(invoice)
     except en16931.Unreadable as exc:
         raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=exc.refusal))
     # Checked as the document it books as (a bill, or a supplier credit note): refused here, with

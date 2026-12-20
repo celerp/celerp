@@ -51,7 +51,7 @@ def _door(fmt, invoice):
     from celerp_docs.routes_share import einvoice_document
     wire = {"ubl": ubl, "cii": cii}[fmt]
     parsed = wire.read(wire.write(invoice))
-    return parsed, einvoice_document(parsed, {})
+    return parsed, einvoice_document(parsed)
 
 
 def _as_booked(invoice, document):
@@ -182,21 +182,30 @@ def test_an_own_document_stored_at_a_total_its_lines_do_not_reach_is_refused_at_
     assert "BT-112" in str(refused.value.params), refused.value.params
 
 
-def test_the_door_holds_the_document_to_the_file_after_the_purchase_codes(monkeypatch):
-    """The exit check runs on the document the import files, after each line tax takes the company's
-    purchase code: a code that would book a line at another rate is refused naming the taxable amount
-    the rate loses (BT-116), never filed."""
-    from celerp.exchange import en16931
-    from celerp_docs import routes_share
-    real = routes_share._purchase_codes
+def test_a_received_document_books_no_code_that_would_change_its_figures(monkeypatch):
+    """The door files each tax as the supplier declared it, with no company code; booking picks the
+    code (received.classified) only while the document still computes the figures it was received
+    with: a code that would book a line at another rate leaves that tax uncoded, the figures the
+    file's, and the received document itself unchanged."""
+    import copy
 
-    def other_rate(document, settings):
-        real(document, settings)
-        document["line_items"][0]["taxes"][0]["rate"] = 10.0
+    from celerp import tax_regimes
+    from celerp_docs.received import classified
+    invoice, document = _door("ubl", _combined("EUR", "0.01", True, True))
+    assert all(not tax.get("code_id") for li in document["line_items"] for tax in li["taxes"])
+    received = copy.deepcopy(document)
 
-    monkeypatch.setattr(routes_share, "_purchase_codes", other_rate)
-    with pytest.raises(en16931.Unreadable, match="BT-116"):
-        _door("ubl", _combined("EUR", "0.01", True, True))
+    def at(rate):
+        return lambda code, day, side: {"code": "IVA", "code_id": "c1", "rate": rate, "category": "standard",
+                                        "order": 0, "is_compound": False, "amount": 0}
+
+    monkeypatch.setattr(tax_regimes, "matching_tax", lambda *a, **k: {"id": "c1"})
+    monkeypatch.setattr(tax_regimes, "line_tax", at(5.5))
+    taken = classified(document, {})
+    assert {tax.get("code_id") for li in taken["line_items"] for tax in li["taxes"]} == {"c1"}
+    monkeypatch.setattr(tax_regimes, "line_tax", at(10.0))
+    held = classified(document, {})
+    assert held == document == received
 
 
 def test_the_exit_check_reads_the_bases_of_every_tax_list_the_document_holds():

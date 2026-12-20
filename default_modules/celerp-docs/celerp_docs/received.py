@@ -20,6 +20,7 @@ equal to the current revision is a no-op.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import uuid as _uuid
@@ -343,11 +344,22 @@ def _tax_rate(taxes) -> float | None:
     return sum(float(t.get("rate") or 0) for t in tax_entries(taxes)) or None
 
 
+def _to_build(taxes):
+    """A received document's taxes as a draft write takes them: a tax under a company code as its
+    code_id, for the writer to build from the code (build_line_taxes), one with no code as the
+    supplier declared it."""
+    if not isinstance(taxes, list):
+        return taxes
+    return [{"code_id": tax["code_id"]} if isinstance(tax, dict) and tax.get("code_id") else tax for tax in taxes]
+
+
 def _lines(document: dict, kind: str) -> list[dict]:
     fields = _LIST_LINE_FIELDS if kind == "list" else _DOC_LINE_FIELDS
     out = []
     for li in document.get("line_items") or []:
         line = {k: li[k] for k in fields if li.get(k) is not None}
+        if "taxes" in line:
+            line["taxes"] = _to_build(line["taxes"])
         if kind == "list":
             entries, rate = line_tax_definition(li)
             if entries:
@@ -355,6 +367,65 @@ def _lines(document: dict, kind: str) -> list[dict]:
             elif rate:
                 line["tax_rate"] = float(rate)
         out.append(line)
+    return out
+
+
+def _figures(document: dict) -> tuple:
+    """What a document's taxes make of its money: the totals and each tax's rate, base and
+    amount over every tax list it holds."""
+    from celerp.tax_regimes import doc_tax_lists
+    from celerp_docs.doc_money import document_money
+
+    doc = copy.deepcopy(document)
+    money = document_money(doc, doc.get("line_items") or [], doc.get("currency"), keep_unrated_tax=False)
+    doc.update(money)
+    totals = {k: v for k, v in money.items() if not isinstance(v, list)}
+    return totals, [[(tax.get("rate"), tax.get("base"), tax.get("amount")) for tax in tax_entries(taxes)]
+                    for taxes in doc_tax_lists(doc)]
+
+
+def classified(document: dict, settings: dict) -> dict:
+    """The received document as it books today: each tax the supplier declared (its category as
+    its code, its rate and share), on a line, the shipping or the document, under the company's
+    one purchase code that charges the same tax on the issue date: the same rate, a 0% rate too,
+    under the category the file states, on the same share of the amount (matching_tax,
+    en16931.categories_of). A code is taken only when it charges the tax as declared: never a
+    compound code (a declared tax is charged on the amount alone), and only while the document
+    still computes the figures it was received with (its groups, tax, total and what is withheld),
+    so a code made compound, withholding, or otherwise charging differently books nothing apart
+    from the file. A tax no
+    code charges that way, or several do, keeps the supplier's category and no code id, for the
+    user to pick on the draft. Only a document read from an e-invoice states its groups
+    (STATED_TAXES_FIELD) and its taxes' categories; a shared document's taxes are the sender's
+    names and rates, booked as they are. The received document itself is never changed."""
+    from celerp.exchange.en16931 import categories_of
+    from celerp.localization.taxcodes import tax_share
+    from celerp.tax_regimes import doc_tax_lists, line_tax, matching_tax, side_taxes, tax_day, taxes_for
+
+    if not document.get(STATED_TAXES_FIELD):
+        return document
+    declared = _figures(document)
+    out = copy.deepcopy(document)
+    day = tax_day(out, settings.get("timezone"))
+    codes = taxes_for(side_taxes(settings, "bill"), "bill")
+    for taxes in doc_tax_lists(out):
+        for i, tax in enumerate(taxes if isinstance(taxes, list) else []):
+            if not isinstance(tax, dict):
+                continue
+            match = matching_tax(codes, "", float(tax.get("rate") or 0), day,
+                                 categories_of(str(tax.get("code") or "")), tax_share(tax.get("base_fraction")))
+            if match is None:
+                continue
+            snapshot = line_tax(match, day, "purchase")
+            if snapshot.get("is_compound"):
+                continue
+            taxes[i] = snapshot
+            try:
+                held = _figures(out) == declared
+            except HTTPException:
+                held = False
+            if not held:
+                taxes[i] = tax
     return out
 
 
@@ -373,6 +444,8 @@ def managed_fields(document: dict, target: BookTarget) -> dict:
         return fields
     for key, absent in _DOC_TOTALS.items():
         fields[key] = document.get(key) or absent
+    for key in ("shipping_taxes", "doc_taxes"):
+        fields[key] = _to_build(fields[key])
     fields[STATED_TAXES_FIELD] = document.get(STATED_TAXES_FIELD) or None
     if target.type == "bill":
         for key in _BILL_FIELDS:
@@ -447,7 +520,8 @@ async def book(session: AsyncSession, company_id, rid: str, *, role: str, settin
     """Create our own draft from a received document, at most once.
 
     The draft is made through the canonical create path for its kind, and the
-    version recorded is that create event's own id. The draft and the booked marker
+    version recorded is the draft's own last event: the create, or the attach of the file the
+    document was read from. The draft and the booked marker
     commit together, under the company lock the booking judged under. A document
     read from a file (an e-invoice) gives the draft its own copy of that file,
     tagged "original"; a file no longer in storage books the draft without it."""
@@ -469,7 +543,8 @@ async def book(session: AsyncSession, company_id, rid: str, *, role: str, settin
             document = state.get("document") or {}
             if (reason := unrepresentable(document, target)) is not None:
                 raise HTTPException(status_code=422, detail=reason)
-            fields = {k: v for k, v in managed_fields(document, target).items() if v is not None}
+            fields = {k: v for k, v in managed_fields(classified(document, settings), target).items()
+                      if v is not None}
             common = {"status": "draft", "source_received_id": rid, "idempotency_key": f"book:{rid}:{company_id}"}
             if target.kind == "list":
                 created = await create_list_record(
@@ -483,29 +558,33 @@ async def book(session: AsyncSession, company_id, rid: str, *, role: str, settin
                     company_id, role, settings, user, session, commit=False, origin="shared_document",
                     stated_taxes=stated,
                 )
+            version = created["event_id"]
             if state.get("original"):
-                await _attach_original(session, company_id, store, state["original"], created["id"], rid, user)
+                attached = await _attach_original(session, company_id, store, state["original"], created["id"], rid,
+                                                  user)
+                version = attached.id if attached is not None else version
             await _emit(session, company_id, rid, "received_doc.booked", {
                 "target_id": created["id"],
                 "target_kind": target.kind,
                 "target_type": target.type,
                 "revision_seq": state["current_seq"],
                 "revision_digest": state["current_digest"],
-                "target_version": created["event_id"],
+                "target_version": version,
             }, user, f"{rid}:booked:{company_id}")
     return {"id": created["id"], "kind": target.kind}
 
 
 async def _attach_original(session: AsyncSession, company_id, store, original: dict, doc_id: str, rid: str,
-                           user) -> None:
-    """Attach to the draft ``doc_id`` its own copy of the file a received document was read from."""
+                           user):
+    """Attach to the draft ``doc_id`` its own copy of the file a received document was read from;
+    the attach event, which is the draft's version after it, or None when the file is gone."""
     from celerp.services.attachments import MAX_FILE_BYTES, attach_file, get_backend
 
     content = await get_backend().read_stored(str(company_id), original["id"], original["mime"], MAX_FILE_BYTES)
     if not content:
-        return
+        return None
     meta = await store.file(content, original["filename"], original["mime"])
-    await attach_file(session, company_id, "doc", doc_id, meta, user.id, document_tag="original",
+    return await attach_file(session, company_id, "doc", doc_id, meta, user.id, document_tag="original",
                       idempotency_key=f"book:{rid}:original:{company_id}")
 
 
@@ -544,7 +623,7 @@ async def update_draft(session: AsyncSession, company_id, rid: str, *, role: str
             if status != UPDATE_AVAILABLE:
                 raise HTTPException(status_code=409, detail=t(_NOT_UPDATABLE.get(status, "documents.err_book_first")))
             kind = BookTarget(booked["target_kind"], booked["target_type"])
-            wanted = managed_fields(state.get("document") or {}, kind)
+            wanted = managed_fields(classified(state.get("document") or {}, settings), kind)
             current = target.state or {}
             changed = {k: {"old": current.get(k), "new": v} for k, v in wanted.items() if current.get(k) != v}
             version = booked["target_version"]

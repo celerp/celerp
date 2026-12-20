@@ -15,7 +15,7 @@ OWN = [("EUR", 0.5, 219.15, 33.33), ("JPY", 0.5, 263, 5), ("EUR", 3, 0.35, 12.5)
 
 def _door(invoice):
     from celerp_docs.routes_share import einvoice_document
-    return einvoice_document(invoice, {})
+    return einvoice_document(invoice)
 
 
 def _assert_as_stated(invoice, document):

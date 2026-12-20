@@ -27,7 +27,7 @@ def _door(fmt, invoice):
     from celerp_docs.routes_share import einvoice_document
     wire = {"ubl": ubl, "cii": cii}[fmt]
     invoice = wire.read(wire.write(invoice))
-    return invoice, einvoice_document(invoice, {})
+    return invoice, einvoice_document(invoice)
 
 
 @pytest.mark.parametrize("fmt", ["ubl", "cii"])

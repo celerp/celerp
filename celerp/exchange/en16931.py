@@ -235,7 +235,7 @@ def exported(doc: dict, doc_id: str) -> Invoice:
         _close("BT-110", invoice.tax_total, money_total(sub.tax for sub in invoice.tax_subtotals), ZERO,
                _what("breakdown"))
         check(invoice)
-        einvoice_document(invoice, {})
+        einvoice_document(invoice)
     except _GroupTaxOverUnit as exc:
         raise Unexportable("err_group_tax_rounding", doc_id=doc_id) from exc
     except Unreadable as exc:

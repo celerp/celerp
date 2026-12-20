@@ -47,7 +47,7 @@ def _booked(wire, invoice) -> dict:
     from celerp_docs.routes_share import einvoice_document
 
     en16931.check(invoice)  # the file is a valid EN 16931 invoice
-    return einvoice_document(wire.read(wire.write(invoice)), {})
+    return einvoice_document(wire.read(wire.write(invoice)))
 
 
 PLACED = {

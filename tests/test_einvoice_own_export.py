@@ -38,7 +38,7 @@ def _round_trips(state) -> list[str]:
     for fmt in (ubl, cii):
         back = fmt.read(fmt.write(invoice))
         try:
-            document = einvoice_document(back, {"currency": state["currency"]})
+            document = einvoice_document(back)
         except en.Unreadable as exc:
             wrong.append(f"{fmt.__name__} refused: {exc}")
             continue

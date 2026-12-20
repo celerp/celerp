@@ -552,3 +552,55 @@ async def test_wayout(client, session, change):
     await _stored(client, auth, rid)
     r3 = await client.post(f"/docs/received/{rid}/book", headers=auth["headers"])
     assert first == 200, f"first booking refused {first}; after re-import {r3.status_code}"
+
+
+# A code changed after receipt so that its snapshot would charge the declared tax differently is no
+# match: the tax books uncoded on the bill draft for the person to pick, the groups the file's. A
+# new calculation order alone charges a tax on the amount as before, so the code is still taken.
+_RECODED = {
+    "compound": ({"is_compound": True}, None),
+    "compound_reordered": ({"is_compound": True, "default_order": 3}, None),
+    "reordered": ({"default_order": 3}, "IVA 21"),
+}
+
+
+@pytest.mark.parametrize("change", list(_RECODED))
+async def test_a_code_that_would_charge_the_declared_tax_differently_books_it_uncoded(client, session, change):
+    from test_helpers import save_taxes
+
+    auth = await zz_company(client, session, "zzES", "EUR")
+    saved = await codes(client, auth, _CHANGED_ROWS, "purchase")
+    rid = await _imported(client, auth, _written("ubl", _MIXED))
+    fields, under = _RECODED[change]
+    rows = [{**r, **fields} if r["name"] == "IVA 21" else r for r in saved.values()]
+    r = await save_taxes(client, auth["headers"], rows, "purchase")
+    assert r.status_code == 200, r.text
+    bill = await _book(client, auth, rid)
+    standard = [t for li in bill["line_items"] for t in li["taxes"] if _letter(t) == "S"]
+    assert standard and all(t.get("code_id") == (saved[under]["id"] if under else None) for t in standard), standard
+    assert all(not t.get("is_compound") for t in standard), standard
+    assert _booked_groups(bill) == _source_groups(_MIXED)
+    assert D(str(bill["total"])) == _MIXED.payable
+    _uncoded_claim_nothing(bill)
+
+
+async def test_a_sender_revision_after_a_code_rename_updates_the_draft_under_the_renamed_code(client, session):
+    """A booked draft follows the sender's revision after the matching code was renamed: the update
+    goes through, the groups the revision's, each tax under the code as it is named today."""
+    from test_helpers import save_taxes
+
+    auth = await zz_company(client, session, "zzES", "EUR")
+    saved = await codes(client, auth, _CHANGED_ROWS, "purchase")
+    rid = await _imported(client, auth, _written("ubl", _MIXED))
+    await _book(client, auth, rid)
+    r = await save_taxes(client, auth["headers"], _changed(saved, "rename"), "purchase")
+    assert r.status_code == 200, r.text
+    revised = _invoice((S21, ("120.00", "E", 0), ("50.00", "Z", 0)), charges=(("10.00", "E", 0),))
+    await _import(client, auth, _written("ubl", revised))
+    r = await client.post(f"/docs/received/{rid}/update-draft", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    bill = ok(await client.get(f"/docs/{r.json()['id']}", headers=auth["headers"]))
+    assert _booked_groups(bill) == _source_groups(revised)
+    assert D(str(bill["total"])) == revised.payable
+    names = {t.get("code") for li in bill["line_items"] for t in li["taxes"] if t.get("code_id")}
+    assert names == {"IVA 21 (compras)", "Exento (compras)"}, names
