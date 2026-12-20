@@ -225,7 +225,7 @@ def _reference(submission: dict, answer: dict) -> str:
 def _box_row(box: dict) -> FT:
     """One box of the record form, every field editable, removable."""
     heads = (t("tax_return.th_box"), t("th.label"), t("tax_return.th_base"), t("tax_return.th_tax"))
-    return Tr(*[Td(Input(type="text", name=k, value=box.get(k, ""), required=k != "label", aria_label=h,
+    return Tr(*[Td(Input(type="text", name=k, value=box.get(k, ""), aria_label=h,
                          cls="form-input form-input--sm", **({"inputmode": "decimal"} if k in ("base", "tax") else {})),
                    cls=NUM if k in ("base", "tax") else None) for k, h in zip(_BOX_FIELDS, heads)],
               Td(Button(t("btn.remove"), type="button", data_box_remove="", onclick="this.closest('tr').remove()",
@@ -240,7 +240,8 @@ def _record_form(ret: dict, typed: list[dict] | None = None) -> FT:
     recovered period shown (``reconciled``). The day, the reference and the answer, and either
     the box figures submitted then (the current ones filled in to edit, boxes added or removed
     for a return of another box set; ``typed`` instead when a refused record carried them) or
-    the confirmation that they were the figures shown (``figures_confirmed`` with their ``digest``)."""
+    the confirmation that they were the figures shown (``figures_confirmed`` with their ``digest``).
+    A form that comes back with what was typed stays open, so the person sees it kept."""
     path = _return_path(ret["type"], ret["period"])
     recovery = ret["recovery"]
     submitted = bool(ret.get("submitted"))
@@ -269,7 +270,8 @@ def _record_form(ret: dict, typed: list[dict] | None = None) -> FT:
         Button(t("tax_return.record_add_box"), type="button", data_box_add="", onclick=add,
                cls="btn btn--secondary btn--sm"),
         Button(t("tax_return.record_title"), type="submit", cls="btn btn--primary btn--sm"),
-        hx_post=f"{path}/record", hx_target="#tax-return", hx_swap="outerHTML", cls="form-stack"))
+        hx_post=f"{path}/record", hx_target="#tax-return", hx_swap="outerHTML", cls="form-stack"),
+        open=typed is not None)
 
 
 def _boxes(ret: dict, cur: str, box: dict | None) -> FT:

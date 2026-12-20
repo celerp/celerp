@@ -30,10 +30,11 @@ from test_l10n_c_backup_lifecycle import (_IDENTITY, MANUAL_RETURN, NIF, RETURN,
 from test_l10n_c_issuance import _authority  # noqa: F401 (fixture)
 from test_l10n_tax_returns import _old_invoice, _path, day, end, period
 from test_migration_lifecycle import _member_token
+
 from celerp.compliance import RETURNS_PATH
 from ui.i18n import t
 
-from .conftest import set_session_cookies
+from .conftest import htmx_idle, set_session_cookies
 from .test_from_items_tax_e2e import _seed_demo_items
 
 pytestmark = pytest.mark.browser
@@ -365,7 +366,7 @@ def _fill(form, reference: str, outcome: str = "accepted", day: str | None = Non
 def _send(tab, form):
     with tab.expect_response(lambda r: r.url.endswith("/record") and r.request.method == "POST") as answer:
         form.locator("button[type=submit]").click()
-    tab.wait_for_load_state("networkidle")
+    htmx_idle(tab)
     return answer.value
 
 
@@ -444,9 +445,9 @@ def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, da
             row.locator("input[name=reference]").fill("AUTH-1")
             with tab.expect_response(lambda r: r.url.endswith(f"/{op}/outcome")) as answered:
                 row.locator("button[type=submit]").click()
-            assert answered.value.status == 200
+            assert answered.value.ok, answered.value.status
             after = storage(company)
-            assert [o[:2] for o in after["operations"] if o[0] == op][-1:] == [(op, "rejected")], after["operations"]
+            assert [(o[0], o[2]) for o in after["operations"] if o[0] == op][-1:] == [(op, "rejected")], after["operations"]
             tab.goto(f"{ui_server}{page_path}", wait_until="domcontentloaded")
             view = shown(company)
 
