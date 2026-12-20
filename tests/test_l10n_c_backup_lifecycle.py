@@ -3375,8 +3375,9 @@ async def test_every_record_refusal_is_answered_on_the_return_page(
         assert {k: kept.get(k) for k in ("reference", "acknowledgement", "outcome", "submitted_on", FIELD)} == {
             "reference": ["REC-7"], "acknowledgement": ["ACK-7"], "outcome": ["rejected"],
             "submitted_on": [business_today(None).isoformat()], FIELD: sent[FIELD]}, kept
-        assert ("figures_confirmed" in kept) == confirm, kept
-        r = await _record_page(company, path, kept)
+        # A confirmation is of the figures shown: the figures moved, so it is given again on the new ones.
+        assert "figures_confirmed" not in kept, kept
+        r = await _record_page(company, path, {**kept, **({"figures_confirmed": ["1"]} if confirm else {})})
         assert r.status_code == 200 and not _said(r, key), (r.status_code, r.text[:300])
         assert _holds(await _storage(real_engine, cid, path), "ACK-7"), "the re-rendered form was not recorded"
         return

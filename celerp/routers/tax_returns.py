@@ -19,6 +19,7 @@ from celerp.compliance.answers import SUBMITTED
 from celerp.db import get_session
 from celerp.downloads import content_disposition
 from celerp.models.company import Company
+from celerp.schemas.numbers import ExactAmount
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.business_time import business_today
 from celerp.services.company_lock import locked_company
@@ -60,8 +61,8 @@ class Amend(Submission):
 class BoxFigures(BaseModel):
     box: str = Field(min_length=1, max_length=64)
     label: str = Field(default="", max_length=500)
-    base: str = Field(min_length=1, max_length=40)
-    tax: str = Field(min_length=1, max_length=40)
+    base: ExactAmount
+    tax: ExactAmount
 
 
 class External(Keyed):
@@ -81,6 +82,13 @@ class External(Keyed):
     figures_confirmed: bool = False
     digest: str | None = Field(default=None, min_length=1, max_length=128)
     reconciled: str = Field(min_length=1, max_length=64)
+
+
+# The stated fields are the ones the return page forwards (returns.RECORD_FIELDS); a field added
+# to one and not the other stops the app at start rather than being dropped on the way.
+if set(External.model_fields) - set(Keyed.model_fields) - {"boxes", "figures_confirmed", "digest"} != set(
+        returns.RECORD_FIELDS):
+    raise RuntimeError("External's stated fields differ from returns.RECORD_FIELDS")
 
 
 class LineRef(Digest):

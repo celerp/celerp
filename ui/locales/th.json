@@ -10297,5 +10297,6 @@
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "กำหนดวันที่ชำระของการชำระเงินออนไลน์ที่ยังไม่จับคู่ซึ่ง Stripe ไม่เคยระบุวันที่",
   "field.paid_on": "วันที่ชำระ",
   "error.document_paid_through_stripe": "เอกสารนี้มีการชำระเงินที่ได้รับผ่าน Stripe ซึ่งนำออกได้ด้วยการคืนเงินใน Stripe เท่านั้น คืนเงินใน Stripe และยกเลิกการชำระเงินอื่นก่อน",
-  "pay.unmatched_refused_paid_in_opening": "การชำระเงินที่ทำในหรือก่อนวันที่ยอดยกมามีอยู่ในยอดยกมาแล้ว จึงไม่บันทึกซ้ำ"
+  "pay.unmatched_refused_paid_in_opening": "การชำระเงินที่ทำในหรือก่อนวันที่ยอดยกมามีอยู่ในยอดยกมาแล้ว จึงไม่บันทึกซ้ำ",
+  "tax_return.record_acknowledgement": "หลักฐานการรับจากหน่วยงานภาษี (ถ้ามี)"
 }

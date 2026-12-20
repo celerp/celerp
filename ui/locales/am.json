@@ -10297,5 +10297,6 @@
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Stripe ቀን ያልሰጠውን ያልተዛመደ የመስመር ላይ ክፍያ የተከፈለበትን ቀን ያዘጋጁ።",
   "field.paid_on": "የተከፈለበት ቀን",
   "error.document_paid_through_stripe": "ይህ ሰነድ በStripe የተቀበለ ክፍያ ይዟል፣ እና ሊያነሳው የሚችለው በStripe ውስጥ የሚደረግ ተመላሽ ብቻ ነው። መጀመሪያ በStripe ውስጥ ተመላሽ ያድርጉት እና ሌሎች ክፍያዎችን ይሰርዙ።",
-  "pay.unmatched_refused_paid_in_opening": "በመክፈቻ ቀሪ ሂሳብ ቀን ወይም ከዚያ በፊት የተከፈለ ክፍያ በመክፈቻ ቀሪ ሂሳቦች ውስጥ አስቀድሞ አለ፣ ስለዚህ እንደገና አይመዘገብም።"
+  "pay.unmatched_refused_paid_in_opening": "በመክፈቻ ቀሪ ሂሳብ ቀን ወይም ከዚያ በፊት የተከፈለ ክፍያ በመክፈቻ ቀሪ ሂሳቦች ውስጥ አስቀድሞ አለ፣ ስለዚህ እንደገና አይመዘገብም።",
+  "tax_return.record_acknowledgement": "ከግብር ባለሥልጣኑ የተሰጠ የመቀበያ ማረጋገጫ ካለ"
 }

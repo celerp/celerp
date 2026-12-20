@@ -67,6 +67,12 @@ _NO_BOX_STEPS = {
 }
 BOX_AMOUNTS = ("base", "tax")  # a box's figures
 BOX_FIELDS = ("box", "label", *BOX_AMOUNTS)  # one box as a return shows and records it
+# What a person states of a submission made elsewhere (``record``), beside its figures: the one
+# list the record request (routers.tax_returns.External) and the return page's form both take.
+RECORD_FIELDS = ("kind", "submitted_on", "reference", "acknowledgement", "outcome", "amends", "reconciled")
+# The return's own refusals (``_view`` "refusal") that ``record`` refuses in the same state: while
+# one stands nothing can be recorded for the period, so no record is offered.
+RECORD_REFUSED = ("tax_return.err_period_changed", "tax_return.err_overlap")
 _BOX_LINE = ("doc_id", "ref_id", "line_index", "line", "source", "kind", "date", "memo", "entries", "base", "tax")
 
 

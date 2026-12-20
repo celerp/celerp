@@ -10297,5 +10297,6 @@
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Set the day an unmatched online payment Stripe never dated was paid.",
   "field.paid_on": "Paid on",
   "error.document_paid_through_stripe": "This document holds a payment received through Stripe, and only a refund in Stripe takes it off. Refund it in Stripe and void any other payments first.",
-  "pay.unmatched_refused_paid_in_opening": "A payment made on or before the opening balance date is already in the opening balances, so it is not recorded again."
+  "pay.unmatched_refused_paid_in_opening": "A payment made on or before the opening balance date is already in the opening balances, so it is not recorded again.",
+  "tax_return.record_acknowledgement": "Acknowledgement from the tax authority, if any"
 }

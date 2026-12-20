@@ -10297,5 +10297,6 @@
   "tool.payments_unmatched_paid_date_payments_unmatched_paid_date_post": "Definir o dia de pagamento de um pagamento online não associado que a Stripe nunca datou.",
   "field.paid_on": "Pago em",
   "error.document_paid_through_stripe": "Este documento tem um pagamento recebido pelo Stripe, e só um reembolso no Stripe o remove. Reembolse-o no Stripe e anule primeiro os outros pagamentos.",
-  "pay.unmatched_refused_paid_in_opening": "Um pagamento feito na data dos saldos de abertura ou antes já está nos saldos de abertura, por isso não é registrado de novo."
+  "pay.unmatched_refused_paid_in_opening": "Um pagamento feito na data dos saldos de abertura ou antes já está nos saldos de abertura, por isso não é registrado de novo.",
+  "tax_return.record_acknowledgement": "Comprovativo de receção da autoridade tributária, se houver"
 }
