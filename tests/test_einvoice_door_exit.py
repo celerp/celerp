@@ -208,6 +208,34 @@ def test_a_received_document_books_no_code_that_would_change_its_figures(monkeyp
     assert held == document == received
 
 
+@pytest.mark.parametrize("compound", [False, True], ids=["simple", "compound"])
+def test_a_received_tax_takes_its_code_exactly_when_the_code_charges_the_same_figures(monkeypatch, compound):
+    """Booking takes the matched purchase code for a declared tax exactly when the code charges that
+    tax with the figures the file states; whether the code compounds never decides it. The 5.5% code
+    comes second in order. On the line that holds the 5.5% tax alone there is nothing before it to
+    compound on, so the code is taken either way. On a line holding a 10% tax before it, a compound
+    code would charge 5.5% of 1.00 + 0.10 = 0.0605, so 0.06 where the file states 0.05: that tax
+    stays uncoded, while a simple code charges 0.05 and is taken."""
+    import copy
+
+    from celerp import tax_regimes
+    from celerp_docs.received import classified
+    _invoice, document = _door("ubl", _combined("EUR", "0.01", True, True))
+    first, second = document["line_items"][:2]
+    assert [len(li["taxes"]) for li in (first, second)] == [1, 1] and D(str(second["line_total"])) == D("1.00")
+    second["taxes"] = [{"code": "X", "rate": 10.0, "order": 0}, {**second["taxes"][0], "order": 0}]
+    received = copy.deepcopy(document)
+    monkeypatch.setattr(tax_regimes, "matching_tax",
+                        lambda codes, name, rate, *a, **k: {"id": "c1"} if rate == 5.5 else None)
+    monkeypatch.setattr(tax_regimes, "line_tax", lambda code, day, side: {
+        "code": "IVA", "code_id": "c1", "rate": 5.5, "category": "standard", "order": 1,
+        "is_compound": compound, "amount": 0})
+    booked = classified(document, {})
+    lines = booked["line_items"]
+    assert [tax.get("code_id") for tax in lines[0]["taxes"]] == ["c1"]
+    assert [tax.get("code_id") for tax in lines[1]["taxes"]] == [None, None if compound else "c1"]
+    assert document == received
+
 def test_the_exit_check_reads_the_bases_of_every_tax_list_the_document_holds():
     """The taxable amount a rate's stored tax entries record is read over every tax list the document
     holds (tax_regimes.doc_tax_lists: each line's, the shipping's and the document's), the lists a tax

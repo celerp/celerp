@@ -554,31 +554,48 @@ async def test_wayout(client, session, change):
     assert first == 200, f"first booking refused {first}; after re-import {r3.status_code}"
 
 
-# A code changed after receipt so that its snapshot would charge the declared tax differently is no
-# match: the tax books uncoded on the bill draft for the person to pick, the groups the file's. A
-# new calculation order alone charges a tax on the amount as before, so the code is still taken.
+# A code is taken exactly when it charges the declared tax with the same figures; its shape never
+# decides. A received line holds the one tax of its VAT group, so a code made compound (nothing before
+# it on the line to compound on) or given a new calculation order charges that tax as before and is
+# taken, the groups and the total the file's. Where a code would charge other figures the tax books
+# uncoded: driven at received.classified in test_einvoice_door_exit (a line holding two taxes).
 _RECODED = {
-    "compound": ({"is_compound": True}, None),
-    "compound_reordered": ({"is_compound": True, "default_order": 3}, None),
-    "reordered": ({"default_order": 3}, "IVA 21"),
+    "compound": {"is_compound": True},
+    "compound_reordered": {"is_compound": True, "default_order": 3},
+    "reordered": {"default_order": 3},
 }
 
 
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
 @pytest.mark.parametrize("change", list(_RECODED))
-async def test_a_code_that_would_charge_the_declared_tax_differently_books_it_uncoded(client, session, change):
+async def test_a_code_changed_after_receipt_is_taken_while_it_charges_the_declared_figures(client, session, change, fmt):
     from test_helpers import save_taxes
 
     auth = await zz_company(client, session, "zzES", "EUR")
     saved = await codes(client, auth, _CHANGED_ROWS, "purchase")
-    rid = await _imported(client, auth, _written("ubl", _MIXED))
-    fields, under = _RECODED[change]
-    rows = [{**r, **fields} if r["name"] == "IVA 21" else r for r in saved.values()]
+    rid = await _imported(client, auth, _written(fmt, _MIXED))
+    rows = [{**r, **_RECODED[change]} if r["name"] == "IVA 21" else r for r in saved.values()]
     r = await save_taxes(client, auth["headers"], rows, "purchase")
     assert r.status_code == 200, r.text
     bill = await _book(client, auth, rid)
     standard = [t for li in bill["line_items"] for t in li["taxes"] if _letter(t) == "S"]
-    assert standard and all(t.get("code_id") == (saved[under]["id"] if under else None) for t in standard), standard
-    assert all(not t.get("is_compound") for t in standard), standard
+    assert standard and all(t.get("code_id") == saved["IVA 21"]["id"] for t in standard), standard
+    assert _booked_groups(bill) == _source_groups(_MIXED)
+    assert D(str(bill["total"])) == _MIXED.payable
+    _uncoded_claim_nothing(bill)
+
+
+@pytest.mark.parametrize("fmt", ["ubl", "cii"])
+async def test_a_compound_code_second_in_order_at_receipt_is_taken_and_books_as_stated(client, session, fmt):
+    """The company's purchase code for the file's standard group compounds and comes second in order
+    when the file arrives: every standard line takes it and the bill books the file's groups and
+    total exactly."""
+    auth = await zz_company(client, session, "zzES", "EUR")
+    rows = [code("IVA 21", 21, "purchase", is_compound=True, default_order=2), code("Exento", 0, "purchase", "exempt")]
+    saved = await codes(client, auth, rows, "purchase")
+    bill = await _book(client, auth, await _imported(client, auth, _written(fmt, _MIXED)))
+    standard = [t for li in bill["line_items"] for t in li["taxes"] if _letter(t) == "S"]
+    assert standard and all(t.get("code_id") == saved["IVA 21"]["id"] for t in standard), standard
     assert _booked_groups(bill) == _source_groups(_MIXED)
     assert D(str(bill["total"])) == _MIXED.payable
     _uncoded_claim_nothing(bill)
