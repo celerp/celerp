@@ -34,7 +34,7 @@ from ui.components.journal import (
 )
 from ui.components.report_kit import (
     report_action_buttons, csv_amount, csv_response, date_params, fname_date, href, iso_date_input, journal_totals,
-    period_subtitle, plain_error_response, print_shell, report_header, totals_chips,
+    period_subtitle, plain_error_response, print_shell, report_header as print_header, totals_chips,
 )
 from ui.config import get_token as _token
 from ui.i18n import t, get_lang
@@ -1525,7 +1525,7 @@ def setup_routes(app):
         # One subject per printed page: these get handed out separately.
         pages = [
             Div(
-                report_header(company, t("acct.soa_title"), subtitle),
+                print_header(company, t("acct.soa_title"), subtitle),
                 _soa_section(s["kind"], s["data"], currency, d_from, d_to, merged=s["merged"]),
                 cls="soa-page",
             )
