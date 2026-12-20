@@ -9396,5 +9396,8 @@
   "migration.xero_att_too_large": "{file}: file terlalu besar untuk diunduh Celerp dari Xero. Unduh file dari Xero dan tambahkan sendiri ke dokumen.",
   "migration.xero_read_too_large": "Xero mengirim data {part} lebih banyak daripada yang dapat diterima Celerp dalam satu pembacaan, jadi Celerp menghentikan pembacaan agar tidak ada catatan yang terlewat. Mulai lagi dengan tombol di bawah. Jika ini terus terjadi, hubungi dukungan Celerp.",
   "migration.xero_att_import_ended": "Impor tidak lagi selesai, jadi Celerp berhenti melampirkan file. File yang sudah dilampirkan tetap ada. Selesaikan impor, lalu mulai lagi dengan tombol di bawah.",
-  "migration.xero_read_failed": "Celerp mengalami masalah yang tidak terduga saat membaca dari Xero, jadi Celerp menghentikan pembacaan. Mulai lagi dengan tombol di bawah. Jika terus terjadi, perbarui Celerp."
+  "migration.xero_read_failed": "Celerp mengalami masalah yang tidak terduga saat membaca dari Xero, jadi Celerp menghentikan pembacaan. Mulai lagi dengan tombol di bawah. Jika terus terjadi, perbarui Celerp.",
+  "field.cost_scope": "Terapkan biaya ke",
+  "enum.cost_scope.retrospective": "Seluruh riwayatnya",
+  "enum.cost_scope.remaining": "Hanya stok yang tersisa"
 }

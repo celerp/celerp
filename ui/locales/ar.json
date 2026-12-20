@@ -9396,5 +9396,8 @@
   "migration.xero_att_too_large": "{file}: الملف أكبر من أن يتمكن Celerp من تنزيله من Xero. نزّله من Xero وأضفه إلى المستند بنفسك.",
   "migration.xero_read_too_large": "أرسل Xero بيانات عن {part} أكثر مما يستطيع Celerp استقباله في قراءة واحدة، لذلك أوقف Celerp القراءة بدلاً من تفويت سجلات. ابدأ من جديد بالزر أدناه. إذا تكرر ذلك، فتواصل مع دعم Celerp.",
   "migration.xero_att_import_ended": "لم يعد الاستيراد مكتملاً، لذلك توقف Celerp عن إرفاق الملفات. تبقى الملفات المرفقة سابقاً. أكمل الاستيراد، ثم ابدأ من جديد بالزر أدناه.",
-  "migration.xero_read_failed": "واجه Celerp مشكلة غير متوقعة أثناء القراءة من Xero، لذلك أوقف القراءة. ابدأ من جديد بالزر أدناه. إذا تكرر ذلك، حدّث Celerp."
+  "migration.xero_read_failed": "واجه Celerp مشكلة غير متوقعة أثناء القراءة من Xero، لذلك أوقف القراءة. ابدأ من جديد بالزر أدناه. إذا تكرر ذلك، حدّث Celerp.",
+  "field.cost_scope": "تطبيق التكلفة على",
+  "enum.cost_scope.retrospective": "سجله بالكامل",
+  "enum.cost_scope.remaining": "المخزون المتبقي فقط"
 }

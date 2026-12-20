@@ -9396,5 +9396,8 @@
   "migration.xero_att_too_large": "{file}: o arquivo é grande demais para o Celerp baixar do Xero. Baixe-o do Xero e adicione-o você mesmo ao documento.",
   "migration.xero_read_too_large": "O Xero enviou mais dados de {part} do que o Celerp consegue receber em uma leitura, então o Celerp parou a leitura para não perder registros. Comece de novo com o botão abaixo. Se isso continuar acontecendo, entre em contato com o suporte do Celerp.",
   "migration.xero_att_import_ended": "A importação já não está concluída, por isso o Celerp deixou de anexar ficheiros. Os ficheiros já anexados ficam. Conclua a importação e recomece com o botão abaixo.",
-  "migration.xero_read_failed": "O Celerp encontrou um problema inesperado ao ler do Xero, por isso parou a leitura. Recomece com o botão abaixo. Se voltar a acontecer, atualize o Celerp."
+  "migration.xero_read_failed": "O Celerp encontrou um problema inesperado ao ler do Xero, por isso parou a leitura. Recomece com o botão abaixo. Se voltar a acontecer, atualize o Celerp.",
+  "field.cost_scope": "Aplicar o custo a",
+  "enum.cost_scope.retrospective": "Todo o histórico",
+  "enum.cost_scope.remaining": "Apenas ao estoque restante"
 }

@@ -9396,5 +9396,8 @@
   "migration.xero_att_too_large": "{file}: the file is too large for Celerp to download from Xero. Download it from Xero and add it to the document yourself.",
   "migration.xero_read_too_large": "Xero sent more for {part} than Celerp can take in one read, so Celerp stopped the read rather than miss records. Start again with the button below. If this keeps happening, contact Celerp support.",
   "migration.xero_att_import_ended": "The import is no longer finished, so Celerp stopped attaching files. Files already attached stay. Finish the import, then start again with the button below.",
-  "migration.xero_read_failed": "Celerp ran into a problem it did not expect while reading from Xero, so it stopped the read. Start again with the button below. If this keeps happening, update Celerp."
+  "migration.xero_read_failed": "Celerp ran into a problem it did not expect while reading from Xero, so it stopped the read. Start again with the button below. If this keeps happening, update Celerp.",
+  "field.cost_scope": "Apply the cost to",
+  "enum.cost_scope.retrospective": "Its whole history",
+  "enum.cost_scope.remaining": "Remaining stock only"
 }

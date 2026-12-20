@@ -9396,5 +9396,8 @@
   "migration.xero_att_too_large": "{file}: ፋይሉ Celerp ከXero ለማውረድ በጣም ትልቅ ነው። ከXero አውርደው ራስዎ ወደ ሰነዱ ያክሉት።",
   "migration.xero_read_too_large": "Xero ለ{part} Celerp በአንድ ንባብ ሊቀበለው ከሚችለው በላይ ልኳል፣ ስለዚህ Celerp መዝገቦችን ከማጣት ይልቅ ንባቡን አቁሟል። ከታች ባለው አዝራር እንደገና ይጀምሩ። ይህ መከሰቱን ከቀጠለ የCelerp ድጋፍን ያግኙ።",
   "migration.xero_att_import_ended": "ማስመጣቱ ከእንግዲህ የተጠናቀቀ አይደለም፤ ስለዚህ Celerp ፋይሎችን ማያያዝ አቁሟል። ቀድመው የተያያዙ ፋይሎች ይቀራሉ። ማስመጣቱን ያጠናቅቁ፤ ከዚያ ከታች ባለው አዝራር እንደገና ይጀምሩ።",
-  "migration.xero_read_failed": "Celerp ከXero በማንበብ ላይ ሳለ ያልተጠበቀ ችግር አጋጥሞታል፤ ስለዚህ ንባቡን አቁሟል። ከታች ባለው አዝራር እንደገና ይጀምሩ። ይህ መደጋገሙን ከቀጠለ Celerpን ያዘምኑ።"
+  "migration.xero_read_failed": "Celerp ከXero በማንበብ ላይ ሳለ ያልተጠበቀ ችግር አጋጥሞታል፤ ስለዚህ ንባቡን አቁሟል። ከታች ባለው አዝራር እንደገና ይጀምሩ። ይህ መደጋገሙን ከቀጠለ Celerpን ያዘምኑ።",
+  "field.cost_scope": "ወጪውን ተግብር በ",
+  "enum.cost_scope.retrospective": "ሙሉ ታሪኩ",
+  "enum.cost_scope.remaining": "የቀረው ክምችት ብቻ"
 }

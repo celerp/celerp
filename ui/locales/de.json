@@ -9396,5 +9396,8 @@
   "migration.xero_att_too_large": "{file}: Die Datei ist zu groß, als dass Celerp sie aus Xero herunterladen könnte. Laden Sie sie aus Xero herunter und fügen Sie sie selbst zum Dokument hinzu.",
   "migration.xero_read_too_large": "Xero hat für {part} mehr gesendet, als Celerp in einem Lesevorgang aufnehmen kann, daher hat Celerp das Lesen beendet, statt Datensätze zu verpassen. Starten Sie mit der Schaltfläche unten neu. Wenn das immer wieder passiert, wenden Sie sich an den Celerp-Support.",
   "migration.xero_att_import_ended": "Der Import ist nicht mehr abgeschlossen, daher hängt Celerp keine Dateien mehr an. Bereits angehängte Dateien bleiben. Schließen Sie den Import ab und starten Sie dann mit der Schaltfläche unten neu.",
-  "migration.xero_read_failed": "Celerp ist beim Lesen aus Xero auf ein unerwartetes Problem gestoßen und hat das Lesen beendet. Starten Sie mit der Schaltfläche unten neu. Wenn das wieder passiert, aktualisieren Sie Celerp."
+  "migration.xero_read_failed": "Celerp ist beim Lesen aus Xero auf ein unerwartetes Problem gestoßen und hat das Lesen beendet. Starten Sie mit der Schaltfläche unten neu. Wenn das wieder passiert, aktualisieren Sie Celerp.",
+  "field.cost_scope": "Kosten anwenden auf",
+  "enum.cost_scope.retrospective": "Den gesamten Verlauf",
+  "enum.cost_scope.remaining": "Nur den Restbestand"
 }

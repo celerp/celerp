@@ -9396,5 +9396,8 @@
   "migration.xero_att_too_large": "{file}: tệp quá lớn để Celerp tải xuống từ Xero. Hãy tải tệp từ Xero và tự thêm vào chứng từ.",
   "migration.xero_read_too_large": "Xero gửi dữ liệu {part} nhiều hơn mức Celerp có thể nhận trong một lần đọc, nên Celerp đã dừng đọc thay vì bỏ sót bản ghi. Hãy bắt đầu lại bằng nút bên dưới. Nếu việc này tiếp tục xảy ra, hãy liên hệ bộ phận hỗ trợ Celerp.",
   "migration.xero_att_import_ended": "Lần nhập không còn ở trạng thái hoàn tất, nên Celerp đã dừng đính kèm tệp. Các tệp đã đính kèm vẫn được giữ. Hãy hoàn tất lần nhập, rồi bắt đầu lại bằng nút bên dưới.",
-  "migration.xero_read_failed": "Celerp gặp sự cố không lường trước khi đọc từ Xero, nên đã dừng việc đọc. Bắt đầu lại bằng nút bên dưới. Nếu vẫn xảy ra, hãy cập nhật Celerp."
+  "migration.xero_read_failed": "Celerp gặp sự cố không lường trước khi đọc từ Xero, nên đã dừng việc đọc. Bắt đầu lại bằng nút bên dưới. Nếu vẫn xảy ra, hãy cập nhật Celerp.",
+  "field.cost_scope": "Áp dụng giá vốn cho",
+  "enum.cost_scope.retrospective": "Toàn bộ lịch sử",
+  "enum.cost_scope.remaining": "Chỉ hàng tồn còn lại"
 }

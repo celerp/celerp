@@ -9396,5 +9396,8 @@
   "migration.xero_att_too_large": "{file}: ファイルが大きすぎるため、CelerpはXeroからダウンロードできません。Xeroからダウンロードし、ご自身でドキュメントに追加してください。",
   "migration.xero_read_too_large": "Xeroから{part}について、Celerpが1回の読み取りで受け取れる量を超えるデータが送られてきたため、記録の漏れを防ぐためにCelerpは読み取りを停止しました。下のボタンからやり直してください。繰り返し発生する場合は、Celerpサポートにお問い合わせください。",
   "migration.xero_att_import_ended": "インポートが完了済みではなくなったため、Celerp はファイルの添付を停止しました。添付済みのファイルはそのまま残ります。インポートを完了してから、下のボタンからもう一度始めてください。",
-  "migration.xero_read_failed": "Xero からの読み取り中に Celerp で予期しない問題が起きたため、読み取りを停止しました。下のボタンからもう一度始めてください。繰り返し起きる場合は Celerp を更新してください。"
+  "migration.xero_read_failed": "Xero からの読み取り中に Celerp で予期しない問題が起きたため、読み取りを停止しました。下のボタンからもう一度始めてください。繰り返し起きる場合は Celerp を更新してください。",
+  "field.cost_scope": "原価の適用先",
+  "enum.cost_scope.retrospective": "履歴全体",
+  "enum.cost_scope.remaining": "残りの在庫のみ"
 }
