@@ -2391,6 +2391,13 @@ async def test_the_newest_submission_decides_where_the_return_stands(
     before = (await real_client.get(path, headers=company["headers"])).json()
     r = await _submit_as(real_client, company, path, monkeypatch, *newest, kind, "REF-2")
     if open_earlier:
+        if newest[0].startswith("recorded"):
+            # What is recorded may be the waiting submission's own answer, so the person is asked
+            # which submission it is, the waiting one named; told it is another, it is refused below.
+            assert _refused(r, "tax_return.err_record_ambiguous"), r.text[:300]
+            assert [(h["provenance"], h["stored"]) for h in r.json()["detail"]["held"]] == [("electronic", True)], r.text
+            r = await post(real_client, company, f"{path}/record",
+                           {**_recording(before, "REF-2", outcome=newest[1], kind=kind), "target": "new"})
         # The authority has not answered the newest submission: nothing amends or records over it.
         assert _refused(r, "tax_return.err_unanswered"), r.text[:300]
         view = (await real_client.get(path, headers=company["headers"])).json()
@@ -2726,7 +2733,8 @@ async def test_a_recorded_filing_keeps_its_period_and_stands_once_through_a_full
         tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority, country):
     """A filing recorded with nothing prepared, then the installation recovered from a full
     backup: the return keeps its full period, the same submission recorded again under a fresh
-    key is refused naming it, and the next amendment corrects it by its id."""
+    key converges on it (one receipt, no other submission), and the next amendment corrects it
+    by its id."""
     from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
 
     from celerp.services import backup_export, backup_import
@@ -2754,12 +2762,13 @@ async def test_a_recorded_filing_keeps_its_period_and_stands_once_through_a_full
     before = await _storage(real_engine, cid, path)
     again = {**body, "idempotency_key": uuid.uuid4().hex, "reconciled": view["recovery"]["fingerprint"]}
     r = await post(real_client, company, f"{path}/record", again)
-    assert _refused_key(r, "tax_return.err_record_duplicate"), r.text[:300]
-    assert await _storage(real_engine, cid, path) == before
+    assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
+    after = await _storage(real_engine, cid, path)
+    _converged(before, after, again["idempotency_key"], SUBMISSION + body["idempotency_key"])
     amendment = _recording(view, "REC-2")
     r = await post(real_client, company, f"{path}/record", amendment)
     assert r.status_code == 200, r.text[:300]
-    _written(before, await _storage(real_engine, cid, path), amendment, _IDENTITY[path],
+    _written(after, await _storage(real_engine, cid, path), amendment, _IDENTITY[path],
              SUBMISSION + body["idempotency_key"])
 
 
@@ -2894,10 +2903,12 @@ _IDENTITY_GRID = [(country, prior, request) for country in ("zzES", "zzPH") for 
 async def test_one_external_submission_stands_once_and_amends_the_accepted_one(
         code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, prior, request_):
     """A submission recorded, then a second request: the exact retry answers it and writes
-    nothing; the same submission (reference, acknowledgement) under a fresh key is refused naming the
-    record that holds it, also when the facts given differ; a new submission goes through as the
-    next one, an amendment correcting the accepted submission by its id. The amendment of a
-    return whose newest amendment was rejected corrects the accepted one, never the rejected."""
+    nothing; the same submission under a fresh key converges on it (one receipt, no other
+    submission); the same reference with an answer that differs and nothing else to tell them
+    apart writes nothing until the person names the submission, which then takes the newer
+    answer in place; a new submission goes through as the next one, an amendment correcting the
+    accepted submission by its id. The amendment of a return whose newest amendment was rejected
+    corrects the accepted one, never the rejected."""
     path = _PATHS[country]
     company = await _recorded_company(real_engine, real_client, country)
     cid = company["company_id"]
@@ -2919,11 +2930,30 @@ async def test_one_external_submission_stands_once_and_amends_the_accepted_one(
     if request_ == "exact retry":
         r = await post(real_client, company, f"{path}/record", body)
         assert r.status_code == 200, r.text[:300]
-    elif request_ in ("fresh key same submission", "fresh key conflicting facts"):
-        facts = {"outcome": "rejected"} if request_ == "fresh key conflicting facts" else {}
-        r = await post(real_client, company, f"{path}/record", {**body, **fresh, **facts})
-        assert _refused_key(r, "tax_return.err_record_duplicate"), r.text[:300]
-        assert "REC-1" in r.json()["detail"]["message"], r.json()["detail"]
+    elif request_ == "fresh key same submission":
+        r = await post(real_client, company, f"{path}/record", {**body, **fresh})
+        assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
+        _converged(before, await _storage(real_engine, cid, path), fresh["idempotency_key"], baseline)
+        return
+    elif request_ == "fresh key conflicting facts":
+        conflicting = {**body, **fresh, "outcome": "rejected"}
+        r = await post(real_client, company, f"{path}/record", conflicting)
+        assert _refused_key(r, "tax_return.err_record_ambiguous"), r.text[:300]
+        assert [(h["submission"], h["reference"]) for h in r.json()["detail"]["held"]] == [(baseline, "REC-1")], r.text
+        assert await _storage(real_engine, cid, path) == before
+        r = await post(real_client, company, f"{path}/record", {**conflicting, "target": baseline})
+        assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+        after = await _storage(real_engine, cid, path)
+        assert _held_events(after) == _held_events(before), "another statutory submission was written"
+        assert {o[0] for o in after["operations"]} == {o[0] for o in before["operations"]}, "another operation"
+        stored = _stored_submission(after, baseline)
+        assert (stored["external"]["outcome"], stored["corrections"][-1]["previous"]["outcome"]) == (
+            "rejected", "accepted"), stored
+        # A recorded submission's operation takes the corrected statement as its newest answer.
+        assert [o[2] for o in after["operations"] if o[0] == stored.get("operation_id")][-1:] == (
+            ["rejected"] if stored.get("operation_id") else []), after["operations"]
+        assert (await _shown(real_client, company, path))["recovery"]["accepted"] != baseline
+        return
     else:
         nxt = _recording(shown, "REC-2")
         r = await post(real_client, company, f"{path}/record", nxt)
@@ -2937,6 +2967,18 @@ async def test_one_external_submission_stands_once_and_amends_the_accepted_one(
 def _held_events(storage: dict) -> list[tuple[str, str]]:
     """The statutory submissions storage holds: every filed or amended event, by type and key."""
     return [(t, k) for t, k, _ in storage["events"] if t in _SUBMITTED_EVENTS]
+
+
+def _converged(before: dict, after: dict, key: str, held: str) -> None:
+    """A record that converged on the submission ``held`` with nothing new to say about it: the
+    return as it stood, one receipt under the request's ``key`` naming it with no facts, and no
+    other event, operation, send, journal entry or lock move."""
+    assert after["state"] == before["state"], "the receipt changed the return"
+    assert after["events"][:len(before["events"])] == before["events"], "earlier events rewritten"
+    assert [(t, k, d["submission"], d["facts"]) for t, k, d in after["events"][len(before["events"]):]] == [
+        ("tax_return.record_reconciled", SUBMISSION + key, held, {})], after["events"][len(before["events"]):]
+    assert tuple(after[k] for k in ("operations", "sends", "journal", "lock")) == \
+        tuple(before[k] for k in ("operations", "sends", "journal", "lock"))
 
 
 def _stored_submission(storage: dict, submission: str) -> dict | None:
@@ -2995,11 +3037,7 @@ async def test_recording_a_held_submission_again_converges_on_one_statutory_hist
         after = await again(first, "created")
         assert after == before
     elif case == "identical fresh key":
-        after = await again({**first, **fresh}, "unchanged")
-        assert after["state"] == before["state"]
-        receipts = after["events"][len(before["events"]):]
-        assert [(t, k) for t, k, _ in receipts] == [("tax_return.record_reconciled", SUBMISSION + fresh["idempotency_key"])]
-        assert receipts[0][2]["submission"] == held and not receipts[0][2]["facts"], receipts
+        _converged(before, await again({**first, **fresh}, "unchanged"), fresh["idempotency_key"], held)
         assert (await _shown(real_client, company, path))["recovery"]["fingerprint"] == fresh["reconciled"]
     elif case == "acknowledgement added later":
         after = await again({**first, **fresh, "acknowledgement": "ACK-9"})
@@ -3062,20 +3100,21 @@ _HELD_CASES = [(country, case) for country in ("zzES", "zzPH")
 
 
 @pytest.mark.parametrize("country,case", _HELD_CASES, ids=[f"{c}-{x}" for c, x in _HELD_CASES])
-async def test_a_submission_the_return_ever_held_is_not_recorded_again(
+async def test_a_submission_the_return_ever_held_converges_when_recorded_again(
         code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, case):
     """A submission the return holds or once held, entered again under a fresh key: an accepted
     filing, a rejected filing a later one replaced (in the ledger only), a rejected amendment,
-    and a filing the module sent, by the id the authority answered it with. Each is refused
-    naming the one held, with nothing written; the same reference given another day with no
-    acknowledgement on either cannot be told apart and is refused as ambiguous. The control: the
-    same reference with an acknowledgement of its own is another submission and records."""
+    and a filing the module sent, by the id the authority answered it with. Each converges on
+    the one held: a receipt naming it, the return unchanged (the replaced filing is not brought
+    back); the same reference given another day with no acknowledgement on either cannot be told
+    apart, so nothing is written until the person says which. The control: the person says it is
+    another submission, and it records as the next one."""
     import celerp_l10n_zzes.compliance as zzes
 
     path = _PATHS[country]
     company = await _recorded_company(real_engine, real_client, country)
     cid = company["company_id"]
-    refusal, kind, outcome = "tax_return.err_record_duplicate", "filed", "accepted"
+    kind, outcome = "filed", "accepted"
     if case == "accepted filing":
         await _prior(real_client, company, path, "filed accepted")
         reference = "PRIOR-0"
@@ -3089,7 +3128,7 @@ async def test_a_submission_the_return_ever_held_is_not_recorded_again(
     elif case == "same reference another day":
         await _prior(real_client, company, path, "prepared")
         await _recorded(real_client, company, path, "REC-1", submitted_on="2026-10-20")
-        reference, kind, refusal = "REC-1", "amended", "tax_return.err_record_ambiguous"
+        reference, kind = "REC-1", "amended"
     else:
         for answer in ("rejected", "accepted"):
             reconciled = (await _recovery(real_client, company, path))["fingerprint"]
@@ -3105,13 +3144,23 @@ async def test_a_submission_the_return_ever_held_is_not_recorded_again(
     baseline = shown["recovery"]["accepted"]
     assert baseline, shown["recovery"]
     before = await _storage(real_engine, cid, path)
-    r = await post(real_client, company, f"{path}/record",
-                   _recording(shown, reference, kind=kind, outcome=outcome))
-    assert _refused_key(r, refusal), r.text[:300]
-    assert r.json()["detail"]["held"]["reference"] == reference, r.json()["detail"]
-    assert await _storage(real_engine, cid, path) == before
+    held = baseline if case.startswith("sent") else next(
+        k for t, k, d in before["events"]
+        if t in _SUBMITTED_EVENTS and (d.get("external") or {}).get("reference") == reference)
+    body = _recording(shown, reference, kind=kind, outcome=outcome)
+    r = await post(real_client, company, f"{path}/record", body)
+    if case == "same reference another day":
+        assert _refused_key(r, "tax_return.err_record_ambiguous"), r.text[:300]
+        assert [h["submission"] for h in r.json()["detail"]["held"]] == [held], r.json()["detail"]
+        assert await _storage(real_engine, cid, path) == before
+    else:
+        assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
+        after = await _storage(real_engine, cid, path)
+        _converged(before, after, body["idempotency_key"], held)
+        before = after
 
-    control = _recording(shown, reference, acknowledgement="ACK-2")
+    # The person says it is another submission: it records as the next one.
+    control = {**_recording(shown, reference, acknowledgement="ACK-2"), "target": "new"}
     r = await post(real_client, company, f"{path}/record", control)
     assert r.status_code == 200, r.text[:300]
     assert control["kind"] == "amended", control
@@ -3154,8 +3203,9 @@ async def test_an_external_submission_s_identity_and_lineage_through_mixed_histo
     share the authority's reference are told apart by their acknowledgement; an amendment of a
     filing made by hand corrects it by its id, with no operation or answer invented; one sent
     after a recorded amendment cites it, and after a rejected recorded amendment cites the
-    accepted filing as what it amends; a duplicate is refused after a restore; two requests for
-    one submission at once, or a filing and a record at once, stand as one submission."""
+    accepted filing as what it amends; the same submission recorded again converges on it, also
+    after a restore; two requests for one submission at once, or a filing and a record at once,
+    stand as one submission."""
     import asyncio
 
     import celerp_l10n_zzes.compliance as zzes
@@ -3181,11 +3231,12 @@ async def test_an_external_submission_s_identity_and_lineage_through_mixed_histo
                  SUBMISSION + first["idempotency_key"])
         shown = await _shown(real_client, company, path)
         before = await _storage(real_engine, cid, path)
-        r = await post(real_client, company, f"{path}/record", {**second, "idempotency_key": uuid.uuid4().hex,
-                                                                 "reconciled": shown["recovery"]["fingerprint"],
-                                                                 "digest": shown["digest"]})
-        assert _refused_key(r, "tax_return.err_record_duplicate"), r.text[:300]
-        assert await _storage(real_engine, cid, path) == before
+        retry = {**second, "idempotency_key": uuid.uuid4().hex, "reconciled": shown["recovery"]["fingerprint"],
+                 "digest": shown["digest"]}
+        r = await post(real_client, company, f"{path}/record", retry)
+        assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
+        _converged(before, await _storage(real_engine, cid, path), retry["idempotency_key"],
+                   SUBMISSION + second["idempotency_key"])
     elif case == "hand filing":
         with monkeypatch.context() as m:
             m.setattr(operations, "awaits_transport", lambda module, kind: False)
@@ -3228,12 +3279,13 @@ async def test_an_external_submission_s_identity_and_lineage_through_mixed_histo
         before = await _storage(real_engine, copy["company_id"], path)
         again = _recording(shown, "REC-1", kind="filed")
         r = await post(real_client, copy, f"{path}/record", again)
-        assert _refused_key(r, "tax_return.err_record_duplicate"), r.text[:300]
-        assert await _storage(real_engine, copy["company_id"], path) == before
+        assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
+        after = await _storage(real_engine, copy["company_id"], path)
+        _converged(before, after, again["idempotency_key"], filing)
         amendment = _recording(shown, "REC-2")
         r = await post(real_client, copy, f"{path}/record", amendment)
         assert r.status_code == 200, r.text[:300]
-        _written(before, await _storage(real_engine, copy["company_id"], path), amendment, identity, filing)
+        _written(after, await _storage(real_engine, copy["company_id"], path), amendment, identity, filing)
     elif case == "same submission at once":
         shown = await _shown(real_client, company, path)
         bodies = [_recording(shown, "REC-1"), _recording(shown, "REC-1")]
@@ -3246,10 +3298,12 @@ async def test_an_external_submission_s_identity_and_lineage_through_mixed_histo
         assert _refused_key(lost, "tax_return.err_record_stale"), lost.text[:300]
         after = await _storage(real_engine, cid, path)
         _written(before, after, won, identity, None)
+        # The loser sent again from the refreshed page converges on the winner.
         again = _recording(await _shown(real_client, company, path), "REC-1", kind="filed")
         r = await post(real_client, company, f"{path}/record", again)
-        assert _refused_key(r, "tax_return.err_record_duplicate"), r.text[:300]
-        assert await _storage(real_engine, cid, path) == after
+        assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
+        _converged(after, await _storage(real_engine, cid, path), again["idempotency_key"],
+                   SUBMISSION + won["idempotency_key"])
     else:  # filing and record at once
         shown = await _shown(real_client, company, path)
         digest = await _prepared_at(real_client, company, path)
@@ -3440,8 +3494,10 @@ async def test_every_record_refusal_is_answered_on_the_return_page(
         company, path = await _state(real_engine, real_client, monkeypatch, country, _NO_FORM_STATE[key])
         if key != "tax_return.err_record_unaffected":
             # The writer refuses the record this state would take, so the page must not offer it.
+            # Told it is another submission: what is recorded could otherwise be the waiting one's answer.
+            target = {"target": "new"} if key == "tax_return.err_unanswered" else {}
             r = await post(real_client, company, f"{path}/record", _recording(await _shown(real_client, company, path),
-                                                                            "REC-9"))
+                                                                            "REC-9", **target))
             assert _refused_key(r, key), r.text[:300]
         page = (await ui(company, "GET", _page(path))).text
         assert _form_of(page) is None, "the page offers a record form the writer refuses"
