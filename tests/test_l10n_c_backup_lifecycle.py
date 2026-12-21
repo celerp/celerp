@@ -3962,3 +3962,54 @@ def test_every_record_refusal_has_a_page_cell():
                  _KEY_REUSED, "tax_return.err_record_rows"}
     assert refusals == set(_CELLS), (sorted(refusals - set(_CELLS)), sorted(set(_CELLS) - refusals))
     assert all(k in _EN for k in refusals), sorted(k for k in refusals if k not in _EN)
+
+
+@pytest.mark.parametrize("country", ["zzES", "zzPH"])
+async def test_a_correction_of_a_replaced_submission_binds_the_review_and_a_receipt_does_not(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country):
+    """The review a record request names covers every submission the return was ever given,
+    also one it no longer holds: information corrected about a rejected filing a later one
+    replaced makes a request built on the earlier review stale (refused, nothing written),
+    while the same information recorded again under a fresh key (a receipt) leaves the review
+    as it was, so a request built on it still goes through and amends the effective filing."""
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    await _prepared_at(real_client, company, path)
+    await _recorded(real_client, company, path, "PRIOR-0", outcome="rejected")
+    effective = await _recorded(real_client, company, path, "REC-1")
+    shown = await _shown(real_client, company, path)
+    before = await _storage(real_engine, cid, path)
+    replaced = next(k for t, k, d in before["events"] if (d.get("external") or {}).get("reference") == "PRIOR-0")
+    assert _stored_submission(before, replaced) is None, "the replaced filing is still stored"
+    pending = _recording(shown, "REC-2")
+    assert pending["kind"] == "amended" and pending["amends"] == effective, pending
+
+    corrected = _recording(shown, "PRIOR-0X", kind="filed", outcome="rejected", target=replaced)
+    r = await post(real_client, company, f"{path}/record", corrected)
+    assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+    after = await _storage(real_engine, cid, path)
+    assert _held_events(after) == _held_events(before), "another statutory submission was written"
+    assert after["state"] == before["state"], "the replaced filing changed the return"
+    reviewed = (await _shown(real_client, company, path))["recovery"]["fingerprint"]
+    assert reviewed != shown["recovery"]["fingerprint"], "a correction of a replaced submission left the review as it was"
+
+    r = await post(real_client, company, f"{path}/record", pending)
+    assert _refused_key(r, "tax_return.err_record_stale"), r.text[:300]
+    assert await _storage(real_engine, cid, path) == after
+
+    shown = await _shown(real_client, company, path)
+    rebuilt = _recording(shown, "REC-2")
+    receipt = _recording(shown, "PRIOR-0X", kind="filed", outcome="rejected", target=replaced)
+    r = await post(real_client, company, f"{path}/record", receipt)
+    assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
+    settled = await _storage(real_engine, cid, path)
+    assert (_held_events(settled), settled["state"]) == (_held_events(after), after["state"])
+    assert (await _shown(real_client, company, path))["recovery"]["fingerprint"] == reviewed, "a receipt changed the review"
+
+    r = await post(real_client, company, f"{path}/record", rebuilt)
+    assert r.status_code == 200 and r.json()["result"] == "new", r.text[:300]
+    final = await _storage(real_engine, cid, path)
+    [amendment] = final["state"]["amendments"]
+    assert amendment["submission"] == SUBMISSION + rebuilt["idempotency_key"], amendment
+    assert amendment["external"]["amends"] == effective, amendment["external"]
