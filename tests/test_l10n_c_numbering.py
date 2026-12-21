@@ -288,11 +288,17 @@ async def test_branch_series_and_authority_range(monkeypatch, client, session, z
 RANGE = {"invoice": {"from": 1, "to": 100, "expires": "2026-12-20", "reference": "ATP-1"}}
 
 
+@pytest.fixture
+def _in_range(monkeypatch):
+    """Today is a day inside ``RANGE``, so a setting saved without a day is not past its expiry."""
+    freeze(monkeypatch, datetime(2026, 11, 5, 9, 0, tzinfo=timezone.utc))
+
+
 def _number(ref: str) -> int:
     return int(ref.rsplit("-", 1)[1])
 
 
-def test_an_authority_range_gives_each_number_once_across_periods():
+def test_an_authority_range_gives_each_number_once_across_periods(_in_range):
     """A series holding an authority range keeps counting through a new period of a pattern that
     starts each period at 1, and the range's numbers left are counted from what it gave in all of them."""
     co = _company(timezone="UTC", sequences={"invoice": {"prefix": "INV", "pattern": MONTHLY}})
@@ -304,7 +310,7 @@ def test_an_authority_range_gives_each_number_once_across_periods():
     assert _number(next_doc_ref(co, "invoice", (), day=date(2026, 11, 20))) == 4  # an earlier period's date too
 
 
-def test_an_authority_range_gives_each_number_once_across_a_pattern_change():
+def test_an_authority_range_gives_each_number_once_across_a_pattern_change(_in_range):
     co = _company(timezone="UTC", sequences={"invoice": {"prefix": "INV", "pattern": "{PREFIX}-{####}"}})
     update_sequence(co, "invoice", authority_range=RANGE)
     given = [next_doc_ref(co, "invoice", (), day=date(2026, 11, 5)) for _ in range(2)]
@@ -313,7 +319,7 @@ def test_an_authority_range_gives_each_number_once_across_a_pattern_change():
     assert ([_number(ref) for ref in given], after) == ([1, 2], "INV-2026-0003")
 
 
-def test_an_authority_range_counts_only_the_numbers_it_gave():
+def test_an_authority_range_counts_only_the_numbers_it_gave(_in_range):
     """Numbers a series gave before a range, in another period or under an earlier range, never
     move the range: it starts at its own first number, with no number skipped."""
     co = _company(timezone="UTC", sequences={"invoice": {"prefix": "INV", "pattern": MONTHLY}})
