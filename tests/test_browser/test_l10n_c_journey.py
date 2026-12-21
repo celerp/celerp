@@ -21,7 +21,7 @@ from l10n_c_support import (  # noqa: F401 (fixture)
     data_dir, first_location, obliged, record, store_credential,
 )
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
-from tax_money_support import doc, get, line, ok, post
+from tax_money_support import get, line, ok, post, sale
 from test_l10n_c_issuance import _authority, _entries  # noqa: F401 (fixture)
 from test_migration_lifecycle import _member_token
 
@@ -78,7 +78,7 @@ def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _auth
     #    timeout queried, then recorded by an admin after a day.
     async def issue(client, session):
         async def draft(**fields):
-            return await doc(client, auth, "invoice", [line(100.0)], from_location_id=loc, **fields)
+            return await sale(client, auth, [line(100.0)], from_location_id=loc, **fields)
 
         accepted = await draft()
         ok(await post(client, auth, f"/docs/{accepted}/finalize"))
@@ -139,18 +139,18 @@ def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _auth
         ok(await client.patch("/docs/sequences/invoice", headers=auth["headers"],
                               json={"pattern": "{PREFIX}-{YYYY}{MM}-{####}"}))
         last_month = (datetime.now(timezone.utc).replace(day=1) - timedelta(days=1)).date()
-        old = await doc(client, auth, "invoice", [line(50.0)], from_location_id=loc, issue_date=last_month.isoformat())
+        old = await sale(client, auth, [line(50.0)], from_location_id=loc, issue_date=last_month.isoformat())
         ok(await post(client, auth, f"/docs/{old}/finalize"))
         await _send_due()
         numbered = await get(client, auth, old)
         ok(await client.patch("/docs/sequences/invoice", headers=auth["headers"], json={"authority_range": {
             "invoice": {"from": 1, "to": 1, "expires": "2099-12-31", "reference": "ATP-END"}}}))
         # The range counts from its own first number: it gives its one number, then refuses.
-        last = await doc(client, auth, "invoice", [line(50.0)], from_location_id=loc)
+        last = await sale(client, auth, [line(50.0)], from_location_id=loc)
         ok(await post(client, auth, f"/docs/{last}/finalize"))
         await _send_due()
         granted = await get(client, auth, last)
-        past = await doc(client, auth, "invoice", [line(50.0)], from_location_id=loc)
+        past = await sale(client, auth, [line(50.0)], from_location_id=loc)
         return old, last_month, numbered, granted, await post(client, auth, f"/docs/{past}/finalize")
 
     old, last_month, numbered, granted, past = _run(api_server, numbering)
@@ -178,7 +178,7 @@ def test_l10n_c_journey(page, api_server, ui_server, zz_modules, data_dir, _auth
     async def viewer(client, session):
         vtoken = await _member_token(session, auth["company_id"], "viewer", f"viewer-{uuid.uuid4().hex[:6]}@x.example")
         vh = {"Authorization": f"Bearer {vtoken}"}
-        draft = await doc(client, auth, "invoice", [line(10.0)], from_location_id=loc)
+        draft = await sale(client, auth, [line(10.0)], from_location_id=loc)
         reads = [(await client.get(f"/docs/{old}", headers=vh)).status_code]
         edits = [
             (await client.put("/compliance/obligation", headers=vh, json={"tax_compliance": {}, "digest": "x"})).status_code,

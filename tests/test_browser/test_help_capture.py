@@ -49,7 +49,7 @@ from celerp_subscriptions import billing as subscription_billing
 from celerp_labels.presets import PRESET_TEMPLATES
 from l10n_c_support import data_dir, first_location, governed  # noqa: F401 (fixture)
 from l10n_compliance_support import COUNTRY_MODULE, zz_modules  # noqa: F401 (fixture)
-from tax_money_support import doc, line, ok, post
+from tax_money_support import line, ok, post, sale
 from test_helpers import grant_permission
 import test_l10n_tax_returns as tax_returns
 from test_l10n_tax_returns import _old_invoice as old_invoice, day as return_day, period as return_period
@@ -1106,7 +1106,7 @@ def compliance_company(api_server, zz_modules, data_dir, monkeypatch):  # noqa: 
         excluded = await old_invoice(session, auth, return_day(-1), "OLD-1", "USD")
         await old_invoice(session, auth, return_day(-1, 20), "OLD-2", "USD")
         await governed(client, auth)
-        unanswered = await doc(client, auth, "invoice", [line(100.0)], issue_date=today.isoformat(),
+        unanswered = await sale(client, auth, [line(100.0)], issue_date=today.isoformat(),
                                from_location_id=await first_location(client, auth))
         zzph.SCRIPT.update({"send": "timeout", "query": "timeout"})
         try:
