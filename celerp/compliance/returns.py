@@ -403,12 +403,13 @@ async def _compute(session, company_id, ret: Return) -> dict:
         else:
             for group, mine in zip(out, rows):
                 group.extend(mine)
-        if record is not None and (any(left.values()) or any(record["lines"].values())):
-            # Leftover movement on the side's tax role belongs to the lines whose tax goes there
-            # untagged: never a cash-basis code's, whose every line on the account it is due on
-            # names it and is placed by its share (share_due_in).
-            _adjustments(doc_id, doc, cur, _rows(doc_id, doc, ret, marks, Decimal(1), dict.fromkeys(share, Decimal(0))),
-                         left, record, marks, out)
+        if record is not None:
+            if any(left.values()) or any(record["lines"].values()):
+                # Leftover movement on the side's tax role belongs to the lines whose tax goes there
+                # untagged: never a cash-basis code's, whose every line on the account it is due on
+                # names it and is placed by its share (share_due_in).
+                _adjustments(doc_id, doc, cur, _rows(doc_id, doc, ret, marks, Decimal(1), dict.fromkeys(share, Decimal(0))),
+                             left, record, marks, out)
         if doc_side(doc.get("doc_type")) == "sales":
             missing = _certificates_missing(doc_id, doc, ret)
             for row, value in zip(missing, _converted([row["amount"] for row in missing], doc_id, doc, cur)):
