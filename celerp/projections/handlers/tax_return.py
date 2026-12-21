@@ -14,6 +14,39 @@ def _rejected(submission: dict) -> bool:
     return (submission.get("authority") or {}).get("state") == "rejected"
 
 
+# The facts a person states of a submission made elsewhere, kept on its ``external`` record; of a
+# submission sent from here only the authority's ids it did not give back are added, as a supplement.
+RECORDED_FACTS = ("submitted_on", "reference", "acknowledgement", "outcome")
+
+
+def apply_record_correction(submission: dict, data: dict) -> None:
+    """Apply a ``record_reconciled`` event to the submission it names (``data["submission"]``),
+    in place: the projection's stored submission, or the historical reader's copy of one the
+    projection no longer holds (celerp/compliance/returns._every_submission), so both read it
+    alike. A receipt (no ``facts``) changes nothing. Its immutable id, kind, predecessor and
+    operation never change. A recorded submission takes the newer facts, its figures with no
+    digest and no marks (they were not produced by the marks in force now), and keeps what each
+    replaced, with who recorded it and when, in ``corrections``; a submission sent from here
+    keeps its frozen figures and the authority's answer, and takes the added ids as ``supplement``."""
+    facts = data.get("facts") or {}
+    if not facts:
+        return
+    external = submission.get("external")
+    target = external if external is not None else submission.setdefault("supplement", {})
+    previous = {k: deepcopy(submission.get(k) if k in ("boxes", "calculated") else target.get(k)) for k in facts}
+    for k, value in facts.items():
+        if k in ("boxes", "calculated"):
+            submission[k] = deepcopy(value)
+        else:
+            target[k] = value
+    if "submitted_on" in facts:
+        submission["date"] = facts["submitted_on"]
+    if "boxes" in facts:
+        submission.update({"digest": None, "marks": None})
+    submission.setdefault("corrections", []).append(
+        {"previous": previous, "recorded_on": data["recorded_on"], "recorded_by": data.get("recorded_by")})
+
+
 def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
     current = deepcopy(state)
     kind = event_type.removeprefix(PREFIX)
@@ -36,6 +69,13 @@ def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
         for submission in (current.get("filed") or {}, *current.get("amendments", [])):
             if submission.get("operation_id") == data["operation"]:
                 submission["authority"] = {k: data[k] for k in ("operation", "state", "message", "ids")}
+    elif kind == "record_reconciled":
+        # Information recorded again about a submission the return holds, applied where it
+        # stands; one it no longer holds (rejected and replaced, or dropped by a restore) is not
+        # brought back.
+        for submission in (current.get("filed") or {}, *current.get("amendments", [])):
+            if submission and submission.get("submission") == data["submission"]:
+                apply_record_correction(submission, data)
     elif kind == "carried":
         # A restored company's own operation for a submission its backup left with no answer, naming
         # the operation the authority knows: the one a copy's backup was itself carried from, if any.

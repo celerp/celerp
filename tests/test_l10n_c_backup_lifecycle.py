@@ -2934,6 +2934,128 @@ async def test_one_external_submission_stands_once_and_amends_the_accepted_one(
     assert await _storage(real_engine, cid, path) == before
 
 
+def _held_events(storage: dict) -> list[tuple[str, str]]:
+    """The statutory submissions storage holds: every filed or amended event, by type and key."""
+    return [(t, k) for t, k, _ in storage["events"] if t in _SUBMITTED_EVENTS]
+
+
+def _stored_submission(storage: dict, submission: str) -> dict | None:
+    """The submission ``submission`` as the projection holds it, None when it holds none."""
+    state = storage["state"]
+    return next((s for s in (state.get("filed") or {}, *(state.get("amendments") or []))
+                 if s.get("submission") == submission), None)
+
+
+_CONVERGENCE = ("identical same key", "identical fresh key", "acknowledgement added later",
+                "acknowledgement omitted", "figures corrected", "reference corrected",
+                "distinct amendment sharing a reference", "several plausible matches",
+                "default amendment of a recorded original", "older request replayed after a correction")
+_CONVERGENCE_GRID = [(country, case) for country in ("zzES", "zzPH") for case in _CONVERGENCE]
+
+
+@pytest.mark.parametrize("country,case", _CONVERGENCE_GRID, ids=[f"{c}-{x}" for c, x in _CONVERGENCE_GRID])
+async def test_recording_a_held_submission_again_converges_on_one_statutory_history(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, case):
+    """A submission recorded, then information about it recorded again: identical information
+    succeeds and changes nothing (a fresh key leaves one receipt, never another submission); an
+    acknowledgement supplied later enriches the same submission and one omitted is kept; newer
+    figures or a corrected reference, once the person continues past the warning naming the
+    held record, update that record in place under its immutable id with the earlier values kept;
+    an amendment with an acknowledgement of its own is another submission; several plausible
+    matches write nothing until the person names one; the page's default amendment action on
+    information about the recorded original never makes an amendment; a request replayed under
+    its key answers as it first did, and the older request replayed after a correction answers
+    without reverting it. No operation is opened and nothing is sent."""
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    await _prepared_at(real_client, company, path)
+    ack = {} if case in ("acknowledgement added later", "default amendment of a recorded original",
+                         "reference corrected") else {"acknowledgement": "ACK-1"}
+    shown = await _shown(real_client, company, path)
+    first = _recording(shown, "REC-1", **ack)
+    r = await post(real_client, company, f"{path}/record", first)
+    assert r.status_code == 200 and r.json()["result"] == "created", r.text[:300]
+    held = SUBMISSION + first["idempotency_key"]
+    shown = await _shown(real_client, company, path)
+    fresh = {"idempotency_key": uuid.uuid4().hex, "reconciled": shown["recovery"]["fingerprint"]}
+    before = await _storage(real_engine, cid, path)
+
+    async def again(body, result="updated"):
+        r = await post(real_client, company, f"{path}/record", body)
+        assert r.status_code == 200 and r.json()["result"] == result, r.text[:300]
+        after = await _storage(real_engine, cid, path)
+        assert _held_events(after) == _held_events(before), "another statutory submission was written"
+        assert after["events"][:len(before["events"])] == before["events"], "earlier events rewritten"
+        assert (after["sends"], after["journal"]) == (before["sends"], before["journal"])
+        assert {o[0] for o in after["operations"]} == {o[0] for o in before["operations"]}, "another operation"
+        return after
+
+    if case == "identical same key":
+        after = await again(first, "created")
+        assert after == before
+    elif case == "identical fresh key":
+        after = await again({**first, **fresh}, "unchanged")
+        assert after["state"] == before["state"]
+        receipts = after["events"][len(before["events"]):]
+        assert [(t, k) for t, k, _ in receipts] == [("tax_return.record_reconciled", SUBMISSION + fresh["idempotency_key"])]
+        assert receipts[0][2]["submission"] == held and not receipts[0][2]["facts"], receipts
+        assert (await _shown(real_client, company, path))["recovery"]["fingerprint"] == fresh["reconciled"]
+    elif case == "acknowledgement added later":
+        after = await again({**first, **fresh, "acknowledgement": "ACK-9"})
+        assert _stored_submission(after, held)["external"]["acknowledgement"] == "ACK-9"
+    elif case == "acknowledgement omitted":
+        body = {k: v for k, v in first.items() if k != "acknowledgement"}
+        after = await again({**body, **fresh}, "unchanged")
+        assert _stored_submission(after, held)["external"]["acknowledgement"] == "ACK-1"
+    elif case in ("figures corrected", "older request replayed after a correction"):
+        newer = {**first, **fresh, "figures_confirmed": False, "digest": None, "boxes": _stated(shown, 7)}
+        newer = {k: v for k, v in newer.items() if v not in (None, False)}
+        r = await post(real_client, company, f"{path}/record", newer)
+        assert _refused_key(r, "tax_return.err_record_existing"), r.text[:300]
+        assert [h["submission"] for h in r.json()["detail"]["held"]] == [held], r.json()["detail"]
+        assert await _storage(real_engine, cid, path) == before
+        after = await again({**newer, "idempotency_key": uuid.uuid4().hex, "target": held})
+        stored = _stored_submission(after, held)
+        assert [D_(b["tax"]) for b in stored["boxes"]] == [D_(b["tax"]) for b in newer["boxes"]], stored
+        assert stored.get("digest") is None and stored.get("marks") is None, stored
+        assert [D_(b["tax"]) for b in stored["corrections"][0]["previous"]["boxes"]] == \
+            [D_(b["tax"]) for b in shown["boxes"]], stored["corrections"]
+        if case == "older request replayed after a correction":
+            r = await post(real_client, company, f"{path}/record", first)
+            assert r.status_code == 200 and r.json()["result"] == "created", r.text[:300]
+            assert await _storage(real_engine, cid, path) == after
+    elif case == "reference corrected":
+        after = await again({**first, **fresh, "reference": "REC-9", "target": held})
+        assert _stored_submission(after, held)["external"]["reference"] == "REC-9"
+        assert _stored_submission(after, held)["corrections"][0]["previous"]["reference"] == "REC-1"
+        # The answer the return shows, also from the recorded operation where there is one.
+        assert (await _shown(real_client, company, path))["authority"]["ids"]["reference"] == "REC-9"
+    elif case == "distinct amendment sharing a reference":
+        other = _recording(shown, "REC-1", acknowledgement="ACK-2")
+        r = await post(real_client, company, f"{path}/record", other)
+        assert r.status_code == 200 and r.json()["result"] == "created", r.text[:300]
+        _written(before, await _storage(real_engine, cid, path), other, _identity_of(shown), held)
+    elif case == "several plausible matches":
+        other = _recording(shown, "REC-1", acknowledgement="ACK-2")
+        assert (await post(real_client, company, f"{path}/record", other)).status_code == 200
+        shown = await _shown(real_client, company, path)
+        before = await _storage(real_engine, cid, path)
+        vague = {k: v for k, v in _recording(shown, "REC-1").items() if k != "acknowledgement"}
+        r = await post(real_client, company, f"{path}/record", vague)
+        assert _refused_key(r, "tax_return.err_record_ambiguous"), r.text[:300]
+        assert {h["submission"] for h in r.json()["detail"]["held"]} == \
+            {held, SUBMISSION + other["idempotency_key"]}, r.json()["detail"]
+        assert await _storage(real_engine, cid, path) == before
+    else:
+        assert shown["submitted"], shown
+        body = _recording(shown, "REC-1", acknowledgement="ACK-1", submitted_on=first["submitted_on"])
+        assert body["kind"] == "amended"
+        after = await again(body)
+        assert not after["state"].get("amendments") and after["state"]["filed"]["submission"] == held, after["state"]
+        assert after["state"]["filed"]["external"]["acknowledgement"] == "ACK-1"
+
+
 _HELD_CASES = [(country, case) for country in ("zzES", "zzPH")
                for case in ("accepted filing", "rejected filing replaced", "rejected amendment",
                             "same reference another day")] + [("zzES", "sent filing by its authority id")]

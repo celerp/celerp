@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -39,6 +40,7 @@ from celerp.compliance.entries import NOT_CHECKED, ask, keys, module_name, modul
 from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
+from celerp.projections.handlers.tax_return import apply_record_correction
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
 from celerp.services.business_time import business_today
@@ -69,9 +71,14 @@ BOX_AMOUNTS = ("base", "tax")  # a box's figures
 BOX_FIELDS = ("box", "label", *BOX_AMOUNTS)  # one box as a return shows and records it
 # What a person states of a submission made elsewhere (``record``), beside its figures: the one
 # list the record request (routers.tax_returns.External) and the return page's form both take.
-RECORD_FIELDS = ("kind", "submitted_on", "reference", "acknowledgement", "outcome", "amends", "reconciled")
+RECORD_FIELDS = ("kind", "submitted_on", "reference", "acknowledgement", "outcome", "amends", "reconciled", "target")
 # The return's own refusals (``_view`` "refusal") that ``record`` refuses in the same state: while
 # one stands nothing can be recorded for the period, so no record is offered.
+# The events besides submissions that the history of a return's submissions reads (``_every_submission``).
+_HISTORY_EVENTS = ("answered", "carried", "record_reconciled")
+# What a record request did, by the event its key names: a submission it created; else
+# (``record_reconciled``) an update of one held, or nothing new.
+_RESULTS = {f"{ENTITY}.{kind}": "created" for kind in SUBMISSION_KINDS}
 RECORD_REFUSED = ("tax_return.err_period_changed", "tax_return.err_overlap")
 _BOX_LINE = ("doc_id", "ref_id", "line_index", "line", "source", "kind", "date", "memo", "entries", "base", "tax")
 
@@ -878,8 +885,9 @@ async def _recovery(session, company_id, ret: Return) -> dict | None:
     The day of the write and the day the copy was made (None when unknown), the submissions
     the return holds, the id of the one an amendment corrects (``accepted``, ``_accepted``), and
     the fingerprint a request names: of the company, the taxpayer identities of the period, the
-    return and its dates (filed, stored and the calendar's now), the write, the module, and every
-    submission by its id with where it stands and the authority's ids. Only the system's stamp decides; no setting
+    return and its dates (filed, stored and the calendar's now), the write, the module, every
+    submission by its id with where it stands and the authority's ids, and each correction of
+    what was recorded about one (``record_reconciled`` with facts; a receipt changes nothing). Only the system's stamp decides; no setting
     the company edits afterwards removes it, and a change to any of these makes it another."""
     marker = ret.settings.get(RETURNS_HELD)
     if not marker or min(ret.end, ret.stored.get("end") or ret.end) >= marker["before"]:
@@ -887,11 +895,15 @@ async def _recovery(session, company_id, ret: Return) -> dict | None:
     sent = await _sent(session, company_id, ret.entity_id, ret.stored)
     history = [{k: s.get(k) for k in ("submission", "operation_id", "restored_from", "date", "external")}
                for s in _submissions(ret.stored)]
+    corrected = [k for k, data in (await session.execute(select(LedgerEntry.idempotency_key, LedgerEntry.data).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id == ret.entity_id,
+        LedgerEntry.event_type == f"{ENTITY}.record_reconciled").order_by(LedgerEntry.id))).all() if data["facts"]]
     scope = {"owner": str(company_id), "taxpayer": _taxpayer(ret), "type": ret.type,
              "return": ret.entity_id, "dates": sorted({ret.calendar, (ret.start, ret.end),
                                                      (ret.stored.get("start") or ret.start, ret.stored.get("end") or ret.end)}),
              "generation": marker.get("generation"), "module": _module(ret)["module"] or ret.stored.get("module"),
-             "sent": [[s["operation"], s["state"], s["ids"]] for s in sent], "history": history}
+             "sent": [[s["operation"], s["state"], s["ids"]] for s in sent], "history": history,
+             **({"corrections": corrected} if corrected else {})}
     return {"day": marker["before"], "made": marker.get("made"), "generation": marker.get("generation"),
             "submissions": sent, "accepted": (_accepted(sent) or {}).get("submission"),
             "fingerprint": request_fingerprint(scope)}
@@ -1078,17 +1090,17 @@ async def _submit(session, company, user_id, ret: Return, event: str, data: dict
 
 async def _submitted(session, company, ret: Return, event: str, idempotency_key: str, request: dict):
     """The identity of one submission request and the answer to it when it was already made:
-    the event key and bound request ``_submit`` records it under, and the return as it stands
-    with the operation first opened (None for a request not made before). The key names one
+    the event key and bound request ``_submit`` records it under, the event it wrote and the
+    return as it stands with the operation first opened (both None for a request not made before). The key names one
     filing or amendment forever (``keyed_event``): sent again, however late and whatever was
     submitted or answered since, it is that submission; with another request it is refused."""
     identity = {"key": f"{ENTITY}:submission:{idempotency_key}",
                 "request": {**request, "return": ret.entity_id, "event": event}}
     stored = await keyed_event(session, company.id, identity["key"], identity["request"])
     if stored is None:
-        return identity, None
+        return identity, None, None
     figures = await _compute(session, company.id, ret) if ret.boxes else None
-    return identity, {**await _view(session, company.id, ret, figures, business_today(ret.settings.get("timezone"))),
+    return identity, stored, {**await _view(session, company.id, ret, figures, business_today(ret.settings.get("timezone"))),
                       "operation_id": await _own_operation(session, company.id, ret, stored.data.get("operation_id"))}
 
 
@@ -1138,7 +1150,7 @@ async def file(session, company, user_id, rtype: str, period: str, digest: str, 
     again the same way, under a new key, as a new filing. A recovered period files with the
     person's confirmation ``reconciled`` (``_confirmed``) and every check any filing passes."""
     ret = await resolve(session, company, rtype, period)
-    identity, answer = await _submitted(session, company, ret, "filed", idempotency_key,
+    identity, _, answer = await _submitted(session, company, ret, "filed", idempotency_key,
                                         _request({"digest": digest}, reconciled))
     if answer is not None:
         return answer
@@ -1173,7 +1185,7 @@ async def amend(session, company, user_id, rtype: str, period: str, reason: str 
     the person's confirmation ``reconciled`` (``_confirmed``)."""
     ret = await resolve(session, company, rtype, period)
     text = _reason(reason)
-    identity, answer = await _submitted(session, company, ret, "amended", idempotency_key,
+    identity, _, answer = await _submitted(session, company, ret, "amended", idempotency_key,
                                         _request({"digest": digest, "reason": text}, reconciled))
     if answer is not None:
         return answer
@@ -1204,48 +1216,120 @@ def _boxes_given(boxes: list[dict], currency: str) -> list[dict]:
 
 
 async def _every_submission(session, company_id, ret: Return) -> list[dict]:
-    """Every submission the return was ever given, read from its events (also one no longer
-    stored: a rejected filing another replaced, or a restore dropped), as the authority knows
-    it: its reference, the acknowledgement that tells apart ones sharing it (None where none
-    was given) and the day submitted. A recorded one as the person stated it; a sent one by
-    each id the authority answered it with (``tax_return.answered``) or answers it with now."""
-    rows = (await session.execute(select(LedgerEntry.event_type, LedgerEntry.data).where(
+    """Every submission the return was ever given, oldest first, read from its events (also one
+    no longer stored: a rejected filing another replaced, or a restore dropped), each with the
+    information recorded about it since applied as the projection applies it
+    (``apply_record_correction``): its immutable id, kind and predecessor, how it was made
+    (``recorded`` elsewhere and stated here, ``electronic``: sent by an operation, or ``hand``:
+    filed here with nothing sent), its operation, the references it is known by (the one stated,
+    and each id the authority answered it with), its acknowledgement, day, figures and outcome,
+    whether the return still holds it (``stored``), whether its operation still waits for an
+    answer (``unresolved``) and how many corrections it carries (``revision``)."""
+    rows = (await session.execute(select(LedgerEntry.event_type, LedgerEntry.idempotency_key, LedgerEntry.data).where(
         LedgerEntry.company_id == company_id, LedgerEntry.entity_id == ret.entity_id,
-        LedgerEntry.event_type.in_([f"{ENTITY}.{e}" for e in (*SUBMISSION_KINDS, "answered")]))
+        LedgerEntry.event_type.in_([f"{ENTITY}.{e}" for e in (*SUBMISSION_KINDS, *_HISTORY_EVENTS)]))
         .order_by(LedgerEntry.id))).all()
-    held, days, ids, recorded = [], {}, {}, set()
-    for event, data in rows:
-        if event == f"{ENTITY}.answered":
-            ids.setdefault(data["operation"], set()).update(map(str, (data.get("ids") or {}).values()))
-        elif data.get("external"):
-            held.append({"reference": data["external"]["reference"], "day": data["external"]["submitted_on"],
-                         "acknowledgement": data["external"].get("acknowledgement")})
-            recorded.add(data.get("operation_id"))
-        elif data.get("operation_id"):
-            days[data["operation_id"]] = data["date"]
-    for s in await _sent(session, company_id, ret.entity_id, ret.stored):
-        if s["operation"]:
-            ids.setdefault(s["operation"], set()).update(map(str, s["ids"].values()))
-    return held + [{"reference": reference, "day": days.get(operation, ""), "acknowledgement": None}
-                   for operation, references in ids.items() if operation not in recorded
-                   for reference in sorted(references)]
+    held, answers = {}, {}
+    for event, key, data in rows:
+        kind = event.removeprefix(f"{ENTITY}.")
+        if kind in SUBMISSION_KINDS:
+            held[data.get("submission") or key] = {**deepcopy(data), "submission": data.get("submission") or key,
+                                                   "kind": kind}
+        elif kind == "record_reconciled" and data["submission"] in held:
+            apply_record_correction(held[data["submission"]], data)
+        elif kind == "answered":
+            answers[data["operation"]] = data
+        elif kind == "carried":
+            for s in held.values():
+                if s.get("operation_id") == data["source"]:
+                    s.update({"operation_id": data["operation"], "restored_from": s.get("restored_from") or data["source"]})
+    stored = {s.get("submission") for s in _submissions(ret.stored)}
+    live = {s["submission"]: s for s in await _sent(session, company_id, ret.entity_id, ret.stored) if s["submission"]}
+    found = []
+    for sid, s in held.items():
+        external, supplement = s.get("external") or {}, s.get("supplement") or {}
+        answer = live.get(sid) if sid in stored else answers.get(s.get("operation_id"))
+        ids = {k: str(v) for k, v in ((answer or {}).get("ids") or {}).items()}
+        provenance = "recorded" if external else "electronic" if s.get("operation_id") else "hand"
+        state = (answer or {}).get("state")
+        found.append({
+            "submission": sid, "kind": s["kind"], "amends": external.get("amends"), "provenance": provenance,
+            "operation_id": s.get("operation_id"), "day": s.get("date"), "boxes": s.get("boxes") or [],
+            "reference": external.get("reference") or supplement.get("reference") or ids.get("reference"),
+            "references": sorted({external.get("reference"), supplement.get("reference"), *ids.values()} - {None}),
+            "acknowledgement": external.get("acknowledgement") or supplement.get("acknowledgement"),
+            "outcome": external.get("outcome") if provenance == "recorded" and not s.get("operation_id") else state,
+            "stored": sid in stored, "unresolved": provenance != "recorded" and state in operations.OPEN_STATES,
+            "revision": len(s.get("corrections") or [])})
+    return found
 
 
-async def _refuse_resubmission(session, company_id, ret: Return, entry: dict) -> None:
-    """409 when the submission ``entry`` states is one the return already holds
-    (``_every_submission``):
-    the same reference with the same acknowledgement, or with none on either and the same day
-    (``err_record_duplicate``); or with none on either and another day, so nothing tells them
-    apart (``err_record_ambiguous``: the acknowledgement does). Authority references are not
-    taken as unique; the refusal names the submission held."""
-    same = [h for h in await _every_submission(session, company_id, ret)
-            if h["reference"] == entry["reference"] and h["acknowledgement"] == entry.get("acknowledgement")]
-    found = next((h for h in same if h["acknowledgement"] or h["day"] == entry["submitted_on"]), None)
-    if found or same:
-        held = found or same[0]
-        raise HTTPException(status_code=409, detail={**refusal(
-            "err_record_duplicate" if found else "err_record_ambiguous",
-            reference=held["reference"], day=held["day"] or "--"), "held": held})
+def _canonical(boxes: list[dict], currency: str) -> dict:
+    """Figures by box identity at the currency's minor unit: the order and labels they are shown
+    with are not what was submitted."""
+    return {b["box"]: (money_value(str(b["base"]), currency, zero_ok=True),
+                       money_value(str(b["tax"]), currency, zero_ok=True)) for b in boxes}
+
+
+def _changes(held: dict, stated: dict, currency: str) -> tuple[dict, bool]:
+    """What ``stated`` says of the submission ``held`` (``_every_submission``) that it does not
+    already hold, and whether any of it replaces a fact held (else it only adds: a reference or
+    acknowledgement where none is known, or the answer to an operation still waiting for one).
+    An acknowledgement left out keeps the one held. A submission filed by hand here stands with
+    no answer, as an accepted one does."""
+    changes = {}
+    if stated["reference"] not in held["references"]:
+        changes["reference"] = stated["reference"]
+    if stated.get("acknowledgement") and stated["acknowledgement"] != held["acknowledgement"]:
+        changes["acknowledgement"] = stated["acknowledgement"]
+    if stated["submitted_on"] != held["day"]:
+        changes["submitted_on"] = stated["submitted_on"]
+    if stated["outcome"] != (held["outcome"] or ("accepted" if held["provenance"] == "hand" else None)):
+        changes["outcome"] = stated["outcome"]
+    if _canonical(stated["boxes"], currency) != _canonical(held["boxes"], currency):
+        changes["boxes"] = stated["boxes"]
+    adds = {"reference": not held["references"], "acknowledgement": not held["acknowledgement"],
+            "outcome": held["unresolved"]}
+    return changes, any(not adds.get(k) for k in changes)
+
+
+def _held(found: list[dict]) -> dict:
+    """409 detail naming the submissions ``found`` as the person reads them."""
+    return {"held": [{k: h[k] for k in ("submission", "kind", "reference", "acknowledgement", "day", "outcome",
+                                        "provenance", "stored")} for h in found]}
+
+
+def _identify(candidates: list[dict], stated: dict, target: str | None, currency: str) -> tuple[dict | None, bool]:
+    """The submission ``stated`` is about (``_every_submission``), None for another one, and
+    whether the person named it (``target``: its id, or ``new`` for another submission). A
+    named id must be one the return was ever given (409 ``err_record_target``). Otherwise the
+    one with the same reference and acknowledgement, else the one plausible match (same
+    reference, no other acknowledgement) whose facts agree with what is stated, else another
+    submission when nothing shares the reference; anything else (several plausible matches, one
+    whose facts differ, or an operation still waiting for its answer that this may be) is
+    refused (409 ``err_record_ambiguous``) naming them, so the person says which. Never the
+    newest by default."""
+    ack = stated.get("acknowledgement")
+    exact = [c for c in candidates if stated["reference"] in c["references"] and ack and c["acknowledgement"] == ack]
+    if target == "new":
+        return (exact[0] if len(exact) == 1 else None), False
+    if target:
+        named = next((c for c in candidates if c["submission"] == target), None)
+        if named is None:
+            refuse(409, "err_record_target")
+        return named, True
+    if len(exact) == 1:
+        return exact[0], False
+    plausible = [c for c in candidates if stated["reference"] in c["references"]
+                 and not (ack and c["acknowledgement"] and c["acknowledgement"] != ack)]
+    agreeing = [c for c in plausible if not _changes(c, stated, currency)[1]]
+    if len(agreeing) == 1:
+        return agreeing[0], False
+    found = plausible or [c for c in candidates if c["unresolved"]]
+    if not found:
+        return None, False
+    raise HTTPException(status_code=409, detail={**refusal("err_record_ambiguous", reference=stated["reference"]),
+                                                 **_held(found)})
 
 
 def _figures_stated(ret: Return, entry: dict, figures: dict) -> tuple[list[dict], str | None]:
@@ -1264,66 +1348,135 @@ def _figures_stated(ret: Return, entry: dict, figures: dict) -> tuple[list[dict]
     return _figures(figures), figures["digest"]
 
 
-async def record(session, company, user_id, rtype: str, period: str, key: str, entry: dict) -> dict:
+async def _reconcile(session, company, user_id, role: str, ret: Return, held: dict, stated: dict, named: bool,
+                     identity: dict, calculated: list[dict]) -> str:
+    """Record information about the submission ``held`` (``_identify``) the return already
+    holds, as one ``record_reconciled`` event under the request's key, which names it: ``facts``
+    empty when nothing is new (a receipt, so the same key always answers it), else the new facts.
+    Its id, kind, predecessor and the new-submission rules do not apply: it is no submission.
+    A submission sent from here keeps its frozen figures and the authority's answer (409
+    ``err_record_contradicts`` for information that replaces them); it takes the ids the authority
+    never gave it, and the answer to its operation still waiting for one only as that answer
+    is recorded (``scheduler.record_outcome``: the operation's answer recorded by a person, with
+    that permission, ``operations.answer_refusal``). A fact replaced on a recorded submission
+    needs the person to have named it after the warning (409 ``err_record_existing``). An
+    answer changed on a submission the return no longer holds, or on one a later submission
+    follows, would change what the later ones correct (409 ``err_record_lineage``). A recorded
+    submission's operation takes the corrected statement as its newest answer; an original
+    that becomes accepted locks the books as a filing does. Answers ``unchanged`` or ``updated``."""
+    from celerp.compliance import scheduler
+    from celerp.services.permissions import admit_permission
+
+    changes, replaces = _changes(held, stated, ret.currency)
+    if held["provenance"] != "recorded" and replaces:
+        raise HTTPException(status_code=409, detail={**refusal("err_record_contradicts", reference=stated["reference"]),
+                                                     **_held([held])})
+    if replaces and not named:
+        raise HTTPException(status_code=409, detail={**refusal("err_record_existing"), **_held([held])})
+    submissions = _submissions(ret.stored)
+    if "outcome" in changes and (not held["stored"] or submissions[-1].get("submission") != held["submission"]):
+        refuse(409, "err_record_lineage", reference=stated["reference"])
+    if "submitted_on" in changes:
+        at = [s.get("submission") for s in submissions].index(held["submission"]) if held["stored"] else None
+        after = submissions[at - 1].get("date") if at else ""
+        before = submissions[at + 1].get("date") if at is not None and at + 1 < len(submissions) else _today(ret)
+        if not (after or "") <= stated["submitted_on"] <= min(before, _today(ret)):
+            refuse(422, "err_record_day", earliest=after or "--", today=min(before, _today(ret)))
+    answer = {k: stated[k] for k in ("outcome", "reference") if k in changes}
+    if held["operation_id"] and answer:
+        first = await operations.opening(session, company.id, held["operation_id"])
+        newest = await operations.newest(session, company.id, held["operation_id"])
+        if first is None or (refused := operations.answer_refusal(first, newest)):
+            raise HTTPException(status_code=409, detail=catalog_refusal("tax_return.err_unanswered")
+                                if first is None or newest.state in operations.OPEN_STATES else refused)
+        if held["provenance"] != "recorded":
+            await admit_permission(session, company.id, role, "manage_company_settings")
+        if await scheduler.record_outcome(
+                session, held["operation_id"], company.id, stated["outcome"], actor=user_id,
+                authority_ids={**json.loads(newest.authority_ref or "{}"), "reference": stated["reference"]},
+                message=stated["reference"] if stated["outcome"] == "rejected" else None):
+            await session.rollback()
+            raise HTTPException(status_code=503, detail=catalog_refusal("compliance.outcome_failed"))
+    facts = {k: v for k, v in changes.items() if held["provenance"] == "recorded" or k in ("reference", "acknowledgement")}
+    if "boxes" in facts:
+        facts["calculated"] = None if facts["boxes"] == calculated else calculated
+    await _record(session, company, user_id, ret, "record_reconciled", {
+        "submission": held["submission"], "facts": facts, "recorded_on": _today(ret),
+        "recorded_by": str(user_id) if user_id else None}, **identity)
+    if held["kind"] == "filed" and changes.get("outcome") == "accepted":
+        _lock_through(company, ret, user_id)
+    return "updated" if changes else "unchanged"
+
+
+async def record(session, company, user_id, rtype: str, period: str, key: str, entry: dict, role: str) -> dict:
     """Record a filing or an amendment (``entry["kind"]``) a recovered company (``_recovery``)
     made with the tax authority outside this company, as the person states it: the day it was
     submitted, the authority's reference (and acknowledgement) and answer, and its figures
-    (``_figures_stated``, with the ones calculated now beside stated ones that differ). It is
-    the return's ordinary ``filed`` or ``amended`` event, dated the day it was submitted and
-    marked ``external`` with who recorded it and when, so it stands in its place as any
-    submission does. Nothing is sent: a module with a return transport gets an operation that
-    opens at the stated answer (``operations.record_operation``), and the answer is kept on the
-    return (``answered``); no journal entry is made. An accepted filing locks the books as a
-    filing does. The record is the one its ``key`` names (``_submitted``). Otherwise, in this
-    order, refused (409) for a period that is not recovered, for a request made in another
-    context than the one that stands now (``err_record_stale``: the ``reconciled`` fingerprint
-    the person reviewed), for a submission the return already holds (``_refuse_resubmission``), while
-    the authority has not answered the newest submission, for a filing of a period that stands
-    as submitted or overlaps one, for an amendment of nothing or of another submission than the
-    effective one (``amends``: ``_accepted``, bound by the fingerprint), for a period filed for
-    other dates (``_period_changed``), (422) for a day before the newest submission or after
-    today, and for figures not stated one way."""
+    (``_figures_stated``, with the ones calculated now beside stated ones that differ). Recording
+    converges: in this order, the request its ``key`` names answers as it first did
+    (``_submitted``); a request made in another context than the one that stands now is refused
+    (409 ``err_record_stale``: the ``reconciled`` fingerprint the person reviewed), as one for a
+    period that is not recovered (``err_record_unaffected``); the submission it is about is
+    identified (``_identify``); information about one the return already holds updates it
+    (``_reconcile``: ``unchanged`` or ``updated``, never another submission and never sent);
+    another submission is the return's ordinary ``filed`` or ``amended`` event (``created``),
+    dated the day it was submitted and marked ``external`` with who recorded it and when, so it
+    stands in its place as any submission does. Nothing is sent: a module with a return transport
+    gets an operation that opens at the stated answer (``operations.record_operation``), and the
+    answer is kept on the return (``answered``); no journal entry is made. An accepted filing
+    locks the books as a filing does. Another submission is refused (409) while the authority
+    has not answered the newest submission, for a filing of a period that stands as submitted or
+    overlaps one, for an amendment of nothing or of another submission than the effective one
+    (``amends``: ``_accepted``, bound by the fingerprint), for a period filed for other dates
+    (``_period_changed``), (422) for a day before the newest submission or after today."""
     ret = await resolve(session, company, rtype, period)
     kind = entry["kind"]
-    identity, answer = await _submitted(session, company, ret, f"recorded_{kind}", key, entry)
+    identity, stored, answer = await _submitted(session, company, ret, f"recorded_{kind}", key, entry)
     if answer is not None:
-        return answer
+        return {**answer, "result": _RESULTS.get(stored.event_type) or ("updated" if stored.data["facts"] else "unchanged")}
     recovery = await _reviewed(session, company.id, ret, entry["reconciled"], "err_record_stale")
     if recovery is None:
         refuse(409, "err_record_unaffected", period=period)
-    await _refuse_resubmission(session, company.id, ret, entry)
-    if ret.authority and ret.authority["state"] in operations.OPEN_STATES:
-        raise HTTPException(status_code=409, detail=catalog_refusal("tax_return.err_unanswered"))
     figures = await _compute(session, company.id, ret)
-    if kind == "filed" and (ret.submitted or figures["overlap"]):
-        refuse(409, "err_overlap", type=ret.type, period=figures["overlap"] or ret.period)
-    if kind == "amended" and not ret.submitted:
-        refuse(409, "err_nothing_filed")
-    if kind == "amended" and (recovery["accepted"] is None or entry.get("amends") != recovery["accepted"]):
-        refuse(409, "err_record_amends")
-    _refuse_unfileable(_period_changed(ret))
-    today = _today(ret)
-    after = max((s.get("date") or "" for s in _submissions(ret.stored)), default="")
-    if not after <= entry["submitted_on"] <= today:
-        refuse(422, "err_record_day", earliest=after or "--", today=today)
     boxes, digest = _figures_stated(ret, entry, figures)
+    stated = {**{k: entry.get(k) for k in ("reference", "acknowledgement", "outcome")},
+              "submitted_on": entry["submitted_on"], "boxes": boxes}
+    held, named = _identify(await _every_submission(session, company.id, ret), stated, entry.get("target"), ret.currency)
     calculated = _figures(figures)
-    external = {"submitted_on": entry["submitted_on"], "reference": entry["reference"], "outcome": entry["outcome"],
-                "recorded_on": today, "recorded_by": str(user_id) if user_id else None,
-                **({"acknowledgement": entry["acknowledgement"]} if entry.get("acknowledgement") else {}),
-                **({"amends": entry["amends"]} if kind == "amended" else {})}
-    operation_id = await _submit(
-        session, company, user_id, ret, kind,
-        {**(_filing(ret) if kind == "filed" else {}), "date": entry["submitted_on"],
-         **({} if boxes == calculated else {"calculated": calculated})},
-        boxes, digest, **identity, external=external)
-    if operation_id:
-        await answered(session, company, operation_id, user_id)
-    if kind == "filed" and entry["outcome"] == "accepted":
-        _lock_through(company, ret, user_id)
+    operation_id = None
+    if held is not None:
+        result = await _reconcile(session, company, user_id, role, ret, held, stated, named, identity, calculated)
+    else:
+        result = "created"
+        if ret.authority and ret.authority["state"] in operations.OPEN_STATES:
+            raise HTTPException(status_code=409, detail=catalog_refusal("tax_return.err_unanswered"))
+        if kind == "filed" and (ret.submitted or figures["overlap"]):
+            refuse(409, "err_overlap", type=ret.type, period=figures["overlap"] or ret.period)
+        if kind == "amended" and not ret.submitted:
+            refuse(409, "err_nothing_filed")
+        if kind == "amended" and (recovery["accepted"] is None or entry.get("amends") != recovery["accepted"]):
+            refuse(409, "err_record_amends")
+        _refuse_unfileable(_period_changed(ret))
+        today = _today(ret)
+        after = max((s.get("date") or "" for s in _submissions(ret.stored)), default="")
+        if not after <= entry["submitted_on"] <= today:
+            refuse(422, "err_record_day", earliest=after or "--", today=today)
+        external = {"submitted_on": entry["submitted_on"], "reference": entry["reference"], "outcome": entry["outcome"],
+                    "recorded_on": today, "recorded_by": str(user_id) if user_id else None,
+                    **({"acknowledgement": entry["acknowledgement"]} if entry.get("acknowledgement") else {}),
+                    **({"amends": entry["amends"]} if kind == "amended" else {})}
+        operation_id = await _submit(
+            session, company, user_id, ret, kind,
+            {**(_filing(ret) if kind == "filed" else {}), "date": entry["submitted_on"],
+             **({} if boxes == calculated else {"calculated": calculated})},
+            boxes, digest, **identity, external=external)
+        if operation_id:
+            await answered(session, company, operation_id, user_id)
+        if kind == "filed" and entry["outcome"] == "accepted":
+            _lock_through(company, ret, user_id)
     await session.commit()
     return {**await _view(session, company.id, await resolve(session, company, rtype, period), figures,
-                          business_today(ret.settings.get("timezone"))), "operation_id": operation_id}
+                          business_today(ret.settings.get("timezone"))), "operation_id": operation_id, "result": result}
 
 
 async def export(session, company, rtype: str, period: str) -> tuple[bytes, str]:

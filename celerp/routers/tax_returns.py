@@ -20,7 +20,7 @@ from celerp.db import get_session
 from celerp.downloads import content_disposition
 from celerp.models.company import Company
 from celerp.schemas.numbers import ExactAmount
-from celerp.services.auth import get_current_company_id, get_current_user
+from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.business_time import business_today
 from celerp.services.company_lock import locked_company
 from celerp.services.permissions import require_permission
@@ -71,13 +71,16 @@ class External(Keyed):
     apart submissions sharing a reference), the submission it amends (the accepted one the
     return names, ``recovery.accepted``), and either the figures submitted or the confirmation
     that they were the figures shown (``figures_confirmed`` with their ``digest``). ``reconciled``
-    is the fingerprint of the recovered period the person reviewed (``recovery``)."""
+    is the fingerprint of the recovered period the person reviewed (``recovery``). ``target``
+    names the submission the information is about when the person says which (its id, or
+    ``new`` for another submission; returns._identify)."""
     kind: Literal[returns.SUBMISSION_KINDS]
     submitted_on: date
     reference: str = Field(min_length=1, max_length=200)
     acknowledgement: str | None = Field(default=None, min_length=1, max_length=200)
     outcome: Literal[SUBMITTED]
     amends: str | None = Field(default=None, min_length=1, max_length=200)
+    target: str | None = Field(default=None, min_length=1, max_length=200)
     boxes: list[BoxFigures] | None = Field(default=None, max_length=500)
     figures_confirmed: bool = False
     digest: str | None = Field(default=None, min_length=1, max_length=128)
@@ -170,11 +173,12 @@ async def amend(rtype: str, period: str, payload: Amend, company_id=Depends(get_
 
 @router.post(_RETURN + "/record", openapi_extra=agent_excluded("authority_statement"), summary="Record a filing or amendment of a restored company's past period that was made with the tax authority elsewhere; nothing is sent.")
 async def record(rtype: str, period: str, payload: External, company_id=Depends(get_current_company_id),
-                 user=Depends(get_current_user), _: None = require_permission("manage_accounting"),
+                 user=Depends(get_current_user), role: str = Depends(get_current_role),
+                 _: None = require_permission("manage_accounting"),
                  session: AsyncSession = Depends(get_session)) -> dict:
     entry = payload.model_dump(mode="json", exclude_none=True, exclude=set(Keyed.model_fields))
     return await returns.record(session, await _company(session, company_id, lock=True), user.id, rtype, period,
-                                payload.idempotency_key, entry)
+                                payload.idempotency_key, entry, role)
 
 
 async def _mark(session, company_id, user, rtype, period, action, payload: LineRef, **extra) -> dict:

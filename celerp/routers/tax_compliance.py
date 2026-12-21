@@ -245,8 +245,8 @@ async def record_outcome(operation_id: str, body: dict = Body(...), company_id=D
     newest = await operations.newest(session, company_id, operation_id)
     if newest is None:
         raise HTTPException(status_code=404, detail=catalog_refusal("compliance.err_operation_not_found"))
-    if newest.state != "outcome_unknown":
-        raise HTTPException(status_code=409, detail=catalog_refusal("compliance.outcome_not_unknown"))
+    if refused := operations.answer_refusal(await operations.opening(session, company_id, operation_id), newest):
+        raise HTTPException(status_code=409, detail=refused)
     state, reference = body.get("state"), str(body.get("reference") or "").strip()
     if state not in SUBMITTED:
         _invalid(catalog_refusal("compliance.err_outcome_state", field="state"))

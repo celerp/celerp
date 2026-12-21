@@ -1668,6 +1668,17 @@ class TaxReturnAnswered(BaseModel):
     date: str
 
 
+# Information about a submission the return already holds, recorded again
+# (returns.record): ``submission``, the immutable id of the one it is about; ``facts``, the stated
+# facts that change (none for a request that only repeats what is held: its receipt).
+class TaxReturnRecordReconciled(BaseModel):
+    submission: str
+    facts: dict
+    recorded_on: str
+    recorded_by: str | None
+    date: str
+
+
 class TaxReturnRestored(BaseModel):
     date: str
 
@@ -2045,6 +2056,7 @@ EVENT_SCHEMA_MAP: dict[str, type[BaseModel]] = {
     "tax_return.filed": TaxReturnFiled,
     "tax_return.amended": TaxReturnAmended,
     "tax_return.answered": TaxReturnAnswered,
+    "tax_return.record_reconciled": TaxReturnRecordReconciled,
     "tax_return.restored": TaxReturnRestored,
     "tax_return.carried": TaxReturnCarried,
     "tax_return.line_classified": TaxReturnLineClassified,
