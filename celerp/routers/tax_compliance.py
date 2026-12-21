@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import catalog_refusal
 from celerp.agent_markers import agent_excluded
 from celerp.compliance.answers import SUBMITTED
-from celerp.compliance import CREDENTIALS_PATH, SETTINGS_PATH, checklist, credentials, obligation, operations, records, scheduler
+from celerp.compliance import CREDENTIALS_PATH, SETTINGS_PATH, checklist, credentials, obligation, operations, records, returns, scheduler
 from celerp.db import get_session
 from celerp.models.company import Company
 from celerp.modules import slots
@@ -247,7 +247,7 @@ async def record_outcome(operation_id: str, body: dict = Body(...), company_id=D
         raise HTTPException(status_code=404, detail=catalog_refusal("compliance.err_operation_not_found"))
     if refused := operations.answer_refusal(await operations.opening(session, company_id, operation_id), newest):
         raise HTTPException(status_code=409, detail=refused)
-    state, reference = body.get("state"), str(body.get("reference") or "").strip()
+    state, reference = body.get("state"), returns.canonical_reference(str(body.get("reference") or ""))
     if state not in SUBMITTED:
         _invalid(catalog_refusal("compliance.err_outcome_state", field="state"))
     if not reference or len(reference) > OUTCOME_REFERENCE_MAX:

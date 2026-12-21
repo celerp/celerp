@@ -649,6 +649,7 @@ async def test_record_authority_outcome(client, session, zz_modules, data_dir, m
 
     for body, field in (({"state": "voided", "reference": "R"}, "state"),
                         ({"state": "accepted", "reference": ""}, "reference"),
+                        ({"state": "accepted", "reference": "​ ﻿ "}, "reference"),
                         ({"state": "accepted", "reference": "R" * 101}, "reference"),
                         ({"reference": "R"}, "state")):
         r = await post(client, auth, path, body)

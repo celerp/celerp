@@ -77,10 +77,10 @@ RECORD_FIELDS = ("kind", "submitted_on", "reference", "acknowledgement", "outcom
 
 def canonical_reference(text: str) -> str:
     """The one form an identifier the tax authority gave a submission (its reference or
-    acknowledgement) is held and compared in when a person states it: as typed, without the
-    invisible formatting characters and the spacing around or repeated between its words that a
-    paste from the authority's receipt brings, so one id typed two ways identifies one
-    submission (``_identify``). Letters keep their case and width: an authority's id may tell
+    acknowledgement) is compared in, and held in when a person states it (the record form, an
+    operation's answer): as typed, without the invisible formatting characters and the spacing
+    around or repeated between its words that a paste from the authority's receipt brings, so one
+    id typed two ways, or held as a module gave it, identifies one submission (``_identify``). Letters keep their case and width: an authority's id may tell
     them apart. Empty when nothing but spacing was typed."""
     return " ".join("".join(c for c in text if unicodedata.category(c) != "Cf").split())
 # The return's own refusals (``_view`` "refusal") that ``record`` refuses in the same state: while
@@ -1233,7 +1233,9 @@ async def _every_submission(session, company_id, ret: Return) -> list[dict]:
     (``apply_record_correction``): its immutable id, kind and predecessor, how it was made
     (``recorded`` elsewhere and stated here, ``electronic``: sent by an operation, or ``hand``:
     filed here with nothing sent), its operation, the references it is known by (the one stated,
-    and each id the authority answered it with), its acknowledgement, day, figures and outcome,
+    and each id the authority answered it with) and its acknowledgement, both in their canonical
+    form (``canonical_reference``, as a person's statement of them is compared; what is stored
+    stays as given), its day, figures and outcome,
     whether the return still holds it (``stored``), whether its operation still waits for an
     answer (``unresolved``) and how many corrections it carries (``revision``)."""
     rows = (await session.execute(select(LedgerEntry.event_type, LedgerEntry.idempotency_key, LedgerEntry.data).where(
@@ -1267,8 +1269,10 @@ async def _every_submission(session, company_id, ret: Return) -> list[dict]:
             "submission": sid, "kind": s["kind"], "amends": external.get("amends"), "provenance": provenance,
             "operation_id": s.get("operation_id"), "day": s.get("date"), "boxes": s.get("boxes") or [],
             "reference": external.get("reference") or supplement.get("reference") or ids.get("reference"),
-            "references": sorted({external.get("reference"), supplement.get("reference"), *ids.values()} - {None}),
-            "acknowledgement": external.get("acknowledgement") or supplement.get("acknowledgement"),
+            "references": sorted({canonical_reference(r) for r in (external.get("reference"), supplement.get("reference"),
+                                                                   *ids.values()) if r} - {""}),
+            "acknowledgement": canonical_reference(external.get("acknowledgement") or supplement.get("acknowledgement")
+                                                   or "") or None,
             "outcome": external.get("outcome") if provenance == "recorded" and not s.get("operation_id") else state,
             "stored": sid in stored, "unresolved": provenance != "recorded" and state in operations.OPEN_STATES,
             "revision": len(s.get("corrections") or [])})
