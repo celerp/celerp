@@ -41949,5 +41949,11 @@
     "tests/test_l10n_c_backup_lifecycle.py::test_recording_a_held_submission_again_converges_on_one_statutory_history[zzES-reference of spaces only]": 2.7083373720524833,
     "tests/test_l10n_c_backup_lifecycle.py::test_recording_a_held_submission_again_converges_on_one_statutory_history[zzPH-identifiers typed with other spacing]": 2.403462538961321,
     "tests/test_l10n_c_backup_lifecycle.py::test_recording_a_held_submission_again_converges_on_one_statutory_history[zzPH-reference of spaces only]": 2.636861138045788,
-    "tests/test_l10n_c_backup_lifecycle.py::test_the_page_records_a_held_submission_typed_with_spacing_as_the_same_one": 3.125947432999965
+    "tests/test_l10n_c_backup_lifecycle.py::test_the_page_records_a_held_submission_typed_with_spacing_as_the_same_one": 3.125947432999965,
+    "tests/test_l10n_c_backup_lifecycle.py::test_an_answer_recorded_on_its_operation_converges_when_recorded_again_as_typed[inner spacing answer only]": 3.210564896988217,
+    "tests/test_l10n_c_backup_lifecycle.py::test_an_answer_recorded_on_its_operation_converges_when_recorded_again_as_typed[inner spacing both]": 2.9078712559421547,
+    "tests/test_l10n_c_backup_lifecycle.py::test_an_answer_recorded_on_its_operation_converges_when_recorded_again_as_typed[plain both]": 2.8116874070256017,
+    "tests/test_l10n_c_backup_lifecycle.py::test_an_answer_recorded_on_its_operation_converges_when_recorded_again_as_typed[record padded]": 2.7666226769215427,
+    "tests/test_l10n_c_backup_lifecycle.py::test_an_answer_recorded_on_its_operation_converges_when_recorded_again_as_typed[zero-width answer only]": 2.731155425950419,
+    "tests/test_l10n_c_backup_lifecycle.py::test_an_answer_recorded_on_its_operation_converges_when_recorded_again_as_typed[zero-width both]": 2.798219747026451
 }
