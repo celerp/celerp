@@ -58,8 +58,9 @@ def export_json(ret: dict) -> tuple[bytes, str]:
     return json.dumps(body, sort_keys=True, default=str).encode(), "application/json"
 
 
-# Every return connector call as (method, operation_id, handle).
-CALLS: list[tuple[str, str, str]] = []
+# Every return connector call as (method, operation_id, handle, company_id): a restored copy carries its
+# source's operation ids, so a call is told apart by the company that made it.
+CALLS: list[tuple[str, str, str, str]] = []
 
 
 class Verifactu:
@@ -82,7 +83,7 @@ SCRIPT: dict[str, str] = {}
 
 
 def _answer(method: str, operation: dict, handle: str) -> dict:
-    CALLS.append((method, operation["operation_id"], handle))
+    CALLS.append((method, operation["operation_id"], handle, operation["company_id"]))
     outcome = SCRIPT.get(method, "accepted")
     if outcome == "timeout":
         raise TimeoutError("the authority did not answer")

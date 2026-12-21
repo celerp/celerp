@@ -437,7 +437,7 @@ def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, da
             # Nothing can be recorded while the authority's answer is unknown: the page says so and
             # leads to the reconciliation, then to the record of the filing made again.
             assert tab.locator("#tax-return form[hx-post$='/record']").count() == 0
-            assert [c for c in zzes.CALLS if c[1] == op] == []
+            assert [c for c in zzes.CALLS if c[1] == op and c[3] == company["company_id"]] == []
             tab.locator("#tax-return a[href*='state=outcome_unknown']").click()
             tab.wait_for_load_state("domcontentloaded")
             row = tab.locator("tr", has=tab.locator(f"form[hx-post$='/{op}/outcome']"))
