@@ -25,8 +25,9 @@ from tax_legacy_support import old_contact, upgrade_identities
 from tax_money_support import code, codes, doc, finalized, get, line, ok, pay, post
 from test_l10n_tax_identities import _contact_tax_ids
 from test_l10n_c_backup_lifecycle import (_IDENTITY, MANUAL_RETURN, NIF, RETURN, SUBMISSION, _governed_company,
-                                         _recorded, _recorded_company, _recovery, _return_copy, _shown,
-                                         _nif_rows, _storage, _submission, _written)
+                                         _converged, _held_events, _recorded, _recorded_company, _recovery,
+                                         _return_copy, _shown, _nif_rows, _storage, _stored_submission,
+                                         _submission, _written)
 from test_l10n_c_issuance import _authority  # noqa: F401 (fixture)
 from test_l10n_tax_returns import _old_invoice, _path, day, end, period
 from test_migration_lifecycle import _member_token
@@ -492,13 +493,27 @@ def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, da
             assert storage(company) == before, "a stale record wrote"
             expect(tab.locator("#tax-return .error-banner")).to_be_visible()
             view = shown(company)
+            # Kept as typed: still a filing with no predecessor, never turned into an amendment.
             form = tab.locator("#tax-return form[hx-post$='/record']")
-            assert _hidden(form, "kind") == "amended" and _hidden(form, "amends") == rec1
+            assert _hidden(form, "kind") == "filed" and form.locator("input[name=amends]").count() == 0
             assert _hidden(form, "reconciled") == view["recovery"]["fingerprint"]
             assert _box_row(form, 0).locator("input[name=tax]").input_value() == "123.45"
             assert "REC-1" in tab.locator("#tax-return [data-history]").inner_text()
+            kept = _fill(form, "REC-2", confirmed=False)
+            refused = _send(tab, form)
+            assert refused.status == 409 and refused.text() == t("tax_return.err_overlap", type=view["type"], period=view["period"]), \
+                (refused.status, refused.text())
+            assert storage(company) == before, "a filing of a period that stands filed wrote"
+            # Reloaded, the page offers the amendment of the accepted filing, under a new key.
+            tab.goto(f"{ui_server}{page_path}", wait_until="domcontentloaded")
+            form = _record_form(tab)
+            assert _hidden(form, "kind") == "amended" and _hidden(form, "amends") == rec1
+            assert _hidden(form, "idempotency_key") != kept["idempotency_key"]
+            _box_row(form, 0).locator("input[name=tax]").fill("123.45")
+            form.locator("input[name=figures_confirmed]").set_checked(False)
             body = _fill(form, "REC-2", confirmed=False)
             assert _send(tab, form).ok
+            expect(tab.locator("#tax-return .flash--success")).to_have_text(t("tax_return.record_created"))
             data = _written(before, storage(company), body, identity, rec1)
             assert Decimal(str(data["boxes"][0]["tax"])) == Decimal("123.45"), data["boxes"]
             return
@@ -526,19 +541,25 @@ def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, da
             return
 
         if journey == "duplicate reference":
-            # The authority's reference of the accepted filing typed again: refused as the same
-            # submission with nothing written. The acknowledgement that tells the two apart is
-            # entered on the same form, sent under the same key, and records the amendment.
+            # The accepted filing typed again as it was: already up to date, one receipt naming
+            # it and nothing else. Its acknowledgement entered later enriches that same
+            # submission: no second one is recorded.
             body = _fill(form, "REC-1")
-            refused = _send(tab, form)
-            assert refused.status == 409 and "REC-1" in refused.text(), (refused.status, refused.text())
-            expect(tab.locator("#global-ui-error")).to_contain_text(refused.text())
-            assert storage(company) == before, "a duplicate record wrote"
-            assert _hidden(form, "idempotency_key") == body["idempotency_key"]
+            assert _send(tab, form).ok
+            expect(tab.locator("#tax-return .flash--success")).to_have_text(t("tax_return.record_unchanged"))
+            _converged(before, storage(company), body["idempotency_key"], baseline)
+            before = storage(company)
+            form = _record_form(tab)
+            assert _hidden(form, "idempotency_key") != body["idempotency_key"]
+            body = _fill(form, "REC-1")
             form.locator("input[name=acknowledgement]").fill("ACK-2")
             assert _send(tab, form).ok
-            data = _written(before, storage(company), body, identity, baseline)
-            assert data["external"].get("acknowledgement") == "ACK-2", data["external"]
+            expect(tab.locator("#tax-return .flash--success")).to_have_text(t("tax_return.record_updated"))
+            after = storage(company)
+            assert _held_events(after) == _held_events(before), "a second submission was recorded"
+            assert [(e[0], e[1], e[2]["submission"]) for e in after["events"][len(before["events"]):]] == [
+                ("tax_return.record_reconciled", SUBMISSION + body["idempotency_key"], baseline)], after["events"]
+            assert _stored_submission(after, baseline)["external"]["acknowledgement"] == "ACK-2"
             return
 
         if journey == "rejected then accepted original":

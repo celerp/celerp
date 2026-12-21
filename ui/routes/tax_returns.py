@@ -30,9 +30,15 @@ from ui.i18n import get_lang, refusal_text, t
 _ROUTE = LIST + RETURN_ROUTE
 _STATUSES = ("prepared", "filed", "amended")
 _LINE_ACTIONS = ("classify", "exclude", "unmark")
-# A record refused because the return moved after the page was shown: its history (another
-# submission, a restore, the taxpayer) or the figures confirmed. It comes back as the return now.
+# A record refused because the return moved after the page was shown (its history: another
+# submission, a restore, the taxpayer; or the figures confirmed), or because what it states is
+# about a submission the return already holds (which one, or whether it is another, is the
+# person's to say). It comes back as the return now with the form kept (``_answer``).
 _REFRESHED = ("tax_return.err_record_stale", "tax_return.err_stale")
+_IDENTIFY = ("tax_return.err_record_existing", "tax_return.err_record_ambiguous",
+             "tax_return.err_record_contradicts", "tax_return.err_record_lineage")
+# The refusals that name held submissions to choose from (``_record_form``'s choice).
+_CHOOSE = ("tax_return.err_record_ambiguous", "tax_return.err_record_contradicts")
 
 
 def _return_path(rtype: str, period: str, action: str = "") -> str:
@@ -248,11 +254,17 @@ def _record_form(ret: dict, typed: dict | None = None) -> FT:
     for a return of another box set) or the confirmation that they were the figures shown
     (``figures_confirmed`` with their ``digest``). A form that comes back refused (``typed``: what
     the person entered, under the operation key it was sent with) stays open with it kept; the
-    confirmation is left for the person to give again on the figures shown now."""
+    confirmation is left for the person to give again on the figures shown now. What it was
+    sent as is kept too: its kind, the submission it amends and the one it was said to be
+    (``target``), never recomputed from the return as it stands now. When the return holds the
+    submission it states, the form says so and records under it (``identified``); when it may be
+    one of several, or differs from one as sent, the person chooses (``choices``)."""
     path = _return_path(ret["type"], ret["period"])
     recovery = ret["recovery"]
-    submitted = bool(ret.get("submitted"))
     kept = typed or {}
+    kind = kept.get("kind") or ("amended" if ret.get("submitted") else "filed")
+    amends = kept.get("amends") if kept.get("kind") else recovery.get("accepted")
+    choices = kept.get("choices") or []
     answers = [(s, display_enum(s, "statutory_operation")) for s in SUBMITTED]
     head = Thead(Tr(Th(t("tax_return.th_box")), Th(t("th.label")), Th(t("tax_return.th_base"), cls=NUM),
                     Th(t("tax_return.th_tax"), cls=NUM), Th("")))
@@ -260,9 +272,12 @@ def _record_form(ret: dict, typed: dict | None = None) -> FT:
            "f.querySelector('tbody').appendChild(f.querySelector('template').content.cloneNode(true))")
     return Details(Summary(t("tax_return.record_title"), cls="btn btn--secondary btn--sm"), Form(
         operation_key_input(kept.get(FIELD) or ""),
-        Input(type="hidden", name="kind", value="amended" if submitted else "filed"),
+        Input(type="hidden", name="kind", value=kind),
         Input(type="hidden", name="reconciled", value=recovery["fingerprint"]),
-        Input(type="hidden", name="amends", value=recovery.get("accepted") or "") if submitted else "",
+        Input(type="hidden", name="amends", value=amends or "") if kind == "amended" else "",
+        P(t("tax_return.err_record_existing"), cls="flash flash--warning") if kept.get("identified") else "",
+        Input(type="hidden", name="target", value=kept["target"]) if kept.get("target") and not choices else "",
+        _record_choice(choices) if choices else "",
         Input(type="hidden", name="digest", value=ret.get("digest") or ""),
         Label(t("tax_return.record_submitted_on"), Input(type="date", name="submitted_on", required=True,
                                                          value=kept.get("submitted_on") or "", cls="form-input")),
@@ -284,6 +299,18 @@ def _record_form(ret: dict, typed: dict | None = None) -> FT:
         Button(t("tax_return.record_title"), type="submit", cls="btn btn--primary btn--sm"),
         hx_post=f"{path}/record", hx_target="#tax-return", hx_swap="outerHTML", cls="form-stack"),
         open=typed is not None)
+
+
+def _record_choice(held: list[dict]) -> FT:
+    """Which submission a record is: one of the held ones the refusal named, or another."""
+    def option(value: str, text: str) -> FT:
+        return Label(Input(type="radio", name="target", value=value, required=True), " ", text)
+    return Fieldset(Legend(t("tax_return.record_choice")),
+                    *[option(h["submission"], ", ".join(
+                        [str(h[k]) for k in ("reference", "acknowledgement", "day") if h.get(k)]
+                        + ([display_enum(h["outcome"], "statutory_operation")] if h.get("outcome") else [])))
+                      for h in held],
+                    option("new", t("tax_return.record_another")), cls="form-stack")
 
 
 def _boxes(ret: dict, cur: str, box: dict | None) -> FT:
@@ -426,10 +453,12 @@ def _amendments(ret: dict, cur: str) -> FT:
 
 
 def _return_section(ret: dict, cur: str, codes: list[dict], box: dict | None = None, error: str = "",
-                    typed: dict | None = None) -> FT:
-    """The return's page body; ``typed`` keeps what a refused record carried (``_recovery_panel``)."""
+                    typed: dict | None = None, notice: str = "") -> FT:
+    """The return's page body; ``typed`` keeps what a refused record carried (``_recovery_panel``),
+    ``notice`` says what an action did."""
     return Div(
         Div(error, cls="error-banner") if error else "",
+        P(notice, cls="flash flash--success") if notice else "",
         P(_status(ret.get("status")), " ", str(ret["start"]), " -- ", str(ret["end"]), cls="text-muted"),
         P(_next_line(ret), cls="hint"),
         _recovery_panel(ret, cur, typed),
@@ -496,19 +525,29 @@ def setup_routes(app):
         """The return section after ``action``, or the refusal as the page's error text. A
         submission (``form`` given) is sent under the key its form carried. A record refused
         because the period's history or its figures changed since the page was shown
-        (``_REFRESHED``) comes back as the refreshed return with the refusal above it and what
-        was entered kept as ``typed``, to review before recording again: nothing is recorded
-        until the person sends it for the return as it stands now."""
+        (``_REFRESHED``), or naming a submission it already holds (``_IDENTIFY``), comes back
+        as the refreshed return with the refusal above it and what was entered kept as
+        ``typed``, to review before recording again: nothing is recorded until the person sends
+        it for the return as it stands now. A held submission the record was found to be is
+        not an error: the form says it updates that one (``identified``). A record says
+        whether it was already held, updated one or added one (``result``)."""
         token = _token(request)
         try:
             if form is not None:
                 body = {**body, FIELD: required_operation_key(form)}
             ret = await api.tax_return_action(token, rtype, period, action, body)
-            return _return_section(ret, *await _context(token))
+            result = ret.get("result") if action == "record" else None
+            return _return_section(ret, *await _context(token),
+                                   notice=t(f"tax_return.record_{result}") if result else "")
         except APIError as e:
-            if typed is None or (e.data or {}).get("message_key") not in _REFRESHED:
+            found = (e.data or {}).get("message_key")
+            if typed is None or found not in (*_REFRESHED, *_IDENTIFY):
                 return api.refusal_response(e)
-            refused = api.error_message(e)
+            held = (e.data or {}).get("held") or []
+            refused = "" if found == "tax_return.err_record_existing" else api.error_message(e)
+            typed = {**typed, "choices": held if found in _CHOOSE else [],
+                     **({"identified": True, "target": held[0]["submission"]}
+                        if found == "tax_return.err_record_existing" else {})}
         try:
             ret = await api.tax_return(token, rtype, period)
         except APIError as e:

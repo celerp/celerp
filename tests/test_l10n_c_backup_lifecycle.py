@@ -3544,9 +3544,11 @@ async def test_an_external_submission_s_identity_and_lineage_through_mixed_histo
 # RECOVERY-UI: only a person records an external submission, so the return page is the only door
 # to ``record``. One cell per refusal the record path can raise (the census reads them from the
 # writer at run time), driven through the page from the state that reaches it; the oracle is
-# storage. Three kinds: a step the refusal names is taken on the same page form (``_STEPS``); a
-# state with no page step shows no record form (``_NO_FORM``); a request the page never builds
-# (``_NEVER_BUILT``) is refused when built by hand, and the form as rendered records.
+# storage. Four kinds: a step the refusal names is taken on the same page form (``_STEPS``); a
+# submission the return holds comes back as the form kept, with the warning or the choice of
+# which one it is (``_IDENTIFY``); a state with no page step shows no record form (``_NO_FORM``);
+# a request the page never builds (``_NEVER_BUILT``) is refused when built by hand, and the form
+# as rendered records.
 _RECORD_PATHS = {"zzES": RETURN, "zzPH": MANUAL_RETURN}
 _EN = json.loads((Path(__file__).resolve().parents[1] / "ui" / "locales" / "en.json").read_text())
 
@@ -3562,12 +3564,13 @@ def _form_of(page: str) -> str | None:
 
 
 def _fields(form: str) -> dict[str, list[str]]:
-    """Every field the form sends as rendered: inputs by value (a checkbox only when checked),
-    each select's selected option (else its first)."""
+    """Every field the form sends as rendered: inputs by value (a checkbox or radio only when
+    checked), each select's selected option (else its first)."""
     sent: dict[str, list[str]] = {}
     for tag in re.findall(r"<input\b[^>]*>", form):
         attrs = dict(re.findall(r'([\w-]+)="([^"]*)"', tag))
-        if "name" not in attrs or (attrs.get("type") == "checkbox" and not re.search(r"\schecked\b", tag)):
+        if "name" not in attrs or (attrs.get("type") in ("checkbox", "radio")
+                                   and not re.search(r"\schecked\b", tag)):
             continue
         sent.setdefault(attrs["name"], []).append(html.unescape(attrs.get("value", "")))
     for name, body in re.findall(r'<select[^>]*name="([^"]+)"[^>]*>(.*?)</select>', form, re.S):
@@ -3626,12 +3629,6 @@ def _row0(**change):
 # step -> (state, the form as refused, the form after the named step, the value the step stores).
 # The refused form and the step are posted under the same operation key, the form's own.
 _STEPS = {
-    "tax_return.err_record_duplicate": (
-        "filed accepted", lambda s: _entered(s, "PRIOR-0"), lambda s: _entered(s, "PRIOR-0", acknowledgement="ACK-2"),
-        "ACK-2"),
-    "tax_return.err_record_ambiguous": (
-        "recorded on another day", lambda s: _entered(s, "REC-1"),
-        lambda s: _entered(s, "REC-1", acknowledgement="ACK-2"), "ACK-2"),
     "tax_return.err_record_day": (
         "prepared", lambda s: _entered(s, "REC-7", submitted_on="2999-01-01"), lambda s: _entered(s, "REC-7"),
         "REC-7"),
@@ -3658,6 +3655,29 @@ _STEPS = {
 # page was shown): the step is the re-rendered form, sent as it comes back with what was typed.
 _REFRESHED = {"tax_return.err_record_stale": "another submission", "tax_return.err_stale": "figures confirmed"}
 # A state with no step on this page: the page shows no record form in it.
+# A submission the return holds (or may hold): state -> the form as first sent and the message
+# it comes back with, then each step taken on the form as it comes back (its fields, the held
+# ids the page lists as choices) with the message the page shows for it; the last one says what
+# the record did. A filing sent from here is first one the entry may be (its reference), and
+# differs from it once chosen.
+_IDENTIFY = {
+    "tax_return.err_record_existing": ("recorded with acknowledgement", (
+        lambda s: _entered(s, "REC-1", confirm=False, acknowledgement="ACK-1", **_rows(s, _row0(tax="1.00"))),
+        "tax_return.err_record_existing",
+        [(lambda kept, choices: kept, "tax_return.record_updated")])),
+    "tax_return.err_record_ambiguous": ("recorded on another day", (
+        lambda s: _entered(s, "REC-1"), "tax_return.err_record_ambiguous",
+        [(lambda kept, choices: {**kept, "target": [choices[0]]}, "tax_return.record_updated")])),
+    "tax_return.err_record_contradicts": ("sent filing", (
+        lambda s: _entered(s, s["reference"][0], confirm=False, **_rows(s, _row0(tax="1.00"))),
+        "tax_return.err_record_ambiguous",
+        [(lambda kept, choices: {**kept, "target": [choices[0]]}, "tax_return.err_record_contradicts"),
+         (lambda kept, choices: {**kept, "target": ["new"]}, "tax_return.record_created")])),
+    "tax_return.err_record_lineage": ("rejected then replaced", (
+        lambda s: _entered(s, "PRIOR-0"), "tax_return.err_record_ambiguous",
+        [(lambda kept, choices: {**kept, "target": [choices[0]]}, "tax_return.err_record_lineage"),
+         (lambda kept, choices: {**kept, "outcome": ["rejected"]}, "tax_return.record_unchanged")])),
+}
 _NO_FORM = ("tax_return.err_record_unaffected", "tax_return.err_period_changed", "tax_return.err_unanswered",
             "tax_return.err_overlap")
 # A request the page never builds: by hand it is refused, the form as rendered records.
@@ -3669,11 +3689,13 @@ _NEVER_BUILT = {
         "accepted then rejected amendment", lambda view: _recording(view, "REC-9", amends=SUBMISSION + "other")),
     "tax_return.err_nothing_filed": (
         "prepared", lambda view: _recording(view, "REC-9", kind="amended", amends=SUBMISSION + "other")),
+    "tax_return.err_record_target": ("prepared", lambda view: _recording(view, "REC-9", target=SUBMISSION + "other")),
 }
 _KEY_REUSED = "request.key_reused"
-_CELLS = [*_STEPS, *_REFRESHED, *_NO_FORM, *_NEVER_BUILT, _KEY_REUSED]
-# The waiting state needs a submission the authority has not answered: only a transport sends one.
-_RECORD_GRID = [(c, k) for c in _RECORD_PATHS for k in _CELLS if not (k == "tax_return.err_unanswered" and c == "zzPH")]
+_CELLS = [*_STEPS, *_IDENTIFY, *_REFRESHED, *_NO_FORM, *_NEVER_BUILT, _KEY_REUSED]
+# The waiting state and a filing sent from here need a transport: only zzES has one.
+_SENT_ONLY = ("tax_return.err_unanswered", "tax_return.err_record_contradicts")
+_RECORD_GRID = [(c, k) for c in _RECORD_PATHS for k in _CELLS if not (k in _SENT_ONLY and c == "zzPH")]
 
 
 async def _state(real_engine, real_client, monkeypatch, country: str, state: str) -> tuple[dict, str]:
@@ -3687,6 +3709,17 @@ async def _state(real_engine, real_client, monkeypatch, country: str, state: str
     if state == "recorded on another day":
         await _prior(real_client, company, path, "prepared")
         await _recorded(real_client, company, path, "REC-1", submitted_on="2026-10-20")
+    elif state == "recorded with acknowledgement":
+        await _prior(real_client, company, path, "prepared")
+        await _recorded(real_client, company, path, "REC-1", acknowledgement="ACK-1")
+    elif state == "rejected then replaced":
+        await _prior(real_client, company, path, "filed rejected")
+        await _recorded(real_client, company, path, "REC-1")
+    elif state == "sent filing":
+        await _prior(real_client, company, path, "prepared")
+        _, r = await _submission(real_client, company, "file", path,
+                                 reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+        assert r.status_code == 200 and await _run() == 1, r.text[:300]
     elif state == "waiting":
         await _prior(real_client, company, path, "prepared")
         r = await _submit_as(real_client, company, path, monkeypatch, "transport", "none", "filed", "SENT-1")
@@ -3780,6 +3813,47 @@ async def test_every_record_refusal_is_answered_on_the_return_page(
         assert _holds(await _storage(real_engine, cid, path), "ACK-7"), "the re-rendered form was not recorded"
         return
 
+    if key in _IDENTIFY:
+        state, (first, said, steps) = _IDENTIFY[key]
+        company, path = await _state(real_engine, real_client, monkeypatch, country, state)
+        cid = company["company_id"]
+        sent = _fields(await _form(company, path))
+        if state == "sent filing":
+            # The reference the authority answered the filing with, as the person reads it there.
+            sent = {**sent, "reference": [next(iter((await _shown(real_client, company, path))["authority"]["ids"]
+                                                     .values()))]}
+        before = await _storage(real_engine, cid, path)
+        data = first(sent)
+        r = await _record_page(company, path, data)
+        assert r.status_code == 200 and _said(r, said), (said, r.status_code, r.text[:300])
+        assert key in {said, *(s for _, s in steps)}, "the cell never reaches its refusal"
+        for change, said in steps:
+            assert await _storage(real_engine, cid, path) == before, "a refused record wrote"
+            form = _form_of(r.text)
+            assert form, "the refused record's form is not kept"
+            kept = _fields(form)
+            # What the person entered comes back as entered, under its key, sent as it was.
+            assert {k: kept.get(k) for k in ("reference", "acknowledgement", "outcome", "submitted_on", FIELD,
+                                             "kind", "amends", *BOX_KEYS)} == {
+                k: data.get(k) for k in ("reference", "acknowledgement", "outcome", "submitted_on", FIELD, "kind",
+                                         "amends", *BOX_KEYS)}, (kept, data)
+            choices = re.findall(r'<input[^>]*type="radio"[^>]*name="target"[^>]*value="([^"]*)"', form)
+            held = {k for t, k, _ in before["events"] if t in _SUBMITTED_EVENTS}
+            assert not choices or (set(choices[:-1]) <= held and choices[-1] == "new"), choices
+            data = change(kept, choices)
+            r = await _record_page(company, path, data)
+            assert r.status_code == 200 and _said(r, said), (said, r.status_code, r.text[:300])
+        after = await _storage(real_engine, cid, path)
+        assert after["events"][:len(before["events"])] == before["events"], "earlier events rewritten"
+        new = [(t, d.get("submission")) for t, _, d in after["events"][len(before["events"]):]]
+        if said == "tax_return.record_created":
+            assert [t for t, _ in new if t in _SUBMITTED_EVENTS] == ["tax_return.amended"], new
+        else:
+            target = data["target"][0]
+            assert new == [("tax_return.record_reconciled", target)] and target in held, (new, held)
+        assert (after["sends"], after["journal"]) == (before["sends"], before["journal"])
+        return
+
     state, refused, step, stored = _STEPS[key]
     company, path = await _state(real_engine, real_client, monkeypatch, country, state)
     cid = company["company_id"]
@@ -3793,6 +3867,37 @@ async def test_every_record_refusal_is_answered_on_the_return_page(
     r = await _record_page(company, path, step(sent))
     assert r.status_code == 200, (r.status_code, r.text[:300])
     assert _holds(await _storage(real_engine, cid, path), stored), "the page dropped what was entered"
+
+
+@pytest.mark.parametrize("country", list(_RECORD_PATHS))
+async def test_a_stale_record_form_is_never_turned_into_an_amendment(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, monkeypatch, country):
+    """A filing typed on the page while another one, accepted, was recorded: the refreshed form
+    keeps it as typed (a filing, no predecessor, the figures and the request key), so sending it
+    again is refused for the period that now stands filed rather than recorded as an amendment of
+    a submission the person never chose; the page reloaded offers the amendment under a new key."""
+    company, path = await _state(real_engine, real_client, monkeypatch, country, "prepared")
+    cid = company["company_id"]
+    sent = _fields(await _form(company, path))
+    assert sent["kind"] == ["filed"] and "amends" not in sent, sent
+    other = await _recorded(real_client, company, path, "OTHER-1")
+    before = await _storage(real_engine, cid, path)
+    typed = _entered(sent, "REC-7", confirm=False, **_rows(sent, _row0(tax="1.00")))
+    r = await _record_page(company, path, typed)
+    assert r.status_code == 200 and _said(r, "tax_return.err_record_stale"), (r.status_code, r.text[:300])
+    kept = _fields(_form_of(r.text))
+    assert {k: kept.get(k) for k in ("kind", "amends", "reference", FIELD, *BOX_KEYS)} == {
+        k: typed.get(k) for k in ("kind", "amends", "reference", FIELD, *BOX_KEYS)}, kept
+    r = await _record_page(company, path, kept)
+    assert r.status_code == 409 and _said(r, "tax_return.err_overlap"), (r.status_code, r.text[:300])
+    assert await _storage(real_engine, cid, path) == before, "the stale form was recorded"
+    again = _fields(await _form(company, path))
+    assert (again["kind"], again["amends"]) == (["amended"], [other]) and again[FIELD] != sent[FIELD], again
+    r = await _record_page(company, path, _entered(again, "REC-7"))
+    assert r.status_code == 200 and _said(r, "tax_return.record_created"), (r.status_code, r.text[:300])
+    _written(before, await _storage(real_engine, cid, path),
+             {"kind": "amended", "submitted_on": business_today(None).isoformat(), "reference": "REC-7", "outcome": "accepted",
+              "idempotency_key": again[FIELD][0]}, _IDENTITY[path], other)
 
 
 def _record_path_refusals() -> tuple[set[str], set[str]]:
