@@ -41938,5 +41938,7 @@
     "tests/test_l10n_c_backup_lifecycle.py::test_recording_about_a_held_submission_keeps_its_lineage_and_the_authority_s_answer[zzPH-rejected original corrected to accepted]": 1.7246472759870812,
     "tests/test_l10n_c_backup_lifecycle.py::test_recording_about_a_held_submission_keeps_its_lineage_and_the_authority_s_answer[zzPH-superseded rejected filing corrected]": 1.8843350019305944,
     "tests/test_l10n_tax_returns.py::test_an_ordinary_filing_stays_one_statutory_submission_beside_recording": 1.052446694986429,
-    "tests/test_l10n_tax_returns.py::test_a_held_submission_s_figures_are_compared_as_held_never_refused_as_if_typed": 0.03131615603342652
+    "tests/test_l10n_tax_returns.py::test_a_held_submission_s_figures_are_compared_as_held_never_refused_as_if_typed": 0.03131615603342652,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_correction_of_a_replaced_submission_binds_the_review_and_a_receipt_does_not[zzES]": 2.53780094103422,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_correction_of_a_replaced_submission_binds_the_review_and_a_receipt_does_not[zzPH]": 1.9498786139884032
 }
