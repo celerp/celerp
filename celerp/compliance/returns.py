@@ -391,7 +391,9 @@ async def _compute(session, company_id, ret: Return) -> dict:
         if any(t.get("cash_basis") for *_, taxes in _sources(doc, _doc_currency(doc, cur)) for t in taxes):
             share = await share_due_in(session, company_id, ret.settings, doc_id, doc, (ret.start, ret.end))
         rows = _rows(doc_id, doc, ret, marks, accrual, share if issued else {})
-        moved = record["moved"] if record else {}
+        # Movement whose lines name a document line is that line's (_adjustments); the rest is spread over the rows.
+        moved = {role: money_net(amount, money_total(record["lines"][role].values()))
+                 for role, amount in record["moved"].items()} if record else {}
         left = _to_books(doc_id, doc, cur, [row for group in rows for row in group], moved)
         if record is None and any(left.values()):
             # Tax on a role in the period with no entry behind it: its rows would not reconcile, so
@@ -400,7 +402,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
         else:
             for group, mine in zip(out, rows):
                 group.extend(mine)
-        if record is not None and any(left.values()):
+        if record is not None and (any(left.values()) or any(record["lines"].values())):
             # Leftover movement on the side's tax role belongs to the lines whose tax goes there
             # untagged: never a cash-basis code's, whose every line on the account it is due on
             # names it and is placed by its share (share_due_in).
@@ -636,28 +638,40 @@ def _adjustments(doc_id: str, doc: dict, cur: str, lines: tuple[list[dict], list
                  left: dict[str, Decimal], record: dict, marks: dict, out: tuple[list, list, list]) -> None:
     """What a document's entries moved on a tax role in the period beyond its rows there (goods
     returned to the supplier of an earlier bill, a correction dated later), as rows of the
-    document's own tax ``lines`` (its whole rows, kept in their own list): the movement spread
-    over the lines posting to the role by their tax, each base the same share of the line's
-    base, one row per line for both roles. A role no line posts to is an entry row (_entry_rows)."""
-    flat = [(group, row) for group, rows in zip(out, lines) for row in rows]
+    document's own tax ``lines`` (its whole rows, kept in their own list), one row per line for
+    both roles, each base the same share of the line's base as its tax. Movement whose entry lines
+    name the document line it takes tax back from (_movement ``lines``) belongs to that line's rows
+    on the role (by their tax, for a line with several codes there), never to another line's. The
+    rest (``left``) is spread over the lines posting to the role by their tax only when they all
+    place alike (the same list and report tags), so the spread moves nothing between boxes. What
+    no row can carry is an entry row (_entry_rows), which the user classifies or excludes."""
+    flat = [(k, row) for k, rows in enumerate(lines) for row in rows]
     tax = _converted([row["tax"] for _, row in flat], doc_id, doc, cur)
     base = _converted([row["base"] for _, row in flat], doc_id, doc, cur)
     made: dict[int, dict] = {}
-    rest = {}
-    for role, amount in left.items():
-        takers = [n for n, (_, row) in enumerate(flat) if role in row["roles"] and tax[n]]
-        if not amount:
-            continue
+    rest: dict[str, Decimal] = {}
+
+    def give(role: str, amount: Decimal, takers: list[int]) -> None:
         if not takers:
-            rest[role] = amount
-            continue
+            rest[role] = money_total((rest.get(role, Decimal(0)), amount))
+            return
         for n, part in zip(takers, allocate_pro_rata(amount, [abs(tax[n]) for n in takers], cur)):
-            made.setdefault(n, {**flat[n][1], "date": record["day"], "memo": record["memo"],
-                                "entries": record["entries"], "posted": {}})["posted"][role] = to_stored_float(part)
+            posted = made.setdefault(n, {**flat[n][1], "date": record["day"], "memo": record["memo"],
+                                         "entries": record["entries"], "posted": {}})["posted"]
+            posted[role] = to_stored_float(money_total((posted.get(role, 0), part)))
+
+    for role in (_OUT, _IN):
+        on = [n for n, (_, row) in enumerate(flat) if role in row["roles"] and tax[n]]
+        for line, amount in sorted(record["lines"][role].items()):
+            if amount := round_money(amount, cur):
+                give(role, amount, [n for n in on if flat[n][1]["source"] == "line" and flat[n][1]["line_index"] == line])
+        if amount := left.get(role):
+            alike = len({(flat[n][0], tuple(flat[n][1].get("tags") or ())) for n in on}) == 1
+            give(role, amount, on if alike else [])
     for n, row in sorted(made.items()):
         row["tax"] = next(row["posted"][role] for role in row["roles"] if role in row["posted"])
         row["base"] = to_stored_float(round_money(base[n] * to_decimal(row["tax"]) / tax[n], cur))
-        flat[n][0].append(row)
+        out[flat[n][0]].append(row)
     if rest:
         _entry_rows(doc_id, doc.get("ref_id") or doc_id, len(_sources(doc, _doc_currency(doc, cur))),
                     doc_side(doc.get("doc_type")), rest, record, marks, out)
@@ -702,7 +716,10 @@ async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal
     the whole, and each record's (its entries' ``record_id``, else the entry's own id) with its
     entries, its last day and its first entry's memo, read in date order so the figures repeat.
     ``written_off`` is the part of what an entry took off a tax role that its income and expense
-    lines (the chart's account types) took up: tax written off, never tax paid or offset."""
+    lines (the chart's account types) took up: tax written off, never tax paid or offset. ``lines``
+    is the part of ``moved`` whose lines name the document line they take tax back from (DOC_LINE),
+    by role and line: it belongs to that line's box alone (_adjustments)."""
+    from celerp.services.auto_je import DOC_LINE
     ledger = {_OUT: Decimal(0), _IN: Decimal(0)}
     records: dict[str, dict] = {}
     chart = chart_access()
@@ -710,20 +727,26 @@ async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal
               if row["account_type"] not in BALANCE_SHEET_TYPES} if chart else set()
     for entity, entry, day in sorted(await journal_rows(session, company_id, days=(ret.start, ret.end)),
                                      key=lambda found: (found[2], found[0])):
-        moved, to_result = {}, Decimal(0)
+        moved, named, to_result = {}, {}, Decimal(0)
         for line in entry.get("entries") or []:
             net = to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
             roles = line_roles(ret.settings, line)
             for role, signed in ((_OUT, -net), (_IN, net)):
                 if role in roles:
                     moved[role] = money_total((moved.get(role, Decimal(0)), signed))
+                    if line.get(DOC_LINE) is not None:
+                        by, n = named.setdefault(role, {}), int(line[DOC_LINE])
+                        by[n] = money_total((by.get(n, Decimal(0)), signed))
             if line.get("account") in result:
                 to_result = money_total((to_result, net))
         if not moved:
             continue
         record = records.setdefault(str(entry.get("record_id") or entity), {
             "moved": {_OUT: Decimal(0), _IN: Decimal(0)}, "written_off": {_OUT: Decimal(0), _IN: Decimal(0)},
-            "entries": [], "day": day, "memo": entry.get("memo")})
+            "lines": {_OUT: {}, _IN: {}}, "entries": [], "day": day, "memo": entry.get("memo")})
+        for role, by in named.items():
+            for n, amount in by.items():
+                record["lines"][role][n] = money_total((record["lines"][role].get(n, Decimal(0)), amount))
         if entity not in record["entries"]:
             record["entries"].append(entity)
         record["day"] = max(record["day"], day)
