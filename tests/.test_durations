@@ -41940,5 +41940,14 @@
     "tests/test_l10n_tax_returns.py::test_an_ordinary_filing_stays_one_statutory_submission_beside_recording": 1.052446694986429,
     "tests/test_l10n_tax_returns.py::test_a_held_submission_s_figures_are_compared_as_held_never_refused_as_if_typed": 0.03131615603342652,
     "tests/test_l10n_c_backup_lifecycle.py::test_a_correction_of_a_replaced_submission_binds_the_review_and_a_receipt_does_not[zzES]": 2.53780094103422,
-    "tests/test_l10n_c_backup_lifecycle.py::test_a_correction_of_a_replaced_submission_binds_the_review_and_a_receipt_does_not[zzPH]": 1.9498786139884032
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_correction_of_a_replaced_submission_binds_the_review_and_a_receipt_does_not[zzPH]": 1.9498786139884032,
+    "tests/test_company_backup_integrity.py::test_a_released_demo_company_restored_numbers_on_from_its_counter": 2.051348638953641,
+    "tests/test_company_backup_integrity.py::test_released_backup_restore_keeps_the_next_number": 1.4518309779232368,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_padded_reference_converges_on_the_held_submission[zzES-REC-1 ]": 2.8956983130192384,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_padded_reference_converges_on_the_held_submission[zzPH- REC-1]": 2.72905487800017,
+    "tests/test_l10n_c_backup_lifecycle.py::test_recording_a_held_submission_again_converges_on_one_statutory_history[zzES-identifiers typed with other spacing]": 2.56125006894581,
+    "tests/test_l10n_c_backup_lifecycle.py::test_recording_a_held_submission_again_converges_on_one_statutory_history[zzES-reference of spaces only]": 2.7083373720524833,
+    "tests/test_l10n_c_backup_lifecycle.py::test_recording_a_held_submission_again_converges_on_one_statutory_history[zzPH-identifiers typed with other spacing]": 2.403462538961321,
+    "tests/test_l10n_c_backup_lifecycle.py::test_recording_a_held_submission_again_converges_on_one_statutory_history[zzPH-reference of spaces only]": 2.636861138045788,
+    "tests/test_l10n_c_backup_lifecycle.py::test_the_page_records_a_held_submission_typed_with_spacing_as_the_same_one": 3.125947432999965
 }
