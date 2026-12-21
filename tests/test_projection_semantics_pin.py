@@ -260,7 +260,7 @@ PINNED = {
     "celerp/services/app_paths.py": "372751eb353f1a80",
     "celerp/services/attachments.py": "3d651d2727aa31fc",
     "celerp/services/auth.py": "d50c313dbc31f711",
-    "celerp/services/auto_je.py": "71c633fc58c475cf",
+    "celerp/services/auto_je.py": "dc0c93e9d447564e",
     "celerp/services/background.py": "572e9f771b5ece79",
     "celerp/services/backup.py": "9c80499917e06ea9",
     "celerp/services/backup_export.py": "6c1cc89514287a1b",

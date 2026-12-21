@@ -5202,6 +5202,10 @@ ALLOWED_DUPLICATES = {
            'ui/components/backup.py::local_backup_buttons',
            'ui/components/bank_groups.py::statement_preview',
            "value ('str', 'import')"): _VOCABULARY,
+    # The document line a goods-return tax line takes tax back from vs a stock-doctor finding on a document line.
+    _group('celerp/services/auto_je.py::DOC_LINE',
+           'default_modules/celerp-admin/celerp_admin/routes.py::_check_fractional_piece_quantities',
+           "value ('str', 'doc_line')"): _VOCABULARY,
     _group('celerp/localization/apply.py::ENTITY',
            'celerp/projections/handlers/system.py::apply_system_event',
            "value ('str', 'localization_operation')"): _VOCABULARY,

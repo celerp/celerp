@@ -986,7 +986,7 @@ def takes_back_tax(doc_id: str, je_id: str) -> bool:
     back (the bill going back to its order, reverse_return_charges), restores included. Its tax
     lines name the document line they take tax back from (DOC_LINE); one naming none stands for
     no one line, never for the document's own tax."""
-    prefix = f"je:auto:{doc_id}:"
+    prefix = _doc_je_prefix(doc_id)
     return je_id.startswith(prefix) and je_id[len(prefix):].split(":")[0] in ("rtn", "rtn-bill")
 
 
