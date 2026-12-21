@@ -2772,6 +2772,77 @@ async def test_a_recorded_filing_keeps_its_period_and_stands_once_through_a_full
              SUBMISSION + body["idempotency_key"])
 
 
+def _corrected_history(storage: dict) -> list:
+    """What storage holds about the submissions as recorded: each statutory submission by id, kind
+    and predecessor, what was recorded about it and what each correction replaced; the ledger's
+    corrections in order. Who recorded them is left out (a copy may hold other user ids)."""
+    held = [{**{k: s.get(k) for k in ("submission", "kind", "amends", "external", "date")},
+             "corrections": [c["previous"] for c in s.get("corrections") or []]}
+            for s in (storage["state"].get("filed") or {}, *(storage["state"].get("amendments") or [])) if s]
+    ledger = [(t, k, d["submission"], d["facts"]) for t, k, d in storage["events"]
+              if t == "tax_return.record_reconciled"]
+    return [held, ledger, _held_events(storage)]
+
+
+@pytest.mark.parametrize("country", ["zzES", "zzPH"])
+@pytest.mark.parametrize("route", ["portable restore", "full recovery"])
+async def test_a_corrected_record_keeps_its_history_through_repeated_restoration(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, route):
+    """A recorded submission corrected twice, then the company restored from its own backup twice
+    (as a new company each time, or the whole installation recovered twice): the copy holds the
+    same submission under its original id with the newest facts canonical, each earlier value
+    in its corrections and the same ledger; the correction's request sent again answers as it
+    first did and changes nothing; an identical record converges on the corrected submission."""
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    body = _recording(await _shown(real_client, company, path), "REC-1", acknowledgement="ACK-1")
+    assert (await post(real_client, company, f"{path}/record", body)).status_code == 200
+    held = SUBMISSION + body["idempotency_key"]
+    corrections = []
+    for change in ({"reference": "REC-9"}, {"acknowledgement": "ACK-9"}):
+        shown = await _shown(real_client, company, path)
+        fix = {**body, **change, "idempotency_key": uuid.uuid4().hex, "target": held,
+               "reference": change.get("reference", "REC-9"), "reconciled": shown["recovery"]["fingerprint"]}
+        r = await post(real_client, company, f"{path}/record", fix)
+        assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+        corrections.append(fix)
+    expected = _corrected_history(await _storage(real_engine, company["company_id"], path))
+    assert expected[0][0]["external"]["reference"] == "REC-9" and expected[0][0]["external"]["acknowledgement"] == "ACK-9"
+    assert expected[0][0]["corrections"] == [{"reference": "REC-1"}, {"acknowledgement": "ACK-1"}], expected[0]
+    if route == "full recovery":
+        from test_system_recovery_exact import _Recovery, _set_enabled, released_migration_history
+
+        from celerp.services import backup_export, backup_import
+
+        _set_enabled(["celerp-inventory"])
+        (tmp_path / "installation").mkdir()
+        _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    for _ in range(2):
+        if route == "portable restore":
+            company = await _return_copy(real_engine, real_client, company, country=country)
+        else:
+            with released_migration_history():
+                source = await backup_export.export_full()
+                try:
+                    result = await backup_import.run_recovery(source)
+                    assert result.ok is True, result.error
+                finally:
+                    source.unlink(missing_ok=True)
+            company = await _as(real_engine, company, company["company_id"])
+        cid = company["company_id"]
+        settled = await _storage(real_engine, cid, path)
+        assert _corrected_history(settled) == expected
+        r = await post(real_client, company, f"{path}/record", corrections[0])
+        assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+        assert await _storage(real_engine, cid, path) == settled, "a replayed correction changed the copy"
+    shown = await _shown(real_client, company, path)
+    again = {**corrections[-1], "idempotency_key": uuid.uuid4().hex, "reconciled": shown["recovery"]["fingerprint"]}
+    again.pop("target")
+    r = await post(real_client, company, f"{path}/record", again)
+    assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
+    _converged(settled, await _storage(real_engine, cid, path), again["idempotency_key"], held)
+
+
 _CHANGES = ("none", "restore", "taxpayer", "another submission", "figures confirmed", "figures stated", "period")
 _BINDING_GRID = [(country, prior, change) for country in ("zzES", "zzPH") for prior in _PRIORS for change in _CHANGES]
 
@@ -2991,7 +3062,9 @@ def _stored_submission(storage: dict, submission: str) -> dict | None:
 _CONVERGENCE = ("identical same key", "identical fresh key", "acknowledgement added later",
                 "acknowledgement omitted", "figures corrected", "reference corrected",
                 "distinct amendment sharing a reference", "several plausible matches",
-                "default amendment of a recorded original", "older request replayed after a correction")
+                "default amendment of a recorded original", "older request replayed after a correction",
+                "older correction replayed after a newer one", "stale request after a correction",
+                "concurrent conflicting corrections")
 _CONVERGENCE_GRID = [(country, case) for country in ("zzES", "zzPH") for case in _CONVERGENCE]
 
 
@@ -3063,6 +3136,51 @@ async def test_recording_a_held_submission_again_converges_on_one_statutory_hist
             r = await post(real_client, company, f"{path}/record", first)
             assert r.status_code == 200 and r.json()["result"] == "created", r.text[:300]
             assert await _storage(real_engine, cid, path) == after
+    elif case in ("older correction replayed after a newer one", "stale request after a correction",
+                  "concurrent conflicting corrections"):
+        def correction(change, reconciled):
+            body = {**first, "idempotency_key": uuid.uuid4().hex, "reconciled": reconciled, "target": held,
+                    "boxes": _stated(shown, change)}
+            return {k: v for k, v in body.items() if k not in ("figures_confirmed", "digest")}
+
+        def taxes(storage):
+            return [D_(b["tax"]) for b in _stored_submission(storage, held)["boxes"]]
+
+        older = correction(5, fresh["reconciled"])
+        if case == "concurrent conflicting corrections":
+            import asyncio
+            rivals = [older, correction(9, fresh["reconciled"])]
+            responses = await asyncio.gather(*(post(real_client, company, f"{path}/record", b) for b in rivals))
+            assert sorted(r.status_code for r in responses) == [200, 409], \
+                [(r.status_code, r.text[:200]) for r in responses]
+            [won] = [b for b, r in zip(rivals, responses) if r.status_code == 200]
+            [lost] = [r for r in responses if r.status_code == 409]
+            # Both were built on the same review; the one that lost it is refused, never applied over the winner.
+            assert _refused_key(lost, "tax_return.err_record_stale"), lost.text[:300]
+            after = await _storage(real_engine, cid, path)
+            assert _held_events(after) == _held_events(before)
+            assert taxes(after) == [D_(b["tax"]) for b in won["boxes"]]
+            assert len(_stored_submission(after, held)["corrections"]) == 1, "a lost update was applied"
+            return
+        await again(older)
+        reviewed = (await _shown(real_client, company, path))["recovery"]["fingerprint"]
+        assert reviewed != fresh["reconciled"], "a correction left the review fingerprint as it was"
+        if case == "stale request after a correction":
+            # The first figures again, under a fresh key and the review made before the correction.
+            stale = {**first, "idempotency_key": uuid.uuid4().hex, "target": held}
+            settled = await _storage(real_engine, cid, path)
+            r = await post(real_client, company, f"{path}/record", stale)
+            assert _refused_key(r, "tax_return.err_record_stale"), r.text[:300]
+            assert await _storage(real_engine, cid, path) == settled
+            return
+        newest = correction(11, reviewed)
+        settled = await again(newest)
+        r = await post(real_client, company, f"{path}/record", older)
+        assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+        assert await _storage(real_engine, cid, path) == settled, "the older request's replay changed the record"
+        assert taxes(settled) == [D_(b["tax"]) for b in newest["boxes"]]
+        assert [D_(b["tax"]) for b in _stored_submission(settled, held)["corrections"][-1]["previous"]["boxes"]] == \
+            [D_(b["tax"]) for b in older["boxes"]], "the earlier correction is not auditable"
     elif case == "reference corrected":
         after = await again({**first, **fresh, "reference": "REC-9", "target": held})
         assert _stored_submission(after, held)["external"]["reference"] == "REC-9"
