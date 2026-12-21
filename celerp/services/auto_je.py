@@ -980,6 +980,16 @@ def due_tags(held: tuple[str | None, str | None]) -> dict:
 DOC_LINE = "doc_line"  # on a tax line taking back a document's tax: the document line (0-based) it is that line's
 
 
+def takes_back_tax(doc_id: str, je_id: str) -> bool:
+    """Whether ``je_id`` is an entry of ``doc_id`` that takes the document's tax back from the
+    lines it was charged on (a return to the supplier, create_for_supplier_return) or puts that
+    back (the bill going back to its order, reverse_return_charges), restores included. Its tax
+    lines name the document line they take tax back from (DOC_LINE); one naming none stands for
+    no one line, never for the document's own tax."""
+    prefix = f"je:auto:{doc_id}:"
+    return je_id.startswith(prefix) and je_id[len(prefix):].split(":")[0] in ("rtn", "rtn-bill")
+
+
 def doc_line_tag(line: int | None) -> dict:
     """What a tax line taking back the tax of document line ``line`` carries (DOC_LINE); nothing
     for tax no one line stands behind."""

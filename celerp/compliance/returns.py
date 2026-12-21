@@ -391,7 +391,8 @@ async def _compute(session, company_id, ret: Return) -> dict:
         if any(t.get("cash_basis") for *_, taxes in _sources(doc, _doc_currency(doc, cur)) for t in taxes):
             share = await share_due_in(session, company_id, ret.settings, doc_id, doc, (ret.start, ret.end))
         rows = _rows(doc_id, doc, ret, marks, accrual, share if issued else {})
-        # Movement whose lines name a document line is that line's (_adjustments); the rest is spread over the rows.
+        # Movement taking the document's tax back is the lines' it names, or the user's to place
+        # (_adjustments); the rest is the document's own, spread over its rows.
         moved = {role: money_net(amount, money_total(record["lines"][role].values()))
                  for role, amount in record["moved"].items()} if record else {}
         left = _to_books(doc_id, doc, cur, [row for group in rows for row in group], moved)
@@ -642,7 +643,7 @@ def _adjustments(doc_id: str, doc: dict, cur: str, lines: tuple[list[dict], list
     both roles, each base the same share of the line's base as its tax. Movement whose entry lines
     name the document line it takes tax back from (_movement ``lines``) belongs to that line's rows
     on the role (by their tax, for a line with several codes there), never to another line's. The
-    rest (``left``) is spread over the lines posting to the role by their tax only when they all
+    rest (``left``, and what entries taking tax back moved naming no line) is spread over the lines posting to the role by their tax only when they all
     place alike (the same list and report tags), so the spread moves nothing between boxes. What
     no row can carry is an entry row (_entry_rows), which the user classifies or excludes."""
     flat = [(k, row) for k, rows in enumerate(lines) for row in rows]
@@ -662,10 +663,10 @@ def _adjustments(doc_id: str, doc: dict, cur: str, lines: tuple[list[dict], list
 
     for role in (_OUT, _IN):
         on = [n for n, (_, row) in enumerate(flat) if role in row["roles"] and tax[n]]
-        for line, amount in sorted(record["lines"][role].items()):
+        for line, amount in sorted((n, v) for n, v in record["lines"][role].items() if n is not None):
             if amount := round_money(amount, cur):
                 give(role, amount, [n for n in on if flat[n][1]["source"] == "line" and flat[n][1]["line_index"] == line])
-        if amount := left.get(role):
+        if amount := round_money(money_total((left.get(role, Decimal(0)), record["lines"][role].get(None, Decimal(0)))), cur):
             alike = len({(flat[n][0], tuple(flat[n][1].get("tags") or ())) for n in on}) == 1
             give(role, amount, on if alike else [])
     for n, row in sorted(made.items()):
@@ -717,9 +718,10 @@ async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal
     entries, its last day and its first entry's memo, read in date order so the figures repeat.
     ``written_off`` is the part of what an entry took off a tax role that its income and expense
     lines (the chart's account types) took up: tax written off, never tax paid or offset. ``lines``
-    is the part of ``moved`` whose lines name the document line they take tax back from (DOC_LINE),
-    by role and line: it belongs to that line's box alone (_adjustments)."""
-    from celerp.services.auto_je import DOC_LINE
+    is the part of ``moved`` that entries taking the document's tax back (takes_back_tax) moved, by
+    role and the document line each of their lines names (DOC_LINE): it belongs to that line's box
+    alone; under None, what names no line, which is never the document's own tax (_adjustments)."""
+    from celerp.services.auto_je import DOC_LINE, takes_back_tax
     ledger = {_OUT: Decimal(0), _IN: Decimal(0)}
     records: dict[str, dict] = {}
     chart = chart_access()
@@ -728,14 +730,16 @@ async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal
     for entity, entry, day in sorted(await journal_rows(session, company_id, days=(ret.start, ret.end)),
                                      key=lambda found: (found[2], found[0])):
         moved, named, to_result = {}, {}, Decimal(0)
+        back = takes_back_tax(str(entry.get("record_id") or ""), entity)
         for line in entry.get("entries") or []:
             net = to_decimal(line.get("debit") or 0) - to_decimal(line.get("credit") or 0)
             roles = line_roles(ret.settings, line)
             for role, signed in ((_OUT, -net), (_IN, net)):
                 if role in roles:
                     moved[role] = money_total((moved.get(role, Decimal(0)), signed))
-                    if line.get(DOC_LINE) is not None:
-                        by, n = named.setdefault(role, {}), int(line[DOC_LINE])
+                    if back or line.get(DOC_LINE) is not None:
+                        n = None if line.get(DOC_LINE) is None else int(line[DOC_LINE])
+                        by = named.setdefault(role, {})
                         by[n] = money_total((by.get(n, Decimal(0)), signed))
             if line.get("account") in result:
                 to_result = money_total((to_result, net))
