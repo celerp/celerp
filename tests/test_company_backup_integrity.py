@@ -322,6 +322,61 @@ async def test_a_released_backup_restores_with_its_taxes_upgraded(real_engine, r
     assert "upgrade_notice" not in await _settings_of(real_engine, copy["company_id"])
 
 
+async def test_released_backup_restore_keeps_the_next_number(real_engine, real_client, tmp_path, monkeypatch):
+    """A backup a released Celerp made holds each document counter as that release kept it
+    (next, year, month, day). The database migration converts it to the per-period shape and keeps
+    the next number; a company restore of the same backup numbers on from the same place."""
+    import datetime as dt
+
+    import celerp
+    from celerp_docs import sequences
+    from packaging.version import Version
+
+    today = dt.date.today()
+    # As v2.10.0 stores a counter that has numbered this month up to 0456 (sequences._first_free there).
+    old = {"invoice": {"prefix": "INV", "pattern": "{PREFIX}-{YY}{MM}-{####}", "next": 457,
+                       "year": today.year, "month": today.month, "day": today.day},
+           "bill": {"prefix": "BILL", "pattern": "{PREFIX}-{####}", "next": 1000,
+                    "year": today.year - 1, "month": 3, "day": 9}}
+    path = next(p for p in RELEASED if p.stem == "blank")
+    made_by = Version(path.parent.name)
+    monkeypatch.setattr(celerp, "__version__", f"{made_by.major}.{made_by.minor}.{made_by.micro + 1}")
+    _r_env(tmp_path, monkeypatch)
+    _, _source, tok = await _r_source(real_engine)
+    body = _r_created(await restore(real_client, tok, _with_settings(path.read_bytes(), sequences=old),
+                                    mode="new_company"))
+    restored = await _settings_of(real_engine, body["company_id"])
+
+    migrated = {"sequences": sequences.convert_counters(old, today)}
+    want = {c: sequences._first_free(migrated, c, ())[0] for c in old}
+    got = {c: sequences._first_free(restored, c, ())[0] for c in old}
+    assert got == want
+
+
+async def test_a_released_demo_company_restored_numbers_on_from_its_counter(real_engine, real_client, tmp_path,
+                                                                              monkeypatch):
+    """The released consulting demo company numbered its bills up to BILL-2611-0004 and kept the
+    next one, 5, in that release's counter shape. Restored at head as a new company, its next bill
+    in that month is BILL-2611-0005, its counter held only in the per-period shape."""
+    import datetime as dt
+
+    import celerp
+    from celerp_docs import sequences
+    from packaging.version import Version
+
+    path = next(p for p in RELEASED if p.stem == "consulting")
+    made_by = Version(path.parent.name)
+    held = json.loads(members(path.read_bytes())["manifest.json"])["company"]["settings"]["sequences"]["bill"]
+    assert (held["next"], held["year"], held["month"]) == (5, 2026, 11), "the released counter this test reads"
+    monkeypatch.setattr(celerp, "__version__", f"{made_by.major}.{made_by.minor}.{made_by.micro + 1}")
+    _r_env(tmp_path, monkeypatch)
+    _, _source, tok = await _r_source(real_engine)
+    body = _r_created(await restore(real_client, tok, path.read_bytes(), mode="new_company"))
+    restored = await _settings_of(real_engine, body["company_id"])
+    assert sequences._first_free(restored, "bill", (), dt.date(2026, 11, 30))[0] == "BILL-2611-0005"
+    assert not {"next", "year", "month", "day"} & set(restored["sequences"]["bill"])
+
+
 async def _settings_of(engine, company_id) -> dict:
     async with engine.connect() as conn:
         return json.loads((await conn.execute(text("SELECT CAST(settings AS text) FROM companies WHERE id = CAST(:c AS uuid)"),

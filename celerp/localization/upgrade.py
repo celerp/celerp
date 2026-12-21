@@ -26,6 +26,7 @@ import sqlalchemy as sa
 
 from celerp.json_text import dump_existing_json, dump_json
 from celerp.migrations._json_compat import decode_json_value
+from celerp.services.counter_upgrade import upgrade_counters_connection
 from celerp.services.doc_balance import payment_balances
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
 
@@ -311,19 +312,22 @@ TAX_CODES_RULES = 7
 
 
 async def upgrade_restored(session, company_id, rules: int) -> bool:
-    """Run on a company just restored from a backup recorded under projection ``rules`` the two
-    upgrades the database migrations run (upgrade_connection, then upgrade_identities_connection);
-    returns whether they ran. A backup this Celerp's rules wrote is already in the new shape."""
-    if rules >= TAX_CODES_RULES:
-        return False
+    """Run on a company just restored from a backup recorded under projection ``rules`` the
+    upgrades the database migrations run on a company's data, and return whether any wrote: the
+    document counters (upgrade_counters_connection, which converts only a counter still in the
+    released shape, so a backup in the new shape is left as it is), then, for a backup recorded
+    before tax codes, upgrade_connection and upgrade_identities_connection."""
     await session.flush()
 
-    def run(sync_session) -> None:
+    def run(sync_session) -> bool:
         conn = sync_session.connection()
+        moved = bool(upgrade_counters_connection(conn, company_id))
+        if rules >= TAX_CODES_RULES:
+            return moved
         upgrade_connection(conn, company_id)
         upgrade_identities_connection(conn, company_id)
-    await session.run_sync(run)
-    return True
+        return True
+    return await session.run_sync(run)
 
 
 def _contact_country(state: dict) -> str | None:
