@@ -3266,6 +3266,51 @@ async def test_the_page_records_a_held_submission_typed_with_spacing_as_the_same
     assert (await _shown(real_client, company, path))["recovery"]["fingerprint"] == shown["recovery"]["fingerprint"]
 
 
+
+_ANSWERED_AS_TYPED = [
+    ("plain both", "ES-AUTH-1", "ES-AUTH-1"),
+    ("record padded", "ES-AUTH-1", " ES-AUTH-1\u200b "),
+    ("inner spacing both", "ES-AUTH  1", "ES-AUTH  1"),
+    ("inner spacing answer only", "ES-AUTH  1", "ES-AUTH 1"),
+    ("zero-width both", "ES-AUTH-1\u200b", "ES-AUTH-1\u200b"),
+    ("zero-width answer only", "\ufeffES-AUTH-1", "ES-AUTH-1")]
+
+
+@pytest.mark.parametrize("answered,typed", [(a, t) for _, a, t in _ANSWERED_AS_TYPED],
+                         ids=[n for n, _, _ in _ANSWERED_AS_TYPED])
+async def test_an_answer_recorded_on_its_operation_converges_when_recorded_again_as_typed(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, answered, typed):
+    """The authority's reference a person types on an operation whose answer never came (the
+    operation's outcome route) and then types again, the same way or with other spacing, on the
+    return page's record form is one submission: the page's default action converges on the
+    filing the operation answered, with nothing else written, sent or posted. Both are a
+    person's statement of the same authority id, so one id typed two ways identifies one
+    submission whichever form it entered by."""
+    path = _PATHS["zzES"]
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    await _prepared_at(real_client, company, path)
+    body, r = await _submission(real_client, company, "file", path,
+                                reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+    assert r.status_code == 200, r.text[:300]
+    held = SUBMISSION + body["idempotency_key"]
+    company = await _return_copy(real_engine, real_client, company, country="zzES")
+    cid = company["company_id"]
+    [op] = [o[0] for o in await _ops(real_engine, cid)][:1]
+    r = await post(real_client, company, f"/compliance/operations/{op}/outcome", {"state": "accepted", "reference": answered})
+    assert r.status_code == 200, r.text[:300]
+    shown = await _shown(real_client, company, path)
+    assert shown["recovery"]["accepted"] == held, shown["recovery"]
+    before = await _storage(real_engine, cid, path)
+    again = _recording(shown, typed)
+    r = await post(real_client, company, f"{path}/record", again)
+    after = await _storage(real_engine, cid, path)
+    assert _held_events(after) == _held_events(before), (
+        "another statutory submission was written", r.status_code, r.text[:300], _held_events(after))
+    assert r.status_code == 200, r.text[:300]
+    assert after["state"] == before["state"], "the return changed"
+    assert tuple(after[k] for k in ("operations", "sends", "journal", "lock")) == \
+        tuple(before[k] for k in ("operations", "sends", "journal", "lock")), "something was sent, posted or answered"
+
 _TRUTH_CASES = [(country, case) for country in ("zzES", "zzPH")
                 for case in ("superseded rejected filing corrected", "rejected original corrected to accepted")] + [
     ("zzES", case) for case in ("sent filing supplemented", "sent filing contradicted", "unanswered operation answered")]
