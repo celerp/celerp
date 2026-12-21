@@ -3094,6 +3094,108 @@ async def test_recording_a_held_submission_again_converges_on_one_statutory_hist
         assert after["state"]["filed"]["external"]["acknowledgement"] == "ACK-1"
 
 
+_TRUTH_CASES = [(country, case) for country in ("zzES", "zzPH")
+                for case in ("superseded rejected filing corrected", "rejected original corrected to accepted")] + [
+    ("zzES", case) for case in ("sent filing supplemented", "sent filing contradicted", "unanswered operation answered")]
+
+
+@pytest.mark.parametrize("country,case", _TRUTH_CASES, ids=[f"{c}-{x}" for c, x in _TRUTH_CASES])
+async def test_recording_about_a_held_submission_keeps_its_lineage_and_the_authority_s_answer(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, case):
+    """Information recorded about a submission the return holds or once held, named by the
+    person: a rejected filing a later one replaced takes its corrected reference in the history
+    read from the ledger (recording it again converges on it) and is never brought back, and an
+    answer changed on it is refused, since the filing after it stands on it; a recorded original
+    corrected from rejected to accepted becomes the effective submission, locks the period as a
+    filing does and is what the next amendment corrects; a filing sent from here takes an
+    acknowledgement the authority never gave as recorded beside its answer, and keeps its
+    frozen figures against contradicting ones; an operation restored waiting for its answer
+    takes the answer recorded for it through the operation's own outcome, with nothing sent."""
+    import celerp_l10n_zzes.compliance as zzes
+
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    end = _IDENTITY[path][3]
+    await _prepared_at(real_client, company, path)
+    if case == "unanswered operation answered":
+        body, r = await _submission(real_client, company, "file", path,
+                                    reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+        assert r.status_code == 200, r.text[:300]
+        held = SUBMISSION + body["idempotency_key"]
+        company = await _return_copy(real_engine, real_client, company, country=country)
+    elif case.startswith("sent filing"):
+        body, r = await _submission(real_client, company, "file", path,
+                                    reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+        assert r.status_code == 200 and await _run() == 1, r.text[:300]
+        held = SUBMISSION + body["idempotency_key"]
+    elif case == "superseded rejected filing corrected":
+        await _recorded(real_client, company, path, "PRIOR-0", outcome="rejected")
+        await _recorded(real_client, company, path, "REC-1")
+    else:
+        held = await _recorded(real_client, company, path, "REC-1", outcome="rejected")
+    cid = company["company_id"]
+    shown = await _shown(real_client, company, path)
+    before = await _storage(real_engine, cid, path)
+    if case == "superseded rejected filing corrected":
+        held = next(k for t, k, d in before["events"] if (d.get("external") or {}).get("reference") == "PRIOR-0")
+    zzes.CALLS.clear()
+    before["sends"] = []
+
+    async def recorded(reference, *, result="updated", **kw):
+        body = _recording(shown, reference, kind="filed", **kw)
+        r = await post(real_client, company, f"{path}/record", body)
+        assert r.status_code == 200 and r.json()["result"] == result, r.text[:300]
+        after = await _storage(real_engine, cid, path)
+        assert _held_events(after) == _held_events(before), "another statutory submission was written"
+        assert {o[0] for o in after["operations"]} == {o[0] for o in before["operations"]}, "another operation"
+        assert (after["sends"], after["journal"]) == ([], before["journal"]), "something was sent or posted"
+        return body, after
+
+    async def refused(key, reference, **kw):
+        r = await post(real_client, company, f"{path}/record", _recording(shown, reference, kind="filed", **kw))
+        assert _refused_key(r, key), r.text[:300]
+        assert await _storage(real_engine, cid, path) == before
+
+    if case == "superseded rejected filing corrected":
+        assert _stored_submission(before, held) is None, "the replaced filing is still stored"
+        _, after = await recorded("PRIOR-0X", outcome="rejected", target=held)
+        assert after["state"] == before["state"], "the replaced filing changed the return"
+        shown, before = await _shown(real_client, company, path), after
+        again, after = await recorded("PRIOR-0X", outcome="rejected", result="unchanged")
+        _converged(before, after, again["idempotency_key"], held)
+        shown, before = await _shown(real_client, company, path), after
+        await refused("tax_return.err_record_lineage", "PRIOR-0X", target=held)
+    elif case == "rejected original corrected to accepted":
+        assert (before["lock"] or "") < end and shown["recovery"]["accepted"] is None, (before["lock"], shown["recovery"])
+        _, after = await recorded("REC-1", target=held)
+        assert after["lock"] == end, (before["lock"], after["lock"])
+        assert _stored_submission(after, held)["external"]["outcome"] == "accepted"
+        view = await _shown(real_client, company, path)
+        assert view["recovery"]["accepted"] == held, view["recovery"]
+        amendment = _recording(view, "REC-2")
+        r = await post(real_client, company, f"{path}/record", amendment)
+        assert r.status_code == 200, r.text[:300]
+        _written(after, await _storage(real_engine, cid, path), amendment, _IDENTITY[path], held)
+    elif case == "unanswered operation answered":
+        [(op, state)] = [(o[0], o[2]) for o in before["operations"]]
+        assert state == "outcome_unknown", before["operations"]
+        _, after = await recorded("ES-AUTH-1", target=held)
+        assert [o[2] for o in after["operations"] if o[0] == op][-1] == "accepted", after["operations"]
+        view = await _shown(real_client, company, path)
+        assert (view["recovery"]["accepted"], view["authority"]["ids"].get("reference")) == (held, "ES-AUTH-1"), view
+        assert after["lock"] == end and after["state"]["filed"]["submission"] == held, after["state"]
+    else:
+        reference = next(iter(shown["authority"]["ids"].values()))
+        frozen = _stored_submission(before, held)
+        if case == "sent filing supplemented":
+            _, after = await recorded(reference, acknowledgement="ACK-E")
+            stored = _stored_submission(after, held)
+            assert stored["supplement"]["acknowledgement"] == "ACK-E" and "external" not in stored, stored
+            assert stored["boxes"] == frozen["boxes"] and after["operations"] == before["operations"]
+        else:
+            await refused("tax_return.err_record_contradicts", reference, boxes=_stated(shown, 7), target=held)
+
+
 _HELD_CASES = [(country, case) for country in ("zzES", "zzPH")
                for case in ("accepted filing", "rejected filing replaced", "rejected amendment",
                             "same reference another day")] + [("zzES", "sent filing by its authority id")]
