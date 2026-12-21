@@ -6,11 +6,11 @@ amendment of a restored company's past period made with the tax authority elsewh
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, BeforeValidator, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.agent_markers import agent_excluded
@@ -65,19 +65,33 @@ class BoxFigures(BaseModel):
     tax: ExactAmount
 
 
+def _identifier(value):
+    """A stated identifier in its canonical form (returns.canonical_reference); anything that is
+    not text is left for the field's own validation to refuse."""
+    return returns.canonical_reference(value) if isinstance(value, str) else value
+
+
+def _optional_identifier(value):
+    """As ``_identifier``, with one that is empty in that form left out (None)."""
+    value = _identifier(value)
+    return None if value == "" else value
+
+
 class External(Keyed):
     """A filing or amendment made with the tax authority outside this company, as the person
     states it: when, the authority's reference and answer (with the acknowledgement that tells
     apart submissions sharing a reference), the submission it amends (the accepted one the
     return names, ``recovery.accepted``), and either the figures submitted or the confirmation
-    that they were the figures shown (``figures_confirmed`` with their ``digest``). ``reconciled``
+    that they were the figures shown (``figures_confirmed`` with their ``digest``). The reference and
+    acknowledgement enter in their canonical form (returns.canonical_reference). ``reconciled``
     is the fingerprint of the recovered period the person reviewed (``recovery``). ``target``
     names the submission the information is about when the person says which (its id, or
     ``new`` for another submission; returns._identify)."""
     kind: Literal[returns.SUBMISSION_KINDS]
     submitted_on: date
-    reference: str = Field(min_length=1, max_length=200)
-    acknowledgement: str | None = Field(default=None, min_length=1, max_length=200)
+    reference: Annotated[str, BeforeValidator(_identifier)] = Field(min_length=1, max_length=200)
+    acknowledgement: Annotated[str | None, BeforeValidator(_optional_identifier)] = Field(
+        default=None, min_length=1, max_length=200)
     outcome: Literal[SUBMITTED]
     amends: str | None = Field(default=None, min_length=1, max_length=200)
     target: str | None = Field(default=None, min_length=1, max_length=200)

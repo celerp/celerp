@@ -3064,7 +3064,8 @@ _CONVERGENCE = ("identical same key", "identical fresh key", "acknowledgement ad
                 "distinct amendment sharing a reference", "several plausible matches",
                 "default amendment of a recorded original", "older request replayed after a correction",
                 "older correction replayed after a newer one", "stale request after a correction",
-                "concurrent conflicting corrections")
+                "concurrent conflicting corrections", "identifiers typed with other spacing",
+                "reference of spaces only")
 _CONVERGENCE_GRID = [(country, case) for country in ("zzES", "zzPH") for case in _CONVERGENCE]
 
 
@@ -3203,6 +3204,14 @@ async def test_recording_a_held_submission_again_converges_on_one_statutory_hist
         assert {h["submission"] for h in r.json()["detail"]["held"]} == \
             {held, SUBMISSION + other["idempotency_key"]}, r.json()["detail"]
         assert await _storage(real_engine, cid, path) == before
+    elif case == "identifiers typed with other spacing":
+        # As pasted from the authority's receipt: spaces, a no-break space and a zero-width space around the ids.
+        typed = {"reference": " REC-1\u00a0", "acknowledgement": "\u200bACK-1  "}
+        _converged(before, await again({**first, **fresh, **typed}, "unchanged"), fresh["idempotency_key"], held)
+    elif case == "reference of spaces only":
+        r = await post(real_client, company, f"{path}/record", {**first, **fresh, "reference": " \u00a0 "})
+        assert r.status_code == 422, r.text[:300]
+        assert await _storage(real_engine, cid, path) == before
     else:
         assert shown["submitted"], shown
         body = _recording(shown, "REC-1", acknowledgement="ACK-1", submitted_on=first["submitted_on"])
@@ -3210,6 +3219,51 @@ async def test_recording_a_held_submission_again_converges_on_one_statutory_hist
         after = await again(body)
         assert not after["state"].get("amendments") and after["state"]["filed"]["submission"] == held, after["state"]
         assert after["state"]["filed"]["external"]["acknowledgement"] == "ACK-1"
+
+
+@pytest.mark.parametrize("country,reference", [("zzES", "REC-1 "), ("zzPH", " REC-1")])
+async def test_a_padded_reference_converges_on_the_held_submission(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, reference):
+    """The same external submission recorded again with its reference padded by a space (a paste
+    from the authority's receipt), through the page's default action on a return that stands as
+    submitted, is the held submission: no other statutory submission is written."""
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    await _prepared_at(real_client, company, path)
+    first = _recording(await _shown(real_client, company, path), "REC-1")
+    assert (await post(real_client, company, f"{path}/record", first)).status_code == 200
+    before = await _storage(real_engine, company["company_id"], path)
+    again = _recording(await _shown(real_client, company, path), reference)
+    await post(real_client, company, f"{path}/record", again)
+    after = await _storage(real_engine, company["company_id"], path)
+    assert _held_events(after) == _held_events(before), (
+        "another statutory submission was written", _held_events(after), after["state"].get("status"))
+
+
+async def test_the_page_records_a_held_submission_typed_with_spacing_as_the_same_one(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    """The return page's record form, filled from the authority's receipt with the reference
+    padded, records nothing new about the submission it already holds: its default action (an
+    amendment of the one that stands) converges on the held original as a receipt."""
+    path = _PATHS["zzES"]
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    cid = company["company_id"]
+    await _prepared_at(real_client, company, path)
+    first = _recording(await _shown(real_client, company, path), "REC-1")
+    assert (await post(real_client, company, f"{path}/record", first)).status_code == 200
+    held = SUBMISSION + first["idempotency_key"]
+    page_path = f"/reports{path}"
+    page = await ui(company, "GET", page_path)
+    shown = await _shown(real_client, company, path)
+    hidden = {name: _hidden_in(page.text, name) for name in ("kind", "reconciled", "amends", "digest")}
+    assert hidden["kind"] == "amended", hidden
+    form = {"idempotency_key": uuid.uuid4().hex, "submitted_on": first["submitted_on"], "reference": "  REC-1 ",
+            "outcome": "accepted", "figures_confirmed": "true", **{k: v for k, v in hidden.items() if v is not None}}
+    before = await _storage(real_engine, cid, path)
+    r = await ui(company, "POST", f"{page_path}/record", data=form)
+    assert r.status_code == 200, r.text[-2000:]
+    _converged(before, await _storage(real_engine, cid, path), form["idempotency_key"], held)
+    assert (await _shown(real_client, company, path))["recovery"]["fingerprint"] == shown["recovery"]["fingerprint"]
 
 
 _TRUTH_CASES = [(country, case) for country in ("zzES", "zzPH")

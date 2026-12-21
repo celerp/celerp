@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass
@@ -72,6 +73,16 @@ BOX_FIELDS = ("box", "label", *BOX_AMOUNTS)  # one box as a return shows and rec
 # What a person states of a submission made elsewhere (``record``), beside its figures: the one
 # list the record request (routers.tax_returns.External) and the return page's form both take.
 RECORD_FIELDS = ("kind", "submitted_on", "reference", "acknowledgement", "outcome", "amends", "reconciled", "target")
+
+
+def canonical_reference(text: str) -> str:
+    """The one form an identifier the tax authority gave a submission (its reference or
+    acknowledgement) is held and compared in when a person states it: as typed, without the
+    invisible formatting characters and the spacing around or repeated between its words that a
+    paste from the authority's receipt brings, so one id typed two ways identifies one
+    submission (``_identify``). Letters keep their case and width: an authority's id may tell
+    them apart. Empty when nothing but spacing was typed."""
+    return " ".join("".join(c for c in text if unicodedata.category(c) != "Cf").split())
 # The return's own refusals (``_view`` "refusal") that ``record`` refuses in the same state: while
 # one stands nothing can be recorded for the period, so no record is offered.
 # The events besides submissions that the history of a return's submissions reads (``_every_submission``).
