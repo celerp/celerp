@@ -1264,14 +1264,14 @@ async def _every_submission(session, company_id, ret: Return) -> list[dict]:
     return found
 
 
-def _canonical(boxes: list[dict], currency: str) -> dict:
-    """Figures by box identity at the currency's minor unit: the order and labels they are shown
-    with are not what was submitted."""
-    return {b["box"]: (money_value(str(b["base"]), currency, zero_ok=True),
-                       money_value(str(b["tax"]), currency, zero_ok=True)) for b in boxes}
+def _canonical(boxes: list[dict]) -> dict:
+    """Figures by box identity, as held: the order and labels they are shown with are not what
+    was submitted. Both sides were read once already (``_boxes_given`` or ``_figures``, at the
+    return's own currency), so they are compared as stored, never read again as typed."""
+    return {b["box"]: (to_decimal(b["base"]), to_decimal(b["tax"])) for b in boxes}
 
 
-def _changes(held: dict, stated: dict, currency: str) -> tuple[dict, bool]:
+def _changes(held: dict, stated: dict) -> tuple[dict, bool]:
     """What ``stated`` says of the submission ``held`` (``_every_submission``) that it does not
     already hold, and whether any of it replaces a fact held (else it only adds: a reference or
     acknowledgement where none is known, or the answer to an operation still waiting for one).
@@ -1286,7 +1286,7 @@ def _changes(held: dict, stated: dict, currency: str) -> tuple[dict, bool]:
         changes["submitted_on"] = stated["submitted_on"]
     if stated["outcome"] != (held["outcome"] or ("accepted" if held["provenance"] == "hand" else None)):
         changes["outcome"] = stated["outcome"]
-    if _canonical(stated["boxes"], currency) != _canonical(held["boxes"], currency):
+    if _canonical(stated["boxes"]) != _canonical(held["boxes"]):
         changes["boxes"] = stated["boxes"]
     adds = {"reference": not held["references"], "acknowledgement": not held["acknowledgement"],
             "outcome": held["unresolved"]}
@@ -1299,7 +1299,7 @@ def _held(found: list[dict]) -> dict:
                                         "provenance", "stored")} for h in found]}
 
 
-def _identify(candidates: list[dict], stated: dict, target: str | None, currency: str) -> tuple[dict | None, bool]:
+def _identify(candidates: list[dict], stated: dict, target: str | None) -> tuple[dict | None, bool]:
     """The submission ``stated`` is about (``_every_submission``), None for another one, and
     whether the person named it (``target``: its id, or ``new`` for another submission). A
     named id must be one the return was ever given (409 ``err_record_target``). Otherwise the
@@ -1322,7 +1322,7 @@ def _identify(candidates: list[dict], stated: dict, target: str | None, currency
         return exact[0], False
     plausible = [c for c in candidates if stated["reference"] in c["references"]
                  and not (ack and c["acknowledgement"] and c["acknowledgement"] != ack)]
-    agreeing = [c for c in plausible if not _changes(c, stated, currency)[1]]
+    agreeing = [c for c in plausible if not _changes(c, stated)[1]]
     if len(agreeing) == 1:
         return agreeing[0], False
     found = plausible or [c for c in candidates if c["unresolved"]]
@@ -1367,7 +1367,7 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
     from celerp.compliance import scheduler
     from celerp.services.permissions import admit_permission
 
-    changes, replaces = _changes(held, stated, ret.currency)
+    changes, replaces = _changes(held, stated)
     if held["provenance"] != "recorded" and replaces:
         raise HTTPException(status_code=409, detail={**refusal("err_record_contradicts", reference=stated["reference"]),
                                                      **_held([held])})
@@ -1441,7 +1441,7 @@ async def record(session, company, user_id, rtype: str, period: str, key: str, e
     boxes, digest = _figures_stated(ret, entry, figures)
     stated = {**{k: entry.get(k) for k in ("reference", "acknowledgement", "outcome")},
               "submitted_on": entry["submitted_on"], "boxes": boxes}
-    held, named = _identify(await _every_submission(session, company.id, ret), stated, entry.get("target"), ret.currency)
+    held, named = _identify(await _every_submission(session, company.id, ret), stated, entry.get("target"))
     calculated = _figures(figures)
     operation_id = None
     if held is not None:

@@ -2086,3 +2086,19 @@ async def test_a_mark_on_tax_no_line_carries_stays_on_it_when_the_lines_change(c
     ret = await _prepare(client, auth, "303", per)
     assert [(e["source"], e["tax"]) for e in ret["excluded"]] == [("entry", 70.0)], ret["excluded"]
     assert ret["unclassified"] == [], ret["unclassified"]
+
+
+def test_a_held_submission_s_figures_are_compared_as_held_never_refused_as_if_typed():
+    """Recording a submission again compares its figures with the ones held by box (labels and
+    order aside). The held ones were read and stored once; comparing them must not read them
+    again at the door a typed amount passes, which would refuse a figure the person never typed."""
+    from celerp.compliance.returns import _changes
+
+    held = {"references": ["R-1"], "acknowledgement": "A-1", "day": "2026-01-31", "outcome": "accepted",
+            "provenance": "recorded", "unresolved": False,
+            "boxes": [{"box": "1", "label": "Sales", "base": 100.005, "tax": 7.0}]}
+    stated = {"reference": "R-1", "acknowledgement": "A-1", "submitted_on": "2026-01-31", "outcome": "accepted",
+              "boxes": [{"box": "1", "label": "Sales now", "base": 100.01, "tax": 7.0}]}
+    assert _changes(held, stated) == ({"boxes": stated["boxes"]}, True)
+    same = {**stated, "boxes": [{"box": "1", "label": "Other", "base": 100.005, "tax": 7}]}
+    assert _changes(held, same) == ({}, False)
