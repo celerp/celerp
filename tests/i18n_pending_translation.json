@@ -166,10 +166,6 @@
         "reference"
       ]
     },
-    "tax_return.err_record_target": {
-      "en": "The selected submission is not one of this return's. Select Try again, then record it again.",
-      "params": []
-    },
     "tax_return.err_record_lineage": {
       "en": "A later submission of this return depends on this one, so {reference} is not updated. Check the answer you entered, then record it again.",
       "params": [

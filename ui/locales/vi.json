@@ -9648,7 +9648,7 @@
   "tax_return.err_record_ambiguous": "This may be a submission this return already holds with the reference {reference}. Select the one you are recording, or select that it is another submission, then record it.",
   "tax_return.err_record_existing": "This submission is already recorded. Recording newer information will update its existing record. Nothing will be submitted to the tax authority.",
   "tax_return.err_record_contradicts": "This differs from the submission {reference} as Celerp sent or filed it, so that submission stays as it is. If this is another submission, select that below, then record it.",
-  "tax_return.err_record_target": "The selected submission is not one of this return's. Select Try again, then record it again.",
+  "tax_return.err_record_target": "Lần nộp đã chọn không thuộc tờ khai này. Hãy chọn Thử lại, rồi ghi nhận lại.",
   "tax_return.err_record_lineage": "A later submission of this return depends on this one, so {reference} is not updated. Check the answer you entered, then record it again.",
   "tax_return.record_unchanged": "Already up to date.",
   "tax_return.record_updated": "Existing record updated.",
