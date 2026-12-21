@@ -41884,5 +41884,13 @@
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_no_number-settings2]": 0.002795700973365456,
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_no_seller-None]": 0.0027707740082405508,
     "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_no_seller-settings1]": 0.0027616239967755973,
-    "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_no_seller-settings2]": 0.003297678951639682
+    "tests/test_refusal_way_out.py::test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take[exchange.err_no_seller-settings2]": 0.003297678951639682,
+    "tests/test_return_box_attribution.py::test_goods_sent_back_come_off_their_own_box[later-quarter]": 1.4324344450142235,
+    "tests/test_return_box_attribution.py::test_goods_sent_back_come_off_their_own_box[same-quarter]": 0.6984574410016648,
+    "tests/test_return_box_attribution.py::test_tax_taken_back_in_parts_comes_off_the_box_of_each_line[a-part-then-the-rest]": 0.6047975939582102,
+    "tests/test_return_box_attribution.py::test_tax_taken_back_in_parts_comes_off_the_box_of_each_line[one-part-per-line]": 0.632026351056993,
+    "tests/test_return_box_attribution.py::test_tax_taken_back_naming_no_line_never_lands_in_a_box_it_may_not_belong_to[one-box]": 0.5448202630504966,
+    "tests/test_return_box_attribution.py::test_tax_taken_back_naming_no_line_never_lands_in_a_box_it_may_not_belong_to[two-boxes-same-quarter]": 0.5901921030017547,
+    "tests/test_return_box_attribution.py::test_tax_taken_back_naming_no_line_never_lands_in_a_box_it_may_not_belong_to[two-boxes]": 0.5666834409930743,
+    "tests/test_return_box_attribution.py::test_the_bill_going_back_to_its_order_reverses_each_line_s_tax_naming_the_line": 0.8028445279924199
 }
