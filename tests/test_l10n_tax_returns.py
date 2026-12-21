@@ -256,6 +256,31 @@ async def test_return_file_moves_lock_date_records_figures(client, session, zz_m
     assert r.status_code in (409, 422) and "error.period_locked" in r.text, r.text
 
 
+async def test_an_ordinary_filing_stays_one_statutory_submission_beside_recording(client, session, zz_modules):
+    """Recording converges on what the authority already holds; the ordinary workflow keeps its own rules. A filing
+    replayed with its key answers as before, a second filing of the filed period is refused, and a record of the
+    same submission for a period that was never recovered is refused before it is identified, so neither writes
+    another submission, an update of the held one or a lock change."""
+    auth, c = await _ph(client, session)
+    per = period("zzPH")
+    await _issued(client, auth, "invoice", [line(100.0, c["vat"])], day())
+    ret = await _prepare(client, auth, "2550Q", per)
+    key = uuid.uuid4().hex
+    body = {"idempotency_key": key, "digest": ret["digest"]}
+    first = ok(await post(client, auth, _path("2550Q", per, "file"), body))
+    again = ok(await post(client, auth, _path("2550Q", per, "file"), body))
+    assert (again["status"], again["digest"]) == (first["status"], first["digest"]) == ("filed", ret["digest"])
+    r = await _file(client, auth, "2550Q", per, ret["digest"])
+    assert r.status_code == 409 and "tax_return.err_overlap" in r.text, r.text
+    r = await post(client, auth, _path("2550Q", per, "record"), {
+        "idempotency_key": uuid.uuid4().hex, "kind": "filed", "submitted_on": TODAY.isoformat(), "reference": "AUTH-1",
+        "outcome": "accepted", "reconciled": "0" * 16})
+    assert r.status_code == 409 and "tax_return.err_record_unaffected" in r.text, r.text
+    assert len(await _events(session, auth, "tax_return.filed")) == 1
+    assert await _events(session, auth, "tax_return.record_reconciled") == []
+    assert await _lock(client, auth) == end()
+
+
 async def test_return_file_keeps_later_lock(client, session, zz_modules):
     auth, c = await _ph(client, session)
     per, earlier = period("zzPH"), period("zzPH", -2)
