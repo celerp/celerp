@@ -76,9 +76,9 @@ RECORD_FIELDS = ("kind", "submitted_on", "reference", "acknowledgement", "outcom
 # one stands nothing can be recorded for the period, so no record is offered.
 # The events besides submissions that the history of a return's submissions reads (``_every_submission``).
 _HISTORY_EVENTS = ("answered", "carried", "record_reconciled")
-# What a record request did, by the event its key names: a submission it created; else
+# What a record request did, by the event its key names: ``new``, a submission it added; else
 # (``record_reconciled``) an update of one held, or nothing new.
-_RESULTS = {f"{ENTITY}.{kind}": "created" for kind in SUBMISSION_KINDS}
+_RESULTS = {f"{ENTITY}.{kind}": "new" for kind in SUBMISSION_KINDS}
 RECORD_REFUSED = ("tax_return.err_period_changed", "tax_return.err_overlap")
 _BOX_LINE = ("doc_id", "ref_id", "line_index", "line", "source", "kind", "date", "memo", "entries", "base", "tax")
 
@@ -1390,7 +1390,7 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
             raise HTTPException(status_code=409, detail=catalog_refusal("tax_return.err_unanswered")
                                 if first is None or newest.state in operations.OPEN_STATES else refused)
         if held["provenance"] != "recorded":
-            await admit_permission(session, company.id, role, "manage_company_settings")
+            await admit_permission(session, company.id, role, scheduler.OUTCOME_PERMISSION)
         if await scheduler.record_outcome(
                 session, held["operation_id"], company.id, stated["outcome"], actor=user_id,
                 authority_ids={**json.loads(newest.authority_ref or "{}"), "reference": stated["reference"]},
@@ -1419,7 +1419,7 @@ async def record(session, company, user_id, rtype: str, period: str, key: str, e
     period that is not recovered (``err_record_unaffected``); the submission it is about is
     identified (``_identify``); information about one the return already holds updates it
     (``_reconcile``: ``unchanged`` or ``updated``, never another submission and never sent);
-    another submission is the return's ordinary ``filed`` or ``amended`` event (``created``),
+    another submission is the return's ordinary ``filed`` or ``amended`` event (``new``),
     dated the day it was submitted and marked ``external`` with who recorded it and when, so it
     stands in its place as any submission does. Nothing is sent: a module with a return transport
     gets an operation that opens at the stated answer (``operations.record_operation``), and the
@@ -1447,7 +1447,7 @@ async def record(session, company, user_id, rtype: str, period: str, key: str, e
     if held is not None:
         result = await _reconcile(session, company, user_id, role, ret, held, stated, named, identity, calculated)
     else:
-        result = "created"
+        result = _RESULTS[f"{ENTITY}.{kind}"]
         if ret.authority and ret.authority["state"] in operations.OPEN_STATES:
             raise HTTPException(status_code=409, detail=catalog_refusal("tax_return.err_unanswered"))
         if kind == "filed" and (ret.submitted or figures["overlap"]):

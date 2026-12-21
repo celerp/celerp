@@ -9652,7 +9652,7 @@
   "tax_return.err_record_lineage": "A later submission of this return depends on this one, so {reference} is not updated. Check the answer you entered, then record it again.",
   "tax_return.record_unchanged": "Already up to date.",
   "tax_return.record_updated": "Existing record updated.",
-  "tax_return.record_created": "New submission recorded.",
+  "tax_return.record_new": "New submission recorded.",
   "tax_return.record_choice": "Which submission is this?",
   "tax_return.record_another": "Another submission, not listed here",
   "tax_return.err_record_figures_both": "Enter the box figures you submitted, or confirm the figures shown here. Not both.",

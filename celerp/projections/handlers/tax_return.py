@@ -17,6 +17,8 @@ def _rejected(submission: dict) -> bool:
 # The facts a person states of a submission made elsewhere, kept on its ``external`` record; of a
 # submission sent from here only the authority's ids it did not give back are added, as a supplement.
 RECORDED_FACTS = ("submitted_on", "reference", "acknowledgement", "outcome")
+# The figures a correction states of a recorded submission, kept on the submission itself.
+_FIGURE_FACTS = ("boxes", "calculated")
 
 
 def apply_record_correction(submission: dict, data: dict) -> None:
@@ -33,9 +35,9 @@ def apply_record_correction(submission: dict, data: dict) -> None:
         return
     external = submission.get("external")
     target = external if external is not None else submission.setdefault("supplement", {})
-    previous = {k: deepcopy(submission.get(k) if k in ("boxes", "calculated") else target.get(k)) for k in facts}
+    previous = {k: deepcopy(submission.get(k) if k in _FIGURE_FACTS else target.get(k)) for k in facts}
     for k, value in facts.items():
-        if k in ("boxes", "calculated"):
+        if k in _FIGURE_FACTS:
             submission[k] = deepcopy(value)
         else:
             target[k] = value

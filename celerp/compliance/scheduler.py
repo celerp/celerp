@@ -29,6 +29,8 @@ log = logging.getLogger(__name__)
 
 # Seconds a transport call may take before it counts as unanswered (the operation stays sent).
 TRANSPORT_TIMEOUT = 120
+# The permission that records an authority's answer on an operation (record_outcome), wherever it is recorded.
+OUTCOME_PERMISSION = "manage_company_settings"
 _CHECK_INTERVAL_SECONDS = 30
 _running = False
 

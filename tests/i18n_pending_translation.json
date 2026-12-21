@@ -184,7 +184,7 @@
       "en": "Existing record updated.",
       "params": []
     },
-    "tax_return.record_created": {
+    "tax_return.record_new": {
       "en": "New submission recorded.",
       "params": []
     },

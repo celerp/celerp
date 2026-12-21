@@ -513,7 +513,7 @@ def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, da
             form.locator("input[name=figures_confirmed]").set_checked(False)
             body = _fill(form, "REC-2", confirmed=False)
             assert _send(tab, form).ok
-            expect(tab.locator("#tax-return .flash--success")).to_have_text(t("tax_return.record_created"))
+            expect(tab.locator("#tax-return .flash--success")).to_have_text(t("tax_return.record_new"))
             data = _written(before, storage(company), body, identity, rec1)
             assert Decimal(str(data["boxes"][0]["tax"])) == Decimal("123.45"), data["boxes"]
             return

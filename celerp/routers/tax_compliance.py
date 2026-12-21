@@ -239,7 +239,7 @@ async def operations_chain(company_id=Depends(get_current_company_id),
 
 @router.post("/operations/{operation_id}/outcome", openapi_extra=_RECORD, summary="Record the tax authority's answer, accepted or rejected with its reference, for an operation whose answer never came.")
 async def record_outcome(operation_id: str, body: dict = Body(...), company_id=Depends(get_current_company_id),
-                         user=Depends(get_current_user), _: None = require_permission("manage_company_settings"),
+                         user=Depends(get_current_user), _: None = require_permission(scheduler.OUTCOME_PERMISSION),
                          session: AsyncSession = Depends(get_session)) -> dict:
     await _locked(session, company_id)
     newest = await operations.newest(session, company_id, operation_id)

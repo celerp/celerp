@@ -3090,7 +3090,7 @@ async def test_recording_a_held_submission_again_converges_on_one_statutory_hist
     shown = await _shown(real_client, company, path)
     first = _recording(shown, "REC-1", **ack)
     r = await post(real_client, company, f"{path}/record", first)
-    assert r.status_code == 200 and r.json()["result"] == "created", r.text[:300]
+    assert r.status_code == 200 and r.json()["result"] == "new", r.text[:300]
     held = SUBMISSION + first["idempotency_key"]
     shown = await _shown(real_client, company, path)
     fresh = {"idempotency_key": uuid.uuid4().hex, "reconciled": shown["recovery"]["fingerprint"]}
@@ -3107,7 +3107,7 @@ async def test_recording_a_held_submission_again_converges_on_one_statutory_hist
         return after
 
     if case == "identical same key":
-        after = await again(first, "created")
+        after = await again(first, "new")
         assert after == before
     elif case == "identical fresh key":
         _converged(before, await again({**first, **fresh}, "unchanged"), fresh["idempotency_key"], held)
@@ -3134,7 +3134,7 @@ async def test_recording_a_held_submission_again_converges_on_one_statutory_hist
             [D_(b["tax"]) for b in shown["boxes"]], stored["corrections"]
         if case == "older request replayed after a correction":
             r = await post(real_client, company, f"{path}/record", first)
-            assert r.status_code == 200 and r.json()["result"] == "created", r.text[:300]
+            assert r.status_code == 200 and r.json()["result"] == "new", r.text[:300]
             assert await _storage(real_engine, cid, path) == after
     elif case in ("older correction replayed after a newer one", "stale request after a correction",
                   "concurrent conflicting corrections"):
@@ -3190,7 +3190,7 @@ async def test_recording_a_held_submission_again_converges_on_one_statutory_hist
     elif case == "distinct amendment sharing a reference":
         other = _recording(shown, "REC-1", acknowledgement="ACK-2")
         r = await post(real_client, company, f"{path}/record", other)
-        assert r.status_code == 200 and r.json()["result"] == "created", r.text[:300]
+        assert r.status_code == 200 and r.json()["result"] == "new", r.text[:300]
         _written(before, await _storage(real_engine, cid, path), other, _identity_of(shown), held)
     elif case == "several plausible matches":
         other = _recording(shown, "REC-1", acknowledgement="ACK-2")
@@ -3672,7 +3672,7 @@ _IDENTIFY = {
         lambda s: _entered(s, s["reference"][0], confirm=False, **_rows(s, _row0(tax="1.00"))),
         "tax_return.err_record_ambiguous",
         [(lambda kept, choices: {**kept, "target": [choices[0]]}, "tax_return.err_record_contradicts"),
-         (lambda kept, choices: {**kept, "target": ["new"]}, "tax_return.record_created")])),
+         (lambda kept, choices: {**kept, "target": ["new"]}, "tax_return.record_new")])),
     "tax_return.err_record_lineage": ("rejected then replaced", (
         lambda s: _entered(s, "PRIOR-0"), "tax_return.err_record_ambiguous",
         [(lambda kept, choices: {**kept, "target": [choices[0]]}, "tax_return.err_record_lineage"),
@@ -3846,7 +3846,7 @@ async def test_every_record_refusal_is_answered_on_the_return_page(
         after = await _storage(real_engine, cid, path)
         assert after["events"][:len(before["events"])] == before["events"], "earlier events rewritten"
         new = [(t, d.get("submission")) for t, _, d in after["events"][len(before["events"]):]]
-        if said == "tax_return.record_created":
+        if said == "tax_return.record_new":
             assert [t for t, _ in new if t in _SUBMITTED_EVENTS] == ["tax_return.amended"], new
         else:
             target = data["target"][0]
@@ -3894,7 +3894,7 @@ async def test_a_stale_record_form_is_never_turned_into_an_amendment(
     again = _fields(await _form(company, path))
     assert (again["kind"], again["amends"]) == (["amended"], [other]) and again[FIELD] != sent[FIELD], again
     r = await _record_page(company, path, _entered(again, "REC-7"))
-    assert r.status_code == 200 and _said(r, "tax_return.record_created"), (r.status_code, r.text[:300])
+    assert r.status_code == 200 and _said(r, "tax_return.record_new"), (r.status_code, r.text[:300])
     _written(before, await _storage(real_engine, cid, path),
              {"kind": "amended", "submitted_on": business_today(None).isoformat(), "reference": "REC-7", "outcome": "accepted",
               "idempotency_key": again[FIELD][0]}, _IDENTITY[path], other)
