@@ -4771,16 +4771,22 @@ async def _doc_recognition_jes(session, company_id, doc_id: str,
     return jes
 
 
-# The families of a document's own issue entries: its finalize entries (fin, fin:2) and a bill's entry.
+# The families of a document's own recognition entries: its finalize entries (fin, fin:2, and the
+# credit note rate true-up fin:rate that restates them) and a bill's entry.
 _ISSUE_FAMILIES = ("fin", "bill")
+# The roots of a document's issue entries proper, one per issue cycle: a finalize cycle
+# (_finalize_cycle: fin, fin:2) and a bill's entry. An entry restating one of them (fin:rate)
+# carries none of the document's base.
+_ISSUE_CYCLE = re.compile(r"fin(?::\d+)?|bill")
 
 
 def issue_entry(doc_id: str, je_id: str) -> bool:
-    """Whether ``je_id`` is one of document ``doc_id``'s own issue entries (its finalize or bill
-    entry, a later finalize cycle and an unvoid restore of either included)."""
+    """Whether ``je_id`` is one of document ``doc_id``'s own issue entries: its finalize or bill
+    entry, a later finalize cycle and an unvoid restore of either, never an entry that restates
+    one of them (_ISSUE_CYCLE)."""
     prefix = _doc_je_prefix(doc_id)
     root = _recognition_root(je_id[len(prefix):]) if je_id.startswith(prefix) else None
-    return root is not None and root.split(":")[0] in _ISSUE_FAMILIES
+    return root is not None and _ISSUE_CYCLE.fullmatch(root) is not None
 
 
 async def issue_postings(session, company_id) -> dict[str, list[tuple[str, int]]]:
