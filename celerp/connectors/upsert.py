@@ -48,7 +48,12 @@ async def import_store_product(
                 ctx.company_id, platform=connector.name, sku=sku, record=record, **options, **fields,
             )
     except Exception as exc:
-        errors.append(f"SKU {sku}: {exc}")
+        held = held_value_jump(exc, connector, key=key, label=label)
+        if held is None:
+            errors.append(f"SKU {sku}: {exc}")
+        else:
+            pending[key] = held
+            result.skipped += 1
         return None
     result.record(outcome)
     if outcome == "unreviewed":
@@ -67,6 +72,22 @@ async def import_store_product(
                                          for f in conflict["fields"])),
         }
     return None if outcome in ("disabled", "skipped") else entity_id
+
+
+def held_value_jump(exc: Exception, connector, *, key: str, label: str) -> dict | None:
+    """The attention entry for a record the run did not apply because it would move its
+    item's value 1,000 times (refuse_value_jump), else None: a person checks the figure and
+    saves it on the item themselves, and the next run that reads the record has nothing left
+    to hold."""
+    from fastapi import HTTPException
+    from celerp.services.lot_origin import VALUE_JUMP_REFUSAL
+    from ui.i18n import t
+
+    detail = exc.detail if isinstance(exc, HTTPException) else None
+    if not isinstance(detail, dict) or detail.get("message_key") != VALUE_JUMP_REFUSAL:
+        return None
+    return {"id": key, "label": label, "kind": "value_jump",
+            "reason": t("connectors.attention_value_jump", service=connector.display_name)}
 
 
 def carried_attention(attention: list[dict] | None, pending: dict, processed: set[str]) -> list[dict]:
@@ -89,6 +110,24 @@ async def upsert_item(company_id: str, item, first_sync=None) -> str:
         return await items_svc.upsert_from_connector(company_id, item)
     return await items_svc.upsert_from_connector(
         company_id, item, record=first_sync.record, opening_operation=first_sync.batch_id)
+
+
+async def import_accounting_item(ctx, connector, item, *, result, pending: dict, processed: set[str],
+                                 first_sync=None) -> None:
+    """Import one accounting item for a product pull, tallied on ``result``. A change that
+    would move the item's value 1,000 times is not applied: it waits on a person in
+    ``pending``, keyed by the item. Every item read is added to ``processed``."""
+    from celerp_inventory.services import connector_item_id
+    entity_id = connector_item_id(item.idempotency_key)
+    processed.add(entity_id)
+    try:
+        result.record(await upsert_item(ctx.company_id, item, first_sync))
+    except Exception as exc:
+        held = held_value_jump(exc, connector, key=entity_id, label=item.name)
+        if held is None:
+            raise
+        pending[entity_id] = held
+        result.skipped += 1
 
 
 async def upsert_order_from_shopify(company_id: str, order: dict, first_sync=None) -> str:

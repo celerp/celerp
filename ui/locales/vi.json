@@ -9399,5 +9399,8 @@
   "migration.xero_read_failed": "Celerp gặp sự cố không lường trước khi đọc từ Xero, nên đã dừng việc đọc. Bắt đầu lại bằng nút bên dưới. Nếu vẫn xảy ra, hãy cập nhật Celerp.",
   "field.cost_scope": "Áp dụng giá vốn cho",
   "enum.cost_scope.retrospective": "Toàn bộ lịch sử",
-  "enum.cost_scope.remaining": "Chỉ hàng tồn còn lại"
+  "enum.cost_scope.remaining": "Chỉ hàng tồn còn lại",
+  "btn.save_anyway": "Vẫn lưu",
+  "inventory.confirm_value_jump": "Thay đổi này làm giá trị của mặt hàng lớn hơn hoặc nhỏ hơn ít nhất 1.000 lần, thường là do gõ nhầm. Hãy kiểm tra con số trước khi lưu.",
+  "connectors.attention_value_jump": "Chi phí hoặc số lượng từ {service} sẽ làm giá trị mặt hàng này lớn hơn hoặc nhỏ hơn ít nhất 1.000 lần, nên chưa được lưu. Hãy kiểm tra con số và nếu đúng, tự thay đổi trên mặt hàng."
 }

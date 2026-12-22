@@ -9399,5 +9399,8 @@
   "migration.xero_read_failed": "Celerp a rencontré un problème inattendu en lisant depuis Xero et a arrêté la lecture. Recommencez avec le bouton ci-dessous. Si cela se reproduit, mettez Celerp à jour.",
   "field.cost_scope": "Appliquer le coût à",
   "enum.cost_scope.retrospective": "Tout son historique",
-  "enum.cost_scope.remaining": "Au stock restant uniquement"
+  "enum.cost_scope.remaining": "Au stock restant uniquement",
+  "btn.save_anyway": "Enregistrer quand même",
+  "inventory.confirm_value_jump": "Cette modification rend la valeur de l'article au moins 1 000 fois plus grande ou plus petite, ce qui est généralement une faute de frappe. Vérifiez le chiffre avant d'enregistrer.",
+  "connectors.attention_value_jump": "Le coût ou la quantité provenant de {service} rendrait la valeur de cet article au moins 1 000 fois plus grande ou plus petite, il n'a donc pas été enregistré. Vérifiez le chiffre et, s'il est correct, modifiez-le vous-même sur l'article."
 }

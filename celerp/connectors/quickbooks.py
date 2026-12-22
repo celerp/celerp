@@ -203,7 +203,7 @@ class QuickBooksConnector(ConnectorBase):
     @needs_modules("celerp-inventory")
     async def sync_products(
         self, ctx: ConnectorContext, since: datetime | None = None,
-        first_sync: FirstSync | None = None,
+        attention: list[dict] | None = None, first_sync: FirstSync | None = None,
     ) -> SyncResult:
         """
         Pull QuickBooks Items -> Celerp items.
@@ -218,6 +218,8 @@ class QuickBooksConnector(ConnectorBase):
         """
         result = SyncResult(entity=SyncEntity.PRODUCTS)
         errors: list[str] = []
+        pending: dict[str, dict] = {}
+        processed: set[str] = set()
 
         try:
             sql = f"SELECT * FROM Item{_where('Active = true', _since(since))}"
@@ -251,11 +253,13 @@ class QuickBooksConnector(ConnectorBase):
                     cost_price=money(qb_item.get("PurchaseCost")),
                     idempotency_key=idempotency_key,
                 )
-                result.record(await _upsert.upsert_item(ctx.company_id, item, first_sync))
+                await _upsert.import_accounting_item(ctx, self, item, result=result, pending=pending,
+                                                     processed=processed, first_sync=first_sync)
             except Exception as exc:
                 errors.append(f"SKU {sku}: {exc}")
 
         result.errors = errors or None
+        result.attention = _upsert.carried_attention(attention, pending, processed)
         log.info(
             "quickbooks.sync_products company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),

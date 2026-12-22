@@ -1644,14 +1644,15 @@ async def get_reorder_suggestion(token: str, entity_id: str) -> dict:
 
 
 async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_version: int | None = None,
-                     cost_scope: str | None = None) -> dict:
+                     cost_scope: str | None = None, confirm_value_jump: bool = False) -> dict:
     """Patch item fields. Pass a flat {field: value} dict; wraps into {field: {old, new}} format.
 
     Numeric fields (quantity, *_price) are coerced to float so projection state
     never receives string values from inline edits. A cost change may carry the item
     version its editor opened on (``expected_version``): the API refuses it (409) once
     the item has moved, and the scope of its correction (``cost_scope``; None keeps the
-    API's default, "remaining" revalues only the stock the item holds).
+    API's default, "remaining" revalues only the stock the item holds). A change the API
+    stopped as moving the item's value 1,000 times is resent with ``confirm_value_jump``.
     """
     _NUMERIC = lambda k: k == "quantity" or k.endswith("_price")
     def _coerce(k, v):
@@ -1673,6 +1674,8 @@ async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_
             body["expected_version"] = expected_version
         if cost_scope is not None:
             body["cost_scope"] = cost_scope
+        if confirm_value_jump:
+            body["confirm_value_jump"] = True
         return _raise(await c.patch(f"/items/{entity_id}", json=body)).json()
 
 
@@ -3081,9 +3084,12 @@ async def receive_po(token: str, entity_id: str, data: dict) -> dict:
 # T3: Item actions
 # ---------------------------------------------------------------------------
 
-async def adjust_item(token: str, entity_id: str, new_qty: float) -> dict:
+async def adjust_item(token: str, entity_id: str, new_qty: float, confirm_value_jump: bool = False) -> dict:
+    """Set an item's quantity; ``confirm_value_jump`` resends a change the API stopped as
+    moving the item's value 1,000 times."""
+    body: dict = {"new_qty": new_qty, **({"confirm_value_jump": True} if confirm_value_jump else {})}
     async with _api_client(token) as c:
-        return _raise(await c.post(f"/items/{entity_id}/adjust", json={"new_qty": new_qty})).json()
+        return _raise(await c.post(f"/items/{entity_id}/adjust", json=body)).json()
 
 
 async def transfer_item(token: str, entity_id: str, location_id: str) -> dict:

@@ -9399,5 +9399,8 @@
   "migration.xero_read_failed": "Celerp ከXero በማንበብ ላይ ሳለ ያልተጠበቀ ችግር አጋጥሞታል፤ ስለዚህ ንባቡን አቁሟል። ከታች ባለው አዝራር እንደገና ይጀምሩ። ይህ መደጋገሙን ከቀጠለ Celerpን ያዘምኑ።",
   "field.cost_scope": "ወጪውን ተግብር በ",
   "enum.cost_scope.retrospective": "ሙሉ ታሪኩ",
-  "enum.cost_scope.remaining": "የቀረው ክምችት ብቻ"
+  "enum.cost_scope.remaining": "የቀረው ክምችት ብቻ",
+  "btn.save_anyway": "ቢሆንም አስቀምጥ",
+  "inventory.confirm_value_jump": "ይህ ለውጥ የዕቃውን ዋጋ ቢያንስ 1,000 እጥፍ ይጨምረዋል ወይም ይቀንሰዋል፣ ይህም ብዙውን ጊዜ የትየባ ስህተት ነው። ከማስቀመጥዎ በፊት ቁጥሩን ያረጋግጡ።",
+  "connectors.attention_value_jump": "ከ{service} የመጣው ወጪ ወይም ብዛት የዚህን ዕቃ ዋጋ ቢያንስ 1,000 እጥፍ ይጨምረዋል ወይም ይቀንሰዋል፣ ስለዚህ አልተቀመጠም። ቁጥሩን ያረጋግጡ፣ ትክክል ከሆነም በዕቃው ላይ ራስዎ ይቀይሩት።"
 }

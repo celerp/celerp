@@ -9399,5 +9399,8 @@
   "migration.xero_read_failed": "Xero からの読み取り中に Celerp で予期しない問題が起きたため、読み取りを停止しました。下のボタンからもう一度始めてください。繰り返し起きる場合は Celerp を更新してください。",
   "field.cost_scope": "原価の適用先",
   "enum.cost_scope.retrospective": "履歴全体",
-  "enum.cost_scope.remaining": "残りの在庫のみ"
+  "enum.cost_scope.remaining": "残りの在庫のみ",
+  "btn.save_anyway": "このまま保存",
+  "inventory.confirm_value_jump": "この変更により品目の評価額が1,000倍以上、または1,000分の1以下になります。多くの場合、入力ミスです。保存する前に数値を確認してください。",
+  "connectors.attention_value_jump": "{service}からの原価または数量により、この品目の評価額が1,000倍以上、または1,000分の1以下になるため、保存しませんでした。数値を確認し、正しい場合は品目でご自身で変更してください。"
 }

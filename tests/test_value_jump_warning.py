@@ -138,8 +138,7 @@ async def test_cost_cell_shows_warning_with_save_anyway_and_cancel(client, sessi
         assert r.status_code == 200, r.text[:300]
         assert float((await _state(session, auth, lot))["cost_total"]) == 12_250.0
         assert "cell-error" in r.text and "cell--error" in r.text
-        vals = [json.loads(v.replace("&quot;", '"')) for v in re.findall(r'hx-vals="([^"]*)"', r.text)]
-        confirm = [v for v in vals if v.get("confirm_value_jump") in (True, "true", "1")]
+        confirm = _confirm_vals(r.text)
         assert confirm, r.text[:600]
         assert 'data-cancel' in r.text or 'hx-get="/api/items/' in r.text, r.text[:600]
 
@@ -151,7 +150,8 @@ async def test_cost_cell_shows_warning_with_save_anyway_and_cancel(client, sessi
 
 def _confirm_vals(html: str) -> list[dict]:
     """The hx-vals of every control in ``html`` that resends the change confirmed."""
-    vals = [json.loads(v.replace("&quot;", '"')) for v in re.findall(r'hx-vals="([^"]*)"', html)]
+    found = re.findall(r"hx-vals='([^']*)'|hx-vals=\"([^\"]*)\"", html)
+    vals = [json.loads((single or double).replace("&quot;", '"')) for single, double in found]
     return [v for v in vals if v.get("confirm_value_jump") in (True, "true", "1")]
 
 
@@ -164,10 +164,11 @@ async def _lot_of(client, auth, qty: float, unit_cost: float) -> str:
 
 
 # Every screen that sends one of the three stopped changes: the screen, the lot it starts
-# from (quantity, unit cost) and what the person sends.
+# from (quantity, unit cost) and what the person sends. The quantity cell is not here: it
+# keeps the lot's value and spreads it over the new count, so it never moves the value.
 _SCREENS = {
     "unit_cost_cell": ("patch", "/api/items/{lot}/field/cost_price", (1, 12_250.0), {"value": "12250000"}),
-    "quantity_cell": ("patch", "/api/items/{lot}/field/quantity", (1, 10.0), {"value": "1000"}),
+    "quantity_adjust": ("post", "/api/items/{lot}/adjust", (1, 10.0), {"new_qty": "1000"}),
     "pricing_form": ("post", "/api/items/{lot}/price", (1, 12_250.0), {"cost_price_total": "12250000"}),
     "bring_back_in": ("post", "/api/items/{lot}/bring-back-in", (1, 10.0), {"quantity": "999"}),
     "return_to_vendor": ("post", "/api/items/{lot}/return-to-vendor", (1000, 10.0), {"quantity": "999"}),
@@ -254,16 +255,18 @@ async def test_a_store_sync_jump_is_held_until_a_person_confirms(connector_sessi
             return await quickbooks.QuickBooksConnector().sync_products(ctx)
 
     assert (await sync(10)).created == 1
-    [lot] = await _items_by_sku(session, cid, product["Sku"])
-    r = await client.patch(f"/items/{lot.entity_id}", headers=auth["headers"], json={
+    [lot_id] = [row.entity_id for row in await _items_by_sku(session, cid, product["Sku"])]
+    r = await client.patch(f"/items/{lot_id}", headers=auth["headers"], json={
         "fields_changed": {"quantity": {"old": None, "new": 3}}})
     assert r.status_code == 200, r.text
 
+    kept = recorded_value(await _state(session, auth, lot_id))
+
     held = await sync(10_000)
 
-    assert [a["id"] for a in held.attention or []] == [lot.entity_id], held
-    assert float((await _state(session, auth, lot.entity_id))["cost_price"]) == 10.0
-    r = await client.patch(f"/items/{lot.entity_id}", headers=auth["headers"], json={
+    assert [a["id"] for a in held.attention or []] == [lot_id], held
+    assert recorded_value(await _state(session, auth, lot_id)) == kept
+    r = await client.patch(f"/items/{lot_id}", headers=auth["headers"], json={
         "fields_changed": {"cost_price": {"old": 10.0, "new": 10_000.0}}, "confirm_value_jump": True})
     assert r.status_code == 200, r.text
     assert not (await sync(10_000)).attention

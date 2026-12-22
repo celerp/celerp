@@ -3007,7 +3007,7 @@ async def upsert_from_connector(
             on_create={"status": "draft" if has_cost else "available"}, origin=None,
             update=functools.partial(update_item_from_connector, company_id=company_id),
         )
-        entity_id = f"item:{idem_key}"
+        entity_id = connector_item_id(idem_key)
         if outcome == "created" and not has_cost:
             await recognize_opening_lots(session, uuid.UUID(str(company_id)), [entity_id], None,
                                          opening_operation or f"connector:{idem_key}")
@@ -3019,6 +3019,11 @@ async def upsert_from_connector(
             await record.attribute(session, created=(entity_id, created_key))
         await session.commit()
         return outcome
+
+
+def connector_item_id(idem_key: str) -> str:
+    """The item a connector's record lands on, from the record's idempotency key."""
+    return f"item:{idem_key}"
 
 
 def _connector_unit_cost(state: dict):

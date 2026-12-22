@@ -290,7 +290,7 @@ class XeroConnector(ConnectorBase):
     @needs_modules("celerp-inventory")
     async def sync_products(
         self, ctx: ConnectorContext, since: datetime | None = None,
-        first_sync: FirstSync | None = None,
+        attention: list[dict] | None = None, first_sync: FirstSync | None = None,
     ) -> SyncResult:
         """
         Pull Xero Items -> Celerp items.
@@ -305,6 +305,8 @@ class XeroConnector(ConnectorBase):
         """
         result = SyncResult(entity=SyncEntity.PRODUCTS)
         errors: list[str] = []
+        pending: dict[str, dict] = {}
+        processed: set[str] = set()
 
         try:
             items = await self._paginate(ctx, "/Items", "Items", since=since, paginated=False)
@@ -331,11 +333,13 @@ class XeroConnector(ConnectorBase):
                     cost_price=money((xero_item.get("PurchaseDetails") or {}).get("UnitPrice")),
                     idempotency_key=idempotency_key,
                 )
-                result.record(await _upsert.upsert_item(ctx.company_id, item, first_sync))
+                await _upsert.import_accounting_item(ctx, self, item, result=result, pending=pending,
+                                                     processed=processed, first_sync=first_sync)
             except Exception as exc:
                 errors.append(f"SKU {sku}: {exc}")
 
         result.errors = errors or None
+        result.attention = _upsert.carried_attention(attention, pending, processed)
         log.info(
             "xero.sync_products company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),

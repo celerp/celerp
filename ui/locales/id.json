@@ -9399,5 +9399,8 @@
   "migration.xero_read_failed": "Celerp mengalami masalah yang tidak terduga saat membaca dari Xero, jadi Celerp menghentikan pembacaan. Mulai lagi dengan tombol di bawah. Jika terus terjadi, perbarui Celerp.",
   "field.cost_scope": "Terapkan biaya ke",
   "enum.cost_scope.retrospective": "Seluruh riwayatnya",
-  "enum.cost_scope.remaining": "Hanya stok yang tersisa"
+  "enum.cost_scope.remaining": "Hanya stok yang tersisa",
+  "btn.save_anyway": "Tetap simpan",
+  "inventory.confirm_value_jump": "Perubahan ini membuat nilai barang setidaknya 1.000 kali lebih besar atau lebih kecil, yang biasanya salah ketik. Periksa angkanya sebelum menyimpan.",
+  "connectors.attention_value_jump": "Biaya atau jumlah dari {service} akan membuat nilai barang ini setidaknya 1.000 kali lebih besar atau lebih kecil, jadi tidak disimpan. Periksa angkanya, dan jika benar, ubah sendiri di barang tersebut."
 }

@@ -1398,9 +1398,11 @@ def _held(state: dict) -> Decimal | None:
 
 
 # How many times over an item's value may move in one change before it waits for the
-# person to confirm it (refuse_value_jump), and the event metadata that confirms it.
+# person to confirm it (refuse_value_jump), the event metadata that confirms it and the
+# refusal's message key.
 VALUE_JUMP = Decimal(1000)
 CONFIRM_VALUE_JUMP = "confirm_value_jump"
+VALUE_JUMP_REFUSAL = "inventory.confirm_value_jump"
 
 
 def jump_confirmed(confirmed: bool) -> dict:
@@ -1426,9 +1428,9 @@ def refuse_value_jump(entry: LedgerEntry, transition: Transition) -> None:
     raise HTTPException(
         status_code=409,
         detail=refusal(
-            "inventory.confirm_value_jump",
-            "This change moves the item's value by 1,000 times or more, which is usually a typing mistake. "
-            "Check the figure, then save it anyway or go back.",
+            VALUE_JUMP_REFUSAL,
+            "This change makes the item's value at least 1,000 times larger or smaller, which is usually a "
+            "typing mistake. Check the figure before you save it.",
             confirm=True))
 
 
