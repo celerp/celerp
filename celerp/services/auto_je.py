@@ -2325,13 +2325,27 @@ async def _sum_lines(session, company_id, prefix: str, settings: dict, sides: di
     return out
 
 
-async def lot_restatements(session, company_id, lot_id: str) -> tuple[_Dec, _Dec]:
-    """What corrections to a lot's cost booked while it was on hand (lot_origin.book_value_change):
-    the increases, booked to stock gains, and the decreases, booked to stock shrinkage."""
+@dataclass(frozen=True)
+class Restatements:
+    """What changes in a lot's value booked while it was on hand (lot_origin.book_value_change):
+    the increases (``raised``) and decreases (``lowered``), and the part of each that corrected
+    what the stock cost, booked to retained earnings rather than stock gains or shrinkage."""
+
+    raised: _Dec
+    lowered: _Dec
+    raised_retained: _Dec
+    lowered_retained: _Dec
+
+
+async def lot_restatements(session, company_id, lot_id: str) -> Restatements:
+    """What changes in a lot's value booked while it was on hand (Restatements)."""
     settings = await current_settings(session, company_id)
-    got = await _sum_lines(session, company_id, f"je:auto:{lot_id}:value-changed:", settings,
-                           {R.STOCK_GAIN.value: "credit", R.STOCK_SHRINKAGE.value: "debit"})
-    return got[R.STOCK_GAIN.value], got[R.STOCK_SHRINKAGE.value]
+    prefix, retained = f"je:auto:{lot_id}:value-changed:", R.RETAINED_EARNINGS.value
+    got = await _sum_lines(session, company_id, prefix, settings,
+                           {R.STOCK_GAIN.value: "credit", R.STOCK_SHRINKAGE.value: "debit", retained: "credit"})
+    debited = (await _sum_lines(session, company_id, prefix, settings, {retained: "debit"}))[retained]
+    return Restatements(raised=got[R.STOCK_GAIN.value] + got[retained], lowered=got[R.STOCK_SHRINKAGE.value] + debited,
+                        raised_retained=got[retained], lowered_retained=debited)
 
 
 @dataclass(frozen=True)
@@ -2376,7 +2390,7 @@ def _return_difference_lines(acc: dict, held: dict[AccountRole, _Dec]) -> list[d
 async def create_for_supplier_return(
     session, *, company_id, user_id, doc_id: str, return_key: str, goods: dict[AccountRole | str, float],
     billed: dict[AccountRole | str, float], charges: ReturnCharges, gain: float, loss: float,
-    landed_by_account: dict[str, _Dec],
+    gain_retained: float, loss_retained: float, landed_by_account: dict[str, _Dec],
 ) -> _Dec:
     """Goods sent back to the supplier come off accounts payable at what the document charged
     for them. Returns what the return takes off what the document owes, in the document's
@@ -2393,7 +2407,9 @@ async def create_for_supplier_return(
     charged, in an entry of its own that a void or revert of the document leaves standing, as
     the goods it values are gone. A difference that comes from corrections to the lot's cost
     after the goods came in goes back through the accounts the corrections were booked to
-    (lot_origin.book_lot_value): ``gain`` off stock gains, ``loss`` back onto stock shrinkage.
+    (lot_origin.book_lot_value): ``gain`` off stock gains, ``loss`` back onto stock shrinkage,
+    except the parts of them that corrected what the stock cost (``gain_retained``,
+    ``loss_retained``), which go back through retained earnings.
     Any other difference is classified (_return_difference_lines): a supplier credit beyond
     what the goods carried is a stock gain, goods carrying more than the credit a shrinkage
     loss; cost of sales already recognised never moves. Landed
@@ -2416,8 +2432,11 @@ async def create_for_supplier_return(
     revalued = {key: change for key, change in revalued.items() if change}
     change = sum(revalued.values(), _Dec(0))
     gain_d, loss_d = round_money(gain, currency), round_money(loss, currency)
-    # Debits to stock gains and stock shrinkage that balance the goods leaving at what they carried.
-    held = _return_difference(gain_d, change - gain_d + loss_d, -loss_d)
+    gain_r, loss_r = round_money(gain_retained, currency), round_money(loss_retained, currency)
+    # Debits to stock gains, stock shrinkage and retained earnings that balance the goods
+    # leaving at what they carried.
+    held = _return_difference(gain_d - gain_r, change - gain_d + loss_d, -(loss_d - loss_r))
+    held[R.RETAINED_EARNINGS] = gain_r - loss_r
     if revalued or any(held.values()):
         acc = await resolve_many(session, company_id, [role for role, amt in held.items() if amt])
 

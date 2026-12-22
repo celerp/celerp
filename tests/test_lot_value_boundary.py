@@ -5,8 +5,8 @@
 A lot on hand carries its value on the inventory account it recorded when its stock
 was booked. An edit that changes that value (a corrected cost, a re-counted quantity,
 a cost carried into a merge result) books the difference to exactly that account in
-the same transaction: an increase against stock gains, a decrease against stock
-shrinkage. Nothing waits for a report to notice the gap. An edit that would change
+the same transaction: a change to what the stock cost against retained earnings, a
+change in quantity against stock gains or shrinkage. Nothing waits for a report to notice the gap. An edit that would change
 whether the lot is the company's own stock at all, while its value is booked, is
 refused with the reason.
 
@@ -33,6 +33,7 @@ from test_receipt_accounting import _doc, _receive
 pytestmark = pytest.mark.asyncio
 
 GAIN, SHRINKAGE = AccountRole.STOCK_GAIN.value, AccountRole.STOCK_SHRINKAGE.value
+RETAINED = AccountRole.RETAINED_EARNINGS.value
 
 
 async def _role(session, auth, role: str) -> str:
@@ -45,17 +46,20 @@ async def _patch(client, auth, lot: str, **fields):
         "fields_changed": {k: {"old": None, "new": v} for k, v in fields.items()}})
 
 
-@pytest.mark.parametrize("new_cost, gain, shrinkage", [(160.0, -60.0, 0.0), (40.0, 0.0, 60.0)], ids=["up", "down"])
-async def test_correcting_an_opening_lots_cost_books_the_difference(client, session, auth, new_cost, gain, shrinkage):
+@pytest.mark.parametrize("new_cost", [160.0, 40.0], ids=["up", "down"])
+async def test_correcting_an_opening_lots_cost_books_the_difference(client, session, auth, new_cost):
     lot = await _item(client, auth, 100.0)
     await assert_settled(client, session, auth)
+    retained = await _account_net(session, auth["company_id"], await _role(session, auth, RETAINED))
 
     r = await _set_cost(client, auth, lot, new_cost)
 
     assert r.status_code == 200, r.text
     await assert_settled(client, session, auth)
-    assert await _account_net(session, auth["company_id"], await _role(session, auth, GAIN)) == gain
-    assert await _account_net(session, auth["company_id"], await _role(session, auth, SHRINKAGE)) == shrinkage
+    assert await _account_net(session, auth["company_id"], await _role(session, auth, RETAINED)) == \
+        retained - (new_cost - 100.0)
+    assert await _account_net(session, auth["company_id"], await _role(session, auth, GAIN)) == 0.0
+    assert await _account_net(session, auth["company_id"], await _role(session, auth, SHRINKAGE)) == 0.0
 
 
 @pytest.mark.parametrize("new_cost", [80.0, 20.0], ids=["up", "down"])
@@ -131,11 +135,11 @@ async def test_a_draft_can_still_change_its_inventory_type(client, session, auth
     await assert_settled(client, session, auth)
 
 
-async def test_a_value_change_whose_gain_account_cannot_take_it_is_refused(client, session, auth):
+async def test_a_value_change_whose_other_account_cannot_take_it_is_refused(client, session, auth):
     lot = await _item(client, auth, 100.0)
     company = await locked_company(session, auth["company_id"])
     roles = dict(company.settings[ROLES_KEY])
-    roles.pop(GAIN)
+    roles.pop(RETAINED)
     company.settings = {**company.settings, ROLES_KEY: roles}
     await session.commit()
 

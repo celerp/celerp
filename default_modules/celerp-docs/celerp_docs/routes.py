@@ -7901,7 +7901,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             done = restated_back.get(x["item_id"], (Decimal(0), Decimal(0)))
             restated_back[x["item_id"]] = (done[0] + to_decimal(x["value_returned"]),
                                            done[1] + to_decimal(x.get("gain_returned") or 0))
-    gain = restated_loss = Decimal(0)
+    gain = restated_loss = gain_retained = loss_retained = Decimal(0)
     returned: list[dict] = []
     freight_of: dict[str, _LotFreight] | None = None  # _bill_freight, read once when a return needs it
     for line_no, (it, source_line_id, line_index) in enumerate(picked):
@@ -8003,7 +8003,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             value = round_money(share, currency) - round_money(billed_lot, currency)
             # The part of that difference a correction to the lot's cost made goes back through
             # the accounts the correction was booked to, never past what it booked there.
-            raised, lowered = await auto_je.lot_restatements(session, company_id, it.item_id)
+            booked = await auto_je.lot_restatements(session, company_id, it.item_id)
+            raised, lowered = booked.raised, booked.lowered
             done_value, done_gain = restated_back.get(it.item_id, (Decimal(0), Decimal(0)))
             back = loss = Decimal(0)
             if raised or lowered:
@@ -8015,6 +8016,11 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 loss = min(max(back - value, Decimal(0)), max(lowered - (done_gain - done_value), Decimal(0)))
             gain += back
             restated_loss += loss
+            # Of that, what the corrections booked to retained earnings goes back there.
+            if raised:
+                gain_retained += round_money(back * booked.raised_retained / raised, currency)
+            if lowered:
+                loss_retained += round_money(loss * booked.lowered_retained / lowered, currency)
             restated = back - loss
             restated_back[it.item_id] = (done_value + restated, done_gain + back)
             if restated or back:
@@ -8105,6 +8111,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
         payable = await auto_je.create_for_supplier_return(
             session, company_id=company_id, user_id=user.id, doc_id=entity_id, return_key=key,
             goods=goods, billed=billed, gain=to_stored_float(gain), loss=to_stored_float(restated_loss),
+            gain_retained=to_stored_float(gain_retained), loss_retained=to_stored_float(loss_retained),
             landed_by_account={code: value - round_money(goods_off.get(code, 0.0), currency)
                                for code, value in lot_moved.items()},
             charges=auto_je.ReturnCharges(rate=to_decimal(rate), currency=doc_currency,

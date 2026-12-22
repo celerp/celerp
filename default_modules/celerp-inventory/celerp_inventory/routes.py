@@ -4227,8 +4227,8 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         metadata_={},
     )
 
-    # A cost the user restates changes the value the stock holds, so the change is booked
-    # on the lot's inventory account against stock gains or shrinkage, as a cost edit is.
+    # A cost the user restates changes what the stock cost, so the change is booked on
+    # the lot's inventory account against retained earnings, as a cost edit is.
     if parent_account:
         from celerp.services.auto_je import entry_day
 
@@ -4236,8 +4236,9 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
             select(Projection).where(Projection.company_id == company_id, Projection.entity_id == child_eid)
             .execution_options(populate_existing=True)
         )).scalars().one()
+        restated = booked_value(child, currency) - parent_booked
         await book_lot_value(
-            session, company_id, user.id, parent_account, booked_value(child, currency) - parent_booked,
+            session, company_id, user.id, parent_account, restated, corrected=restated,
             je_id=f"je:auto:{child_eid}:cost-restated:transform", idem=f"transform-restate:{child_eid}",
             day=await entry_day(session, company_id),
             metadata={"trigger": "item.cost_restated", "item_id": child_eid, "transformed_from": entity_id})

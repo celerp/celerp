@@ -1390,7 +1390,7 @@ async def restate_item_cost(
             day = business_date_at(datetime.now(timezone.utc), ((company.settings if company else None) or {}).get("timezone"))
         for lot_id, account, change in ([] if self_booked(entry) else plan.sold):
             await book_lot_value(
-                session, company_id, actor_id, account, Decimal(str(change)),
+                session, company_id, actor_id, account, Decimal(str(change)), corrected=Decimal(0),
                 je_id=f"je:auto:{lot_id}:cost-restated:{identity}", idem=f"cost-restate-value:{identity}:{lot_id}",
                 day=day, metadata={"trigger": "item.cost_restated", "item_id": entity_id, "restatement": identity})
         for lot_id, list_id, destination, origin, raw_delta in plan.writeoffs:
@@ -1405,7 +1405,7 @@ async def restate_item_cost(
             # the restored lot retains its corrected cost on its original account.
             if not self_booked(entry):
                 await book_lot_value(
-                    session, company_id, actor_id, origin, Decimal(str(delta)),
+                    session, company_id, actor_id, origin, Decimal(str(delta)), corrected=Decimal(0),
                     je_id=f"je:auto:{lot_id}:cost-restated:{identity}",
                     idem=f"cost-restate-value:{identity}:{lot_id}", day=day,
                     metadata={"trigger": "item.cost_restated", "item_id": entity_id,
@@ -1438,7 +1438,7 @@ async def restate_item_cost(
             amount = float(abs(delta))
             if not self_booked(entry):
                 await book_lot_value(
-                    session, company_id, actor_id, move.origin, Decimal(str(delta)),
+                    session, company_id, actor_id, move.origin, Decimal(str(delta)), corrected=Decimal(0),
                     je_id=f"je:auto:{entity_id}:shortage-restated:{identity}:{move.ref}",
                     idem=f"cost-restate-shortage:{identity}:{move.ref}", day=day,
                     metadata={"trigger": "item.cost_restated", "item_id": entity_id,
