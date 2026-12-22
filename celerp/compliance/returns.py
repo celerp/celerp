@@ -4,9 +4,10 @@
 (``return_mapping``) and writes the file an authority takes (``return_exporter``); core sums the
 issued documents' tax snapshots into the boxes by report tag.
 
-Placement: a line's taxes count on the document's tax day, a credit note or debit note signed
-negative; a cash-basis tax counts by the share of it that fell due in the period
-(cash_basis.share_due_in). A line whose tax has no code or category is unclassified until the
+Placement: a line's taxes count in the period its document's own issue entries post in and come
+off in the one their reversal posts in (the tax day for a document with no issue entry), a credit
+note or debit note signed negative; a cash-basis tax counts by the share of it that fell due in the
+period (cash_basis.share_due_in). A line whose tax has no code or category is unclassified until the
 return classifies it with a company code (its report tags, amounts unchanged) or excludes it;
 those marks are the return's own events, so totals, snapshots and journal entries never change.
 
@@ -319,8 +320,9 @@ async def _docs(session, company_id) -> dict[str, dict]:
 
 
 def _issued(doc: dict) -> bool:
-    """Whether a document's taxes count on its tax day: issued, or voided out of a locked period
-    (its reversal posts on ``reversed_on`` and comes off then)."""
+    """Whether a document's taxes are listed where its entries post: issued, or voided out of a
+    locked period (its issue entries stay listed where they post, its reversal comes off where it
+    posts, ``reversed_on``)."""
     return doc.get("status") not in _UNISSUED or (doc.get("status") == "void" and bool(doc.get("reversed_on")))
 
 
@@ -557,8 +559,9 @@ def _doc_currency(doc: dict, cur: str) -> str:
 def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
           share: dict[tuple[str | None, str | None], Decimal]) -> tuple[list[dict], list[dict], list[dict]]:
     """One document's return rows in its own currency, as (placed, unclassified, excluded): each
-    tax at ``accrual`` (the weight of its tax day in the period, a credit or debit note signed
-    negative), a cash-basis tax at its code's ``share`` (the share of it due in the period) when its
+    tax at ``accrual`` (the weight of its issue entries in the period: +1 for each posting in it,
+    -1 for each reversal in it, the tax day for a document with no issue entry; a credit or debit
+    note signed negative), a cash-basis tax at its code's ``share`` (the share of it due in the period) when its
     issue held it pending, else at ``accrual``; a row is dropped only at a factor of 0; a tax with no
     code or category unclassified unless the line is marked."""
     placed, unclassified, excluded = [], [], []

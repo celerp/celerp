@@ -247,8 +247,8 @@ async def share_due_in(session, company_id, settings: dict, doc_id: str, state: 
     document's own tax (doc_sign). Every entry counts as the ledger reads it on its day, whatever
     posted it (a settle, a cut-off, a credit note's release, a void's reversal), so the share is
     what the books made due. A code whose charge comes to nothing in the books (a 0% rate, a tax
-    that rounds to nothing) defers nothing and is absent from the answer: it is due on its tax
-    day, as accrual."""
+    that rounds to nothing) defers nothing and is absent from the answer: it is listed like an
+    accrual line, where the document's own issue entries post and are reversed."""
     from celerp.services.auto_je import Pending, _doc_auto_jes, company_currency, tax_in_base
     from celerp.services.ledger_rows import entry_rows
     due = await _side_due(session, company_id, state)
