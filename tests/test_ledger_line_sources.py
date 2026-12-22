@@ -207,12 +207,15 @@ async def test_document_lines_keep_their_document_link(client, session, auth):
 
 
 async def test_a_voided_value_change_reversal_names_the_item(client, session, auth):
-    """The reversal of a voided value change is traced to the same item as the change."""
+    """The reversal of a voided value change, posted on a day the person picked, is traced
+    to the same item as the change."""
+    from datetime import date
+
     lot, sku, account, je_id = await _costed_lot(client, session, auth)
     entry = (await session.execute(select(Projection).where(
         Projection.company_id == auth["company_id"], Projection.entity_id == je_id))).scalar_one()
     await emit_event(session, company_id=auth["company_id"], entity_id=je_id, entity_type="journal_entry",
-                     event_type="acc.journal_entry.voided", data=je_void_data("Entered twice", entry.state),
+                     event_type="acc.journal_entry.voided", data={**je_void_data("Entered twice", entry.state), "reversed_on": date.today().isoformat()},
                      actor_id=None, location_id=None, source="test", idempotency_key=f"test:void:{je_id}")
     await session.commit()
 

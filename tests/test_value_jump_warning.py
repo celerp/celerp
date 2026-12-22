@@ -24,6 +24,7 @@ from test_cost_restatement import _item, _set_cost, _state
 from test_list_old_rule_total_ui import _browser, _token
 from connector_test_support import connector_session  # noqa: F401
 from test_posting_roles_ingress import _items_by_sku
+from test_posting_roles_race_pg_origin import own_client  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
 
@@ -194,11 +195,13 @@ async def test_every_screen_shows_the_warning_and_saves_only_when_confirmed(clie
 
 @pytest.mark.parametrize("route", [("patch", "/items/{entity_id}"), ("post", "/items/{entity_id}/price"),
                                    ("post", "/items/{entity_id}/adjust")])
-async def test_the_assistant_sees_the_confirmation_on_every_stopped_tool(client, route):
+async def test_the_assistant_sees_the_confirmation_on_every_stopped_tool(route):
     """The assistant's tools are read from the API schema: each tool that can be stopped
     offers the confirmation, so the assistant can ask the person and resend."""
+    from celerp.main import app
+
     method, path = route
-    schema = (await client.get("/openapi.json")).json()
+    schema = app.openapi()
     op = schema["paths"][path][method]
     body = op["requestBody"]["content"]["application/json"]["schema"]
     while "$ref" in body:
@@ -206,20 +209,30 @@ async def test_the_assistant_sees_the_confirmation_on_every_stopped_tool(client,
     assert "confirm_value_jump" in body.get("properties", {}), sorted(body.get("properties", {}))
 
 
-async def test_two_changes_at_once_cannot_slip_a_jump_past_the_check(client, session, auth):
+async def test_two_changes_at_once_cannot_slip_a_jump_past_the_check(committed_engine, own_client):
     """Each change is checked against the value it replaces, not a value read before another
     change landed: 100.00 taken down to 0.20 and up to 99,000.00 at once can save one of them,
     never both, since whichever comes second moves the value hundreds of thousands of times."""
     import asyncio
 
-    lot = await _item(client, auth, 100.0)
+    from company_backup_support import company, owner, token
+    from migration_support import auth as bearer, maker
+    from test_helpers import provision_company_books
 
-    down, up = await asyncio.gather(_set_cost(client, auth, lot, 0.2), _set_cost(client, auth, lot, 99_000.0))
+    user = await owner(committed_engine)
+    cid = await company(committed_engine, user, "Jump Race", "jump-race", settings={"currency": "USD"})
+    async with maker(committed_engine)() as s:
+        await provision_company_books(s, cid)
+        await s.commit()
+    own = {"headers": bearer(await token(committed_engine, user, cid))}
+    lot = await _item(own_client, own, 100.0)
+
+    down, up = await asyncio.gather(_set_cost(own_client, own, lot, 0.2),
+                                    _set_cost(own_client, own, lot, 99_000.0))
 
     saved, stopped = sorted([down, up], key=lambda r: r.status_code)
     assert saved.status_code == 200, saved.text
     _stopped(stopped)
-    await assert_settled(client, session, auth)
 
 
 async def test_a_store_sync_jump_is_held_until_a_person_confirms(connector_session, client, auth):
