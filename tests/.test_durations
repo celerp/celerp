@@ -42408,5 +42408,7 @@
     "tests/test_received_identity.py::test_a_shared_bundle_lands_on_the_record_of_its_document[bundle-no-source-other-content]": 0.1470962988678366,
     "tests/test_received_identity.py::test_a_shared_bundle_lands_on_the_record_of_its_document[bundle-no-source-same-content]": 0.14100759790744632,
     "tests/test_received_identity.py::test_a_shared_bundle_lands_on_the_record_of_its_document[bundle-other-document]": 0.15115742303896695,
-    "tests/test_received_identity.py::test_a_shared_bundle_lands_on_the_record_of_its_document[bundle-same-document-resent]": 0.1628810300026089
+    "tests/test_received_identity.py::test_a_shared_bundle_lands_on_the_record_of_its_document[bundle-same-document-resent]": 0.1628810300026089,
+    "tests/test_issue_entry_producers.py::test_every_issue_namespace_producer_lists_the_document_once[fin-rate-finalize-locked]": 1.880793156917207,
+    "tests/test_issue_entry_producers.py::test_every_issue_namespace_producer_lists_the_document_once[fin-rate-finalize-open]": 0.7899069188861176
 }
