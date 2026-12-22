@@ -236,40 +236,100 @@ async def test_two_changes_at_once_cannot_slip_a_jump_past_the_check(committed_e
     _stopped(stopped)
 
 
-async def test_a_store_sync_jump_is_held_until_a_person_confirms(connector_session, client, auth):
-    """A store's product whose cost moves its item's value 1,000 times is not saved: it waits
-    in the sync's list for a person, and once they save the value themselves the next sync
-    has nothing left to hold."""
+def _accounting_sync(connector: str, ctx, product: dict, cost: float, attention=None):
+    """One product pull from an accounting service whose single item costs ``cost``."""
     from unittest.mock import AsyncMock, patch as mock
 
-    from celerp.connectors import quickbooks
+    from celerp.connectors import quickbooks, xero
+
+    if connector == "quickbooks":
+        read = mock.object(quickbooks, "_query", AsyncMock(return_value=[{
+            "Id": product["id"], "Type": "Inventory", "Name": product["name"], "Sku": product["sku"],
+            "UnitPrice": 50, "PurchaseCost": cost}]))
+        sync = quickbooks.QuickBooksConnector().sync_products
+    else:
+        read = mock.object(xero.XeroConnector, "_paginate", AsyncMock(return_value=[{
+            "ItemID": product["id"], "Code": product["sku"], "Name": product["name"],
+            "SalesDetails": {"UnitPrice": 50}, "PurchaseDetails": {"UnitPrice": cost}}]))
+        sync = xero.XeroConnector().sync_products
+
+    async def run():
+        with read:
+            return await sync(ctx, attention=attention)
+    return run()
+
+
+@pytest.mark.parametrize("connector", ["quickbooks", "xero"])
+async def test_a_store_sync_jump_is_held_until_a_person_confirms(connector_session, client, auth, connector):
+    """An accounting item whose cost moves its item's value 1,000 times is not saved: it waits
+    in the sync's list for a person, in place of what the last sync held for it, beside what the
+    last sync held for items it did not read, and once they save the value themselves the next
+    sync has nothing left to hold."""
     from celerp.connectors.base import ConnectorContext
 
     session, cid = connector_session, auth["company_id"]
     ctx = ConnectorContext(company_id=str(cid), access_token="t", store_handle="realm-1")
-    product = {"Id": "7", "Type": "Inventory", "Name": "Ring", "Sku": f"QJ-{uuid.uuid4().hex[:6]}",
-               "UnitPrice": 50, "PurchaseCost": 10}
+    product = {"id": str(uuid.uuid4()), "name": "Ring", "sku": f"QJ-{uuid.uuid4().hex[:6]}"}
 
-    async def sync(cost: float):
-        with mock.object(quickbooks, "_query", AsyncMock(return_value=[{**product, "PurchaseCost": cost}])):
-            return await quickbooks.QuickBooksConnector().sync_products(ctx)
-
-    assert (await sync(10)).created == 1
-    [lot_id] = [row.entity_id for row in await _items_by_sku(session, cid, product["Sku"])]
+    assert (await _accounting_sync(connector, ctx, product, 10)).created == 1
+    [lot_id] = [row.entity_id for row in await _items_by_sku(session, cid, product["sku"])]
     r = await client.patch(f"/items/{lot_id}", headers=auth["headers"], json={
         "fields_changed": {"quantity": {"old": None, "new": 3}}})
     assert r.status_code == 200, r.text
 
     kept = recorded_value(await _state(session, auth, lot_id))
+    unread = {"id": "item:not-read-this-run", "label": "Other", "kind": "value_jump", "reason": "held"}
+    earlier = [{"id": lot_id, "label": "Ring", "kind": "value_jump", "reason": "held last run"}, unread]
 
-    held = await sync(10_000)
+    held = await _accounting_sync(connector, ctx, product, 10_000, attention=earlier)
 
-    assert [a["id"] for a in held.attention or []] == [lot_id], held
+    assert [(a["id"], a["kind"]) for a in held.attention or []] == [
+        (lot_id, "value_jump"), (unread["id"], "value_jump")], held
+    assert held.attention[0]["reason"] != "held last run" and held.skipped == 1 and not held.errors, held
     assert recorded_value(await _state(session, auth, lot_id)) == kept
     r = await client.patch(f"/items/{lot_id}", headers=auth["headers"], json={
         "fields_changed": {"cost_price": {"old": 10.0, "new": 10_000.0}}, "confirm_value_jump": True})
     assert r.status_code == 200, r.text
-    assert not (await sync(10_000)).attention
+    assert not (await _accounting_sync(connector, ctx, product, 10_000)).attention
+
+
+async def test_only_a_value_jump_is_held_and_every_other_failure_is_reported():
+    """A store product or accounting item refused for a value jump waits on a person; any other
+    failure is not mistaken for one: a store product's lands in the run's errors, an accounting
+    item's is raised to the run."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch as mock
+
+    from fastapi import HTTPException
+
+    from celerp.connectors import upsert
+    from celerp.connectors.base import SyncEntity, SyncResult
+    from celerp.connectors.shopify import ShopifyConnector
+    from celerp.services.lot_origin import value_jump_refusal
+
+    jump = HTTPException(status_code=409, detail=value_jump_refusal())
+    ctx, connector = SimpleNamespace(company_id=str(uuid.uuid4())), ShopifyConnector()
+
+    async def store(exc):
+        result, pending, errors = SyncResult(entity=SyncEntity.PRODUCTS), {}, []
+        with mock("celerp_inventory.services.upsert_external_product", AsyncMock(side_effect=exc)):
+            landed = await upsert.import_store_product(
+                ctx, connector, key="10", label="Ring", result=result, pending=pending, errors=errors,
+                sku="SJ-1", name="Ring")
+        return landed, result.skipped, pending, errors
+
+    landed, skipped, pending, errors = await store(jump)
+    assert (landed, skipped, [(k, v["kind"]) for k, v in pending.items()], errors) == (
+        None, 1, [("10", "value_jump")], [])
+    assert await store(ValueError("store down")) == (None, 0, {}, ["SKU SJ-1: store down"])
+
+    item = SimpleNamespace(idempotency_key="qb:1", name="Ring")
+    result, pending = SyncResult(entity=SyncEntity.PRODUCTS), {}
+    with mock.object(upsert, "upsert_item", AsyncMock(side_effect=ValueError("books down"))):
+        with pytest.raises(ValueError, match="books down"):
+            await upsert.import_accounting_item(ctx, connector, item, result=result, pending=pending,
+                                                processed=set())
+    assert (pending, result.skipped) == ({}, 0)
 
 
 async def test_an_import_row_that_jumps_waits_for_its_own_confirmation(client, session, auth):
