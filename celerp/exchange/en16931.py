@@ -401,6 +401,21 @@ def parse(data: bytes) -> Element:
         raise Unreadable("not_xml") from None
 
 
+def occurrences(amounts) -> Decimal | None:
+    """A repeatable amount read as all its occurrences (a line's allowances BG-27, or its
+    charges BG-28): their sum, None when the file states none."""
+    amounts = list(amounts)
+    return sum(amounts, ZERO) if amounts else None
+
+
+def qualified(elements: list, chosen):
+    """Of the occurrences of an element EN 16931 tells apart by a qualifier, the one ``chosen``
+    names whatever their order (the tax total in the document currency, BT-110, beside the one
+    in the tax currency, BT-111; a party's VAT identifier, BT-31 or BT-48, beside its tax
+    registration, BT-32); the first when none is so qualified, None when there is none."""
+    return next((e for e in elements if chosen(e)), elements[0] if elements else None)
+
+
 def amount(text: str | None, term: str) -> Decimal:
     """A received amount or quantity; one that is missing or not a number raises Unreadable
     naming its term, and so does one past the money limit (within_money_limit)."""

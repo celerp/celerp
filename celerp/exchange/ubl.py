@@ -7,7 +7,7 @@ from decimal import Decimal
 from xml.etree.ElementTree import Element, SubElement, register_namespace, tostring
 
 from celerp.exchange.en16931 import (CREDIT_NOTE, ZERO, AllowanceCharge, Invoice, Line, Party, TaxSubtotal,
-                                     Unreadable, amount, mandatory, number, parse)
+                                     Unreadable, amount, mandatory, number, occurrences, parse, qualified)
 
 _CBC = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
 _CAC = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
@@ -131,7 +131,9 @@ def _money(el: Element | None, path: str, term: str, default: Decimal | None = N
 
 def _read_party(root: Element, tag: str) -> Party:
     party = _find(root, f"cac:{tag}/cac:Party")
-    tax_id = _text(party, "cac:PartyTaxScheme/cbc:CompanyID") or _text(party, "cac:PartyIdentification/cbc:ID")
+    scheme = qualified(_findall(party, "cac:PartyTaxScheme") if party is not None else [],
+                       lambda s: _text(s, "cac:TaxScheme/cbc:ID") == "VAT")
+    tax_id = _text(scheme, "cbc:CompanyID") or _text(party, "cac:PartyIdentification/cbc:ID")
     name = _text(party, "cac:PartyLegalEntity/cbc:RegistrationName") or _text(party, "cac:PartyName/cbc:Name")
     return Party(name or "", tax_id or None)
 
@@ -163,13 +165,15 @@ def from_root(root: Element) -> Invoice:
             category=_text(category, "cbc:ID") or "", rate=_money(category, "cbc:Percent", "BT-152", ZERO),
             price=_money(el, "cac:Price/cbc:PriceAmount", "BT-146"),
             base_quantity=_money(el, "cac:Price/cbc:BaseQuantity", "BT-149", Decimal(1)),
-            allowance=next((a[1] for a in line_ac if not a[0]), None),
-            charge=next((a[1] for a in line_ac if a[0]), None)))
+            allowance=occurrences(a[1] for a in line_ac if not a[0]),
+            charge=occurrences(a[1] for a in line_ac if a[0])))
     if not lines:
         raise Unreadable("no_lines")
     allowances = tuple(AllowanceCharge(*_read_allowance(ac, ("BT-92", "BT-95", "BT-96")))
                        for ac in _findall(root, "cac:AllowanceCharge"))
-    tax_total = _find(root, "cac:TaxTotal")
+    currency = _text(root, "cbc:DocumentCurrencyCode") or ""
+    tax_total = qualified(_findall(root, "cac:TaxTotal"),
+                          lambda t: getattr(_find(t, "cbc:TaxAmount"), "attrib", {}).get("currencyID") == currency)
     subtotals = tuple(
         TaxSubtotal(_text(sub, "cac:TaxCategory/cbc:ID") or "",
                     _money(sub, "cac:TaxCategory/cbc:Percent", "BT-119", ZERO),
@@ -182,8 +186,7 @@ def from_root(root: Element) -> Invoice:
     return mandatory(Invoice(
         number=_text(root, "cbc:ID") or "", issue_date=_text(root, "cbc:IssueDate") or "",
         type_code=_text(root, f"cbc:{kind}TypeCode") or "",
-        currency=_text(root, "cbc:DocumentCurrencyCode") or "",
-        seller=_read_party(root, "AccountingSupplierParty"),
+        currency=currency, seller=_read_party(root, "AccountingSupplierParty"),
         buyer=_read_party(root, "AccountingCustomerParty"),
         lines=tuple(lines), tax_subtotals=subtotals,
         line_total=_money(sums, "cbc:LineExtensionAmount", "BT-106"),

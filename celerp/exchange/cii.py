@@ -7,7 +7,7 @@ from decimal import Decimal
 from xml.etree.ElementTree import Element, SubElement, register_namespace, tostring
 
 from celerp.exchange.en16931 import (ZERO, AllowanceCharge, Invoice, Line, Party, TaxSubtotal, Unreadable, amount,
-                                     mandatory, number, parse)
+                                     mandatory, number, occurrences, parse, qualified)
 
 _RSM = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
 _RAM = "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"
@@ -138,7 +138,9 @@ def _read_allowance(el: Element) -> tuple[bool, Decimal, str, Decimal]:
 
 
 def _read_party(el: Element | None) -> Party:
-    return Party(_text(el, "ram:Name") or "", _text(el, "ram:SpecifiedTaxRegistration/ram:ID") or None)
+    registration = qualified(el.findall(_q("ram:SpecifiedTaxRegistration")) if el is not None else [],
+                             lambda r: getattr(r.find(_q("ram:ID")), "attrib", {}).get("schemeID") == "VA")
+    return Party(_text(el, "ram:Name") or "", _text(registration, "ram:ID") or None)
 
 
 def read(data: bytes) -> Invoice:
@@ -170,8 +172,8 @@ def from_root(root: Element) -> Invoice:
             rate=_money(tax, "ram:RateApplicablePercent", "BT-152", ZERO),
             price=_money(price, "ram:ChargeAmount", "BT-146"),
             base_quantity=_money(price, "ram:BasisQuantity", "BT-149", Decimal(1)),
-            allowance=next((a[1] for a in line_ac if not a[0]), None),
-            charge=next((a[1] for a in line_ac if a[0]), None)))
+            allowance=occurrences(a[1] for a in line_ac if not a[0]),
+            charge=occurrences(a[1] for a in line_ac if a[0])))
     if not lines:
         raise Unreadable("no_lines")
     agreement = trade.find(_q("ram:ApplicableHeaderTradeAgreement"))
@@ -179,11 +181,13 @@ def from_root(root: Element) -> Invoice:
     sums = settlement.find(_q("ram:SpecifiedTradeSettlementHeaderMonetarySummation")) if settlement is not None else None
     if sums is None:
         raise Unreadable("missing", term="BG-22")
+    currency = _text(settlement, "ram:InvoiceCurrencyCode") or ""
+    tax_total = qualified(sums.findall(_q("ram:TaxTotalAmount")), lambda t: t.get("currencyID") == currency)
     return mandatory(Invoice(
         number=_text(head, "ram:ID") or "",
         issue_date=_iso(_text(head, "ram:IssueDateTime/udt:DateTimeString")) or "",
         type_code=_text(head, "ram:TypeCode") or "",
-        currency=_text(settlement, "ram:InvoiceCurrencyCode") or "",
+        currency=currency,
         seller=_read_party(agreement.find(_q("ram:SellerTradeParty")) if agreement is not None else None),
         buyer=_read_party(agreement.find(_q("ram:BuyerTradeParty")) if agreement is not None else None),
         lines=tuple(lines),
@@ -193,7 +197,7 @@ def from_root(root: Element) -> Invoice:
             for tax in settlement.findall(_q("ram:ApplicableTradeTax"))),
         line_total=_money(sums, "ram:LineTotalAmount", "BT-106"),
         tax_exclusive=_money(sums, "ram:TaxBasisTotalAmount", "BT-109"),
-        tax_total=_money(sums, "ram:TaxTotalAmount", "BT-110", ZERO),
+        tax_total=amount(tax_total.text.strip(), "BT-110") if tax_total is not None and tax_total.text else ZERO,
         total=_money(sums, "ram:GrandTotalAmount", "BT-112"), payable=_money(sums, "ram:DuePayableAmount", "BT-115"),
         due_date=_iso(_text(settlement, "ram:SpecifiedTradePaymentTerms/ram:DueDateDateTime/udt:DateTimeString")),
         allowance_total=_money(sums, "ram:AllowanceTotalAmount", "BT-107", ZERO),
