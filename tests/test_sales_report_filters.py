@@ -4,8 +4,9 @@
 """The sales and purchases reports keep every filter the user set.
 
 Changing the grouping, sorting a column or picking a date preset keeps the dates, the
-grouping and the period chosen before; grouping by period offers daily, weekly and monthly
-and the report uses the one picked; an invoice with no date is not counted in a date range.
+grouping, the period and the sort chosen before; grouping by period offers daily, weekly and
+monthly and the report uses the one picked; a document is in a date range by the day it was
+issued.
 """
 from __future__ import annotations
 
@@ -63,11 +64,16 @@ def _sent_by(soup: BeautifulSoup, control) -> dict[str, str]:
     return sent
 
 
-async def _dated_invoice(client, session, auth, day: str = "2026-01-15") -> str:
+_DOC_TYPE = {"sales": "invoice", "purchases": "purchase_order"}
+_BY_PARTY = {"sales": "customer", "purchases": "supplier"}
+
+
+async def _dated_invoice(client, session, auth, day: str = "2026-01-15", doc_type: str = "invoice") -> str:
+    """A document issued on ``day``, as the editor writes it, finalized."""
     lot = await _item(client, auth, 100.0)
     state = await _state(session, auth, lot)
     r = await client.post("/docs", headers=auth["headers"], json={
-        "doc_type": "invoice", "ref_id": f"INV-{uuid.uuid4().hex[:6]}", "date": day, "total": 500.0,
+        "doc_type": doc_type, "ref_id": f"INV-{uuid.uuid4().hex[:6]}", "issue_date": day, "total": 500.0,
         "line_items": [{"sku": state["sku"], "name": "Lot", "quantity": 1, "unit_price": 500.0, "entity_id": lot}]})
     assert r.status_code == 200, r.text
     doc_id = r.json()["id"]
@@ -75,12 +81,13 @@ async def _dated_invoice(client, session, auth, day: str = "2026-01-15") -> str:
     return doc_id
 
 
-@pytest.mark.parametrize("report", ["sales", "purchases"])
-async def test_group_by_change_keeps_the_chosen_dates(client, auth, report):
+@pytest.mark.parametrize("report, grouping", [("sales", "item"), ("sales", "price_range"), ("sales", "period"),
+                                              ("purchases", "item"), ("purchases", "period")])
+async def test_group_by_change_keeps_the_chosen_dates(client, auth, report, grouping):
     async with _browser(_token(auth)) as ui:
         page = _soup(await ui.get(f"/reports/{report}", params=DATES))
         select = page.find("select", attrs={"name": "group_by"})
-        sent = {**_sent_by(page, select), "group_by": "item"}
+        sent = {**_sent_by(page, select), "group_by": grouping}
 
         after = _soup(await ui.get(f"/reports/{report}", params=sent))
 
@@ -89,16 +96,18 @@ async def test_group_by_change_keeps_the_chosen_dates(client, auth, report):
     assert after.find("input", attrs={"name": "to"})["value"] == TO
 
 
-async def test_sort_links_keep_grouping_and_dates(client, session, auth):
+@pytest.mark.parametrize("chosen", [{"group_by": "item"}, {"group_by": "period", "period": "weekly"}],
+                         ids=["item", "period"])
+async def test_sort_links_keep_grouping_and_dates(client, session, auth, chosen):
     await _dated_invoice(client, session, auth)
     async with _browser(_token(auth)) as ui:
-        page = _soup(await ui.get("/reports/sales", params={**DATES, "group_by": "item"}))
+        page = _soup(await ui.get("/reports/sales", params={**DATES, **chosen}))
 
     links = page.find_all("a", class_="sort-link")
     assert links, str(page)[:400]
     for link in links:
         query = dict(parse_qsl(urlsplit(link["href"]).query))
-        assert query.get("group_by") == "item" and {k: query.get(k) for k in DATES} == DATES, link["href"]
+        assert {k: query.get(k) for k in {**DATES, **chosen}} == {**DATES, **chosen}, link["href"]
 
 
 @pytest.mark.parametrize("report", ["sales", "purchases"])
@@ -126,25 +135,19 @@ async def test_period_grouping_offers_daily_weekly_monthly_and_sends_it(client, 
     assert chosen is not None and chosen.get("value") == "weekly"
 
 
-async def test_dateless_invoice_is_not_in_a_date_range(client, session, auth):
-    """An invoice with no date cannot be said to fall in January; it is left out of it."""
-    lot = await _item(client, auth, 100.0)
-    state = await _state(session, auth, lot)
-    r = await client.post("/docs", headers=auth["headers"], json={
-        "doc_type": "invoice", "ref_id": f"INV-{uuid.uuid4().hex[:6]}", "total": 500.0,
-        "line_items": [{"sku": state["sku"], "name": "Lot", "quantity": 1, "unit_price": 500.0, "entity_id": lot}]})
-    assert r.status_code == 200, r.text
-    doc_id = r.json()["id"]
-    assert (await client.post(f"/docs/{doc_id}/finalize", headers=auth["headers"])).status_code == 200
-    doc = await _state(session, auth, doc_id)
-    assert not doc.get("date") and not doc.get("created_at"), doc
-    await _dated_invoice(client, session, auth)
+@pytest.mark.parametrize("report", ["sales", "purchases"])
+async def test_a_document_issued_outside_the_range_is_left_out(client, session, auth, report):
+    """An invoice or purchase order is in a range by the day it was issued: January's report
+    counts the one issued on 15 January and not the one issued on 15 February."""
+    await _dated_invoice(client, session, auth, "2026-01-15", doc_type=_DOC_TYPE[report])
+    await _dated_invoice(client, session, auth, "2026-02-15", doc_type=_DOC_TYPE[report])
 
-    r = await client.get("/reports/sales", headers=auth["headers"],
-                         params={"group_by": "customer", "date_from": FROM, "date_to": TO})
+    r = await client.get(f"/reports/{report}", headers=auth["headers"],
+                         params={"group_by": _BY_PARTY[report], "date_from": FROM, "date_to": TO})
 
     assert r.status_code == 200, r.text
-    assert sum(l["invoice_count"] for l in r.json()["lines"]) == 1, r.json()
+    count = "invoice_count" if report == "sales" else "po_count"
+    assert sum(l[count] for l in r.json()["lines"]) == 1, r.json()
 
 
 async def test_preset_links_keep_grouping_and_period(client, auth):
@@ -156,3 +159,17 @@ async def test_preset_links_keep_grouping_and_period(client, auth):
     for link in presets:
         query = dict(parse_qsl(urlsplit(link["href"]).query))
         assert query.get("group_by") == "period" and query.get("period") == "weekly", link["href"]
+
+
+async def test_date_controls_keep_the_sort(client, session, auth):
+    """Picking a preset or typing dates keeps the column the report is sorted by."""
+    await _dated_invoice(client, session, auth)
+    async with _browser(_token(auth)) as ui:
+        page = _soup(await ui.get("/reports/sales", params={**DATES, "group_by": "item", "sort": "count", "dir": "asc"}))
+
+    for link in page.find_all("a", class_="preset-btn"):
+        query = dict(parse_qsl(urlsplit(link["href"]).query))
+        assert (query.get("sort"), query.get("dir")) == ("count", "asc"), link["href"]
+    dates = page.find("input", attrs={"name": "from"}).find_parent("form")
+    sent = _values(dates)
+    assert (sent.get("sort"), sent.get("dir"), sent.get("group_by")) == ("count", "asc", "item"), sent

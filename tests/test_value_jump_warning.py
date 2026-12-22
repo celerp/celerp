@@ -18,9 +18,12 @@ import pytest
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
+from celerp.services.lot_origin import recorded_value
 from stock_books import assert_settled
 from test_cost_restatement import _item, _set_cost, _state
 from test_list_old_rule_total_ui import _browser, _token
+from connector_test_support import connector_session  # noqa: F401
+from test_posting_roles_ingress import _items_by_sku
 
 pytestmark = pytest.mark.asyncio
 
@@ -140,6 +143,139 @@ async def test_cost_cell_shows_warning_with_save_anyway_and_cancel(client, sessi
         assert 'data-cancel' in r.text or 'hx-get="/api/items/' in r.text, r.text[:600]
 
         r = await ui.patch(f"/api/items/{lot}/field/cost_price_total", data={"value": "12250000", **confirm[0]})
+
+    assert r.status_code == 200, r.text[:300]
+    assert float((await _state(session, auth, lot))["cost_total"]) == 12_250_000.0
+
+
+def _confirm_vals(html: str) -> list[dict]:
+    """The hx-vals of every control in ``html`` that resends the change confirmed."""
+    vals = [json.loads(v.replace("&quot;", '"')) for v in re.findall(r'hx-vals="([^"]*)"', html)]
+    return [v for v in vals if v.get("confirm_value_jump") in (True, "true", "1")]
+
+
+async def _lot_of(client, auth, qty: float, unit_cost: float) -> str:
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"VJ-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": qty, "sell_by": "piece",
+        "status": "available", "cost_price": unit_cost})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+# Every screen that sends one of the three stopped changes: the screen, the lot it starts
+# from (quantity, unit cost) and what the person sends.
+_SCREENS = {
+    "unit_cost_cell": ("patch", "/api/items/{lot}/field/cost_price", (1, 12_250.0), {"value": "12250000"}),
+    "quantity_cell": ("patch", "/api/items/{lot}/field/quantity", (1, 10.0), {"value": "1000"}),
+    "pricing_form": ("post", "/api/items/{lot}/price", (1, 12_250.0), {"cost_price_total": "12250000"}),
+    "bring_back_in": ("post", "/api/items/{lot}/bring-back-in", (1, 10.0), {"quantity": "999"}),
+    "return_to_vendor": ("post", "/api/items/{lot}/return-to-vendor", (1000, 10.0), {"quantity": "999"}),
+}
+
+
+@pytest.mark.parametrize("screen", list(_SCREENS))
+async def test_every_screen_shows_the_warning_and_saves_only_when_confirmed(client, session, auth, screen):
+    method, path, (qty, unit_cost), data = _SCREENS[screen]
+    lot = await _lot_of(client, auth, qty, unit_cost)
+    kept = recorded_value(await _state(session, auth, lot))
+
+    async with _browser(_token(auth)) as ui:
+        r = await getattr(ui, method)(path.format(lot=lot), data=data)
+        assert r.status_code == 200, r.text[:300]
+        assert recorded_value(await _state(session, auth, lot)) == kept
+        confirm = _confirm_vals(r.text)
+        assert confirm, r.text[:600]
+
+        r = await getattr(ui, method)(path.format(lot=lot), data={**data, **confirm[0]})
+
+    assert r.status_code in (200, 204), r.text[:300]
+    assert recorded_value(await _state(session, auth, lot)) != kept
+
+
+@pytest.mark.parametrize("route", [("patch", "/items/{entity_id}"), ("post", "/items/{entity_id}/price"),
+                                   ("post", "/items/{entity_id}/adjust")])
+async def test_the_assistant_sees_the_confirmation_on_every_stopped_tool(client, route):
+    """The assistant's tools are read from the API schema: each tool that can be stopped
+    offers the confirmation, so the assistant can ask the person and resend."""
+    method, path = route
+    schema = (await client.get("/openapi.json")).json()
+    op = schema["paths"][path][method]
+    body = op["requestBody"]["content"]["application/json"]["schema"]
+    while "$ref" in body:
+        body = schema["components"]["schemas"][body["$ref"].rsplit("/", 1)[-1]]
+    assert "confirm_value_jump" in body.get("properties", {}), sorted(body.get("properties", {}))
+
+
+async def test_two_changes_at_once_cannot_slip_a_jump_past_the_check(client, session, auth):
+    """Each change is checked against the value it replaces, not a value read before another
+    change landed: 100.00 taken down to 0.20 and up to 99,000.00 at once can save one of them,
+    never both, since whichever comes second moves the value hundreds of thousands of times."""
+    import asyncio
+
+    lot = await _item(client, auth, 100.0)
+
+    down, up = await asyncio.gather(_set_cost(client, auth, lot, 0.2), _set_cost(client, auth, lot, 99_000.0))
+
+    saved, stopped = sorted([down, up], key=lambda r: r.status_code)
+    assert saved.status_code == 200, saved.text
+    _stopped(stopped)
+    await assert_settled(client, session, auth)
+
+
+async def test_a_store_sync_jump_is_held_until_a_person_confirms(connector_session, client, auth):
+    """A store's product whose cost moves its item's value 1,000 times is not saved: it waits
+    in the sync's list for a person, and once they save the value themselves the next sync
+    has nothing left to hold."""
+    from unittest.mock import AsyncMock, patch as mock
+
+    from celerp.connectors import quickbooks
+    from celerp.connectors.base import ConnectorContext
+
+    session, cid = connector_session, auth["company_id"]
+    ctx = ConnectorContext(company_id=str(cid), access_token="t", store_handle="realm-1")
+    product = {"Id": "7", "Type": "Inventory", "Name": "Ring", "Sku": f"QJ-{uuid.uuid4().hex[:6]}",
+               "UnitPrice": 50, "PurchaseCost": 10}
+
+    async def sync(cost: float):
+        with mock.object(quickbooks, "_query", AsyncMock(return_value=[{**product, "PurchaseCost": cost}])):
+            return await quickbooks.QuickBooksConnector().sync_products(ctx)
+
+    assert (await sync(10)).created == 1
+    [lot] = await _items_by_sku(session, cid, product["Sku"])
+    r = await client.patch(f"/items/{lot.entity_id}", headers=auth["headers"], json={
+        "fields_changed": {"quantity": {"old": None, "new": 3}}})
+    assert r.status_code == 200, r.text
+
+    held = await sync(10_000)
+
+    assert [a["id"] for a in held.attention or []] == [lot.entity_id], held
+    assert float((await _state(session, auth, lot.entity_id))["cost_price"]) == 10.0
+    r = await client.patch(f"/items/{lot.entity_id}", headers=auth["headers"], json={
+        "fields_changed": {"cost_price": {"old": 10.0, "new": 10_000.0}}, "confirm_value_jump": True})
+    assert r.status_code == 200, r.text
+    assert not (await sync(10_000)).attention
+
+
+async def test_an_import_row_that_jumps_waits_for_its_own_confirmation(client, session, auth):
+    """The import's review marks the row with the reason; the import goes ahead only with the
+    row confirmed."""
+    from test_cost_write_back import _exported_row
+
+    lot = await _item(client, auth, 12_250.0)
+    row = {**await _exported_row(client, auth, lot, "sku,name,quantity,sell_by,cost_price_total"),
+           "cost_price_total": "12250000"}
+
+    def body(**decisions):
+        return {"rows": [row], "upsert": True, "idempotency_key": f"vj-{uuid.uuid4().hex[:6]}",
+                "decisions": decisions}
+
+    r = await client.post("/items/import/rows/preview", headers=auth["headers"], json=body())
+    assert r.status_code == 200, r.text[:300]
+    assert [e["row"] for e in r.json()["errors"] if e.get("code") == "confirm_value_jump"] == [1], r.text[:600]
+    r = await client.post("/items/import/rows", headers=auth["headers"], json=body())
+    assert r.status_code != 200 and float((await _state(session, auth, lot))["cost_total"]) == 12_250.0, r.text[:300]
+
+    r = await client.post("/items/import/rows", headers=auth["headers"], json=body(confirm_value_jump=[1]))
 
     assert r.status_code == 200, r.text[:300]
     assert float((await _state(session, auth, lot))["cost_total"]) == 12_250_000.0

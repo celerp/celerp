@@ -14,8 +14,10 @@ from __future__ import annotations
 import uuid
 
 import pytest
+from sqlalchemy import select
 
 from celerp.accounting_roles import LOT_ACCOUNT_FIELD, AccountRole
+from celerp.models.projections import Projection
 from stock_books import assert_settled
 from test_cost_restatement import _item, _set_cost, _state
 from test_lot_value_boundary import _role
@@ -168,11 +170,51 @@ async def test_supplier_return_after_cost_correction_reverses_retained_earnings(
     r = await _set_cost(client, auth, lot, 80.0)
     assert r.status_code == 200, r.text
     corrected = await _nets(session, auth, RETAINED)
-    assert corrected[RETAINED] - before[RETAINED] == -30.0
 
     r = await _return(client, auth, po, lot, 4)
 
     assert r.status_code == 200, r.text
     after = await _nets(session, auth, GAIN, SHRINKAGE, RETAINED)
+    assert after[RETAINED] - corrected[RETAINED] == 30.0
     assert after == before
+    await assert_settled(client, session, auth)
+
+
+async def _value_entries(session, auth, lot: str) -> int:
+    session.expire_all()
+    ids = (await session.execute(select(Projection.entity_id).where(
+        Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry"))).scalars().all()
+    return sum(1 for entity_id in ids if f"{lot}:value-changed:" in entity_id)
+
+
+@pytest.mark.parametrize("change", [
+    {"sell_by": {"old": "piece", "new": "gram"}},
+    {"unit": {"old": None, "new": "box"}},
+], ids=["sell_by", "unit"])
+async def test_a_change_that_moves_no_value_books_nothing(client, session, auth, change):
+    """How the lot is sold or counted records no new value: nothing is booked and every
+    account stays where it was."""
+    lot = await _item(client, auth, 100.0)
+    before = await _nets(session, auth, GAIN, SHRINKAGE, RETAINED)
+
+    r = await client.patch(f"/items/{lot}", headers=auth["headers"], json={"fields_changed": change})
+
+    assert r.status_code == 200, r.text
+    assert await _value_entries(session, auth, lot) == 0
+    assert await _nets(session, auth, GAIN, SHRINKAGE, RETAINED) == before
+
+
+async def test_clearing_a_cost_never_reaches_the_pnl(client, session, auth):
+    """Taking a held lot's cost away is a change to what the stock cost, not a loss: stock
+    gains and shrinkage stay where they were and the books still carry the stock."""
+    lot = await _item(client, auth, 100.0)
+    before = await _nets(session, auth, GAIN, SHRINKAGE)
+    profit = await _net_profit(client, auth)
+
+    r = await client.patch(f"/items/{lot}", headers=auth["headers"], json={
+        "fields_changed": {"cost_total": {"old": 100.0, "new": None}}})
+
+    assert r.status_code == 200, r.text
+    assert await _nets(session, auth, GAIN, SHRINKAGE) == before
+    assert await _net_profit(client, auth) == profit
     await assert_settled(client, session, auth)
