@@ -165,6 +165,7 @@ _SPREADERS = {
     ("celerp/compliance/returns.py", "_to_books"): "a document's booked tax on each tax account over the return rows that post to it",
     ("celerp/compliance/returns.py", "_adjustments"): "a document's later tax movement on a tax account over its own tax lines that post to it",
     ("celerp/compliance/returns.py", "give"): "_adjustments' one spread: movement naming a document line over that line's rows on the role, the rest over the lines on the role when they all place alike",
+    ("celerp/compliance/returns.py", "_rerated"): "the tax a re-rated credit note's earlier issue entries moved in the period beyond its rows, over the note's lines on the role by their rate difference",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "tax_share"): "a bill line's tax over the returns of its goods to the supplier",
     (_AJE, "_inventory_lines"): "a lot's value over its inventory accounts",
     (_AJE, "void_landed_capitalisation"): "a purchase's landed cost already sold, over the sales by the landed cost their shipped units carried",
