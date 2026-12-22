@@ -95,6 +95,8 @@ async def test_lot_value_change_line_names_and_links_the_item(client, session, a
 
     assert line["source"]["kind"] == "item" and line["source"]["id"] == lot, line
     assert sku in line["source"]["label"], line
+    # With no document, the line's reference is its source, as on the statement.
+    assert line["doc_ref"] == line["source"]["label"], line
     async with _browser(_token(auth)) as ui:
         r = await ui.get(f"/reports/ledger/{account}")
     assert r.status_code == 200, r.text[:300]
