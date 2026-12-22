@@ -10,8 +10,7 @@ document carries, and the unvoid restore of each), each with the issue period op
 finalize cycle has no locked row: a document issued in a locked period cannot go back to draft.
 Oracle, from the documents' own amounts: per quarter, the weight issue_postings gives the
 subject document, the base box 31A or 45A lists there, and, once filed, the filed quarter's
-figures stay what they were when it was filed (for a credit note brought to its invoice's rate
-after the filing, the filed quarter keeps the document's weight: its rate is the settlement's)."""
+figures stay what they were when it was filed."""
 from __future__ import annotations
 
 import pytest
@@ -110,6 +109,12 @@ _ROWS = {
     "imported": ("imported", None, "31A", 100.0, None),
 }
 _CELLS = [(row, locked) for row, (*_, after_lock) in _ROWS.items() for locked in (False, True)[:1 + (after_lock is not None)]]
+# A posted document's return base is read at its current rate, and the legacy settlement rewrites
+# a credit note's rate after its quarter was filed: the filed base moves (58.00 re-prepares as 66.00).
+_FILED_BASE_RERATE = pytest.mark.xfail(strict=True, reason="a filed quarter's base follows a credit note re-rated after the filing")
+_XFAIL = {("fin-rate-trueup", True): _FILED_BASE_RERATE, ("fin-rate-restore", True): _FILED_BASE_RERATE}
+_PARAMS = [pytest.param(r, k, id=f"{r}-{'locked' if k else 'open'}", marks=[_XFAIL[r, k]] if (r, k) in _XFAIL else [])
+           for r, k in _CELLS]
 
 
 def _weights(postings: dict, doc_id: str, offset: int) -> int:
@@ -125,7 +130,7 @@ def _figures(ret: dict) -> tuple:
     return ret["digest"], [(b["box"], b["base"], b["tax"]) for b in ret["boxes"]]
 
 
-@pytest.mark.parametrize("producer,locked", _CELLS, ids=[f"{r}-{'locked' if k else 'open'}" for r, k in _CELLS])
+@pytest.mark.parametrize("producer,locked", _PARAMS)
 async def test_every_issue_namespace_producer_lists_the_document_once(client, session, zz_modules, producer, locked):
     auth, c = await _ph(client, session)
     issue, later, box, base, after_lock = _ROWS[producer]
@@ -154,6 +159,6 @@ async def test_every_issue_namespace_producer_lists_the_document_once(client, se
     assert (_weights(postings, subject, -1), _weights(postings, subject, 0)) == ((1, 0) if locked else (0, 1)), postings
     if invoice is not None:
         assert sum(w for _, w in postings[invoice]) == 1, postings[invoice]
-    if locked and issue != "rate":
+    if locked:
         assert _figures(before) == _figures(filed), "the filed quarter's figures moved"
     assert _base(current, box) == (after_lock if locked else base), (producer, current["boxes"])
