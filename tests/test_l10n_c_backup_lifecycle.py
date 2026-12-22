@@ -4112,3 +4112,119 @@ async def test_a_correction_of_a_replaced_submission_binds_the_review_and_a_rece
     [amendment] = final["state"]["amendments"]
     assert amendment["submission"] == SUBMISSION + rebuilt["idempotency_key"], amendment
     assert amendment["external"]["amends"] == effective, amendment["external"]
+
+
+# Owner 2026-12-21 15:17 sec 2: a record is resolved by every submission-specific identifier it
+# states (its reference and its acknowledgement), each compared with every held submission. The
+# grid varies each identifier independently over its domain (a held one, the other held one, an
+# unknown one; the acknowledgement also omitted) against each held history; the expected answer of
+# every cell is written out, not derived: "same" (no statutory submission written, 200), "new"
+# (exactly one written), or the references of the held submissions a 409 asks between.
+_IDENTITY_HELD = {"one with ack": [("REC-1", "ACK-1")], "one without ack": [("REC-1", None)],
+                  "two with acks": [("REC-1", "ACK-1"), ("REC-2", "ACK-2")]}
+_IDENTITY_EXPECTED = {
+    "one with ack": {
+        ("REC-1", None): "same", ("REC-1", "ACK-1"): "same", ("REC-1", "ACK-2"): "new", ("REC-1", "ACK-9"): "new",
+        ("REC-2", None): "new", ("REC-2", "ACK-1"): {"REC-1"}, ("REC-2", "ACK-2"): "new", ("REC-2", "ACK-9"): "new",
+        ("REC-9", None): "new", ("REC-9", "ACK-1"): {"REC-1"}, ("REC-9", "ACK-2"): "new", ("REC-9", "ACK-9"): "new"},
+    "one without ack": {
+        ("REC-1", None): "same", ("REC-1", "ACK-1"): "same", ("REC-1", "ACK-2"): "same", ("REC-1", "ACK-9"): "same",
+        ("REC-2", None): "new", ("REC-2", "ACK-1"): "new", ("REC-2", "ACK-2"): "new", ("REC-2", "ACK-9"): "new",
+        ("REC-9", None): "new", ("REC-9", "ACK-1"): "new", ("REC-9", "ACK-2"): "new", ("REC-9", "ACK-9"): "new"},
+    "two with acks": {
+        ("REC-1", None): "same", ("REC-1", "ACK-1"): "same", ("REC-1", "ACK-2"): {"REC-1", "REC-2"},
+        ("REC-1", "ACK-9"): "new", ("REC-2", None): "same", ("REC-2", "ACK-1"): {"REC-1", "REC-2"},
+        ("REC-2", "ACK-2"): "same", ("REC-2", "ACK-9"): "new", ("REC-9", None): "new", ("REC-9", "ACK-1"): {"REC-1"},
+        ("REC-9", "ACK-2"): {"REC-2"}, ("REC-9", "ACK-9"): "new"},
+}
+_IDENTITY_CELLS = [(country, held, ref, ack) for country in ("zzPH", "zzES") for held in _IDENTITY_HELD
+                   for (ref, ack) in _IDENTITY_EXPECTED[held]]
+
+
+@pytest.mark.parametrize("country,held,ref,ack", _IDENTITY_CELLS,
+                         ids=[f"{c}-{h.replace(' ', '_')}-{r}-{a or 'omitted'}" for c, h, r, a in _IDENTITY_CELLS])
+async def test_a_record_is_resolved_by_every_identifier_it_states(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, held, ref, ack):
+    """Each held history answers each stated pair as its cell says: a pair that agrees with one
+    held submission on every identifier it states is that submission; an acknowledgement held
+    under another reference, or a pair whose identifiers name two held submissions, asks which
+    (409 naming each, nothing written); a pair matching none, or sharing a reference that holds
+    an acknowledgement of its own, is another submission."""
+    expected = _IDENTITY_EXPECTED[held][(ref, ack)]
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    await _prepared_at(real_client, company, path)
+    for h_ref, h_ack in _IDENTITY_HELD[held]:
+        await _recorded(real_client, company, path, h_ref, **({"acknowledgement": h_ack} if h_ack else {}))
+    before = await _storage(real_engine, cid, path)
+    stated = _recording(await _shown(real_client, company, path), ref, **({"acknowledgement": ack} if ack else {}))
+    r = await post(real_client, company, f"{path}/record", stated)
+    added = len(_held_events(await _storage(real_engine, cid, path))) - len(_held_events(before))
+    if expected == "same":
+        assert r.status_code == 200 and r.json()["result"] in ("unchanged", "updated"), r.text[:300]
+        assert added == 0, f"{added} statutory submissions written"
+    elif expected == "new":
+        assert r.status_code == 200 and r.json()["result"] == "new", r.text[:300]
+        assert added == 1, f"{added} statutory submissions written"
+    else:
+        assert _refused_key(r, "tax_return.err_record_ambiguous"), r.text[:300]
+        assert {h["reference"] for h in r.json()["detail"]["held"]} == expected, r.json()["detail"]
+        assert await _storage(real_engine, cid, path) == before, "a refused record wrote"
+
+
+@pytest.mark.parametrize("country", ["zzPH", "zzES"])
+async def test_a_mistyped_reference_is_corrected_on_the_submission_its_acknowledgement_names(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country):
+    """A filing recorded as REC-1 with ACK-1, recorded again as REC-9 with ACK-1: the person is
+    asked which submission it is; naming the held one corrects its reference under the same
+    immutable id, with no filed or amended event, the earlier reference kept in the ledger."""
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    await _prepared_at(real_client, company, path)
+    original = await _recorded(real_client, company, path, "REC-1", acknowledgement="ACK-1")
+    before = await _storage(real_engine, cid, path)
+    stated = _recording(await _shown(real_client, company, path), "REC-9", acknowledgement="ACK-1")
+    r = await post(real_client, company, f"{path}/record", stated)
+    assert _refused_key(r, "tax_return.err_record_ambiguous"), r.text[:300]
+    assert [h["submission"] for h in r.json()["detail"]["held"]] == [original], r.json()["detail"]
+    r = await post(real_client, company, f"{path}/record", {**stated, "idempotency_key": uuid.uuid4().hex,
+                                                           "target": original})
+    assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+    after = await _storage(real_engine, cid, path)
+    assert _held_events(after) == _held_events(before), "a statutory submission was written"
+    corrected = _stored_submission(after, original)
+    assert corrected is not None and corrected["external"]["reference"] == "REC-9", corrected
+    assert corrected["external"]["acknowledgement"] == "ACK-1", corrected
+    assert after["events"][:len(before["events"])] == before["events"], "earlier events rewritten"
+    assert any((d.get("external") or {}).get("reference") == "REC-1" for _, _, d in after["events"]), \
+        "the earlier reference is not kept"
+
+
+@pytest.mark.parametrize("country", ["zzPH", "zzES"])
+async def test_the_page_asks_which_submission_a_held_acknowledgement_belongs_to(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country):
+    """On the return page of a filed return (whose action is an amendment), a record typed with
+    another reference and the acknowledgement of the held filing is not an amendment: the page
+    keeps the form and offers the held filing to choose; choosing it updates that filing."""
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    cid = company["company_id"]
+    await _prepared_at(real_client, company, path)
+    original = await _recorded(real_client, company, path, "REC-1", acknowledgement="ACK-1")
+    before = await _storage(real_engine, cid, path)
+    data = _entered(_fields(await _form(company, path)), "REC-9", acknowledgement="ACK-1")
+    r = await _record_page(company, path, data)
+    assert r.status_code == 200 and _said(r, "tax_return.err_record_ambiguous"), r.text[:300]
+    assert await _storage(real_engine, cid, path) == before, "a refused record wrote"
+    form = _form_of(r.text)
+    assert form, "the refused record's form is not kept"
+    kept = _fields(form)
+    choices = re.findall(r'<input[^>]*type="radio"[^>]*name="target"[^>]*value="([^"]*)"', form)
+    assert choices == [original, "new"], choices
+    r = await _record_page(company, path, {**kept, "target": [original]})
+    assert r.status_code == 200 and _said(r, "tax_return.record_updated"), r.text[:300]
+    after = await _storage(real_engine, cid, path)
+    assert _held_events(after) == _held_events(before), "a statutory submission was written"
+    assert _stored_submission(after, original)["external"]["reference"] == "REC-9"
