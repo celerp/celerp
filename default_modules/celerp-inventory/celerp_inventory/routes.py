@@ -72,7 +72,7 @@ from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.item_erasure import depended_on, erase_items, holding_files, referrers, release_from_imports
 from celerp.services.lot_origin import (
     DELETED, RECORDED, RETIRED, book_lot_value, booked_value, ever_became_stock, in_stock, is_authoring_event, is_stock_type,
-    recorded_value, refuse_draft,
+    jump_confirmed, recorded_value, refuse_draft,
 )
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user, get_current_role, ROLE_LEVELS
@@ -348,6 +348,9 @@ class ItemPatch(BaseModel):
     # How far a cost change reaches (CostScope): through the lot's history, or
     # only the stock it holds. Never part of the event.
     cost_scope: CostScope = "retrospective"
+    # Saves a change that moves the item's value 1,000 times or more, which is otherwise
+    # stopped (409 inventory.confirm_value_jump) for the person to confirm. Never part of the event.
+    confirm_value_jump: bool = False
 
     @model_validator(mode="after")
     def _version_guards_a_cost(self):
@@ -409,6 +412,7 @@ class TransformBody(BaseModel):
 class AdjustBody(BaseModel):
     new_qty: FiniteFloat
     idempotency_key: str | None = None
+    confirm_value_jump: bool = False   # as on ItemPatch
 
 
 class PriceBody(BaseModel):
@@ -416,6 +420,7 @@ class PriceBody(BaseModel):
     new_price: FiniteFloat
     idempotency_key: str | None = None
     cost_scope: CostScope = "retrospective"   # as on ItemPatch
+    confirm_value_jump: bool = False   # as on ItemPatch
 
     @model_validator(mode="after")
     def _scope_needs_a_cost(self):
@@ -2621,7 +2626,7 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     it carries; the list's Cost Total column and the CSV export show goods plus landed
     cost. A new value of null clears the goods cost."""
     # The cost change as it was asked for, before the fields below are filled in from the item.
-    request = payload.model_dump(exclude={"idempotency_key"})
+    request = payload.model_dump(exclude={"idempotency_key", "confirm_value_jump"})
     if payload.idempotency_key:
         replay = await find_event_by_idempotency(session, company_id, payload.idempotency_key)
         if replay is not None:
@@ -2843,7 +2848,7 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     event = dict(
         entity_id=entity_id,
         event_type="item.updated",
-        data={**payload.model_dump(exclude_none=True, exclude={"expected_version", "cost_scope"}),
+        data={**payload.model_dump(exclude_none=True, exclude={"expected_version", "cost_scope", "confirm_value_jump"}),
               **(_kept((payload.fields_changed.get("status") or {}).get("new")) if "status" in changed_keys else {})},
         actor_id=user.id,
         source="api",
@@ -2851,9 +2856,10 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     )
     if changed_keys & COST_ITEM_KEYS:
         return await _restate_cost_or_409(session, company_id, role_has_permission(settings, role, "view_inventory_costs"),
-                                          expected_version=payload.expected_version,
-                                          scope=payload.cost_scope, request=request, **event)
-    entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None, metadata_={}, **event)
+                                          expected_version=payload.expected_version, scope=payload.cost_scope,
+                                          request=request, confirmed=payload.confirm_value_jump, **event)
+    entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None,
+                             metadata_=jump_confirmed(payload.confirm_value_jump), **event)
     await session.commit()
     return {"event_id": entry.id}
 
@@ -5024,8 +5030,9 @@ async def undo_merge(entity_id: str, company_id=Depends(get_current_company_id),
 @router.post("/{entity_id}/adjust", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory", "x-celerp-agent-key": "idempotency_key"}, summary="Adjust the quantity of an inventory item, such as after a count or damage.")
 async def adjust_item(entity_id: str, payload: AdjustBody, company_id=Depends(get_current_company_id), _: None = require_permission("adjust_inventory"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
     entry = await adjust_item_quantity(
-        session, company_id, user.id, entity_id, payload.model_dump(exclude_none=True),
+        session, company_id, user.id, entity_id, payload.model_dump(exclude_none=True, exclude={"confirm_value_jump"}),
         source="api", idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
+        confirmed=payload.confirm_value_jump,
     )
     await session.commit()
     return {"event_id": entry.id}
@@ -5053,7 +5060,7 @@ async def set_item_price(entity_id: str, payload: PriceBody, company_id=Depends(
     event = dict(
         entity_id=entity_id,
         event_type="item.pricing.set",
-        data={**payload.model_dump(exclude_none=True, exclude={"cost_scope"}),
+        data={**payload.model_dump(exclude_none=True, exclude={"cost_scope", "confirm_value_jump"}),
               "old_price": replaced_price(_proj.state or {}, payload.price_type)},
         actor_id=user.id,
         source="api",
@@ -5061,9 +5068,11 @@ async def set_item_price(entity_id: str, payload: PriceBody, company_id=Depends(
     )
     if is_cost_price_type(payload.price_type):
         return await _restate_cost_or_409(session, company_id, role_has_permission(settings, role, "view_inventory_costs"),
-                                          scope=payload.cost_scope,
-                                          request=payload.model_dump(exclude={"idempotency_key"}), **event)
-    entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None, metadata_={}, **event)
+                                          scope=payload.cost_scope, confirmed=payload.confirm_value_jump,
+                                          request=payload.model_dump(exclude={"idempotency_key", "confirm_value_jump"}),
+                                          **event)
+    entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None,
+                             metadata_=jump_confirmed(payload.confirm_value_jump), **event)
     await session.commit()
     return {"event_id": entry.id}
 

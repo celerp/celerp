@@ -1397,6 +1397,41 @@ def _held(state: dict) -> Decimal | None:
     return held_value(SimpleNamespace(state=state, consignment_flag=state.get("consignment_flag")))
 
 
+# How many times over an item's value may move in one change before it waits for the
+# person to confirm it (refuse_value_jump), and the event metadata that confirms it.
+VALUE_JUMP = Decimal(1000)
+CONFIRM_VALUE_JUMP = "confirm_value_jump"
+
+
+def jump_confirmed(confirmed: bool) -> dict:
+    """The event metadata a writer adds when the person confirmed a change that moves
+    the item's value 1,000 times (refuse_value_jump)."""
+    return {CONFIRM_VALUE_JUMP: True} if confirmed else {}
+
+
+def refuse_value_jump(entry: LedgerEntry, transition: Transition) -> None:
+    """Stop a change that moves an item's value (recorded_value) to 1,000 times or more,
+    or to a thousandth or less, of what it was, unless the event's metadata confirms it
+    (CONFIRM_VALUE_JUMP): far more often a slip in typing a figure than a real change.
+    Checked against the state the row lock applied the change to, so two changes racing
+    are each checked against the value they replace. An item with no value yet, a change
+    to no value, and writers that move value themselves (self_booked: a merge, a sale, a
+    production run) are never stopped."""
+    before, after = transition.before, transition.after
+    if before is None or after is None or self_booked(entry) or (entry.metadata_ or {}).get(CONFIRM_VALUE_JUMP):
+        return
+    was, now = abs(recorded_value(before)), abs(recorded_value(after))
+    if not was or not now or max(was, now) < VALUE_JUMP * min(was, now):
+        return
+    raise HTTPException(
+        status_code=409,
+        detail=refusal(
+            "inventory.confirm_value_jump",
+            "This change moves the item's value by 1,000 times or more, which is usually a typing mistake. "
+            "Check the figure, then save it anyway or go back.",
+            confirm=True))
+
+
 @dataclass(frozen=True)
 class ValueChange:
     """A change in the value a lot holds on its inventory account (value_boundary)."""

@@ -586,6 +586,7 @@ async def _item_applied(session, entry: LedgerEntry, transition, held_lot_carve:
         book_draft_boundary,
         book_value_change,
         draft_boundary,
+        refuse_value_jump,
         units_leaving,
         value_boundary,
     )
@@ -600,6 +601,7 @@ async def _item_applied(session, entry: LedgerEntry, transition, held_lot_carve:
     for handler in sorted({c["handler"] for c in get_slot("item_lineage_guard")}):
         await resolve_handler(handler)(session=session, entry=entry, transition=transition)
     await _refuse_held_lot_change(session, entry, transition, held_lot_carve)
+    refuse_value_jump(entry, transition)
     if units_leaving(transition.before, transition.after) > 1e-9:
         from celerp.services.auto_je import recognized_cogs, refuse_stranding_set_aside
 

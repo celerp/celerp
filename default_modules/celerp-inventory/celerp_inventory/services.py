@@ -51,6 +51,7 @@ from celerp.services.lot_origin import (
     book_lot_value,
     held_value,
     is_deleted,
+    jump_confirmed,
     place_company_stock,
     recognize_opening_lots,
     recorded_value,
@@ -1298,6 +1299,7 @@ async def restate_item_cost(
     expected_version: int | None = None,
     scope: str | None = None,
     request: dict | None = None,
+    confirmed: bool = False,
 ) -> LedgerEntry:
     """Apply a goods-cost change to an item and carry its consequences.
 
@@ -1367,13 +1369,14 @@ async def restate_item_cost(
         event_type=event_type, data=data, actor_id=actor_id, location_id=None,
         source=source, idempotency_key=idempotency_key,
         metadata_=_metadata(entity_id, {"request": asked_for, **({"cost_scope": scope} if scope else {}),
+                                        **jump_confirmed(confirmed),
                                         "lots_restated": plan.changed,
                                         **({"cogs_unposted": plan.unposted} if plan.unposted else {})}),
     )
     identity = hashlib.sha256(idempotency_key.encode()).hexdigest()[:24]
     # A production run's completion entry books the re-cost of every lot it produced,
     # merged or not, so the change carried into a merge result names the run too.
-    lineage = {"restated_from": entity_id}
+    lineage = {"restated_from": entity_id, **jump_confirmed(confirmed)}
     if data.get("manufacturing_order_id"):
         lineage["manufacturing_order_id"] = data["manufacturing_order_id"]
     for succ_id, adjusted in successors:
@@ -4697,6 +4700,7 @@ async def adjust_item_quantity(
     *,
     source: str,
     idempotency_key: str,
+    confirmed: bool = False,
 ):
     """Set an item's quantity on hand, checked against its selling unit's decimals and
     against what finalized invoices hold of it, read under the lock. Units that leave take
@@ -4722,7 +4726,7 @@ async def adjust_item_quantity(
         location_id=None,
         source=source,
         idempotency_key=idempotency_key,
-        metadata_={},
+        metadata_=jump_confirmed(confirmed),
     )
 
 
