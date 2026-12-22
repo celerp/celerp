@@ -336,14 +336,60 @@ def _in_flight(doc: dict, ret: Return) -> bool:
     return ret.start <= day <= ret.end
 
 
-def _as_carried(doc: dict, restated: tuple[str, object] | None, ret: Return) -> dict:
+def _as_carried(doc: dict, restated, ret: Return) -> dict:
     """The document at the rate it carried in the period. A credit note the legacy settlement
     brought to its invoice's rate keeps the rate it replaced in every period that ends before the
     day its rate true-up entry is dated on (auto_je.rate_restatements): a quarter filed before the
-    settlement keeps its figures, and from that day the note is read at its rate now."""
-    if restated is None or ret.end >= restated[0]:
+    settlement keeps its figures, and from that day the note is read at its rate now (_rerated
+    lists what that changes for the weight listed earlier)."""
+    if restated is None or ret.end >= restated.day:
         return doc
-    return {**doc, "conversion_rate": restated[1]}
+    return {**doc, "conversion_rate": restated.rate}
+
+
+def _rerated(doc_id: str, doc: dict, restated, ret: Return, marks: dict, cur: str,
+             left: dict[str, Decimal]) -> list[dict]:
+    """The legacy settlement's re-rate of a credit note (auto_je.rate_restatements) in a period
+    that reads the note at its rate now, as rows of the note's own lines named by its rate
+    true-up entry (kind "rate"): in the period that entry is dated in, the base difference (base
+    at the new rate less base at the replaced rate) for the issue weight the earlier periods
+    listed at the replaced rate, with no tax of its own, as the true-up moves none; and in any
+    such period, the tax that issue entries posted at the replaced rate moved there beyond the
+    note's rows at the new rate (a void and restore after the re-rate: the reversal at the
+    posted rate, the re-issue at the new rate), taken off ``left`` so it never becomes an
+    adjustment listing the same difference again. So the filed periods and the open one list
+    together what one unfiled period holding the same entries lists."""
+    if restated is None or ret.end < restated.day:
+        return []
+    listed = sum(w for day, w in restated.carried if day < ret.start) if ret.start <= restated.day else 0
+    here = sum(w for day, w in restated.carried if ret.start <= day <= ret.end)
+    if not listed and not here:
+        return []
+    rows = _rows(doc_id, doc, ret, marks, Decimal(1), {})[0]
+    was = {**doc, "conversion_rate": restated.rate}
+
+    def delta(key: str) -> list[Decimal]:
+        values = [row[key] for row in rows]
+        return [new - old for new, old in zip(_converted(values, doc_id, doc, cur), _converted(values, doc_id, was, cur))]
+
+    base, tax = delta("base"), delta("tax")
+    posted: list[dict] = [{} for _ in rows]
+    for role in (_OUT, _IN):
+        on = [n for n, row in enumerate(rows) if role in row["roles"] and tax[n]]
+        due = round_money(-here * money_total(tax[n] for n in on), cur)
+        take = (due if abs(due) <= abs(left[role]) else left[role]) if due * left[role] > 0 else Decimal(0)
+        if take:
+            for n, share in zip(on, allocate_pro_rata(take, [abs(tax[n]) for n in on], cur)):
+                posted[n][role] = to_stored_float(share)
+            left[role] = money_net(left[role], take)
+    out = []
+    for n, row in enumerate(rows):
+        value = _money(listed * base[n], cur)
+        taken = next((posted[n][role] for role in row["roles"] if role in posted[n]), 0.0)
+        if value or taken:
+            out.append({**row, "kind": "rate", "date": restated.day, "entries": [restated.entry],
+                        "base": value, "tax": taken, "posted": posted[n]})
+    return out
 
 
 def _unclassified(tax: dict) -> bool:
@@ -433,6 +479,8 @@ async def _compute(session, company_id, ret: Return) -> dict:
         moved = {role: money_net(amount, money_total(record["lines"][role].values()))
                  for role, amount in record["moved"].items()} if record else {}
         left = _to_books(doc_id, doc, cur, [row for group in rows for row in group], moved)
+        if issued:
+            rows[0].extend(_rerated(doc_id, doc, restated.get(doc_id), ret, marks, cur, left))
         if record is None and any(left.values()):
             # Tax on a role in the period with no entry behind it: its rows would not reconcile, so
             # none is placed and the filing names the document (_unfileable).
@@ -465,7 +513,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
         for n, row in enumerate(placed):
             if set(row["tags"]) & set(box.get("tags") or []):
                 in_box.add(n)
-                key = (row["doc_id"], row["line_index"], "entries" in row)
+                key = (row["doc_id"], row["line_index"], "entries" in row, row.get("kind"))
                 if key in lines:
                     lines[key]["tax"] = _money(to_decimal(lines[key]["tax"]) + to_decimal(row["tax"]), cur)
                 else:

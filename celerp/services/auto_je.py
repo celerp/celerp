@@ -4789,27 +4789,46 @@ def issue_entry(doc_id: str, je_id: str) -> bool:
     return root is not None and _ISSUE_CYCLE.fullmatch(root) is not None
 
 
-async def issue_postings(session, company_id) -> dict[str, list[tuple[str, int]]]:
-    """By document, the days its own issue entries (issue_entry) post on, each +1, and the days
-    their reversals post on (an entry voided out of a locked period), each -1, as the ledger reads
-    them (entry_rows). A document whose issue entries were all voided in place has none listed;
-    one with no issue entry is absent."""
+def _issue_weights(doc_id: str, row) -> list[tuple[str, int]]:
+    """The days automatic entry ``row`` lists document ``doc_id`` on when it is one of its own
+    issue entries (issue_entry): the day it posts, +1, and the day its reversal posts (an entry
+    voided out of a locked period), -1, as the ledger reads them (entry_rows); none for any other
+    entry or one voided in place."""
     from celerp.services.ledger_rows import REVERSAL_SUFFIX, entry_rows
+    if not issue_entry(doc_id, row.entity_id):
+        return []
+    return [(day, -1 if entry.endswith(REVERSAL_SUFFIX) else 1) for entry, _, day in entry_rows(row.entity_id, row.state)]
+
+
+async def issue_postings(session, company_id) -> dict[str, list[tuple[str, int]]]:
+    """By document, the days its own issue entries post on and their reversals post on, each
+    with its weight (_issue_weights). A document whose issue entries were all voided in place has
+    none listed; one with no issue entry is absent."""
     out: dict[str, list[tuple[str, int]]] = {}
     for row in sorted(await _doc_auto_jes(session, company_id, None), key=lambda r: r.entity_id):
         doc_id = str((row.state or {}).get("record_id") or "")
-        if issue_entry(doc_id, row.entity_id):
-            out.setdefault(doc_id, []).extend(
-                (day, -1 if entry.endswith(REVERSAL_SUFFIX) else 1) for entry, _, day in entry_rows(row.entity_id, row.state))
+        if weights := _issue_weights(doc_id, row):
+            out.setdefault(doc_id, []).extend(weights)
     return out
 
 
-async def rate_restatements(session, company_id) -> dict[str, tuple[str, object]]:
-    """By document, the day its rate true-up entry (fin:rate, true_up_credit_note_rate) is dated
-    on, posted or voided since, and the rate the legacy settlement replaced when it brought the
-    credit note to its invoice's rate (its first doc.updated with takes_invoice_rate), the one
-    change a finalized document's rate takes. A document re-rated with nothing posted at the old
-    rate has no true-up entry and is absent."""
+@dataclass(frozen=True)
+class Restatement:
+    """The legacy settlement's re-rate of a credit note: ``day``, the day its rate true-up entry
+    ``entry`` is dated on; ``rate``, the rate it replaced; ``carried``, the weights (_issue_weights)
+    of the note's issue entries posted before that day, at the replaced rate."""
+    day: str
+    rate: object
+    entry: str
+    carried: tuple[tuple[str, int], ...]
+
+
+async def rate_restatements(session, company_id) -> dict[str, Restatement]:
+    """By document, the re-rate the legacy settlement made when it brought the credit note to its
+    invoice's rate (its first doc.updated with takes_invoice_rate, the one change a finalized
+    document's rate takes), with its rate true-up entry (fin:rate, true_up_credit_note_rate)
+    posted or voided since. A document re-rated with nothing posted at the old rate has no
+    true-up entry and is absent."""
     from celerp.models.ledger import LedgerEntry
     rows = (await session.execute(
         _select(LedgerEntry).where(LedgerEntry.company_id == company_id, LedgerEntry.event_type == "doc.updated",
@@ -4820,12 +4839,16 @@ async def rate_restatements(session, company_id) -> dict[str, tuple[str, object]
         change = ((row.data or {}).get("fields_changed") or {}).get("conversion_rate")
         if (row.data or {}).get("takes_invoice_rate") and change:
             replaced.setdefault(row.entity_id, change.get("old"))
-    out: dict[str, tuple[str, object]] = {}
+    out: dict[str, Restatement] = {}
     for doc_id, old in replaced.items():
-        entry = await session.get(Projection, {"company_id": company_id, "entity_id": f"{_doc_je_prefix(doc_id)}fin:rate"})
+        entry_id = f"{_doc_je_prefix(doc_id)}fin:rate"
+        entry = await session.get(Projection, {"company_id": company_id, "entity_id": entry_id})
         day = str(((entry.state or {}).get("ts") if entry else None) or "")[:10]
-        if day:
-            out[doc_id] = (day, old)
+        if not day:
+            continue
+        issues = [_issue_weights(doc_id, row) for row in await _doc_auto_jes(session, company_id, doc_id)]
+        out[doc_id] = Restatement(day, old, entry_id, tuple(w for weights in issues if weights and weights[0][0] < day
+                                                            for w in weights))
     return out
 
 

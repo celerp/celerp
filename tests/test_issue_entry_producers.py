@@ -12,7 +12,9 @@ locked row: a document issued in a locked period cannot go back to draft.
 Oracle, from the documents' own amounts: per quarter, the weight issue_postings gives the
 subject document, the base box 31A or 45A lists there, and, once filed, the filed quarter's
 figures stay what they were when it was filed, the rate true-up included: its entry is dated in
-the open quarter and lists there what it moves on a box."""
+the open quarter, which lists the re-rate's base difference for the weight the filed quarter
+listed at the replaced rate (40 EUR at 1.1 less at 1.3, 8.00), so the two quarters add up to what
+the open row lists in one."""
 from __future__ import annotations
 
 import pytest
@@ -128,14 +130,16 @@ _ROWS = {
     "fin-restore": (_p_fin, "restore", "31A", 100.0, 0.0),
     "fin-cycle": (_p_cycle, None, "31A", 100.0, None),
     "fin-cycle-restore": (_p_cycle, "restore", "31A", 100.0, 0.0),
-    # The invoice's 110.00 less the credit note's 40 EUR at 1.1. The true-up moves no base.
-    "fin-rate-trueup": ("rate", "true-up", "31A", 66.0, 0.0),
+    # The invoice's 110.00 less the credit note's 40 EUR at 1.1. Filed first at 1.3 (58.00), the
+    # open quarter lists the re-rate's 8.00 where its true-up is dated.
+    "fin-rate-trueup": ("rate", "true-up", "31A", 66.0, 8.0),
     # Voided in the open quarter, the credit note's entry comes off as it was posted (40 at 1.3,
-    # 52.00) and its restore is issued at the rate the note now carries (1.1, 44.00).
+    # 52.00) and its restore is issued at the rate the note now carries (1.1, 44.00): the 8.00
+    # the open quarter lists is the re-rate's, listed once.
     "fin-rate-restore": ("rate", "true-up-restore", "31A", 66.0, 8.0),
     # The invoice's finalize settles the note. Filed first, the open quarter lists the invoice again
-    # (110.00) and the true-up moves no base.
-    "fin-rate-finalize": ("rate-draft", "finalize", "31A", 66.0, 110.0),
+    # (110.00) and the re-rate's 8.00.
+    "fin-rate-finalize": ("rate-draft", "finalize", "31A", 66.0, 118.0),
     "bill": (_p_bill, None, "45A", 50.0, None),
     "bill-restore": (_p_bill, "restore", "45A", 50.0, 0.0),
     "imported": ("imported", None, "31A", 100.0, None),
