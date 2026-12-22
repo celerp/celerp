@@ -405,7 +405,7 @@ def occurrences(amounts) -> Decimal | None:
     """A repeatable amount read as all its occurrences (a line's allowances BG-27, or its
     charges BG-28): their sum, None when the file states none."""
     amounts = list(amounts)
-    return sum(amounts, ZERO) if amounts else None
+    return money_total(amounts) if amounts else None
 
 
 def qualified(elements: list, chosen):
