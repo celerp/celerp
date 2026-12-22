@@ -1328,6 +1328,28 @@ async def draft_boundary(session: AsyncSession, entry: LedgerEntry, transition: 
                          day=await entry_day(session, entry.company_id, (entry.data or {}).get("ts")))
 
 
+# The entries that book one lot's own value with no document behind them, by the kind
+# their id names: je:auto:<lot>:<kind>:<event id>.
+LOT_ENTRY_KINDS = ("value-changed", "made-available", "returned-to-draft")
+
+
+def lot_entry_id(item_id: str, kind: str, event_id) -> str:
+    """The id of the entry booking ``kind`` (LOT_ENTRY_KINDS) of lot ``item_id`` for event ``event_id``."""
+    return f"je:auto:{item_id}:{kind}:{event_id}"
+
+
+def lot_of_entry(je_id: str) -> str | None:
+    """The lot a lot_entry_id names, else None. Entries booked before their metadata named
+    the item are traced to it through this."""
+    if not je_id.startswith("je:auto:"):
+        return None
+    for kind in LOT_ENTRY_KINDS:
+        lot, found, event_id = je_id.removeprefix("je:auto:").rpartition(f":{kind}:")
+        if found and lot and event_id:
+            return lot
+    return None
+
+
 async def book_draft_boundary(session: AsyncSession, entry: LedgerEntry, move: DraftBoundary) -> None:
     """Record and book a lot's move between draft and stock (draft_boundary), in the
     same transaction as the event that moved it."""
@@ -1336,9 +1358,9 @@ async def book_draft_boundary(session: AsyncSession, entry: LedgerEntry, move: D
     kind = "made-available" if move.made_available else "returned-to-draft"
     await post_opening_stock_delta(
         session, entry.company_id, {move.code: move.value}, onto_books=move.made_available,
-        je_id=f"je:auto:{entry.entity_id}:{kind}:{entry.id}", idem=f"draft-stock:{entry.id}",
+        je_id=lot_entry_id(entry.entity_id, kind, entry.id), idem=f"draft-stock:{entry.id}",
         memo="Opening stock made available" if move.made_available else "Opening stock returned to draft",
-        metadata={"trigger": f"item.{kind}"}, actor_id=entry.actor_id, day=move.day)
+        metadata={"trigger": f"item.{kind}", "item_id": entry.entity_id}, actor_id=entry.actor_id, day=move.day)
 
 
 async def post_opening_stock_delta(session: AsyncSession, company_id, values: dict[str, Decimal], *,
@@ -1511,8 +1533,8 @@ async def book_value_change(session: AsyncSession, entry: LedgerEntry, change: V
         await _record(session, entry.company_id, entry.entity_id, change.code, "value changed", entry.actor_id)
     await book_lot_value(
         session, entry.company_id, entry.actor_id, change.code, change.delta, corrected=change.corrected,
-        je_id=f"je:auto:{entry.entity_id}:value-changed:{entry.id}", idem=f"lot-value:{entry.id}",
-        day=change.day, metadata={"trigger": "item.value-changed", "event": entry.event_type})
+        je_id=lot_entry_id(entry.entity_id, "value-changed", entry.id), idem=f"lot-value:{entry.id}",
+        day=change.day, metadata={"trigger": "item.value-changed", "event": entry.event_type, "item_id": entry.entity_id})
 
 
 async def book_lot_value(session: AsyncSession, company_id, actor_id, code: str, delta: Decimal, *,

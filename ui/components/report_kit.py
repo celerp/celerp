@@ -205,6 +205,22 @@ def journal_totals(data: dict, currency: str | None = None, *,
                         **({"hx_swap_oob": "true"} if oob else {}))
 
 
+def source_href(source: dict, day: str = "") -> str:
+    """Where a ledger or journal line's ``source`` (as the accounting API names it) opens:
+    its document, its module record, its item, or the journal narrowed to that one entry
+    on its day."""
+    kind, source_id = source.get("kind"), source.get("id") or ""
+    if kind == "doc":
+        return f"/docs/{source_id}"
+    if kind == "item":
+        return f"/inventory/{source_id}"
+    if kind == "module":
+        return source.get("href") or ""
+    if kind == "entry":
+        return href("/accounting", [("q", source_id), ("from", day), ("to", day)])
+    return ""
+
+
 def je_source_label(entry: dict, csv_export: bool = False) -> str:
     """Source label for a journal entry without a source document, keyed off je_type.
 

@@ -21,7 +21,7 @@ from fasthtml.common import *
 
 from celerp.services.money import EXCHANGE_RATE_DP, to_decimal
 from ui.components.report_kit import (
-    fname_date, fx_line_amounts, href, je_source_label, period_subtitle,
+    fname_date, fx_line_amounts, href, je_source_label, period_subtitle, source_href,
 )
 from ui.components.shell import refusal_fix, toast_header
 from ui.components.table import EMPTY, bulk_toolbar, select_all_th, fmt_money, period_empty_note
@@ -153,17 +153,17 @@ def journal_rows(data: dict, *, items: bool, newest_first: bool = True) -> list[
     out: list[dict] = []
     entries = list(data.get("entries", []))
     for entry in reversed(entries) if newest_first else entries:
-        source = entry.get("source_doc") or {}
-        module = entry.get("module_source") or {}
+        source = entry.get("source") or {}
+        # An entry that is its own source is named by its kind: linking a journal row
+        # to the same journal row leads nowhere.
+        named = source.get("kind") in ("doc", "module", "item")
+        ts = str(entry.get("ts") or "")[:10]
         shared = {
-            "ts": str(entry.get("ts") or "")[:10],
+            "ts": ts,
             "je_id": entry.get("je_id", ""),
-            "doc_id": source.get("doc_id", ""),
-            "href": module.get("href", ""),
-            "source": (source.get("doc_ref") or source.get("doc_id") or module.get("label")
-                       or je_source_label(entry)),
-            "source_csv": (source.get("doc_ref") or source.get("doc_id") or module.get("label")
-                           or je_source_label(entry, csv_export=True)),
+            "href": source_href(source, ts) if named else "",
+            "source": source.get("label") if named else je_source_label(entry),
+            "source_csv": source.get("label") if named else je_source_label(entry, csv_export=True),
             "memo": entry.get("memo", ""),
             "status": entry.get("status"),
             "items_status": entry.get("items_status"),
@@ -197,9 +197,7 @@ def _row(cells: list, row: dict, *, data_row: bool = False) -> FT:
 
 
 def _source_cell(row: dict):
-    """The source document or module record, linked when the books still hold it."""
-    if row.get("doc_id"):
-        return A(row["source"], href=f"/docs/{row['doc_id']}", cls="drilldown-link")
+    """The source document, module record or item, linked when it has a page."""
     if row.get("href"):
         return A(row["source"], href=safe_url(row["href"]), cls="drilldown-link")
     return row["source"]

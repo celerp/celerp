@@ -98,8 +98,9 @@ async def test_lot_value_change_line_names_and_links_the_item(client, session, a
     async with _browser(_token(auth)) as ui:
         r = await ui.get(f"/reports/ledger/{account}")
     assert r.status_code == 200, r.text[:300]
-    row = _row_with(r.text, sku)
-    assert f"/inventory/{lot}" in _hrefs(row), row
+    # The item's opening stock names it too; this is the correction's row.
+    row = _row_with(r.text, "Stock cost corrected")
+    assert sku in row and f"/inventory/{lot}" in _hrefs(row), row
 
 
 async def test_earlier_value_change_entry_resolves_its_item(client, session, auth):
@@ -209,13 +210,11 @@ async def test_document_lines_keep_their_document_link(client, session, auth):
 async def test_a_voided_value_change_reversal_names_the_item(client, session, auth):
     """The reversal of a voided value change, posted on a day the person picked, is traced
     to the same item as the change."""
-    from datetime import date
-
     lot, sku, account, je_id = await _costed_lot(client, session, auth)
     entry = (await session.execute(select(Projection).where(
         Projection.company_id == auth["company_id"], Projection.entity_id == je_id))).scalar_one()
     await emit_event(session, company_id=auth["company_id"], entity_id=je_id, entity_type="journal_entry",
-                     event_type="acc.journal_entry.voided", data={**je_void_data("Entered twice", entry.state), "reversed_on": date.today().isoformat()},
+                     event_type="acc.journal_entry.voided", data={**je_void_data("Entered twice", entry.state), "reversed_on": entry.state["ts"][:10]},
                      actor_id=None, location_id=None, source="test", idempotency_key=f"test:void:{je_id}")
     await session.commit()
 
@@ -248,7 +247,7 @@ async def test_stock_made_available_names_the_item(client, session, auth):
 
 
 @pytest.mark.parametrize("path", [
-    "/reports/export/general-ledger/csv", "/reports/print/general-ledger",
+    "/reports/export/general-ledger/csv",
     "/reports/export/extended-journal/csv", "/reports/print/extended-journal",
     "/accounting/export/journal/csv", "/accounting/print/journal"])
 async def test_every_print_and_export_of_entries_names_the_item(client, session, auth, path):

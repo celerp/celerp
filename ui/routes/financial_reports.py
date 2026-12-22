@@ -31,7 +31,7 @@ from ui.components.journal import (
 )
 from ui.components.report_kit import (
     action_bar, csv_amount, csv_response, date_params, fname_date, href, journal_totals,
-    period_subtitle, plain_error_response, print_shell, report_header, totals_chips,
+    period_subtitle, plain_error_response, print_shell, report_header, source_href, totals_chips,
 )
 from ui.config import get_token as _token
 from ui.i18n import t, get_lang
@@ -491,6 +491,7 @@ def _ledger_rows(data: dict) -> list[dict]:
             "date": l.get("date", ""),
             "doc_id": l.get("doc_id"),
             "doc_ref": l.get("doc_ref"),
+            "source": l.get("source"),
             "kind": l.get("memo", ""),
             "debit": l.get("debit", 0),
             "credit": l.get("credit", 0),
@@ -769,9 +770,10 @@ def _soa_table(data: dict, currency: str | None = None,
         _bal_cell(data.get("opening_balance", 0)),
     )]
     for row in data.get("rows", []):
-        ref = row.get("doc_ref") or row.get("doc_id") or "--"
-        ref_cell = (A(ref, href=f"/docs/{row['doc_id']}", cls="drilldown-link")
-                    if row.get("doc_id") else ref)
+        source = row.get("source") or {}
+        ref = source.get("label") or "--"
+        target = source_href(source, row.get("date", ""))
+        ref_cell = A(ref, href=safe_url(target), cls="drilldown-link") if target else ref
         rows.append(Tr(
             Td(row.get("date", ""), cls="cell--mono"),
             Td(ref_cell),
