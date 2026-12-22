@@ -7,7 +7,8 @@ from decimal import Decimal
 from xml.etree.ElementTree import Element, SubElement, register_namespace, tostring
 
 from celerp.exchange.en16931 import (CREDIT_NOTE, ZERO, AllowanceCharge, Invoice, Line, Party, TaxSubtotal,
-                                     Unreadable, amount, mandatory, number, occurrences, parse, qualified)
+                                     Unreadable, amount, indicator, mandatory, number, occurrences, parse,
+                                     qualified)
 
 _CBC = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
 _CAC = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
@@ -140,7 +141,7 @@ def _read_party(root: Element, tag: str) -> Party:
 
 def _read_allowance(el: Element, terms: tuple[str, str, str]) -> tuple[bool, Decimal, str, Decimal]:
     category = _find(el, "cac:TaxCategory")
-    return (_text(el, "cbc:ChargeIndicator") == "true", _money(el, "cbc:Amount", terms[0]),
+    return (indicator(_text(el, "cbc:ChargeIndicator"), "ChargeIndicator"), _money(el, "cbc:Amount", terms[0]),
             _text(category, "cbc:ID") or "", _money(category, "cbc:Percent", terms[2], ZERO))
 
 

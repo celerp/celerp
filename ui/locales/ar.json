@@ -9942,6 +9942,7 @@
   "exchange.unreadable.not_number": "{term} ليس رقمًا.",
   "exchange.unreadable.past_money_limit": "{term} أكبر من أي مبلغ يمكن تسجيله.",
   "exchange.unreadable.not_date": "{term} ليس تاريخًا بصيغة (YYYY-MM-DD).",
+  "exchange.unreadable.not_indicator": "{term} قيمته \"{value}\"، ويجب أن تكون true أو false أو 1 أو 0.",
   "exchange.unreadable.mismatch": "قيمة {term} هي {stated}، لكن {what} {computed}.",
   "exchange.unreadable.too_long": "يتجاوز طول {term} الحد البالغ {max} حرفًا.",
   "exchange.unreadable.type_code": "قيمة BT-3 هي {code}: لا تُستورد إلا الفواتير (380) أو إشعارات الدائن (381).",

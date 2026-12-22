@@ -9942,6 +9942,7 @@
   "exchange.unreadable.not_number": "{term} は数値ではありません。",
   "exchange.unreadable.past_money_limit": "{term} は記録できる金額の上限を超えています。",
   "exchange.unreadable.not_date": "{term} は日付（YYYY-MM-DD）ではありません。",
+  "exchange.unreadable.not_indicator": "{term} が「{value}」です。true、false、1、0 のいずれかである必要があります。",
   "exchange.unreadable.mismatch": "{term} は {stated} ですが、{what} {computed} です。",
   "exchange.unreadable.too_long": "{term} が {max} 文字を超えています。",
   "exchange.unreadable.type_code": "BT-3 は {code} です。取り込めるのは請求書 (380) またはクレジットメモ (381) のみです。",

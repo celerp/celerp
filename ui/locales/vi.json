@@ -9942,6 +9942,7 @@
   "exchange.unreadable.not_number": "{term} không phải là số.",
   "exchange.unreadable.past_money_limit": "{term} lớn hơn mọi số tiền có thể ghi nhận.",
   "exchange.unreadable.not_date": "{term} không phải là ngày (YYYY-MM-DD).",
+  "exchange.unreadable.not_indicator": "{term} là \"{value}\": giá trị phải là true, false, 1 hoặc 0.",
   "exchange.unreadable.mismatch": "{term} có giá trị {stated}, nhưng {what} {computed}.",
   "exchange.unreadable.too_long": "{term} dài hơn {max} ký tự.",
   "exchange.unreadable.type_code": "BT-3 là {code}: chỉ nhập hóa đơn (380) hoặc phiếu ghi có (381).",

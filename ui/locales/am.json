@@ -9942,6 +9942,7 @@
   "exchange.unreadable.not_number": "{term} ቁጥር አይደለም።",
   "exchange.unreadable.past_money_limit": "{term} ሊመዘገብ ከሚችል ከማንኛውም መጠን ይበልጣል።",
   "exchange.unreadable.not_date": "{term} በYYYY-MM-DD ቅርጸት ያለ ቀን አይደለም።",
+  "exchange.unreadable.not_indicator": "{term} \"{value}\" ነው፤ true፣ false፣ 1 ወይም 0 መሆን አለበት።",
   "exchange.unreadable.mismatch": "የ{term} እሴት {stated} ነው፣ ነገር ግን {what} {computed} ነው።",
   "exchange.unreadable.too_long": "{term} ከ{max} ቁምፊዎች በላይ ነው።",
   "exchange.unreadable.type_code": "BT-3 የሚያሳየው {code} ነው፤ የሚገቡት የክፍያ መጠየቂያ ሰነዶች (380) ወይም የክሬዲት ማስታወሻዎች (381) ብቻ ናቸው።",

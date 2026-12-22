@@ -9942,6 +9942,7 @@
   "exchange.unreadable.not_number": "{term} ไม่ใช่ตัวเลข",
   "exchange.unreadable.past_money_limit": "{term} มีค่ามากเกินกว่าจำนวนเงินที่บันทึกได้",
   "exchange.unreadable.not_date": "{term} ไม่ใช่วันที่ในรูปแบบ YYYY-MM-DD",
+  "exchange.unreadable.not_indicator": "{term} เป็น \"{value}\" ค่าต้องเป็น true, false, 1 หรือ 0 เท่านั้น",
   "exchange.unreadable.mismatch": "{term} มีค่า {stated} แต่{what} {computed}",
   "exchange.unreadable.too_long": "{term} ยาวเกิน {max} อักขระ",
   "exchange.unreadable.type_code": "BT-3 มีค่า {code}: นำเข้าได้เฉพาะใบแจ้งหนี้ (380) หรือใบลดหนี้ (381) เท่านั้น",

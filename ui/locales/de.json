@@ -9942,6 +9942,7 @@
   "exchange.unreadable.not_number": "{term} ist keine Zahl.",
   "exchange.unreadable.past_money_limit": "{term} ist größer als jeder Betrag, der erfasst werden kann.",
   "exchange.unreadable.not_date": "{term} ist kein Datum (YYYY-MM-DD).",
+  "exchange.unreadable.not_indicator": "{term} ist \"{value}\": zulässig sind nur true, false, 1 oder 0.",
   "exchange.unreadable.mismatch": "{term} ist {stated}, aber {what} {computed}.",
   "exchange.unreadable.too_long": "{term} ist länger als {max} Zeichen.",
   "exchange.unreadable.type_code": "BT-3 ist {code}: Es werden nur Rechnungen (380) oder Gutschriften (381) importiert.",

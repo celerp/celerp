@@ -9942,6 +9942,7 @@
   "exchange.unreadable.not_number": "{term} bukan angka.",
   "exchange.unreadable.past_money_limit": "{term} lebih besar dari jumlah apa pun yang dapat dicatat.",
   "exchange.unreadable.not_date": "{term} bukan tanggal (YYYY-MM-DD).",
+  "exchange.unreadable.not_indicator": "{term} bernilai \"{value}\": nilainya harus true, false, 1, atau 0.",
   "exchange.unreadable.mismatch": "{term} bernilai {stated}, tetapi {what} {computed}.",
   "exchange.unreadable.too_long": "{term} melebihi {max} karakter.",
   "exchange.unreadable.type_code": "BT-3 bernilai {code}: hanya faktur (380) atau nota kredit (381) yang dapat diimpor.",

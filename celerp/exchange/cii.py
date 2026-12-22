@@ -7,7 +7,7 @@ from decimal import Decimal
 from xml.etree.ElementTree import Element, SubElement, register_namespace, tostring
 
 from celerp.exchange.en16931 import (ZERO, AllowanceCharge, Invoice, Line, Party, TaxSubtotal, Unreadable, amount,
-                                     mandatory, number, occurrences, parse, qualified)
+                                     indicator, mandatory, number, occurrences, parse, qualified)
 
 _RSM = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
 _RAM = "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"
@@ -133,7 +133,8 @@ def _iso(text: str | None) -> str | None:
 
 def _read_allowance(el: Element) -> tuple[bool, Decimal, str, Decimal]:
     tax = el.find(_q("ram:CategoryTradeTax"))
-    return (_text(el, "ram:ChargeIndicator/udt:Indicator") == "true", _money(el, "ram:ActualAmount", "BT-92"),
+    return (indicator(_text(el, "ram:ChargeIndicator/udt:Indicator"), "ChargeIndicator"),
+            _money(el, "ram:ActualAmount", "BT-92"),
             _text(tax, "ram:CategoryCode") or "", _money(tax, "ram:RateApplicablePercent", "BT-96", ZERO))
 
 

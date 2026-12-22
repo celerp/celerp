@@ -9942,6 +9942,7 @@
   "exchange.unreadable.not_number": "{term} no es un número.",
   "exchange.unreadable.past_money_limit": "{term} es mayor que cualquier importe que se pueda registrar.",
   "exchange.unreadable.not_date": "{term} no es una fecha válida (YYYY-MM-DD).",
+  "exchange.unreadable.not_indicator": "{term} es \"{value}\": debe ser true, false, 1 o 0.",
   "exchange.unreadable.mismatch": "{term} es {stated}, pero {what} {computed}.",
   "exchange.unreadable.too_long": "{term} supera los {max} caracteres.",
   "exchange.unreadable.type_code": "BT-3 es {code}: solo se importan facturas (380) o notas de crédito (381).",

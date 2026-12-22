@@ -408,6 +408,19 @@ def occurrences(amounts) -> Decimal | None:
     return money_total(amounts) if amounts else None
 
 
+_XSD_BOOLEAN = {"true": True, "1": True, "false": False, "0": False}
+
+
+def indicator(text: str | None, term: str) -> bool:
+    """A received xsd:boolean (an allowance or charge's ChargeIndicator): "true" or "1", "false"
+    or "0"; one that is missing or any other value raises Unreadable naming ``term``."""
+    if text is None or text == "":
+        raise Unreadable("missing", term=term)
+    if text not in _XSD_BOOLEAN:
+        raise Unreadable("not_indicator", term=term, value=text[:20])
+    return _XSD_BOOLEAN[text]
+
+
 def qualified(elements: list, chosen):
     """Of the occurrences of an element EN 16931 tells apart by a qualifier, the one ``chosen``
     names whatever their order (the tax total in the document currency, BT-110, beside the one

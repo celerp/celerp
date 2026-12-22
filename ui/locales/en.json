@@ -9627,6 +9627,7 @@
   "exchange.unreadable.not_number": "{term} is not a number.",
   "exchange.unreadable.past_money_limit": "{term} is larger than any amount that can be recorded.",
   "exchange.unreadable.not_date": "{term} is not a date (YYYY-MM-DD).",
+  "exchange.unreadable.not_indicator": "{term} is \"{value}\": it must be true, false, 1 or 0.",
   "exchange.unreadable.mismatch": "{term} is {stated} but {what} {computed}.",
   "exchange.unreadable.too_long": "{term} is longer than {max} characters.",
   "exchange.unreadable.type_code": "BT-3 is {code}: only an invoice (380) or a credit memo (381) is imported.",
