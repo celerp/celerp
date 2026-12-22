@@ -158,12 +158,37 @@ async def test_cost_cell_shows_warning_with_save_anyway_and_cancel(client, sessi
         assert "cell-error" in r.text and "cell--error" in r.text
         confirm = _confirm_vals(r.text)
         assert confirm, r.text[:600]
-        assert 'data-cancel' in r.text or 'hx-get="/api/items/' in r.text, r.text[:600]
+        restore = f"/api/items/{lot}/field/cost_price_total/display"
+        assert re.search(rf'<button[^>]*data-cancel="1"[^>]*hx-get="{re.escape(restore)}"', r.text) or re.search(
+            rf'<button[^>]*hx-get="{re.escape(restore)}"[^>]*data-cancel="1"', r.text), r.text[:600]
+        assert (await ui.get(restore)).status_code == 200
 
         r = await ui.patch(f"/api/items/{lot}/field/cost_price_total", data={"value": "12250000", **confirm[0]})
 
     assert r.status_code == 200, r.text[:300]
     assert float((await _state(session, auth, lot))["cost_total"]) == 12_250_000.0
+
+
+async def test_a_jump_with_no_editor_to_reopen_shows_only_the_reason(client, session, auth):
+    """When the cell's editor cannot be rebuilt after the refusal, the reason is shown on its
+    own: a Save anyway there would have no editor to resend from."""
+    from unittest.mock import AsyncMock, patch as mock
+
+    from ui.api_client import APIError
+
+    lot = await _item(client, auth, 12_250.0)
+
+    async with _browser(_token(auth)) as ui:
+        with mock("ui.api_client.get_locations", AsyncMock(side_effect=APIError(503, "Locations unavailable"))):
+            r = await ui.patch(f"/api/items/{lot}/field/cost_price_total", data={"value": "12250000"})
+
+    assert r.status_code == 200, r.text[:300]
+    from html import unescape
+
+    from ui.i18n import t
+
+    assert t(JUMP) in unescape(r.text) and "cell-error" in r.text and not _confirm_vals(r.text), r.text[:600]
+    assert float((await _state(session, auth, lot))["cost_total"]) == 12_250.0
 
 
 def _confirm_vals(html: str) -> list[dict]:
