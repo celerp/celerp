@@ -41,8 +41,8 @@ async def _company(client, session):
     items = items.get("items", items) if isinstance(items, dict) else items
     assert items, "the registered company carries demo items"
     item_id = items[0]["id"]
-    r = await client.post(f"/items/{item_id}/price", json={"price_type": "cost_price", "new_price": _COST_BEFORE},
-                          headers=owner)
+    r = await client.post(f"/items/{item_id}/price", json={"price_type": "cost_price", "new_price": _COST_BEFORE,
+                                                                 "confirm_value_jump": True}, headers=owner)
     assert r.status_code == 200, r.text
     r = await client.post(f"/items/{item_id}/price", json={"price_type": "cost_price", "new_price": _COST_NOW},
                           headers=owner)
