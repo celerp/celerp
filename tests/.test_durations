@@ -42410,5 +42410,13 @@
     "tests/test_received_identity.py::test_a_shared_bundle_lands_on_the_record_of_its_document[bundle-other-document]": 0.15115742303896695,
     "tests/test_received_identity.py::test_a_shared_bundle_lands_on_the_record_of_its_document[bundle-same-document-resent]": 0.1628810300026089,
     "tests/test_issue_entry_producers.py::test_every_issue_namespace_producer_lists_the_document_once[fin-rate-finalize-locked]": 1.880793156917207,
-    "tests/test_issue_entry_producers.py::test_every_issue_namespace_producer_lists_the_document_once[fin-rate-finalize-open]": 0.7899069188861176
+    "tests/test_issue_entry_producers.py::test_every_issue_namespace_producer_lists_the_document_once[fin-rate-finalize-open]": 0.7899069188861176,
+    "tests/test_filed_quarter_rerate_series.py::test_a_rerated_credit_note_adds_up_over_the_quarters[filed-control-same-rate]": 1.6821388261159882,
+    "tests/test_filed_quarter_rerate_series.py::test_a_rerated_credit_note_adds_up_over_the_quarters[filed-rerate-at-invoice-finalize]": 0.8635801001219079,
+    "tests/test_filed_quarter_rerate_series.py::test_a_rerated_credit_note_adds_up_over_the_quarters[filed-rerate-void-restore]": 1.0491428520763293,
+    "tests/test_filed_quarter_rerate_series.py::test_a_rerated_credit_note_adds_up_over_the_quarters[filed-rerate]": 0.6857228908920661,
+    "tests/test_filed_quarter_rerate_series.py::test_a_rerated_credit_note_adds_up_over_the_quarters[open-control-same-rate]": 0.48824299592524767,
+    "tests/test_filed_quarter_rerate_series.py::test_a_rerated_credit_note_adds_up_over_the_quarters[open-rerate-at-invoice-finalize]": 0.6498780130641535,
+    "tests/test_filed_quarter_rerate_series.py::test_a_rerated_credit_note_adds_up_over_the_quarters[open-rerate-void-restore]": 0.7823167629539967,
+    "tests/test_filed_quarter_rerate_series.py::test_a_rerated_credit_note_adds_up_over_the_quarters[open-rerate]": 0.5061712909955531
 }
