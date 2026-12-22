@@ -361,8 +361,8 @@ def _rerated(doc_id: str, doc: dict, restated, ret: Return, marks: dict, cur: st
     together what one unfiled period holding the same entries lists."""
     if restated is None or ret.end < restated.day:
         return []
-    listed = sum(w for day, w in restated.carried if day < ret.start) if ret.start <= restated.day else 0
-    here = sum(w for day, w in restated.carried if ret.start <= day <= ret.end)
+    listed = sum(weight for day, weight in restated.carried if day < ret.start) if ret.start <= restated.day else 0
+    here = sum(weight for day, weight in restated.carried if ret.start <= day <= ret.end)
     if not listed and not here:
         return []
     rows = _rows(doc_id, doc, ret, marks, Decimal(1), {})[0]
