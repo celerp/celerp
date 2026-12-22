@@ -4,22 +4,25 @@ entries and their reversals weigh it 1 in all, and an entry that only restates o
 credit note's rate true-up, fin:rate, and its restore) weighs nothing.
 
 Decision table: rows are the producers the namespace holds (a finalize entry fin, a later finalize
-cycle fin:<n>, the credit note rate true-up fin:rate, a bill's entry bill, the entry an imported
-document carries, and the unvoid restore of each), each with the issue period open, or filed
-(locked) before the producer's later entry, which is then dated in the open quarter. A later
-finalize cycle has no locked row: a document issued in a locked period cannot go back to draft.
+cycle fin:<n>, the credit note rate true-up fin:rate, from the settlement run on its own or by
+the invoice's finalize, a bill's entry bill, the entry an imported document carries, and the
+unvoid restore of each), each with the issue period open, or filed (locked) before the
+producer's later entry, which is then dated in the open quarter. A later finalize cycle has no
+locked row: a document issued in a locked period cannot go back to draft.
 Oracle, from the documents' own amounts: per quarter, the weight issue_postings gives the
 subject document, the base box 31A or 45A lists there, and, once filed, the filed quarter's
-figures stay what they were when it was filed."""
+figures stay what they were when it was filed, the rate true-up included: its entry is dated in
+the open quarter and lists there what it moves on a box."""
 from __future__ import annotations
 
 import pytest
 
+from celerp.models.projections import Projection
 from celerp.services import auto_je
 from l10n_compliance_support import zz_modules  # noqa: F401
 from tax_money_support import doc, finalized, line, ok, patch_doc, post
 from test_cost_restatement import _state
-from test_legacy_credit_note_edges import _raw
+from test_legacy_credit_note_edges import _back_to_draft, _raw
 from test_l10n_tax_returns import _file, _ph, _prepare, _quarter, day, period
 
 _RTYPE = "2550Q"
@@ -46,6 +49,32 @@ async def _rate_note(client, session, auth, c, on: str) -> tuple[str, str]:
     await session.commit()
     await _raw(session, auth, cn, "doc.finalized")
     return inv["id"], cn
+
+
+async def _legacy_note(client, session, auth, c, on: str) -> tuple[str, str]:
+    """The rate note an earlier release recorded as reducing its invoice, the invoice then back in
+    draft: the settlement waits for the invoice's finalize (celerp_docs.routes, finalize)."""
+    inv, cn = await _rate_note(client, session, auth, c, on)
+    st, note = await _state(session, auth, inv), await _state(session, auth, cn)
+    await _raw(session, auth, inv, "doc.updated",
+               {"fields_changed": {"amount_outstanding": {"old": st["amount_outstanding"],
+                                                          "new": st["amount_outstanding"] - note["total"]}}},
+               source_credit_note=cn)
+    await _back_to_draft(session, auth, inv)
+    return inv, cn
+
+
+async def _issue_again(client, auth, doc_id: str) -> None:
+    """The invoice issued again in the open quarter, which settles its earlier credit note."""
+    ok(await patch_doc(client, auth, doc_id, "issue_date", day(0, 0)))
+    ok(await post(client, auth, f"/docs/{doc_id}/finalize"))
+
+
+async def _restated_on(session, auth, cn: str) -> str:
+    """The day the credit note's rate true-up entry is dated on."""
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": f"je:auto:{cn}:fin:rate"})
+    assert row is not None, "no rate true-up entry"
+    return str(row.state.get("ts"))[:10]
 
 
 async def _void_restore(client, auth, doc_id: str) -> None:
@@ -104,17 +133,16 @@ _ROWS = {
     # Voided in the open quarter, the credit note's entry comes off as it was posted (40 at 1.3,
     # 52.00) and its restore is issued at the rate the note now carries (1.1, 44.00).
     "fin-rate-restore": ("rate", "true-up-restore", "31A", 66.0, 8.0),
+    # The invoice's finalize settles the note. Filed first, the open quarter lists the invoice again
+    # (110.00) and the true-up moves no base.
+    "fin-rate-finalize": ("rate-draft", "finalize", "31A", 66.0, 110.0),
     "bill": (_p_bill, None, "45A", 50.0, None),
     "bill-restore": (_p_bill, "restore", "45A", 50.0, 0.0),
     "imported": ("imported", None, "31A", 100.0, None),
 }
 _CELLS = [(row, locked) for row, (*_, after_lock) in _ROWS.items() for locked in (False, True)[:1 + (after_lock is not None)]]
-# A posted document's return base is read at its current rate, and the legacy settlement rewrites
-# a credit note's rate after its quarter was filed: the filed base moves (58.00 re-prepares as 66.00).
-_FILED_BASE_RERATE = pytest.mark.xfail(strict=True, reason="a filed quarter's base follows a credit note re-rated after the filing")
-_XFAIL = {("fin-rate-trueup", True): _FILED_BASE_RERATE, ("fin-rate-restore", True): _FILED_BASE_RERATE}
-_PARAMS = [pytest.param(r, k, id=f"{r}-{'locked' if k else 'open'}", marks=[_XFAIL[r, k]] if (r, k) in _XFAIL else [])
-           for r, k in _CELLS]
+_PARAMS = [pytest.param(r, k, id=f"{r}-{'locked' if k else 'open'}") for r, k in _CELLS]
+_RATE_STEPS = ("true-up", "true-up-restore", "finalize")
 
 
 def _weights(postings: dict, doc_id: str, offset: int) -> int:
@@ -139,6 +167,8 @@ async def test_every_issue_namespace_producer_lists_the_document_once(client, se
     invoice = None
     if issue == "rate":
         invoice, subject = await _rate_note(client, session, auth, c, on)
+    elif issue == "rate-draft":
+        invoice, subject = await _legacy_note(client, session, auth, c, on)
     elif issue == "imported":
         subject = await _import_invoice(client, session, auth, c, on)
     else:
@@ -149,6 +179,8 @@ async def test_every_issue_namespace_producer_lists_the_document_once(client, se
         ok(await _file(client, auth, _RTYPE, old, filed["digest"]))
     if later in ("true-up", "true-up-restore"):
         await _true_up(session, auth, subject, invoice)
+    if later == "finalize":
+        await _issue_again(client, auth, invoice)
     if later in ("restore", "true-up-restore"):
         await _void_restore(client, auth, subject)
     session.expire_all()
@@ -161,4 +193,7 @@ async def test_every_issue_namespace_producer_lists_the_document_once(client, se
         assert sum(w for _, w in postings[invoice]) == 1, postings[invoice]
     if locked:
         assert _figures(before) == _figures(filed), "the filed quarter's figures moved"
+    if locked and later in _RATE_STEPS:
+        _, start, end, _ = _quarter(0)
+        assert start.isoformat() <= await _restated_on(session, auth, subject) <= end.isoformat()
     assert _base(current, box) == (after_lock if locked else base), (producer, current["boxes"])

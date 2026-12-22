@@ -336,6 +336,16 @@ def _in_flight(doc: dict, ret: Return) -> bool:
     return ret.start <= day <= ret.end
 
 
+def _as_carried(doc: dict, restated: tuple[str, object] | None, ret: Return) -> dict:
+    """The document at the rate it carried in the period. A credit note the legacy settlement
+    brought to its invoice's rate keeps the rate it replaced in every period that ends before the
+    day its rate true-up entry is dated on (auto_je.rate_restatements): a quarter filed before the
+    settlement keeps its figures, and from that day the note is read at its rate now."""
+    if restated is None or ret.end >= restated[0]:
+        return doc
+    return {**doc, "conversion_rate": restated[1]}
+
+
 def _unclassified(tax: dict) -> bool:
     return not tax.get("code_id") or not tax.get("category")
 
@@ -385,7 +395,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
     from the bank, moved to a payable, offset with the other tax account), which settles it. So
     boxes, excluded lines and settlements add up to the movement, and the rows in no box hold
     what they fall short by (_unboxed)."""
-    from celerp.services.auto_je import issue_postings, opening_held_ids
+    from celerp.services.auto_je import issue_postings, opening_held_ids, rate_restatements
     tz, cur = ret.settings.get("timezone"), ret.currency
     marks = ret.stored.get("marks") or {}
     out: tuple[list, list, list] = ([], [], [])
@@ -396,7 +406,9 @@ async def _compute(session, company_id, ret: Return) -> dict:
     docs = await _docs(session, company_id)
     held = await opening_held_ids(session, company_id)
     postings = await issue_postings(session, company_id)
+    restated = await rate_restatements(session, company_id)
     for doc_id, doc in docs.items():
+        doc = _as_carried(doc, restated.get(doc_id), ret)
         # A document the opening balances hold was issued before these books: none of its tax is here.
         record, issued = records.pop(doc_id, None), _issued(doc) and doc_id not in held
         if _in_flight(doc, ret):

@@ -4804,6 +4804,31 @@ async def issue_postings(session, company_id) -> dict[str, list[tuple[str, int]]
     return out
 
 
+async def rate_restatements(session, company_id) -> dict[str, tuple[str, object]]:
+    """By document, the day its rate true-up entry (fin:rate, true_up_credit_note_rate) is dated
+    on, posted or voided since, and the rate the legacy settlement replaced when it brought the
+    credit note to its invoice's rate (its first doc.updated with takes_invoice_rate), the one
+    change a finalized document's rate takes. A document re-rated with nothing posted at the old
+    rate has no true-up entry and is absent."""
+    from celerp.models.ledger import LedgerEntry
+    rows = (await session.execute(
+        _select(LedgerEntry).where(LedgerEntry.company_id == company_id, LedgerEntry.event_type == "doc.updated",
+                                   LedgerEntry.data["takes_invoice_rate"].as_string().isnot(None))
+        .order_by(LedgerEntry.id))).scalars().all()
+    replaced: dict[str, object] = {}
+    for row in rows:
+        change = ((row.data or {}).get("fields_changed") or {}).get("conversion_rate")
+        if (row.data or {}).get("takes_invoice_rate") and change:
+            replaced.setdefault(row.entity_id, change.get("old"))
+    out: dict[str, tuple[str, object]] = {}
+    for doc_id, old in replaced.items():
+        entry = await session.get(Projection, {"company_id": company_id, "entity_id": f"{_doc_je_prefix(doc_id)}fin:rate"})
+        day = str(((entry.state or {}).get("ts") if entry else None) or "")[:10]
+        if day:
+            out[doc_id] = (day, old)
+    return out
+
+
 async def _doc_bill_recognition_jes(session, company_id, doc_id: str) -> list[Projection]:
     """The document's own recognition entries (its finalize and bill entries), posted or not."""
     return [row for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
