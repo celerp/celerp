@@ -20,7 +20,7 @@ from sqlalchemy import select
 from celerp.models.projections import Projection
 from celerp.services.lot_origin import recorded_value
 from stock_books import assert_settled
-from test_cost_restatement import _item, _set_cost, _state
+from test_cost_restatement import _item, _merge, _set_cost, _state
 from test_list_old_rule_total_ui import _browser, _token
 from connector_test_support import connector_session  # noqa: F401
 from test_posting_roles_ingress import _items_by_sku
@@ -105,6 +105,24 @@ async def test_confirmed_change_saves_and_books_once(client, session, auth, door
     state = await _state(session, auth, lot)
     assert float(state["quantity"] if door == "adjust" else state["cost_total"]) == (1000.0 if door == "adjust" else 10_000.0)
     assert await _value_entries(session, auth, lot) == 1
+    await assert_settled(client, session, auth)
+
+
+async def test_a_confirmed_jump_carries_on_to_the_merge_result(client, session, auth):
+    """Confirming a jump on a lot that was merged confirms the same correction carried to the
+    merge result, which jumps with it, so the one confirmation saves both."""
+    a, b = await _item(client, auth, 10.0), await _item(client, auth, 50.0)
+    merged = await _merge(client, auth, [a, b])
+
+    def send(**extra):
+        return client.patch(f"/items/{a}", headers=auth["headers"], json={
+            "fields_changed": {"cost_total": {"old": None, "new": 100_000.0}}, **extra})
+
+    _stopped(await send())
+    r = await send(confirm_value_jump=True)
+
+    assert r.status_code == 200, r.text
+    assert float((await _state(session, auth, merged))["cost_total"]) == 100_050.0
     await assert_settled(client, session, auth)
 
 
