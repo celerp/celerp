@@ -923,6 +923,7 @@
   "label.max_file_size_10mb": "الحد الأقصى لحجم الملف: 10 ميجابايت",
   "label.message": "رسالة",
   "label.method": "طريقة",
+  "label.daily": "يومي",
   "label.monthly": "شهريا",
   "label.n_selected": "تم تحديد {n}",
   "label.select_rows_first": "حدد صفًا واحدًا على الأقل أولاً.",

@@ -987,6 +987,7 @@
   "label.max_file_size_10mb": "ከፍተኛ የፋይል መጠን፦ 10MB",
   "label.message": "መልዕክት",
   "label.method": "ዘዴ",
+  "label.daily": "ዕለታዊ",
   "label.monthly": "ወርሃዊ",
   "label.n_selected": "{n} ተመርጠዋል",
   "label.select_rows_first": "መጀመሪያ ቢያንስ አንድ ረድፍ ይምረጡ።",

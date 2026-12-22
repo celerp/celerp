@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import date, timedelta
-from urllib.parse import parse_qsl, quote_plus
+from urllib.parse import parse_qsl, urlencode
 
 from ui.components.icons import icon
 from fasthtml.common import *
@@ -120,83 +121,59 @@ def setup_routes(app):
 
     @app.get("/reports/sales")
     async def sales_report(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        group_by = request.query_params.get("group_by", "customer")
-        sort = request.query_params.get("sort", "amount")
-        sort_dir = request.query_params.get("dir", "desc")
-        company = await _get_company(token)
-        currency, settings = company.get("currency") or None, company.get("settings") or {}
-        date_from, date_to, preset = _parse_dates(request, company)
-        params = {"group_by": group_by}
-        if date_from:
-            params["date_from"] = date_from
-        if date_to:
-            params["date_to"] = date_to
-        header = page_header(
-            t("page.sales_report"),
-            _group_by_filter(group_by, "/reports/sales"),
-            A(t("label.back"), href="/reports", cls="btn btn--secondary"),
-        )
-        try:
-            data = await api.get_sales_report(token, params)
-        except APIError as e:
-            if e.status == 401:
-                return RedirectResponse("/login", status_code=302)
-            if e.status == 403:
-                return await _no_access_page(request, header, e, "page.sales_report")
-            data = {"lines": [], "group_by": group_by, "total": 0}
-
-        content = [
-            header,
-            _date_filter_bar("/reports/sales", date_from, date_to, preset,
-                             settings_link=PAYMENT_TERMS_URL,
-                             extra_params=f"&group_by={quote_plus(group_by)}",
-                             lang=get_lang(request)),
-            _sales_view(data, sort=sort, sort_dir=sort_dir, currency=currency, show_margin=_show_margin(request, settings)),
-        ]
-        return await _page_or_fragment(request, *content, title=page_title("page.sales_report"), nav_active="reports")
+        return await _trade_report(request, "sales")
 
     @app.get("/reports/purchases")
     async def purchases_report(request: Request):
+        return await _trade_report(request, "purchases")
+
+    async def _trade_report(request: Request, kind: str):
+        """The sales or purchases report. Every filter the user set (dates or preset, grouping,
+        period, sort) is read once here and carried by every control that reloads the page."""
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
-        group_by = request.query_params.get("group_by", "supplier")
-        sort = request.query_params.get("sort", "amount")
-        sort_dir = request.query_params.get("dir", "desc")
+        first_option, title = _TRADE_REPORTS[kind]
+        base_url = f"/reports/{kind}"
+        query = request.query_params
+        group_by = query.get("group_by", first_option)
+        sort, sort_dir = query.get("sort", "amount"), query.get("dir", "desc")
         company = await _get_company(token)
         currency, settings = company.get("currency") or None, company.get("settings") or {}
         date_from, date_to, preset = _parse_dates(request, company)
-        params = {"group_by": group_by}
-        if date_from:
-            params["date_from"] = date_from
-        if date_to:
-            params["date_to"] = date_to
+        dates = {"from": date_from, "to": date_to} if preset == "custom" else {"preset": preset}
+        grouping = {"group_by": group_by}
+        if group_by == "period":
+            grouping["period"] = query.get("period") if query.get("period") in _PERIODS else "monthly"
+        order = {"sort": sort, "dir": sort_dir}
+        params = {**grouping, "date_from": date_from, "date_to": date_to}
+        filters = [_group_by_filter(group_by, base_url, {**dates, **order}, first_option=first_option)]
+        if "period" in grouping:
+            filters.append(_period_filter(grouping["period"], base_url, {**dates, "group_by": group_by, **order}))
         header = page_header(
-            t("page.purchases_report"),
-            _group_by_filter(group_by, "/reports/purchases", first_option="supplier"),
+            t(title),
+            *filters,
             A(t("label.back"), href="/reports", cls="btn btn--secondary"),
         )
         try:
-            data = await api.get_purchases_report(token, params)
+            data = await getattr(api, f"get_{kind}_report")(token, {k: v for k, v in params.items() if v})
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             if e.status == 403:
-                return await _no_access_page(request, header, e, "page.purchases_report")
+                return await _no_access_page(request, header, e, title)
             data = {"lines": [], "group_by": group_by, "total": 0}
 
         content = [
             header,
-            _date_filter_bar("/reports/purchases", date_from, date_to, preset,
+            _date_filter_bar(base_url, date_from, date_to, preset,
                              settings_link=PAYMENT_TERMS_URL,
-                             extra_params=f"&group_by={quote_plus(group_by)}",
+                             extra_params="&" + urlencode({**grouping, **order}),
                              lang=get_lang(request)),
-            _sales_view(data, sort=sort, sort_dir=sort_dir, currency=currency, show_margin=_show_margin(request, settings)),
+            _sales_view(data, {**dates, **grouping}, sort=sort, sort_dir=sort_dir, currency=currency,
+                        show_margin=_show_margin(request, settings)),
         ]
-        return await _page_or_fragment(request, *content, title=page_title("page.purchases_report"), nav_active="reports")
+        return await _page_or_fragment(request, *content, title=page_title(title), nav_active="reports")
 
     @app.get("/reports/expiring")
     async def expiring_report(request: Request):
@@ -618,7 +595,9 @@ def _sales_view_columns(group_by: str, is_purchases: bool = False, show_margin: 
     return _strip([(t("reports.group"), "label", ""), (t("reports.count"), "count", "cell--right"), (t("label.amount"), "total", "cell--number")])
 
 
-def _sales_view(data: dict, sort: str = "amount", sort_dir: str = "desc", currency: str | None = None, show_margin: bool = True) -> FT:
+def _sales_view(data: dict, carried: dict, sort: str = "amount", sort_dir: str = "desc",
+                currency: str | None = None, show_margin: bool = True) -> FT:
+    """The report table; its sort links keep the ``carried`` filters (dates, grouping, period)."""
     raw_lines = data.get("lines", [])
     group_by = data.get("group_by", "")
     is_purchases = bool(data.get("total_spend") and not data.get("total_revenue"))
@@ -648,7 +627,7 @@ def _sales_view(data: dict, sort: str = "amount", sort_dir: str = "desc", curren
     def _th(label_txt: str, key: str) -> FT:
         nd = "asc" if (sort == key and sort_dir == "desc") else "desc"
         marker = " ▲" if (sort == key and sort_dir == "asc") else (" ▼" if sort == key else "")
-        return Th(A(f"{label_txt}{marker}", href=f"?sort={key}&dir={nd}", cls="sort-link"))
+        return Th(A(f"{label_txt}{marker}", href="?" + urlencode({**carried, "sort": key, "dir": nd}), cls="sort-link"))
 
     def _cell(l: dict, key: str, css: str) -> FT:
         val = l.get(key)
@@ -736,7 +715,29 @@ def _expiring_view(data: dict, days: int = 30, category_names: dict | None = Non
     )
 
 
-def _group_by_filter(active: str, base_url: str, first_option: str = "customer") -> FT:
+# Report kind -> (default grouping, title key).
+_TRADE_REPORTS = {"sales": ("customer", "page.sales_report"), "purchases": ("supplier", "page.purchases_report")}
+_PERIODS = ("daily", "weekly", "monthly")
+
+
+def _report_select(name: str, options: list[tuple[str, str]], active: str, base_url: str, carried: dict) -> FT:
+    """A report filter that reloads the report on change, sending its own value and the
+    ``carried`` filters the user set elsewhere on the page."""
+    return Select(
+        *[Option(label, value=value, selected=(value == active)) for value, label in options],
+        name=name,
+        hx_get=base_url,
+        hx_trigger="change",
+        hx_target="#main-content",
+        hx_swap="outerHTML",
+        hx_include="this",
+        hx_vals=json.dumps(carried),
+        hx_push_url="true",
+        cls="filter-select",
+    )
+
+
+def _group_by_filter(active: str, base_url: str, carried: dict, first_option: str = "customer") -> FT:
     options_map = {
         "customer": ["customer", "item", "period", "price_range"],
         "supplier": ["supplier", "item", "period", "price_range"],
@@ -749,17 +750,11 @@ def _group_by_filter(active: str, base_url: str, first_option: str = "customer")
         "period": t("reports.period"),
         "price_range": t("reports.price_range"),
     }
-    return Select(
-        *[Option(labels.get(o, o.title()), value=o, selected=(o == active)) for o in options],
-        name="group_by",
-        hx_get=base_url,
-        hx_trigger="change",
-        hx_target="#main-content",
-        hx_swap="outerHTML",
-        hx_include="this",
-        hx_push_url="true",
-        cls="filter-select",
-    )
+    return _report_select("group_by", [(o, labels.get(o, o.title())) for o in options], active, base_url, carried)
+
+
+def _period_filter(active: str, base_url: str, carried: dict) -> FT:
+    return _report_select("period", [(p, t(f"label.{p}")) for p in _PERIODS], active, base_url, carried)
 
 # Alias for module loader compatibility
 setup_ui_routes = setup_routes

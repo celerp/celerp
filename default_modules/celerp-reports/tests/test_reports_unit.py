@@ -109,6 +109,9 @@ async def test_reports_unit_branches_heavy():
     assert reports._in_range(None, None, None) is True
     assert reports._in_range("2026-01-01", "2026-01-02", None) is False
     assert reports._in_range("2026-01-03", None, "2026-01-02") is False
+    assert reports._in_range(None, "2026-01-01", None) is False
+    assert reports._in_range("", None, "2026-01-02") is False
+    assert reports._in_range("2026-01-02", "2026-01-02", "2026-01-02") is True
 
     ar = await reports.ar_aging(company_id=cid, session=session)
     assert len(ar["lines"]) >= 1

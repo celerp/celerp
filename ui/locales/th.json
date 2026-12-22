@@ -923,6 +923,7 @@
   "label.max_file_size_10mb": "ขนาดไฟล์สูงสุด: 10MB",
   "label.message": "ข้อความ",
   "label.method": "วิธี",
+  "label.daily": "รายวัน",
   "label.monthly": "รายเดือน",
   "label.n_selected": "เลือกแล้ว {n} รายการ",
   "label.select_rows_first": "โปรดเลือกอย่างน้อยหนึ่งรายการก่อน",

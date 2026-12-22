@@ -68,12 +68,23 @@ def _doc_cogs(inv: dict) -> Decimal:
     )
 
 
-def _in_range(ts: str | None, date_from: str | None, date_to: str | None) -> bool:
-    if not ts:
-        return True
-    if date_from and ts < date_from:
+# Documents the purchases report counts: a purchase order, the bill it becomes when finalized
+# (the same document, counted once) and a bill entered directly.
+_PURCHASE_DOC_TYPES = ("purchase_order", "bill")
+
+
+def _doc_day(state: dict) -> str:
+    """The day a document was issued, the day a dated report files it under."""
+    return str(doc_value(state, "issue_date") or "")[:10]
+
+
+def _in_range(day: str | None, date_from: str | None, date_to: str | None) -> bool:
+    """Whether ``day`` falls inside the range; with either bound set, an undated row is outside it."""
+    if not day:
+        return not (date_from or date_to)
+    if date_from and day < date_from:
         return False
-    if date_to and ts > date_to + "T23:59:59":
+    if date_to and day > date_to:
         return False
     return True
 
@@ -186,9 +197,9 @@ async def sales_report(
     # Only finalized (non-void, non-draft) invoices
     invoices = [
         r.state for r in rows
-        if r.state.get("doc_type", r.state.get("type", "")) in ("invoice", "Invoice")
+        if canonical_doc_type(r.state.get("doc_type", r.state.get("type", ""))) == "invoice"
         and r.state.get("status", "") not in ("void", "draft")
-        and _in_range(r.state.get("date") or r.state.get("created_at"), date_from, date_to)
+        and _in_range(_doc_day(r.state), date_from, date_to)
     ]
 
     if group_by == "customer":
@@ -326,7 +337,7 @@ async def sales_report(
             "invoice_count": 0, "total_revenue": Decimal(0), "total_cost": Decimal(0),
         })
         for inv in invoices:
-            ts = inv.get("date") or inv.get("created_at") or ""
+            ts = _doc_day(inv)
             key = _period_key(ts)
             data[key]["invoice_count"] += 1
             data[key]["total_revenue"] += _parse_d(inv.get("total"))
@@ -384,9 +395,9 @@ async def purchases_report(
 
     pos = [
         r.state for r in rows
-        if r.state.get("doc_type", r.state.get("type", "")) in ("purchase_order", "PO")
+        if canonical_doc_type(r.state.get("doc_type", r.state.get("type", ""))) in _PURCHASE_DOC_TYPES
         and r.state.get("status", "") not in ("void", "draft")
-        and _in_range(r.state.get("date") or r.state.get("created_at"), date_from, date_to)
+        and _in_range(_doc_day(r.state), date_from, date_to)
     ]
 
     if group_by == "supplier":
@@ -500,7 +511,7 @@ async def purchases_report(
 
         data = defaultdict(lambda: {"po_count": 0, "total_spend": Decimal(0)})
         for po in pos:
-            ts = po.get("date") or po.get("created_at") or ""
+            ts = _doc_day(po)
             key = _period_key(ts)
             data[key]["po_count"] += 1
             data[key]["total_spend"] += _parse_d(po.get("total"))

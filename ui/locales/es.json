@@ -923,6 +923,7 @@
   "label.max_file_size_10mb": "Tamaño máximo de archivo: 10 MB",
   "label.message": "Mensaje",
   "label.method": "Método",
+  "label.daily": "Diario",
   "label.monthly": "Mensual",
   "label.n_selected": "{n} seleccionados",
   "label.select_rows_first": "Seleccione al menos una fila primero.",

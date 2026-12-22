@@ -923,6 +923,7 @@
   "label.max_file_size_10mb": "Kích thước tệp tối đa: 10MB",
   "label.message": "Tin nhắn",
   "label.method": "Phương pháp",
+  "label.daily": "hàng ngày",
   "label.monthly": "hàng tháng",
   "label.n_selected": "Đã chọn {n}",
   "label.select_rows_first": "Vui lòng chọn ít nhất một dòng trước.",

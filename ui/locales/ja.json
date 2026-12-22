@@ -923,6 +923,7 @@
   "label.max_file_size_10mb": "最大ファイルサイズ: 10MB",
   "label.message": "メッセージ",
   "label.method": "方法",
+  "label.daily": "毎日",
   "label.monthly": "毎月",
   "label.n_selected": "{n} 件選択",
   "label.select_rows_first": "先に少なくとも1行を選択してください。",

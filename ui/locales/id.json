@@ -923,6 +923,7 @@
   "label.max_file_size_10mb": "Ukuran file maksimal: 10MB",
   "label.message": "Pesan",
   "label.method": "Metode",
+  "label.daily": "Harian",
   "label.monthly": "Bulanan",
   "label.n_selected": "{n} dipilih",
   "label.select_rows_first": "Pilih setidaknya satu baris terlebih dahulu.",
