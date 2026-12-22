@@ -290,6 +290,11 @@ async def test_statement_line_without_document_names_and_links_the_entry(client,
     je_id = r.json().get("je_id") or r.json()["id"]
     label = (await _ledger_line(client, auth, receivable, je_id))["source"]["label"]
     subject = {"account": subject_token("c", contact), "date_from": "2026-02-01", "date_to": "2026-02-28"}
+    r = await client.get(f"/accounting/soa/{contact}", headers=auth["headers"],
+                         params={"date_from": "2026-02-01", "date_to": "2026-02-28"})
+    assert r.status_code == 200, r.text
+    [line] = [row for row in r.json()["rows"] if row["je_id"] == je_id]
+    assert line["doc_ref"] == label == line["source"]["label"], line
 
     async with _browser(_token(auth)) as ui:
         page = await ui.get("/reports/statement", params=subject)
