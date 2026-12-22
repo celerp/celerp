@@ -4771,10 +4771,37 @@ async def _doc_recognition_jes(session, company_id, doc_id: str,
     return jes
 
 
+# The families of a document's own issue entries: its finalize entries (fin, fin:2) and a bill's entry.
+_ISSUE_FAMILIES = ("fin", "bill")
+
+
+def issue_entry(doc_id: str, je_id: str) -> bool:
+    """Whether ``je_id`` is one of document ``doc_id``'s own issue entries (its finalize or bill
+    entry, a later finalize cycle and an unvoid restore of either included)."""
+    prefix = _doc_je_prefix(doc_id)
+    root = _recognition_root(je_id[len(prefix):]) if je_id.startswith(prefix) else None
+    return root is not None and root.split(":")[0] in _ISSUE_FAMILIES
+
+
+async def issue_postings(session, company_id) -> dict[str, list[tuple[str, int]]]:
+    """By document, the days its own issue entries (issue_entry) post on, each +1, and the days
+    their reversals post on (an entry voided out of a locked period), each -1, as the ledger reads
+    them (entry_rows). A document whose issue entries were all voided in place has none listed;
+    one with no issue entry is absent."""
+    from celerp.services.ledger_rows import REVERSAL_SUFFIX, entry_rows
+    out: dict[str, list[tuple[str, int]]] = {}
+    for row in sorted(await _doc_auto_jes(session, company_id, None), key=lambda r: r.entity_id):
+        doc_id = str((row.state or {}).get("record_id") or "")
+        if issue_entry(doc_id, row.entity_id):
+            out.setdefault(doc_id, []).extend(
+                (day, -1 if entry.endswith(REVERSAL_SUFFIX) else 1) for entry, _, day in entry_rows(row.entity_id, row.state))
+    return out
+
+
 async def _doc_bill_recognition_jes(session, company_id, doc_id: str) -> list[Projection]:
     """The document's own recognition entries (its finalize and bill entries), posted or not."""
     return [row for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
-            if suffix.split(":")[0] in ("fin", "bill")]
+            if suffix.split(":")[0] in _ISSUE_FAMILIES]
 
 
 async def _doc_goods_movement_jes(session, company_id, doc_id: str) -> list[str]:
@@ -6495,13 +6522,15 @@ async def reconcile_doc_cogs(
     )
 
 
-async def _doc_auto_jes(session, company_id, doc_id: str, under: str = "", *, posted: bool = False) -> list[Projection]:
-    """The automatic entries of document ``doc_id`` whose id continues its prefix with ``under``
-    (every one by default), only the posted ones when ``posted``: the one read of a document's
-    automatic entries."""
+async def _doc_auto_jes(session, company_id, doc_id: str | None, under: str = "", *,
+                        posted: bool = False) -> list[Projection]:
+    """The automatic entries of document ``doc_id`` (of every document when None) whose id
+    continues its prefix with ``under`` (every one by default), only the posted ones when
+    ``posted``: the one read of a document's automatic entries."""
+    prefix = recognition.PREFIX if doc_id is None else f"{_doc_je_prefix(doc_id)}{under}"
     rows = (await session.execute(_select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(f"{_doc_je_prefix(doc_id)}{under}", autoescape=True)))).scalars().all()
+        Projection.entity_id.startswith(prefix, autoescape=True)))).scalars().all()
     return [row for row in rows if not posted or (row.state or {}).get("status") == "posted"]
 
 

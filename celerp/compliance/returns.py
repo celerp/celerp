@@ -383,7 +383,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
     from the bank, moved to a payable, offset with the other tax account), which settles it. So
     boxes, excluded lines and settlements add up to the movement, and the rows in no box hold
     what they fall short by (_unboxed)."""
-    from celerp.services.auto_je import opening_held_ids
+    from celerp.services.auto_je import issue_postings, opening_held_ids
     tz, cur = ret.settings.get("timezone"), ret.currency
     marks = ret.stored.get("marks") or {}
     out: tuple[list, list, list] = ([], [], [])
@@ -393,6 +393,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
     ledger, records = await _movement(session, company_id, ret)
     docs = await _docs(session, company_id)
     held = await opening_held_ids(session, company_id)
+    postings = await issue_postings(session, company_id)
     for doc_id, doc in docs.items():
         # A document the opening balances hold was issued before these books: none of its tax is here.
         record, issued = records.pop(doc_id, None), _issued(doc) and doc_id not in held
@@ -402,10 +403,14 @@ async def _compute(session, company_id, ret: Return) -> dict:
             continue
         accrual, share = Decimal(0), {}
         if issued:
-            # Placed on its tax day; a document voided out of a locked period also comes off on the
-            # day its reversal posts (reversed_on), as its entries do.
-            accrual = Decimal(sum(weight for day, weight in (
-                (tax_day(doc, tz).isoformat(), 1), (str(doc.get("reversed_on") or ""), -1)) if ret.start <= day <= ret.end))
+            # Listed where its own issue entries post and come off where their reversals post, so a
+            # document restored after its period was locked is listed in the open period with its
+            # entries, taxed lines or not. One no issue entry stands behind (books kept without
+            # entries) is placed on its tax day and comes off on the day its void reversal is dated.
+            days = postings.get(doc_id)
+            if days is None:
+                days = [(tax_day(doc, tz).isoformat(), 1), (str(doc.get("reversed_on") or ""), -1)]
+            accrual = Decimal(sum(weight for day, weight in days if ret.start <= day <= ret.end))
         if any(t.get("cash_basis") for *_, taxes in _sources(doc, _doc_currency(doc, cur)) for t in taxes):
             share = await share_due_in(session, company_id, ret.settings, doc_id, doc, (ret.start, ret.end))
         rows = _rows(doc_id, doc, ret, marks, accrual, share if issued else {})
