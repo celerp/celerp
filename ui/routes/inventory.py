@@ -5772,7 +5772,7 @@ def _value_jump_choice(url: str, form, *, method: str = "post", restore_url: str
     where = {"hx_target": "closest td", "hx_swap": "outerHTML"} if restore_url else (target or {})
     save = Button(t("btn.save_anyway"), type="button", cls="btn btn--primary btn--sm",
                   hx_vals=json.dumps({**vals, CONFIRM_VALUE_JUMP: "1"}),
-                  **{f"hx_{method}": url}, **({"hx_include": "closest td"} if restore_url else {}), **where)
+                  **({"hx_patch": url} if method == "patch" else {"hx_post": url}), **({"hx_include": "closest td"} if restore_url else {}), **where)
     back = ({"hx_get": restore_url, **where} if restore_url
             else {"onclick": "this.parentElement.replaceChildren()"})
     return save, Button(t("btn.cancel"), type="button", cls="btn btn--secondary btn--sm", data_cancel="1", **back)
