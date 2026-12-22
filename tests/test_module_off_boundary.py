@@ -892,7 +892,7 @@ _DOCS_UI = "ui/routes/documents.py"
 # boundary, with why it cannot run while that module has not started.
 _REVIEWED: dict[tuple[str, str], str] = {
     **{(_UPSERT_PY, name): _UPSERT for name in (
-        "upsert_item", "upsert_order_from_shopify", "upsert_invoice_from_quickbooks",
+        "upsert_item", "import_accounting_item", "upsert_order_from_shopify", "upsert_invoice_from_quickbooks",
         "upsert_invoice_from_xero", "upsert_order_from_woocommerce",
         "woocommerce_reconciliation_signature", "list_imported_woocommerce_order_ids",
         "hold_missing_woocommerce_order", "upsert_contact_from_shopify",
