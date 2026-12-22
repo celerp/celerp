@@ -191,6 +191,26 @@ async def test_a_jump_with_no_editor_to_reopen_shows_only_the_reason(client, ses
     assert float((await _state(session, auth, lot))["cost_total"]) == 12_250.0
 
 
+@pytest.mark.parametrize("jump", [True, False])
+async def test_any_cell_offers_save_anyway_only_for_a_value_jump(client, session, auth, jump):
+    """Whatever field a cell edits, a refusal as a value jump keeps the editor with Save anyway
+    and Cancel; any other refusal keeps the editor with its reason and nothing to confirm."""
+    from unittest.mock import AsyncMock, patch as mock
+
+    from celerp.services.lot_origin import value_jump_refusal
+    from ui.api_client import APIError
+
+    lot = await _lot_of(client, auth, 1, 10.0)
+    detail = value_jump_refusal() if jump else {"message_key": "inventory.not_jump", "message": "Not allowed"}
+
+    async with _browser(_token(auth)) as ui:
+        with mock("ui.api_client.patch_item", AsyncMock(side_effect=APIError(409, detail["message"], detail))):
+            r = await ui.patch(f"/api/items/{lot}/field/quantity", data={"value": "1000"})
+
+    assert r.status_code == 200 and "cell-error" in r.text, r.text[:300]
+    assert bool(_confirm_vals(r.text)) is jump, r.text[-1500:]
+
+
 def _confirm_vals(html: str) -> list[dict]:
     """The hx-vals of every control in ``html`` that resends the change confirmed."""
     found = re.findall(r"hx-vals='([^']*)'|hx-vals=\"([^\"]*)\"", html)
