@@ -134,6 +134,45 @@ async def test_counting_units_onto_an_empty_unit_costed_lot_is_a_stock_gain_not_
     assert await nets() == [retained, gain - 50.0]
 
 
+async def test_a_lot_value_is_booked_to_the_cent(client, session, auth):
+    """A change in a lot's value is booked to the cent: one that rounds to nothing books
+    nothing, and a cost correction carries no fraction of a cent over to stock gains or
+    shrinkage."""
+    from decimal import Decimal
+
+    from celerp.services.lot_origin import book_lot_value
+
+    lot = await _item(client, auth, 100.0)
+    code = (await _state(session, auth, lot))[LOT_ACCOUNT_FIELD]
+    cid = auth["company_id"]
+
+    async def nets() -> list[float]:
+        return [await _account_net(session, cid, await _role(session, auth, role))
+                for role in (RETAINED, GAIN, SHRINKAGE)]
+
+    async def book(key: str, delta: str, corrected: str) -> None:
+        await book_lot_value(session, cid, None, code, Decimal(delta), corrected=Decimal(corrected),
+                             je_id=f"je:auto:{lot}:value-changed:{key}", idem=f"cent-{key}-{lot}",
+                             day=None, metadata={"item_id": lot})
+        await session.commit()
+
+    async def lines(key: str) -> list[tuple] | None:
+        session.expire_all()
+        row = await session.get(Projection, (cid, f"je:auto:{lot}:value-changed:{key}"))
+        return None if row is None else sorted(
+            (e["account"], float(e.get("debit") or 0), float(e.get("credit") or 0)) for e in row.state["entries"])
+
+    retained, gain, shrinkage = await nets()
+    await book("dust", "0.004", "0.004")
+    assert (await lines("dust"), await nets()) == (None, [retained, gain, shrinkage])
+    await book("cost", "5.004", "5.004")
+    assert await lines("cost") == sorted([(code, 5.0, 0.0), (await _role(session, auth, RETAINED), 0.0, 5.0)])
+    await book("count", "5", "0.004")
+    assert await lines("count") == sorted([(code, 5.0, 0.0), (await _role(session, auth, GAIN), 0.0, 5.0)])
+    assert (await session.get(Projection, (cid, f"je:auto:{lot}:value-changed:count"))).state["memo"] == \
+        "Stock value increased"
+
+
 async def test_turning_booked_stock_into_a_service_is_refused(client, session, auth):
     lot = await _item(client, auth, 100.0)
     before = await _state(session, auth, lot)
