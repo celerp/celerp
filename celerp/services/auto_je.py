@@ -4789,14 +4789,14 @@ def issue_entry(doc_id: str, je_id: str) -> bool:
     return root is not None and _ISSUE_CYCLE.fullmatch(root) is not None
 
 
-def _issue_weights(doc_id: str, row) -> list[tuple[str, int]]:
+def _issue_weights(doc_id: str, row) -> list[tuple[str, int]] | None:
     """The days automatic entry ``row`` lists document ``doc_id`` on when it is one of its own
     issue entries (issue_entry): the day it posts, +1, and the day its reversal posts (an entry
-    voided out of a locked period), -1, as the ledger reads them (entry_rows); none for any other
-    entry or one voided in place."""
+    voided out of a locked period), -1, as the ledger reads them (entry_rows); none for one voided
+    in place, and None for an entry that is not an issue entry."""
     from celerp.services.ledger_rows import REVERSAL_SUFFIX, entry_rows
     if not issue_entry(doc_id, row.entity_id):
-        return []
+        return None
     return [(day, -1 if entry.endswith(REVERSAL_SUFFIX) else 1) for entry, _, day in entry_rows(row.entity_id, row.state)]
 
 
@@ -4807,7 +4807,7 @@ async def issue_postings(session, company_id) -> dict[str, list[tuple[str, int]]
     out: dict[str, list[tuple[str, int]]] = {}
     for row in sorted(await _doc_auto_jes(session, company_id, None), key=lambda r: r.entity_id):
         doc_id = str((row.state or {}).get("record_id") or "")
-        if weights := _issue_weights(doc_id, row):
+        if (weights := _issue_weights(doc_id, row)) is not None:
             out.setdefault(doc_id, []).extend(weights)
     return out
 
