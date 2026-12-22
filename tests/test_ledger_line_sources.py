@@ -119,6 +119,18 @@ async def test_earlier_value_change_entry_resolves_its_item(client, session, aut
     assert sku in line["source"]["label"]
 
 
+async def test_only_an_items_own_entry_id_names_the_item():
+    """An entry's id names an item only when it is one of the entries an item books for its own
+    value; any other id, even one that holds the same words, names none."""
+    from celerp.services.lot_origin import LOT_ENTRY_KINDS, lot_entry_id, lot_of_entry
+
+    for kind in LOT_ENTRY_KINDS:
+        own = lot_entry_id("item:abc", kind, 7)
+        assert lot_of_entry(own) == "item:abc"
+        assert lot_of_entry(own.replace("je:auto:", "je:doc:", 1)) is None
+    assert lot_of_entry("je:auto:item:abc:writeoff_cost:0") is None
+
+
 async def test_pnl_drilldown_line_links_the_item(client, session, auth):
     """Units found in a count are a stock gain on the profit and loss statement; opening
     that line from the statement shows which item it was."""
