@@ -1411,27 +1411,34 @@ def jump_confirmed(confirmed: bool) -> dict:
     return {CONFIRM_VALUE_JUMP: True} if confirmed else {}
 
 
+def is_value_jump(before: dict, after: dict) -> bool:
+    """Whether going from state ``before`` to ``after`` moves the item's value
+    (recorded_value) to 1,000 times or more, or to a thousandth or less, of what it was.
+    An item with no value yet and a change to no value are never a jump."""
+    was, now = abs(recorded_value(before)), abs(recorded_value(after))
+    return bool(was and now and max(was, now) >= VALUE_JUMP * min(was, now))
+
+
+def value_jump_refusal() -> dict:
+    """The refusal a value jump waits on (refuse_value_jump), with the way to confirm it."""
+    return refusal(
+        VALUE_JUMP_REFUSAL,
+        "This change makes the item's value at least 1,000 times larger or smaller, which is usually a "
+        "typing mistake. Check the figure before you save it.",
+        confirm=True)
+
+
 def refuse_value_jump(entry: LedgerEntry, transition: Transition) -> None:
-    """Stop a change that moves an item's value (recorded_value) to 1,000 times or more,
-    or to a thousandth or less, of what it was, unless the event's metadata confirms it
-    (CONFIRM_VALUE_JUMP): far more often a slip in typing a figure than a real change.
-    Checked against the state the row lock applied the change to, so two changes racing
-    are each checked against the value they replace. An item with no value yet, a change
-    to no value, and writers that move value themselves (self_booked: a merge, a sale, a
-    production run) are never stopped."""
+    """Stop a change that is a value jump (is_value_jump) unless the event's metadata
+    confirms it (CONFIRM_VALUE_JUMP): far more often a slip in typing a figure than a real
+    change. Checked against the state the row lock applied the change to, so two changes
+    racing are each checked against the value they replace. Writers that move value
+    themselves (self_booked: a merge, a sale, a production run) are never stopped."""
     before, after = transition.before, transition.after
     if before is None or after is None or self_booked(entry) or (entry.metadata_ or {}).get(CONFIRM_VALUE_JUMP):
         return
-    was, now = abs(recorded_value(before)), abs(recorded_value(after))
-    if not was or not now or max(was, now) < VALUE_JUMP * min(was, now):
-        return
-    raise HTTPException(
-        status_code=409,
-        detail=refusal(
-            VALUE_JUMP_REFUSAL,
-            "This change makes the item's value at least 1,000 times larger or smaller, which is usually a "
-            "typing mistake. Check the figure before you save it.",
-            confirm=True))
+    if is_value_jump(before, after):
+        raise HTTPException(status_code=409, detail=value_jump_refusal())
 
 
 @dataclass(frozen=True)

@@ -51,11 +51,13 @@ from celerp.services.lot_origin import (
     book_lot_value,
     held_value,
     is_deleted,
+    is_value_jump,
     jump_confirmed,
     place_company_stock,
     recognize_opening_lots,
     recorded_value,
     self_booked,
+    value_jump_refusal,
 )
 from celerp.importers.tabular import SYSTEM_SKIP_COLS, CsvImportSpec, cell_error_code, finite_float
 from celerp.services.item_erasure import erased_from_connector
@@ -3054,6 +3056,7 @@ class ImportRecord(BaseModel):
     idempotency_key: str
     source_ts: str | None = None
     source_revision: SourceRevision = None  # a connected company's records only
+    confirm_value_jump: bool = False  # the person confirmed a cost that moves the value 1,000 times
 
 
 class BatchImportResult(_BatchImportResult):
@@ -4152,14 +4155,16 @@ class ImportRejected(Exception):
         self.errors = errors
 
 
-_DECISION_ROW_KEYS = ("exclude", "import_summary")
+_DECISION_ROW_KEYS = ("exclude", "import_summary", "confirm_value_jump")
 
 
 def normalize_import_decisions(decisions: dict | None, row_count: int) -> tuple[dict, list[dict]]:
     """The canonical form of a user's row decisions, and an error for each that names no row.
 
     ``exclude`` leaves rows out; ``import_summary`` imports a row that reads as a
-    total as an item; ``separate_lots`` keeps rows sharing a SKU as separate lots.
+    total as an item; ``confirm_value_jump`` writes a row's cost that moves the item's
+    value 1,000 times (is_value_jump); ``separate_lots`` keeps rows sharing a SKU as
+    separate lots.
     Rows are 1-based ordinals of the mapped rows. The canonical form is sorted
     and duplicate-free, so equal decisions always hash the same.
     """
@@ -4276,13 +4281,13 @@ def _pop_cost_change(data: dict, state: dict) -> dict | None:
 
 
 async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
-                               row: dict) -> tuple[dict | None, dict | None]:
+                               row: dict, *, confirmed: bool) -> tuple[dict | None, dict | None]:
     """The cost a planned patch writes, found without writing: (the writer's refusal, or None;
     the change as {"old", "new"} whole values in the item file's terms, or None).
 
     The writer applies the patch and then restates the cost against the patched
     item; this runs the same restatement check against the item as the patch
-    would leave it. Only a role that may see costs reaches it with a cost: for any
+    would leave it, and the same value jump check unless the row is ``confirmed``. Only a role that may see costs reaches it with a cost: for any
     other the builder refused the row (view_inventory_costs).
     """
     if record["event_type"] != "item.patched" or not COST_ITEM_KEYS & set(record["data"]):
@@ -4309,15 +4314,19 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
         return None, None
     patched = SimpleNamespace(entity_type=stored.entity_type, consignment_flag=stored.consignment_flag,
                               state=apply_item_event(stored.state or {}, "item.patched", data))
+    cost_event = final_cost_event("item.updated", {"fields_changed": cost_change}, patched.state)
     try:
-        await _restatement(session, company_id, entity_id, "item.updated",
-                           final_cost_event("item.updated", {"fields_changed": cost_change}, patched.state),
-                           {entity_id: patched})
+        await _restatement(session, company_id, entity_id, "item.updated", cost_event, {entity_id: patched})
     except CostRestatementConflict as exc:
         return _refused("cost_not_carried", exc), None
     landed = sum(float(v or 0) for v in ((stored.state or {}).get("landed_costs") or {}).values())
-    return None, {"old": exported_cost_text(stored.state or {}),
-                  "new": cost_text(round_basis(cost_change["cost_total"]["new"] + landed))}
+    change = {"old": exported_cost_text(stored.state or {}),
+              "new": cost_text(round_basis(cost_change["cost_total"]["new"] + landed))}
+    if not confirmed and is_value_jump(
+            patched.state, apply_item_event(patched.state, "item.updated", cost_event)):
+        return {"field": _source_field(row, given), "code": "confirm_value_jump",
+                "message": value_jump_refusal()["message"]}, change
+    return None, change
 
 
 def _semantic_fingerprint(build: ImportBuild, errors: list[dict], decisions: dict) -> str:
@@ -4529,7 +4538,8 @@ async def build_import_plan(
                 rec, rows[row_no - 1], price_lists, can_set_prices=can_set_prices, can_edit_amounts=can_edit_amounts,
             )
         )
-        cost_error, cost_change = await _planned_cost_change(session, company_id, rec, rows[row_no - 1])
+        cost_error, cost_change = await _planned_cost_change(
+            session, company_id, rec, rows[row_no - 1], confirmed=row_no in decisions["confirm_value_jump"])
         if cost_error:
             errors.append({"row": row_no, **cost_error})
         if cost_change:
@@ -4621,7 +4631,8 @@ async def import_items(
             if name in location_ids:
                 rec["data"]["location_id"] = location_ids[name]
 
-    for rec in plan.records:
+    for rec, row_no in zip(plan.records, plan.record_rows):
+        rec["confirm_value_jump"] = row_no in plan.decisions["confirm_value_jump"]
         if rec["event_type"] == "item.created":
             key = f"{batch_key}:{rec['idempotency_key']}"
             rec["idempotency_key"] = rec["data"]["idempotency_key"] = key
@@ -5086,6 +5097,7 @@ async def write_import_batch(
                         session, company_id, entity_id,
                         event_type="item.updated", data={"fields_changed": cost_change},
                         actor_id=user.id, source=rec.source, idempotency_key=f"{idem_key}:cost",
+                        confirmed=rec.confirm_value_jump,
                     )
         except CostRestatementConflict as exc:
             outcome.add(entity_id, "rejected", _row_refused(named, exc.detail))

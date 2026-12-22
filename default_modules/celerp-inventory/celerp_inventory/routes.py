@@ -1894,9 +1894,11 @@ async def _write_import(session, company_id, user_id, role: str, settings: dict,
 
 class ImportDecisions(BaseModel):
     """The user's row decisions: 1-based rows to leave out, rows that read as a
-    total to import as items anyway, and SKUs whose rows are separate lots."""
+    total to import as items anyway, rows whose cost moves the item's value 1,000
+    times confirmed, and SKUs whose rows are separate lots."""
     exclude: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
     import_summary: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
+    confirm_value_jump: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
     separate_lots: list[str] = Field(default_factory=list, max_length=MAX_ROWS)
 
 

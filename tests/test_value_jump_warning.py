@@ -295,3 +295,19 @@ async def test_an_import_row_that_jumps_waits_for_its_own_confirmation(client, s
 
     assert r.status_code == 200, r.text[:300]
     assert float((await _state(session, auth, lot))["cost_total"]) == 12_250_000.0
+
+
+async def test_the_import_review_offers_and_keeps_the_row_confirmation():
+    """The review screen offers a box for a row that waits on its confirmation, and keeps the
+    box (ticked) once confirmed, so the person can take the confirmation back."""
+    from fasthtml.common import to_xml
+
+    from ui.routes.csv_import import _review_decisions
+
+    waiting = to_xml(_review_decisions({"errors": [{"row": 2, "code": "confirm_value_jump", "message": "m"}],
+                                        "decisions": {}}))
+    assert 'name="confirm_value_jump"' in waiting and 'value="2"' in waiting and "checked" not in waiting
+    confirmed = to_xml(_review_decisions({"errors": [], "decisions": {"confirm_value_jump": [2]}}))
+    assert 'value="2"' in confirmed and "checked" in confirmed
+    assert _review_decisions({"errors": [{"row": 2, "code": "cost_not_number", "message": "m"}],
+                              "decisions": {}}) == ""

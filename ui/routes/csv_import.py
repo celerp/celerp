@@ -1438,6 +1438,14 @@ def _review_decisions(plan: dict) -> FT | str:
               " ", t("import.lots_decision", n=len(g["rows"]), sku=g["sku"], qty=f"{float(g['quantity']):g}"),
               cls="import-decision")
         for g in plan.get("duplicate_groups") or [] if not g.get("conflict")
+    ] + [
+        # A confirmed row no longer shows its error, so it keeps its box to be unticked.
+        Label(Input(type="checkbox", name="confirm_value_jump", value=str(row),
+                    checked=row in (decisions.get("confirm_value_jump") or []),
+                    onchange="htmx.trigger(this.form,'submit')"),
+              " ", t("import.value_jump_decision", row=row), cls="import-decision")
+        for row in sorted({e["row"] for e in plan.get("errors") or [] if e.get("code") == "confirm_value_jump"}
+                          | set(decisions.get("confirm_value_jump") or []))
     ]
     return Div(*items, cls="import-decisions") if items else ""
 

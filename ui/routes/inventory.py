@@ -1814,6 +1814,7 @@ def setup_routes(app):
         draft = {**draft, "upsert": form.get("upsert") == "1", "decisions": {
             "exclude": form.getlist("exclude"),
             "import_summary": form.getlist("import_summary"),
+            "confirm_value_jump": form.getlist("confirm_value_jump"),
             "separate_lots": form.getlist("separate_lots"),
         }}
         try:
