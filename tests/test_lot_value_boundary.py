@@ -113,6 +113,27 @@ async def test_a_price_set_and_quantity_edits_on_a_unit_costed_lot_book_the_diff
     await assert_settled(client, session, auth)
 
 
+async def test_counting_units_onto_an_empty_unit_costed_lot_is_a_stock_gain_not_a_cost_correction(
+        client, session, auth):
+    """A lot holding no units at a recorded unit cost gains value when units are counted onto
+    it: that gain is stock found, so it goes to stock gains and not against retained earnings."""
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"UZ-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 0, "sell_by": "piece",
+        "status": "available", "cost_price": 10.0})
+    assert r.status_code == 200, r.text
+    lot = r.json()["id"]
+    await assert_settled(client, session, auth)
+
+    async def nets() -> list[float]:
+        return [await _account_net(session, auth["company_id"], await _role(session, auth, role))
+                for role in (RETAINED, GAIN)]
+
+    retained, gain = await nets()
+    assert (await _patch(client, auth, lot, quantity=5)).status_code == 200
+    await assert_settled(client, session, auth)
+    assert await nets() == [retained, gain - 50.0]
+
+
 async def test_turning_booked_stock_into_a_service_is_refused(client, session, auth):
     lot = await _item(client, auth, 100.0)
     before = await _state(session, auth, lot)
