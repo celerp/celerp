@@ -930,8 +930,11 @@ async def import_einvoice(
     # nothing kept, when that could not post.
     refuse_negative_taxes({**document, "doc_type": received.BOOK_TARGETS[document["doc_type"]].type})
     seller = invoice.seller
+    # A supplier's number is unique only within its document type and year (BT-1 with BT-3 and
+    # BT-2): a credit note numbered like an invoice, or a number reused in a new year, is another
+    # document, and a file sent again for the same one revises it.
     bundle = {"source": {"installation": received.EINVOICE_INSTALLATION, "company": seller.tax_id or seller.name,
-                         "document": invoice.number}}
+                         "document": f"{invoice.type_code}/{invoice.issue_date[:4]}/{invoice.number}"}}
     async with storing(session, company_id) as store:
         # Stored as plain text: the bytes are kept exactly, and never served as markup.
         meta = await store.file(raw, filename, "text/plain")
