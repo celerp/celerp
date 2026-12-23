@@ -17,8 +17,8 @@ translated to the REST record shapes the imports and the webhooks share.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
+import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -432,11 +432,13 @@ class ShopifyConnector(ConnectorBase):
     async def _set_stock(self, ctx: ConnectorContext, client: RateLimitedClient, item: dict,
                          target: tuple[str, str, int]) -> str | None:
         """Set one item's quantity at its one location, compare-and-set against the
-        quantity read there (changeFromQuantity), under an idempotency key that is the same
-        for the same set. A store quantity that moved since the read (a sale) is read again
-        once and set again once; a second move is never overwritten: the i18n key of the
-        stock conflict is returned for the attention list. A refusal of any other kind
-        raises with Shopify's words."""
+        quantity read there (changeFromQuantity). Each set is minted its own @idempotent key
+        when it is decided: Shopify runs a set once per key, so a resend of that request (a
+        throttled answer, a token fetched again) is run once, and a later set with the same
+        numbers is a new set Shopify runs. A store quantity that moved since the read (a
+        sale) is read again once and set again once; a second move is never overwritten:
+        the i18n key of the stock conflict is returned for the attention list. A refusal of
+        any other kind raises with Shopify's words."""
         quantity = int(item.get("quantity", 0))
         for attempt in range(2):
             inventory_item, location, available = target
@@ -444,7 +446,7 @@ class ShopifyConnector(ConnectorBase):
                 "input": {"name": "available", "reason": "correction", "quantities": [{
                     "inventoryItemId": inventory_item, "locationId": location,
                     "quantity": quantity, "changeFromQuantity": available}]},
-                "idempotencyKey": _stock_key(inventory_item, location, quantity, available)})
+                "idempotencyKey": uuid.uuid4().hex})
             errors = (data["inventorySetQuantities"] or {}).get("userErrors") or []
             if not errors:
                 return None
@@ -606,12 +608,6 @@ def _stock_target(variant: dict | None) -> tuple[tuple[str, str, int] | None, st
     if not available:
         raise ValueError("Shopify did not answer the available quantity at the item's location")
     return (inventory["id"], levels[0]["stockedAt"]["id"], int(available[0])), None
-
-
-def _stock_key(inventory_item: str, location: str, quantity: int, available: int) -> str:
-    """The @idempotent key of one stock set: the same set (item, location, target and the
-    quantity it changes from) is the same key, so Shopify applies a resent set once."""
-    return hashlib.sha256(f"celerp-stock|{inventory_item}|{location}|{quantity}|{available}".encode()).hexdigest()
 
 
 def _tail(gid) -> int:
