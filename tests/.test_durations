@@ -42572,5 +42572,16 @@
     "tests/test_l10n_c_record_identity.py::test_a_record_resolves_by_conflicting_evidence_against_one_held_submission[R2-A|R-None|None|agree]": 0.002435459056869149,
     "tests/test_l10n_c_record_identity.py::test_a_record_resolves_by_conflicting_evidence_against_one_held_submission[R2-None|R-A|None|agree]": 0.0024115529377013445,
     "tests/test_l10n_c_record_identity.py::test_a_record_resolves_by_conflicting_evidence_against_one_held_submission[R2-None|R-None|None|agree]": 0.0023944139247760177,
-    "tests/test_l10n_c_record_identity.py::test_a_record_resolves_by_conflicting_evidence_against_one_held_submission[R2-None|R-None|new|agree]": 0.0035564597928896546
+    "tests/test_l10n_c_record_identity.py::test_a_record_resolves_by_conflicting_evidence_against_one_held_submission[R2-None|R-None|new|agree]": 0.0035564597928896546,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_record_about_an_identifierless_held_submission_asks_or_converges[ref-ack-default]": 2.1169101330451667,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_record_about_an_identifierless_held_submission_asks_or_converges[ref-ack-filed]": 1.6704031910048798,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_record_about_an_identifierless_held_submission_asks_or_converges[ref-default]": 1.6906629930017516,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_record_about_an_identifierless_held_submission_asks_or_converges[ref-filed]": 1.8000071750720963,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_record_chosen_as_another_submission_with_its_own_acknowledgement_is_recorded": 1.6498110209358856,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_record_with_distinct_identifiers_from_every_held_one_is_another_submission": 1.7028546830406412,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_record_with_other_figures_than_an_identifierless_held_submission_asks_naming_it": 1.6908861739793792,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_rejected_sent_submission_takes_the_reference_and_acknowledgement_recorded[amended]": 2.024769496987574,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_rejected_sent_submission_takes_the_reference_and_acknowledgement_recorded[filed]": 1.7920235630590469,
+    "tests/test_l10n_c_record_identity_oracle.py::test_an_answer_that_replaces_a_sent_submission_s_rejection_is_refused_with_nothing_written": 1.8907224448630586,
+    "tests/test_l10n_c_record_identity_oracle.py::test_the_rejection_reference_of_a_sent_amendment_asks_or_converges": 1.9620881410082802
 }
