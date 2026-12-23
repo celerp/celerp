@@ -117,6 +117,8 @@ SEVERAL = [
     ("acknowledgement-held-under-another-reference", [_held("B", "R"), _held("C", "R2", "A")], ("R", "A"), None,
      ("ask", ("B", "C"))),
     ("unanswered-operation", [_held("U", agrees=False, unresolved=True)], ("R", None), None, ("ask", ("U",))),
+    ("unanswered-operation-agrees", [_held("U", unresolved=True)], ("R", None), None, ("converge", "U")),
+    ("unanswered-operation-agrees-new-acknowledged", [_held("U", unresolved=True)], ("R", "A"), "new", ("new",)),
     ("nothing-held", [], ("R", "A"), None, ("new",)),
 ]
 

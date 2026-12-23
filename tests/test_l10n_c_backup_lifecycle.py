@@ -1018,6 +1018,13 @@ async def test_a_restored_return_records_a_submission_made_elsewhere_from_the_pa
     assert (await real_client.get(RETURN, headers=copy["headers"])).json()["submitted"] == submitted
     r = await ui(copy, "POST", f"{_PAGE}/record", data=form)
     assert r.status_code == 200, r.text
+    if not submitted:
+        # The rejected filing the copy holds has no identifier and other figures, so this may be
+        # it: the page asks which submission is recorded, writing nothing; the person says another.
+        assert 'name="target" value="new"' in r.text and f'hx-post="{_PAGE}/amend"' not in r.text, r.text[-3000:]
+        assert await _ops(real_engine, cid) == [] and await _journal(real_engine, cid) == entries
+        r = await ui(copy, "POST", f"{_PAGE}/record", data={**form, "target": "new"})
+        assert r.status_code == 200, r.text
     assert f'hx-post="{_PAGE}/amend"' in r.text and f'hx-post="{_PAGE}/file"' not in r.text, r.text[-3000:]
     await _run(24 * 60 + 1)
     assert not [c for c in zzes.CALLS if c[0] == "send"] and await _journal(real_engine, cid) == entries
@@ -2307,7 +2314,9 @@ async def _submit_as(real_client, company, path: str, monkeypatch, writer: str, 
                      reference: str):
     """One submission of ``kind`` ("filed" or "amended") by ``writer``, answered ``answer``. A
     recorded one is built from what the page shows: its fingerprint, the accepted submission it
-    amends and the figures confirmed."""
+    amends and the figures confirmed, and is a submission of its own the person establishes as
+    another (``target`` new, with its own acknowledgement), so no submission the return holds
+    without identifiers is taken for it."""
     import celerp_l10n_zzes.compliance as zzes
 
     view = await _shown(real_client, company, path)
@@ -2317,7 +2326,8 @@ async def _submit_as(real_client, company, path: str, monkeypatch, writer: str, 
             m.setattr(operations, "awaits_transport", lambda module, kind: False)
         if writer.startswith("recorded"):
             return await post(real_client, company, f"{path}/record",
-                              _recording(view, reference, outcome=answer, kind=kind))
+                              _recording(view, reference, outcome=answer, kind=kind, target="new",
+                                         acknowledgement=_ack(reference)))
         zzes.SCRIPT.update({"send": "rejected"} if answer == "rejected" else {})
         try:
             _, r = await _submission(real_client, company, "file" if kind == "filed" else "amend", path,
@@ -2327,6 +2337,11 @@ async def _submit_as(real_client, company, path: str, monkeypatch, writer: str, 
         finally:
             zzes.SCRIPT.clear()
     return r
+
+
+def _ack(reference: str) -> str:
+    """The acknowledgement a person states for the submission recorded under ``reference``."""
+    return f"ACK-{reference}"
 
 
 def _stored_newest(body: dict, kind: str) -> dict:
@@ -2340,7 +2355,8 @@ def _expected_cite(writer: str, answer: str, operation_id: str | None, reference
     if writer == "hand":
         return {"operation_id": None, "state": None, "authority_ids": {}}
     if writer.startswith("recorded"):
-        return {"operation_id": operation_id, "state": answer, "authority_ids": {"reference": reference}}
+        return {"operation_id": operation_id, "state": answer, "authority_ids": {"reference": reference},
+                "acknowledgement": _ack(reference)}
     return {"operation_id": operation_id, "state": answer,
             "authority_ids": {"csv": "ES-2026-3T"} if answer == "accepted" else {}}
 
@@ -2392,15 +2408,14 @@ async def test_the_newest_submission_decides_where_the_return_stands(
     before = (await real_client.get(path, headers=company["headers"])).json()
     r = await _submit_as(real_client, company, path, monkeypatch, *newest, kind, "REF-2")
     if open_earlier:
-        if newest[0].startswith("recorded"):
-            # What is recorded may be the waiting submission's own answer, so the person is asked
-            # which submission it is, the waiting one named; told it is another, it is refused below.
-            assert _refused(r, "tax_return.err_record_ambiguous"), r.text[:300]
-            assert [(h["provenance"], h["stored"]) for h in r.json()["detail"]["held"]] == [("electronic", True)], r.text
-            r = await post(real_client, company, f"{path}/record",
-                           {**_recording(before, "REF-2", outcome=newest[1], kind=kind), "target": "new"})
-        # The authority has not answered the newest submission: nothing amends or records over it.
+        # The authority has not answered the newest submission: nothing amends or records over it,
+        # neither another submission nor, stated with no identifier telling it apart, the waiting
+        # one itself (its answer comes from the authority).
         assert _refused(r, "tax_return.err_unanswered"), r.text[:300]
+        if newest[0].startswith("recorded"):
+            r = await post(real_client, company, f"{path}/record",
+                           _recording(before, "REF-2", outcome=newest[1], kind=kind))
+            assert _refused(r, "tax_return.err_unanswered"), r.text[:300]
         view = (await real_client.get(path, headers=company["headers"])).json()
         assert (view["filed"], view["amendments"], view["authority"]) == (
             before["filed"], before["amendments"], before["authority"]), view
@@ -3566,7 +3581,9 @@ async def test_an_external_submission_s_identity_and_lineage_through_mixed_histo
         assert r.status_code == 200, r.text[:300]
         shown = await _shown(real_client, company, path)
         assert shown["recovery"].get("accepted") == SUBMISSION + body["idempotency_key"], shown["recovery"]
-        amendment = _recording(shown, "REC-1")
+        # The hand filing holds no identifier, so the person establishes the amendment as another
+        # submission (``target`` new, with its own acknowledgement) rather than the filing itself.
+        amendment = _recording(shown, "REC-1", target="new", acknowledgement=_ack("REC-1"))
         data = _written(await record(amendment), await _storage(real_engine, cid, path), amendment, identity,
                         SUBMISSION + body["idempotency_key"])
         filed = (await _storage(real_engine, cid, path))["state"]["filed"]
