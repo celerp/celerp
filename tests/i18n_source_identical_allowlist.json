@@ -49,6 +49,7 @@
     "enum.owner.stripe",
     "enum.vertical_tag.saas",
     "error.refusal_as_written",
+    "field.confirm_billing_loss",
     "field.fitid",
     "field.incoterms",
     "field.label.sku",
@@ -81,7 +82,9 @@
     "subscriptions.th_arr",
     "subscriptions.th_mrr",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ],
   "ar": [
     "account.email_placeholder",
@@ -124,6 +127,7 @@
     "enum.owner.celerp",
     "enum.owner.stripe",
     "error.refusal_as_written",
+    "field.confirm_billing_loss",
     "field.k",
     "field.label.sku",
     "field.q",
@@ -150,7 +154,9 @@
     "subscriptions.th_arr",
     "subscriptions.th_mrr",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ],
   "de": [
     "acct.source_system",
@@ -232,6 +238,7 @@
     "field.barcode",
     "field.bcc",
     "field.cc",
+    "field.confirm_billing_loss",
     "field.format",
     "field.id",
     "field.incoterms",
@@ -314,7 +321,9 @@
     "th.sku",
     "th.status",
     "th.text",
-    "th.version"
+    "th.version",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ],
   "es": [
     "account.plan",
@@ -384,6 +393,7 @@
     "enum.vertical_preset.saas",
     "enum.vertical_tag.saas",
     "error.refusal_as_written",
+    "field.confirm_billing_loss",
     "field.fitid",
     "field.incoterms",
     "field.k",
@@ -442,7 +452,9 @@
     "th.factor",
     "th.position",
     "th.sku",
-    "th.total"
+    "th.total",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ],
   "fr": [
     "acct.tab_journal",
@@ -544,6 +556,7 @@
     "enum.vertical_tag.saas",
     "error.refusal_as_written",
     "field.action",
+    "field.confirm_billing_loss",
     "field.contact_id",
     "field.contact_ids",
     "field.contact_name",
@@ -633,7 +646,9 @@
     "th.sku",
     "th.source",
     "th.total",
-    "th.version"
+    "th.version",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ],
   "id": [
     "acct.source_manual",
@@ -740,6 +755,7 @@
     "field.batch_id",
     "field.bcc",
     "field.cc",
+    "field.confirm_billing_loss",
     "field.data",
     "field.format",
     "field.id",
@@ -807,7 +823,9 @@
     "th.ref",
     "th.sku",
     "th.status",
-    "th.total"
+    "th.total",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ],
   "it": [
     "ai.section_path",
@@ -875,6 +893,7 @@
     "enum.vertical_tag.saas",
     "error.refusal_as_written",
     "field.cc",
+    "field.confirm_billing_loss",
     "field.file_id",
     "field.fitid",
     "field.id",
@@ -941,7 +960,9 @@
     "th.memo",
     "th.output",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ],
   "ja": [
     "account.email_placeholder",
@@ -990,6 +1011,7 @@
     "enum.unit.kg",
     "enum.vertical_tag.saas",
     "error.refusal_as_written",
+    "field.confirm_billing_loss",
     "field.fitid",
     "field.id",
     "field.k",
@@ -1021,7 +1043,9 @@
     "subscriptions.th_arr",
     "subscriptions.th_mrr",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ],
   "pt": [
     "acct.source_manual",
@@ -1095,6 +1119,7 @@
     "enum.vertical_tag.saas",
     "error.refusal_as_written",
     "field.cc",
+    "field.confirm_billing_loss",
     "field.fitid",
     "field.id",
     "field.incoterms",
@@ -1159,7 +1184,9 @@
     "th.sku",
     "th.skuitem",
     "th.status",
-    "th.total"
+    "th.total",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ],
   "th": [
     "account.email_placeholder",
@@ -1208,6 +1235,7 @@
     "enum.owner.stripe",
     "enum.vertical_tag.saas",
     "error.refusal_as_written",
+    "field.confirm_billing_loss",
     "field.fitid",
     "field.incoterms",
     "field.k",
@@ -1239,7 +1267,9 @@
     "subscriptions.th_arr",
     "subscriptions.th_mrr",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ],
   "vi": [
     "btn.u00d7",
@@ -1301,6 +1331,7 @@
     "error.refusal_as_written",
     "field.bcc",
     "field.cc",
+    "field.confirm_billing_loss",
     "field.fitid",
     "field.id",
     "field.incoterms",
@@ -1338,6 +1369,8 @@
     "subscriptions.th_arr",
     "subscriptions.th_mrr",
     "th.position",
-    "th.sku"
+    "th.sku",
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete",
+    "tool.shopify_unlink_connectors_shopify_link_delete"
   ]
 }

@@ -126,6 +126,18 @@
       "params": [
         "service"
       ]
+    },
+    "tool.shopify_cancel_move_connectors_shopify_link_move_delete": {
+      "en": "Cancel moving Connect billing to Shopify before it happens. Stripe billing stays as it is.",
+      "params": []
+    },
+    "tool.shopify_unlink_connectors_shopify_link_delete": {
+      "en": "Unlink the Shopify store from this company.",
+      "params": []
+    },
+    "field.confirm_billing_loss": {
+      "en": "Unlink even though it ends Connect",
+      "params": []
     }
   },
   "modules": {

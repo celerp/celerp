@@ -9636,5 +9636,8 @@
   "connectors.shopify_stock_variant_gone": "The {service} variant this item is linked to no longer exists, so its stock was not sent. Link the item again.",
   "connectors.shopify_stock_not_tracked": "{service} does not track stock for this item's variant, so its stock was not sent. Turn on inventory tracking for it in {service}.",
   "connectors.shopify_stock_no_location": "{service} does not stock this item's variant at any location, so its stock was not sent. Stock it at one location in {service}.",
-  "connectors.shopify_stock_many_locations": "{service} stocks this item's variant at more than one location, and Celerp holds one quantity per item, so it cannot tell which to update. Stock it at one location in {service}."
+  "connectors.shopify_stock_many_locations": "{service} stocks this item's variant at more than one location, and Celerp holds one quantity per item, so it cannot tell which to update. Stock it at one location in {service}.",
+  "tool.shopify_cancel_move_connectors_shopify_link_move_delete": "Cancel moving Connect billing to Shopify before it happens. Stripe billing stays as it is.",
+  "tool.shopify_unlink_connectors_shopify_link_delete": "Unlink the Shopify store from this company.",
+  "field.confirm_billing_loss": "Unlink even though it ends Connect"
 }
