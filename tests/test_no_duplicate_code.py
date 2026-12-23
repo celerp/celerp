@@ -3713,7 +3713,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-subscriptions/celerp_subscriptions/billing.py::require_history_document',
            'default_modules/celerp-subscriptions/celerp_subscriptions/migration.py::<module>',
            'ui/routes/documents.py::<module>',
-           'ui/routes/documents.py::_doc_detail x3',
+           'ui/routes/documents.py::_doc_detail x2',
            'ui/routes/documents.py::_doc_detail._li_editable_row',
            'ui/routes/documents.py::_doc_detail._li_empty_row',
            'ui/routes/documents.py::_doc_detail._li_row',
