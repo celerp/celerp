@@ -127,6 +127,12 @@
         "service"
       ]
     },
+    "connectors.shopify_stock_conflict": {
+      "en": "This item's stock changed in {service} twice while Celerp was sending it, so Celerp left the {service} quantity as it is rather than overwrite a sale. Check the quantity in {service}; the next sync sends it again.",
+      "params": [
+        "service"
+      ]
+    },
     "tool.shopify_cancel_move_connectors_shopify_link_move_delete": {
       "en": "Cancel moving Connect billing to Shopify before it happens. Stripe billing stays as it is.",
       "params": []

@@ -9638,6 +9638,7 @@
   "connectors.shopify_stock_not_tracked": "{service} does not track stock for this item's variant, so its stock was not sent. Turn on inventory tracking for it in {service}.",
   "connectors.shopify_stock_no_location": "{service} does not stock this item's variant at any location, so its stock was not sent. Stock it at one location in {service}.",
   "connectors.shopify_stock_many_locations": "{service} stocks this item's variant at more than one location, and Celerp holds one quantity per item, so it cannot tell which to update. Stock it at one location in {service}.",
+  "connectors.shopify_stock_conflict": "This item's stock changed in {service} twice while Celerp was sending it, so Celerp left the {service} quantity as it is rather than overwrite a sale. Check the quantity in {service}; the next sync sends it again.",
   "tool.shopify_cancel_move_connectors_shopify_link_move_delete": "Cancel moving Connect billing to Shopify before it happens. Stripe billing stays as it is.",
   "tool.shopify_unlink_connectors_shopify_link_delete": "Unlink the Shopify store from this company.",
   "field.confirm_billing_loss": "Unlink even though it ends Connect"

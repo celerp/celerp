@@ -17,6 +17,7 @@ translated to the REST record shapes the imports and the webhooks share.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -368,10 +369,12 @@ class ShopifyConnector(ConnectorBase):
         inbound 'inventory' entity and never ran (Shopify has no inbound inventory
         pull; stock arrives via product variants).
 
-        Each linked item's variant is looked up at push time for its inventory item and
-        the locations Shopify stocks it at. Celerp holds one quantity per item, so the
-        quantity is set only where Shopify tracks the item at exactly one location; any
-        other item is skipped and named in the attention list with its reason."""
+        Each linked item's variant is looked up at push time for its inventory item, the
+        locations Shopify stocks it at and the quantity available there. Celerp holds one
+        quantity per item, so the quantity is set only where Shopify tracks the item at
+        exactly one location; any other item is skipped and named in the attention list
+        with its reason. The set is compare-and-set against the quantity just read (the
+        Admin API 2026-10 contract of inventorySetQuantities, see _set_stock)."""
         result = SyncResult(entity=SyncEntity.INVENTORY, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
         attention: list[dict] = []
@@ -406,22 +409,17 @@ class ShopifyConnector(ConnectorBase):
                     continue
                 nodes = data.get("nodes") or []
                 for place, item in enumerate(batch):
-                    target, reason = _stock_target(nodes[place] if place < len(nodes) else None)
-                    if reason:
-                        skip(item, reason)
-                        continue
-                    inventory_item, location = target
                     try:
-                        data = await self._graphql(ctx, client, _SET_QUANTITIES, {"input": {
-                            "name": "available", "reason": "correction", "ignoreCompareQuantity": True,
-                            "quantities": [{"inventoryItemId": inventory_item, "locationId": location,
-                                            "quantity": int(item.get("quantity", 0))}],
-                        }})
-                        if refused := _user_errors(data["inventorySetQuantities"]):
-                            raise ValueError(refused)
-                        result.updated += 1
+                        target, reason = _stock_target(nodes[place] if place < len(nodes) else None)
+                        if not reason:
+                            reason = await self._set_stock(ctx, client, item, target)
                     except Exception as exc:
                         errors.append(stored_line(exc, self.name, f"Item {item.get('sku')}"))
+                        continue
+                    if reason:
+                        skip(item, reason)
+                    else:
+                        result.updated += 1
 
         result.errors = errors or None
         result.attention = attention
@@ -430,6 +428,36 @@ class ShopifyConnector(ConnectorBase):
             ctx.company_id, result.updated, result.skipped, len(errors),
         )
         return result
+
+    async def _set_stock(self, ctx: ConnectorContext, client: RateLimitedClient, item: dict,
+                         target: tuple[str, str, int]) -> str | None:
+        """Set one item's quantity at its one location, compare-and-set against the
+        quantity read there (changeFromQuantity), under an idempotency key that is the same
+        for the same set. A store quantity that moved since the read (a sale) is read again
+        once and set again once; a second move is never overwritten: the i18n key of the
+        stock conflict is returned for the attention list. A refusal of any other kind
+        raises with Shopify's words."""
+        quantity = int(item.get("quantity", 0))
+        for attempt in range(2):
+            inventory_item, location, available = target
+            data = await self._graphql(ctx, client, _SET_QUANTITIES, {
+                "input": {"name": "available", "reason": "correction", "quantities": [{
+                    "inventoryItemId": inventory_item, "locationId": location,
+                    "quantity": quantity, "changeFromQuantity": available}]},
+                "idempotencyKey": _stock_key(inventory_item, location, quantity, available)})
+            errors = (data["inventorySetQuantities"] or {}).get("userErrors") or []
+            if not errors:
+                return None
+            if attempt or any(e.get("code") != _STALE for e in errors):
+                break
+            nodes = (await self._graphql(ctx, client, _STOCK_TARGETS, {
+                "ids": [_gid("ProductVariant", item["shopify_variant_id"])]})).get("nodes") or [None]
+            target, reason = _stock_target(nodes[0])
+            if reason:
+                return reason
+        if all(e.get("code") == _STALE for e in errors):
+            return "connectors.shopify_stock_conflict"
+        raise ValueError(_user_errors(data["inventorySetQuantities"]))
 
     # -- Outbound: Products push -----------------------------------------------
 
@@ -560,10 +588,10 @@ def _gid(kind: str, value) -> str:
     return f"gid://shopify/{kind}/{value}"
 
 
-def _stock_target(variant: dict | None) -> tuple[tuple[str, str] | None, str | None]:
-    """The (inventory item gid, location gid) a variant's stock is set at, or None and the
-    i18n key of why it cannot be: the variant is gone, Shopify does not track it, or it is
-    stocked at no location or at more than one."""
+def _stock_target(variant: dict | None) -> tuple[tuple[str, str, int] | None, str | None]:
+    """The (inventory item gid, location gid, available quantity there) a variant's stock
+    is set at, or None and the i18n key of why it cannot be: the variant is gone, Shopify
+    does not track it, or it is stocked at no location or at more than one."""
     inventory = (variant or {}).get("inventoryItem")
     if not inventory:
         return None, "connectors.shopify_stock_variant_gone"
@@ -574,7 +602,16 @@ def _stock_target(variant: dict | None) -> tuple[tuple[str, str] | None, str | N
         return None, "connectors.shopify_stock_no_location"
     if len(levels) > 1:
         return None, "connectors.shopify_stock_many_locations"
-    return (inventory["id"], levels[0]["stockedAt"]["id"]), None
+    available = [q["quantity"] for q in levels[0].get("quantities") or [] if q.get("name") == "available"]
+    if not available:
+        raise ValueError("Shopify did not answer the available quantity at the item's location")
+    return (inventory["id"], levels[0]["stockedAt"]["id"], int(available[0])), None
+
+
+def _stock_key(inventory_item: str, location: str, quantity: int, available: int) -> str:
+    """The @idempotent key of one stock set: the same set (item, location, target and the
+    quantity it changes from) is the same key, so Shopify applies a resent set once."""
+    return hashlib.sha256(f"celerp-stock|{inventory_item}|{location}|{quantity}|{available}".encode()).hexdigest()
 
 
 def _tail(gid) -> int:
@@ -686,11 +723,15 @@ _CUSTOMERS = _Connection("customers", 50, "id legacyResourceId firstName lastNam
 
 _STOCK_BATCH = 50
 _STOCK_TARGETS = """query($ids: [ID!]!) {
-  nodes(ids: $ids) { ... on ProductVariant { id inventoryItem { id tracked inventoryLevels(first: 2) { nodes { stockedAt: location { id } } } } } }
+  nodes(ids: $ids) { ... on ProductVariant { id inventoryItem { id tracked inventoryLevels(first: 2) { nodes {
+    stockedAt: location { id } quantities(names: ["available"]) { name quantity } } } } } }
 }"""
-_SET_QUANTITIES = """mutation($input: InventorySetQuantitiesInput!) {
-  inventorySetQuantities(input: $input) { inventoryAdjustmentGroup { id } userErrors { field message } }
+# Admin API 2026-10: changeFromQuantity on every quantity and the @idempotent key are required.
+_SET_QUANTITIES = """mutation($input: InventorySetQuantitiesInput!, $idempotencyKey: String!) {
+  inventorySetQuantities(input: $input) @idempotent(key: $idempotencyKey) {
+    inventoryAdjustmentGroup { id } userErrors { code field message } }
 }"""
+_STALE = "CHANGE_FROM_QUANTITY_STALE"
 _PRODUCT_UPDATE = """mutation($product: ProductUpdateInput!) {
   productUpdate(product: $product) { product { id } userErrors { field message } }
 }"""
