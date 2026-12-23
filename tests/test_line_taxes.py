@@ -61,8 +61,9 @@ def test_the_tax_select_names_a_line_tax_the_company_has_not_configured():
     assert _selected_tax(html) == "VAT (10%)"
 
 
-# An issued line's tax reads as a rate, 0% when the line charges none (GEN-103: only a value the
-# user can still set reads Not set, so a line whose tax was never set says so).
+# An issued line's tax reads as a rate, 0% when the line charges none. GEN-103: only a value the
+# user can still set reads Not set, and an issued line's tax can no longer be set, so a tax never
+# set reads 0% there too.
 @pytest.mark.parametrize("li, shown", [
     ({"taxes": [{"code": "VAT", "rate": 10, "amount": 17.4}]}, "10%"),
     ({"taxes": [{"code": "A", "rate": 5}, {"code": "B", "rate": 2.5}]}, "7.5%"),
@@ -75,10 +76,9 @@ def test_the_tax_cell_reads_the_line_taxes(li, shown):
     assert re.search(r'<td class="col-tax">([^<]*)</td>', html).group(1) == shown
 
 
-def test_a_tax_never_set_reads_not_set():
+def test_an_issued_tax_never_set_reads_zero():
     html = _render("sent", {"taxes": None})
-    cell = re.search(r'<td class="col-tax">(.*?)</td>', html, re.S).group(1)
-    assert "cell-unset" in cell
+    assert re.search(r'<td class="col-tax">(.*?)</td>', html, re.S).group(1) == "0%"
 
 
 @pytest.mark.parametrize("li, shown", [({"discount_pct": 5}, "5%"), ({"discount_pct": 12.5}, "12.5%"),
