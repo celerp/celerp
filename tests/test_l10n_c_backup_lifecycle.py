@@ -4632,3 +4632,105 @@ async def test_an_answer_recorded_on_an_unanswered_operation_replays_as_it_first
         r = await post(real_client, company, f"{RETURN}/record", again)
         assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
         _converged(after, await _storage(real_engine, cid, RETURN), again["idempotency_key"], held)
+
+
+# A submission a person recorded stays correctable whatever restore the company passed: in the
+# company that recorded it, after a portable copy (its operation, if any, stays behind), after a
+# copy of that copy and after a full recovery (its operation comes back). Each correction is one
+# record naming the submission; afterwards the return, its effective answer and the next
+# amendment read the corrected facts, and another restore keeps them.
+_CORRECTIONS = {
+    "reference": ({"reference": "REC-9"}, ("reference", "REC-9")),
+    "acknowledgement": ({"acknowledgement": "ACK-9"}, ("acknowledgement", "ACK-9")),
+    "day": ({"submitted_on": "yesterday"}, ("submitted_on", "yesterday")),
+    "figures": ({"boxes": 7}, None),
+    "rejected to accepted": ({"outcome": "accepted"}, ("outcome", "accepted")),
+}
+_CORRECTION_ROUTES = {"zzES": ("local", "portable", "portable twice", "full recovery"),
+                      "zzPH": ("local", "portable twice")}
+_CORRECTION_GRID = [(country, route, correction) for country, routes in _CORRECTION_ROUTES.items()
+                    for route in routes for correction in _CORRECTIONS]
+
+
+@pytest.mark.parametrize("country,route,correction", _CORRECTION_GRID,
+                         ids=[f"{c}-{r}-{x}" for c, r, x in _CORRECTION_GRID])
+async def test_a_recorded_submission_is_corrected_after_any_restore_and_stays_corrected(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority,
+        country, route, correction):
+    """A filing recorded as made elsewhere (accepted with its acknowledgement; rejected for the
+    outcome correction), with an operation where the module sends returns and none where it files
+    by hand, then corrected by a record naming it after ``route``: the correction is one
+    ``record_reconciled`` receipt with nothing sent, posted or written as another submission or
+    operation, and the source company of a copy is untouched; the stored record, where the return
+    stands with the authority, its effective accepted submission and the period lock read the
+    corrected facts; another portable copy keeps them; and an amendment sent from here cites the
+    corrected original by its own operation and the corrected reference."""
+    path = _PATHS[country]
+    end = _IDENTITY[path][3]
+    if route == "full recovery":
+        from test_system_recovery_exact import _Recovery, _set_enabled
+        _set_enabled(["celerp-inventory"])
+        (tmp_path / "installation").mkdir()
+        _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    company = await _recorded_company(real_engine, real_client, country)
+    await _prepared_at(real_client, company, path)
+    outcome = "rejected" if correction == "rejected to accepted" else "accepted"
+    held = await _recorded(real_client, company, path, "REC-1", outcome=outcome, acknowledgement="ACK-1")
+    operation = _operation_of(await _storage(real_engine, company["company_id"], path), held)
+    assert bool(operation) is (country == "zzES"), operation
+    sources = []
+    if route == "full recovery":
+        company = await _full_recovery(real_engine, company)
+    for _ in range({"portable": 1, "portable twice": 2}.get(route, 0)):
+        sources.append((company["company_id"], await _storage(real_engine, company["company_id"], path)))
+        company = await _return_copy(real_engine, real_client, company, country=country)
+    cid = company["company_id"]
+    shown = await _shown(real_client, company, path)
+    before = await _storage(real_engine, cid, path)
+    assert _stored_submission(before, held) is not None, ("the restore dropped the recorded submission", before["state"])
+    stated, expected = _CORRECTIONS[correction]
+    yesterday = (business_today(None) - dt.timedelta(days=1)).isoformat()
+    stated = {k: yesterday if v == "yesterday" else _stated(shown, v) if k == "boxes" else v for k, v in stated.items()}
+    body = _recording(shown, stated.pop("reference", "REC-1"), kind="filed", target=held,
+                      **{"outcome": outcome, "acknowledgement": "ACK-1", **stated})
+    r = await post(real_client, company, f"{path}/record", body)
+    assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+    after = await _storage(real_engine, cid, path)
+    assert _held_events(after) == _held_events(before), "another statutory submission was written"
+    assert {o[0] for o in after["operations"]} == {o[0] for o in before["operations"]}, "an operation was invented"
+    assert (after["sends"], after["journal"]) == (before["sends"], before["journal"]), "something was sent or posted"
+    assert [t for t, _, _ in after["events"][len(before["events"]):]] in (
+        ["tax_return.record_reconciled"], ["tax_return.answered", "tax_return.record_reconciled"]), after["events"][-2:]
+    for source, stored in sources:
+        assert await _storage(real_engine, source, path) == {**stored, "sends": after["sends"]}, "the source company changed"
+    fact, value = expected or (None, None)
+    want = value.replace("yesterday", yesterday) if value else None
+    accepted = "accepted"
+    reference = body["reference"]
+
+    async def corrected(storage: dict, view: dict) -> None:
+        stored = _stored_submission(storage, held)
+        assert stored is not None and bool(stored.get("operation_id")) is (country == "zzES"), stored
+        if fact:
+            assert stored["external"][fact] == want, (fact, stored["external"])
+        else:
+            assert {b["box"]: (D_(b["base"]), D_(b["tax"])) for b in stored["boxes"]} == {
+                b["box"]: (D_(b["base"]), D_(b["tax"])) for b in body["boxes"]}, stored["boxes"]
+        assert (view["authority"] or {}).get("state") == accepted, view["authority"]
+        assert reference in json.dumps(view["authority"]), view["authority"]
+        assert view["recovery"]["accepted"] == held, view["recovery"]
+        assert view["submitted"] is True, view["status"]
+        assert storage["lock"] == end, storage["lock"]
+
+    await corrected(after, await _shown(real_client, company, path))
+    company = await _return_copy(real_engine, real_client, company, country=country)
+    cid = company["company_id"]
+    await corrected(await _storage(real_engine, cid, path), await _shown(real_client, company, path))
+    if country != "zzES":
+        return
+    _, r = await _submission(real_client, company, "amend", path,
+                             reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+    assert r.status_code == 200, r.text[:300]
+    cited = await _cites(real_engine, cid)
+    assert (cited["operation_id"], cited["state"], cited["authority_ids"].get("reference")) == (
+        operation, "accepted", reference), cited
