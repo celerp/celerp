@@ -3414,6 +3414,7 @@
   "error.connect_account_first": "يجب ربط حساب Celerp أولًا. افتح الوصول عن بُعد، واربط Celerp Connect، ثم حاول مجددًا.",
   "error.relay_unreachable": "تعذّر على Celerp الوصول إلى خدمته عبر الإنترنت. تحقّق من اتصالك بالإنترنت وحاول مرة أخرى بعد بضع دقائق.",
   "error.relay_bad_reply": "أرسلت خدمة Celerp عبر الإنترنت ردًا لم يستطع Celerp قراءته. حاول مرة أخرى بعد بضع دقائق، وإذا تكرر ذلك فاسأل في GitHub Issues أو Discussions.",
+  "error.cloud_refused_unsaid": "رفض Celerp Connect هذا الطلب دون ذكر السبب. تعرض اللوحة أدناه ربط المتجر كما هو الآن؛ تحقق منه هناك وحاول مرة أخرى إذا كنت لا تزال بحاجة إلى ذلك.",
   "error.relay_sign_in_failed": "تعذّر على Celerp تسجيل الدخول إلى خدمته عبر الإنترنت. افحص اتصال الإنترنت وحاول مجددًا؛ وإذا استمر الخطأ، فأعد ربط Celerp Connect من الوصول عن بُعد.",
   "error.deactivate_disconnect_failed": "تعذّر على Celerp قطع اتصال {service}، لذا لم يتم تعطيل الشركة. تحقّق من اتصالك بالإنترنت وحاول مرة أخرى.",
   "error.billing_portal_failed": "تعذّر على Celerp فتح إعدادات اشتراكك. تحقق من اتصال Celerp Connect في الوصول عن بُعد، ثم حاول مجددًا.",

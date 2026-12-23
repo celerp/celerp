@@ -3414,6 +3414,7 @@
   "error.connect_account_first": "先に Celerp アカウントを接続してください。「リモートアクセス」を開いて Celerp Connect を接続し、再試行してください。",
   "error.relay_unreachable": "Celerp がオンラインサービスに接続できませんでした。インターネット接続を確認し、数分後にもう一度お試しください。",
   "error.relay_bad_reply": "Celerp のオンラインサービスから、Celerp が読み取れない応答が返されました。数分後にもう一度お試しください。繰り返し起こる場合は GitHub Issues または Discussions で質問してください。",
+  "error.cloud_refused_unsaid": "Celerp Connect は理由を示さずにこの操作を断りました。下のパネルにストアのリンクの現在の状態が表示されています。そこで確認し、必要であればもう一度お試しください。",
   "error.relay_sign_in_failed": "Celerp はオンラインサービスへのログインに失敗しました。インターネット接続を確認して再試行してください。問題が続く場合は「リモートアクセス」で Celerp Connect を再接続してください。",
   "error.deactivate_disconnect_failed": "Celerp が {service} の接続を解除できなかったため、会社は無効化されていません。インターネット接続を確認し、もう一度お試しください。",
   "error.billing_portal_failed": "Celerp はサブスクリプション設定を開けませんでした。「リモートアクセス」で Celerp Connect が接続されていることを確認し、再試行してください。",

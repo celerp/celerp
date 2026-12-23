@@ -823,7 +823,8 @@ _SHOPIFY_CHECK = {"x-celerp-agent-check": SETTINGS_PAGE}
 
 async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
     """One call of the Shopify store link on Celerp Connect: its answer, or its refusal
-    (bad or used code, store linked elsewhere, Stripe-paid, billing moved) as it came."""
+    (bad or used code, store linked elsewhere, Stripe-paid, billing moved) as it came, and
+    a refusal that gives no words as a plain refusal."""
     from celerp.gateway.state import relay_http_url, relay_session_headers, relay_timeout
 
     try:
@@ -847,6 +848,12 @@ async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
         raise HTTPException(status_code=r.status_code, detail={
             **{k: v for k, v in fields.items() if k != "message"},
             **catalog_refusal("error.cloud_said", reason=words)})
+    if r.status_code in (400, 409, 422, 429) and isinstance(detail, dict):
+        # A refusal with no words of its own (a move that ran since the page loaded):
+        # said plainly, with the redrawn panel as the way on.
+        from celerp.accounting_roles import catalog_refusal
+        raise HTTPException(status_code=r.status_code, detail={
+            **fields, **catalog_refusal("error.cloud_refused_unsaid")})
     raise HTTPException(status_code=502, detail=t("error.relay_bad_reply"))
 
 

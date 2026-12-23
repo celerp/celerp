@@ -3414,6 +3414,7 @@
   "error.connect_account_first": "Anda perlu menghubungkan akun Celerp terlebih dahulu. Buka Akses Jarak Jauh, hubungkan Celerp Connect, lalu coba lagi.",
   "error.relay_unreachable": "Celerp tidak dapat menjangkau layanan daringnya. Periksa koneksi internet Anda dan coba lagi dalam beberapa menit.",
   "error.relay_bad_reply": "Layanan daring Celerp mengirim jawaban yang tidak dapat dibaca Celerp. Coba lagi dalam beberapa menit; jika terus terjadi, tanyakan di GitHub Issues atau Discussions.",
+  "error.cloud_refused_unsaid": "Celerp Connect menolak ini tanpa menyebutkan alasannya. Panel di bawah menampilkan tautan toko seperti saat ini; periksa di sana dan coba lagi jika masih diperlukan.",
   "error.relay_sign_in_failed": "Celerp gagal masuk ke layanan online. Periksa koneksi internet dan coba lagi. Jika terus terjadi, hubungkan ulang Celerp Connect di Akses Jarak Jauh.",
   "error.deactivate_disconnect_failed": "Celerp tidak dapat memutuskan {service}, jadi perusahaan tidak dinonaktifkan. Periksa koneksi internet Anda dan coba lagi.",
   "error.billing_portal_failed": "Celerp tidak dapat membuka pengaturan langganan Anda. Periksa koneksi Celerp Connect di Akses Jarak Jauh, lalu coba lagi.",

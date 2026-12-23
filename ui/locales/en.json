@@ -781,6 +781,7 @@
   "error.connect_account_first": "You need to connect a Celerp account first. Open Remote Access, connect Celerp Connect, then try again.",
   "error.relay_unreachable": "Celerp couldn't reach its online service. Check your internet connection and try again in a few minutes.",
   "error.relay_bad_reply": "Celerp's online service sent an answer Celerp couldn't read. Try again in a few minutes; if it keeps happening, ask on GitHub Issues or Discussions.",
+  "error.cloud_refused_unsaid": "Celerp Connect turned this down without saying why. The panel below shows the store link as it stands now; check it there and try again if you still need to.",
   "error.relay_sign_in_failed": "Celerp couldn't sign in to its online service. Check your internet connection and try again; if it keeps happening, connect Celerp Connect again in Remote Access.",
   "error.deactivate_disconnect_failed": "Celerp couldn't disconnect {service}, so the company was not deactivated. Check your internet connection and try again.",
   "error.billing_portal_failed": "Celerp couldn't open your subscription settings. Check that Celerp Connect is connected in Remote Access, then try again.",

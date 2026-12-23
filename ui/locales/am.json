@@ -1839,6 +1839,7 @@
   "error.connect_account_first": "መጀመሪያ የCelerp መለያ ማገናኘት አለብዎት። የርቀት መዳረሻን ይክፈቱ፣ Celerp Connectን ያገናኙና እንደገና ይሞክሩ።",
   "error.relay_unreachable": "Celerp የመስመር ላይ አገልግሎቱን ማግኘት አልቻለም። የኢንተርኔት ግንኙነትዎን ያረጋግጡና ከጥቂት ደቂቃዎች በኋላ እንደገና ይሞክሩ።",
   "error.relay_bad_reply": "የCelerp የመስመር ላይ አገልግሎት Celerp ሊያነበው ያልቻለውን መልስ ልኳል። ከጥቂት ደቂቃዎች በኋላ እንደገና ይሞክሩ፤ መከሰቱን ከቀጠለ በGitHub Issues ወይም Discussions ላይ ይጠይቁ።",
+  "error.cloud_refused_unsaid": "Celerp Connect ምክንያቱን ሳይገልጽ ይህን ውድቅ አድርጓል። ከታች ያለው ፓነል የመደብሩን ትስስር አሁን ባለበት ሁኔታ ያሳያል፤ እዚያ ይፈትሹ እና አሁንም ከፈለጉ እንደገና ይሞክሩ።",
   "error.relay_sign_in_failed": "Celerp ወደ የመስመር ላይ አገልግሎቱ መግባት አልቻለም። የበይነመረብ ግንኙነትዎን ይፈትሹና እንደገና ይሞክሩ፤ ችግሩ ከቀጠለ Celerp Connectን በርቀት መዳረሻ እንደገና ያገናኙ።",
   "error.deactivate_disconnect_failed": "Celerp {service}ን ማቋረጥ ስላልቻለ ኩባንያው እንዲቦዝን አልተደረገም። የኢንተርኔት ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።",
   "error.billing_portal_failed": "Celerp የምዝገባ ቅንብሮችዎን መክፈት አልቻለም። Celerp Connect በርቀት መዳረሻ መገናኘቱን ያረጋግጡና እንደገና ይሞክሩ።",

@@ -3414,6 +3414,7 @@
   "error.connect_account_first": "Trước tiên bạn cần kết nối tài khoản Celerp. Mở Truy cập từ xa, kết nối Celerp Connect rồi thử lại.",
   "error.relay_unreachable": "Celerp không kết nối được dịch vụ trực tuyến của mình. Hãy kiểm tra kết nối internet và thử lại sau vài phút.",
   "error.relay_bad_reply": "Dịch vụ trực tuyến của Celerp gửi về một phản hồi mà Celerp không đọc được. Hãy thử lại sau vài phút; nếu vẫn xảy ra, hãy hỏi trên GitHub Issues hoặc Discussions.",
+  "error.cloud_refused_unsaid": "Celerp Connect đã từ chối việc này mà không nêu lý do. Bảng bên dưới cho thấy liên kết cửa hàng như hiện tại; hãy kiểm tra ở đó và thử lại nếu bạn vẫn cần.",
   "error.relay_sign_in_failed": "Celerp không thể đăng nhập dịch vụ trực tuyến. Kiểm tra kết nối Internet và thử lại; nếu vẫn lỗi, hãy kết nối lại Celerp Connect trong Truy cập từ xa.",
   "error.deactivate_disconnect_failed": "Celerp không ngắt kết nối được {service}, nên công ty chưa bị vô hiệu hóa. Hãy kiểm tra kết nối internet và thử lại.",
   "error.billing_portal_failed": "Celerp không mở được cài đặt đăng ký của bạn. Kiểm tra Celerp Connect đã kết nối trong Truy cập từ xa rồi thử lại.",

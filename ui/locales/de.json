@@ -3415,6 +3415,7 @@
   "error.connect_account_first": "Sie müssen zuerst ein Celerp-Konto verbinden. Öffnen Sie Fernzugriff, verbinden Sie Celerp Connect und versuchen Sie es erneut.",
   "error.relay_unreachable": "Celerp konnte seinen Onlinedienst nicht erreichen. Prüfen Sie Ihre Internetverbindung und versuchen Sie es in ein paar Minuten erneut.",
   "error.relay_bad_reply": "Der Onlinedienst von Celerp hat eine Antwort gesendet, die Celerp nicht lesen konnte. Versuchen Sie es in ein paar Minuten erneut; wenn es weiter passiert, fragen Sie in GitHub Issues oder Discussions nach.",
+  "error.cloud_refused_unsaid": "Celerp Connect hat dies ohne Angabe eines Grundes abgelehnt. Der Bereich unten zeigt die Store-Verknüpfung, wie sie jetzt ist; prüfen Sie sie dort und versuchen Sie es bei Bedarf erneut.",
   "error.relay_sign_in_failed": "Celerp konnte sich nicht bei seinem Onlinedienst anmelden. Prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut. Bei anhaltenden Problemen verbinden Sie Celerp Connect unter Fernzugriff erneut.",
   "error.deactivate_disconnect_failed": "Celerp konnte {service} nicht trennen, daher wurde das Unternehmen nicht deaktiviert. Prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.",
   "error.billing_portal_failed": "Celerp konnte Ihre Abonnementeinstellungen nicht öffnen. Prüfen Sie, ob Celerp Connect unter Fernzugriff verbunden ist, und versuchen Sie es erneut.",
