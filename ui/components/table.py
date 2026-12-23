@@ -3006,16 +3006,21 @@ def col_resize_script(table_selector: str, table: str, layout: dict | None):
     resize_js = (
         "(function(){var CFG=JSON.parse(document.currentScript.dataset.cfg);"
         "var SEL=CFG.sel,COLS=celerpColumns(CFG.table,CFG.layout),MIN=3;function ck(h){var m=(h.className||'').match(/col-[a-z-]+/);"
-            "return m?m[0]:'';}document.querySelectorAll(SEL).forEach(function(t){"
-            "if(t.dataset.colResize)return;t.dataset.colResize='1';var ths=Array.from(t.querySelectorAll('thead th')).filter(function(h){"
+            "return m?m[0]:'';}"
+            # A table in a hidden tab measures nothing: it is set up once it shows, never from widths of 0.
+            "function whenShown(t,go){if(t.offsetWidth){go();return;}var ro=new ResizeObserver(function(){"
+            "if(!t.offsetWidth)return;ro.disconnect();go();});ro.observe(t);}"
+            "document.querySelectorAll(SEL).forEach(function(t){"
+            "if(t.dataset.colResize)return;t.dataset.colResize='1';setup(t);});"
+            "function setup(t){var ths=Array.from(t.querySelectorAll('thead th')).filter(function(h){"
             "return getComputedStyle(h).display!=='none';});if(!ths.length)return;function tw(){"
             'return t.offsetWidth||1;}function pct(h){return h.offsetWidth/tw()*100;'
             '}function save(){var w={};ths.forEach(function(h){var k=ck(h);if(k)w[k]=parseFloat(h.style.width)||pct(h);'
-            '});COLS.set(\'widths\',w);}requestAnimationFrame(function(){'
+            '});COLS.set(\'widths\',w);}requestAnimationFrame(function(){whenShown(t,function(){'
             "var sv=COLS.get('widths');"
             'var ws=ths.map(function(h){var k=ck(h);return(sv&&sv[k]!=null)?sv[k]:pct(h);'
             '});var s=ws.reduce(function(a,b){return a+b;},0)||1;ths.forEach(function(h,'
-            "i){h.style.width=(ws[i]/s*100)+'%';});});ths.forEach(function(h,idx){"
+            "i){h.style.width=(ws[i]/s*100)+'%';});});});ths.forEach(function(h,idx){"
             "if(idx>=ths.length-1)return;if(h.querySelector('.col-resize-handle'))return;"
             "var d=document.createElement('div');d.className='col-resize-handle';h.style.position='relative';"
             "h.appendChild(d);d.addEventListener('mousedown',function(e){var nx=ths[idx+1],"
@@ -3025,6 +3030,6 @@ def col_resize_script(table_selector: str, table: str, layout: dict | None):
             "}h.style.width=a+'%';nx.style.width=b+'%';}function up(){document.removeEventListener('mousemove',"
             "mv);document.removeEventListener('mouseup',up);document.body.style.cursor='';"
             "save();}document.addEventListener('mousemove',mv);document.addEventListener('mouseup',"
-            'up);e.preventDefault();e.stopPropagation();});});});})();'
+            'up);e.preventDefault();e.stopPropagation();});});}})();'
     )
     return Script(resize_js, data_cfg=js_value({"sel": table_selector, "table": table, "layout": layout or {}}))
