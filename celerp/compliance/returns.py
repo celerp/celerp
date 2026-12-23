@@ -1405,15 +1405,18 @@ def _identify(candidates: list[dict], stated: dict, target: str | None) -> tuple
     it would end with (the one stated, else the one it keeps): references are shared, an
     acknowledgement is one submission's own. Otherwise the one with both identifiers is it; an
     acknowledgement held by a submission the reference does not name (held under another
-    reference, or beside the one the reference names) is refused naming each; else the one
-    plausible match (same reference and no other acknowledgement, or the same acknowledgement on
-    one that holds no reference) whose facts agree with what is stated; else another submission
-    when nothing shares an identifier, or the reference is shared only with an acknowledgement of
-    its own, or the person named it another and no plausible match agrees (an acknowledgement
-    stated that the match lacks makes it another: the person says so); anything else
-    (several plausible matches, one whose facts differ, or an operation still waiting for its
-    answer that this may be) is refused naming them, so the person says which. Never the newest
-    by default."""
+    reference, or beside the one the reference names) is refused naming each. Else distinctness
+    is positive evidence only: a submission is set aside only by an identifier it holds that
+    conflicts (another acknowledgement, or another reference), and every other one is plausible,
+    one that holds no identifier at all included (filed here by hand, or sent and rejected:
+    absence is no evidence). The one plausible match whose facts agree with what is stated is
+    it, looked for among the plausible ones sharing an identifier when any do, so a positive
+    match is never passed over for one that only lacks identifiers; else another submission
+    when every one is set aside, or the person named it another and no plausible match agrees
+    (an acknowledgement stated that the match lacks makes it another: the person says so);
+    anything else (several plausible matches, one whose facts differ, or an operation still
+    waiting for its answer that this may be) is refused naming them, so the person says which.
+    The request's kind is no evidence. Never the newest by default."""
     ack = stated.get("acknowledgement")
     if target and target != "new":
         named = next((c for c in candidates if c["submission"] == target), None)
@@ -1433,9 +1436,10 @@ def _identify(candidates: list[dict], stated: dict, target: str | None) -> tuple
     if any(c not in by_reference and (by_reference or c["references"]) for c in by_ack):
         found = [c for c in candidates if c in by_reference or c in by_ack]
     else:
-        plausible = [c for c in by_reference if not (ack and c["acknowledgement"] and c["acknowledgement"] != ack)] \
-            + [c for c in by_ack if not c["references"]]
-        agreeing = [c for c in plausible if not _changes(c, stated)[1]
+        plausible = [c for c in candidates if not (ack and c["acknowledgement"] and c["acknowledgement"] != ack)
+                     and not (c["references"] and c not in by_reference)]
+        matched = [c for c in plausible if c in by_reference or c in by_ack]
+        agreeing = [c for c in matched or plausible if not _changes(c, stated)[1]
                     and not (target == "new" and ack and c["acknowledgement"] != ack)]
         if len(agreeing) == 1:
             return agreeing[0], False

@@ -4358,6 +4358,139 @@ async def test_every_selection_mode_resolves_a_record_by_the_same_identity(
         assert after["state"] == before["state"], "the return changed"
 
 
+# Distinctness is positive evidence only: a held submission that knows neither identifier (filed
+# here by hand; sent and rejected, a rejection carries no id) is a candidate for the information
+# recorded about it, so the record asks or converges and never becomes another submission; and
+# what a person adds about a sent submission whose operation has its answer is kept beside that
+# answer as a supplement (owner 12-21 sec 2, 5 and 8).
+
+
+def _asks_or_converges(r, before, after, held):
+    if r.status_code == 409:
+        body = r.json().get("detail") or {}
+        assert "err_record_ambiguous" in str(body.get("key", body)), r.text[:300]
+        assert held in [h["submission"] for h in body.get("held", [])], r.text[:300]
+        assert after == before, "a refused record changed storage"
+        return
+    assert r.status_code == 200, r.text[:300]
+    assert _held_events(after) == _held_events(before), \
+        f"information about the held submission became another one: {r.json().get('result')}"
+
+
+async def _hand_filed(real_client, company, path):
+    await _prepared_at(real_client, company, path)
+    body, r = await _submission(real_client, company, "file", path,
+                                reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+    assert r.status_code == 200 and r.json()["operation_id"] is None, r.text[:300]
+    return SUBMISSION + body["idempotency_key"]
+
+
+# held: a hand-filed original (filing action takes no reference: neither identifier known)
+@pytest.mark.parametrize("stated,kind", [
+    ({"reference": "BIR-REF-1"}, None),                              # page default (amendment)
+    ({"reference": "BIR-REF-1"}, "filed"),                           # stated as the original
+    ({"reference": "BIR-REF-1", "acknowledgement": "ACK-1"}, None),  # both identifiers, page default
+    ({"reference": "BIR-REF-1", "acknowledgement": "ACK-1"}, "filed"),
+], ids=["ref-default", "ref-filed", "ref-ack-default", "ref-ack-filed"])
+async def test_a_record_about_an_identifierless_held_submission_asks_or_converges(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, stated, kind):
+    path = _PATHS["zzPH"]
+    company = await _recorded_company(real_engine, real_client, "zzPH")
+    held = await _hand_filed(real_client, company, path)
+    cid = company["company_id"]
+    shown = await _shown(real_client, company, path)
+    before = await _storage(real_engine, cid, path)
+    extra = {k: v for k, v in stated.items() if k != "reference"}
+    rec = _recording(shown, stated["reference"], kind=kind, **extra)
+    if rec["kind"] == "filed":
+        rec.pop("amends", None)
+    r = await post(real_client, company, f"{path}/record", rec)
+    after = await _storage(real_engine, cid, path)
+    print("PROBE", r.status_code, r.text[:160])
+    _asks_or_converges(r, before, after, held)
+
+
+# held: an amendment sent from here and rejected (a rejection carries no id)
+async def test_the_rejection_reference_of_a_sent_amendment_asks_or_converges(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    import celerp_l10n_zzes.compliance as zzes
+    path = _PATHS["zzES"]
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    await _prepared_at(real_client, company, path)
+    _, r = await _submission(real_client, company, "file", path,
+                             reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+    assert r.status_code == 200 and await _run() == 1, r.text[:300]
+    zzes.SCRIPT.update({"send": "rejected"})
+    try:
+        _, r = await _submission(real_client, company, "amend", path,
+                                 reconciled=(await _recovery(real_client, company, path))["fingerprint"])
+        assert r.status_code == 200 and await _run() == 1, r.text[:300]
+    finally:
+        zzes.SCRIPT.clear()
+    cid = company["company_id"]
+    shown = await _shown(real_client, company, path)
+    assert shown["authority"]["state"] == "rejected" and len(shown["amendments"]) == 1, shown["authority"]
+    held = shown["amendments"][0].get("submission") if isinstance(shown["amendments"][0], dict) else None
+    before = await _storage(real_engine, cid, path)
+    r = await post(real_client, company, f"{path}/record", _recording(shown, "REJ-NOTICE-1", outcome="rejected"))
+    after = await _storage(real_engine, cid, path)
+    print("PROBE", r.status_code, r.text[:160])
+    if r.status_code == 409 and held is None:
+        assert after == before
+        return
+    _asks_or_converges(r, before, after, held)
+
+
+# control: positive distinct evidence still records another submission
+async def test_a_record_with_distinct_identifiers_from_every_held_one_is_another_submission(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority):
+    path = _PATHS["zzPH"]
+    company = await _recorded_company(real_engine, real_client, "zzPH")
+    await _prepared_at(real_client, company, path)
+    cid = company["company_id"]
+    shown = await _shown(real_client, company, path)
+    r = await post(real_client, company, f"{path}/record", _recording(shown, "BIR-A", acknowledgement="ACK-A"))
+    assert r.status_code == 200, r.text[:300]
+    shown = await _shown(real_client, company, path)
+    before = await _storage(real_engine, cid, path)
+    r = await post(real_client, company, f"{path}/record", _recording(shown, "BIR-B", acknowledgement="ACK-B"))
+    after = await _storage(real_engine, cid, path)
+    print("PROBE", r.status_code, r.text[:160])
+    assert r.status_code == 200 and len(_held_events(after)) == len(_held_events(before)) + 1, r.text[:300]
+
+
+@pytest.mark.parametrize("kind", ["filed", "amended"])
+async def test_a_rejected_sent_submission_takes_the_reference_and_acknowledgement_recorded(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, kind):
+    import celerp_l10n_zzes.compliance as zzes
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    await _prepared_at(real_client, company, RETURN)
+    if kind == "amended":
+        _, r = await _submission(real_client, company, "file", RETURN,
+                                 reconciled=(await _recovery(real_client, company, RETURN))["fingerprint"])
+        assert r.status_code == 200 and await _run() == 1, r.text[:300]
+    zzes.SCRIPT.update({"send": "rejected"})
+    try:
+        body, r = await _submission(real_client, company, "file" if kind == "filed" else "amend", RETURN,
+                                    reconciled=(await _recovery(real_client, company, RETURN))["fingerprint"])
+        assert r.status_code == 200 and await _run() == 1, r.text[:300]
+    finally:
+        zzes.SCRIPT.clear()
+    held = SUBMISSION + body["idempotency_key"]
+    cid = company["company_id"]
+    shown = await _shown(real_client, company, RETURN)
+    print("PROBE authority", json.dumps(shown["authority"]))
+    assert shown["authority"]["state"] == "rejected" and not shown["authority"]["ids"], shown["authority"]
+    before = await _storage(real_engine, cid, RETURN)
+    assert _stored_submission(before, held) is not None
+    rec = _recording(shown, "REJ-NOTICE-1", kind=kind, outcome="rejected", acknowledgement="ACK-R", target=held)
+    r = await post(real_client, company, f"{RETURN}/record", rec)
+    print("PROBE record", r.status_code, r.text[:400])
+    assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+    stored = _stored_submission(await _storage(real_engine, cid, RETURN), held)
+    assert stored["supplement"] == {"reference": "REJ-NOTICE-1", "acknowledgement": "ACK-R"}, stored
+
+
 @pytest.mark.parametrize("country", ["zzES", "zzPH"])
 async def test_the_same_submission_named_new_twice_at_once_stands_once(
         code_config, real_engine, real_client, zz_modules, data_dir, _authority, country):
