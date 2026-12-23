@@ -42,8 +42,8 @@ from celerp.compliance.entries import NOT_CHECKED, ask, keys, module_name, modul
 from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.projections.handlers.tax_return import (ANSWER_FACTS, apply_record_correction, dropped_at_restore,
-                                                 recorded_message)
+from celerp.projections.handlers.tax_return import (ANSWER_FACTS, HISTORY_EVENTS, dropped_at_restore,
+                                                 fold_submission_event, recorded_message)
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
 from celerp.services.business_time import business_today
@@ -87,8 +87,6 @@ def canonical_reference(text: str) -> str:
     return " ".join("".join(c for c in text if unicodedata.category(c) != "Cf").split())
 # The return's own refusals (``_view`` "refusal") that ``record`` refuses in the same state: while
 # one stands nothing can be recorded for the period, so no record is offered.
-# The events besides submissions that the history of a return's submissions reads (``_every_submission``).
-_HISTORY_EVENTS = ("answered", "carried", "record_reconciled")
 # What a record request did, by the event its key names: ``new``, a submission it added; else
 # (``record_reconciled``) an update of one held, or nothing new.
 _RESULTS = {f"{ENTITY}.{kind}": "new" for kind in SUBMISSION_KINDS}
@@ -1310,9 +1308,10 @@ def _boxes_given(boxes: list[dict], currency: str) -> list[dict]:
 
 async def _every_submission(session, company_id, ret: Return) -> list[dict]:
     """Every submission the return was ever given, oldest first, read from its events (also one
-    no longer stored: a rejected filing another replaced, or a restore dropped), each with the
-    information recorded about it since applied as the projection applies it
-    (``apply_record_correction``): its immutable id, kind and predecessor, how it was made
+    no longer stored: a rejected filing another replaced, or a restore dropped), each with what
+    became known of it since folded as the projection folds it (``fold_submission_event``), and
+    read with the answer ``_sent`` reads for it: its operation at its newest state where the
+    company holds it, else the answer the return keeps for it (none for one never answered): its immutable id, kind and predecessor, how it was made
     (``recorded`` elsewhere and stated here, ``electronic``: sent by an operation, or ``hand``:
     filed here with nothing sent), its operation, the references it is known by (the one stated,
     and each id the authority answered it with) and its acknowledgement, both in their canonical
@@ -1323,28 +1322,24 @@ async def _every_submission(session, company_id, ret: Return) -> list[dict]:
     answer (``unresolved``) and how many corrections it carries (``revision``)."""
     rows = (await session.execute(select(LedgerEntry.event_type, LedgerEntry.idempotency_key, LedgerEntry.data).where(
         LedgerEntry.company_id == company_id, LedgerEntry.entity_id == ret.entity_id,
-        LedgerEntry.event_type.in_([f"{ENTITY}.{e}" for e in (*SUBMISSION_KINDS, *_HISTORY_EVENTS)]))
+        LedgerEntry.event_type.in_([f"{ENTITY}.{e}" for e in (*SUBMISSION_KINDS, *HISTORY_EVENTS)]))
         .order_by(LedgerEntry.id))).all()
-    held, answers = {}, {}
+    held = {}
     for event, key, data in rows:
         kind = event.removeprefix(f"{ENTITY}.")
         if kind in SUBMISSION_KINDS:
             held[data.get("submission") or key] = {**deepcopy(data), "submission": data.get("submission") or key,
                                                    "kind": kind}
-        elif kind == "record_reconciled" and data["submission"] in held:
-            apply_record_correction(held[data["submission"]], data)
-        elif kind == "answered":
-            answers[data["operation"]] = data
-        elif kind == "carried":
-            for s in held.values():
-                if s.get("operation_id") == data["source"]:
-                    s.update({"operation_id": data["operation"], "restored_from": s.get("restored_from") or data["source"]})
+        else:
+            fold_submission_event(list(held.values()), kind, data)
     stored = {s.get("submission") for s in _submissions(ret.stored)}
-    live = {s["submission"]: s for s in await _sent(session, company_id, ret.entity_id, ret.stored) if s["submission"]}
+    sent = await _sent(session, company_id, ret.entity_id, ret.stored)
+    live = {s["submission"]: s for s in sent if s["submission"]}
+    unnamed = {s["operation"]: s for s in sent if not s["submission"]}
     found = []
     for sid, s in held.items():
         external, supplement = s.get("external") or {}, s.get("supplement") or {}
-        answer = live.get(sid) if sid in stored else answers.get(s.get("operation_id"))
+        answer = live.get(sid) if sid in stored else unnamed.get(s.get("operation_id"), s.get("authority"))
         ids = {k: str(v) for k, v in ((answer or {}).get("ids") or {}).items()}
         provenance = "recorded" if external else "electronic" if s.get("operation_id") else "hand"
         state = (answer or {}).get("state")

@@ -32,9 +32,7 @@ _FIGURE_FACTS = ("boxes", "calculated")
 
 def apply_record_correction(submission: dict, data: dict) -> None:
     """Apply a ``record_reconciled`` event to the submission it names (``data["submission"]``),
-    in place: the projection's stored submission, or the historical reader's copy of one the
-    projection no longer holds (celerp/compliance/returns._every_submission), so both read it
-    alike. A receipt (no ``facts``) changes nothing. Its immutable id, kind, predecessor and
+    in place (``fold_submission_event``). A receipt (no ``facts``) changes nothing. Its immutable id, kind, predecessor and
     operation never change. A recorded submission takes the newer facts, its figures with no
     digest and no marks (they were not produced by the marks in force now), and keeps what each
     replaced, with who recorded it and when, in ``corrections``, and the answer the return keeps
@@ -64,6 +62,31 @@ def apply_record_correction(submission: dict, data: dict) -> None:
         {"previous": previous, "recorded_on": data["recorded_on"], "recorded_by": data.get("recorded_by")})
 
 
+# The events besides submissions that change what is known of a submission (``fold_submission_event``).
+HISTORY_EVENTS = ("answered", "carried", "record_reconciled")
+
+
+def fold_submission_event(submissions: list[dict], kind: str, data: dict) -> None:
+    """Apply one history event of a return to the submissions given, in place: the projection's
+    stored ones (``apply_tax_return_event``) or every submission the return was ever given
+    (celerp/compliance/returns._every_submission), so both read a submission alike. ``answered``
+    keeps the authority's answer (``authority``) on the submission whose operation it answers;
+    ``carried`` (a restored company's own operation for a submission its backup left with no
+    answer, naming the operation the authority knows: the one a copy's backup was itself carried
+    from, if any) moves the submission to that operation with no answer yet, keeping the first one
+    it was carried from; ``record_reconciled`` corrects the submission it names
+    (``apply_record_correction``)."""
+    for submission in submissions:
+        if kind == "answered" and submission.get("operation_id") == data["operation"]:
+            submission["authority"] = {k: data[k] for k in ("operation", "state", "message", "ids")}
+        elif kind == "carried" and submission.get("operation_id") == data["source"]:
+            submission.pop("authority", None)
+            submission.update({"operation_id": data["operation"],
+                               "restored_from": submission.get("restored_from") or data["source"]})
+        elif kind == "record_reconciled" and submission.get("submission") == data["submission"]:
+            apply_record_correction(submission, data)
+
+
 def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
     current = deepcopy(state)
     kind = event_type.removeprefix(PREFIX)
@@ -81,26 +104,10 @@ def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
                         "module_name": data["module_name"]})
     elif kind == "amended":
         current.update({"status": "amended", "amendments": [*current.get("amendments", []), dict(data)]})
-    elif kind == "answered":
-        # The authority's answer, kept on the submission whose operation it answers.
-        for submission in (current.get("filed") or {}, *current.get("amendments", [])):
-            if submission.get("operation_id") == data["operation"]:
-                submission["authority"] = {k: data[k] for k in ("operation", "state", "message", "ids")}
-    elif kind == "record_reconciled":
-        # Information recorded again about a submission the return holds, applied where it
-        # stands; one it no longer holds (rejected and replaced, or dropped by a restore) is not
-        # brought back.
-        for submission in (current.get("filed") or {}, *current.get("amendments", [])):
-            if submission and submission.get("submission") == data["submission"]:
-                apply_record_correction(submission, data)
-    elif kind == "carried":
-        # A restored company's own operation for a submission its backup left with no answer, naming
-        # the operation the authority knows: the one a copy's backup was itself carried from, if any.
-        for submission in (current.get("filed") or {}, *current.get("amendments", [])):
-            if submission.get("operation_id") == data["source"]:
-                submission.pop("authority", None)
-                submission.update({"operation_id": data["operation"],
-                                   "restored_from": submission.get("restored_from") or data["source"]})
+    elif kind in HISTORY_EVENTS:
+        # Applied to the submissions the return holds; one it no longer holds (rejected and
+        # replaced, or dropped by a restore) is not brought back.
+        fold_submission_event([s for s in (current.get("filed"), *current.get("amendments", [])) if s], kind, data)
     elif kind == "restored":
         # A restored company: a submission sent from here the authority rejected was never filed.
         current["amendments"] = [a for a in current.get("amendments", []) if not dropped_at_restore(a)]
