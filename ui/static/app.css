@@ -955,10 +955,10 @@ input[type="number"] { text-align: right; }
 .data-table.doc-lines { table-layout: fixed; width: 100%; min-width: 920px; }
 .doc-lines th, .doc-lines td { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-lines th { white-space: normal; text-overflow: clip; vertical-align: bottom; }
-.price-list-bar {
-  display: flex; align-items: center; gap: 0.5rem; justify-content: flex-end;
-  max-width: 250px; margin-left: auto; margin-bottom: 0.5rem; padding-right: var(--spacing-sm);
-}
+/* The price list on the scan bar's row, at its end, its label on one line. */
+.price-list-bar { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; flex-shrink: 0; }
+.price-list-bar .meta-label { white-space: nowrap; margin-bottom: 0; }
+.price-list-bar select { width: auto; min-width: 120px; }
 .doc-lines tbody tr.doc-line--reprice-warning { outline: 2px solid var(--c-amber); outline-offset: -2px; }
 /* Tight cell padding so the full-width inputs nearly fill each cell (dense, spreadsheet-like)
    rather than sitting inside the base table's 10px gutters. Per-column overrides still apply. */
@@ -3200,7 +3200,6 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 .infra-test-result--err { color: var(--c-danger); }
 
 /* ── Line item toolbar (CSV export/import + price list) ── */
-.line-toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 8px; }
 .btn--ghost { background: transparent; border: 1px solid var(--c-border); color: var(--c-text2); border-radius: 4px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
 .btn--ghost:hover { background: var(--c-bg-hover); color: var(--c-text); border-color: var(--c-text2); }
 .btn--icon { padding: 0.3rem 0.4rem; line-height: 1; }

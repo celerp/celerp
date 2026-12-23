@@ -95,3 +95,30 @@ async def test_activity_hides_scan_runs():
 
     change = {"scan_runs": {"old": [], "new": [{"key": "run-1", "fp": "x", "scanned": 1, "failed": []}]}}
     assert _fields_changed_summary(change) == ""
+
+
+_PRICED = [("invoice", ""), ("proforma", ""), ("memo", ""), ("credit_note", ""), ("list", "quotation")]
+_UNPRICED = [("purchase_order", ""), ("subscription_po", ""), ("bill", ""), ("debit_note", ""),
+             ("consignment_in", ""), ("production_order", ""), ("list", "transfer"), ("list", "audit"),
+             ("list", "writeoff"), ("list", "shipping_doc")]
+
+
+@pytest.mark.parametrize("doc_type,list_type", _PRICED + _UNPRICED)
+async def test_price_list_sits_in_the_scan_bar_only_where_it_prices_the_lines(doc_type, list_type):
+    """A draft whose lines a price list prices carries the selector inside the scan bar (one row,
+    no toolbar row of its own); a purchasing, stock or production document carries none."""
+    import re
+
+    from fasthtml.common import to_xml
+    from ui.routes.documents import _doc_detail
+
+    doc = {"entity_id": "doc:mine", "id": "doc:mine", "doc_type": doc_type, "list_type": list_type,
+           "status": "draft", "line_items": [], "price_list": "Retail"}
+    html = to_xml(_doc_detail(doc, price_lists=[{"name": "Retail"}, {"name": "Wholesale"}]))
+    bar = re.search(r'<div class="scan-bar">.*?id="scan-bar-status"', html, re.S)
+    assert bar, "the scan bar renders with its status after its controls"
+    assert 'class="line-toolbar"' not in html
+    if (doc_type, list_type) in _PRICED:
+        assert 'id="doc-price-list"' in bar.group(0)
+    else:
+        assert 'id="doc-price-list"' not in html and 'class="price-list-bar"' not in html

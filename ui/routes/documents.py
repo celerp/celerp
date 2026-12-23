@@ -9106,8 +9106,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     _current_pl = doc.get("price_list") or ""
     if pol["no_money"]:
         _pl_bar = ""  # No-money types carry no pricing.
-    elif doc_type in ("purchase_order", "bill"):
-        _pl_bar = ""  # Vendor docs use cost price, not price lists
+    elif doc_type in SUPPLIER_DOC_TYPES:
+        _pl_bar = ""  # A supplier document's lines are priced at cost, never from a price list
     elif is_draft and _pl_names:
         _pl_select = Select(
             *[Option(name, value=name, selected=(name == _current_pl)) for name in _pl_names],
@@ -9727,12 +9727,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 # Scans accumulate as a comma list (Enter appends a comma, never a request) and the
                 # whole run submits with this one button, on lists and documents alike.
                 Button(_scan_btn, type="button", id="scan-bar-add", cls="btn btn--primary btn--sm"),
+                # The price list a scan prices its lines from sits on the same row, at its end.
+                _pl_bar,
+                # The result takes a line of its own under the input, so the input never moves.
                 Span("", id="scan-bar-status", cls="scan-bar-status", role="status"),
                 cls="scan-bar",
-            ),
-            Div(
-                _pl_bar,
-                cls="line-toolbar",
             ),
             # Lists reserve while still drafts; a draft document cannot (acquiring stock is
             # gated by its status) but gives back any hold it kept from before, so it offers
