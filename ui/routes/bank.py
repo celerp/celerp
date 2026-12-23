@@ -116,6 +116,7 @@ def setup_routes(app):
                     cls="bank-list__row") for b in banks]
         add = A(t("acct.add_bank_account"), href="/settings/accounting?tab=bank-accounts", cls="btn btn--secondary")
         return await base_shell(
+            breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("nav.reconcile"), None)]),
             page_header(t("nav.reconcile"), add),
             *BG.page_flashes(request.query_params),
             P(t("bank.list_intro"), cls="text-muted") if banks else P(t("acct.no_bank_accounts_configured"), cls="empty-state"),

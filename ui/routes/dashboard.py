@@ -19,7 +19,7 @@ from ui.components.module_off import can_open
 from ui.components.shell import base_shell, page_header, star_supporter_card, page_title
 from ui.components.start_options import start_options, supported_sources
 from ui.config import get_token as _token, get_role as _get_role
-from ui.components.table import fmt_money as _fmt_money
+from ui.components.table import breadcrumbs, fmt_money as _fmt_money
 from ui.i18n import t, get_lang
 from ui.components.funds import fund_waiting_banner
 from celerp.services.permissions import role_has_permission as _role_has_permission
@@ -775,6 +775,7 @@ def setup_routes(app):
         if welcome is None and _role_has_permission(settings, role, "manage_company_settings"):
             welcome = star_supporter_card()
         return await base_shell(
+            breadcrumbs([(t("page.dashboard", lang), None)]),
             page_header(t("page.dashboard", lang)),
             Script("window.celerpUseDays && window.celerpUseDays(true);"),
             _finish_setup_banner(company, settings, role),

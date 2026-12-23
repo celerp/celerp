@@ -24,7 +24,7 @@ from ui.api_client import APIError
 from ui.components.list_page import list_footer
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
 from ui.components.table import (
-    display_enum, doc_status_badge, empty_mark, empty_state_cta, fmt_money, format_value, period_empty_note, searchable_select,
+    breadcrumbs, display_enum, doc_status_badge, empty_mark, empty_state_cta, fmt_money, format_value, period_empty_note, searchable_select,
 )
 from ui.components.journal import (
     journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar,
@@ -963,7 +963,8 @@ def setup_routes(app):
               for path, name, desc in cards],
             cls="quick-links-grid",
         )
-        return await _page(request, page_header(t("page.reports", lang)), content,
+        return await _page(request, breadcrumbs([(t("nav.dashboard", lang), "/dashboard"), (t("page.reports", lang), None)]),
+                           page_header(t("page.reports", lang)), content,
                            title=page_title("page.reports"))
 
     async def _period_report(request: Request, key: str, fetch, view, heading: str, title: str):

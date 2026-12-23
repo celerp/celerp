@@ -186,6 +186,7 @@ def setup_routes(app):
         # report page, so a caller can swap it into #main-content.
         return await _page_or_fragment(
             request,
+            breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("page.accounting", get_lang(request)), None)]),
             page_header(t("page.accounting", get_lang(request)), *actions),
             content,
             title=page_title("page.accounting"),
