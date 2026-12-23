@@ -5972,6 +5972,8 @@ def setup_routes(app):
                 done = t("documents.sent_marker_cleared")
             elif action in ("adjust", "undo-adjust", "write-off", "undo-write-off",
                             "recalculate-total", "restore-total"):
+                if action == "write-off":
+                    await _writeoff_take_shown_quantities(token, entity_id)
                 await api.list_action(token, entity_id, action)
             else:
                 return _R("", status_code=400)
@@ -5985,6 +5987,18 @@ def setup_routes(app):
         # The page reloads to show the new state; the shell keeps the toast across that redirect.
         return _R("", status_code=204, headers={"HX-Redirect": f"/lists/{entity_id}",
                                                 **(toast_header(done, "success") if done else {})})
+
+    async def _writeoff_take_shown_quantities(token: str, entity_id: str) -> None:
+        """A draft write-off removes what its lines show: a line with no quantity entered shows its
+        own quantity (_writeoff_qty), so it is entered as that, through the line's validated entry,
+        before the write-off runs."""
+        lst = await api.get_list(token, entity_id)
+        if lst.get("list_type") != "writeoff" or lst.get("status") != _LD:
+            return
+        for li in lst.get("line_items") or []:
+            qty = _writeoff_qty(li)
+            if li.get("qty_out") is None and li.get("line_id") and qty and float(qty) > 0:
+                await api.set_writeoff_line(token, entity_id, line_id=li["line_id"], qty_out=float(qty))
 
     async def _audit_line_tbody(token: str, entity_id: str, offset: int, limit: int) -> FT:
         """Render the editable audit tbody for #line-body swap.
@@ -6767,6 +6781,14 @@ def _li_field_display_cell(entity_id: str, li_index: str, field: str, value: str
 _WRITEOFF_FIELDS: frozenset[str] = frozenset({"qty_out", "account", "comment"})
 _WRITEOFF_CELL_TYPES: dict[str, str] = {"qty_out": "number", "account": "select", "comment": "text"}
 _WRITEOFF_COL_CLASS: dict[str, str] = {"qty_out": "col-qtyout", "account": "col-account", "comment": "col-comment"}
+
+
+def _writeoff_qty(li: dict):
+    """The quantity a draft write-off line writes off: the one entered, else the line's own
+    quantity (what the selection brought in), so the page asks for one quantity, filled in."""
+    return li.get("qty_out") if li.get("qty_out") is not None else li.get("quantity")
+
+
 def _writeoff_account_choices(chart_items: list | None) -> tuple[list[str], dict[str, str]]:
     """(codes, {code: 'CODE Name'}) for the chart accounts a write-off may post to."""
     from celerp_docs.doc_constants import WRITEOFF_ACCOUNT_TYPES
@@ -8501,7 +8523,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             if not _show:
                 continue
             if editable:
-                out.append(_writeoff_display_cell(entity_id, lid, _f, li.get(_f),
+                out.append(_writeoff_display_cell(entity_id, lid, _f,
+                                                  _writeoff_qty(li) if _f == "qty_out" else li.get(_f),
                                                   _wo_acct_options, _wo_acct_labels))
             else:
                 out.append(_writeoff_static_cell(_f, li.get(_f), _wo_acct_labels))
@@ -9787,7 +9810,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                         + (" doc-lines--status" if _draft_show_item_status else "")
                         + (" doc-lines--no-money" if pol["no_money"] and not pol["customs"] else "")
                         + (" doc-lines--customs" if pol["customs"] else "")
-                    + (" doc-lines--audit" if pol["audit"] else ""),
+                    + (" doc-lines--audit" if pol["audit"] else "")
+                    + (" doc-lines--writeoff" if pol["writeoff_editable"] else ""),
                 ),
                 cls="table-scroll-wrap",
             ),
@@ -11388,9 +11412,37 @@ function _celerpLinesUnsaved() {
    stored: a rows save that fails or is refused, one already on its way included, shows its own
    message, and a line edit still unsaved (a line cell save that failed or was refused leaves
    its edit or its error showing) says the lines are unsaved; nothing is sent. */
+/* A draft write-off removes each line's quantity to its account: a line missing either is marked
+   on the line, and nothing is asked or sent. The quantity a line shows is the one entered, else
+   its own (the hidden Qty). */
+async function _celerpWriteoffLinesReady() {
+    const body = document.getElementById(_CELERP_CFG.lineBodyId);
+    if (!body || !body.closest('.doc-lines--writeoff')) return true;
+    await _celerpLineCellsSaved();
+    const carried = (row, k) => {
+        const el = row.querySelector('input[data-carry="' + k + '"]');
+        try { return el ? JSON.parse(el.value) : null; } catch (e) { return null; }
+    };
+    let ready = true;
+    body.querySelectorAll('tr').forEach(row => {
+        if (!row.querySelector('input[data-carry]')) return;
+        const own = row.querySelector('input[data-name="quantity"]');
+        const qty = carried(row, 'qty_out') ?? (own ? parseFloat(own.value) : NaN);
+        [['col-qtyout', !(qty > 0)], ['col-account', !carried(row, 'account')]].forEach(([col, missing]) => {
+            const cell = row.querySelector('td.' + col);
+            if (!cell) return;
+            cell.classList.toggle('cell--alert', missing);
+            if (missing) { cell.setAttribute('aria-invalid', 'true'); ready = false; }
+            else cell.removeAttribute('aria-invalid');
+        });
+    });
+    if (!ready && window.celerpToast) celerpToast(_L.writeoff_incomplete, 'error');
+    return ready;
+}
 async function _celerpPostOnLines(ev, url, question, form) {
     ev.preventDefault();
     const failures = window._celerpLineSaveFailures;
+    if (!(await _celerpWriteoffLinesReady())) return;
     if (question && !(await celerpConfirm(question))) return;
     await _celerpLineCellsSaved();
     clearTimeout(_celerpSaveTimer);
@@ -11840,7 +11892,7 @@ async function celerpCsvImport(input, entityId) {
                 "docId": entity_id or '',
                 "isDraft": str('true' if is_draft else 'false'),
                 "canEditLines": bool(can_edit_lines),
-                "labels": {'scanning': t('documents.scanning'), 'scan_error': t('documents.scan_error'), 'scan_add_btn': _scan_btn, 'scan_added': _scan_done, 'scan_run_committed': t('documents.scan_run_committed'), 'scan_reload_needed': t('documents.scan_reload_needed'), 'lookup_error': t('documents.lookup_error'), 'no_items_yet': t('documents.picker_no_items_yet'), 'view_item_details': t('documents.view_item_details'), 'no_linked_item': t('documents.no_linked_item'), 'view_in_catalog': t('documents.view_in_catalog'), 'view_reserving_document': t('documents.view_reserving_document'), 'discount': t('doc.discount'), 'discount_word': t('label.discount'), 'subtotal': t('doc.subtotal'), 'net_subtotal': t('documents.net_subtotal'), 'double_click_rename': t('documents.double_click_rename'), 'saved': t('msg.saved'), 'save_failed': t('documents.save_failed'), 'invalid_qty': t('documents.enter_a_number'), 'lines_unsaved': t('documents.lines_unsaved'), 'dup_on_doc': t('documents.duplicate_item_on_document'), 'reprice_failed': t('documents.reprice_failed'), 'reprice_partial_title': t('documents.reprice_partial_title'), 'reprice_partial_one': t('documents.reprice_partial_one'), 'reprice_partial_many': t('documents.reprice_partial_many'), 'reprice_missing_item_tip': t('documents.reprice_missing_item_tip'), 'import_failed': t('documents.import_failed'), 'allow_split_warn': t('documents.allow_split_warn'), 'reserved_conflict_title': t('documents.reserved_conflict_title'), 'close': t('btn.close'), 'is_reserved_on': t('documents.is_reserved_on'), 'another_document': t('documents.another_document'), 'reserved_conflict_hint': t('documents.reserved_conflict_hint'), 'keep_lines': t('documents.keep_lines'), 'remove_from_draft': t('documents.remove_from_draft'), 'rows_selected': t('documents.rows_selected'), 'no_lines_selected': t('documents.no_lines_selected'), 'no_inventory_labels': t('documents.no_inventory_items_labels'), **_line_skip_strings(), 'confirm_delete_lines': _count_forms('documents.confirm_delete_lines'), 'could_not_set_reserved': t('documents.could_not_set_reserved'), 'could_not_set_available': t('documents.could_not_set_available'), 'unexpected_error': t('error.unexpected_error_body'), 'icon_pencil': str(icon('pencil')), 'icon_x': str(icon('x'))},
+                "labels": {'scanning': t('documents.scanning'), 'scan_error': t('documents.scan_error'), 'scan_add_btn': _scan_btn, 'scan_added': _scan_done, 'scan_run_committed': t('documents.scan_run_committed'), 'scan_reload_needed': t('documents.scan_reload_needed'), 'lookup_error': t('documents.lookup_error'), 'no_items_yet': t('documents.picker_no_items_yet'), 'view_item_details': t('documents.view_item_details'), 'no_linked_item': t('documents.no_linked_item'), 'view_in_catalog': t('documents.view_in_catalog'), 'view_reserving_document': t('documents.view_reserving_document'), 'discount': t('doc.discount'), 'discount_word': t('label.discount'), 'subtotal': t('doc.subtotal'), 'net_subtotal': t('documents.net_subtotal'), 'double_click_rename': t('documents.double_click_rename'), 'saved': t('msg.saved'), 'save_failed': t('documents.save_failed'), 'invalid_qty': t('documents.enter_a_number'), 'lines_unsaved': t('documents.lines_unsaved'), 'writeoff_incomplete': t('documents.err_enter_quantity_destination_account_each_item'), 'dup_on_doc': t('documents.duplicate_item_on_document'), 'reprice_failed': t('documents.reprice_failed'), 'reprice_partial_title': t('documents.reprice_partial_title'), 'reprice_partial_one': t('documents.reprice_partial_one'), 'reprice_partial_many': t('documents.reprice_partial_many'), 'reprice_missing_item_tip': t('documents.reprice_missing_item_tip'), 'import_failed': t('documents.import_failed'), 'allow_split_warn': t('documents.allow_split_warn'), 'reserved_conflict_title': t('documents.reserved_conflict_title'), 'close': t('btn.close'), 'is_reserved_on': t('documents.is_reserved_on'), 'another_document': t('documents.another_document'), 'reserved_conflict_hint': t('documents.reserved_conflict_hint'), 'keep_lines': t('documents.keep_lines'), 'remove_from_draft': t('documents.remove_from_draft'), 'rows_selected': t('documents.rows_selected'), 'no_lines_selected': t('documents.no_lines_selected'), 'no_inventory_labels': t('documents.no_inventory_items_labels'), **_line_skip_strings(), 'confirm_delete_lines': _count_forms('documents.confirm_delete_lines'), 'could_not_set_reserved': t('documents.could_not_set_reserved'), 'could_not_set_available': t('documents.could_not_set_available'), 'unexpected_error': t('error.unexpected_error_body'), 'icon_pencil': str(icon('pencil')), 'icon_x': str(icon('x'))},
                 "statusBadge": {k: {'label': t(v[0]), 'cls': v[1]} for k, v in _STATUS_BADGE.items()},
             })),
             cls="lines-section",

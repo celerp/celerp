@@ -993,6 +993,12 @@ input[type="number"] { text-align: right; }
 /* Audit lines: the system figure is shown as On hand, so the generic Qty column is redundant —
    hide it (cells remain in the row for alignment, like the money columns above). */
 .doc-lines--audit th.col-qty, .doc-lines--audit td.col-qty { display: none; }
+/* Draft write-off lines: one quantity to enter, Write off qty, filled in from the line's own
+   quantity (the hidden Qty cell keeps it in the row); In stock repeats it. A line missing its
+   quantity or account is marked where the value goes. */
+.doc-lines--writeoff th.col-qty, .doc-lines--writeoff td.col-qty,
+.doc-lines--writeoff th.col-onhand, .doc-lines--writeoff td.col-onhand { display: none; }
+.doc-lines td.cell--alert[aria-invalid="true"] { box-shadow: inset 0 0 0 1px var(--c-red); }
 /* Invoice draft: the description cell holds the desc input plus inline editable
    PCS / WEIGHT for the secondary measure; the column is bordered off. */
 .doc-lines--invoice th.col-desc, .doc-lines--invoice td.col-desc {
