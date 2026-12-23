@@ -51,3 +51,20 @@ def test_a_hidden_column_stays_hidden_after_a_search_and_a_reload(page, ui_serve
     page.reload(wait_until="load")
     shown = _contact_shown(page)
     assert shown and not any(shown), shown
+
+
+def test_a_column_the_saved_order_does_not_name_keeps_its_place(page, ui_server, api, invoices):
+    """The documents pages share one setup: an order saved on issued invoices (with Due) leaves
+    the drafts view's Last updated where it stands, not ahead of the number."""
+    r = api.post("/docs", json={"doc_type": "invoice", "line_items": [
+        {"name": "Work", "quantity": 1, "unit_price": 5, "line_total": 5}]})
+    assert r.status_code in (200, 201), r.text
+    order = ["contact", "number", "type", "date", "due", "total", "outstanding", "status", "accounting_sync"]
+    assert api.patch("/companies/me/column-prefs", json={"prefs": {"docs": {"order": order}}}).status_code == 200
+    page.set_viewport_size({"width": 1470, "height": 900})
+    page.goto(f"{ui_server}/docs?type=invoice&view=drafts", wait_until="load")
+    keys = page.evaluate("() => [...document.querySelectorAll('#doc-table thead th[data-key]')].map(h => h.dataset.key)")
+    assert keys[:5] == ["contact", "number", "type", "date", "updated"], keys
+    cells = page.evaluate("""() => [...document.querySelector('#doc-table tbody tr.data-row').querySelectorAll('td[data-col]')]
+        .map(td => td.dataset.col)""")
+    assert cells == keys, cells

@@ -2628,6 +2628,11 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
     var t=document.querySelector(CFG.sel);if(!t)return;
     var htr=t.querySelector('thead tr');if(!htr)return;
     var actTh=htr.querySelector('.col-actions');
+    // One saved order serves tables whose columns differ (drafts show Last updated, some lists
+    // Weight): a column the order does not name keeps its place among the others.
+    var shown=Array.from(htr.querySelectorAll('th[data-key]')).map(function(h){return h.dataset.key;});
+    order=order.filter(function(k){return shown.indexOf(k)!==-1;});
+    shown.forEach(function(k,i){if(order.indexOf(k)===-1)order.splice(Math.min(i,order.length),0,k);});
     order.forEach(function(k){var th=htr.querySelector('th[data-key="'+CSS.escape(k)+'"]');if(th&&actTh)htr.insertBefore(th,actTh);else if(th)htr.appendChild(th);});
     var allThs=Array.from(htr.querySelectorAll('th[data-key]'));
     t.querySelectorAll('tbody tr.data-row').forEach(function(tr){
