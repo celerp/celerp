@@ -49,6 +49,8 @@ from celerp.services.money import to_float
 log = logging.getLogger(__name__)
 
 _API_VERSION = "2026-10"
+# The desktop screen for the Shopify store link and the billing move.
+SETTINGS_PAGE = "/settings/connectors/shopify"
 _THROTTLE_RETRIES = 5
 
 

@@ -4573,6 +4573,39 @@ async def delete_connector_credentials(token: str, platform: str, *, force: bool
         return _raise(await c.delete(f"/connectors/{platform}/credentials", params=params)).json()
 
 
+async def shopify_link(token: str) -> dict:
+    """GET /connectors/shopify/link - the linked Shopify store, its scopes and billing move."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/connectors/shopify/link")).json()
+
+
+async def shopify_link_code(token: str, shop: str, move_billing: bool) -> dict:
+    """POST /connectors/shopify/link/codes - a link code and the store's connect screen."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/connectors/shopify/link/codes",
+                                   json={"shop": shop, "move_billing": move_billing})).json()
+
+
+async def shopify_link_redeem(token: str, code: str, move_billing: bool) -> dict:
+    """POST /connectors/shopify/link/redeem - link the store whose Shopify app showed the code."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/connectors/shopify/link/redeem",
+                                   json={"code": code, "move_billing": move_billing})).json()
+
+
+async def shopify_cancel_move(token: str) -> dict:
+    """DELETE /connectors/shopify/link/move - cancel the billing move before it runs."""
+    async with _api_client(token) as c:
+        return _raise(await c.delete("/connectors/shopify/link/move")).json()
+
+
+async def shopify_unlink(token: str, confirm_billing_loss: bool) -> dict:
+    """DELETE /connectors/shopify/link - unlink the store (after a billing move, confirmed)."""
+    async with _api_client(token) as c:
+        return _raise(await c.delete("/connectors/shopify/link",
+                                     params={"confirm_billing_loss": "true"} if confirm_billing_loss else None)).json()
+
+
 async def reset_unassigned_connector(token: str, platform: str, *, force: bool = False) -> dict:
     """DELETE /connectors/{platform}/unassigned - disconnect a connection no
     company owns, for the whole installation. Returns {"ok": True} or

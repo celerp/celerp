@@ -9614,5 +9614,18 @@
   "notice.received_legacy.title": "Importaciones anteriores movidas a Documentos compartidos",
   "notice.received_legacy.body_one": "Celerp movió {count} documento que otra empresa compartió con usted de Documentos a Documentos compartidos, donde ahora están los documentos compartidos. Su contenido no ha cambiado. Abra Documentos compartidos para verlo.",
   "notice.received_legacy.body_many": "Celerp movió {count} documentos que otras empresas compartieron con usted de Documentos a Documentos compartidos, donde ahora están los documentos compartidos. Su contenido no ha cambiado. Abra Documentos compartidos para verlos.",
-  "connectors.shopify_reconnect": "Shopify refused the store's access. Reconnect the store in the Shopify app."
+  "connectors.shopify_reconnect": "Shopify refused the store's access. Reconnect the store in the Shopify app.",
+  "connectors.shopify_connect": "Connect Shopify",
+  "connectors.shopify_link": "Link a Shopify store",
+  "connectors.shopify_link_code": "Link code",
+  "connectors.shopify_paste_code": "After installing, open Celerp Connect in the app and paste this code.",
+  "connectors.shopify_s2_notice": "Connect billing for this store moves to Shopify. Your Stripe subscription ends on {date}. You won't be charged twice: for any days after your Shopify trial ends and before {date}, we refund the Stripe charge for those days.",
+  "connectors.shopify_move_billing": "Move Connect billing to Shopify",
+  "connectors.shopify_not_now": "Not now",
+  "connectors.shopify_waiting": "Approve the Connect plan in Shopify to finish the move. Nothing has changed in Stripe yet.",
+  "connectors.shopify_moved": "Connect billing moved to Shopify.",
+  "connectors.shopify_moved_refund": "Stripe ends {date}; refund of {amount} issued.",
+  "connectors.shopify_cancel_move": "Cancel the move",
+  "connectors.shopify_unlink": "Unlink",
+  "connectors.shopify_x10": "Your billing moved to Shopify, but we couldn't update Stripe. We've been alerted and will finish it within one business day."
 }

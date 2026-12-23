@@ -20,6 +20,63 @@
     "connectors.shopify_reconnect": {
       "en": "Shopify refused the store's access. Reconnect the store in the Shopify app.",
       "params": []
+    },
+    "connectors.shopify_connect": {
+      "en": "Connect Shopify",
+      "params": []
+    },
+    "connectors.shopify_link": {
+      "en": "Link a Shopify store",
+      "params": []
+    },
+    "connectors.shopify_link_code": {
+      "en": "Link code",
+      "params": []
+    },
+    "connectors.shopify_paste_code": {
+      "en": "After installing, open Celerp Connect in the app and paste this code.",
+      "params": []
+    },
+    "connectors.shopify_s2_notice": {
+      "en": "Connect billing for this store moves to Shopify. Your Stripe subscription ends on {date}. You won't be charged twice: for any days after your Shopify trial ends and before {date}, we refund the Stripe charge for those days.",
+      "params": [
+        "date"
+      ]
+    },
+    "connectors.shopify_move_billing": {
+      "en": "Move Connect billing to Shopify",
+      "params": []
+    },
+    "connectors.shopify_not_now": {
+      "en": "Not now",
+      "params": []
+    },
+    "connectors.shopify_waiting": {
+      "en": "Approve the Connect plan in Shopify to finish the move. Nothing has changed in Stripe yet.",
+      "params": []
+    },
+    "connectors.shopify_moved": {
+      "en": "Connect billing moved to Shopify.",
+      "params": []
+    },
+    "connectors.shopify_moved_refund": {
+      "en": "Stripe ends {date}; refund of {amount} issued.",
+      "params": [
+        "amount",
+        "date"
+      ]
+    },
+    "connectors.shopify_cancel_move": {
+      "en": "Cancel the move",
+      "params": []
+    },
+    "connectors.shopify_unlink": {
+      "en": "Unlink",
+      "params": []
+    },
+    "connectors.shopify_x10": {
+      "en": "Your billing moved to Shopify, but we couldn't update Stripe. We've been alerted and will finish it within one business day.",
+      "params": []
     }
   },
   "modules": {
