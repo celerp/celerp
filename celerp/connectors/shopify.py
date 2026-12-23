@@ -11,11 +11,14 @@ Self-hosters can bring their own Shopify app creds by setting:
   SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET
 and running their own relay, or using direct token flow.
 
-API version: 2024-01 (stable)
+Reads and writes go through the Admin GraphQL API (2026-10). GraphQL nodes are
+translated to the REST record shapes the imports and the webhooks share.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -37,14 +40,16 @@ from celerp.connectors.base import (
     SyncResult,
 )
 import celerp.connectors.upsert as _upsert
+from celerp.accounting_roles import Refused
+from celerp.connectors import relay_token
 from ui.i18n import t
 from celerp.modules.boundary import needs_modules
 from celerp.services.money import to_float
 
 log = logging.getLogger(__name__)
 
-_API_VERSION = "2024-01"
-_PAGE_LIMIT = 250  # Shopify max per page
+_API_VERSION = "2026-10"
+_THROTTLE_RETRIES = 5
 
 
 def _when(value) -> datetime | None:
@@ -55,11 +60,11 @@ def _when(value) -> datetime | None:
         return None
 
 
-def _base_url(ctx: ConnectorContext) -> str:
+def _graphql_url(ctx: ConnectorContext) -> str:
     if not ctx.store_handle:
         raise ValueError("ConnectorContext.store_handle is required for Shopify")
     handle = ctx.store_handle.removesuffix(".myshopify.com")
-    return f"https://{handle}.myshopify.com/admin/api/{_API_VERSION}"
+    return f"https://{handle}.myshopify.com/admin/api/{_API_VERSION}/graphql.json"
 
 
 def _headers(ctx: ConnectorContext) -> dict[str, str]:
@@ -94,22 +99,68 @@ class ShopifyConnector(ConnectorBase):
         SyncEntity.CONTACTS: "merge",
     }
 
-    # -- Internal helpers ------------------------------------------------------
+    # -- Admin GraphQL ---------------------------------------------------------
 
-    async def _paginate(self, ctx: ConnectorContext, path: str, key: str, params: dict | None = None) -> list[dict[str, Any]]:
-        """Fetch all pages for a resource using cursor-based pagination."""
-        results: list[dict[str, Any]] = []
-        base_params: dict | None = {"limit": _PAGE_LIMIT, **(params or {})}
-        url = f"{_base_url(ctx)}{path}"
+    async def _graphql(self, ctx: ConnectorContext, client: RateLimitedClient, query: str,
+                       variables: dict | None = None) -> dict:
+        """The ``data`` of one Admin GraphQL request. A refused token is fetched again from
+        the relay once; a second refusal (or no new token) means the store must be
+        reconnected. A throttled request, which Shopify never ran, is sent again once the
+        bucket holds its cost."""
+        refetched = False
+        throttled = 0
+        while True:
+            resp = await client.post(_graphql_url(ctx), headers=_headers(ctx), reads=query.startswith("query"),
+                                     json={"query": query, "variables": variables or {}})
+            if resp.status_code == 401:
+                if refetched or not await self._refetch_token(ctx):
+                    raise Refused("connectors.shopify_reconnect")
+                refetched = True
+                continue
+            _raise_for_status(resp)
+            body = resp.json()
+            wait = _throttle_wait(body)
+            if wait is not None and throttled < _THROTTLE_RETRIES:
+                throttled += 1
+                await asyncio.sleep(wait)
+                continue
+            if body.get("errors"):
+                raise ValueError(f"Shopify refused the request: {_shopify_reason(body)}")
+            return body.get("data") or {}
+
+    async def _refetch_token(self, ctx: ConnectorContext) -> bool:
+        """Fetch the store's token from the relay again; True when it is a new one."""
+        fresh = await relay_token.fetch_context(ctx.company_id, self.name)
+        if fresh is None or not fresh.access_token or fresh.access_token == ctx.access_token:
+            return False
+        ctx.access_token = fresh.access_token
+        return True
+
+    async def _read_all(self, ctx: ConnectorContext, conn: "_Connection", search: str | None) -> list[dict]:
+        """Every node of a top-level connection, page by page on its cursor, each nested
+        connection read to its end."""
+        nodes: list[dict] = []
+        after = None
         async with RateLimitedClient(require_execution=True) as client:
-            while url:
-                resp = await client.get(url, headers=_headers(ctx), params=base_params)
-                resp.raise_for_status()
-                data = resp.json()
-                results.extend(data.get(key, []))
-                url = _next_page_url(resp.headers.get("Link", ""), _base_url(ctx))
-                base_params = None  # subsequent pages use the full URL from Link header
-        return results
+            while True:
+                page = (await self._graphql(ctx, client, conn.query, {"after": after, "query": search}))[conn.root]
+                for node in page["nodes"]:
+                    for nested in conn.nested:
+                        await self._read_rest_of(ctx, client, node, nested)
+                    nodes.append(node)
+                if not page["pageInfo"].get("hasNextPage"):
+                    return nodes
+                after = page["pageInfo"]["endCursor"]
+
+    async def _read_rest_of(self, ctx: ConnectorContext, client: RateLimitedClient, node: dict,
+                            nested: "_Nested") -> None:
+        inner = node[nested.field]
+        while inner["pageInfo"].get("hasNextPage"):
+            data = await self._graphql(ctx, client, nested.page_query,
+                                       {"id": node["id"], "after": inner["pageInfo"]["endCursor"]})
+            more = (data.get("node") or {})[nested.field]
+            inner["nodes"].extend(more["nodes"])
+            inner["pageInfo"] = more["pageInfo"]
 
     # -- Products --------------------------------------------------------------
 
@@ -177,9 +228,8 @@ class ShopifyConnector(ConnectorBase):
 
     async def _store_products(self, ctx: ConnectorContext, since: datetime | None) -> list[RemoteProduct]:
         """Every variant the store returns, each a sellable product of its own."""
-        products = await self._paginate(
-            ctx, "/products.json", "products",
-            params={"updated_at_min": since.isoformat()} if since else None)
+        products = [_product_record(node) for node in await self._read_all(
+            ctx, _PRODUCTS, _search(updated_at=since))]
         out: list[RemoteProduct] = []
         for product in products:
             for variant in product.get("variants", []):
@@ -204,10 +254,8 @@ class ShopifyConnector(ConnectorBase):
         return await self._store_products(ctx, None)
 
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
-        orders = await self._paginate(ctx, "/orders.json", "orders", params={
-            "status": "any", "created_at_min": orders_from.isoformat(),
-            "fields": "id,name,financial_status,created_at,total_price,currency",
-        })
+        orders = [_order_record(node) for node in await self._read_all(
+            ctx, _ORDERS, _search(created_at=orders_from))]
         return [RemoteOrder(
             id=str(o["id"]), number=str(o.get("name") or o["id"]),
             status=str(o.get("financial_status") or ""), created=_when(o.get("created_at")),
@@ -245,12 +293,8 @@ class ShopifyConnector(ConnectorBase):
         errors: list[str] = []
 
         try:
-            params: dict = {"status": "any"}
-            if since:
-                params["updated_at_min"] = since.isoformat()
-            if orders_from:
-                params["created_at_min"] = orders_from.isoformat()
-            orders = await self._paginate(ctx, "/orders.json", "orders", params=params)
+            orders = [_order_record(node) for node in await self._read_all(
+                ctx, _ORDERS, _search(updated_at=since, created_at=orders_from))]
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
@@ -279,7 +323,8 @@ class ShopifyConnector(ConnectorBase):
         errors: list[str] = []
 
         try:
-            customers = await self._paginate(ctx, "/customers.json", "customers", params={"updated_at_min": since.isoformat()} if since else None)
+            customers = [_customer_record(node) for node in await self._read_all(
+                ctx, _CUSTOMERS, _search(updated_at=since))]
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
@@ -314,22 +359,20 @@ class ShopifyConnector(ConnectorBase):
 
         async with RateLimitedClient(require_execution=True) as client:
             for item in items:
-                variant_id = item.get("shopify_variant_id")
+                inventory_item_id = item.get("shopify_inventory_item_id")
                 location_id = item.get("shopify_location_id")
-                if not variant_id or not location_id:
+                if not inventory_item_id or not location_id:
                     result.skipped += 1
                     continue
                 try:
-                    resp = await client.post(
-                        f"{_base_url(ctx)}/inventory_levels/set.json",
-                        headers=_headers(ctx),
-                        json={
-                            "location_id": location_id,
-                            "inventory_item_id": variant_id,
-                            "available": int(item.get("quantity", 0)),
-                        },
-                    )
-                    resp.raise_for_status()
+                    data = await self._graphql(ctx, client, _SET_QUANTITIES, {"input": {
+                        "name": "available", "reason": "correction", "ignoreCompareQuantity": True,
+                        "quantities": [{"inventoryItemId": _gid("InventoryItem", inventory_item_id),
+                                        "locationId": _gid("Location", location_id),
+                                        "quantity": int(item.get("quantity", 0))}],
+                    }})
+                    if refused := _user_errors(data["inventorySetQuantities"]):
+                        raise ValueError(refused)
                     result.updated += 1
                 except Exception as exc:
                     errors.append(stored_line(exc, self.name, f"Item {item.get('sku')}"))
@@ -369,17 +412,24 @@ class ShopifyConnector(ConnectorBase):
                 if not product_id:
                     result.skipped += 1
                     continue
-                url = f"{_base_url(ctx)}/products/{product_id}.json"
+                product_gid = _gid("Product", product_id)
                 label = item.get("name") or item.get("sku")
-                fields: dict = {}
+                fields: dict = {"id": product_gid}
                 if item.get("name"):
                     fields["title"] = item["name"]
                 if item.get("description"):
-                    fields["body_html"] = item["description"]
-                if item.get("sale_price") is not None:
-                    fields["variants"] = [{"price": str(item["sale_price"])}]
+                    fields["descriptionHtml"] = item["description"]
                 try:
-                    _raise_for_status(await client.put(url, headers=_headers(ctx), json={"product": fields}))
+                    data = await self._graphql(ctx, client, _PRODUCT_UPDATE, {"product": fields})
+                    if refused := _user_errors(data["productUpdate"]):
+                        raise ValueError(refused)
+                    if item.get("sale_price") is not None and item.get("shopify_variant_id"):
+                        data = await self._graphql(ctx, client, _VARIANT_PRICES, {
+                            "productId": product_gid,
+                            "variants": [{"id": _gid("ProductVariant", item["shopify_variant_id"]),
+                                          "price": str(item["sale_price"])}]})
+                        if refused := _user_errors(data["productVariantsBulkUpdate"]):
+                            raise ValueError(refused)
                 except Exception as exc:
                     errors.append(stored_line(exc, self.name, f"Product {product_id}"))
                     continue
@@ -392,19 +442,22 @@ class ShopifyConnector(ConnectorBase):
                     continue
                 if not images:
                     continue  # an item with no images of its own never clears Shopify's
+                files = [{"id": _gid("MediaImage", image["id"])} if "id" in image
+                         else {"originalSource": image["src"], "contentType": "IMAGE"} for image in images]
                 try:
-                    resp = await client.put(url, headers=_headers(ctx),
-                                            json={"product": {"id": int(product_id), "images": images}})
-                    _raise_for_status(resp)
+                    data = await self._graphql(ctx, client, _PRODUCT_FILES,
+                                               {"input": {"id": product_gid, "files": files}})
+                    if refused := _user_errors(data["productSet"]):
+                        raise ValueError(refused)
                 except Exception as exc:
                     attention.append({"id": str(product_id), "label": label, "kind": "image",
                                       "reason": t("connectors.attention_image_refused",
                                                   service=self.display_name, detail=exc)})
                     continue
                 image_ids = [f["id"] for f in product_image_files(item.get("files") or [])]
-                returned = (resp.json().get("product") or {}).get("images") or []
+                returned = (((data["productSet"].get("product") or {}).get("media") or {}).get("nodes")) or []
                 media_ids = {**(link.get("media_ids") or {}),
-                             **{fid: str(img["id"]) for fid, img in zip(image_ids, returned) if img.get("id")}}
+                             **{fid: str(_tail(m["id"])) for fid, m in zip(image_ids, returned) if m.get("id")}}
                 try:
                     await _upsert.record_link_push(ctx, self.name, item, link, {"media_ids": media_ids})
                 except Exception as exc:
@@ -429,23 +482,153 @@ def _shopify_reason(body) -> str | None:
     if isinstance(errors, dict):
         return "; ".join(f"{field}: {', '.join(map(str, v)) if isinstance(v, list) else v}"
                          for field, v in errors.items())
+    if isinstance(errors, list):
+        return "; ".join(str(e.get("message") if isinstance(e, dict) else e) for e in errors)
     return str(errors) if errors else None
 
 
-# -- Pagination helper ---------------------------------------------------------
+def _user_errors(payload: dict | None) -> str | None:
+    """The messages of a mutation's userErrors, or None when Shopify took it."""
+    errors = (payload or {}).get("userErrors") or []
+    return "; ".join(str(e.get("message")) for e in errors) or None
 
-def _next_page_url(link_header: str, base_url: str) -> str | None:
-    """The next page named by Shopify's Link header, or None on the last page. The store's
-    token goes with it, so a link that leaves the store's admin API over https (another
-    scheme, host or path) is refused before anything is sent."""
-    from urllib.parse import urlsplit
 
-    for part in link_header.split(","):
-        part = part.strip()
-        if 'rel="next"' in part:
-            url = part.split(";")[0].strip().strip("<>")
-            link, base = urlsplit(url), urlsplit(base_url)
-            if (link.scheme, link.netloc) != ("https", base.netloc) or not link.path.startswith("/admin/api/"):
-                raise ValueError(f"Shopify named a next page outside the store's admin API: {url}")
-            return url
-    return None
+def _throttle_wait(body) -> float | None:
+    """Seconds until Shopify's cost bucket holds a throttled request's cost, or None when
+    the request was not throttled."""
+    errors = body.get("errors") if isinstance(body, dict) else None
+    if not isinstance(errors, list) or not any(
+            isinstance(e, dict) and (e.get("extensions") or {}).get("code") == "THROTTLED" for e in errors):
+        return None
+    cost = (body.get("extensions") or {}).get("cost") or {}
+    status = cost.get("throttleStatus") or {}
+    try:
+        missing = float(cost.get("requestedQueryCost") or 0) - float(status.get("currentlyAvailable") or 0)
+        return max(missing / float(status["restoreRate"]), 1.0)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return 1.0
+
+
+def _gid(kind: str, value) -> str:
+    return f"gid://shopify/{kind}/{value}"
+
+
+def _tail(gid) -> int:
+    """The numeric id at the end of a Shopify global id."""
+    return int(str(gid).rsplit("/", 1)[-1])
+
+
+def _search(*, updated_at: datetime | None = None, created_at: datetime | None = None) -> str | None:
+    """A Shopify search query on the given lower bounds, or None for everything."""
+    terms = [f"{field}:>='{when.isoformat()}'" for field, when in
+             (("updated_at", updated_at), ("created_at", created_at)) if when]
+    return " AND ".join(terms) or None
+
+
+def _money_amount(money_set: dict | None):
+    return ((money_set or {}).get("shopMoney") or {}).get("amount")
+
+
+def _product_record(node: dict) -> dict:
+    """A GraphQL Product as the REST product record the imports read."""
+    images = [m for m in node["media"]["nodes"] if m.get("image")]
+    return {
+        "id": int(node["legacyResourceId"]), "title": node["title"], "updated_at": node.get("updatedAt"),
+        "images": [{"id": _tail(m["id"]), "src": m["image"]["url"], "alt": m["image"].get("altText"),
+                    "position": position} for position, m in enumerate(images, 1)],
+        "variants": [{
+            "id": int(v["legacyResourceId"]), "title": v.get("title", ""), "sku": v.get("sku"),
+            "price": v.get("price"), "updated_at": v.get("updatedAt"),
+            "inventory_quantity": v.get("inventoryQuantity"),
+            "inventory_management": "shopify" if (v.get("inventoryItem") or {}).get("tracked") else None,
+        } for v in node["variants"]["nodes"]],
+    }
+
+
+def _order_record(node: dict) -> dict:
+    """A GraphQL Order as the REST order record the invoice import reads."""
+    return {
+        "id": int(node["legacyResourceId"]), "name": node.get("name"),
+        "financial_status": (node.get("displayFinancialStatus") or "pending").lower(),
+        "currency": node.get("currencyCode"), "total_price": _money_amount(node.get("totalPriceSet")),
+        "created_at": node.get("createdAt"),
+        "line_items": [{"title": li.get("title", ""), "quantity": li.get("quantity"),
+                        "price": _money_amount(li.get("originalUnitPriceSet"))}
+                       for li in node["lineItems"]["nodes"]],
+    }
+
+
+def _customer_record(node: dict) -> dict:
+    """A GraphQL Customer as the REST customer record the contact import reads."""
+    return {
+        "id": int(node["legacyResourceId"]), "first_name": node.get("firstName"),
+        "last_name": node.get("lastName"),
+        "email": (node.get("defaultEmailAddress") or {}).get("emailAddress"),
+        "phone": (node.get("defaultPhoneNumber") or {}).get("phoneNumber"),
+        "addresses": node["addressesV2"]["nodes"],
+    }
+
+
+# -- Queries -------------------------------------------------------------------
+
+_PAGE_INFO = "pageInfo { hasNextPage endCursor }"
+
+
+@dataclass(frozen=True)
+class _Nested:
+    """A connection inside each node, read to its end through node(id)."""
+    kind: str
+    field: str
+    first: int
+    selection: str
+
+    def connection(self, after: str = "") -> str:
+        return f"{self.field}(first: {self.first}{after}) {{ nodes {{ {self.selection} }} {_PAGE_INFO} }}"
+
+    @property
+    def page_query(self) -> str:
+        return (f"query($id: ID!, $after: String) {{ node(id: $id) {{ ... on {self.kind} "
+                f"{{ {self.connection(', after: $after')} }} }} }}")
+
+
+@dataclass(frozen=True)
+class _Connection:
+    """A top-level connection; page sizes keep one page's cost under Shopify's 1000."""
+    root: str
+    first: int
+    selection: str
+    nested: tuple[_Nested, ...] = ()
+
+    @property
+    def query(self) -> str:
+        inner = " ".join([self.selection, *(n.connection() for n in self.nested)])
+        return (f"query($after: String, $query: String) {{ {self.root}(first: {self.first}, after: $after, "
+                f"query: $query) {{ nodes {{ {inner} }} {_PAGE_INFO} }} }}")
+
+
+_PRODUCTS = _Connection("products", 4, "id legacyResourceId title updatedAt", (
+    _Nested("Product", "media", 20, "id ... on MediaImage { image { url altText } }"),
+    _Nested("Product", "variants", 100, "id legacyResourceId title sku price updatedAt inventoryQuantity "
+                                        "inventoryItem { id tracked }"),
+))
+_ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialStatus currencyCode createdAt "
+                                   "totalPriceSet { shopMoney { amount currencyCode } }", (
+    _Nested("Order", "lineItems", 50, "title quantity originalUnitPriceSet { shopMoney { amount currencyCode } }"),
+))
+_CUSTOMERS = _Connection("customers", 50, "id legacyResourceId firstName lastName "
+                                          "defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber }", (
+    _Nested("Customer", "addressesV2", 1, "phone city country"),
+))
+
+_SET_QUANTITIES = """mutation($input: InventorySetQuantitiesInput!) {
+  inventorySetQuantities(input: $input) { inventoryAdjustmentGroup { id } userErrors { field message } }
+}"""
+_PRODUCT_UPDATE = """mutation($product: ProductUpdateInput!) {
+  productUpdate(product: $product) { product { id } userErrors { field message } }
+}"""
+_VARIANT_PRICES = """mutation($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
+  productVariantsBulkUpdate(productId: $productId, variants: $variants) { userErrors { field message } }
+}"""
+_PRODUCT_FILES = """mutation($input: ProductSetInput!) {
+  productSet(input: $input) { product { id media(first: 250) { nodes { id } } } userErrors { field message } }
+}"""

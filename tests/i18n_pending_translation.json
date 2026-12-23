@@ -16,6 +16,10 @@
     "doc.ordered": {
       "en": "Ordered",
       "params": []
+    },
+    "connectors.shopify_reconnect": {
+      "en": "Shopify refused the store's access. Reconnect the store in the Shopify app.",
+      "params": []
     }
   },
   "modules": {

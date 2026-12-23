@@ -9613,5 +9613,6 @@
   "notice.weight_unit_repair.check_many": "{count} items are sold by one weight unit but store their weight in another, so Celerp cannot tell which figure is right and changed nothing: {items}. Check that each quantity is right in the unit the item is sold in, and correct it if not. Each stored weight stays as it is until you set that item's weight unit to the unit it is sold in.",
   "notice.received_legacy.title": "Earlier imports moved to Shared Documents",
   "notice.received_legacy.body_one": "Celerp moved {count} document another company shared with you from Documents to Shared Documents, where shared documents now live. Nothing in it has changed. Open Shared Documents to see it.",
-  "notice.received_legacy.body_many": "Celerp moved {count} documents other companies shared with you from Documents to Shared Documents, where shared documents now live. Nothing in them has changed. Open Shared Documents to see them."
+  "notice.received_legacy.body_many": "Celerp moved {count} documents other companies shared with you from Documents to Shared Documents, where shared documents now live. Nothing in them has changed. Open Shared Documents to see them.",
+  "connectors.shopify_reconnect": "Shopify refused the store's access. Reconnect the store in the Shopify app."
 }

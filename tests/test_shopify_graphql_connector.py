@@ -86,8 +86,8 @@ REST_CUSTOMERS = [
 GQL_PRODUCTS_PAGE_1 = [
     {"id": _gid("Product", 101), "legacyResourceId": "101", "title": "Linen shirt",
      "updatedAt": "2026-11-01T10:00:00Z",
-     "images": _conn([{"id": _gid("ProductImage", 901), "url": "https://cdn.example.com/a.jpg", "altText": "front"},
-                      {"id": _gid("ProductImage", 902), "url": "https://cdn.example.com/b.jpg", "altText": "back"}]),
+     "media": _conn([{"id": _gid("MediaImage", 901), "image": {"url": "https://cdn.example.com/a.jpg", "altText": "front"}},
+                     {"id": _gid("MediaImage", 902), "image": {"url": "https://cdn.example.com/b.jpg", "altText": "back"}}]),
      "variants": _conn([
          {"id": _gid("ProductVariant", 1011), "legacyResourceId": "1011", "title": "Small", "sku": "LS-S ",
           "price": "39.50", "updatedAt": "2026-11-02T10:00:00Z", "inventoryQuantity": 7,
@@ -99,7 +99,7 @@ GQL_PRODUCTS_PAGE_1 = [
 ]
 GQL_PRODUCTS_PAGE_2 = [
     {"id": _gid("Product", 102), "legacyResourceId": "102", "title": "Gift card",
-     "updatedAt": "2026-11-04T10:00:00Z", "images": _conn([]),
+     "updatedAt": "2026-11-04T10:00:00Z", "media": _conn([]),
      "variants": _conn([{"id": _gid("ProductVariant", 1021), "legacyResourceId": "1021", "title": "Default Title",
                          "sku": "", "price": "25.00", "updatedAt": "2026-11-04T10:00:00Z",
                          "inventoryQuantity": 3,
@@ -118,14 +118,11 @@ GQL_ORDERS = [
 
 GQL_CUSTOMERS = [
     {"id": _gid("Customer", 7001), "legacyResourceId": "7001", "firstName": "Ada", "lastName": "Buyer",
-     "email": "ada@example.com", "phone": None,
-     "defaultEmailAddress": {"emailAddress": "ada@example.com"},
-     "addresses": [{"phone": "+15550100", "city": "Springfield", "country": "United States"}],
+     "defaultEmailAddress": {"emailAddress": "ada@example.com"}, "defaultPhoneNumber": None,
      "addressesV2": _conn([{"phone": "+15550100", "city": "Springfield", "country": "United States"}])},
     {"id": _gid("Customer", 7002), "legacyResourceId": "7002", "firstName": "", "lastName": "",
-     "email": "b@example.com", "phone": "+15550101",
-     "defaultEmailAddress": {"emailAddress": "b@example.com"},
-     "addresses": [], "addressesV2": _conn([])},
+     "defaultEmailAddress": {"emailAddress": "b@example.com"}, "defaultPhoneNumber": {"phoneNumber": "+15550101"},
+     "addressesV2": _conn([])},
 ]
 
 
@@ -275,7 +272,12 @@ async def test_graphql_401_refetches_token_once(ctx, monkeypatch):
     assert [c[0] for c in calls][:2] == ["shpat_old", "shpat_new"]
     assert len(got) == 3
 
+    # The fetched token is kept for the rest of the run.
+    assert ctx.access_token == "shpat_new"
+
     # Both tokens refused: one refetch, then the store must be reconnected.
+    ctx = ConnectorContext(company_id="test-co", access_token="shpat_old",
+                           store_handle="test-store.myshopify.com")
     refetch.reset_mock()
     calls.clear()
     monkeypatch.setattr("celerp.connectors.upsert.upsert_contact_from_shopify", AsyncMock(return_value="created"))

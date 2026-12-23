@@ -127,7 +127,9 @@ async def test_download_emit_guesses_mime_when_header_missing():
 
 # ── inbound pulls dedupe by the store's image id ─────────────────────────────
 
-from connector_test_support import add_item, connector_session, item_state, seed_company  # noqa: E402,F401
+from connector_test_support import (  # noqa: E402,F401
+    add_item, connector_session, item_state, seed_company, shopify_from_rest,
+)
 
 
 @pytest.mark.asyncio
@@ -268,7 +270,7 @@ async def test_an_image_above_the_relays_limit_is_never_linked_and_says_why(medi
 
 _PICTURED = {"woocommerce": ("https://store.example.com", "https://store.example.com/wp-json/wc/v3/products"),
              "shopify": ("pictured.myshopify.com",
-                         "https://pictured.myshopify.com/admin/api/2024-01/products.json")}
+                         "https://pictured.myshopify.com/admin/api/2026-10/graphql.json")}
 
 
 # item:img linked to the store's product 7, as an earlier import left it.
@@ -319,7 +321,10 @@ async def _sync(platform: str, cid, *, images: list[dict] | None, broken=(), sto
     with respx.mock, patch("celerp.services.attachments.store_upload", new=store), patch(
         "celerp_inventory.services.upsert_external_product", new=AsyncMock(return_value=("updated", "item:img")),
     ), patch.object(type(connector), "_reconcile_missing_product_links", new=AsyncMock(return_value=0), create=True):
-        respx.get(products_url).mock(return_value=_store_products(platform, images))
+        if platform == "shopify":
+            respx.post(products_url).mock(side_effect=shopify_from_rest(_store_products(platform, images)))
+        else:
+            respx.get(products_url).mock(return_value=_store_products(platform, images))
         respx.get(url__regex=r"https://cdn\.example\.com/.*").mock(side_effect=cdn)
         return await connector.sync_products(ctx, attention=attention)
 

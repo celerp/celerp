@@ -9613,5 +9613,6 @@
   "notice.weight_unit_repair.check_many": "{count} mặt hàng được bán theo một đơn vị trọng lượng nhưng lưu trọng lượng theo đơn vị khác, nên Celerp không thể biết con số nào đúng và đã không thay đổi gì: {items}. Hãy kiểm tra từng số lượng có đúng theo đơn vị bán của mặt hàng không và sửa nếu sai. Mỗi trọng lượng đã lưu được giữ nguyên cho đến khi bạn đặt đơn vị trọng lượng của mặt hàng thành đơn vị bán của nó.",
   "notice.received_legacy.title": "Đã chuyển các tệp nhập trước đây sang Chứng từ chia sẻ",
   "notice.received_legacy.body_one": "Celerp đã chuyển {count} chứng từ mà một công ty khác chia sẻ với bạn từ Tài liệu sang Chứng từ chia sẻ, nơi lưu chứng từ được chia sẻ từ nay. Nội dung không thay đổi. Mở Chứng từ chia sẻ để xem.",
-  "notice.received_legacy.body_many": "Celerp đã chuyển {count} chứng từ mà các công ty khác chia sẻ với bạn từ Tài liệu sang Chứng từ chia sẻ, nơi lưu chứng từ được chia sẻ từ nay. Nội dung không thay đổi. Mở Chứng từ chia sẻ để xem."
+  "notice.received_legacy.body_many": "Celerp đã chuyển {count} chứng từ mà các công ty khác chia sẻ với bạn từ Tài liệu sang Chứng từ chia sẻ, nơi lưu chứng từ được chia sẻ từ nay. Nội dung không thay đổi. Mở Chứng từ chia sẻ để xem.",
+  "connectors.shopify_reconnect": "Shopify refused the store's access. Reconnect the store in the Shopify app."
 }

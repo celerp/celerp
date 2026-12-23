@@ -9613,5 +9613,6 @@
   "notice.weight_unit_repair.check_many": "{count} artículos se venden en una unidad de peso pero guardan su peso en otra, así que Celerp no puede saber qué cifra es la correcta y no cambió nada: {items}. Compruebe que cada cantidad es correcta en la unidad de venta del artículo y corríjala si no lo es. Cada peso guardado se conserva tal cual hasta que cambie la unidad de peso del artículo a su unidad de venta.",
   "notice.received_legacy.title": "Importaciones anteriores movidas a Documentos compartidos",
   "notice.received_legacy.body_one": "Celerp movió {count} documento que otra empresa compartió con usted de Documentos a Documentos compartidos, donde ahora están los documentos compartidos. Su contenido no ha cambiado. Abra Documentos compartidos para verlo.",
-  "notice.received_legacy.body_many": "Celerp movió {count} documentos que otras empresas compartieron con usted de Documentos a Documentos compartidos, donde ahora están los documentos compartidos. Su contenido no ha cambiado. Abra Documentos compartidos para verlos."
+  "notice.received_legacy.body_many": "Celerp movió {count} documentos que otras empresas compartieron con usted de Documentos a Documentos compartidos, donde ahora están los documentos compartidos. Su contenido no ha cambiado. Abra Documentos compartidos para verlos.",
+  "connectors.shopify_reconnect": "Shopify refused the store's access. Reconnect the store in the Shopify app."
 }

@@ -9613,5 +9613,6 @@
   "notice.weight_unit_repair.check_many": "{count} Artikel werden in einer Gewichtseinheit verkauft, speichern ihr Gewicht aber in einer anderen. Celerp kann nicht erkennen, welche Angabe stimmt, und hat nichts geändert: {items}. Prüfen Sie bei jedem Artikel, ob die Menge in der Verkaufseinheit stimmt, und korrigieren Sie sie andernfalls. Jedes gespeicherte Gewicht bleibt unverändert, bis Sie die Gewichtseinheit des Artikels auf seine Verkaufseinheit setzen.",
   "notice.received_legacy.title": "Frühere Importe nach Geteilte Dokumente verschoben",
   "notice.received_legacy.body_one": "Celerp hat {count} Dokument, das ein anderes Unternehmen mit Ihnen geteilt hat, von „Dokumente“ nach „Geteilte Dokumente“ verschoben, wo geteilte Dokumente jetzt liegen. Am Inhalt hat sich nichts geändert. Öffnen Sie „Geteilte Dokumente“, um es anzusehen.",
-  "notice.received_legacy.body_many": "Celerp hat {count} Dokumente, die andere Unternehmen mit Ihnen geteilt haben, von „Dokumente“ nach „Geteilte Dokumente“ verschoben, wo geteilte Dokumente jetzt liegen. Am Inhalt hat sich nichts geändert. Öffnen Sie „Geteilte Dokumente“, um sie anzusehen."
+  "notice.received_legacy.body_many": "Celerp hat {count} Dokumente, die andere Unternehmen mit Ihnen geteilt haben, von „Dokumente“ nach „Geteilte Dokumente“ verschoben, wo geteilte Dokumente jetzt liegen. Am Inhalt hat sich nichts geändert. Öffnen Sie „Geteilte Dokumente“, um sie anzusehen.",
+  "connectors.shopify_reconnect": "Shopify refused the store's access. Reconnect the store in the Shopify app."
 }

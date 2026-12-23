@@ -9613,5 +9613,6 @@
   "notice.weight_unit_repair.check_many": "{count} barang dijual dalam satu satuan berat tetapi menyimpan beratnya dalam satuan lain, sehingga Celerp tidak dapat menentukan angka mana yang benar dan tidak mengubah apa pun: {items}. Periksa apakah setiap jumlah benar dalam satuan jual barangnya, dan perbaiki jika tidak. Setiap berat tersimpan tetap apa adanya sampai Anda mengubah satuan berat barang tersebut ke satuan jualnya.",
   "notice.received_legacy.title": "Impor sebelumnya dipindahkan ke Dokumen Bersama",
   "notice.received_legacy.body_one": "Celerp memindahkan {count} dokumen yang dibagikan perusahaan lain kepada Anda dari Dokumen ke Dokumen Bersama, tempat dokumen bersama kini disimpan. Isinya tidak berubah. Buka Dokumen Bersama untuk melihatnya.",
-  "notice.received_legacy.body_many": "Celerp memindahkan {count} dokumen yang dibagikan perusahaan lain kepada Anda dari Dokumen ke Dokumen Bersama, tempat dokumen bersama kini disimpan. Isinya tidak berubah. Buka Dokumen Bersama untuk melihatnya."
+  "notice.received_legacy.body_many": "Celerp memindahkan {count} dokumen yang dibagikan perusahaan lain kepada Anda dari Dokumen ke Dokumen Bersama, tempat dokumen bersama kini disimpan. Isinya tidak berubah. Buka Dokumen Bersama untuk melihatnya.",
+  "connectors.shopify_reconnect": "Shopify refused the store's access. Reconnect the store in the Shopify app."
 }

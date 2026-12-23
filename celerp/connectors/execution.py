@@ -477,13 +477,14 @@ def _on_checkin(_dbapi_connection, record) -> None:
         ex.pool_connections -= 1
 
 
-def before_remote_call(method: str, *, require_execution: bool = False) -> None:
+def before_remote_call(method: str, *, require_execution: bool = False, reads: bool = False) -> None:
     """Called by the connector HTTP client before every store request. A store client
     (``require_execution``) changes nothing outside an execution, except the store
-    teardown of a disconnect, which runs while no execution can start."""
+    teardown of a disconnect, which runs while no execution can start. A GET reads, and
+    so does a request its sender marks ``reads`` (a GraphQL query sent as POST)."""
     ex = current()
     if ex is None:
-        if require_execution and method.upper() != "GET" and not _TEARDOWN.get():
+        if require_execution and method.upper() != "GET" and not reads and not _TEARDOWN.get():
             raise RemoteCallOutsideExecution(f"{method} to the store outside a connector execution")
         return
     if ex.purpose in LOCAL_PURPOSES:

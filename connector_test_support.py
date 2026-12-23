@@ -226,3 +226,86 @@ async def retry_due(company_id) -> None:
                 "WHERE company_id = :c AND rerun_retry_at IS NOT NULL AND rerun_retry_at <> 'infinity'"),
                 {"c": str(company_id)})
             await session.commit()
+
+
+# -- A Shopify store answering the Admin GraphQL API from REST-shaped records --
+
+def shopify_graphql_url(handle: str) -> str:
+    """The Admin GraphQL endpoint of the store ``handle`` (no .myshopify.com)."""
+    return f"https://{handle}.myshopify.com/admin/api/2026-10/graphql.json"
+
+
+def _gid(kind: str, value) -> str:
+    return f"gid://shopify/{kind}/{value}"
+
+
+def _money(amount) -> dict | None:
+    return None if amount is None else {"shopMoney": {"amount": str(amount), "currencyCode": "USD"}}
+
+
+def _page(nodes: list) -> dict:
+    return {"nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}
+
+
+def _gql_product(p: dict) -> dict:
+    images = sorted(p.get("images") or [], key=lambda i: i.get("position", 99))
+    return {
+        "id": _gid("Product", p["id"]), "legacyResourceId": str(p["id"]), "title": p.get("title"),
+        "updatedAt": p.get("updated_at"),
+        "media": _page([{"id": _gid("MediaImage", i.get("id") or n),
+                         "image": {"url": i.get("src"), "altText": i.get("alt")}}
+                        for n, i in enumerate(images, 1) if i.get("src")]),
+        "variants": _page([{
+            "id": _gid("ProductVariant", v["id"]), "legacyResourceId": str(v["id"]), "title": v.get("title"),
+            "sku": v.get("sku"), "price": v.get("price"), "updatedAt": v.get("updated_at"),
+            "inventoryQuantity": v.get("inventory_quantity"),
+            "inventoryItem": {"id": _gid("InventoryItem", v["id"]),
+                              "tracked": v.get("inventory_management") == "shopify"},
+        } for v in p.get("variants") or []]),
+    }
+
+
+def _gql_order(o: dict) -> dict:
+    return {
+        "id": _gid("Order", o["id"]), "legacyResourceId": str(o["id"]), "name": o.get("name"),
+        "displayFinancialStatus": (o["financial_status"].upper() if o.get("financial_status") else None),
+        "currencyCode": o.get("currency"), "createdAt": o.get("created_at"),
+        "totalPriceSet": _money(o.get("total_price")),
+        "lineItems": _page([{"title": li.get("title"), "quantity": li.get("quantity"),
+                             "originalUnitPriceSet": _money(li.get("price"))} for li in o.get("line_items") or []]),
+    }
+
+
+def _gql_customer(c: dict) -> dict:
+    return {
+        "id": _gid("Customer", c["id"]), "legacyResourceId": str(c["id"]), "firstName": c.get("first_name"),
+        "lastName": c.get("last_name"),
+        "defaultEmailAddress": {"emailAddress": c["email"]} if c.get("email") else None,
+        "defaultPhoneNumber": {"phoneNumber": c["phone"]} if c.get("phone") else None,
+        "addressesV2": _page(c.get("addresses") or []),
+    }
+
+
+_GQL_NODES = {"products": _gql_product, "orders": _gql_order, "customers": _gql_customer}
+
+
+def shopify_from_rest(reply):
+    """A respx side effect answering Admin GraphQL reads with the records of ``reply``, a
+    REST-shaped store answer (``{"products": [...]}``, ``{"orders": [...]}`` or
+    ``{"customers": [...]}``) as one page. A reply that is not a 200 is sent as it is."""
+    import httpx
+
+    def answer(request):
+        if reply.status_code != 200:
+            return reply
+        (root, records), = reply.json().items()
+        return httpx.Response(200, json={"data": {root: _page([_GQL_NODES[root](r) for r in records])}})
+
+    return answer
+
+
+def shopify_search(route) -> str | None:
+    """The search query the first GraphQL read sent through ``route`` carried."""
+    import json
+
+    return (json.loads(route.calls[0].request.content).get("variables") or {}).get("query")
