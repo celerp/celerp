@@ -6,6 +6,8 @@ the right, status cards with a count and a value, and a Columns button at the ri
 filter bar."""
 from __future__ import annotations
 
+import re
+
 import httpx
 import pytest
 from bs4 import BeautifulSoup
@@ -235,17 +237,17 @@ async def test_documents_of_type_quotation_open_the_quotations_list(client, ui):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path, table", [("/docs?type=invoice", "docs_invoice"), ("/lists?type=quotation", "lists_quotation"),
-                                         ("/docs?type=purchase_order", "docs_purchase_order"), ("/payments?preset=all", "payments")])
+@pytest.mark.parametrize("path, table", [("/docs?type=invoice", "docs"), ("/lists?type=quotation", "lists"),
+                                         ("/docs?type=purchase_order&view=drafts", "docs"), ("/payments?preset=all", "payments")])
 async def test_columns_sits_at_the_right_end_of_the_filter_bar(client, ui, path, table):
     tok = await register_admin(client)
     await _invoice(client, tok)
     issued = await _quotation(client, tok)
     assert (await client.post(f"/lists/{issued}/finalize", headers=_h(tok))).status_code == 200
+    # A draft purchase order: the drafts view lists it whatever its date.
     r = await client.post("/docs", json={"doc_type": "purchase_order", "contact_name": "Vend", "line_items": [
         {"name": "Part", "quantity": 1, "unit_price": 5.0, "line_total": 5.0}], "total": 5.0}, headers=_h(tok))
     assert r.status_code == 200, r.text
-    assert (await client.post(f"/docs/{r.json()['id']}/finalize", json={}, headers=_h(tok))).status_code == 200
     async with ui(tok) as c:
         r = await c.get(path)
         assert r.status_code == 200
@@ -258,6 +260,9 @@ async def test_columns_sits_at_the_right_end_of_the_filter_bar(client, ui, path,
     keys = [i["value"] for i in last.select("#col-mgr-menu input[type=checkbox]")]
     headers = [th["data-key"] for th in soup.select("table.data-table thead th[data-key]")]
     assert keys and set(keys) <= set(headers), (keys, headers)
-    # Its setup saves under the page's own table name.
+    # Its setup saves under the page's own table name, one per page whatever the type shown, so
+    # a user's setups stay well inside the cap.
+    assert f'"table": "{table}"' in r.text.replace("&quot;", '"'), table
     r = await client.patch("/companies/me/column-prefs", json={"prefs": {table: {"order": keys[::-1]}}}, headers=_h(tok))
     assert r.status_code == 200, r.text
+

@@ -2565,10 +2565,12 @@ function sendToTypeChanged(docType, docLabel){
 
 
 def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str] | None = None,
-                   layout: dict | None = None) -> FT:
+                   layout: dict | None = None, table_selector: str = "#data-table") -> FT:
     """Generic column manager dropdown. Toggles column visibility and order in the signed-in
     user's column setup (``layout``, saved on the server under ``entity_type``), the same copy
     ``data_table`` reads, so the manager UI and the table's own JS share one state.
+    ``table_selector`` finds the table it manages: its headers carry ``data-key`` and each row's
+    cells ``data-col``. A table a search swaps in again gets the saved setup once it settles.
 
     Features:
     - Checkbox toggle per column with immediate visibility apply
@@ -2605,7 +2607,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
   function loadOrder(){return COLS.get('order')}
   function saveOrder(o){COLS.set('order',o)}
   function applyVis(prefs){
-    var t=document.getElementById('data-table');if(!t)return;
+    var t=document.querySelector(CFG.sel);if(!t)return;
     var ths=Array.from(t.querySelectorAll('thead th[data-key]'));
     var rows=Array.from(t.querySelectorAll('tbody tr.data-row'));
     ths.forEach(function(th){
@@ -2616,7 +2618,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
   }
   function applyOrderToTable(order){
     if(!order||!order.length)return;
-    var t=document.getElementById('data-table');if(!t)return;
+    var t=document.querySelector(CFG.sel);if(!t)return;
     var htr=t.querySelector('thead tr');if(!htr)return;
     var actTh=htr.querySelector('.col-actions');
     order.forEach(function(k){var th=htr.querySelector('th[data-key="'+CSS.escape(k)+'"]');if(th&&actTh)htr.insertBefore(th,actTh);else if(th)htr.appendChild(th);});
@@ -2665,9 +2667,15 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
     applyOrderToPicker(e.detail.order);
     saveOrder(e.detail.order);
   });
-  var sv=loadVis();if(sv)applyVis(sv);
-  var so=loadOrder();
-  if(so){applyOrderToPicker(so);applyOrderToTable(so);}
+  function applySaved(){
+    var sv=loadVis();if(sv)applyVis(sv);
+    var so=loadOrder();if(so)applyOrderToTable(so);
+  }
+  // The toolbar comes before its table: a page still loading applies the setup once it is read.
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',applySaved);else applySaved();
+  applyOrderToPicker(loadOrder());
+  // A search or a page change swaps the rows in again: they take the saved setup too.
+  document.body.addEventListener('htmx:afterSettle',function(){if(document.body.contains(btn))applySaved();});
   menu.style.display='none';
 })();
 """
@@ -2688,7 +2696,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
             id="col-mgr-menu",
             style="display:none",
         ),
-        Script(_mgr_js, data_cfg=js_value({'table': entity_type, 'layout': layout or {}, 'all': col_data, 'defaults': default_keys})),
+        Script(_mgr_js, data_cfg=js_value({'table': entity_type, 'sel': table_selector, 'layout': layout or {}, 'all': col_data, 'defaults': default_keys})),
         cls="column-manager",
     )
 
