@@ -1,0 +1,103 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""The scan bar on every document with lines: a scan puts its line on the page at once, the
+input keeps its size whatever the bar says, the result shows on its own line under the input,
+and the price list sits on the bar's row, right aligned, only where a price list prices the lines."""
+from __future__ import annotations
+
+import uuid
+
+import pytest
+
+pytestmark = pytest.mark.browser
+
+# (kind, type): the documents whose scanned line once stayed blank until a reload, the
+# production order whose scan failed, and an invoice for reference.
+TYPES = [("lists", "quotation"), ("docs", "purchase_order"), ("docs", "debit_note"),
+         ("docs", "production_order"), ("docs", "invoice")]
+
+
+def _open(page, ui_server, api, kind: str, doc_type: str) -> str:
+    if kind == "lists":
+        rec = api.post("/lists", json={"list_type": doc_type}).json()["id"]
+    else:
+        rec = api.post("/docs", json={"doc_type": doc_type, "status": "draft"}).json()["id"]
+    page.set_viewport_size({"width": 1470, "height": 900})
+    page.goto(f"{ui_server}/{kind}/{rec}", wait_until="domcontentloaded")
+    page.wait_for_selector("#scan-bar-input", timeout=8000)
+    return rec
+
+
+def _box(page, selector: str) -> dict:
+    return page.evaluate("(s) => { const r = document.querySelector(s).getBoundingClientRect();"
+                         " return {x: r.x, y: r.y, w: r.width, h: r.height, bottom: r.bottom, right: r.right}; }",
+                         selector)
+
+
+def _scan(page, code: str) -> None:
+    page.locator("#scan-bar-input").fill(code)
+    page.locator("#scan-bar-add").click()
+    page.wait_for_function(
+        "() => !document.getElementById('scan-bar-input').disabled"
+        " && document.querySelector('#scan-bar-status svg[data-status-icon]') !== null", timeout=8000)
+
+
+@pytest.mark.parametrize("kind,doc_type", TYPES)
+def test_a_scan_shows_its_line_at_once_and_the_input_keeps_its_size(page, ui_server, api, kind, doc_type):
+    tag = uuid.uuid4().hex[:6].upper()
+    sku = f"SB-{tag}"
+    r = api.post("/items", json={"status": "available", "sku": sku, "name": f"Scan bar {tag}",
+                                 "sell_by": "piece", "quantity": 0 if doc_type == "production_order" else 5})
+    assert r.status_code in {200, 201}, r.text
+    _open(page, ui_server, api, kind, doc_type)
+    page.evaluate("window.__noReload = 1")
+    before, bar_before = _box(page, "#scan-bar-input"), _box(page, ".scan-bar")
+
+    _scan(page, sku)
+
+    status = page.locator("#scan-bar-status").inner_text()
+    assert "[object Object]" not in status
+    assert page.locator("#scan-bar-status .scan-bar-status--err, #scan-bar-status.scan-bar-status--err").count() == 0, status
+    # The line is on the page, filled, without a reload.
+    page.wait_for_selector(f'#line-body [data-name="sku"][value="{sku}"]', timeout=8000)
+    row = page.locator(f'#line-body tr:has([data-name="sku"][value="{sku}"])')
+    assert row.locator('[data-name="description"]').input_value() == f"Scan bar {tag}"
+    assert float(row.locator('[data-name="quantity"]').input_value()) == 1.0
+    assert page.evaluate("window.__noReload") == 1, "the page reloaded"
+    # The input never moves or shrinks for the message, which sits on its own line under it.
+    # (Its top is read against the bar's: the page may scroll the new line into view.)
+    after, bar_after = _box(page, "#scan-bar-input"), _box(page, ".scan-bar")
+    assert (after["x"], after["y"] - bar_after["y"], after["w"], after["h"]) == \
+        (before["x"], before["y"] - bar_before["y"], before["w"], before["h"])
+    assert _box(page, "#scan-bar-status")["y"] >= after["bottom"]
+
+
+def test_a_refused_scan_keeps_the_input_size_and_says_why(page, ui_server, api):
+    _open(page, ui_server, api, "docs", "invoice")
+    before = _box(page, "#scan-bar-input")
+    _scan(page, f"NOPE-{uuid.uuid4().hex[:6]}")
+    assert "no matching barcode or SKU" in page.locator("#scan-bar-status").inner_text()
+    assert _box(page, "#scan-bar-input")["w"] == before["w"]
+
+
+def test_the_price_list_sits_on_the_scan_bar_row_right_aligned(page, ui_server, api):
+    _open(page, ui_server, api, "lists", "quotation")
+    bar = _box(page, ".scan-bar")
+    pl = _box(page, ".scan-bar .price-list-bar")
+    add = _box(page, "#scan-bar-add")
+    # One row: the selector is level with the Add button, after it, at the bar's right edge.
+    assert abs((pl["y"] + pl["h"] / 2) - (add["y"] + add["h"] / 2)) <= 2
+    assert pl["x"] > add["right"] and bar["right"] - pl["right"] <= 16
+    # Its label stays on one line.
+    label = _box(page, ".scan-bar .price-list-bar .meta-label")
+    assert label["h"] <= 20
+    assert page.locator(".line-toolbar").count() == 0
+
+
+@pytest.mark.parametrize("kind,doc_type", [("docs", "purchase_order"), ("docs", "bill"), ("docs", "debit_note"),
+                                           ("docs", "consignment_in"), ("docs", "production_order"),
+                                           ("lists", "transfer"), ("lists", "writeoff")])
+def test_no_price_list_on_purchasing_stock_or_production_documents(page, ui_server, api, kind, doc_type):
+    _open(page, ui_server, api, kind, doc_type)
+    assert page.locator("#doc-price-list").count() == 0
+    assert page.locator(".price-list-bar").count() == 0

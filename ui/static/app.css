@@ -2318,18 +2318,18 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .balance--positive { color: var(--c-green); }
 .balance--negative { color: var(--c-red); }
 
-/* ── Barcode scan bar (documents + lists) ── */
-.scan-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; background: rgba(14,165,122,0.06); border: 1px solid rgba(14,165,122,0.3); border-radius: 6px; margin-bottom: 10px; }
-.scan-bar-icon { font-size: 16px; flex-shrink: 0; }
-.scan-bar-input { flex: 1; padding: 6px 10px; font-size: 14px; border: 1px solid var(--c-border-dashed); border-radius: 4px; background: #fff; }
-.scan-bar-input:focus { outline: none; border-color: var(--c-accent); box-shadow: 0 0 0 2px rgba(14,165,122,0.15); }
-.scan-bar-status { font-size: 12px; white-space: nowrap; min-width: 80px; }
-@media (max-width: 768px) {
-  .scan-bar:has(.scan-bar-status) { flex-wrap: wrap; }
-  .scan-bar .scan-bar-input { min-width: 0; }
-  .scan-bar-status { flex-basis: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-  .scan-bar-status:empty { display: none; }
-}
+/* ── Barcode scan bar (documents + lists) ──
+   One row, in a card's border: camera, input, Add, and the price list at the row's end where one
+   prices the lines. The result takes a line of its own under the input and no room while empty,
+   so the input keeps its place and size whatever the bar says. */
+.scan-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; margin-bottom: 10px;
+  background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: 6px; }
+.scan-bar-icon { font-size: 16px; line-height: 1; flex-shrink: 0; }
+.scan-bar-input { flex: 1 1 0; min-width: 0; height: 34px; padding: 0 10px; font-size: 14px; font-family: inherit;
+  color: var(--c-text); background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: 4px; outline: none; }
+.scan-bar-input:focus { border-color: var(--c-accent); box-shadow: 0 0 0 2px rgba(14,165,122,0.15); }
+.scan-bar-status { flex-basis: 100%; padding-left: 24px; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+.scan-bar-status:empty { display: none; }
 .scan-bar-status--ok { color: var(--c-green-dark); font-weight: 600; }
 .scan-bar-status--err { color: var(--c-red); font-weight: 600; }
 
@@ -3733,12 +3733,6 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 /* --- Inventory audit (scan-first count screen) --- */
 .audit-meta { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; margin: 0.5rem 0 0.75rem; }
 .audit-meta .hint { margin-top: 0; }
-.scan-bar { display: flex; align-items: center; gap: 0.6rem; padding: 0.6rem 0.75rem; margin-bottom: 0.75rem;
-  background: var(--c-bg2); border: 1px solid var(--c-accent); border-radius: 6px; }
-.scan-bar-icon { font-size: 18px; line-height: 1; }
-.scan-bar-input { flex: 1; height: 34px; padding: 0 10px; font-size: 14px; font-family: inherit;
-  color: var(--c-text); background: var(--c-bg); border: 1px solid var(--c-border); border-radius: 4px; outline: none; }
-.scan-bar-input:focus { border-color: var(--c-accent); }
 .audit-actions { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
 .audit-count-input { max-width: 90px; }
 /* Scanned/accounted-for audit row: a clearly visible green tint (the prior near-white was
