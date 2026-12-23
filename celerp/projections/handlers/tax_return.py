@@ -9,9 +9,16 @@ from copy import deepcopy
 PREFIX = "tax_return."
 
 
-def _rejected(submission: dict) -> bool:
-    """Whether the tax authority rejected a submission (a restored company drops it)."""
-    return (submission.get("authority") or {}).get("state") == "rejected"
+def dropped_at_restore(submission: dict) -> bool:
+    """Whether a restored company drops a submission as never filed: one sent from here that the
+    tax authority rejected, so it is filed again from the copy. One a person recorded as made
+    elsewhere (``external``) stays, rejected, so its answer can still be corrected."""
+    return (submission.get("authority") or {}).get("state") == "rejected" and submission.get("external") is None
+
+
+def recorded_message(outcome: str, reference: str) -> str:
+    """The authority's message on an answer a person records: the reference of a rejection."""
+    return reference if outcome == "rejected" else ""
 
 
 # The facts a person states of a submission made elsewhere, kept on its ``external`` record; of a
@@ -28,7 +35,8 @@ def apply_record_correction(submission: dict, data: dict) -> None:
     alike. A receipt (no ``facts``) changes nothing. Its immutable id, kind, predecessor and
     operation never change. A recorded submission takes the newer facts, its figures with no
     digest and no marks (they were not produced by the marks in force now), and keeps what each
-    replaced, with who recorded it and when, in ``corrections``; a submission sent from here
+    replaced, with who recorded it and when, in ``corrections``, and the answer the return keeps
+    for it (``authority``) reads its corrected outcome and reference; a submission sent from here
     keeps its frozen figures and the authority's answer, and takes the added ids as ``supplement``."""
     facts = data.get("facts") or {}
     if not facts:
@@ -45,6 +53,11 @@ def apply_record_correction(submission: dict, data: dict) -> None:
         submission["date"] = facts["submitted_on"]
     if "boxes" in facts:
         submission.update({"digest": None, "marks": None})
+    answer = submission.get("authority")
+    if external is not None and answer is not None and {"outcome", "reference"} & facts.keys():
+        submission["authority"] = {**answer, "state": external["outcome"],
+                                   "message": recorded_message(external["outcome"], external["reference"]),
+                                   "ids": {**answer.get("ids", {}), "reference": external["reference"]}}
     submission.setdefault("corrections", []).append(
         {"previous": previous, "recorded_on": data["recorded_on"], "recorded_by": data.get("recorded_by")})
 
@@ -87,9 +100,9 @@ def apply_tax_return_event(state: dict, event_type: str, data: dict) -> dict:
                 submission.update({"operation_id": data["operation"],
                                    "restored_from": submission.get("restored_from") or data["source"]})
     elif kind == "restored":
-        # A restored company: a submission the authority rejected was never filed.
-        current["amendments"] = [a for a in current.get("amendments", []) if not _rejected(a)]
-        if _rejected(current.get("filed") or {}):
+        # A restored company: a submission sent from here the authority rejected was never filed.
+        current["amendments"] = [a for a in current.get("amendments", []) if not dropped_at_restore(a)]
+        if current.get("filed") and dropped_at_restore(current["filed"]):
             del current["filed"]
         current["status"] = ("amended" if current["amendments"] else "filed") if current.get("filed") else "prepared"
     elif kind == "line_classified":

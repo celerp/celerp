@@ -42,7 +42,7 @@ from celerp.compliance.entries import NOT_CHECKED, ask, keys, module_name, modul
 from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.projections.handlers.tax_return import apply_record_correction
+from celerp.projections.handlers.tax_return import apply_record_correction, dropped_at_restore, recorded_message
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
 from celerp.services.business_time import business_today
@@ -235,8 +235,9 @@ async def answered(session, company, operation_id: str, actor=None) -> None:
 
 async def end_unsent(session, company) -> None:
     """A restored company has sent nothing (its backup carries no statutory operation). A
-    submission the authority accepted stays as the return holds its answer; one it rejected
-    comes back as never filed, so it is filed again from the copy. One it never answered may be
+    submission the authority accepted stays as the return holds its answer; one sent from here
+    it rejected comes back as never filed, so it is filed again from the copy, and one a person
+    recorded stays, rejected, so its answer can be corrected (``dropped_at_restore``). One it never answered may be
     held by the authority all the same: it is carried as the copy's own operation with no answer
     (``operations.carry_operation``, frozen with the figures the backup holds), which the
     submission names from then on (``tax_return.carried``, with the source company's operation
@@ -259,7 +260,7 @@ async def end_unsent(session, company) -> None:
                              event_type="tax_return.carried", actor_id=None, location_id=None, source="restore",
                              idempotency_key=uuid.uuid4().hex, metadata_={},
                              data={"source": s["operation_id"], "operation": operation, "date": today})
-        if any((s.get("authority") or {}).get("state") == "rejected" for s in submissions):
+        if any(dropped_at_restore(s) for s in submissions):
             await emit_event(session, company_id=company.id, entity_id=entity, entity_type=ENTITY,
                              event_type="tax_return.restored", actor_id=None, location_id=None, source="restore",
                              idempotency_key=uuid.uuid4().hex, metadata_={}, data={"date": today})
@@ -1454,7 +1455,9 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
     needs the person to have named it after the warning (409 ``err_record_existing``). An
     answer changed on a submission the return no longer holds, or on one a later submission
     follows, would change what the later ones correct (409 ``err_record_lineage``). A recorded
-    submission's operation takes the corrected statement as its newest answer; an original
+    submission's operation takes the corrected statement as its newest answer; one whose
+    operation a restore left behind (portable backups carry none) is corrected on the answer the
+    return keeps for it, with no operation written or required; an original
     that becomes accepted locks the books as a filing does. Answers ``unchanged`` or ``updated``."""
     from celerp.compliance import scheduler
     from celerp.services.permissions import admit_permission
@@ -1475,18 +1478,21 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
         if not (after or "") <= stated["submitted_on"] <= min(before, _today(ret)):
             refuse(422, "err_record_day", earliest=after or "--", today=min(before, _today(ret)))
     answer = {k: stated[k] for k in ("outcome", "reference") if k in changes}
-    if held["operation_id"] and answer:
-        first = await operations.opening(session, company.id, held["operation_id"])
+    first = held["operation_id"] and answer and await operations.opening(session, company.id, held["operation_id"])
+    if held["operation_id"] and answer and first is None and (
+            held["provenance"] != "recorded" or held["outcome"] not in SUBMITTED):
+        refuse(409, "err_unanswered")
+    if first:
         newest = await operations.newest(session, company.id, held["operation_id"])
-        if first is None or (refused := operations.answer_refusal(first, newest)):
+        if refused := operations.answer_refusal(first, newest):
             raise HTTPException(status_code=409, detail=catalog_refusal("tax_return.err_unanswered")
-                                if first is None or newest.state in operations.OPEN_STATES else refused)
+                                if newest.state in operations.OPEN_STATES else refused)
         if held["provenance"] != "recorded":
             await admit_permission(session, company.id, role, scheduler.OUTCOME_PERMISSION)
         if await scheduler.record_outcome(
                 session, held["operation_id"], company.id, stated["outcome"], actor=user_id,
                 authority_ids={**json.loads(newest.authority_ref or "{}"), "reference": stated["reference"]},
-                message=stated["reference"] if stated["outcome"] == "rejected" else None):
+                message=recorded_message(stated["outcome"], stated["reference"]) or None):
             await session.rollback()
             raise HTTPException(status_code=503, detail=catalog_refusal("compliance.outcome_failed"))
     facts = {k: v for k, v in changes.items() if held["provenance"] == "recorded" or k in ("reference", "acknowledgement")}

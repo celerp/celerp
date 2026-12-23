@@ -2161,11 +2161,11 @@ async def test_a_recorded_submission_stands_as_the_authority_answered_it(
         company = await _return_copy(real_engine, real_client, company, country=country)
 
     stands = kind == "amended" or outcome == "accepted"
-    # A restore drops a filing whose operation the authority rejected as never filed (``end_unsent``).
-    dropped = again and country == "zzES" and not stands
+    # A restore keeps a recorded filing with the answer stated, rejected or not, so it can still be
+    # corrected (``dropped_at_restore``).
     view = (await real_client.get(path, headers=company["headers"])).json()
     assert ((view["authority"] or {}).get("state"), view["submitted"], view["amendable"], view["fileable"]) == (
-        None if dropped else outcome, stands, stands, not stands), (view["status"], view["authority"], view["refusal"])
+        outcome, stands, stands, not stands), (view["status"], view["authority"], view["refusal"])
     fingerprint = (await _recovery(real_client, company, path))["fingerprint"]
     if stands:
         _, r = await _submission(real_client, company, "file", path, reconciled=fingerprint)
@@ -2274,8 +2274,8 @@ async def test_the_newest_recorded_submission_counts_whichever_writer_recorded_e
 # switch it off for their write), zzPH 2550Q is filed by hand. With ``after`` the earlier
 # submission amends an accepted recorded filing, so it is an amendment; without, it is the filing.
 # Every pair that stores its newest submission is also read again after the company is restored
-# from its own backup (``again``): a restore is itself a writer (``end_unsent``: a submission the
-# authority rejected through an operation is dropped, an unanswered one is carried as the copy's
+# from its own backup (``again``): a restore is itself a writer (``end_unsent``: a submission sent
+# from here the authority rejected is dropped, a recorded one stays, an unanswered one is carried as the copy's
 # own operation, an answered one keeps its answer), and afterwards every operation a stored
 # submission names is held by the copy or carries its answer. Oracle: the return page (authority, submitted,
 # fileable, amendable), the doors it offers and refuses, and what the next submission the module
@@ -2415,9 +2415,10 @@ async def test_the_newest_submission_decides_where_the_return_stands(
     held = [w for i, w in enumerate(written) if not (w[2] == "filed" and any(x[2] == "filed" for x in written[i + 1:]))]
     if again:
         company = await _return_copy(real_engine, real_client, company, country=country)
-        # A restore drops a submission the authority rejected through an operation as never made,
-        # and carries an unanswered one as the copy's own operation, still waiting for its answer.
-        held = [w for w in held if not (w[0].endswith("transport") and w[1] == "rejected")]
+        # A restore drops a submission sent from here the authority rejected as never made (a
+        # recorded one stays, rejected), and carries an unanswered one as the copy's own operation,
+        # still waiting for its answer.
+        held = [w for w in held if not (w[0] == "transport" and w[1] == "rejected")]
         view = (await real_client.get(path, headers=company["headers"])).json()
         copied = [s for s in (view["filed"] or {}, *(view["amendments"] or [])) if s]
         carried = {s["restored_from"]: s["operation_id"] for s in copied if s.get("restored_from")}
