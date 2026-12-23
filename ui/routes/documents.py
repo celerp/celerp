@@ -11972,8 +11972,9 @@ async function celerpCsvImport(input, entityId) {
                     qty_label({**li, "unit": display_unit(li.get("unit") or li.get("sell_by"))}), _return_qty,
                     _from_memo_link(li), cls="col-qty"),
                 Td(fmt_rate(li.get("unit_price"), currency), cls="cell--number col-unit-price"),
-                Td(f"{discount_pct:.1f}%" if discount_pct else "--", cls="col-disc"),
-                Td(format_value(float(line_tax_rate(li)) or None), cls="col-tax"),
+                # A rate reads as one, 0% when it is zero; a tax the line never had set says Not set.
+                Td(f"{plain_number(discount_pct)}%", cls="col-disc"),
+                Td(not_set_mark() if line_tax_unset(li) else f"{plain_number(float(line_tax_rate(li)))}%", cls="col-tax"),
             ])
             if doc_type in ("purchase_order", "bill"):
                 acct_code = li.get("account_code") or ""
