@@ -14,19 +14,20 @@ WIDTHS = ("() => Object.fromEntries([...document.querySelectorAll('table.doc-lin
           ".map(h => [(h.className.match(/col-[a-z-]+/) || [''])[0], Math.round(h.getBoundingClientRect().width)]))")
 
 
-def _item(api, quantity: float = 5) -> tuple[str, str]:
+def _item(api, quantity: float = 5, category: str = "Electronics") -> tuple[str, str]:
     tag = uuid.uuid4().hex[:6].upper()
-    sku = f"DL-{tag}"
+    sku = f"DEMO-F&B-{tag[:3]}"  # as long as the demo SKUs, DEMO-F&B-005
     r = api.post("/items", json={"status": "available", "sku": sku, "name": f"[DEMO] Line layout {tag}",
-                                 "sell_by": "piece", "quantity": quantity})
+                                 "sell_by": "piece", "quantity": quantity, "category": category})
     assert r.status_code in {200, 201}, r.text
     return sku, r.json()["id"]
 
 
-def _doc(api, doc_type: str, item: tuple[str, str], finalize: bool = False) -> str:
+def _doc(api, doc_type: str, item: tuple[str, str], finalize: bool = False, **line) -> str:
     sku, item_id = item
     r = api.post("/docs", json={"doc_type": doc_type, "status": "draft", "line_items": [
-        {"item_id": item_id, "sku": sku, "description": "[DEMO] Coconut Water 330ml", "quantity": 1, "unit_price": 3.5}]})
+        {"item_id": item_id, "sku": sku, "description": "[DEMO] Coconut Water 330ml", "quantity": 1, "unit_price": 3.5,
+         **line}]})
     assert r.status_code in {200, 201}, r.text
     doc_id = r.json()["id"]
     if finalize:
@@ -58,3 +59,66 @@ def test_the_line_table_keeps_its_widths_after_another_tab_was_open(page, ui_ser
     page.wait_for_timeout(300)
     after = page.evaluate(WIDTHS)
     assert after == before
+
+
+# The text a select or input shows fits inside it: its width, measured in its own font, plus
+# the room its arrow or padding takes, is no wider than the field.
+FITS = """(sel) => [...document.querySelectorAll(sel)].map(el => {
+    const cs = getComputedStyle(el); const c = document.createElement('canvas').getContext('2d');
+    c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const text = el.tagName === 'SELECT' ? (el.selectedOptions[0] || {}).text || '' : (el.value || el.textContent || '').trim();
+    const room = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) * 2
+               + (el.tagName === 'SELECT' ? 18 : 0);
+    return {text, need: Math.ceil(c.measureText(text).width + room), has: Math.floor(el.getBoundingClientRect().width)};
+})"""
+
+
+def _fits(page, sel: str) -> None:
+    for f in page.evaluate(FITS, sel):
+        assert f["need"] <= f["has"] + 1, f"{sel} cuts {f['text']!r}: needs {f['need']}px, has {f['has']}px"
+
+
+def _whole(page, sel: str) -> None:
+    """A text cell shows its whole text: nothing is cut to an ellipsis."""
+    cut = page.evaluate("(s) => [...document.querySelectorAll(s)].filter(e => e.scrollWidth > e.clientWidth)"
+                        ".map(e => e.textContent)", sel)
+    assert page.locator(sel).count() and not cut, f"{sel} cuts {cut}"
+
+
+@pytest.mark.parametrize("width", [1470, 1280])
+def test_an_invoice_line_keeps_its_columns_from_draft_to_issued(page, ui_server, api, width):
+    item = _item(api)
+    draft, issued = _doc(api, "invoice", item), _doc(api, "invoice", item, finalize=True)
+    _open(page, ui_server, draft, width)
+    edit = page.evaluate(WIDTHS)
+    _fits(page, '#line-body [data-name="sku"]')
+    # A line's fields sit inside the row: no taller than the header, with the page's quiet border.
+    field = page.evaluate("""() => { const i = document.querySelector('#line-body [data-name="quantity"]');
+        const cs = getComputedStyle(i); return {h: i.getBoundingClientRect().height, border: cs.borderTopColor,
+        th: document.querySelector('table.doc-lines thead th.col-qty').getBoundingClientRect().height}; }""")
+    assert field["h"] <= 28 and field["h"] < field["th"], field
+    assert field["border"] != "rgb(14, 165, 122)", "a line field wears the heavy accent border at rest"
+    _open(page, ui_server, issued, width)
+    view = page.evaluate(WIDTHS)
+    _whole(page, "#fin-lines-body .col-sku .li-ident-view > span")
+    assert view == edit
+
+
+@pytest.mark.parametrize("width", [1470, 1280])
+def test_a_purchase_line_shows_its_sku_category_and_type_whole(page, ui_server, api, width):
+    item = _item(api)
+    draft = _doc(api, "purchase_order", item, category="Electronics", receive_as="stock")
+    issued = _doc(api, "bill", item, finalize=True)
+    _open(page, ui_server, draft, width)
+    edit = page.evaluate(WIDTHS)
+    _fits(page, '#line-body [data-name="sku"]')
+    _fits(page, '#line-body select[data-name="category"]')
+    _fits(page, '#line-body .col-type select')
+    # The description takes what the other columns leave (a purchase line has the most columns).
+    assert edit["col-desc"] >= (120 if width >= 1440 else 60), edit
+    _open(page, ui_server, issued, width)
+    view = page.evaluate(WIDTHS)
+    _whole(page, "#fin-lines-body .col-sku .li-ident-view > span")
+    # The description takes what is left, and an issued line folds its unit into the quantity.
+    shared = (set(edit) & set(view)) - {"col-desc", "col-qty"}
+    assert {k: view[k] for k in shared} == {k: edit[k] for k in shared}
