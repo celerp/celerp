@@ -358,6 +358,29 @@ async def test_a_column_width_that_is_not_a_number_is_refused_unsaved(client, wi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["\u0e02\u0e19\u0e32\u0e14", "gold_%", "Stone\u00a0size", 'size "in"\\mm', "x" * 100])
+async def test_any_printable_column_key_is_saved_and_read_back(client, key):
+    """A column key is free text from a category's attributes or an imported header (GEN-084):
+    Thai, symbols, spaces and quotes are saved in every part and read back as given."""
+    headers = await _register(client, f"colkey_{_uuid.uuid4().hex[:8]}")
+    layout = {"vis": {key: False}, "order": [key, "name"], "widths": {key: "140px"}}
+    r = await client.patch("/companies/me/column-prefs", headers=headers, json={"prefs": {"inventory": layout}})
+    assert r.status_code == 200, r.text
+    assert (await client.get("/companies/me/column-prefs", headers=headers)).json() == {"inventory": layout}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["tab\there", "line\nbreak", "nul\x00", "bell\x07", "del\x7f", "c1\x85", "x" * 101, ""])
+@pytest.mark.parametrize("part", ["vis", "order", "widths"])
+async def test_a_column_key_with_a_control_character_or_too_long_is_refused_unsaved(client, key, part):
+    headers = await _register(client, f"colbad_{_uuid.uuid4().hex[:8]}")
+    layout = {"vis": {key: False}, "order": [key], "widths": {key: "140px"}}[part]
+    r = await client.patch("/companies/me/column-prefs", headers=headers, json={"prefs": {"inventory": {part: layout}}})
+    assert r.status_code == 422, r.text
+    assert (await client.get("/companies/me/column-prefs", headers=headers)).json() == {}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("table", ["inventory", "customers", "vendors", "doc_lines_invoice", "doc_lines_list_quotation"])
 async def test_every_table_with_a_column_setup_is_saved(client, table):
     headers = await _register(client, f"coltable_{table}")

@@ -111,3 +111,15 @@ def test_a_key_too_long_for_a_setup_does_not_block_the_other_columns(page, ui_se
     assert _LONG not in vis
     _reload(page, _THAI)
     expect(_th(page, _THAI)).to_be_hidden()
+
+
+def test_a_key_with_a_control_character_is_left_out_of_the_save(page, ui_server, fresh_company):
+    """The server refuses a key with a control character; the page leaves it out of the save, so
+    the user's other columns are still saved."""
+    _open_list(page, ui_server, fresh_company, _THAI, _PCT)
+    with page.expect_response(_saved) as answer:
+        page.evaluate("ks => celerpColumns('inventory').set('vis', Object.fromEntries(ks.map(k => [k, false])))",
+                      [_THAI, "tab\there", _PCT, "bell\x07"])
+    assert answer.value.status == 204
+    vis = saved_column_layout(fresh_company, "inventory", lambda l: bool(l.get("vis")))["vis"]
+    assert vis == {_THAI: False, _PCT: False}

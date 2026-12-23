@@ -311,6 +311,12 @@ def page(browser_context, ui_server, request):
     browser_context.new_cdp_session(p).send(
         "Storage.clearDataForOrigin", {"origin": ui_server, "storageTypes": "local_storage"})
     browser_context.tracing.start(snapshots=True, screenshots=True, sources=True)
+    # A column setup save the server refused fails the test (GEN-084): the page shows the error,
+    # but a test that only reads the page back could otherwise pass on the setup it already held.
+    # A test that refuses saves on purpose says so with @pytest.mark.column_save_refused.
+    refused: list[str] = []
+    p.on("response", lambda r: refused.append(f"{r.status} {r.request.method} {r.url}")
+         if "/column-prefs" in r.url and r.status >= 400 else None)
     yield p
     if getattr(request.node, "_failed", False):
         import pathlib
@@ -327,6 +333,8 @@ def page(browser_context, ui_server, request):
             pass
     if not p.is_closed():
         p.close()
+    if refused and not request.node.get_closest_marker("column_save_refused") and not getattr(request.node, "_failed", False):
+        pytest.fail(f"a column setup save was refused: {refused}")
 
 
 @pytest.fixture(scope="session")
@@ -435,12 +443,15 @@ def clear_column_prefs() -> None:
 
 def saved_column_layout(api, table: str, ready) -> dict:
     """The signed-in user's saved column setup for *table* once ``ready(layout)`` holds (a change
-    on the page is saved in the background), or the last one read after a few seconds."""
+    on the page is saved in the background); it fails the test when that does not hold within a
+    few seconds."""
     deadline = time.monotonic() + 5
     while True:
         layout = api.get("/companies/me/column-prefs").json().get(table) or {}
-        if ready(layout) or time.monotonic() > deadline:
+        if ready(layout):
             return layout
+        if time.monotonic() > deadline:  # a save that failed or never came is a failure, not a pass
+            raise AssertionError(f"the saved column setup of {table} never got there: {layout}")
         time.sleep(0.1)
 
 

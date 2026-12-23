@@ -267,7 +267,9 @@
   // values a setup can hold (a part with none left is not a setup and is cleared), then sent on
   // its own, and its copy is cleared once the server has answered it. A part the server refuses,
   // or that got no answer, stays for the next load.
-  var columnKey = function (k) { return k.length > 0 && k.length <= 100; };
+  // The keys a setup holds (celerp/routers/companies.py _ColumnKey): 1 to 100 characters, none
+  // of them a control character. Counted in characters, as the server counts them.
+  var columnKey = function (k) { var n = Array.from(k).length; return n > 0 && n <= 100 && !/[\u0000-\u001f\u007f-\u009f]/.test(k); };
   var columnParts = {
     vis: function (v) {
       var out = {};

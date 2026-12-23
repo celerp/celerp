@@ -11,6 +11,8 @@ import uuid
 
 import pytest
 
+from playwright.sync_api import expect
+
 from .conftest import htmx_idle, saved_column_layout
 
 pytestmark = pytest.mark.browser
@@ -114,6 +116,7 @@ def test_a_browser_copy_never_replaces_a_part_the_user_has_saved(page, ui_server
     assert page.evaluate("ks => ks.map(k => localStorage.getItem(k))", list(keys)) == [None, None]
 
 
+@pytest.mark.column_save_refused
 def test_a_refused_part_of_the_browser_copy_stays_for_the_next_load(page, ui_server, inventory_key, api):
     keys = {"celerp_cols_inventory": f'{{"{inventory_key}": false}}',
             "celerp_col_widths_inventory": f'{{"{inventory_key}": "120px"}}'}
@@ -144,4 +147,50 @@ def test_a_reset_after_a_move_that_got_no_answer_holds_on_reload(page, ui_server
         page.evaluate("celerpResetColumns(['inventory'])")
     page.wait_for_timeout(500)  # a copy the reset left behind would be moved back by now
     assert page.evaluate("k => localStorage.getItem(k)", key) is None
-    assert saved_column_layout(api, "inventory", lambda l: bool(l)) == {}
+    assert api.get("/companies/me/column-prefs").json() == {}
+
+
+_REFUSAL = "Column setup refused for this test"
+
+
+def _toggle(page, key):
+    page.locator("#col-mgr-btn").click()
+    page.locator(f'#col-mgr-menu input[value="{key}"]').click()
+
+
+def _reorder(page, key):
+    second = page.locator("#data-table thead th[data-key]").nth(1)
+    drag = page.evaluate_handle("() => new DataTransfer()")
+    second.dispatch_event("dragstart", {"dataTransfer": drag})
+    page.locator(f'#data-table thead th[data-key="{key}"]').dispatch_event("dragover", {"dataTransfer": drag})
+    page.locator(f'#data-table thead th[data-key="{key}"]').dispatch_event("drop", {"dataTransfer": drag})
+    second.dispatch_event("dragend", {"dataTransfer": drag})
+
+
+def _resize(page, key):
+    box = page.locator(f'#data-table thead th[data-key="{key}"] .col-resize-handle').bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 60, y, steps=5)
+    page.mouse.up()
+
+
+def _reset(page, key):
+    page.locator("#col-mgr-btn").click()
+    page.locator("#col-mgr-reset").click()
+
+
+@pytest.mark.column_save_refused
+@pytest.mark.parametrize("change", [_toggle, _reorder, _resize, _reset], ids=["toggle", "reorder", "resize", "reset"])
+def test_a_refused_column_save_shows_its_error(page, inventory_key, api, change):
+    """Every way a user changes the columns (show or hide, drag to reorder, drag to resize,
+    reset) tells them when the save is refused, instead of keeping a change that is not saved."""
+    page.route(_PREFS, lambda route: route.fulfill(status=422, content_type="text/plain", body=_REFUSAL))
+    url = page.url
+    with page.expect_response(lambda r: "/column-prefs" in r.url and r.request.method == "POST") as answer:
+        change(page, inventory_key)
+    assert answer.value.status == 422
+    expect(page.locator("#global-ui-error")).to_contain_text(_REFUSAL)
+    assert page.url == url  # a refused reset does not reload to defaults it never saved
+    assert api.get("/companies/me/column-prefs").json() == {}

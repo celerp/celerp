@@ -220,7 +220,10 @@ class CategorySchemaPatch(BaseModel):
         return self
 
 
-_ColumnKey = Annotated[str, Field(min_length=1, max_length=100)]
+# A column key is free text (a category attribute's key, an imported header): any printable
+# character, Thai or a symbol included, up to 100 (the length of an imported header); a control
+# character (C0, DEL, C1) is refused (GEN-084).
+_ColumnKey = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f-\x9f]+$")]
 
 
 class ColumnLayout(BaseModel):
