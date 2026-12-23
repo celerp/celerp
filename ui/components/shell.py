@@ -19,7 +19,7 @@ from ui.components.doc_money import DOC_MONEY_JS
 from ui.components.encode import js_value, safe_url
 from ui.components.attrs import tip_attrs
 from ui.components.icons import icon
-from ui.components.branding import favicon_links, logo, sidebar_logos
+from ui.components.branding import favicon_links, sidebar_logos
 from ui.components.preview_confirm import preview_confirm_script
 from ui.components.table import searchable_select
 
