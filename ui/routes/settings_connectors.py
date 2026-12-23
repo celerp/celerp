@@ -1448,13 +1448,13 @@ def _shopify_refusal(exc: Exception, lang: str, path: str, field: str, value: st
     return P(error_message(exc) if isinstance(exc, APIError) else str(exc), cls="flash flash--warning")
 
 
-async def _shopify_view(token: str, lang: str) -> FT:
-    """The panel as Celerp Connect has the link now."""
+async def _shopify_view(token: str, lang: str, notice: FT | str = "") -> FT:
+    """The panel as Celerp Connect has the link now, *notice* above it."""
     from ui.api_client import APIError, error_message, shopify_link
     try:
-        return _shopify_panel(await shopify_link(token), lang)
+        return _shopify_panel(await shopify_link(token), lang, notice)
     except APIError as exc:
-        return _shopify_panel(None, lang, P(error_message(exc), cls="flash flash--warning"))
+        return _shopify_panel(None, lang, Div(notice, P(error_message(exc), cls="flash flash--warning")))
 
 
 def _entitlement_cta(lang: str = "en") -> FT:
@@ -2453,7 +2453,8 @@ def setup_routes(app):
             t("accountant_access.from_posted", lang, date=date), "success"))
 
     async def _shopify_press(request: Request, call, path: str, field: str):
-        """One press of a panel button: the call, then the panel as Celerp Connect has it now."""
+        """One press of a panel button: the call, then the panel as Celerp Connect has it now
+        with what the call answered (or why it was refused) above it."""
         token = _token(request)
         if not token:
             return Span(t("error.session_expired"), cls="flash flash--warning")
@@ -2466,9 +2467,8 @@ def setup_routes(app):
         try:
             notice = await call(token, value, form.get("move_billing") == "true", lang)
         except APIError as exc:
-            return _shopify_panel(None, lang, _shopify_refusal(exc, lang, path, field, value))
-        view = await _shopify_view(token, lang)
-        return Div(notice, view, id="shopify-panel") if notice else view
+            notice = _shopify_refusal(exc, lang, path, field, value)
+        return await _shopify_view(token, lang, notice or "")
 
     async def _connect(token, shop, move, lang):
         from ui.api_client import shopify_link_code

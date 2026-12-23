@@ -148,3 +148,25 @@ async def test_shopify_panel_move_states(store_owner):
         r = await store_owner.ui.post(f"{PAGE}/unlink", data={"confirm_billing_loss": "1"})
         assert r.status_code == 200, r.text
         assert [q.url.params.get("confirm_billing_loss") for q in sent] == [None, "1"]
+
+
+
+BAD_CODE = "This code isn't valid or has expired. Get a new code."
+LINKED_ELSEWHERE = "This store is linked to another Celerp workspace. Unlink it there or from this screen first."
+
+
+@pytest.mark.parametrize("status,detail,words", [
+    (400, BAD_CODE, BAD_CODE),
+    (409, {"reason": "linked_elsewhere", "message": LINKED_ELSEWHERE}, LINKED_ELSEWHERE),
+])
+async def test_a_refused_link_keeps_the_panel_to_try_again(store_owner, status, detail, words):
+    """A mistyped, used or taken code is refused with its reason, and the panel stays whole
+    under it: the code field to try again and the store field to get a new code, in one panel."""
+    with respx.mock(assert_all_called=False) as mock:
+        await _page(store_owner, mock, _link_state())
+        mock.post(f"{_relay()}/shopify/link/redeem").mock(return_value=httpx.Response(status, json={"detail": detail}))
+        r = await store_owner.ui.post(f"{PAGE}/link", data={"code": CODE})
+    assert r.status_code == 200, r.text
+    assert words.replace("'", "&#x27;") in r.text or words in r.text
+    assert 'name="code"' in r.text and 'name="shop"' in r.text
+    assert r.text.count('id="shopify-panel"') == 1
