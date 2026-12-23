@@ -2636,9 +2636,12 @@ th.cell--right { text-align: right !important; }
 .total-value--success { color: var(--c-green, #22c55e); font-weight: 600; }
 .total-value--alert { color: var(--c-red, #ef4444); font-weight: 600; }
 .payment-form-section { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--c-border); }
-.payment-form-section .form-row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: end; }
-.payment-form-section .form-group { flex: 1; min-width: 140px; max-width: 220px; }
-.payment-form-section .form-card { padding: 0; border: none; background: none; }
+/* A document's payment, credit and refund forms lay their fields out on the page's form grid
+   (as the shipment grid): three columns that fill the card, one on a phone. */
+.payment-form-section .form-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; align-items: end; }
+@media (max-width: 640px) { .payment-form-section .form-row { grid-template-columns: 1fr; } }
+.payment-form-section .form-group { min-width: 0; }
+.payment-form-section .form-card { padding: 0; border: none; background: none; max-width: none; }
 /* A subheading sits a step below the section title it belongs to. */
 .form-subtitle { font-size: 13px; font-weight: 600; margin-bottom: 0.5rem; }
 .payment-voided td { text-decoration: line-through; opacity: 0.6; }
