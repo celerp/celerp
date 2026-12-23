@@ -649,6 +649,11 @@ input[type="number"] { text-align: right; }
 .cell--mono { font-family: var(--font-mono); font-size: 11px; font-feature-settings: "zero"; }
 /* The "--" empty mark keeps the body font: monospace spaces it out to "- -". */
 .cell-empty { font-family: var(--font); }
+/* A value the user can set and has not reads as a muted "Not set" (GEN-097): the shell puts the
+   word in --not-set, so the mark itself stays "--" for the cell's editor and for copy; where no
+   word is set it shows "--". A "does not apply" mark (plain .cell-empty) keeps its dashes. */
+.cell-unset { font-size: 0; }
+.cell-unset::after { content: var(--not-set, "--"); font-size: 13px; color: var(--c-text2); }
 .cell-money { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .cell-weight { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .cell-actions { display: flex; gap: 4px; align-items: center; }
@@ -749,7 +754,12 @@ input[type="number"] { text-align: right; }
 .page-btn--disabled, .page-btn:disabled { opacity: 0.45; cursor: default; pointer-events: none; }
 .page-gap { font-size: 12px; color: var(--c-text2); padding: 0 2px; }
 .page-count { font-size: 11px; color: var(--c-text2); margin-left: 8px; }
-.pagination .per-page-select { margin-left: auto; font-size: 12px; padding: 2px 6px; }
+/* A server pager (GEN-094): rows per page on the left, the range in the middle, the buttons on
+   the right. The client-side table_pager keeps its one row of Prev, range, Next. */
+.pagination:has(> .page-buttons) { justify-content: space-between; gap: var(--spacing-sm); }
+.pagination > .page-buttons { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.pagination:has(> .page-buttons) > .page-count { margin-left: 0; }
+.pagination .per-page-select { font-size: 12px; padding: 2px 6px; }
 
 /* ─── KPI grid ────────────────────────────────────────────────────────── */
 /* At most three cards a row, so six split 3 + 3 rather than 5 + 1; both KPI groups share
@@ -4137,7 +4147,8 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 .list-page p.form-hint { margin-bottom: var(--spacing-sm); }
 .list-toolbar .btn { height: var(--control-h); white-space: nowrap; }
 .list-toolbar .filter-field { min-width: 0; }
-.list-toolbar .filter-field--wide { flex: 1 1 160px; }
+/* The search grows into the room the row has; its base leaves room for Columns at 1280px (GEN-096). */
+.list-toolbar .filter-field--wide { flex: 1 1 120px; }
 .list-toolbar .page-search-wrap, .list-toolbar .search-input { width: 100%; }
 @media (max-width: 1100px) { .list-toolbar .filter-field--wide { flex-basis: 220px; } }
 @media (max-width: 768px) {
@@ -4149,7 +4160,7 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
   .filter-more { position: static; }
   .filter-more > .doc-more-menu { left: 0; right: 0; width: auto; max-width: none; top: 100%; }
 }
-.list-toolbar .filter-select { width: 128px; }
+.list-toolbar .filter-select { width: 112px; }
 /* The filters a live search sends again, in the same row as the search box it leaves alone. */
 .filter-group { display: contents; }
 .list-toolbar .combobox-wrap { width: 140px; }
@@ -4163,10 +4174,22 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 .list-page .doc-more-menu .doc-summary-item::before { content: none; }
 .list-footer { display: flex; flex-direction: column; gap: var(--spacing-xs); margin-top: var(--spacing-sm); }
 .list-footer > * { margin: 0; }
-/* A list page on a tall, wide window (celerp-page.js): only the rows scroll, in a box that ends
-   with the page at the window's bottom, under a header that sticks to the top of the box. */
+/* A list page's table and its footer are one card (GEN-094): the rows' box, then the footer pinned
+   under it with its totals over the paging row, divided by a rule. */
+[data-list-fill] .table-scroll-wrap { background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius) var(--radius) 0 0; }
+[data-list-fill] .table-scroll-wrap .table-scroll-wrap { background: none; border: 0; border-radius: 0; }
+[data-list-fill] .table-scroll-wrap > .data-table { border: 0; border-radius: 0; }
+[data-list-fill] .list-footer {
+  margin-top: 0; padding: var(--spacing-sm) 14px; background: var(--c-bg2);
+  border: 1px solid var(--c-border); border-radius: var(--radius);
+}
+[data-list-fill]:has(.table-scroll-wrap) .list-footer { border-top-left-radius: 0; border-top-right-radius: 0; border-top: 0; }
+[data-list-fill] .list-footer > .pagination { margin-top: 0; padding-top: var(--spacing-sm); border-top: 1px solid var(--c-border); }
+/* A list page on a tall, wide window (celerp-page.js): the card fills the window down to the
+   page's own bottom space and only the rows scroll, under a header that sticks to the top of
+   their box. With few rows the box keeps that height, so the footer stays at the card's foot. */
 @media screen {
-  .table-scroll-wrap.rows-scroll { max-height: var(--rows-h); overflow: auto; }
+  .table-scroll-wrap.rows-scroll { height: var(--rows-h); overflow: auto; }
   /* !important: the column resize script sets position: relative inline for its handle, which a
      sticky cell holds just as well. */
   .table-scroll-wrap.rows-scroll > .data-table.sticky-head > thead > tr > th { position: sticky !important; top: 0; z-index: 5; background: var(--c-bg3); }

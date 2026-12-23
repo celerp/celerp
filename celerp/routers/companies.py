@@ -232,9 +232,10 @@ class ColumnLayout(BaseModel):
     widths: dict[_ColumnKey, Annotated[str, Field(max_length=20)] | FiniteFloat] | None = Field(default=None, max_length=200)
 
 
-# The tables that have a column setup: the item list, the two contact lists, and the lines of
-# each kind of document or list (doc_lines_<kind>). One user keeps at most MAX_COLUMN_TABLES.
-COLUMN_TABLES = frozenset({"inventory", "customers", "vendors"})
+# The tables that have a column setup: the item list, the two contact lists, the documents,
+# lists and payments pages (one setup each, whatever the type shown), and the lines of each kind
+# of document or list (doc_lines_<kind>). One user keeps at most MAX_COLUMN_TABLES.
+COLUMN_TABLES = frozenset({"inventory", "customers", "vendors", "docs", "lists", "payments"})
 _DOC_LINES_TABLE = re.compile(r"doc_lines_[a-z][a-z_]{0,60}")
 MAX_COLUMN_TABLES = 40
 

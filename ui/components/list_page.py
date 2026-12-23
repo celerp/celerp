@@ -22,7 +22,7 @@ from celerp.services.money import currency_dp
 from ui.components.encode import as_js, call, safe_url
 from ui.components.icons import icon
 from ui.components.shell import page_header
-from ui.components.table import currency_symbol
+from ui.components.table import breadcrumbs, currency_symbol
 from ui.i18n import t
 
 DATE_KEYS = ("preset", "from", "to")
@@ -43,9 +43,11 @@ def _presets(lang: str | None) -> list[tuple[str, str]]:
     return _date_presets(lang)
 
 
-def list_page_header(title: str, *actions, summary="") -> object:
-    """The page title, its actions, and a muted summary line under the title (str or FT)."""
-    return page_header(title, *actions, summary=summary)
+def list_page_header(title: str, *actions, summary="") -> tuple:
+    """The breadcrumb (Dashboard > the page, GEN-093), then the page title, its actions, and a
+    muted summary line under the title (str or FT)."""
+    return (breadcrumbs([(t("nav.dashboard"), "/dashboard"), (title, None)]),
+            page_header(title, *actions, summary=summary))
 
 
 def _holds_id(ft, element_id: str) -> bool:

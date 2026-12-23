@@ -22,6 +22,7 @@ from ui.components.list_page import (
     date_range_select, filter_field, filter_panel, list_page_header, period_fields, select_field,
 )
 from ui.components.shell import page_header
+from ui.components.table import breadcrumbs
 
 ROOT = Path(__file__).resolve().parents[1]
 NEW_KEYS = ("filter.period", "filter.from", "filter.to", "filter.records", "filter.invoices_in_period")
@@ -47,7 +48,10 @@ def test_page_header_without_summary_is_unchanged():
                 '  <div class="page-actions">\n<a href="/new">New</a>  </div>\n</div>\n')
     assert to_xml(page_header("Lists", A("New", href="/new"))) == expected
     assert to_xml(page_header("Lists", A("New", href="/new"), summary="")) == expected
-    assert to_xml(list_page_header("Lists", A("New", href="/new"))) == expected
+    # A list page puts its breadcrumb (GEN-093) above that same header.
+    crumb, header = list_page_header("Lists", A("New", href="/new"))
+    assert to_xml(header) == expected
+    assert to_xml(crumb) == to_xml(breadcrumbs([("Dashboard", "/dashboard"), ("Lists", None)]))
 
 
 def test_page_header_takes_its_actions_positionally_as_published_modules_call_it():

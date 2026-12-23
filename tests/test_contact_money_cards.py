@@ -386,4 +386,4 @@ async def test_money_headers_sit_over_their_figures(owner_ui, monkeypatch):
         r = await owner_ui.get(url)
         assert r.status_code == 200, r.text
         for label in labels:
-            assert re.search(rf'<th class="cell--number">\s*(?:<a [^>]*>\s*)?{label}\b', r.text), (url, label)
+            assert re.search(rf'<th[^>]*class="cell--number"[^>]*>\s*(?:<a [^>]*>\s*)?{label}\b', r.text), (url, label)

@@ -37,7 +37,7 @@ from ui.components.list_page import date_range_select, filter_field, filter_pane
 from ui.security import attachment_sender, not_permitted_redirect
 from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, FundView, document_meta as fund_document_meta, editor as fund_editor, line_cell as fund_line_cell, save_answer as fund_save_answer, set_all as fund_set_all, shows_funds
-from ui.components.table import search_bar, search_results, EMPTY, PARTY_PRELOAD, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown, status_chip
+from ui.components.table import column_manager, format_cell, not_set_mark, search_bar, search_results, EMPTY, PARTY_PRELOAD, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown, status_chip
 from celerp.services.background import spawn_background
 from celerp.services.payments import STRIPE
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
@@ -950,7 +950,8 @@ def _currency_field(used: list[str], chosen: str, on_change: str, lang: str) -> 
 
 
 def _doc_filters(state: dict[str, str], date_from: str, date_to: str, preset: str, lang: str,
-                 parties: list[tuple[str, str]] | None = None, currencies: list[str] | None = None) -> FT:
+                 parties: list[tuple[str, str]] | None = None, currencies: list[str] | None = None,
+                 columns: FT | None = None) -> FT:
     """The /docs filters panel: Search, Customer (or Vendor), Period (From / To for Custom),
     Currency, and Records (accounting sync) under More filters.
     It sits outside #doc-content, so typing keeps the focus; a select reloads the page with the
@@ -995,7 +996,7 @@ def _doc_filters(state: dict[str, str], date_from: str, date_to: str, preset: st
         hidden={k: v for k, v in state.items() if k not in hidden_keys},
         reset_href="/docs" + (f"?{urlencode({'type': doc_type})}" if doc_type else ""),
         show_apply=preset == "custom", lang=lang, panel_id="doc-filters",
-    ))
+    ), columns)
 
 
 # Moved to the list page kit (GEN-012); the pages not yet on the panel still call it here.
@@ -1067,7 +1068,7 @@ def _list_type_options(lang: str | None = None) -> list[tuple[str, str]]:
 
 def _list_filters(state: dict[str, str], date_from: str, date_to: str, preset: str, lang: str,
                   *, type_locked: bool = False, parties: list[tuple[str, str]] | None = None,
-                  currencies: list[str] | None = None) -> FT:
+                  currencies: list[str] | None = None, columns: FT | None = None) -> FT:
     """The /lists filters panel: Search, Type, Period (From / To for Custom), and on the lists
     made out to a customer Customer and Currency. It sits outside
     #list-content, so typing keeps the focus; a select reloads the page with the panel's values.
@@ -1092,7 +1093,7 @@ def _list_filters(state: dict[str, str], date_from: str, date_to: str, preset: s
         hidden={"per_page": state.get("per_page", "")},
         reset_href="/lists?" + urlencode({"type": state["type"]}) if state.get("type") else "/lists",
         show_apply=preset == "custom", lang=lang, panel_id="list-filters",
-    ))
+    ), columns)
 
 _DOC_TYPES = ["invoice", "purchase_order", "bill", "receipt", "credit_note", "memo", "consignment_in", "list"]
 # Doc types that support per-line inventory item status display (fetch + render).
@@ -2160,6 +2161,9 @@ def setup_routes(app):
         denied = await _check_permission(request, "view_documents", page_view=True)
         if denied:
             return denied
+        if request.query_params.get("type") == "quotation":
+            # A quotation is a list: its page is the Quotations list, never a documents page (GEN-095).
+            return RedirectResponse(f"/lists?{request.url.query}", status_code=302)
         state = _doc_list_state(request)
         q = state.get("q", "")
         doc_type = state.get("type", "")
@@ -2213,7 +2217,10 @@ def setup_routes(app):
                 _doc_type_intro(doc_type),
                 _doc_cards(state, summary, currency, lang),
                 _doc_filters(state, date_from, date_to, preset, lang,
-                             await _party_options(token, state, _party_side(doc_type)), chips.get("currencies")),
+                             await _party_options(token, state, _party_side(doc_type)), chips.get("currencies"),
+                             column_manager(_doc_columns(doc_type, is_drafts_view), "docs",
+                                            layout=(await api.column_layouts(token)).get("docs"),
+                                            table_selector="#doc-table table")),
                 _docs_content(state, docs, total_count, page, per_page, currency, lang, date_from, date_to,
                               totals=_doc_summary_line(state, chips, summary, currency, lang),
                           today=business_today(company.get("timezone")).isoformat()),
@@ -4722,6 +4729,14 @@ def setup_routes(app):
             Span(t("label.list_count", label=t("documents.payments"), count=len(payments_list)), cls="doc-summary-item"),
             cls="valuation-bar",
         )
+        # The rows of the page asked for (GEN-094); the totals above count every match.
+        pay_total = len(payments_list)
+        pay_per_page = per_page_value(request.query_params.get("per_page"), _PER_PAGE)
+        pay_page = _page_number(request)
+        payments_list = payments_list[(pay_page - 1) * pay_per_page:pay_page * pay_per_page]
+        pay_pager = pagination(pay_page, pay_total, pay_per_page, "/payments",
+                               urlencode({k: v for k in ("tab", "q", "method", "contact", *_DATE_KEYS)
+                                          if (v := request.query_params.get(k, ""))}))
 
         # Filters
         methods = [("", t("doc.all_methods")), ("cash", t("doc.cash")),
@@ -4758,7 +4773,8 @@ def setup_routes(app):
                                f"&contact={_contact_enc}{_dates_enc}"),
             ),
             *period_fields(date_from, date_to, preset, lang=lang),
-            hidden={"tab": tab}, reset_href=f"/payments?tab={_tab_enc}",
+            hidden={"tab": tab, "per_page": request.query_params.get("per_page", "")},
+            reset_href=f"/payments?tab={_tab_enc}",
             show_apply=preset == "custom", lang=lang, panel_id="payments-filters",
         )
         # An implicit Enter submission must skip the hidden custom dates.
@@ -4771,21 +4787,24 @@ def setup_routes(app):
             voided = p["status"] == "voided"
             row_cls = "data-row" + (" payment-voided" if voided else "")
             return Tr(
-                Td(format_value(p["date"], "date")),
-                Td(A(p["doc_number"], href=f"/docs/{p['doc_id']}", cls="table-link")),
-                Td(p["contact_name"] or EMPTY),
-                Td(format_value(p["method"], "badge")),
-                Td(p["reference"] or EMPTY),
-                Td(fmt_money(p["amount"], p.get("currency")), cls="cell--number"),
+                Td(format_cell(p["date"], "date"), data_col="date"),
+                Td(A(p["doc_number"], href=f"/docs/{p['doc_id']}", cls="table-link"), data_col="document"),
+                Td(p["contact_name"] or not_set_mark(), data_col="contact"),
+                Td(format_cell(p["method"], "badge"), data_col="method"),
+                Td(p["reference"] or not_set_mark(), data_col="reference"),
+                Td(fmt_money(p["amount"], p.get("currency")), cls="cell--number", data_col="amount"),
                 Td(
                     Span(t("doc.voided"), cls="badge badge--void") if voided
                     else Span(t("th.active"), cls="badge badge--active"),
+                    data_col="status",
                 ),
                 cls=row_cls,
             )
 
+        # The table's columns, in order: its headers and its Columns menu (GEN-096).
+        pay_columns = _table_columns("date", "document", "contact", "method", "reference", "amount", "status")
         payment_table = Div(Table(
-            Thead(Tr(Th(t("th.date")), Th(t("th.document")), Th(t("page.contact_detail")), Th(t("label.method")), Th(t("label.reference")), Th(t("label.amount"), cls="cell--number"), Th(t("th.status")))),
+            Thead(Tr(*_column_headers(pay_columns))),
             Tbody(*[_pay_row(p) for p in payments_list]) if payments_list else Tbody(Tr(Td(t("doc.no_payments_found"), colspan="7", cls="empty-state-msg"))),
             cls="data-table sticky-head", id="payments-table",
         ), cls="table-scroll-wrap")
@@ -4794,9 +4813,11 @@ def setup_routes(app):
             Div(
                 list_page_header(t("documents.payments")),
                 tabs,
-                filters,
+                list_toolbar(filters, column_manager(pay_columns, "payments",
+                                                     layout=(await api.column_layouts(token)).get("payments"),
+                                                     table_selector="#payments-table")),
                 # The rows fill a tall window over the pinned totals of the payments shown (GEN-069).
-                Div(payment_table, list_footer(summary_bar), data_list_fill="1"),
+                Div(payment_table, list_footer(summary_bar, pay_pager), data_list_fill="1"),
                 cls="list-page",
             ),
             title=page_title("documents.payments"),
@@ -5366,7 +5387,12 @@ def setup_routes(app):
                 ),
                 _list_cards(state, summary, currency=company.get("currency")),
                 # A stock count, transfer or write-off is made out to no customer and carries no money.
-                _list_filters(state, date_from, date_to, preset, lang, **({
+                # Quotations is a sales page: no other list type belongs there, so its Type dropdown
+                # would offer one value and is dropped (GEN-095). Stock lists keep theirs to switch type.
+                _list_filters(state, date_from, date_to, preset, lang, type_locked=list_type == "quotation",
+                              columns=column_manager(_list_columns(any(d.get("has_weight") for d in lists)), "lists",
+                                                     layout=(await api.column_layouts(token)).get("lists"),
+                                                     table_selector="#list-table"), **({
                     "parties": await _party_options(token, state, "customer"), "currencies": summary.get("currencies") or [],
                 } if _made_out_to_customer(list_type) else {})),
                 # Self-explanatory page: the shipping type says what these are and what to do next.
@@ -6304,6 +6330,38 @@ def _selection_rate(doc: dict, currency: str | None) -> float | None:
     return None if rate is None else float(rate)
 
 
+# The label of each column a documents, lists or payments table can show, by its key: the key
+# ties a header (data-key), its cells (data-col) and its Columns menu entry (GEN-096).
+_TABLE_COLUMN_LABELS = {
+    "number": "th.number", "type": "th.type", "doc_type": "th.doc_type", "contact": "th.contact",
+    "customer": "th.customer", "date": "th.date", "issue_date": "label.issue_date",
+    "updated": "documents.th_last_updated", "due": "documents.th_due", "total": "th.total",
+    "outstanding": "th.outstanding", "status": "th.status", "accounting_sync": "documents.th_accounting_sync",
+    "ref": "th.ref", "items": "th.items", "weight": "th.weight", "amount": "label.amount",
+    "document": "th.document", "method": "label.method", "reference": "label.reference",
+}
+# The columns that hold a number, set flush right.
+_NUMBER_COLUMNS = frozenset({"total", "outstanding", "items", "weight", "amount"})
+
+
+def _table_columns(*keys: str) -> list[dict]:
+    """The columns of a table, in order, as its headers and its Columns menu read them."""
+    return [{"key": key, "label": t(_TABLE_COLUMN_LABELS[key])} for key in keys]
+
+
+def _column_headers(columns: list[dict]) -> list:
+    """A table's plain headers: each keyed for the Columns menu, a number column set flush right."""
+    return [Th(c["label"], data_key=c["key"], cls="cell--number" if c["key"] in _NUMBER_COLUMNS else None)
+            for c in columns]
+
+
+def _doc_columns(doc_type: str, is_drafts_view: bool) -> list[dict]:
+    """The columns of the /docs table, in order: its headers and its Columns menu (GEN-096)."""
+    money = () if doc_type in _NO_MONEY_DOC_TYPES else ("total", "outstanding")
+    return _table_columns("number", "type", "contact", "date", "updated" if is_drafts_view else "due",
+                          *money, "status", "accounting_sync")
+
+
 def _doc_table(
     docs: list[dict],
     sort: str = "date",
@@ -6364,7 +6422,7 @@ def _doc_table(
         params["sort"] = key
         params["dir"] = next_dir
         href = f"/docs?{urlencode({k: v for k, v in params.items() if v not in (None, '', [])})}"
-        return Th(A(f"{label}{marker}", href=href, cls="sort-link"), cls=cls)
+        return Th(A(f"{label}{marker}", href=href, cls="sort-link"), cls=cls, data_key=key)
 
     def _row(d: dict) -> FT:
         eid = d.get("entity_id") or d.get("id", "")
@@ -6389,23 +6447,26 @@ def _doc_table(
                      data_outstanding=money_text(to_decimal(outstanding_amount) * to_decimal(rate), currency)),
                      cls="col-checkbox")] if show_checkboxes else []
         money_tds = [] if no_money else [
-            Td(format_value(total_amount, "money", currency), cls="cell--number"),
+            Td(format_cell(total_amount, "money", currency), cls="cell--number", data_col="total"),
             Td(
-                format_value(outstanding_amount, "money", currency),
+                format_cell(outstanding_amount, "money", currency),
                 cls=f"cell--number {'cell--alert' if outstanding > 0 and d.get('doc_type') == 'invoice' else ''}",
+                data_col="outstanding",
             ),
         ]
         return Tr(
             *checkbox_td,
-            Td(A(doc_number or EMPTY, href=f"/docs/{eid}", cls="table-link")),
-            Td(format_value(d.get("doc_type"), "badge", domain="doc_type")),
-            Td(format_value(contact)),
-            Td(format_value(issue_date, "date")),
-            *([Td(format_value(d.get("_updated_at"), "date"))] if is_drafts_view else [Td(format_value(due_date, "date"))]),
+            Td(A(doc_number or EMPTY, href=f"/docs/{eid}", cls="table-link"), data_col="number"),
+            Td(format_value(d.get("doc_type"), "badge", domain="doc_type"), data_col="type"),
+            Td(format_cell(contact), data_col="contact"),
+            Td(format_cell(issue_date, "date"), data_col="date"),
+            *([Td(format_cell(d.get("_updated_at"), "date"), data_col="updated")] if is_drafts_view
+              else [Td(format_cell(due_date, "date"), data_col="due")]),
             *money_tds,
-            Td(doc_status_badge(d.get("doc_type"), d.get("status"), bool(today) and is_overdue_document(d, today))),
+            Td(doc_status_badge(d.get("doc_type"), d.get("status"), bool(today) and is_overdue_document(d, today)),
+               data_col="status"),
             Td(t("documents.accounting_sync_excluded") if d.get("accounting_sync_excluded")
-               else t("documents.accounting_sync_included")),
+               else t("documents.accounting_sync_included"), data_col="accounting_sync"),
             id=f"doc-{eid}",
             cls="data-row",
         )
@@ -6572,11 +6633,9 @@ def _doc_table(
         Div(Table(
             Thead(Tr(
                 *checkbox_th,
-                _th(t("th.number"), "number"), _th(t("th.type"), "type"), _th(t("th.contact"), "contact"), _th(t("th.date"), "date"),
-                _th(t("documents.th_last_updated"), "updated") if is_drafts_view else _th(t("documents.th_due"), "due"),
-                *([] if no_money else [_th(t("th.total"), "total", "cell--number"), _th(t("th.outstanding"), "outstanding", "cell--number")]),
-                _th(t("th.status"), "status"),
-                Th(t("documents.th_accounting_sync"), data_tip=t("documents.accounting_sync")),
+                *[Th(c["label"], data_tip=t("documents.accounting_sync"), data_key=c["key"]) if c["key"] == "accounting_sync"
+                  else _th(c["label"], c["key"], "cell--number" if c["key"] in _NUMBER_COLUMNS else None)
+                  for c in _doc_columns(doc_type, is_drafts_view)],
             )),
             Tbody(*[_row(d) for d in docs]),
             cls="data-table sticky-head",
@@ -12901,6 +12960,13 @@ def _new_list_label(list_type: str, lang: str | None = None) -> str:
     return t("table.new_doc_type", lang, type=_list_type_label(list_type))
 
 
+def _list_columns(show_weight: bool) -> list[dict]:
+    """The columns of the /lists table, in order: its headers and its Columns menu (GEN-096).
+    The Weight column shows only when some list on the page has a weighed line."""
+    return _table_columns("ref", "doc_type", "customer", "issue_date", "items", *(("weight",) if show_weight else ()),
+                          "amount", "status")
+
+
 def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str] | None = None,
                 list_type: str = "", clear_url: str = "") -> FT:
     if not lists and clear_url:
@@ -12925,33 +12991,57 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
         # weight_unit) computed in SQL, so the table never materializes the line array. A list
         # whose lines do not all carry a weight in one unit has no total and shows a dash.
         raw_count = d.get("item_count")
-        count_cell = str(int(raw_count)) if raw_count is not None else EMPTY
+        count_cell = str(int(raw_count)) if raw_count is not None else not_set_mark()
         weight = d.get("total_weight")
-        weight_cell = f"{float(weight):g} {display_unit(d.get('weight_unit'))}" if weight is not None else EMPTY
+        weight_cell = f"{float(weight):g} {display_unit(d.get('weight_unit'))}" if weight is not None else not_set_mark()
         return Tr(
-            Td(A(ref, href=f"/lists/{eid}", cls="table-link")),
-            Td(format_value(d.get("list_type"), "badge")),
-            Td(format_value(d.get("customer"))),
-            Td(format_value(d.get("date"), "date")),
-            Td(count_cell, cls="cell--number"),
-            *((Td(weight_cell, cls="cell--number"),) if show_weight else ()),
-            Td(format_value(d.get("total"), "money"), cls="cell--number"),
+            Td(A(ref, href=f"/lists/{eid}", cls="table-link"), data_col="ref"),
+            Td(format_value(d.get("list_type"), "badge"), data_col="doc_type"),
+            Td(format_cell(d.get("customer")), data_col="customer"),
+            Td(format_cell(d.get("date"), "date"), data_col="issue_date"),
+            Td(count_cell, cls="cell--number", data_col="items"),
+            *((Td(weight_cell, cls="cell--number", data_col="weight"),) if show_weight else ()),
+            Td(format_cell(d.get("total"), "money"), cls="cell--number", data_col="amount"),
             # The label the list's own page shows (_list_status_label), computed by the index.
-            Td(format_value(d.get("status_label") or d.get("status"), "badge", domain="doc_status")),
+            Td(format_value(d.get("status_label") or d.get("status"), "badge", domain="doc_status"), data_col="status"),
             cls="data-row",
         )
 
     return Table(
-        Thead(Tr(
-            Th(t("th.ref")), Th(t("th.doc_type")), Th(t("th.customer")),
-            Th(t("label.issue_date")), Th(t("th.items"), cls="cell--number"),
-            *((Th(t("th.weight"), cls="cell--number"),) if show_weight else ()), Th(t("label.amount"), cls="cell--number"),
-            Th(t("th.status")),
-        )),
+        Thead(Tr(*_column_headers(_list_columns(show_weight)))),
         Tbody(*[_row(d) for d in lists]),
         cls="data-table sticky-head",
         id="list-table",
     )
+
+
+def _quotation_status_cards(summary: dict, active_key: str, base_url: str, draft_count: int,
+                            draft_total: Decimal | None, issued_total: Decimal | None,
+                            currency: str | None = None) -> FT:
+    """The quotation cards of the design standard (GEN-095): All (every quotation but the drafts
+    and the voids, the page's own view), Draft, Issued, Sent, Accepted, Expired and Void, each with
+    its count and the value quoted. Issued, Sent and Accepted are the finalized quotations by the
+    status they show. Nothing records a quotation as accepted or expired yet, so those two read 0."""
+    by_key = summary.get("count_by_status_key") or {}
+    key_totals = summary.get("total_by_status_key") or {}
+    count_by_status, by_total = summary.get("count_by_status", {}), summary.get("total_by_status") or {}
+
+    def card(key: str, label: str, color: str, count: int, total, url: str | None = None) -> dict:
+        return {"label": label, "count": count, "total": to_decimal(total), "status": key, "color": color,
+                **({"_url": url, "_active_key": "all_issued"} if url else {})}
+
+    cards = [
+        card("all_issued", t("doc.all"), "blue", summary.get("all_issued_count", 0), issued_total,
+             f"{base_url}&all_issued=1"),
+        card("draft", t("status.draft"), "gray", draft_count, draft_total),
+        *[card(key, t(f"enum.doc_status.{key}"), color, by_key.get(key, 0), key_totals.get(key))
+          for key, color in (("issued", "blue"), ("sent", "blue"), ("accepted", "green"))],
+        card("expired", t("enum.doc_status.expired"), "red", 0, 0),
+        card("void", t("enum.doc_status.void"), "gray", count_by_status.get("void", 0), by_total.get("void")),
+    ]
+    shown = status_cards(cards, base_url, active_key or None, currency=currency, show_all_card=False)
+    unvalued = int(summary.get("unvalued_count") or 0)
+    return Div(shown, P(t("chip.not_in_totals", n=unvalued), cls="doc-summary-item doc-summary-alert")) if unvalued else shown
 
 
 def _list_status_cards(summary: dict, active_status: str = "", converted_to_type: str = "", base_url: str = "/lists?",
@@ -12988,6 +13078,9 @@ def _list_status_cards(summary: dict, active_status: str = "", converted_to_type
     else:
         _active_key = active_status or ""
 
+    if list_type == "quotation":
+        return _quotation_status_cards(summary, _active_key, base_url, draft_cnt, draft_total, issued_total,
+                                       currency=currency)
     cards = [
         {"label": t("status.draft"),                "count": draft_cnt,      "total": draft_total,   "status": "draft",            "color": "gray"},
         {"label": t("status.all_issued"),           "count": all_issued_cnt, "total": issued_total,  "status": "all_issued",       "color": "blue",  "_url": f"{base_url}&all_issued=1",              "_active_key": "all_issued"},

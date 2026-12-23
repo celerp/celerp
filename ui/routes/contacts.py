@@ -24,7 +24,7 @@ from ui.api_client import APIError
 from ui.components.attrs import hx_vals
 from ui.components.shell import base_shell, info_tip, page_header, page_title, toast_header
 from ui.components.list_page import filter_field, filter_panel, list_footer, list_page_header, list_toolbar
-from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
+from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, not_set_mark, fmt_money, format_cell, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.files import files_error, files_error_block, files_section as _shared_files_section, files_session_expired, linked_files, _DOCUMENT_TAGS
 from celerp.services.doc_balance import doc_value, settled_on
@@ -91,13 +91,13 @@ def _contact_schema(contact_type: str) -> list[dict]:
 # A contact's fields open for editing on one click; Esc cancels, blur or Enter saves.
 def _contact_display_cell(contact_id: str, field: str, value, *, read_only: bool = False) -> FT:
     if field == "credit_limit":
-        display = format_value(value, "money")
+        display = format_cell(value, "money")
     elif field == "contact_type":
         display = format_value(value, "badge", domain="contact_type")
     elif field == "price_list":
         display = str(value) if value and str(value).strip() else t("contacts.company_default")
     else:
-        display = str(value) if value and str(value).strip() else EMPTY
+        display = str(value) if value and str(value).strip() else not_set_mark()
     if read_only:
         return Td(display)
     return Td(

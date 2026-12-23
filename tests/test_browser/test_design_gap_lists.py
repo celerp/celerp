@@ -74,10 +74,11 @@ def test_every_list_has_cards_then_one_filter_row_then_the_table_then_the_footer
     assert page.locator(".list-toolbar").get_by_text("Clear filters").count() == 1
 
 
-def test_inventory_cards_show_a_label_and_a_count_only(page, ui_server, stocked):
+def test_inventory_cards_show_a_label_a_count_and_a_value(page, ui_server, stocked):
+    """Each card shows its count and the stock value at cost (GEN-095)."""
     _open(page, ui_server, "/inventory")
     assert page.locator(".status-card").count() == 5
-    assert page.locator(".status-card-total").count() == 0
+    assert page.locator(".status-card-total").count() == 5
 
 
 def test_typing_in_the_search_keeps_the_box_and_refreshes_the_rest(page, ui_server, stocked):

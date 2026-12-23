@@ -20,7 +20,7 @@ from ui.api_client import APIError
 from ui.components.attrs import hx_vals
 from ui.components.shell import base_shell, page_header, flash, relay_status_dot, toast_header, page_title, error_flash
 from ui.components.cards import cell_edit_actions
-from ui.components.table import EMPTY, editable_cell, searchable_select, unwrap_address
+from ui.components.table import EMPTY, editable_cell, not_set_mark, searchable_select, unwrap_address
 from celerp.tax_regimes import TAX_TYPES, country_name, missing_pack_refusal, pack_missing, tax_country
 from celerp.services.company_logo import LOGO_FORMATS, MAX_LOGO_BYTES
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
@@ -2875,7 +2875,7 @@ def _company_display_cell(field: str, value) -> FT:
     else:
         display = raw or EMPTY
     return Td(
-        Span(display, cls="cell-text"),
+        not_set_mark() if display == EMPTY else Span(display, cls="cell-text"),
         title=t("settings.click_to_edit"),
         hx_get=f"/settings/company/{field}/edit",
         hx_target="this", hx_swap="outerHTML", hx_trigger="click",

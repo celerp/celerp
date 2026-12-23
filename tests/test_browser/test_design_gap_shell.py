@@ -52,12 +52,13 @@ def test_every_menu_entry_opens_a_page_with_its_own_name_as_the_only_title(page,
     assert wrong == []
 
 
-def test_breadcrumbs_show_on_inner_pages_and_not_on_lists(page, ui_server):
+def test_every_page_shows_one_breadcrumb(page, ui_server):
+    # GEN-093: list pages show Dashboard > the page, as inner pages show their own trail.
     got = {}
     for path in (*LIST_PAGES, *INNER_PAGES):
         _open(page, ui_server, path)
         got[path] = page.locator(".breadcrumbs").count()
-    assert got == {**{p: 0 for p in LIST_PAGES}, **{p: 1 for p in INNER_PAGES}}
+    assert got == {p: 1 for p in (*LIST_PAGES, *INNER_PAGES)}
 
 
 def test_the_footer_is_the_same_line_on_every_page(page, ui_server):

@@ -30,8 +30,9 @@ def test_menu_entry_heading_cards_and_new_link_follow_the_type(list_type):
     assert (entry["group"], entry["key"], entry["label_key"]) == (group, key, label_key)
     assert _lists_page_heading(list_type) == t(heading_key)
     cards = to_xml(_list_status_cards({}, list_type=list_type))
-    assert (t("status.converted_to_memo") in cards) == (list_type == "quotation")
-    assert (t("status.converted_to_invoice") in cards) == (list_type == "quotation")
+    # Quotations show the cards of the design standard (GEN-095); no list type has converted cards.
+    assert t("status.converted_to_memo") not in cards and t("status.converted_to_invoice") not in cards
+    assert (t("enum.doc_status.expired") in cards) == (list_type == "quotation")
     url = _new_list_target(list_type)[0]
     assert url == "/lists/new-audit" if list_type == "audit" else list_type in url
 

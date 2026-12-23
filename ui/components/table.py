@@ -31,6 +31,13 @@ def empty_mark() -> FT:
     return Span(EMPTY, cls="cell-empty")
 
 
+def not_set_mark() -> FT:
+    """The empty mark of a value the user can set: a list table's cell, a detail field, a
+    Company Details field. It reads as a muted "Not set" (GEN-097); the mark that means "does not
+    apply" stays empty_mark()."""
+    return Span(EMPTY, cls="cell-empty cell-unset")
+
+
 INACTIVE_ITEM_STATUSES: frozenset[str] = frozenset({"archived", "expired", "sold", "memo_out", "disposed"})
 
 
@@ -138,6 +145,13 @@ def status_chip(doc_type: str | None, status: str | None, overdue: bool = False,
         return ""
     tone = next((k for k, v in _CHIP_TONES.items() if shown in v), "blue")
     return Span(display_enum(shown, domain), cls=f"status-chip status-chip--{tone}", data_status=shown)
+
+
+def format_cell(v, fmt: str = "text", currency: str | None = None, domain: str | None = None) -> str | FT:
+    """``format_value`` for a table cell: an empty value shows the not-set mark, which reads as a
+    muted "Not set" (GEN-097). A zero is a value and shows as one."""
+    shown = format_value(v, fmt, currency, domain)
+    return not_set_mark() if isinstance(shown, str) and shown == EMPTY else shown
 
 
 def format_value(v, fmt: str = "text", currency: str | None = None, domain: str | None = None) -> str | FT:
@@ -1304,31 +1318,31 @@ def _display_val(value, cell_type: str, currency: str | None = None,
         return Span(label or EMPTY, cls=badge_cls)
     if cell_type == "money":
         try:
-            return Span(fmt_money(s, currency), cls="cell-money") if s else empty_mark()
+            return Span(fmt_money(s, currency), cls="cell-money") if s else not_set_mark()
         except ValueError:
-            return empty_mark()
+            return not_set_mark()
     if cell_type == "rate":
-        return Span(fmt_rate(s, currency), cls="cell-money") if s else empty_mark()
+        return Span(fmt_rate(s, currency), cls="cell-money") if s else not_set_mark()
     if cell_type == "number":
         if not s:
-            return empty_mark()
+            return not_set_mark()
         return Span(_normalize_number_str(s), cls="cell-number")
     if cell_type == "date":
         # Store may hold a full timestamp; the cell shows the day, matching _fmt("date").
-        return Span(s[:10], cls="cell-text") if s else empty_mark()
+        return Span(s[:10], cls="cell-text") if s else not_set_mark()
     if cell_type == "weight":
-        return Span(f"{s} ct", cls="cell-weight") if s else empty_mark()
+        return Span(f"{s} ct", cls="cell-weight") if s else not_set_mark()
     if cell_type == "tags":
         tags = value if isinstance(value, list) else []
-        return Span(*[Span(t, cls="tag-pill tag-pill--sm") for tag in tags]) if tags else empty_mark()
+        return Span(*[Span(t, cls="tag-pill tag-pill--sm") for tag in tags]) if tags else not_set_mark()
     if cell_type == "image":
         if s:
             return Img(src=safe_url(s), cls="cell-thumbnail", loading="lazy", alt="")
         return Span("＋", cls="cell-image-empty", data_tip=t("table.drop_image_upload_hint"))
     if cell_type == "textarea":
         # Multi-line text: preserve line breaks on display (CSS white-space: pre-wrap).
-        return Span(s, cls="cell-textarea") if s else empty_mark()
-    return Span(s, cls="cell-text") if s else empty_mark()
+        return Span(s, cls="cell-textarea") if s else not_set_mark()
+    return Span(s, cls="cell-text") if s else not_set_mark()
 
 
 def display_cell(
@@ -2483,7 +2497,7 @@ function sendToTypeChanged(docType, docLabel){
       } else if(col==='pieces'){
         span.textContent=fmt||'--';
       }
-      span.classList.toggle('cell-empty',span.textContent==='--');
+      span.classList.toggle('cell-empty',span.textContent==='--');span.classList.toggle('cell-unset',span.textContent==='--');
     });
   });
   } // end if(!window.__celerpHtmxHandlers)
@@ -2565,10 +2579,12 @@ function sendToTypeChanged(docType, docLabel){
 
 
 def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str] | None = None,
-                   layout: dict | None = None) -> FT:
+                   layout: dict | None = None, table_selector: str = "#data-table") -> FT:
     """Generic column manager dropdown. Toggles column visibility and order in the signed-in
     user's column setup (``layout``, saved on the server under ``entity_type``), the same copy
     ``data_table`` reads, so the manager UI and the table's own JS share one state.
+    ``table_selector`` finds the table it manages: its headers carry ``data-key`` and each row's
+    cells ``data-col``. A table a search swaps in again gets the saved setup once it settles.
 
     Features:
     - Checkbox toggle per column with immediate visibility apply
@@ -2605,7 +2621,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
   function loadOrder(){return COLS.get('order')}
   function saveOrder(o){COLS.set('order',o)}
   function applyVis(prefs){
-    var t=document.getElementById('data-table');if(!t)return;
+    var t=document.querySelector(CFG.sel);if(!t)return;
     var ths=Array.from(t.querySelectorAll('thead th[data-key]'));
     var rows=Array.from(t.querySelectorAll('tbody tr.data-row'));
     ths.forEach(function(th){
@@ -2616,9 +2632,14 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
   }
   function applyOrderToTable(order){
     if(!order||!order.length)return;
-    var t=document.getElementById('data-table');if(!t)return;
+    var t=document.querySelector(CFG.sel);if(!t)return;
     var htr=t.querySelector('thead tr');if(!htr)return;
     var actTh=htr.querySelector('.col-actions');
+    // One saved order serves tables whose columns differ (drafts show Last updated, some lists
+    // Weight): a column the order does not name keeps its place among the others.
+    var shown=Array.from(htr.querySelectorAll('th[data-key]')).map(function(h){return h.dataset.key;});
+    order=order.filter(function(k){return shown.indexOf(k)!==-1;});
+    shown.forEach(function(k,i){if(order.indexOf(k)===-1)order.splice(Math.min(i,order.length),0,k);});
     order.forEach(function(k){var th=htr.querySelector('th[data-key="'+CSS.escape(k)+'"]');if(th&&actTh)htr.insertBefore(th,actTh);else if(th)htr.appendChild(th);});
     var allThs=Array.from(htr.querySelectorAll('th[data-key]'));
     t.querySelectorAll('tbody tr.data-row').forEach(function(tr){
@@ -2665,9 +2686,15 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
     applyOrderToPicker(e.detail.order);
     saveOrder(e.detail.order);
   });
-  var sv=loadVis();if(sv)applyVis(sv);
-  var so=loadOrder();
-  if(so){applyOrderToPicker(so);applyOrderToTable(so);}
+  function applySaved(){
+    var sv=loadVis();if(sv)applyVis(sv);
+    var so=loadOrder();if(so)applyOrderToTable(so);
+  }
+  // The toolbar comes before its table: a page still loading applies the setup once it is read.
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',applySaved);else applySaved();
+  applyOrderToPicker(loadOrder());
+  // A search or a page change swaps the rows in again: they take the saved setup too.
+  document.body.addEventListener('htmx:afterSettle',function(){if(document.body.contains(btn))applySaved();});
   menu.style.display='none';
 })();
 """
@@ -2688,7 +2715,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
             id="col-mgr-menu",
             style="display:none",
         ),
-        Script(_mgr_js, data_cfg=js_value({'table': entity_type, 'layout': layout or {}, 'all': col_data, 'defaults': default_keys})),
+        Script(_mgr_js, data_cfg=js_value({'table': entity_type, 'sel': table_selector, 'layout': layout or {}, 'all': col_data, 'defaults': default_keys})),
         cls="column-manager",
     )
 
@@ -2759,9 +2786,11 @@ def server_pager(offset: int, limit: int, total: int, href, *,
                   total=f"{total:,}")
     else:
         label = t("table.page_range_none", total=f"{total:,}")
-    return Nav(*controls,
+    # Rows per page on the left, the range in the middle, the page buttons on the right (GEN-094),
+    # in that order in the page too, so Tab moves through them as they are seen.
+    return Nav(_page_size_select(page_sizes, limit, lambda n: href(0, n), hx_target, nav_js),
                Span(label, cls="page-count"),
-               _page_size_select(page_sizes, limit, lambda n: href(0, n), hx_target, nav_js),
+               Div(*controls, cls="page-buttons"),
                cls="pagination")
 
 
@@ -2801,10 +2830,11 @@ def cursor_pager(page: dict, limit: int, href, *, page_sizes: tuple[int, ...] = 
 
     label = (t("table.page_range", first=f"{newer + 1:,}", last=f"{newer + len(items):,}", total=f"{total:,}")
              if items else t("table.page_range_none", total=f"{total:,}"))
-    return Nav(_edge(t("btn.prev"), {"after": items[0]["id"]} if items and newer else (None if items else {})),
-               _edge(t("btn.next"), {"before": items[-1]["id"]} if items and page.get("has_older") else None),
+    return Nav(_page_size_select(page_sizes, limit, lambda n: href({}, n), hx_target, None),
                Span(label, cls="page-count"),
-               _page_size_select(page_sizes, limit, lambda n: href({}, n), hx_target, None),
+               Div(_edge(t("btn.prev"), {"after": items[0]["id"]} if items and newer else (None if items else {})),
+                   _edge(t("btn.next"), {"before": items[-1]["id"]} if items and page.get("has_older") else None),
+                   cls="page-buttons"),
                cls="pagination")
 
 

@@ -16,10 +16,10 @@ from celerp.services.update import CARD_REASONS, PIP_BLOCKERS, REASON_CODES, rea
 from ui.config import COOKIE_NAME, get_claims, get_role
 from ui.i18n import t, get_lang, available_langs, lang_label, may_take, refusal_text, try_again_pattern
 from ui.components.doc_money import DOC_MONEY_JS
-from ui.components.encode import js_value, safe_url
+from ui.components.encode import css_string, js_value, safe_url
 from ui.components.attrs import tip_attrs
 from ui.components.icons import icon
-from ui.components.branding import favicon_links, logo, sidebar_logos
+from ui.components.branding import favicon_links, sidebar_logos
 from ui.components.preview_confirm import preview_confirm_script
 from ui.components.table import searchable_select
 
@@ -2516,7 +2516,9 @@ def _shell_document(*content, nav: FT, title: str = "Celerp", companies: list[di
                     _OPEN_MIGRATIONS_LOADER,
                     _GLOBAL_UI_ERROR_HTML,
                     _TOAST_CONTAINER_HTML,
-                    Main(*_redirect_notice(request, lang), *content, id="main-content", cls="main-content"),
+                    # The word an empty value reads as (GEN-097): app.css shows it after each empty mark.
+                    Main(*_redirect_notice(request, lang), *content, id="main-content", cls="main-content",
+                         style=f"--not-set:{css_string(t('doc.not_set', lang))}"),
                     Div(id="account-gate-host"),
                     Footer(
                         A(t("msg.powered_by", lang), href="https://www.celerp.com", target="_blank",
