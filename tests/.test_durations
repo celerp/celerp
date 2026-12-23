@@ -42597,5 +42597,10 @@
     "tests/test_l10n_c_supplement_boundary.py::test_an_amendment_sent_after_a_corrected_acknowledgement_cites_the_corrected_one": 1.9798025931231678,
     "tests/test_l10n_c_supplement_correction.py::test_a_mistyped_supplement_is_corrected_on_the_named_submission[zzES-acknowledgement]": 1.8587359699886292,
     "tests/test_l10n_c_supplement_correction.py::test_a_mistyped_supplement_is_corrected_on_the_named_submission[zzPH-acknowledgement]": 1.7073917909292504,
-    "tests/test_l10n_c_supplement_correction.py::test_a_mistyped_supplement_is_corrected_on_the_named_submission[zzPH-reference]": 1.7662457360420376
+    "tests/test_l10n_c_supplement_correction.py::test_a_mistyped_supplement_is_corrected_on_the_named_submission[zzPH-reference]": 1.7662457360420376,
+    "tests/test_l10n_c_supplement_rejected.py::test_a_rejected_sent_submission_s_supplement_is_corrected_while_its_answer_stays[second0-True]": 2.4113861630903557,
+    "tests/test_l10n_c_supplement_rejected.py::test_a_rejected_sent_submission_s_supplement_is_corrected_while_its_answer_stays[second1-True]": 1.8732519581681117,
+    "tests/test_l10n_c_supplement_rejected.py::test_a_rejected_sent_submission_s_supplement_is_corrected_while_its_answer_stays[second2-True]": 1.9104767750250176,
+    "tests/test_l10n_c_supplement_rejected.py::test_a_rejected_sent_submission_s_supplement_is_corrected_while_its_answer_stays[second3-False]": 1.9597340930486098,
+    "tests/test_l10n_c_supplement_rejected.py::test_a_rejected_sent_submission_s_supplement_is_corrected_while_its_answer_stays[second4-False]": 1.8618563640629873
 }
