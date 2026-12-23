@@ -8048,7 +8048,7 @@ def _item_summary_strip(entity_id: str, item: dict, price_lists: list[dict] | No
     from ui.components.activity import fmt_qty
 
     def fact(label: str, value, key: bool = False) -> FT:
-        return Div(Div(label, cls="meta-label"), Div(EMPTY if value in (None, "") else value, cls="meta-value"),
+        return Div(Div(label, cls="meta-label"), Div(empty_mark() if value in (None, "") else value, cls="meta-value"),
                    cls="doc-summary-fact" + (" doc-summary-fact--key" if key else ""))
 
     def unit_price(name: str):

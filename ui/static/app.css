@@ -647,8 +647,11 @@ input[type="number"] { text-align: right; }
 .cell--alert { color: var(--c-red); }
 /* SKUs and document numbers: a slashed zero, so 0 never reads as O. */
 .cell--mono { font-family: var(--font-mono); font-size: 11px; font-feature-settings: "zero"; }
-/* The "--" empty mark keeps the body font: monospace spaces it out to "- -". */
-.cell-empty { font-family: var(--font); }
+/* An empty value reads as a muted "Not set" (GEN-097): the shell puts the word in --not-set, so
+   the mark itself stays "--" for the cell's editor and for copy; where no word is set it shows
+   "--". The body font keeps the mark from spreading out to "- -" in a monospace cell. */
+.cell-empty { font-family: var(--font); font-size: 0; }
+.cell-empty::after { content: var(--not-set, "--"); font-size: 13px; color: var(--c-text2); }
 .cell-money { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .cell-weight { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .cell-actions { display: flex; gap: 4px; align-items: center; }
@@ -4085,8 +4088,8 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 .detail-grid > hr, .detail-grid-subtitle { grid-column: 1 / -1; }
 .detail-grid-subtitle { display: flex; align-items: center; gap: var(--spacing-sm); padding: var(--spacing-sm) 14px 0; border-top: 1px solid var(--c-border); }
 .detail-grid-subtitle .section-title { font-size: 12px; color: var(--c-text2); }
-.doc-detail .detail-grid .cell-empty, .doc-detail .detail-grid .form-value-placeholder { font-size: 0; }
-.doc-detail .detail-grid .cell-empty::after, .doc-detail .detail-grid .form-value-placeholder::after { content: var(--not-set); font-size: 13px; color: var(--c-text2); }
+.doc-detail .detail-grid .form-value-placeholder { font-size: 0; }
+.doc-detail .detail-grid .form-value-placeholder::after { content: var(--not-set); font-size: 13px; color: var(--c-text2); }
 .empty-section { border: 1px dashed var(--c-border); border-radius: var(--radius); padding: var(--spacing-md); margin: var(--spacing-sm) 14px; text-align: center; }
 .empty-section-text { margin: 0; color: var(--c-text2); font-size: 13px; }
 .empty-section-add { display: inline-block; margin-top: var(--spacing-xs); }

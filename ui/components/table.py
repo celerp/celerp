@@ -140,6 +140,13 @@ def status_chip(doc_type: str | None, status: str | None, overdue: bool = False,
     return Span(display_enum(shown, domain), cls=f"status-chip status-chip--{tone}", data_status=shown)
 
 
+def format_cell(v, fmt: str = "text", currency: str | None = None, domain: str | None = None) -> str | FT:
+    """``format_value`` for a table cell: an empty value shows the empty mark, which reads as a
+    muted "Not set" (GEN-097). A zero is a value and shows as one."""
+    shown = format_value(v, fmt, currency, domain)
+    return empty_mark() if isinstance(shown, str) and shown == EMPTY else shown
+
+
 def format_value(v, fmt: str = "text", currency: str | None = None, domain: str | None = None) -> str | FT:
     """Universal display formatter for table cells and detail pages.
 

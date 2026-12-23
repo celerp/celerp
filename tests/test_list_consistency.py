@@ -266,3 +266,48 @@ async def test_columns_sits_at_the_right_end_of_the_filter_bar(client, ui, path,
     r = await client.patch("/companies/me/column-prefs", json={"prefs": {table: {"order": keys[::-1]}}}, headers=_h(tok))
     assert r.status_code == 200, r.text
 
+
+# GEN-097: an empty value reads as a muted "Not set"; a zero stays a zero.
+def test_an_empty_table_value_is_the_empty_mark_and_a_zero_is_a_value():
+    from fasthtml.common import to_xml
+    from ui.components.table import EMPTY, format_cell
+    assert 'class="cell-empty"' in to_xml(format_cell(None))
+    assert 'class="cell-empty"' in to_xml(format_cell("", "date"))
+    assert format_cell(0, "money", "USD") == "$0.00"
+    assert format_cell("Ann") == "Ann"
+    assert EMPTY not in format_cell(0, "money", "USD")
+
+
+def test_the_empty_mark_reads_not_set_in_a_muted_colour():
+    from pathlib import Path
+    css = Path(__file__).resolve().parents[1].joinpath("ui/static/app.css").read_text()
+    assert re.search(r"\.cell-empty::after \{ content: var\(--not-set, \"--\"\); [^}]*color: var\(--c-text2\)", css)
+
+
+def _empty_cells(soup, selector: str) -> list:
+    return [td for td in soup.select(selector) if td.select_one(".cell-empty")]
+
+
+@pytest.mark.asyncio
+async def test_empty_values_read_not_set_on_customers_a_customer_company_details_and_invoices(client, ui):
+    tok = await register_admin(client)
+    r = await client.post("/crm/contacts", json={"name": "Blank Fields Ltd", "contact_type": "customer"}, headers=_h(tok))
+    assert r.status_code in (200, 201), r.text
+    blank = r.json()["id"]
+    await _invoice(client, tok)  # no due date
+    async with ui(tok) as c:
+        pages = {path: (await c.get(path)) for path in
+                 ("/contacts/customers", f"/contacts/{blank}", "/finance/company-details", "/docs?type=invoice")}
+    for path, r in pages.items():
+        assert r.status_code == 200, (path, r.text[:300])
+        soup = _soup(r.text)
+        main = soup.select_one("#main-content")
+        assert f'--not-set:"{t("doc.not_set")}"' in main.get("style", ""), path
+    customers = _soup(pages["/contacts/customers"].text)
+    row = next(tr for tr in customers.select("tr.data-row") if "Blank Fields Ltd" in tr.get_text())
+    assert _empty_cells(row, "td"), row
+    assert _empty_cells(_soup(pages[f"/contacts/{blank}"].text), "td.cell--clickable")
+    assert _empty_cells(_soup(pages["/finance/company-details"].text), "td.cell--clickable")
+    invoices = _soup(pages["/docs?type=invoice"].text)
+    assert _empty_cells(invoices, "#doc-table td[data-col=due]")
+    assert not _empty_cells(invoices, "#doc-table td[data-col=total]")
