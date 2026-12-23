@@ -1474,7 +1474,8 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
     Its id, kind, predecessor and the new-submission rules do not apply: it is no submission.
     A submission sent from here keeps its frozen figures and the authority's answer (409
     ``err_record_contradicts`` for information that replaces them); it takes the ids the authority
-    never gave it, and the answer to its operation still waiting for one only as that answer
+    never gave it, beside the answer its operation already has (a supplement, never that
+    operation's answer), and the answer to its operation still waiting for one only as that answer
     is recorded (``scheduler.record_outcome``: the operation's answer recorded by a person, with
     that permission, ``operations.answer_refusal``); an operation that opened at the answer a
     person stated (``operations.record_operation``) takes their correction only here, beside the
@@ -1504,8 +1505,9 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
         before = submissions[at + 1].get("date") if at is not None and at + 1 < len(submissions) else _today(ret)
         if not (after or "") <= stated["submitted_on"] <= min(before, _today(ret)):
             refuse(422, "err_record_day", earliest=after or "--", today=min(before, _today(ret)))
-    answer = {k: stated[k] for k in ANSWER_FACTS if k in changes}
-    first = held["operation_id"] and answer and await operations.opening(session, company.id, held["operation_id"])
+    answer = {k: stated[k] for k in ANSWER_FACTS if k in changes} \
+        if held["provenance"] == "recorded" or held["unresolved"] else {}
+    first =held["operation_id"] and answer and await operations.opening(session, company.id, held["operation_id"])
     if held["operation_id"] and answer and first is None and (
             held["provenance"] != "recorded" or held["outcome"] not in SUBMITTED):
         refuse(409, "err_unanswered")
