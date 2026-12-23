@@ -33,8 +33,8 @@ def blank(api):
 def test_an_empty_customer_field_reads_not_set(page, ui_server, blank):
     name, contact_id = blank
     page.set_viewport_size({"width": 1470, "height": 900})
-    for path, sel in ((f"/contacts/customers?q={name}", "#data-table tr.data-row .cell-empty"),
-                      (f"/contacts/{contact_id}", "td.cell--clickable .cell-empty")):
+    for path, sel in ((f"/contacts/customers?q={name}", "#data-table tr.data-row .cell-unset"),
+                      (f"/contacts/{contact_id}", "td.cell--clickable .cell-unset")):
         page.goto(f"{ui_server}{path}", wait_until="load")
         shown = page.evaluate(_SHOWN, sel)
         assert shown, path

@@ -37,7 +37,7 @@ from ui.components.list_page import date_range_select, filter_field, filter_pane
 from ui.security import attachment_sender, not_permitted_redirect
 from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, FundView, document_meta as fund_document_meta, editor as fund_editor, line_cell as fund_line_cell, save_answer as fund_save_answer, set_all as fund_set_all, shows_funds
-from ui.components.table import column_manager, format_cell, search_bar, search_results, EMPTY, PARTY_PRELOAD, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown, status_chip
+from ui.components.table import column_manager, format_cell, not_set_mark, search_bar, search_results, EMPTY, PARTY_PRELOAD, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown, status_chip
 from celerp.services.background import spawn_background
 from celerp.services.payments import STRIPE
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
@@ -4789,9 +4789,9 @@ def setup_routes(app):
             return Tr(
                 Td(format_cell(p["date"], "date"), data_col="date"),
                 Td(A(p["doc_number"], href=f"/docs/{p['doc_id']}", cls="table-link"), data_col="document"),
-                Td(p["contact_name"] or empty_mark(), data_col="contact"),
+                Td(p["contact_name"] or not_set_mark(), data_col="contact"),
                 Td(format_cell(p["method"], "badge"), data_col="method"),
-                Td(p["reference"] or empty_mark(), data_col="reference"),
+                Td(p["reference"] or not_set_mark(), data_col="reference"),
                 Td(fmt_money(p["amount"], p.get("currency")), cls="cell--number", data_col="amount"),
                 Td(
                     Span(t("doc.voided"), cls="badge badge--void") if voided
@@ -12991,9 +12991,9 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
         # weight_unit) computed in SQL, so the table never materializes the line array. A list
         # whose lines do not all carry a weight in one unit has no total and shows a dash.
         raw_count = d.get("item_count")
-        count_cell = str(int(raw_count)) if raw_count is not None else empty_mark()
+        count_cell = str(int(raw_count)) if raw_count is not None else not_set_mark()
         weight = d.get("total_weight")
-        weight_cell = f"{float(weight):g} {display_unit(d.get('weight_unit'))}" if weight is not None else empty_mark()
+        weight_cell = f"{float(weight):g} {display_unit(d.get('weight_unit'))}" if weight is not None else not_set_mark()
         return Tr(
             Td(A(ref, href=f"/lists/{eid}", cls="table-link"), data_col="ref"),
             Td(format_value(d.get("list_type"), "badge"), data_col="doc_type"),

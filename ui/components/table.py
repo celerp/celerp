@@ -31,6 +31,13 @@ def empty_mark() -> FT:
     return Span(EMPTY, cls="cell-empty")
 
 
+def not_set_mark() -> FT:
+    """The empty mark of a value the user can set: a list table's cell, a detail field, a
+    Company Details field. It reads as a muted "Not set" (GEN-097); the mark that means "does not
+    apply" stays empty_mark()."""
+    return Span(EMPTY, cls="cell-empty cell-unset")
+
+
 INACTIVE_ITEM_STATUSES: frozenset[str] = frozenset({"archived", "expired", "sold", "memo_out", "disposed"})
 
 
@@ -141,10 +148,10 @@ def status_chip(doc_type: str | None, status: str | None, overdue: bool = False,
 
 
 def format_cell(v, fmt: str = "text", currency: str | None = None, domain: str | None = None) -> str | FT:
-    """``format_value`` for a table cell: an empty value shows the empty mark, which reads as a
+    """``format_value`` for a table cell: an empty value shows the not-set mark, which reads as a
     muted "Not set" (GEN-097). A zero is a value and shows as one."""
     shown = format_value(v, fmt, currency, domain)
-    return empty_mark() if isinstance(shown, str) and shown == EMPTY else shown
+    return not_set_mark() if isinstance(shown, str) and shown == EMPTY else shown
 
 
 def format_value(v, fmt: str = "text", currency: str | None = None, domain: str | None = None) -> str | FT:
@@ -1311,31 +1318,31 @@ def _display_val(value, cell_type: str, currency: str | None = None,
         return Span(label or EMPTY, cls=badge_cls)
     if cell_type == "money":
         try:
-            return Span(fmt_money(s, currency), cls="cell-money") if s else empty_mark()
+            return Span(fmt_money(s, currency), cls="cell-money") if s else not_set_mark()
         except ValueError:
-            return empty_mark()
+            return not_set_mark()
     if cell_type == "rate":
-        return Span(fmt_rate(s, currency), cls="cell-money") if s else empty_mark()
+        return Span(fmt_rate(s, currency), cls="cell-money") if s else not_set_mark()
     if cell_type == "number":
         if not s:
-            return empty_mark()
+            return not_set_mark()
         return Span(_normalize_number_str(s), cls="cell-number")
     if cell_type == "date":
         # Store may hold a full timestamp; the cell shows the day, matching _fmt("date").
-        return Span(s[:10], cls="cell-text") if s else empty_mark()
+        return Span(s[:10], cls="cell-text") if s else not_set_mark()
     if cell_type == "weight":
-        return Span(f"{s} ct", cls="cell-weight") if s else empty_mark()
+        return Span(f"{s} ct", cls="cell-weight") if s else not_set_mark()
     if cell_type == "tags":
         tags = value if isinstance(value, list) else []
-        return Span(*[Span(t, cls="tag-pill tag-pill--sm") for tag in tags]) if tags else empty_mark()
+        return Span(*[Span(t, cls="tag-pill tag-pill--sm") for tag in tags]) if tags else not_set_mark()
     if cell_type == "image":
         if s:
             return Img(src=safe_url(s), cls="cell-thumbnail", loading="lazy", alt="")
         return Span("＋", cls="cell-image-empty", data_tip=t("table.drop_image_upload_hint"))
     if cell_type == "textarea":
         # Multi-line text: preserve line breaks on display (CSS white-space: pre-wrap).
-        return Span(s, cls="cell-textarea") if s else empty_mark()
-    return Span(s, cls="cell-text") if s else empty_mark()
+        return Span(s, cls="cell-textarea") if s else not_set_mark()
+    return Span(s, cls="cell-text") if s else not_set_mark()
 
 
 def display_cell(
@@ -2490,7 +2497,7 @@ function sendToTypeChanged(docType, docLabel){
       } else if(col==='pieces'){
         span.textContent=fmt||'--';
       }
-      span.classList.toggle('cell-empty',span.textContent==='--');
+      span.classList.toggle('cell-empty',span.textContent==='--');span.classList.toggle('cell-unset',span.textContent==='--');
     });
   });
   } // end if(!window.__celerpHtmxHandlers)

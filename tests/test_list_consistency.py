@@ -271,8 +271,8 @@ async def test_columns_sits_at_the_right_end_of_the_filter_bar(client, ui, path,
 def test_an_empty_table_value_is_the_empty_mark_and_a_zero_is_a_value():
     from fasthtml.common import to_xml
     from ui.components.table import EMPTY, format_cell
-    assert 'class="cell-empty"' in to_xml(format_cell(None))
-    assert 'class="cell-empty"' in to_xml(format_cell("", "date"))
+    assert 'class="cell-empty cell-unset"' in to_xml(format_cell(None))
+    assert 'class="cell-empty cell-unset"' in to_xml(format_cell("", "date"))
     assert format_cell(0, "money", "USD") == "$0.00"
     assert format_cell("Ann") == "Ann"
     assert EMPTY not in format_cell(0, "money", "USD")
@@ -281,11 +281,13 @@ def test_an_empty_table_value_is_the_empty_mark_and_a_zero_is_a_value():
 def test_the_empty_mark_reads_not_set_in_a_muted_colour():
     from pathlib import Path
     css = Path(__file__).resolve().parents[1].joinpath("ui/static/app.css").read_text()
-    assert re.search(r"\.cell-empty::after \{ content: var\(--not-set, \"--\"\); [^}]*color: var\(--c-text2\)", css)
+    assert re.search(r"\.cell-unset::after \{ content: var\(--not-set, \"--\"\); [^}]*color: var\(--c-text2\)", css)
+    # A "does not apply" mark keeps its dashes: only a value the user can set reads "Not set".
+    assert not re.search(r"^\.cell-empty::after", css, re.M)
 
 
 def _empty_cells(soup, selector: str) -> list:
-    return [td for td in soup.select(selector) if td.select_one(".cell-empty")]
+    return [td for td in soup.select(selector) if td.select_one(".cell-unset")]
 
 
 @pytest.mark.asyncio

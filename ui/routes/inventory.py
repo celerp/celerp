@@ -45,7 +45,7 @@ from ui.components.encode import (
     safe_url,
     THIS,
 )
-from ui.components.table import shows_empty, fmt_money, data_table, search_bar, pagination, per_page_value, EMPTY, empty_mark, breadcrumbs, status_cards, empty_state_cta, add_new_option, searchable_select, currency_symbol, SERVER_FILTER_JS, filter_th, sortable_th, table_pager, COLUMN_FILTER_JS, ENHANCED_TABLE_JS, date_range_filter, display_enum, display_unit, doc_href, status_chip
+from ui.components.table import shows_empty, fmt_money, data_table, search_bar, pagination, per_page_value, EMPTY, empty_mark, not_set_mark, breadcrumbs, status_cards, empty_state_cta, add_new_option, searchable_select, currency_symbol, SERVER_FILTER_JS, filter_th, sortable_th, table_pager, COLUMN_FILTER_JS, ENHANCED_TABLE_JS, date_range_filter, display_enum, display_unit, doc_href, status_chip
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services import import_stage
 from celerp.services.ledger_display import run_reference
@@ -8048,7 +8048,7 @@ def _item_summary_strip(entity_id: str, item: dict, price_lists: list[dict] | No
     from ui.components.activity import fmt_qty
 
     def fact(label: str, value, key: bool = False) -> FT:
-        return Div(Div(label, cls="meta-label"), Div(empty_mark() if value in (None, "") else value, cls="meta-value"),
+        return Div(Div(label, cls="meta-label"), Div(not_set_mark() if value in (None, "") else value, cls="meta-value"),
                    cls="doc-summary-fact" + (" doc-summary-fact--key" if key else ""))
 
     def unit_price(name: str):
