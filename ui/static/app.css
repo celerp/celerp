@@ -2296,7 +2296,9 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 /* Read-only cell (e.g. provisional draft doc number): show a tooltip cursor,
    no click-to-edit hover affordance. */
 .editable-cell--locked { cursor: help; }
-.editable-cell--locked:hover { background: transparent; border-color: transparent; }
+/* A value that cannot be edited here (a void document's fields): no click-to-edit affordance. */
+.editable-cell--static { cursor: default; }
+.editable-cell--locked:hover, .editable-cell--static:hover { background: transparent; border-color: transparent; }
 /* A turned-off module's records, readable at their own addresses: everything that would
    change them is left out, and click-to-edit cells read as plain text. */
 .records-read-only form:has([hx-post], [hx-patch], [hx-put], [hx-delete]),

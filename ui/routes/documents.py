@@ -6751,9 +6751,12 @@ async def _contact_picker(token: str, *, resource: str, entity_id: str, field: s
     )
 
 
-def _li_field_display_cell(entity_id: str, li_index: str, field: str, value: str) -> FT:
-    """Finalized line-item cell: double-click to edit description or account_code."""
+def _li_field_display_cell(entity_id: str, li_index: str, field: str, value: str, read_only: bool = False) -> FT:
+    """Finalized line-item cell: double-click to edit description or account_code; plain when
+    ``read_only`` (a void document)."""
     cell_id = f"li-{li_index}-{field}"
+    if read_only:
+        return Div(format_value(value or None), id=cell_id, cls="editable-cell editable-cell--static")
     return Div(
         format_value(value or None),
         id=cell_id,
@@ -6824,7 +6827,9 @@ def _writeoff_static_cell(field: str, value, acct_labels: dict | None = None) ->
     return Td(str(value) if value not in (None, "") else "--", cls=col)
 
 
-def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "") -> FT:
+def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "", read_only: bool = False) -> FT:
+    """A header field's value, click to edit. ``read_only`` (a void document, which the API refuses
+    to edit) shows the value alone."""
     _prefix = "/lists" if doc_type == "list" else "/docs"
     # Status is a state-machine field; transitions happen via lifecycle buttons only.
     if field == "status":
@@ -6833,6 +6838,8 @@ def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "") -> 
             cls="editable-cell",
         )
     shown = format_value(value, "badge" if field in {"purchase_kind"} else ("money" if field in {"total_amount", "tax_amount", "outstanding_balance"} else "date" if field in {"issue_date", "due_date"} else "text"))
+    if read_only:
+        return Div(empty_mark() if shown == EMPTY else shown, cls="editable-cell editable-cell--static")
     return Div(
         empty_mark() if shown == EMPTY else shown,
         hx_get=f"{_prefix}/{entity_id}/field/{field}/edit",
@@ -8559,9 +8566,12 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     ref = _pick("ref_id", "doc_number", "ref", "external_id") or entity_id
     _memo_self = (entity_id, ref) if doc_type == "memo" else None
 
+    # The API refuses every edit of a void document ("Unvoid it first", _assert_doc_editable).
+    is_void = status == "void"
+
     def _cell(field: str, value) -> FT:
-        """Editable display cell, routing to the correct /docs/ or /lists/ URL."""
-        return _doc_display_cell(entity_id, field, value, doc_type)
+        """Editable display cell, routing to the correct /docs/ or /lists/ URL; plain on a void document."""
+        return _doc_display_cell(entity_id, field, value, doc_type, read_only=is_void)
 
     contact_value = _resolve_contact_display(doc, "contact_id")
     issue_date_value = _pick("issue_date", "created_at")
@@ -12019,7 +12029,7 @@ async function celerpCsvImport(input, entityId) {
             )
             cells += [
                 _sku_cell,
-                Td(_li_field_display_cell(entity_id, str(idx), "description", li.get("description") or li.get("name") or ""),
+                Td(_li_field_display_cell(entity_id, str(idx), "description", li.get("description") or li.get("name") or "", read_only=is_void),
                    *_desc_extra, cls="col-desc"),
             ]
             if _is_vendor_doc:
@@ -12052,7 +12062,7 @@ async function celerpCsvImport(input, entityId) {
             if doc_type in ("purchase_order", "bill"):
                 acct_code = li.get("account_code") or ""
                 acct_display = _acct_map.get(acct_code) or acct_code or ""
-                cells.append(Td(_li_field_display_cell(entity_id, str(idx), "account_code", acct_display), title=acct_display, cls="col-account"))
+                cells.append(Td(_li_field_display_cell(entity_id, str(idx), "account_code", acct_display, read_only=is_void), title=acct_display, cls="col-account"))
             if _fv:
                 cells.append(Td(fund_line_cell(_fv, li), cls="col-fund"))
             cells.append(Td(format_value(line_total, "money", currency), cls="cell--number col-total"))
@@ -12519,6 +12529,7 @@ async function celerpCsvImport(input, entityId) {
             Div(Div(t("doc.company"), cls="form-label"), _cell("company_name", doc.get("company_name") or "--"), cls="form-group"),
             Div(
                 Div(t("doc.address"), cls="form-label"),
+                _cell("company_address", unwrap_address(doc.get("company_address")) or "--") if is_void else
                 _company_address_picker(entity_id, doc.get("company_address") or "", company_locations or []),
                 cls="form-group",
             ),
@@ -12537,7 +12548,7 @@ async function celerpCsvImport(input, entityId) {
                 cls="detail-grid-subtitle"),
             Div(Div(t("doc.address"), cls="form-label"),
                 _cell("contact_shipping_address", doc.get("contact_shipping_address") or "--")
-                if not is_draft and not is_list else
+                if (not is_draft and not is_list) or is_void else
                 _ship_to_picker(entity_id, doc.get("contact_shipping_address") or "", locations or [], is_list)
                 if _is_vendor_doc else
                 (_contact_ship_to_picker(entity_id, doc.get("contact_shipping_address") or "", contact_shipping_addresses or [], doc.get("contact_id") or "")

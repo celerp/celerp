@@ -27,6 +27,17 @@ def test_a_void_document_names_who_voided_it(page, ui_server, api, doc_type):
     expect(page.locator("h1.page-title .status-chip")).to_have_class(re.compile("status-chip--gray"))
 
 
+@pytest.mark.parametrize("doc_type", ["invoice", "credit_note"])
+def test_a_void_document_offers_no_edit(page, ui_server, api, doc_type):
+    """GEN-078: the API refuses every edit of a void document, so no cell opens an editor."""
+    doc_id = _doc(api, doc_type, "void")
+    page.goto(f"{ui_server}/docs/{doc_id}", wait_until="load")
+    assert page.locator(".doc-detail [hx-get*='/field/']").count() == 0
+    assert page.locator(".doc-detail select[hx-patch]").count() == 0
+    cell = page.locator(".doc-card-party .editable-cell").first
+    assert cell.evaluate("e => getComputedStyle(e).cursor") == "default"
+
+
 def test_a_quotation_says_once_that_it_never_posts(page, ui_server, api):
     doc_id = _doc(api, "quotation", "issued")
     page.goto(f"{ui_server}/docs/{doc_id}", wait_until="load")
