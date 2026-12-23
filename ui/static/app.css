@@ -971,6 +971,9 @@ input[type="number"] { text-align: right; }
 .doc-lines th.col-checkbox { vertical-align: middle; }
 .doc-lines th.col-checkbox input { margin: 0; vertical-align: middle; }
 .doc-lines th.col-item-status, .doc-lines td.col-item-status { width: 132px; }
+/* A sales line's status names the document holding it (SOLD: INV-2612-0082): room for it on one line. */
+.doc-lines--invoice th.col-item-status, .doc-lines--invoice td.col-item-status,
+.doc-lines--fin-invoice th.col-item-status, .doc-lines--fin-invoice td.col-item-status { width: 160px; }
 .doc-lines th.col-shipped-label, .doc-lines td.col-shipped-label { width: 120px; }
 /* Wide enough for a whole SKU such as DEMO-F&B-005 beside its eye, in its input or as text. */
 .doc-lines th.col-sku,         .doc-lines td.col-sku         { width: 150px; }
