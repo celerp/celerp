@@ -15526,6 +15526,9 @@ def _stated_measures(weight: float | None, pieces: float | None) -> dict:
 
 class WriteoffCreateBody(BaseModel):
     entity_ids: list[str] = Field(default_factory=list)
+    # Seed each line's quantity to write off with the item's on-hand (the page's Write off action), so
+    # the list writes off what it shows; without it the quantities start blank for entry.
+    quantities_from_selection: bool = False
     idempotency_key: str | None = None
 
 
@@ -15550,13 +15553,16 @@ async def _validate_writeoff_account(session, company_id, code: str) -> None:
             code=code, type=account_type))
 
 
-def _writeoff_seed_line(item: Projection, settings: dict) -> dict:
+def _writeoff_seed_line(item: Projection, settings: dict, prefill: bool = False) -> dict:
     """One draft write-off line for an item, seeded with its live on-hand, the company's shrinkage
-    and write-off account (blank when none is set) and blank entry fields."""
+    and write-off account (blank when none is set), a blank comment and a blank quantity to write
+    off, or with ``prefill`` that on-hand as the quantity (none when it holds nothing)."""
     st = item.state
+    quantity = float(st.get("quantity") or 0)
     return {"line_id": uuid.uuid4().hex, "item_id": item.entity_id, "sku": st.get("sku"),
-            "name": st.get("name"), "quantity": float(st.get("quantity") or 0),
-            "qty_out": None, "account": role_map(settings).get(AccountRole.STOCK_SHRINKAGE.value), "comment": ""}
+            "name": st.get("name"), "quantity": quantity,
+            "qty_out": quantity if prefill and quantity > 0 else None,
+            "account": role_map(settings).get(AccountRole.STOCK_SHRINKAGE.value), "comment": ""}
 
 
 @lists_router.post("/writeoff", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists", "x-celerp-agent-key": "idempotency_key"}, summary="Start a draft write-off list from chosen inventory items.")
@@ -15569,7 +15575,7 @@ async def create_writeoff_list(
 ) -> dict:
     """Create a write-off list as a DRAFT seeded from the selected inventory items - the entry point for
     the inventory Write off bulk action. Each seeded line carries the item's on-hand quantity and blank
-    qty_out/account/comment for on-page entry; Finalize locks it, then the Write off stock terminal
+    qty_out/account/comment for on-page entry (quantities_from_selection seeds qty_out with the on-hand); Finalize locks it, then the Write off stock terminal
     removes the stock and posts one JE. Mirrors create_audit_list, but the seed source is the selection,
     not a location scan."""
     if not payload.entity_ids:
@@ -15580,7 +15586,7 @@ async def create_writeoff_list(
         item = await session.get(Projection, {"company_id": company_id, "entity_id": eid})
         if item is None or item.entity_type != "item":
             continue  # non-item ids in the selection are skipped, never seeded as phantom lines
-        lines.append(_writeoff_seed_line(item, company.settings or {}))
+        lines.append(_writeoff_seed_line(item, company.settings or {}, payload.quantities_from_selection))
     if not lines:
         raise HTTPException(status_code=422, detail=t("documents.err_writeoff_no_items"))
     ref_id = await claim_number(session, company, list_sequence_key("writeoff", company.settings))
@@ -15604,7 +15610,7 @@ async def set_writeoff_line(
     the list is a draft. Pass line_id to edit a seeded line, or item_id (no line_id) to add another line
     for an item already selectable on the list - the SAME item can be written off to two accounts
     (spoiled -> wastage, sampled -> marketing). qty_out and account are validated at the function
-    level."""
+    level; a qty_out of 0 clears the quantity, so the write-off skips the line."""
     row = await _get_writeoff(session, company_id, entity_id, for_update=True)
     if row.state.get("status") != DRAFT:
         raise HTTPException(status_code=409, detail=t("documents.err_writeoff_not_draft"))
@@ -15622,10 +15628,12 @@ async def set_writeoff_line(
     else:
         raise HTTPException(status_code=422, detail=t("documents.err_line_id_item_id_required"))
 
-    if payload.qty_out is not None:
+    if payload.qty_out == 0:
+        line["qty_out"] = None  # no quantity: the write-off skips the line and reports it
+    elif payload.qty_out is not None:
         q = float(payload.qty_out)
         on_hand = float(line.get("quantity") or 0)
-        if q <= 0:
+        if q < 0:
             raise HTTPException(status_code=422, detail=t("inv.quantity_must_be_greater_than_0"))
         if q > on_hand:
             raise HTTPException(status_code=422, detail=t("documents.err_writeoff_over_stock", qty=q, on_hand=on_hand))

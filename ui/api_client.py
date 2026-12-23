@@ -2996,7 +2996,9 @@ async def set_audit_count(token: str, entity_id: str, item_id: str, counted_qty:
 # ── Inventory write-offs (a list_type=writeoff on the unified /lists lifecycle) ──
 async def create_writeoff(token: str, entity_ids: list[str]) -> dict:
     async with _api_client(token) as c:
-        return _raise(await c.post("/lists/writeoff", json={"entity_ids": entity_ids})).json()
+        # The page writes off what it shows: each line starts with its item's on-hand to write off.
+        return _raise(await c.post("/lists/writeoff", json={"entity_ids": entity_ids,
+                                                            "quantities_from_selection": True})).json()
 
 
 async def set_writeoff_line(token: str, entity_id: str, *, line_id: str | None = None, item_id: str | None = None, qty_out: float | None = None, account: str | None = None, comment: str | None = None) -> dict:

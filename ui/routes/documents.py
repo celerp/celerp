@@ -5972,8 +5972,6 @@ def setup_routes(app):
                 done = t("documents.sent_marker_cleared")
             elif action in ("adjust", "undo-adjust", "write-off", "undo-write-off",
                             "recalculate-total", "restore-total"):
-                if action == "write-off":
-                    await _writeoff_take_shown_quantities(token, entity_id)
                 await api.list_action(token, entity_id, action)
             else:
                 return _R("", status_code=400)
@@ -5987,18 +5985,6 @@ def setup_routes(app):
         # The page reloads to show the new state; the shell keeps the toast across that redirect.
         return _R("", status_code=204, headers={"HX-Redirect": f"/lists/{entity_id}",
                                                 **(toast_header(done, "success") if done else {})})
-
-    async def _writeoff_take_shown_quantities(token: str, entity_id: str) -> None:
-        """A draft write-off removes what its lines show: a line with no quantity entered shows its
-        own quantity (_writeoff_qty), so it is entered as that, through the line's validated entry,
-        before the write-off runs."""
-        lst = await api.get_list(token, entity_id)
-        if lst.get("list_type") != "writeoff" or lst.get("status") != _LD:
-            return
-        for li in lst.get("line_items") or []:
-            qty = _writeoff_qty(li)
-            if li.get("qty_out") is None and li.get("line_id") and qty and float(qty) > 0:
-                await api.set_writeoff_line(token, entity_id, line_id=li["line_id"], qty_out=float(qty))
 
     async def _audit_line_tbody(token: str, entity_id: str, offset: int, limit: int) -> FT:
         """Render the editable audit tbody for #line-body swap.
@@ -6304,11 +6290,14 @@ def setup_routes(app):
         form = await request.form()
         raw = str(form.get("value", "")).strip()
         opts, labels = await _writeoff_account_opts(token) if field == "account" else ([], {})
-        # Assemble the API kwargs. A blank qty_out/account is a no-op: the API only sets a value, it
-        # cannot clear one, so a blank submit restores the stored value rather than fabricating a clear.
+        # Assemble the API kwargs. A blank qty_out stores no quantity (0 to the API), so the write-off
+        # skips the line; a blank account is a no-op (the API cannot clear one), so it restores the
+        # stored value rather than fabricating a clear.
         kwargs: dict = {}
         if field == "qty_out":
-            if raw != "":
+            if raw == "":
+                kwargs["qty_out"] = 0
+            else:
                 try:
                     qty = api.typed_amount(raw)
                 except ValueError as refused:
@@ -6781,12 +6770,6 @@ def _li_field_display_cell(entity_id: str, li_index: str, field: str, value: str
 _WRITEOFF_FIELDS: frozenset[str] = frozenset({"qty_out", "account", "comment"})
 _WRITEOFF_CELL_TYPES: dict[str, str] = {"qty_out": "number", "account": "select", "comment": "text"}
 _WRITEOFF_COL_CLASS: dict[str, str] = {"qty_out": "col-qtyout", "account": "col-account", "comment": "col-comment"}
-
-
-def _writeoff_qty(li: dict):
-    """The quantity a draft write-off line writes off: the one entered, else the line's own
-    quantity (what the selection brought in), so the page asks for one quantity, filled in."""
-    return li.get("qty_out") if li.get("qty_out") is not None else li.get("quantity")
 
 
 def _writeoff_account_choices(chart_items: list | None) -> tuple[list[str], dict[str, str]]:
@@ -8526,8 +8509,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             if not _show:
                 continue
             if editable:
-                out.append(_writeoff_display_cell(entity_id, lid, _f,
-                                                  _writeoff_qty(li) if _f == "qty_out" else li.get(_f),
+                out.append(_writeoff_display_cell(entity_id, lid, _f, li.get(_f),
                                                   _wo_acct_options, _wo_acct_labels))
             else:
                 out.append(_writeoff_static_cell(_f, li.get(_f), _wo_acct_labels))
@@ -11425,9 +11407,9 @@ function _celerpLinesUnsaved() {
    stored: a rows save that fails or is refused, one already on its way included, shows its own
    message, and a line edit still unsaved (a line cell save that failed or was refused leaves
    its edit or its error showing) says the lines are unsaved; nothing is sent. */
-/* A draft write-off removes each line's quantity to its account: a line missing either is marked
-   on the line, and nothing is asked or sent. The quantity a line shows is the one entered, else
-   its own (the hidden Qty). */
+/* A draft write-off removes each line's quantity to its account; a line with no quantity is
+   skipped. A line with a quantity and no account is marked on the line, and nothing is asked or
+   sent. (A list with no quantity at all is refused by the write-off itself, with its reason.) */
 async function _celerpWriteoffLinesReady() {
     const body = document.getElementById(_CELERP_CFG.lineBodyId);
     if (!body || !body.closest('.doc-lines--writeoff')) return true;
@@ -11438,16 +11420,12 @@ async function _celerpWriteoffLinesReady() {
     };
     let ready = true;
     body.querySelectorAll('tr').forEach(row => {
-        if (!row.querySelector('input[data-carry]')) return;
-        const own = row.querySelector('input[data-name="quantity"]');
-        const qty = carried(row, 'qty_out') ?? (own ? parseFloat(own.value) : NaN);
-        [['col-qtyout', !(qty > 0)], ['col-account', !carried(row, 'account')]].forEach(([col, missing]) => {
-            const cell = row.querySelector('td.' + col);
-            if (!cell) return;
-            cell.classList.toggle('cell--alert', missing);
-            if (missing) { cell.setAttribute('aria-invalid', 'true'); ready = false; }
-            else cell.removeAttribute('aria-invalid');
-        });
+        const cell = row.querySelector('td.col-account');
+        if (!cell || !row.querySelector('input[data-carry]')) return;
+        const missing = carried(row, 'qty_out') > 0 && !carried(row, 'account');
+        cell.classList.toggle('cell--alert', missing);
+        if (missing) { cell.setAttribute('aria-invalid', 'true'); ready = false; }
+        else cell.removeAttribute('aria-invalid');
     });
     if (!ready && window.celerpToast) celerpToast(_L.writeoff_incomplete, 'error');
     return ready;
