@@ -4747,3 +4747,48 @@ async def test_a_recorded_submission_is_corrected_after_any_restore_and_stays_co
     cited = await _cites(real_engine, cid)
     assert (cited["operation_id"], cited["state"], cited["authority_ids"].get("reference")) == (
         operation, "accepted", reference), cited
+
+
+@pytest.mark.parametrize("route", ["local", "portable"])
+async def test_a_sent_filing_s_recorded_acknowledgement_is_cited_apart_from_the_authority_s_ids(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, route):
+    """A filing sent from here and accepted, then given an acknowledgement the authority never
+    answered with, recorded on the return page (in the company that sent it, or after a portable
+    copy, which leaves its operation behind): the stored submission keeps the authority's answer
+    as it gave it and holds the acknowledgement beside it; where the return stands with the
+    authority still reads only the authority's ids; and an amendment sent from here cites the
+    filing as accepted with exactly those ids and, apart from them, the acknowledgement recorded.
+    A record contradicting the filing's frozen figures is refused and leaves storage as it was."""
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    await _prepared_at(real_client, company, RETURN)
+    body, r = await _submission(real_client, company, "file", RETURN,
+                                reconciled=(await _recovery(real_client, company, RETURN))["fingerprint"])
+    assert r.status_code == 200 and await _run() == 1, r.text[:300]
+    held = SUBMISSION + body["idempotency_key"]
+    cid = company["company_id"]
+    shown = await _shown(real_client, company, RETURN)
+    verified = shown["authority"]["ids"]
+    assert shown["authority"]["state"] == "accepted" and verified and "ACK-E" not in json.dumps(verified), shown["authority"]
+    reference = next(iter(verified.values()))
+    before = await _storage(real_engine, cid, RETURN)
+    r = await post(real_client, company, f"{RETURN}/record",
+                   _recording(shown, reference, kind="filed", boxes=_stated(shown, 7), target=held))
+    assert _refused_key(r, "tax_return.err_record_contradicts"), r.text[:300]
+    assert await _storage(real_engine, cid, RETURN) == before, "a refused record wrote"
+    r = await post(real_client, company, f"{RETURN}/record",
+                   _recording(shown, reference, kind="filed", acknowledgement="ACK-E", target=held))
+    assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+    stored = _stored_submission(await _storage(real_engine, cid, RETURN), held)
+    assert stored["supplement"]["acknowledgement"] == "ACK-E" and "external" not in stored, stored
+    assert stored["authority"]["ids"] == verified, ("the authority's answer changed", stored["authority"])
+    if route == "portable":
+        company = await _return_copy(real_engine, real_client, company, country="zzES")
+        cid = company["company_id"]
+    view = await _shown(real_client, company, RETURN)
+    assert (view["authority"]["state"], view["authority"]["ids"]) == ("accepted", verified), view["authority"]
+    _, r = await _submission(real_client, company, "amend", RETURN,
+                             reconciled=(await _recovery(real_client, company, RETURN))["fingerprint"])
+    assert r.status_code == 200, r.text[:300]
+    cited = await _cites(real_engine, cid)
+    assert (cited["state"], cited["authority_ids"]) == ("accepted", verified), cited
+    assert cited.get("acknowledgement") == "ACK-E", ("the citation lacks the acknowledgement recorded", cited)
