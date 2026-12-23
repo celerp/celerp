@@ -168,6 +168,7 @@ def _toggle_first_optional_column(page):
     return key
 
 
+@pytest.mark.column_save_refused
 @pytest.mark.parametrize("path", _COLUMN_PAGES)
 def test_a_column_change_or_reset_that_cannot_save_says_so_and_stays(page, ui_server, lists_with_rows, path):
     page.route("**/column-prefs", lambda r: r.fulfill(status=503, body="down") if r.request.method == "POST"
@@ -190,6 +191,7 @@ def test_a_column_change_or_reset_that_cannot_save_says_so_and_stays(page, ui_se
     assert not loads, "the page reloaded as if the reset had been saved"
 
 
+@pytest.mark.column_save_refused
 @pytest.mark.parametrize("path", _COLUMN_PAGES)
 def test_a_refused_column_save_shows_the_servers_refusal_as_other_saves_do(page, ui_server, lists_with_rows, path):
     """The column save reads a refusal the way every other save does: a short plain-text
