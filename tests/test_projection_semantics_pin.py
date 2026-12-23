@@ -202,7 +202,7 @@ PINNED = {
     "celerp/routers/__init__.py": "3543b4693a36a109",
     "celerp/routers/attachments.py": "cae98ca300e57493",
     "celerp/routers/auth.py": "81e5988c7afb9041",
-    "celerp/routers/companies.py": "487b6e570713b017",
+    "celerp/routers/companies.py": "b5334a26cc25daa5",
     "celerp/routers/company_backup.py": "bc5ed91553fbf62a",
     "celerp/routers/company_peers.py": "4b182e45e7882f01",
     "celerp/routers/debug.py": "9e22d49f45919f94",
