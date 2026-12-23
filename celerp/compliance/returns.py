@@ -1317,8 +1317,9 @@ async def _every_submission(session, company_id, ret: Return) -> list[dict]:
     filed here with nothing sent), its operation, the references it is known by (the one stated,
     and each id the authority answered it with) and its acknowledgement, both in their canonical
     form (``canonical_reference``, as a person's statement of them is compared; what is stored
-    stays as given), its day, figures and outcome,
-    whether the return still holds it (``stored``), whether its operation still waits for an
+    stays as given), its day, figures and outcome, which of those it holds only as a person stated
+    them (``stated``: every one on a recorded submission; on one made here its supplement, the
+    acknowledgement and a reference the authority never answered with), whether the return still holds it (``stored``), whether its operation still waits for an
     answer (``unresolved``) and how many corrections it carries (``revision``)."""
     rows = (await session.execute(select(LedgerEntry.event_type, LedgerEntry.idempotency_key, LedgerEntry.data).where(
         LedgerEntry.company_id == company_id, LedgerEntry.entity_id == ret.entity_id,
@@ -1355,6 +1356,7 @@ async def _every_submission(session, company_id, ret: Return) -> list[dict]:
                                                                    *ids.values()) if r} - {""}),
             "acknowledgement": canonical_reference(_acknowledgement(s) or "") or None,
             "outcome": external.get("outcome") if provenance == "recorded" and not s.get("operation_id") else state,
+            "stated": _FACTS if provenance == "recorded" else {"acknowledgement", *(() if ids else ("reference",))},
             "stored": sid in stored, "unresolved": provenance != "recorded" and state in operations.OPEN_STATES,
             "revision": len(s.get("corrections") or [])})
     return found
@@ -1367,9 +1369,12 @@ def _canonical(boxes: list[dict]) -> dict:
     return {b["box"]: (to_decimal(b["base"]), to_decimal(b["tax"])) for b in boxes}
 
 
-def _changes(held: dict, stated: dict) -> tuple[dict, bool]:
+_FACTS = frozenset({"reference", "acknowledgement", "submitted_on", "outcome", "boxes"})
+
+
+def _changes(held: dict, stated: dict) -> tuple[dict, set]:
     """What ``stated`` says of the submission ``held`` (``_every_submission``) that it does not
-    already hold, and whether any of it replaces a fact held (else it only adds: a reference or
+    already hold, and which of it replaces a fact held (the rest only adds: a reference or
     acknowledgement where none is known, or the answer to an operation still waiting for one).
     An acknowledgement left out keeps the one held. A submission filed by hand here stands with
     no answer, as an accepted one does."""
@@ -1386,7 +1391,7 @@ def _changes(held: dict, stated: dict) -> tuple[dict, bool]:
         changes["boxes"] = stated["boxes"]
     adds = {"reference": not held["references"], "acknowledgement": not held["acknowledgement"],
             "outcome": held["unresolved"]}
-    return changes, any(not adds.get(k) for k in changes)
+    return changes, {k for k in changes if not adds.get(k)}
 
 
 def _held(found: list[dict]) -> dict:
@@ -1472,15 +1477,16 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
     holds, as one ``record_reconciled`` event under the request's key, which names it: ``facts``
     empty when nothing is new (a receipt, so the same key always answers it), else the new facts.
     Its id, kind, predecessor and the new-submission rules do not apply: it is no submission.
-    A submission sent from here keeps its frozen figures and the authority's answer (409
-    ``err_record_contradicts`` for information that replaces them); it takes the ids the authority
-    never gave it, beside the answer its operation already has (a supplement, never that
+    A submission made here keeps its frozen figures, its day and the authority's answer (409
+    ``err_record_contradicts`` for information that replaces a fact it does not hold as a person
+    stated it, ``stated``); it takes the ids the authority never gave it, and a person's later
+    statement of them, beside the answer its operation already has (a supplement, never that
     operation's answer), and the answer to its operation still waiting for one only as that answer
     is recorded (``scheduler.record_outcome``: the operation's answer recorded by a person, with
     that permission, ``operations.answer_refusal``); an operation that opened at the answer a
     person stated (``operations.record_operation``) takes their correction only here, beside the
-    lineage and lock below. A fact replaced on a recorded submission
-    needs the person to have named it after the warning (409 ``err_record_existing``). An
+    lineage and lock below. A fact a person stated, replaced (on a recorded submission, or a
+    supplement), needs the person to have named it after the warning (409 ``err_record_existing``). An
     answer changed on a submission the return no longer holds, or on one a later submission
     follows, would change what the later ones correct (409 ``err_record_lineage``). A recorded
     submission's operation takes the corrected statement as its newest answer; one whose
@@ -1491,7 +1497,7 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
     from celerp.services.permissions import admit_permission
 
     changes, replaces = _changes(held, stated)
-    if held["provenance"] != "recorded" and replaces:
+    if replaces - held["stated"]:
         raise HTTPException(status_code=409, detail={**refusal("err_record_contradicts", reference=stated["reference"]),
                                                      **_held([held])})
     if replaces and not named:
