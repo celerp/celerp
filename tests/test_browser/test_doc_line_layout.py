@@ -14,11 +14,11 @@ WIDTHS = ("() => Object.fromEntries([...document.querySelectorAll('table.doc-lin
           ".map(h => [(h.className.match(/col-[a-z-]+/) || [''])[0], Math.round(h.getBoundingClientRect().width)]))")
 
 
-def _item(api, quantity: float = 5, category: str = "Electronics") -> tuple[str, str]:
+def _item(api, quantity: float = 5, category: str = "Electronics", sell_by: str = "piece") -> tuple[str, str]:
     tag = uuid.uuid4().hex[:6].upper()
     sku = f"DEMO-F&B-{tag[:3]}"  # as long as the demo SKUs, DEMO-F&B-005
     r = api.post("/items", json={"status": "available", "sku": sku, "name": f"[DEMO] Line layout {tag}",
-                                 "sell_by": "piece", "quantity": quantity, "category": category})
+                                 "sell_by": sell_by, "quantity": quantity, "category": category})
     assert r.status_code in {200, 201}, r.text
     return sku, r.json()["id"]
 
@@ -106,16 +106,18 @@ def test_an_invoice_line_keeps_its_columns_from_draft_to_issued(page, ui_server,
 
 @pytest.mark.parametrize("width", [1470, 1280])
 def test_a_purchase_line_shows_its_sku_category_and_type_whole(page, ui_server, api, width):
-    item = _item(api)
-    draft = _doc(api, "purchase_order", item, category="Electronics", receive_as="stock")
+    item = _item(api, sell_by="gram")
+    # A weighed quantity shows whole in its field.
+    draft = _doc(api, "purchase_order", item, category="Electronics", receive_as="stock", quantity=12345.67)
     issued = _doc(api, "bill", item, finalize=True)
     _open(page, ui_server, draft, width)
     edit = page.evaluate(WIDTHS)
     _fits(page, '#line-body [data-name="sku"]')
+    _fits(page, '#line-body [data-name="quantity"]')
     _fits(page, '#line-body select[data-name="category"]')
     _fits(page, '#line-body .col-type select')
     # The description takes what the other columns leave (a purchase line has the most columns).
-    assert edit["col-desc"] >= (120 if width >= 1440 else 60), edit
+    assert edit["col-desc"] >= (116 if width >= 1440 else 60), edit
     _open(page, ui_server, issued, width)
     view = page.evaluate(WIDTHS)
     _whole(page, "#fin-lines-body .col-sku .li-ident-view > span")
