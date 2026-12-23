@@ -24,6 +24,8 @@ def recorded_message(outcome: str, reference: str) -> str:
 # The facts a person states of a submission made elsewhere, kept on its ``external`` record; of a
 # submission sent from here only the authority's ids it did not give back are added, as a supplement.
 RECORDED_FACTS = ("submitted_on", "reference", "acknowledgement", "outcome")
+# The recorded facts the authority's answer to a submission reads (its state and ids).
+ANSWER_FACTS = ("outcome", "reference")
 # The figures a correction states of a recorded submission, kept on the submission itself.
 _FIGURE_FACTS = ("boxes", "calculated")
 
@@ -54,7 +56,7 @@ def apply_record_correction(submission: dict, data: dict) -> None:
     if "boxes" in facts:
         submission.update({"digest": None, "marks": None})
     answer = submission.get("authority")
-    if external is not None and answer is not None and {"outcome", "reference"} & facts.keys():
+    if external is not None and answer is not None and any(k in facts for k in ANSWER_FACTS):
         submission["authority"] = {**answer, "state": external["outcome"],
                                    "message": recorded_message(external["outcome"], external["reference"]),
                                    "ids": {**answer.get("ids", {}), "reference": external["reference"]}}

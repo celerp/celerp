@@ -42,7 +42,8 @@ from celerp.compliance.entries import NOT_CHECKED, ask, keys, module_name, modul
 from celerp.events.engine import emit_event, keyed_event, request_fingerprint, write_period_lock
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.projections.handlers.tax_return import apply_record_correction, dropped_at_restore, recorded_message
+from celerp.projections.handlers.tax_return import (ANSWER_FACTS, apply_record_correction, dropped_at_restore,
+                                                 recorded_message)
 from celerp.output.doc_print import fmt_money
 from celerp.services.account_roles import line_roles
 from celerp.services.business_time import business_today
@@ -1385,29 +1386,37 @@ def _held(found: list[dict]) -> dict:
 
 def _identify(candidates: list[dict], stated: dict, target: str | None) -> tuple[dict | None, bool]:
     """The submission ``stated`` is about (``_every_submission``), None for another one, and
-    whether the person named it (``target``: its id, or ``new`` for another submission). A
-    named id must be one the return was ever given (409 ``err_record_target``). Otherwise each
-    held submission is compared on every identifier stated, the reference and the
-    acknowledgement alike: the one with both is it; an acknowledgement held by a submission
-    the reference does not name (held under another reference, or beside the one the reference
-    names) is refused (409 ``err_record_ambiguous``) naming each; else the one plausible match
-    (same reference and no other acknowledgement, or the same acknowledgement on one that holds
-    no reference) whose facts agree with what is stated; else another submission when nothing
-    shares an identifier, or the reference is shared only with an acknowledgement of its own;
-    anything else (several plausible matches, one whose facts differ, or an operation still
-    waiting for its answer that this may be) is refused naming them, so the person says which.
-    Never the newest by default."""
+    whether the person named it (``target``: its id, or ``new`` for another submission). Every
+    mode compares the held submissions alike, on every identifier stated, the reference and the
+    acknowledgement; naming resolves uncertainty and never takes another submission's identity.
+    A named id must be one the return was ever given (409 ``err_record_target``), and is refused
+    (409 ``err_record_ambiguous``, naming both) when another submission holds the acknowledgement
+    it would end with (the one stated, else the one it keeps): references are shared, an
+    acknowledgement is one submission's own. Otherwise the one with both identifiers is it; an
+    acknowledgement held by a submission the reference does not name (held under another
+    reference, or beside the one the reference names) is refused naming each; else the one
+    plausible match (same reference and no other acknowledgement, or the same acknowledgement on
+    one that holds no reference) whose facts agree with what is stated; else another submission
+    when nothing shares an identifier, or the reference is shared only with an acknowledgement of
+    its own, or the person named it another and no plausible match agrees (an acknowledgement
+    stated that the match lacks makes it another: the person says so); anything else
+    (several plausible matches, one whose facts differ, or an operation still waiting for its
+    answer that this may be) is refused naming them, so the person says which. Never the newest
+    by default."""
     ack = stated.get("acknowledgement")
-    by_reference = [c for c in candidates if stated["reference"] in c["references"]]
-    by_ack = [c for c in candidates if ack and c["acknowledgement"] == ack]
-    exact = [c for c in by_reference if c in by_ack]
-    if target == "new":
-        return (exact[0] if len(exact) == 1 else None), False
-    if target:
+    if target and target != "new":
         named = next((c for c in candidates if c["submission"] == target), None)
         if named is None:
             refuse(409, "err_record_target")
+        final = ack or named["acknowledgement"]
+        taken = [c for c in candidates if final and c["acknowledgement"] == final and c["submission"] != target]
+        if taken:
+            raise HTTPException(status_code=409, detail={
+                **refusal("err_record_ambiguous", reference=stated["reference"]), **_held([named, *taken])})
         return named, True
+    by_reference = [c for c in candidates if stated["reference"] in c["references"]]
+    by_ack = [c for c in candidates if ack and c["acknowledgement"] == ack]
+    exact = [c for c in by_reference if c in by_ack]
     if len(exact) == 1:
         return exact[0], False
     if any(c not in by_reference and (by_reference or c["references"]) for c in by_ack):
@@ -1415,10 +1424,11 @@ def _identify(candidates: list[dict], stated: dict, target: str | None) -> tuple
     else:
         plausible = [c for c in by_reference if not (ack and c["acknowledgement"] and c["acknowledgement"] != ack)] \
             + [c for c in by_ack if not c["references"]]
-        agreeing = [c for c in plausible if not _changes(c, stated)[1]]
+        agreeing = [c for c in plausible if not _changes(c, stated)[1]
+                    and not (target == "new" and ack and c["acknowledgement"] != ack)]
         if len(agreeing) == 1:
             return agreeing[0], False
-        found = plausible or [c for c in candidates if c["unresolved"]]
+        found = agreeing if target == "new" else plausible or [c for c in candidates if c["unresolved"]]
     if not found:
         return None, False
     raise HTTPException(status_code=409, detail={**refusal("err_record_ambiguous", reference=stated["reference"]),
@@ -1477,7 +1487,7 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
         before = submissions[at + 1].get("date") if at is not None and at + 1 < len(submissions) else _today(ret)
         if not (after or "") <= stated["submitted_on"] <= min(before, _today(ret)):
             refuse(422, "err_record_day", earliest=after or "--", today=min(before, _today(ret)))
-    answer = {k: stated[k] for k in ("outcome", "reference") if k in changes}
+    answer = {k: stated[k] for k in ANSWER_FACTS if k in changes}
     first = held["operation_id"] and answer and await operations.opening(session, company.id, held["operation_id"])
     if held["operation_id"] and answer and first is None and (
             held["provenance"] != "recorded" or held["outcome"] not in SUBMITTED):
