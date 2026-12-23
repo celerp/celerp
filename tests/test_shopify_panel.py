@@ -170,3 +170,22 @@ async def test_a_refused_link_keeps_the_panel_to_try_again(store_owner, status, 
     assert words.replace("'", "&#x27;") in r.text or words in r.text
     assert 'name="code"' in r.text and 'name="shop"' in r.text
     assert r.text.count('id="shopify-panel"') == 1
+
+
+async def test_a_refusal_without_words_says_so_and_keeps_the_panel(store_owner):
+    """Celerp Connect refuses with no words of its own (the move ran between the page load
+    and the press): the merchant reads a plain refusal with what to do next above the redrawn
+    panel, never a bad-reply error."""
+    from ui.i18n import t
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{_relay()}/shopify/link").mock(
+            return_value=httpx.Response(200, json=_linked({"state": "moved", "stripe_period_end": PERIOD_END})))
+        mock.delete(f"{_relay()}/shopify/link/move").mock(
+            return_value=httpx.Response(409, json={"detail": {"reason": "no_open_move"}}))
+        r = await store_owner.ui.post(f"{PAGE}/cancel-move")
+    assert r.status_code == 200, r.text
+    said = t("error.cloud_refused_unsaid", "en")
+    assert said != "error.cloud_refused_unsaid"
+    assert said.replace("'", "&#x27;") in r.text
+    assert t("error.relay_bad_reply", "en").replace("'", "&#x27;") not in r.text
+    assert MOVED in r.text and r.text.count('id="shopify-panel"') == 1
