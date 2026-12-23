@@ -106,7 +106,8 @@ def test_no_price_list_on_purchasing_stock_or_production_documents(page, ui_serv
 @pytest.mark.parametrize("kind,doc_type", [("lists", "quotation"), ("docs", "invoice")])
 def test_a_scan_redraws_the_summary_total_and_leaves_the_lines_in_place(page, ui_server, api, kind, doc_type):
     """The total in the summary strip at the top is the totals panel's figure, redrawn with it
-    after a scan; the scan's result shows over the page, so the lines under the bar stay put."""
+    after a scan; the scan's result has its line held in the bar, so the lines under the bar stay
+    put and nothing covers their header."""
     tag = uuid.uuid4().hex[:6].upper()
     sku = f"SB-{tag}"
     r = api.post("/items", json={"status": "available", "sku": sku, "name": f"Scan bar {tag}",
@@ -122,6 +123,9 @@ def test_a_scan_redraws_the_summary_total_and_leaves_the_lines_in_place(page, ui
     page.wait_for_selector(f'#line-body [data-name="sku"][value="{sku}"]', timeout=8000)
     assert page.locator("#scan-bar-status").inner_text().strip()
     assert _box(page, "table.doc-lines")["y"] - _box(page, ".scan-bar")["y"] == lines_before
+    # The result never lies over the line table's header (select-all, resize handles, the selection bar).
+    status, header = _box(page, "#scan-bar-status"), _box(page, "table.doc-lines thead")
+    assert status["bottom"] <= header["y"] or status["y"] >= header["bottom"], (status, header)
     page.wait_for_function("() => !document.querySelector('.total-panel--pending')", timeout=8000)
     panel = page.locator("#doc-total").inner_text()
     assert panel != panel_before

@@ -9968,6 +9968,9 @@ function _celerpSaveRefused(text) {
     const scanInput = document.getElementById('scan-bar-input');
     const scanStatus = document.getElementById('scan-bar-status');
     if (!scanInput) return;
+    // The result keeps to one line; its tip holds the whole of a longer one.
+    new MutationObserver(() => { scanStatus.title = scanStatus.textContent.trim(); })
+        .observe(scanStatus, {childList: true, characterData: true, subtree: true});
     const addBtn = document.getElementById('scan-bar-add');
 
     // Submit the whole accumulated comma list in ONE request. Every resolvable code is added
