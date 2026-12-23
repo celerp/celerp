@@ -77,6 +77,25 @@
     "connectors.shopify_x10": {
       "en": "Your billing moved to Shopify, but we couldn't update Stripe. We've been alerted and will finish it within one business day.",
       "params": []
+    },
+    "notice.shopify_data_request.title": {
+      "en": "Shopify customer data request",
+      "params": []
+    },
+    "notice.shopify_data_request.body": {
+      "en": "A customer of {shop} asked Shopify for their data. Contacts held for them in Celerp: {records}.",
+      "params": [
+        "records",
+        "shop"
+      ]
+    },
+    "notice.shopify_erased.title": {
+      "en": "Shopify store link removed",
+      "params": []
+    },
+    "notice.shopify_erased.body": {
+      "en": "Shopify erased this store's app data and the store link was removed. Records already imported stay in your books.",
+      "params": []
     }
   },
   "modules": {

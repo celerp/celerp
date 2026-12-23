@@ -9627,5 +9627,9 @@
   "connectors.shopify_moved_refund": "Stripe ends {date}; refund of {amount} issued.",
   "connectors.shopify_cancel_move": "Cancel the move",
   "connectors.shopify_unlink": "Unlink",
-  "connectors.shopify_x10": "Your billing moved to Shopify, but we couldn't update Stripe. We've been alerted and will finish it within one business day."
+  "connectors.shopify_x10": "Your billing moved to Shopify, but we couldn't update Stripe. We've been alerted and will finish it within one business day.",
+  "notice.shopify_data_request.title": "Shopify customer data request",
+  "notice.shopify_data_request.body": "A customer of {shop} asked Shopify for their data. Contacts held for them in Celerp: {records}.",
+  "notice.shopify_erased.title": "Shopify store link removed",
+  "notice.shopify_erased.body": "Shopify erased this store's app data and the store link was removed. Records already imported stay in your books."
 }

@@ -51,6 +51,16 @@ log = logging.getLogger(__name__)
 _API_VERSION = "2026-10"
 # The desktop screen for the Shopify store link and the billing move.
 SETTINGS_PAGE = "/settings/connectors/shopify"
+
+
+def shop_key(handle: str | None) -> str:
+    """A Shopify store handle or shop domain in one form for comparison (no scheme, no
+    trailing slash, no .myshopify.com suffix), so a stored handle and a webhook's or
+    privacy request's shop compare equal whichever form each was given in."""
+    s = (handle or "").strip().lower()
+    for pre in ("https://", "http://"):
+        s = s.removeprefix(pre)
+    return s.rstrip("/").removesuffix(".myshopify.com")
 _THROTTLE_RETRIES = 5
 
 
