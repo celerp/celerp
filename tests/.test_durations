@@ -42583,5 +42583,19 @@
     "tests/test_l10n_c_record_identity_oracle.py::test_a_rejected_sent_submission_takes_the_reference_and_acknowledgement_recorded[amended]": 2.024769496987574,
     "tests/test_l10n_c_record_identity_oracle.py::test_a_rejected_sent_submission_takes_the_reference_and_acknowledgement_recorded[filed]": 1.7920235630590469,
     "tests/test_l10n_c_record_identity_oracle.py::test_an_answer_that_replaces_a_sent_submission_s_rejection_is_refused_with_nothing_written": 1.8907224448630586,
-    "tests/test_l10n_c_record_identity_oracle.py::test_the_rejection_reference_of_a_sent_amendment_asks_or_converges": 1.9620881410082802
+    "tests/test_l10n_c_record_identity_oracle.py::test_the_rejection_reference_of_a_sent_amendment_asks_or_converges": 1.9620881410082802,
+    "tests/test_l10n_c_supplement_boundary.py::test_a_hand_filing_recorded_as_rejected_stays_refused_deliberately": 2.2035170960007235,
+    "tests/test_l10n_c_supplement_boundary.py::test_a_supplement_is_corrected_while_verified_facts_stay_refused[zzES-second5-taken5]": 1.8767456730129197,
+    "tests/test_l10n_c_supplement_boundary.py::test_a_supplement_is_corrected_while_verified_facts_stay_refused[zzES-second6-None]": 1.8247901421273127,
+    "tests/test_l10n_c_supplement_boundary.py::test_a_supplement_is_corrected_while_verified_facts_stay_refused[zzES-second7-None]": 1.9342968129785731,
+    "tests/test_l10n_c_supplement_boundary.py::test_a_supplement_is_corrected_while_verified_facts_stay_refused[zzES-second8-None]": 1.8398421771125868,
+    "tests/test_l10n_c_supplement_boundary.py::test_a_supplement_is_corrected_while_verified_facts_stay_refused[zzPH-second0-taken0]": 1.7169090011157095,
+    "tests/test_l10n_c_supplement_boundary.py::test_a_supplement_is_corrected_while_verified_facts_stay_refused[zzPH-second1-taken1]": 1.7235385830281302,
+    "tests/test_l10n_c_supplement_boundary.py::test_a_supplement_is_corrected_while_verified_facts_stay_refused[zzPH-second2-taken2]": 1.6932986530009657,
+    "tests/test_l10n_c_supplement_boundary.py::test_a_supplement_is_corrected_while_verified_facts_stay_refused[zzPH-second3-None]": 1.747313599102199,
+    "tests/test_l10n_c_supplement_boundary.py::test_a_supplement_is_corrected_while_verified_facts_stay_refused[zzPH-second4-None]": 1.8289630610961467,
+    "tests/test_l10n_c_supplement_boundary.py::test_an_amendment_sent_after_a_corrected_acknowledgement_cites_the_corrected_one": 1.9798025931231678,
+    "tests/test_l10n_c_supplement_correction.py::test_a_mistyped_supplement_is_corrected_on_the_named_submission[zzES-acknowledgement]": 1.8587359699886292,
+    "tests/test_l10n_c_supplement_correction.py::test_a_mistyped_supplement_is_corrected_on_the_named_submission[zzPH-acknowledgement]": 1.7073917909292504,
+    "tests/test_l10n_c_supplement_correction.py::test_a_mistyped_supplement_is_corrected_on_the_named_submission[zzPH-reference]": 1.7662457360420376
 }
