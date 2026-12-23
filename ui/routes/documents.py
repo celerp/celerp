@@ -9444,7 +9444,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 # Draft PO reorder line: an empty qty shows the converted velocity suggestion as
                 # a grey placeholder (hint only, never submitted). Tightly gated so every other
                 # doc type / line is byte-identical (value=str(qty), no placeholder).
-                _qty_str = str(qty)
+                # One format, the one an edit leaves: 1 (never 1.0), 1.5 kept.
+                _qty_str = plain_number(float(qty or 0))
                 _qty_ph: dict = {}
                 if doc_type == "purchase_order" and not float(qty or 0):
                     _hint = (line_suggestions or {}).get(li_entity_id)
@@ -9484,7 +9485,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                          data_name="unit_price", oninput="celerpFieldEdited(this)",
                          onblur="celerpAutoSave()",
                          cls="cell-input cell-input--xs"), cls="col-unit-price"),
-                Td(Input(type="number", value=str(discount_pct) if discount_pct else "0", step="0.01",
+                Td(Input(type="number", value=plain_number(discount_pct), step="0.01",
                          data_name="discount_pct", oninput="celerpFieldEdited(this)",
                          onblur="celerpAutoSave()",
                          cls="cell-input cell-input--xs"), cls="col-disc"),

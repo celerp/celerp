@@ -1036,10 +1036,11 @@ input[type="number"] { text-align: right; }
 .measure-pcs .unit-label, .measure-weight .unit-label { color: var(--c-text-muted, #888); cursor: help; }
 /* Darker gray header; the description column body is the lighter gray (--c-bg3). */
 .doc-lines--invoice thead th { background: var(--c-border); }
-/* Neat number inputs like inventory — strip the spinner arrows. */
-.doc-lines--invoice input[type="number"]::-webkit-inner-spin-button,
-.doc-lines--invoice input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; appearance: none; margin: 0; }
-.doc-lines--invoice input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+/* Neat number inputs like inventory: no spinner arrows, so the figures never shift when a field
+   is hovered or focused. Every document's lines alike. */
+.doc-lines input[type="number"]::-webkit-inner-spin-button,
+.doc-lines input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; appearance: none; margin: 0; }
+.doc-lines input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 /* qty cell keeps the merged number + unit label */
 .qty-unit-wrap { display: flex; align-items: center; gap: 2px; }
 .qty-unit-wrap .cell-input { flex: 1 1 auto; min-width: 0; max-width: none; }
