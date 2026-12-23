@@ -1461,7 +1461,9 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
     ``err_record_contradicts`` for information that replaces them); it takes the ids the authority
     never gave it, and the answer to its operation still waiting for one only as that answer
     is recorded (``scheduler.record_outcome``: the operation's answer recorded by a person, with
-    that permission, ``operations.answer_refusal``). A fact replaced on a recorded submission
+    that permission, ``operations.answer_refusal``); an operation that opened at the answer a
+    person stated (``operations.record_operation``) takes their correction only here, beside the
+    lineage and lock below. A fact replaced on a recorded submission
     needs the person to have named it after the warning (409 ``err_record_existing``). An
     answer changed on a submission the return no longer holds, or on one a later submission
     follows, would change what the later ones correct (409 ``err_record_lineage``). A recorded
@@ -1494,7 +1496,8 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
         refuse(409, "err_unanswered")
     if first:
         newest = await operations.newest(session, company.id, held["operation_id"])
-        if refused := operations.answer_refusal(first, newest):
+        corrected = first.state in SUBMITTED and newest.state in SUBMITTED
+        if not corrected and (refused := operations.answer_refusal(newest)):
             raise HTTPException(status_code=409, detail=catalog_refusal("tax_return.err_unanswered")
                                 if newest.state in operations.OPEN_STATES else refused)
         if held["provenance"] != "recorded":

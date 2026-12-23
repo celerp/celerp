@@ -170,12 +170,12 @@ async def record_operation(session: AsyncSession, company_id, *, document_id: st
                          authority_ref=dump_json({"reference": reference}))
 
 
-def answer_refusal(first: Row, newest: Row) -> dict | None:
-    """Why a person may not record the tax authority's answer on the operation opened by
-    ``first`` (newest row ``newest``) now, None when they may: its answer never came
-    (``outcome_unknown``), or it opened at an answer a person stated (``record_operation``),
-    which they correct."""
-    if newest.state == "outcome_unknown" or (first.state in SUBMITTED and newest.state in SUBMITTED):
+def answer_refusal(newest: Row) -> dict | None:
+    """Why a person may not record the tax authority's answer on an operation whose newest row
+    is ``newest`` now, None when they may: only an answer that never came (``outcome_unknown``)
+    is settled here. A return answer a person recorded is corrected on the return, which owns
+    its lineage and lock (``returns.record``)."""
+    if newest.state == "outcome_unknown":
         return None
     return catalog_refusal("compliance.outcome_not_unknown")
 
