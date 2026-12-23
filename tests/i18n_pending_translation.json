@@ -96,6 +96,36 @@
     "notice.shopify_erased.body": {
       "en": "Shopify erased this store's app data and the store link was removed. Records already imported stay in your books.",
       "params": []
+    },
+    "connectors.shopify_stock_no_variant": {
+      "en": "This item is linked to a {service} product but not to one of its variants, so its stock was not sent.",
+      "params": [
+        "service"
+      ]
+    },
+    "connectors.shopify_stock_variant_gone": {
+      "en": "The {service} variant this item is linked to no longer exists, so its stock was not sent. Link the item again.",
+      "params": [
+        "service"
+      ]
+    },
+    "connectors.shopify_stock_not_tracked": {
+      "en": "{service} does not track stock for this item's variant, so its stock was not sent. Turn on inventory tracking for it in {service}.",
+      "params": [
+        "service"
+      ]
+    },
+    "connectors.shopify_stock_no_location": {
+      "en": "{service} does not stock this item's variant at any location, so its stock was not sent. Stock it at one location in {service}.",
+      "params": [
+        "service"
+      ]
+    },
+    "connectors.shopify_stock_many_locations": {
+      "en": "{service} stocks this item's variant at more than one location, and Celerp holds one quantity per item, so it cannot tell which to update. Stock it at one location in {service}.",
+      "params": [
+        "service"
+      ]
     }
   },
   "modules": {

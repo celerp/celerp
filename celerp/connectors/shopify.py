@@ -366,37 +366,65 @@ class ShopifyConnector(ConnectorBase):
         Named *_out so it is classified as an outbound entity and actually gets
         dispatched by the scheduler; as `sync_inventory` it was mis-typed as the
         inbound 'inventory' entity and never ran (Shopify has no inbound inventory
-        pull — stock arrives via product variants)."""
+        pull; stock arrives via product variants).
+
+        Each linked item's variant is looked up at push time for its inventory item and
+        the locations Shopify stocks it at. Celerp holds one quantity per item, so the
+        quantity is set only where Shopify tracks the item at exactly one location; any
+        other item is skipped and named in the attention list with its reason."""
         result = SyncResult(entity=SyncEntity.INVENTORY, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
+        attention: list[dict] = []
 
         try:
             items = await _upsert.list_items_with_external_id(ctx.company_id, platform="shopify")
         except Exception as exc:
             result.errors = [stored_line(exc, self.name, "Failed to load inventory")]
+            result.attention = attention
             return result
 
+        def skip(item: dict, reason: str) -> None:
+            result.skipped += 1
+            attention.append({"id": str(item.get("entity_id") or ""), "label": item.get("name") or item.get("sku") or "",
+                              "kind": "stock", "reason": t(reason, service=self.display_name)})
+
+        linked: list[dict] = []
+        for item in items:
+            if item.get("shopify_variant_id"):
+                linked.append(item)
+            else:
+                skip(item, "connectors.shopify_stock_no_variant")
+
         async with RateLimitedClient(require_execution=True) as client:
-            for item in items:
-                inventory_item_id = item.get("shopify_inventory_item_id")
-                location_id = item.get("shopify_location_id")
-                if not inventory_item_id or not location_id:
-                    result.skipped += 1
-                    continue
+            for start in range(0, len(linked), _STOCK_BATCH):
+                batch = linked[start:start + _STOCK_BATCH]
                 try:
-                    data = await self._graphql(ctx, client, _SET_QUANTITIES, {"input": {
-                        "name": "available", "reason": "correction", "ignoreCompareQuantity": True,
-                        "quantities": [{"inventoryItemId": _gid("InventoryItem", inventory_item_id),
-                                        "locationId": _gid("Location", location_id),
-                                        "quantity": int(item.get("quantity", 0))}],
-                    }})
-                    if refused := _user_errors(data["inventorySetQuantities"]):
-                        raise ValueError(refused)
-                    result.updated += 1
+                    data = await self._graphql(ctx, client, _STOCK_TARGETS, {
+                        "ids": [_gid("ProductVariant", item["shopify_variant_id"]) for item in batch]})
                 except Exception as exc:
-                    errors.append(stored_line(exc, self.name, f"Item {item.get('sku')}"))
+                    errors.append(stored_line(exc, self.name, "Stock locations"))
+                    continue
+                nodes = data.get("nodes") or []
+                for place, item in enumerate(batch):
+                    target, reason = _stock_target(nodes[place] if place < len(nodes) else None)
+                    if reason:
+                        skip(item, reason)
+                        continue
+                    inventory_item, location = target
+                    try:
+                        data = await self._graphql(ctx, client, _SET_QUANTITIES, {"input": {
+                            "name": "available", "reason": "correction", "ignoreCompareQuantity": True,
+                            "quantities": [{"inventoryItemId": inventory_item, "locationId": location,
+                                            "quantity": int(item.get("quantity", 0))}],
+                        }})
+                        if refused := _user_errors(data["inventorySetQuantities"]):
+                            raise ValueError(refused)
+                        result.updated += 1
+                    except Exception as exc:
+                        errors.append(stored_line(exc, self.name, f"Item {item.get('sku')}"))
 
         result.errors = errors or None
+        result.attention = attention
         log.info(
             "shopify.sync_inventory_out company=%s updated=%d skipped=%d errors=%d",
             ctx.company_id, result.updated, result.skipped, len(errors),
@@ -532,6 +560,23 @@ def _gid(kind: str, value) -> str:
     return f"gid://shopify/{kind}/{value}"
 
 
+def _stock_target(variant: dict | None) -> tuple[tuple[str, str] | None, str | None]:
+    """The (inventory item gid, location gid) a variant's stock is set at, or None and the
+    i18n key of why it cannot be: the variant is gone, Shopify does not track it, or it is
+    stocked at no location or at more than one."""
+    inventory = (variant or {}).get("inventoryItem")
+    if not inventory:
+        return None, "connectors.shopify_stock_variant_gone"
+    if not inventory.get("tracked"):
+        return None, "connectors.shopify_stock_not_tracked"
+    levels = (inventory.get("inventoryLevels") or {}).get("nodes") or []
+    if not levels:
+        return None, "connectors.shopify_stock_no_location"
+    if len(levels) > 1:
+        return None, "connectors.shopify_stock_many_locations"
+    return (inventory["id"], levels[0]["stockedAt"]["id"]), None
+
+
 def _tail(gid) -> int:
     """The numeric id at the end of a Shopify global id."""
     return int(str(gid).rsplit("/", 1)[-1])
@@ -639,6 +684,10 @@ _CUSTOMERS = _Connection("customers", 50, "id legacyResourceId firstName lastNam
     _Nested("Customer", "addressesV2", 1, "phone city country"),
 ))
 
+_STOCK_BATCH = 50
+_STOCK_TARGETS = """query($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on ProductVariant { id inventoryItem { id tracked inventoryLevels(first: 2) { nodes { stockedAt: location { id } } } } } }
+}"""
 _SET_QUANTITIES = """mutation($input: InventorySetQuantitiesInput!) {
   inventorySetQuantities(input: $input) { inventoryAdjustmentGroup { id } userErrors { field message } }
 }"""

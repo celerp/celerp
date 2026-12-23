@@ -50,7 +50,7 @@ async def test_base_sync_invoices_out_raises():
         await Minimal().sync_invoices_out(ctx)
 
 
-# -- Shopify sync_inventory (outbound) --
+# -- Shopify outbound --
 
 _SHOPIFY_GRAPHQL = "https://test-store.myshopify.com/admin/api/2026-10/graphql.json"
 
@@ -70,15 +70,12 @@ def ctx_shopify():
 
 
 def _shopify_store(*, image_refusal: str | None = None):
-    """A respx side effect answering the Admin GraphQL mutations the push sends: stock and
+    """A respx side effect answering the Admin GraphQL mutations the product push sends:
     fields are taken; images are taken (each new one given id 5000 + its place, a sent id
     kept) unless ``image_refusal`` names Shopify's refusal."""
     def reply(request):
         body = _json.loads(request.content)
         query, variables = body["query"], body.get("variables") or {}
-        if "inventorySetQuantities" in query:
-            return httpx.Response(200, json={"data": {"inventorySetQuantities": {
-                "inventoryAdjustmentGroup": {"id": "gid://shopify/InventoryAdjustmentGroup/1"}, "userErrors": []}}})
         if "productUpdate" in query:
             return httpx.Response(200, json={"data": {"productUpdate": {
                 "product": {"id": variables["product"]["id"]}, "userErrors": []}}})
@@ -102,74 +99,10 @@ def _sent(route) -> list[tuple[str, dict]]:
     out = []
     for call in route.calls:
         body = _json.loads(call.request.content)
-        name = next(m for m in ("inventorySetQuantities", "productUpdate", "productVariantsBulkUpdate", "productSet")
+        name = next(m for m in ("productUpdate", "productVariantsBulkUpdate", "productSet")
                     if m in body["query"])
         out.append((name, body.get("variables") or {}))
     return out
-
-
-@pytest.mark.usefixtures("inside_execution")
-@pytest.mark.asyncio
-async def test_shopify_sync_inventory_out_success(shopify, ctx_shopify):
-    items = [
-        {"sku": "A1", "shopify_inventory_item_id": 111, "shopify_location_id": 999, "quantity": 10},
-        {"sku": "A2", "shopify_inventory_item_id": 222, "shopify_location_id": 999, "quantity": 5},
-    ]
-    with patch("celerp.connectors.upsert.list_items_with_external_id", new=AsyncMock(return_value=items)):
-        with respx.mock:
-            route = respx.post(_SHOPIFY_GRAPHQL).mock(side_effect=_shopify_store())
-            result = await shopify.sync_inventory_out(ctx_shopify)
-
-    assert result.updated == 2
-    assert result.entity == SyncEntity.INVENTORY
-    assert result.direction == SyncDirection.OUTBOUND
-    assert result.errors is None
-    quantities = [v["input"]["quantities"][0] for _, v in _sent(route)]
-    assert quantities[0] == {"inventoryItemId": "gid://shopify/InventoryItem/111",
-                             "locationId": "gid://shopify/Location/999", "quantity": 10}
-
-
-@pytest.mark.usefixtures("inside_execution")
-@pytest.mark.asyncio
-async def test_shopify_sync_inventory_out_skips_missing_ids(shopify, ctx_shopify):
-    items = [
-        {"sku": "A1", "shopify_inventory_item_id": None, "shopify_location_id": 999, "quantity": 10},
-        {"sku": "A2", "shopify_inventory_item_id": 222, "shopify_location_id": 999, "quantity": 5},
-    ]
-    with patch("celerp.connectors.upsert.list_items_with_external_id", new=AsyncMock(return_value=items)):
-        with respx.mock:
-            respx.post(_SHOPIFY_GRAPHQL).mock(side_effect=_shopify_store())
-            result = await shopify.sync_inventory_out(ctx_shopify)
-
-    assert result.skipped == 1
-    assert result.updated == 1
-
-
-@pytest.mark.usefixtures("inside_execution")
-@pytest.mark.asyncio
-async def test_shopify_sync_inventory_out_error_accumulation(shopify, ctx_shopify):
-    items = [
-        {"sku": "A1", "shopify_inventory_item_id": 111, "shopify_location_id": 999, "quantity": 10},
-        {"sku": "A2", "shopify_inventory_item_id": 222, "shopify_location_id": 999, "quantity": 5},
-    ]
-    call_count = 0
-    store = _shopify_store()
-
-    async def mock_side_effect(request, **kwargs):
-        nonlocal call_count
-        call_count += 1
-        if call_count == 1:
-            raise httpx.HTTPStatusError("429", request=None, response=httpx.Response(429))
-        return store(request)
-
-    with patch("celerp.connectors.upsert.list_items_with_external_id", new=AsyncMock(return_value=items)):
-        with respx.mock:
-            respx.post(_SHOPIFY_GRAPHQL).mock(side_effect=mock_side_effect)
-            result = await shopify.sync_inventory_out(ctx_shopify)
-
-    # one error, one success - continues past failure
-    assert result.updated == 1
-    assert len(result.errors) == 1
 
 
 # -- Shopify sync_products_out --

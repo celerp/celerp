@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
 
@@ -126,9 +127,11 @@ GQL_CUSTOMERS = [
 ]
 
 
-def _graphql_store(calls: list, *, refuse_tokens=(), inventory_errors=None):
+def _graphql_store(calls: list, *, refuse_tokens=(), inventory_errors=None, stock_nodes=None):
     """A respx side effect answering the Admin GraphQL endpoint for this store. Each call
-    is recorded as (token, query, variables)."""
+    is recorded as (token, query, variables). ``stock_nodes`` maps a variant gid to what
+    Shopify answers for it in a ``nodes`` read (absent: null, the variant is gone);
+    ``inventory_errors`` maps an inventory item gid to Shopify's refusal of its quantity."""
 
     def answer(request: httpx.Request) -> httpx.Response:
         token = request.headers.get("X-Shopify-Access-Token")
@@ -137,10 +140,15 @@ def _graphql_store(calls: list, *, refuse_tokens=(), inventory_errors=None):
         calls.append((token, query, variables))
         if token in refuse_tokens:
             return httpx.Response(401, json={"errors": "[API] Invalid API key or access token"})
+        if "nodes(" in query:
+            return httpx.Response(200, json={"data": {"nodes": [
+                (stock_nodes or {}).get(gid) for gid in variables["ids"]]}})
         if "inventorySetQuantities" in query:
+            item = variables["input"]["quantities"][0]["inventoryItemId"]
+            refused = (inventory_errors or {}).get(item)
             return httpx.Response(200, json={"data": {"inventorySetQuantities": {
-                "inventoryAdjustmentGroup": None if inventory_errors else {"id": "gid://shopify/InventoryAdjustmentGroup/1"},
-                "userErrors": inventory_errors or []}}})
+                "inventoryAdjustmentGroup": None if refused else {"id": "gid://shopify/InventoryAdjustmentGroup/1"},
+                "userErrors": refused or []}}})
         if "products" in query:
             second = bool(variables.get("after"))
             nodes = GQL_PRODUCTS_PAGE_2 if second else GQL_PRODUCTS_PAGE_1
@@ -238,22 +246,99 @@ async def test_graphql_orders_contacts_parity(ctx, monkeypatch):
     assert any("orders" in q for _, q, _ in calls) and any("customers" in q for _, q, _ in calls)
 
 
-@pytest.mark.usefixtures("inside_execution")
-async def test_graphql_inventory_set_user_errors_reported(ctx):
-    items = [{"sku": "A1", "shopify_variant_id": 1011, "shopify_inventory_item_id": 3011,
-              "shopify_location_id": 999, "quantity": 10}]
-    errors = [{"field": ["input", "quantities", "0", "quantity"], "message": "Quantity exceeds the maximum",
-               "code": "INVALID_QUANTITY"}]
-    calls: list = []
-    with patch("celerp.connectors.upsert.list_items_with_external_id", new=AsyncMock(return_value=items)):
+def _stock_row(n: int, quantity: int, *, variant: int | None = None, sku: str | None = None) -> dict:
+    """An outbound row as the stock push receives it, built by its one producer from an
+    item linked to Shopify product 100+n, variant ``variant`` (none: linked without one)."""
+    from celerp_inventory.services import _outbound_row
+    link = {"product_id": str(100 + n), "sync_enabled": True}
+    if variant is not None:
+        link["variant_id"] = str(variant)
+    item = SimpleNamespace(entity_id=f"item:{n}", state={
+        "sku": sku or f"A{n}", "name": f"Mug {n}", "quantity": quantity, "external_links": {"shopify": link}})
+    return _outbound_row(item, "shopify", float(quantity), 1)
+
+
+def _variant(n: int, *, tracked=True, locations=(999,)) -> dict:
+    return {"id": _gid("ProductVariant", n), "inventoryItem": {
+        "id": _gid("InventoryItem", 3000 + n), "tracked": tracked,
+        "inventoryLevels": {"nodes": [{"stockedAt": {"id": _gid("Location", loc)}} for loc in locations]}}}
+
+
+async def _push_stock(ctx, rows, calls, **store):
+    with patch("celerp.connectors.upsert.list_items_with_external_id", new=AsyncMock(return_value=rows)):
         with respx.mock(assert_all_called=False) as mock:
-            mock.post(GRAPHQL).mock(side_effect=_graphql_store(calls, inventory_errors=errors))
-            result = await ShopifyConnector.sync_inventory_out.__wrapped__(ShopifyConnector(), ctx)
+            mock.post(GRAPHQL).mock(side_effect=_graphql_store(calls, **store))
+            return await ShopifyConnector.sync_inventory_out.__wrapped__(ShopifyConnector(), ctx)
+
+
+def _quantities_sent(calls) -> list[dict]:
+    return [v["input"]["quantities"][0] for _, q, v in calls if "inventorySetQuantities" in q]
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_stock_push_sets_each_linked_item_at_its_one_location(ctx):
+    rows = [_stock_row(1, 10, variant=11), _stock_row(2, 5, variant=12)]
+    calls: list = []
+    result = await _push_stock(ctx, rows, calls, stock_nodes={
+        _gid("ProductVariant", 11): _variant(11), _gid("ProductVariant", 12): _variant(12, locations=(998,))})
 
     assert result.entity == SyncEntity.INVENTORY and result.direction == SyncDirection.OUTBOUND
-    assert any("inventorySetQuantities" in q for _, q, _ in calls)
-    assert result.updated == 0
-    assert result.errors and any("A1" in e and "Quantity exceeds the maximum" in e for e in result.errors)
+    assert result.updated == 2 and result.skipped == 0
+    assert result.errors is None and result.attention == []
+    assert _quantities_sent(calls) == [
+        {"inventoryItemId": _gid("InventoryItem", 3011), "locationId": _gid("Location", 999), "quantity": 10},
+        {"inventoryItemId": _gid("InventoryItem", 3012), "locationId": _gid("Location", 998), "quantity": 5}]
+    reads = [v["ids"] for _, q, v in calls if "nodes(" in q]
+    assert reads == [[_gid("ProductVariant", 11), _gid("ProductVariant", 12)]]
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_stock_push_reports_each_skipped_item_with_its_reason(ctx):
+    rows = [_stock_row(1, 10), _stock_row(2, 4, variant=12), _stock_row(3, 4, variant=13),
+            _stock_row(4, 4, variant=14), _stock_row(5, 4, variant=15)]
+    calls: list = []
+    result = await _push_stock(ctx, rows, calls, stock_nodes={
+        _gid("ProductVariant", 13): _variant(13, tracked=False),
+        _gid("ProductVariant", 14): _variant(14, locations=()),
+        _gid("ProductVariant", 15): _variant(15, locations=(998, 999))})
+
+    assert result.updated == 0 and result.skipped == 5 and result.errors is None
+    assert _quantities_sent(calls) == []
+    assert [(e["id"], e["label"], e["kind"]) for e in result.attention] == [
+        (f"item:{n}", f"Mug {n}", "stock") for n in range(1, 6)]
+    reasons = [e["reason"] for e in result.attention]
+    assert "not to one of its variants" in reasons[0]
+    assert "no longer exists" in reasons[1]
+    assert "does not track stock" in reasons[2]
+    assert "at any location" in reasons[3]
+    assert "more than one location" in reasons[4]
+    assert all("Shopify" in r and "{" not in r for r in reasons)
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_graphql_inventory_set_user_errors_reported(ctx):
+    rows = [_stock_row(1, 10, variant=11), _stock_row(2, 5, variant=12)]
+    refusal = [{"field": ["input", "quantities", "0", "quantity"], "message": "Quantity exceeds the maximum",
+                "code": "INVALID_QUANTITY"}]
+    calls: list = []
+    result = await _push_stock(ctx, rows, calls, inventory_errors={_gid("InventoryItem", 3011): refusal},
+                               stock_nodes={_gid("ProductVariant", 11): _variant(11),
+                                            _gid("ProductVariant", 12): _variant(12)})
+
+    assert len(_quantities_sent(calls)) == 2
+    assert result.updated == 1
+    assert result.errors and len(result.errors) == 1
+    assert "A1" in result.errors[0] and "Quantity exceeds the maximum" in result.errors[0]
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_stock_push_names_a_failed_location_read_and_sends_nothing(ctx):
+    calls: list = []
+    with patch("celerp.connectors.relay_token.fetch_context", new=AsyncMock(return_value=None)):
+        result = await _push_stock(ctx, [_stock_row(1, 10, variant=11)], calls, refuse_tokens=("shpat_old",))
+
+    assert result.updated == 0 and _quantities_sent(calls) == []
+    assert result.errors and len(result.errors) == 1 and RECONNECT in result.errors[0]
 
 
 async def test_graphql_401_refetches_token_once(ctx, monkeypatch):
