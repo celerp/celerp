@@ -3,7 +3,7 @@
 "use strict";
 const { parseShopifyLinkUrl, shopifyLinkFromArgs } = require("../shopify-link-protocol");
 
-// A store link code: ten Crockford base32 characters, shown as XXXX-XXXX-XX.
+// A store link code: ten Crockford base32 characters, shown in groups of four, four and two (ABCD-EFGH-JK).
 const code = "7KQ2-M9XZ-4H";
 
 test("a canonical store link opens with its code", () => {
