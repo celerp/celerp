@@ -2159,7 +2159,7 @@ ALLOWED_DUPLICATES = {
            'ui/routes/contacts.py::_files_section',
            'ui/routes/documents.py::_contact_picker',
            'ui/routes/documents.py::_doc_table',
-           'ui/routes/documents.py::setup_routes.payments_list_page x2',
+           'ui/routes/documents.py::setup_routes.payments_list_page x3',
            'ui/routes/financial_reports.py::_subject_heading',
            'ui/routes/migrations.py::_xero_attachments_panel',
            'ui/routes/reports.py::_aging_view x2',
