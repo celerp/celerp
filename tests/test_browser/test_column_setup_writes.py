@@ -101,6 +101,33 @@ def test_a_browser_copy_with_one_bad_value_moves_its_good_values(page, ui_server
     assert page.evaluate("ks => ks.map(k => localStorage.getItem(k))", list(keys)) == [None, None]
 
 
+def test_a_browser_copy_is_moved_once(page, ui_server, inventory_key, api):
+    """The move of an older browser copy runs on the first load only: it clears the copy, so the
+    next load sends no keep-saved write and shows the server's setup."""
+    keys = {"celerp_cols_inventory": f'{{"{inventory_key}": false}}',
+            "celerp_col_order_inventory": f'["{inventory_key}"]',
+            "celerp_col_widths_inventory": f'{{"{inventory_key}": "120px"}}'}
+    column = page.locator(f'#data-table thead th[data-key="{inventory_key}"]')
+    assert column.is_visible()  # shown by default: the copy hides it
+    _browser_copy(page, keys)
+    moves: list[str] = []
+    page.on("request", lambda r: moves.append(r.url) if "/column-prefs/keep-saved" in r.url else None)
+    page.reload(wait_until="load")
+    layout = saved_column_layout(api, "inventory", lambda l: {"vis", "order", "widths"} <= set(l))
+    assert layout == {"vis": {inventory_key: False}, "order": [inventory_key], "widths": {inventory_key: "120px"}}
+    page.wait_for_timeout(300)
+    assert len(moves) == 3
+    assert page.evaluate("ks => ks.map(k => localStorage.getItem(k))", list(keys)) == [None] * 3
+
+    moves.clear()
+    page.reload(wait_until="load")
+    htmx_idle(page)
+    page.wait_for_timeout(500)
+    assert moves == []
+    assert page.evaluate("ks => ks.map(k => localStorage.getItem(k))", list(keys)) == [None] * 3
+    assert not column.is_visible()
+
+
 def test_a_browser_copy_never_replaces_a_part_the_user_has_saved(page, ui_server, inventory_key, api):
     # Saved through the page's own route, as a change on another device of this server would be.
     assert page.evaluate("""k => celerpFetch('/column-prefs', {method: 'POST', headers: {'Content-Type': 'application/json'},
