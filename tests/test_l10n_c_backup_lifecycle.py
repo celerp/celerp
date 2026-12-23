@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import text
 
 from celerp.compliance import operations
+from celerp.compliance.returns import RECORD_REFUSED
 from celerp.services.business_time import business_today
 from company_backup_support import download, read, restore, settle
 from l10n_b_support import ui
@@ -3852,8 +3853,19 @@ async def test_every_record_refusal_is_answered_on_the_return_page(
             r = await post(real_client, company, f"{path}/record", _recording(await _shown(real_client, company, path),
                                                                             "REC-9", **target))
             assert _refused_key(r, key), r.text[:300]
-        page = (await ui(company, "GET", _page(path))).text
-        assert _form_of(page) is None, "the page offers a record form the writer refuses"
+        form = _form_of((await ui(company, "GET", _page(path))).text)
+        held = (await _shown(real_client, company, path)).get("filed")
+        if key not in RECORD_REFUSED or not held:
+            assert form is None, "the page offers a record form the writer refuses"
+            return
+        # Another submission is refused, a correction of the held one is not: the page offers
+        # the form for the held submissions only, and the form as rendered records.
+        assert form and 'value="new"' not in form, "the page hides the correction or offers another submission"
+        cid = company["company_id"]
+        r = await _record_page(company, path, _entered(_fields(form), "PRIOR-0", target=held["submission"],
+                                                       submitted_on=held["date"], acknowledgement="ACK-7"))
+        assert r.status_code == 200 and _said(r, "tax_return.record_updated"), (r.status_code, r.text[:300])
+        assert _holds(await _storage(real_engine, cid, path), "ACK-7"), "the correction was not recorded"
         return
 
     if key in _NEVER_BUILT:

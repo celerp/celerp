@@ -173,9 +173,11 @@ def _recovery_panel(ret: dict, cur: str = "", typed: dict | None = None) -> FT |
     or Amend (``_actions``), records here any submission made elsewhere (``_record_form``, with
     what a refused record carried kept as ``typed``), and records the answer to an
     unanswered one in Operations first: nothing more is recorded while the authority has not
-    answered, nor while the return stands refused for a reason a record is refused for too
-    (``RECORD_REFUSED``: the page's next step names what to do instead). Each submission the return holds is listed as stored (``_history``) with its own
-    answer: ``recovery.submissions`` ends with one position per held submission, in the same order."""
+    answered. While the return stands refused for a reason another submission is refused for too
+    (``RECORD_REFUSED``: the page's next step names what to do instead), the form only corrects
+    a submission it holds (``correcting``), and is not offered when it holds none. Each submission
+    the return holds is listed as stored (``_history``) with its own answer:
+    ``recovery.submissions`` ends with one position per held submission, in the same order."""
     recovery = ret.get("recovery")
     if not recovery:
         return ""
@@ -183,15 +185,19 @@ def _recovery_panel(ret: dict, cur: str = "", typed: dict | None = None) -> FT |
                  else t("tax_return.recovery_restored", day=recovery["day"]))
     held = [s for s in (ret.get("filed") or {}, *(ret.get("amendments") or [])) if s]
     sent = recovery.get("submissions") or []
+    answers = sent[len(sent) - len(held):]
     waiting = (ret.get("authority") or {}).get("state") in OPEN_STATES
     closed = (ret.get("refusal") or {}).get("message_key") in RECORD_REFUSED
+    correcting = [{"submission": s["submission"], "reference": _reference(s, a),
+                   "acknowledgement": (s.get("external") or {}).get("acknowledgement"), "day": s.get("date"),
+                   "outcome": a["state"]} for s, a in zip(held, answers)] if closed else None
     return Div(
         P(explained, cls="hint"),
-        _history(held, sent[len(sent) - len(held):], cur) if held
+        _history(held, answers, cur) if held
         else P(t("tax_return.recovery_none"), cls="empty-state-msg"),
         Div(P(t("tax_return.record_waiting"), cls="hint"),
             A(t("tax_return.recovery_unanswered"), href=safe_url(f"{OPERATIONS_PATH}?state=outcome_unknown")))
-        if waiting else "" if closed else _record_form(ret, typed),
+        if waiting else "" if correcting == [] else _record_form(ret, typed, correcting),
         cls="warning-banner")
 
 
@@ -244,7 +250,7 @@ def _box_row(box: dict) -> FT:
               data_box_row="", cls="data-row")
 
 
-def _record_form(ret: dict, typed: dict | None = None) -> FT:
+def _record_form(ret: dict, typed: dict | None = None, correcting: list[dict] | None = None) -> FT:
     """Record a submission made with the tax authority elsewhere: a filing while the return does
     not stand as submitted (``ret["submitted"]``, whatever was attempted before), else an
     amendment of its accepted submission (``recovery.accepted``), under the fingerprint of the
@@ -258,13 +264,14 @@ def _record_form(ret: dict, typed: dict | None = None) -> FT:
     sent as is kept too: its kind, the submission it amends and the one it was said to be
     (``target``), never recomputed from the return as it stands now. When the return holds the
     submission it states, the form says so and records under it (``identified``); when it may be
-    one of several, or differs from one as sent, the person chooses (``choices``)."""
+    one of several, or differs from one as sent, the person chooses (``choices``). A form that
+    may only correct (``correcting``: the held submissions) asks which one, never another."""
     path = _return_path(ret["type"], ret["period"])
     recovery = ret["recovery"]
     kept = typed or {}
     kind = kept.get("kind") or ("amended" if ret.get("submitted") else "filed")
     amends = kept.get("amends") if kept.get("kind") else recovery.get("accepted")
-    choices = kept.get("choices") or []
+    choices = kept.get("choices") or ([] if kept.get("target") else correcting or [])
     answers = [(s, display_enum(s, "statutory_operation")) for s in SUBMITTED]
     head = Thead(Tr(Th(t("tax_return.th_box")), Th(t("th.label")), Th(t("tax_return.th_base"), cls=NUM),
                     Th(t("tax_return.th_tax"), cls=NUM), Th("")))
@@ -277,7 +284,7 @@ def _record_form(ret: dict, typed: dict | None = None) -> FT:
         Input(type="hidden", name="amends", value=amends or "") if kind == "amended" else "",
         P(t("tax_return.err_record_existing"), cls="flash flash--warning") if kept.get("identified") else "",
         Input(type="hidden", name="target", value=kept["target"]) if kept.get("target") and not choices else "",
-        _record_choice(choices) if choices else "",
+        _record_choice(choices, another=correcting is None) if choices else "",
         Input(type="hidden", name="digest", value=ret.get("digest") or ""),
         Label(t("tax_return.record_submitted_on"), Input(type="date", name="submitted_on", required=True,
                                                          value=kept.get("submitted_on") or "", cls="form-input")),
@@ -301,8 +308,8 @@ def _record_form(ret: dict, typed: dict | None = None) -> FT:
         open=typed is not None)
 
 
-def _record_choice(held: list[dict]) -> FT:
-    """Which submission a record is: one of the held ones the refusal named, or another."""
+def _record_choice(held: list[dict], another: bool = True) -> FT:
+    """Which submission a record is: one of the held ones named, or (``another``) another."""
     def option(value: str, text: str) -> FT:
         return Label(Input(type="radio", name="target", value=value, required=True), " ", text)
     return Fieldset(Legend(t("tax_return.record_choice")),
@@ -310,7 +317,7 @@ def _record_choice(held: list[dict]) -> FT:
                         [str(h[k]) for k in ("reference", "acknowledgement", "day") if h.get(k)]
                         + ([display_enum(h["outcome"], "statutory_operation")] if h.get("outcome") else [])))
                       for h in held],
-                    option("new", t("tax_return.record_another")), cls="form-stack")
+                    option("new", t("tax_return.record_another")) if another else "", cls="form-stack")
 
 
 def _boxes(ret: dict, cur: str, box: dict | None) -> FT:
