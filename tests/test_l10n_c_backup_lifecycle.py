@@ -4228,3 +4228,407 @@ async def test_the_page_asks_which_submission_a_held_acknowledgement_belongs_to(
     after = await _storage(real_engine, cid, path)
     assert _held_events(after) == _held_events(before), "a statutory submission was written"
     assert _stored_submission(after, original)["external"]["reference"] == "REC-9"
+
+
+# Every selection mode resolves a record against the same identity: a record named as another
+# submission (``target`` new) that the return already holds converges on it, and a record named
+# as a held submission never takes on the reference and acknowledgement another one is known by.
+# Each held history is recorded through the return page's requests; each cell states the record
+# (reference, acknowledgement, the held submission whose other facts it repeats, and its target:
+# "new", the index of a held submission, or none) and the expected answer: "same:<i>" (no
+# statutory submission written, the receipt or correction names held submission i), "new"
+# (exactly one written), "refused" (409, nothing written) or "not new" (nothing written, whether
+# refused or converged).
+_SELECTION_HELD = {
+    "one without ack": [("REC-1", None, "accepted")],
+    "one with ack": [("REC-1", "ACK-1", "accepted")],
+    "amendment without ack": [("REC-0", "ACK-0", "accepted"), ("REC-1", None, "accepted")],
+    "amendment with ack": [("REC-0", "ACK-0", "accepted"), ("REC-1", "ACK-1", "accepted")],
+    "shared reference": [("REC-1", "ACK-1", "accepted"), ("REC-1", "ACK-2", "accepted")],
+    "two references": [("REC-1", "ACK-1", "accepted"), ("REC-2", "ACK-2", "accepted")],
+    "replaced rejected filing": [("REC-1", None, "rejected"), ("REC-2", None, "accepted")],
+    "rejected amendment": [("REC-1", None, "accepted"), ("REC-2", None, "rejected")],
+}
+_SELECTION_CELLS = {
+    "identical without ack named new": ("one without ack", "REC-1", None, 0, "new", "same:0"),
+    "identical with ack omitted named new": ("one with ack", "REC-1", None, 0, "new", "same:0"),
+    "identical with ack named new": ("one with ack", "REC-1", "ACK-1", 0, "new", "same:0"),
+    "identical amendment without ack named new": ("amendment without ack", "REC-1", None, 1, "new", "same:1"),
+    "identical amendment with ack omitted named new": ("amendment with ack", "REC-1", None, 1, "new", "same:1"),
+    "two plausible matches named new": ("shared reference", "REC-1", None, 1, "new", "not new"),
+    "two plausible matches unnamed": ("shared reference", "REC-1", None, 1, None, "refused"),
+    "held ack under another reference named new": ("one with ack", "REC-2", "ACK-1", 0, "new", "not new"),
+    "distinct amendment sharing a reference named new": ("one with ack", "REC-1", "ACK-2", 0, "new", "new"),
+    "other figures without ack named new": ("one without ack", "REC-1", None, None, "new", "new"),
+    "A named with B's reference and ack": ("two references", "REC-2", "ACK-2", 0, 0, "refused"),
+    "A named with B's ack": ("two references", "REC-1", "ACK-2", 0, 0, "refused"),
+    "A named with B's reference, own ack kept": ("two references", "REC-2", None, 0, 0, "same:0"),
+    "incomplete record enriched": ("one without ack", "REC-1", "ACK-1", 0, 0, "same:0"),
+    "replaced rejected filing named new": ("replaced rejected filing", "REC-1", None, 0, "new", "same:0"),
+    "rejected amendment named new": ("rejected amendment", "REC-2", None, 1, "new", "same:1"),
+}
+_RESTORED_CELLS = ("identical amendment without ack named new", "identical amendment with ack omitted named new",
+                   "A named with B's reference and ack", "rejected amendment named new")
+# A return module that sends returns ends a rejected submission at a restore (it comes back as
+# never filed), so a rejected amendment is restored as held only where the module files by hand.
+_SELECTION_GRID = [(country, cell, restored) for country in ("zzES", "zzPH") for cell in _SELECTION_CELLS
+                   for restored in ((False, True) if cell in _RESTORED_CELLS else (False,))
+                   if not (restored and country == "zzES" and cell == "rejected amendment named new")]
+
+
+async def _selection_history(real_client, company, path: str, held: str) -> list[str]:
+    """The return given the held history ``held`` by records; the ids of its submissions."""
+    await _prepared_at(real_client, company, path)
+    return [await _recorded(real_client, company, path, ref, outcome=outcome,
+                            **({"acknowledgement": ack} if ack else {}))
+            for ref, ack, outcome in _SELECTION_HELD[held]]
+
+
+@pytest.mark.parametrize("country,cell,restored", _SELECTION_GRID,
+                         ids=[f"{c}-{x}{'-restored twice' if r else ''}" for c, x, r in _SELECTION_GRID])
+async def test_every_selection_mode_resolves_a_record_by_the_same_identity(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country, cell, restored):
+    """A record of a submission the return holds, named as another one, converges on the held one
+    (after a portable restore of a portable restore as well), whether or not it repeats the held
+    acknowledgement; a record naming one held submission with the reference and acknowledgement
+    of another is refused with nothing written; a correction that keeps the submission's own
+    acknowledgement, or adds one it lacked, updates it in place; a genuinely distinct
+    submission (its own acknowledgement, or other figures) named new is recorded as the next."""
+    held_as, ref, ack, like, target, expected = _SELECTION_CELLS[cell]
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    held = await _selection_history(real_client, company, path, held_as)
+    if restored:
+        for _ in range(2):
+            company = await _return_copy(real_engine, real_client, company, country=country)
+    cid = company["company_id"]
+    shown = await _shown(real_client, company, path)
+    before = await _storage(real_engine, cid, path)
+    kinds = {k: t.removeprefix("tax_return.") for t, k in _held_events(before)}
+    facts = {"boxes": _stated(shown, 7)} if like is None else {} if expected == "new" else {
+        "kind": kinds[held[like]], "outcome": _SELECTION_HELD[held_as][like][2],
+        **({"amends": _stored_submission(before, held[like])["external"]["amends"]} if kinds[held[like]] == "amended" else {})}
+    body = _recording(shown, ref, **facts, **({"acknowledgement": ack} if ack else {}),
+                      **({} if target is None else {"target": "new" if target == "new" else held[target]}))
+    r = await post(real_client, company, f"{path}/record", body)
+    after = await _storage(real_engine, cid, path)
+    added = [e for e in _held_events(after) if e not in _held_events(before)]
+    assert after["events"][:len(before["events"])] == before["events"], "earlier events rewritten"
+    assert (after["sends"], after["journal"]) == (before["sends"], before["journal"]), "something was sent or posted"
+    if expected == "new":
+        assert r.status_code == 200 and r.json()["result"] == "new", r.text[:300]
+        assert len(added) == 1, added
+        return
+    assert added == [], ("another statutory submission was written", r.status_code, r.text[:200], added)
+    if expected == "not new":
+        assert r.status_code in (200, 409), r.text[:300]
+        if r.status_code == 409:
+            assert after == before, "a refused record wrote"
+        return
+    if expected == "refused":
+        assert r.status_code == 409 and not _refused_key(r, "tax_return.err_unanswered"), r.text[:300]
+        assert after == before, "a refused record wrote"
+        return
+    which = held[int(expected.removeprefix("same:"))]
+    assert r.status_code == 200 and r.json().get("result") in ("unchanged", "updated"), (
+        r.status_code, r.json().get("result"), r.text[:300])
+    [receipt] = [d for t, _, d in after["events"][len(before["events"]):] if t == "tax_return.record_reconciled"]
+    assert receipt["submission"] == which, (receipt, which)
+    assert {o[0] for o in after["operations"]} == {o[0] for o in before["operations"]}, "another operation"
+    if cell == "A named with B's reference, own ack kept":
+        external = _stored_submission(after, which)["external"]
+        assert (external["reference"], external["acknowledgement"]) == ("REC-2", "ACK-1"), external
+    elif cell == "incomplete record enriched":
+        assert _stored_submission(after, which)["external"]["acknowledgement"] == "ACK-1"
+    else:
+        assert r.json()["result"] == "unchanged", r.json()["result"]
+        assert after["state"] == before["state"], "the return changed"
+
+
+@pytest.mark.parametrize("country", ["zzES", "zzPH"])
+async def test_the_same_submission_named_new_twice_at_once_stands_once(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country):
+    """A held submission recorded again twice at the same moment, each request naming it as
+    another submission: neither writes a statutory submission, and neither is refused as
+    another submission of the return; at least one converges on the held one."""
+    import asyncio
+
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    [held] = await _selection_history(real_client, company, path, "one without ack")
+    cid = company["company_id"]
+    shown = await _shown(real_client, company, path)
+    before = await _storage(real_engine, cid, path)
+    bodies = [_recording(shown, "REC-1", kind="filed", target="new") for _ in range(2)]
+    responses = await asyncio.gather(*(post(real_client, company, f"{path}/record", b) for b in bodies))
+    after = await _storage(real_engine, cid, path)
+    assert _held_events(after) == _held_events(before), (
+        "another statutory submission was written", [(r.status_code, r.text[:120]) for r in responses])
+    answers = [(r.status_code, r.text[:200]) for r in responses]
+    assert 200 in [r.status_code for r in responses], answers
+    assert not [r for r in responses if _refused_key(r, "tax_return.err_overlap")], answers
+
+
+# One authority answer per submission, whichever door writes it: the Operations outcome action
+# settles an operation whose answer never came; a human-recorded return's terminal answer is
+# corrected only where the return's own lineage, period lock and external facts move with it.
+_OUTCOME_LINEAGE = {
+    "rejected original corrected to accepted": ([("REC-1", "rejected")], 0, "accepted"),
+    "accepted original corrected to rejected": ([("REC-1", "accepted")], 0, "rejected"),
+    "superseded original corrected": ([("REC-1", "rejected"), ("REC-2", "accepted")], 0, "accepted"),
+    "original under a later amendment corrected": ([("REC-1", "accepted"), ("REC-2", "accepted")], 0, "rejected"),
+}
+_OUTCOME_ROUTES = [(case, route) for case in _OUTCOME_LINEAGE for route in ("local", "full recovery")] + [
+    ("rejected original corrected to accepted", "portable restore")]
+
+
+def _operation_of(storage: dict, submission: str) -> str | None:
+    return next(d.get("operation_id") for t, k, d in storage["events"] if t in _SUBMITTED_EVENTS and k == submission)
+
+
+def _newest_state(storage: dict, operation: str) -> str | None:
+    return ([o[2] for o in storage["operations"] if o[0] == operation] or [None])[-1]
+
+
+async def _full_recovery(real_engine, company) -> dict:
+    from test_system_recovery_exact import released_migration_history
+
+    from celerp.services import backup_export, backup_import
+
+    with released_migration_history():
+        source = await backup_export.export_full()
+        try:
+            result = await backup_import.run_recovery(source)
+            assert result.ok is True, result.error
+        finally:
+            source.unlink(missing_ok=True)
+    return await _as(real_engine, company, company["company_id"])
+
+
+@pytest.mark.parametrize("case,route", _OUTCOME_ROUTES, ids=[f"{c}-{r}" for c, r in _OUTCOME_ROUTES])
+async def test_the_operations_outcome_action_never_rewrites_a_recorded_return_s_history(
+        tmp_path, monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority, case, route):
+    """A return recorded as submitted elsewhere on a module with a return transport (its
+    operation opens at the stated answer), then its answer changed from the Operations outcome
+    action, in the company that recorded it, after a full recovery and after a portable restore:
+    either the action is refused with nothing written, or the operation's answer, the recorded
+    submission's outcome, where the return stands, its effective accepted submission and the
+    period lock all agree afterwards. An answer changed on a submission a later one replaced,
+    or under a later amendment, is always refused."""
+    history, at, answer = _OUTCOME_LINEAGE[case]
+    path, end = RETURN, _IDENTITY[RETURN][3]
+    if route == "full recovery":
+        from test_system_recovery_exact import _Recovery, _set_enabled
+        _set_enabled(["celerp-inventory"])
+        (tmp_path / "installation").mkdir()
+        _Recovery(tmp_path / "installation", monkeypatch, real_database=True)
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    await _prepared_at(real_client, company, path)
+    held = [await _recorded(real_client, company, path, ref, outcome=outcome) for ref, outcome in history]
+    operation = _operation_of(await _storage(real_engine, company["company_id"], path), held[at])
+    assert operation, "the recorded submission opened no operation"
+    if route == "full recovery":
+        company = await _full_recovery(real_engine, company)
+    elif route == "portable restore":
+        company = await _return_copy(real_engine, real_client, company, country="zzES")
+    cid = company["company_id"]
+    before = await _storage(real_engine, cid, path)
+    r = await post(real_client, company, f"/compliance/operations/{operation}/outcome",
+                   {"state": answer, "reference": history[at][0]})
+    after = await _storage(real_engine, cid, path)
+    assert (after["sends"], after["journal"]) == (before["sends"], before["journal"]), "something was sent or posted"
+    assert _held_events(after) == _held_events(before), "another statutory submission was written"
+    if r.status_code != 200 or len(history) > 1:
+        assert r.status_code in (404, 409), r.text[:300]
+        assert after == before, "a refused outcome wrote"
+        return
+    stored = _stored_submission(after, held[at])
+    view = await _shown(real_client, company, path)
+    accepted = held[at] if answer == "accepted" else None
+    assert (_newest_state(after, operation), stored["external"]["outcome"], (view["authority"] or {}).get("state"),
+            view["recovery"]["accepted"]) == (answer, answer, answer, accepted), (
+        "the operation and the recorded submission disagree", after["operations"][-1:], stored["external"])
+    assert after["lock"] == (end if answer == "accepted" else before["lock"]), (before["lock"], after["lock"])
+
+
+@pytest.mark.parametrize("case", list(_OUTCOME_LINEAGE))
+async def test_a_recorded_return_s_answer_is_corrected_on_the_return_with_its_operation_and_lock(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, case):
+    """The same corrections recorded on the return page (named, under the review shown): a
+    correction lineage allows moves the operation's answer, the recorded outcome, the effective
+    submission and (accepted original) the period lock together, never moving the lock back;
+    one on a replaced original or under a later amendment is refused with nothing written; the
+    same correction recorded again is a receipt with no other operation row."""
+    history, at, answer = _OUTCOME_LINEAGE[case]
+    path, end = RETURN, _IDENTITY[RETURN][3]
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    cid = company["company_id"]
+    await _prepared_at(real_client, company, path)
+    held = [await _recorded(real_client, company, path, ref, outcome=outcome) for ref, outcome in history]
+    before = await _storage(real_engine, cid, path)
+    operation = _operation_of(before, held[at])
+    body = _recording(await _shown(real_client, company, path), history[at][0], kind="filed", outcome=answer,
+                      target=held[at])
+    r = await post(real_client, company, f"{path}/record", body)
+    after = await _storage(real_engine, cid, path)
+    assert _held_events(after) == _held_events(before), "another statutory submission was written"
+    if len(history) > 1:
+        assert _refused_key(r, "tax_return.err_record_lineage"), r.text[:300]
+        assert after == before, "a refused correction wrote"
+        return
+    assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+    view = await _shown(real_client, company, path)
+    accepted = held[at] if answer == "accepted" else None
+    assert (_newest_state(after, operation), _stored_submission(after, held[at])["external"]["outcome"],
+            view["authority"]["state"], view["recovery"]["accepted"]) == (answer, answer, answer, accepted)
+    assert after["lock"] == (end if answer == "accepted" else before["lock"]), (before["lock"], after["lock"])
+    again = _recording(view, history[at][0], kind="filed", outcome=answer, target=held[at])
+    r = await post(real_client, company, f"{path}/record", again)
+    assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
+    _converged(after, await _storage(real_engine, cid, path), again["idempotency_key"], held[at])
+
+
+async def _unanswered_copy(real_engine, real_client) -> tuple[dict, str, str]:
+    """A filing sent from a company, restored as a copy before the authority answered: the copy,
+    the filing's id and the operation the copy carries it as, waiting for its answer."""
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    await _prepared_at(real_client, company, RETURN)
+    body, r = await _submission(real_client, company, "file", RETURN,
+                                reconciled=(await _recovery(real_client, company, RETURN))["fingerprint"])
+    assert r.status_code == 200, r.text[:300]
+    company = await _return_copy(real_engine, real_client, company, country="zzES")
+    [(operation, state)] = [(o[0], o[2]) for o in await _ops(real_engine, company["company_id"])]
+    assert state == "outcome_unknown", state
+    return company, SUBMISSION + body["idempotency_key"], operation
+
+
+async def _manager(real_engine, company) -> dict:
+    """``company`` as a person who manages the accounts but not the company's settings."""
+    async with maker(real_engine)() as s:
+        await s.execute(text("UPDATE user_companies SET role='manager' WHERE company_id=:c"),
+                        {"c": company["company_id"]})
+        await s.commit()
+        tok = await make_authed_token(s, str(company["user_id"]), str(company["company_id"]), "manager")
+    return {**company, "tok": tok, "headers": {"Authorization": f"Bearer {tok}"}}
+
+
+@pytest.mark.parametrize("case", ["settled", "settled twice", "manager", "hook fails"])
+async def test_an_unanswered_operation_is_settled_once_from_operations_as_a_filing_answer(
+        monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority, case):
+    """An operation a restore carried waiting for the authority's answer, settled from the
+    Operations outcome action by a person who may: the operation, where the return stands, its
+    effective accepted filing and the period lock agree, nothing is sent; settled again it is
+    refused with nothing written; a person who may not manage the company's settings is refused
+    (from Operations and from the return page) with nothing written; a lifecycle hook that fails
+    leaves nothing of the answer."""
+    from celerp.compliance import scheduler
+
+    company, held, operation = await _unanswered_copy(real_engine, real_client)
+    cid, end = company["company_id"], _IDENTITY[RETURN][3]
+    before = await _storage(real_engine, cid, RETURN)
+    answer = {"state": "accepted", "reference": "ES-AUTH-1"}
+    if case == "manager":
+        manager = await _manager(real_engine, company)
+        r = await post(real_client, manager, f"/compliance/operations/{operation}/outcome", answer)
+        assert r.status_code == 403, r.text[:300]
+        r = await post(real_client, manager, f"{RETURN}/record",
+                       _recording(await _shown(real_client, company, RETURN), "ES-AUTH-1", target=held))
+        assert r.status_code == 403, r.text[:300]
+        assert await _storage(real_engine, cid, RETURN) == before, "a refused answer wrote"
+        return
+    if case == "hook fails":
+        monkeypatch.setattr(scheduler, "fire_lifecycle", AsyncMock(return_value=["a hook failed"]))
+        r = await post(real_client, company, f"/compliance/operations/{operation}/outcome", answer)
+        assert r.status_code == 503, r.text[:300]
+        assert await _storage(real_engine, cid, RETURN) == before, "a failed answer was kept"
+        r = await post(real_client, company, f"{RETURN}/record",
+                       _recording(await _shown(real_client, company, RETURN), "ES-AUTH-1", target=held))
+        assert r.status_code == 503, r.text[:300]
+        assert await _storage(real_engine, cid, RETURN) == before, "a failed answer was kept"
+        return
+    r = await post(real_client, company, f"/compliance/operations/{operation}/outcome", answer)
+    assert r.status_code == 200, r.text[:300]
+    after = await _storage(real_engine, cid, RETURN)
+    view = await _shown(real_client, company, RETURN)
+    assert (_newest_state(after, operation), view["authority"]["state"], view["recovery"]["accepted"]) == (
+        "accepted", "accepted", held), (after["operations"][-1:], view["authority"], view["recovery"])
+    assert (after["sends"], after["journal"], _held_events(after)) == (
+        before["sends"], before["journal"], _held_events(before))
+    assert after["lock"] == end, ("an accepted original left the period unlocked", before["lock"], after["lock"])
+    if case == "settled twice":
+        r = await post(real_client, company, f"/compliance/operations/{operation}/outcome", answer)
+        assert r.status_code == 409, r.text[:300]
+        assert await _storage(real_engine, cid, RETURN) == after, "a repeated answer wrote"
+
+
+# An amendment sent from here cites the submissions before it to the module: the acknowledgement
+# a person recorded is what tells apart submissions that share the authority's reference.
+@pytest.mark.parametrize("writer", ["transport", "hand"])
+@pytest.mark.parametrize("case", ["as recorded", "acknowledgement corrected then restored", "newest rejected"])
+async def test_an_amendment_sent_cites_its_predecessor_by_the_acknowledgement_recorded(
+        monkeypatch, code_config, real_engine, real_client, zz_modules, data_dir, _authority, case, writer):
+    """An accepted original and two amendments sharing a reference with acknowledgements of
+    their own, recorded while the module sends returns (each with its operation) or files by
+    hand (none), then an amendment sent from here: its frozen request cites as accepted and as
+    previous the newest amendment by its acknowledgement, never the other one's; after that
+    acknowledgement is corrected and the company restored, by the corrected one; when the newest
+    amendment was rejected, previous cites it and accepted cites the one before it."""
+    company = await _recorded_company(real_engine, real_client, "zzES")
+    await _prepared_at(real_client, company, RETURN)
+    newest = "rejected" if case == "newest rejected" else "accepted"
+    with monkeypatch.context() as m:
+        if writer == "hand":
+            m.setattr(operations, "awaits_transport", lambda module, kind: False)
+        await _recorded(real_client, company, RETURN, "REC-0")
+        await _recorded(real_client, company, RETURN, "SAME", acknowledgement="ACK-1")
+        last = await _recorded(real_client, company, RETURN, "SAME", acknowledgement="ACK-2", outcome=newest)
+        expected = "ACK-2"
+        if case == "acknowledgement corrected then restored":
+            r = await post(real_client, company, f"{RETURN}/record", _recording(
+                await _shown(real_client, company, RETURN), "SAME", acknowledgement="ACK-3", target=last))
+            assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+            expected = "ACK-3"
+    if case == "acknowledgement corrected then restored":
+        company = await _return_copy(real_engine, real_client, company, country="zzES")
+    _, r = await _submission(real_client, company, "amend", RETURN,
+                             reconciled=(await _recovery(real_client, company, RETURN))["fingerprint"])
+    assert r.status_code == 200, r.text[:300]
+    async with real_engine.connect() as c:
+        sent = json.loads((await c.execute(text(
+            "SELECT request FROM statutory_operations WHERE company_id=:c AND series LIKE 'return:%' "
+            "AND request IS NOT NULL ORDER BY id DESC LIMIT 1"), {"c": company["company_id"]})).scalar_one())
+    previous, accepted = json.dumps(sent["previous"]), json.dumps(sent["accepted"])
+    assert sent["previous"]["state"] == newest, sent["previous"]
+    assert expected in previous and "ACK-1" not in previous, ("previous does not name its acknowledgement", previous)
+    if newest == "accepted":
+        assert expected in accepted and "ACK-1" not in accepted, ("accepted does not name its acknowledgement", accepted)
+    else:
+        assert sent["accepted"]["state"] == "accepted", accepted
+        assert "ACK-1" in accepted and "ACK-2" not in accepted, ("accepted does not name its acknowledgement", accepted)
+
+
+@pytest.mark.parametrize("replay", ["same key", "fresh key"])
+async def test_an_answer_recorded_on_an_unanswered_operation_replays_as_it_first_answered(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, replay):
+    """The answer to an operation still waiting for it, recorded on the return page: the
+    request sent again under its key answers ``updated`` as it first did and writes nothing; the
+    same statement under a fresh key is a receipt (``unchanged``) that leaves the return as it was."""
+    company, held, operation = await _unanswered_copy(real_engine, real_client)
+    cid = company["company_id"]
+    body = _recording(await _shown(real_client, company, RETURN), "ES-AUTH-1", target=held)
+    r = await post(real_client, company, f"{RETURN}/record", body)
+    assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+    first = r.json()
+    after = await _storage(real_engine, cid, RETURN)
+    assert _newest_state(after, operation) == "accepted", after["operations"]
+    if replay == "same key":
+        r = await post(real_client, company, f"{RETURN}/record", body)
+        assert r.status_code == 200 and r.json()["result"] == first["result"], r.text[:300]
+        assert r.json()["authority"] == first["authority"], (r.json()["authority"], first["authority"])
+        assert await _storage(real_engine, cid, RETURN) == after, "the replay wrote"
+    else:
+        shown = await _shown(real_client, company, RETURN)
+        again = {**body, "idempotency_key": uuid.uuid4().hex, "reconciled": shown["recovery"]["fingerprint"]}
+        r = await post(real_client, company, f"{RETURN}/record", again)
+        assert r.status_code == 200 and r.json()["result"] == "unchanged", r.text[:300]
+        _converged(after, await _storage(real_engine, cid, RETURN), again["idempotency_key"], held)
