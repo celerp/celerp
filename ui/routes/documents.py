@@ -2160,6 +2160,9 @@ def setup_routes(app):
         denied = await _check_permission(request, "view_documents", page_view=True)
         if denied:
             return denied
+        if request.query_params.get("type") == "quotation":
+            # A quotation is a list: its page is the Quotations list, never a documents page (GEN-095).
+            return RedirectResponse(f"/lists?{request.url.query}", status_code=302)
         state = _doc_list_state(request)
         q = state.get("q", "")
         doc_type = state.get("type", "")
@@ -5375,7 +5378,9 @@ def setup_routes(app):
                 ),
                 _list_cards(state, summary, currency=company.get("currency")),
                 # A stock count, transfer or write-off is made out to no customer and carries no money.
-                _list_filters(state, date_from, date_to, preset, lang, **({
+                # Quotations is a sales page: no other list type belongs there, so its Type dropdown
+                # would offer one value and is dropped (GEN-095). Stock lists keep theirs to switch type.
+                _list_filters(state, date_from, date_to, preset, lang, type_locked=list_type == "quotation", **({
                     "parties": await _party_options(token, state, "customer"), "currencies": summary.get("currencies") or [],
                 } if _made_out_to_customer(list_type) else {})),
                 # Self-explanatory page: the shipping type says what these are and what to do next.
@@ -12963,6 +12968,35 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
     )
 
 
+def _quotation_status_cards(summary: dict, active_key: str, base_url: str, draft_count: int,
+                            draft_total: Decimal | None, issued_total: Decimal | None,
+                            currency: str | None = None) -> FT:
+    """The quotation cards of the design standard (GEN-095): All (every quotation but the drafts
+    and the voids, the page's own view), Draft, Issued, Sent, Accepted, Expired and Void, each with
+    its count and the value quoted. Issued, Sent and Accepted are the finalized quotations by the
+    status they show. Nothing records a quotation as accepted or expired yet, so those two read 0."""
+    by_key = summary.get("count_by_status_key") or {}
+    key_totals = summary.get("total_by_status_key") or {}
+    count_by_status, by_total = summary.get("count_by_status", {}), summary.get("total_by_status") or {}
+
+    def card(key: str, label: str, color: str, count: int, total, url: str | None = None) -> dict:
+        return {"label": label, "count": count, "total": to_decimal(total), "status": key, "color": color,
+                **({"_url": url, "_active_key": "all_issued"} if url else {})}
+
+    cards = [
+        card("all_issued", t("doc.all"), "blue", summary.get("all_issued_count", 0), issued_total,
+             f"{base_url}&all_issued=1"),
+        card("draft", t("status.draft"), "gray", draft_count, draft_total),
+        *[card(key, t(f"enum.doc_status.{key}"), color, by_key.get(key, 0), key_totals.get(key))
+          for key, color in (("issued", "blue"), ("sent", "blue"), ("accepted", "green"))],
+        card("expired", t("enum.doc_status.expired"), "red", 0, 0),
+        card("void", t("enum.doc_status.void"), "gray", count_by_status.get("void", 0), by_total.get("void")),
+    ]
+    shown = status_cards(cards, base_url, active_key or None, currency=currency, show_all_card=False)
+    unvalued = int(summary.get("unvalued_count") or 0)
+    return Div(shown, P(t("chip.not_in_totals", n=unvalued), cls="doc-summary-item doc-summary-alert")) if unvalued else shown
+
+
 def _list_status_cards(summary: dict, active_status: str = "", converted_to_type: str = "", base_url: str = "/lists?",
                        dates_chosen: bool = False, list_type: str = "", currency: str | None = None) -> FT:
     """base_url carries the filters a card click keeps (search, type, dates); it always holds a query string.
@@ -12997,6 +13031,9 @@ def _list_status_cards(summary: dict, active_status: str = "", converted_to_type
     else:
         _active_key = active_status or ""
 
+    if list_type == "quotation":
+        return _quotation_status_cards(summary, _active_key, base_url, draft_cnt, draft_total, issued_total,
+                                       currency=currency)
     cards = [
         {"label": t("status.draft"),                "count": draft_cnt,      "total": draft_total,   "status": "draft",            "color": "gray"},
         {"label": t("status.all_issued"),           "count": all_issued_cnt, "total": issued_total,  "status": "all_issued",       "color": "blue",  "_url": f"{base_url}&all_issued=1",              "_active_key": "all_issued"},

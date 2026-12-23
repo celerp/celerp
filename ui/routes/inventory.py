@@ -65,7 +65,7 @@ from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, PRICE_LISTS_FALLBAC
 from celerp.events.schemas import _WORKFLOW_TIME_UNITS
 from celerp.importers.tabular import known_headers
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
-from celerp.services.money import currency_dp, rate_dp, to_decimal, to_float
+from celerp.services.money import currency_dp, money_total, rate_dp, to_decimal, to_float
 from celerp.services.lot_origin import is_draft
 from celerp.output.doc_print import fmt_rate, input_money, input_rate
 from ui.i18n import t, t_or, get_lang, is_rtl, field_label, price_list_label, category_label, category_labels, refusal_text, doc_type_label
@@ -1320,7 +1320,8 @@ async def _inventory_content(
 
     cards = Div(_inventory_status_cards(count_by_status, p.get("status", ""), vertical, p, lang=lang,
                                         sold_total=sold_total, sold_total_missing=sold_total_missing,
-                                        currency=currency), id="inventory-cards")
+                                        currency=currency, cost_by_status=valuation.get("cost_by_status")),
+                id="inventory-cards")
     filters = _inventory_filters(p, category_counts, category_label_map, locations, lang)
     columns = Div(_column_manager(eff_schema, active_cat, visible_cols, col_prefs.get("inventory")),
                   id="inventory-columns")
@@ -5562,8 +5563,11 @@ _STATUS_VIEW_TITLES = {"sold": "nav.sold_inventory", "archived": "nav.archived_i
 
 
 def _inventory_status_cards(count_by_status: dict, active_status: str, vertical: str = "", p: dict | None = None, lang: str = "en",
-                            sold_total: float | None = None, sold_total_missing: int = 0, currency: str | None = None) -> FT:
+                            sold_total: float | None = None, sold_total_missing: int = 0, currency: str | None = None,
+                            cost_by_status: dict | None = None) -> FT:
     """Status cards driven by backend count_by_status dict (scoped to active category/status filter).
+    Each card also shows its stock value at cost (GEN-095), from cost_by_status, which the API
+    sends only to a role that may see costs; without it the cards show their counts alone.
 
     When a specific status filter is active (sold/archived/etc.), shows a single
     'All' card with the total count for that filtered view instead of the
@@ -5587,16 +5591,22 @@ def _inventory_status_cards(count_by_status: dict, active_status: str, vertical:
         card = {"label": label, "count": total, "status": active_status, "color": "gray"}
         if sold_total is not None:
             card["total"] = sold_total
+        elif cost_by_status is not None:
+            card["total"] = money_total(cost_by_status.values())
         # Its one card, selected: an All card here would count this view yet lead back to the
         # whole inventory.
         return status_cards([card], base_url, active_status, currency=currency, show_all_card=False)
 
     _CARD_DEFS = _vertical_status_card_defs(vertical)
     cards = [
-        {"label": t(label_key, lang), "count": count_by_status.get(key, 0), "status": key, "color": color}
+        {"label": t(label_key, lang), "count": count_by_status.get(key, 0), "status": key, "color": color,
+         **({"total": to_decimal(cost_by_status.get(key))} if cost_by_status is not None else {})}
         for key, label_key, color in _CARD_DEFS
     ]
-    return status_cards(cards, base_url, active_status or None, currency=currency)
+    # The All card counts and values what the cards after it count and value.
+    every = {"label": t("doc.all", lang), "count": sum(c["count"] for c in cards), "status": "", "color": "blue",
+             **({"total": money_total(c["total"] for c in cards)} if cost_by_status is not None else {})}
+    return status_cards([every, *cards], base_url, active_status or None, currency=currency, show_all_card=False)
 
 
 def _inventory_empty_state(p: dict, settings: dict, role: str) -> FT:

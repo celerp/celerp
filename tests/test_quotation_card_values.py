@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """Quotations list: each status card shows its count and the value quoted (GEN-070), on the
-statuses quotations have today (Draft, All issued, Converted to memo, Converted to invoice, Void).
+cards of the design standard (GEN-095): All, Draft, Issued, Sent, Accepted, Expired and Void.
 Values are in the company currency; a quotation in another currency has no rate to convert by,
 so it is counted, left out of the values, and the page says how many were left out."""
 from __future__ import annotations
@@ -54,6 +54,8 @@ async def test_the_summary_values_each_status_in_the_company_currency(client):
     issued_total = sum(float(v) for st, v in s["total_by_status"].items() if st not in ("draft", "void"))
     assert issued_total == pytest.approx(900)
     assert s["unvalued_count"] == 1
+    # The finalized quotations by the status they show: none was sent or accepted yet.
+    assert s["count_by_status_key"] == {"issued": 1} and s["total_by_status_key"] == {"issued": "200.00"}
     # The figures already there keep their meaning.
     assert s["total_count"] == 6 and s["all_issued_count"] == 3
 
@@ -74,6 +76,7 @@ _SUMMARY = {
     "converted_to_invoice_count": 1, "converted_to_invoice_total": 300.0,
     "count_by_status": {"draft": 2, "final": 1, "closed": 2, "void": 1},
     "total_by_status": {"draft": 100.0, "final": 200.0, "closed": 700.0, "void": 50.0},
+    "count_by_status_key": {"issued": 1}, "total_by_status_key": {"issued": 200.0},
     "unvalued_count": 0,
 }
 
@@ -81,10 +84,14 @@ _SUMMARY = {
 def test_quotation_cards_show_count_and_value():
     html = to_xml(_list_status_cards(_SUMMARY, list_type="quotation", currency="USD"))
     cards = _cards(html)
+    assert list(cards) == [t("doc.all"), t("status.draft"), t("enum.doc_status.issued"), t("enum.doc_status.sent"),
+                           t("enum.doc_status.accepted"), t("enum.doc_status.expired"), t("enum.doc_status.void")]
+    assert cards[t("doc.all")] == ("3", "$900.00")
     assert cards[t("status.draft")] == ("2", "$100.00")
-    assert cards[t("status.all_issued")] == ("3", "$900.00")
-    assert cards[t("status.converted_to_memo")] == ("1", "$400.00")
-    assert cards[t("status.converted_to_invoice")] == ("1", "$300.00")
+    assert cards[t("enum.doc_status.issued")] == ("1", "$200.00")
+    assert cards[t("enum.doc_status.sent")][0] == "0"
+    assert cards[t("enum.doc_status.accepted")][0] == "0"
+    assert cards[t("enum.doc_status.expired")][0] == "0"
     assert cards[t("enum.doc_status.void")] == ("1", "$50.00")
 
 

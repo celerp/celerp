@@ -156,15 +156,20 @@ async def test_inventory_cards_show_a_count_and_the_stock_value_at_cost(client, 
         r = await client.post("/items", json={"sku": sku, "name": sku, "quantity": qty, "cost_total": cost,
                                               "sell_by": "piece"}, headers=_h(tok))
         assert r.status_code in (200, 201), r.text
+    valuation = (await client.get("/items/valuation", headers=_h(tok))).json()
+    assert valuation["cost_by_status"].get("available") == valuation["cost_total"]
     async with ui(tok) as c:
         r = await c.get("/inventory")
         assert r.status_code == 200
-    cards = _cards(r.text)
-    assert cards[0][0] == t("doc.all") and cards[0][1] == "2" and cards[0][2] and "42.50" in cards[0][2]
-    available = next(card for card in cards if card[0] == t("status.available"))
-    assert available[1] == "2" and "42.50" in available[2]
+    cards = {card[0]: card for card in _cards(r.text)}
+    every, available = cards[t("doc.all")], cards[t("chip.available")]
+    assert every[1] == str(valuation["total_scoped_count"])
+    assert available[1] == str(valuation["count_by_status"]["available"])
+    # The All card and Available value the stock at cost; the new items are drafts, not stock yet.
+    assert every[2] == available[2] and valuation["cost_total"] in available[2].replace(",", "")
+    assert cards[t("status.drafts")][1] == "2" and cards[t("status.drafts")][2].endswith("0.00")
     # Every card carries a value line, so the counts stay level.
-    assert all(card[2] is not None for card in cards)
+    assert all(card[2] is not None for card in cards.values())
 
 
 @pytest.mark.asyncio

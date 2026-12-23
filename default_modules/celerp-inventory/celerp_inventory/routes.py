@@ -1596,7 +1596,7 @@ async def get_valuation(
     (query_items): total_scoped_count and count_by_status over those rows, and
     category_counts (the category tab bar) over the same rows before ?category=.
     The value totals and active_item_count cover the owned, stocked, non-draft rows
-    among them.
+    among them; cost_by_status splits the cost total by status, for a role that sees costs.
     """
     # Counts come from the list's own query builder, so the tabs and cards always
     # describe the rows the list shows for the same filters. The category tabs leave
@@ -1626,6 +1626,8 @@ async def get_valuation(
     _price_config = await get_price_config(session, company_id)
     _price_lists: list[dict] = _price_config[0]
     price_totals: dict[str, Decimal] = {pl.get("name", ""): Decimal(0) for pl in _price_lists}
+    # The stock value at cost of each status, as cost_total values the whole set (the status cards).
+    cost_by_status: dict[str, Decimal] = {}
     active_item_count = 0
     for row in rows:
         if row.entity_id not in shown_ids:
@@ -1649,6 +1651,9 @@ async def get_valuation(
             value = _list_value(flat, pl.get("name", ""), currency)
             if value is not None:
                 price_totals[pl.get("name", "")] = money_total((price_totals[pl.get("name", "")], value))
+                if pl.get("name", "") == "Cost":
+                    row_status = str(state.get("status") or "").lower()
+                    cost_by_status[row_status] = money_total((cost_by_status.get(row_status, Decimal(0)), value))
 
     _cost_pl_names = {pl.get("name", "") for pl in _price_lists if is_cost_list_name(pl.get("name", ""))}
     show_cost = role_has_permission(settings, role, "view_inventory_costs")
@@ -1673,6 +1678,7 @@ async def get_valuation(
     }
     if show_cost:
         result["cost_total"] = money_text(price_totals.get("Cost", Decimal(0)), currency)
+        result["cost_by_status"] = {k: money_text(v, currency) for k, v in cost_by_status.items()}
     return result
 
 

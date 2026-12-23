@@ -9406,6 +9406,25 @@ class ListIndexFilters:
     converted_to_type: str | None = None
 
 
+def _list_milestone_key():
+    """The status a finalized list shows (status_key): accepted, else sent, else issued."""
+    return _sa.case((Projection.state["accepted_at"].as_string().isnot(None), "accepted"),
+                    (Projection.state["sent_at"].as_string().isnot(None), "sent"), else_="issued")
+
+
+# The statuses status_key reads from a finalized list's milestones; a filter by one of them
+# opens the lists that show it.
+_FINALIZED_STATUS_KEYS = ("issued", "sent", "accepted")
+
+
+def _list_status_where(status: str) -> list:
+    """The WHERE of a status filter: a stored status, or one a finalized list shows."""
+    stored = Projection.state["status"].as_string()
+    if status not in _FINALIZED_STATUS_KEYS:
+        return [stored == status]
+    return [stored == FINALIZED, _list_milestone_key() == status]
+
+
 def _list_index_where(company_id, f: ListIndexFilters, sort_date) -> list:
     """The index's full WHERE for ``f`` (company scope included); ``sort_date`` is the
     ``_list_sort_date`` expression the caller also orders by."""
@@ -9416,7 +9435,7 @@ def _list_index_where(company_id, f: ListIndexFilters, sort_date) -> list:
     if f.all_issued:
         base_where.append(Projection.state["status"].as_string().notin_((DRAFT, VOID)))
     elif f.status:
-        base_where.append(Projection.state["status"].as_string() == f.status)
+        base_where.extend(_list_status_where(f.status))
     if f.exclude_status:
         base_where.append(Projection.state["status"].as_string() != f.exclude_status)
     if f.converted_to_type:
@@ -9562,8 +9581,9 @@ async def get_list_summary(
     """Status counts and values for the lists page, over the same type, search and date window as
     list_lists so the cards count the rows the page shows. The status filters are ignored: the
     cards split the filtered set by status. draft_count (and draft_total) is never date-windowed,
-    because the drafts view the card opens is not. Values are in the company currency; a list in
-    another currency is counted in unvalued_count and left out of every value."""
+    because the drafts view the card opens is not. count_by_status_key and total_by_status_key split
+    the finalized lists by the status they show (issued, sent, accepted). Values are in the company
+    currency; a list in another currency is counted in unvalued_count and left out of every value."""
     from celerp.services import auto_je
 
     sort_date = _list_sort_date(await _company_tz(session, company_id))
@@ -9617,6 +9637,13 @@ async def get_list_summary(
         .group_by(ctt_expr)
     )).all()
     converted_by_type = {ctt: (n, value) for ctt, n, value in converted_rows}
+    # Finalized lists by the status they show (a quotation issued, sent or accepted).
+    milestone = _list_milestone_key()
+    shown_rows = (await session.execute(
+        select(milestone, _func.count(), valued_sum)
+        .where(*base_where, Projection.state["status"].as_string() == FINALIZED)
+        .group_by(milestone)
+    )).all()
     return {
         "total_count": total_count,
         "draft_count": draft_count,
@@ -9631,6 +9658,8 @@ async def get_list_summary(
         "converted_to_memo_total": money_text(converted_by_type.get("memo", (0, 0))[1], base_currency),
         "converted_to_invoice_total": money_text(converted_by_type.get("invoice", (0, 0))[1], base_currency),
         "unvalued_count": unvalued_count,
+        "count_by_status_key": {key: n for key, n, _value in shown_rows},
+        "total_by_status_key": {key: money_text(value, base_currency) for key, _n, value in shown_rows},
         "currencies": await _currencies_used(
             session, company_id, *_list_index_where(company_id, ListIndexFilters(list_type=filters.list_type), sort_date)),
     }
