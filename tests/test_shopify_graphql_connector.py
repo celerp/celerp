@@ -344,8 +344,8 @@ async def test_stock_push_sets_each_linked_item_at_its_one_location(ctx):
 async def test_stock_push_sends_the_2026_10_inventory_set_body(ctx):
     """The Admin GraphQL 2026-10 inventorySetQuantities contract: every quantity carries
     changeFromQuantity, the request carries the @idempotent key, and the pre-2026-07
-    ignoreCompareQuantity opt-out is gone. The key is the same for the same set, and a
-    different read or target is a different key."""
+    ignoreCompareQuantity opt-out is gone. The key names one intended set: a later push
+    is a new set with its own key, even with the same item, location, target and read."""
     calls: list = []
     await _push_stock(ctx, [_stock_row(1, 10, variant=11)], calls,
                       stock_nodes={_gid("ProductVariant", 11): _variant(11)})
@@ -365,9 +365,71 @@ async def test_stock_push_sends_the_2026_10_inventory_set_body(ctx):
     assert variables["input"]["name"] == "available"
     assert [q["changeFromQuantity"] for q in variables["input"]["quantities"]] == [7]
     key = variables["idempotencyKey"]
-    assert key and _sets_sent(again)[0][1]["idempotencyKey"] == key
+    assert key and _sets_sent(again)[0][1]["idempotencyKey"] != key
     assert _sets_sent(other_read)[0][1]["idempotencyKey"] != key
     assert _sets_sent(other_target)[0][1]["idempotencyKey"] != key
+
+
+def _executed_once(inner, executed: list, seen: dict):
+    """Shopify's idempotency rule on top of the store: a stock set whose key was already
+    executed (``seen``) is answered with the first result and changes nothing."""
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content or b"{}")
+        key = (body.get("variables") or {}).get("idempotencyKey")
+        if "inventorySetQuantities" not in body.get("query", ""):
+            return inner(request)
+        if key in seen:
+            return httpx.Response(200, json=seen[key])
+        response = inner(request)
+        seen[key] = response.json()
+        executed.append(key)
+        return response
+    return answer
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_a_later_stock_set_with_the_same_numbers_reaches_shopify(ctx):
+    """Shopify executes a request once per idempotency key. A later push with the same
+    item, location, target and read (the store sold 2 of 5, Celerp received 2 more) is a
+    new set: Shopify runs it, so the push never counts an update Shopify never made."""
+    executed: list = []
+    seen: dict = {}
+    for _ in range(2):  # each push finds the store at 3 again: sold 2 there, then received 2 in Celerp
+        store = _executed_once(_graphql_store([], stock_nodes={
+            _gid("ProductVariant", 11): _variant(11, available=3)}), executed, seen)
+        with patch("celerp.connectors.upsert.list_items_with_external_id",
+                   new=AsyncMock(return_value=[_stock_row(1, 5, variant=11)])):
+            with respx.mock(assert_all_called=False) as mock:
+                mock.post(GRAPHQL).mock(side_effect=store)
+                result = await ShopifyConnector.sync_inventory_out.__wrapped__(ShopifyConnector(), ctx)
+        assert result.updated == 1
+    assert len(executed) == 2 and len(set(executed)) == 2
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_a_resent_stock_set_keeps_its_key(ctx):
+    """A set Shopify throttled (never ran) is sent again as the same request: the same
+    idempotency key, so Shopify runs the one set once."""
+    calls: list = []
+    inner = _graphql_store(calls, stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+    throttled: list = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if "inventorySetQuantities" in json.loads(request.content)["query"] and not throttled:
+            throttled.append(json.loads(request.content)["variables"]["idempotencyKey"])
+            return httpx.Response(200, json={"errors": [{"message": "Throttled", "extensions": {"code": "THROTTLED"}}]})
+        return inner(request)
+
+    with patch("celerp.connectors.shopify.asyncio.sleep", new=AsyncMock()):
+        with patch("celerp.connectors.upsert.list_items_with_external_id",
+                   new=AsyncMock(return_value=[_stock_row(1, 10, variant=11)])):
+            with respx.mock(assert_all_called=False) as mock:
+                mock.post(GRAPHQL).mock(side_effect=answer)
+                result = await ShopifyConnector.sync_inventory_out.__wrapped__(ShopifyConnector(), ctx)
+
+    assert result.updated == 1 and result.errors is None
+    [(_, variables)] = _sets_sent(calls)
+    assert throttled == [variables["idempotencyKey"]]
 
 
 @pytest.mark.usefixtures("inside_execution")
