@@ -4722,6 +4722,14 @@ def setup_routes(app):
             Span(t("label.list_count", label=t("documents.payments"), count=len(payments_list)), cls="doc-summary-item"),
             cls="valuation-bar",
         )
+        # The rows of the page asked for (GEN-094); the totals above count every match.
+        pay_total = len(payments_list)
+        pay_per_page = per_page_value(request.query_params.get("per_page"), _PER_PAGE)
+        pay_page = _page_number(request)
+        payments_list = payments_list[(pay_page - 1) * pay_per_page:pay_page * pay_per_page]
+        pay_pager = pagination(pay_page, pay_total, pay_per_page, "/payments",
+                               urlencode({k: v for k in ("tab", "q", "method", "contact", *_DATE_KEYS)
+                                          if (v := request.query_params.get(k, ""))}))
 
         # Filters
         methods = [("", t("doc.all_methods")), ("cash", t("doc.cash")),
@@ -4758,7 +4766,8 @@ def setup_routes(app):
                                f"&contact={_contact_enc}{_dates_enc}"),
             ),
             *period_fields(date_from, date_to, preset, lang=lang),
-            hidden={"tab": tab}, reset_href=f"/payments?tab={_tab_enc}",
+            hidden={"tab": tab, "per_page": request.query_params.get("per_page", "")},
+            reset_href=f"/payments?tab={_tab_enc}",
             show_apply=preset == "custom", lang=lang, panel_id="payments-filters",
         )
         # An implicit Enter submission must skip the hidden custom dates.
@@ -4796,7 +4805,7 @@ def setup_routes(app):
                 tabs,
                 filters,
                 # The rows fill a tall window over the pinned totals of the payments shown (GEN-069).
-                Div(payment_table, list_footer(summary_bar), data_list_fill="1"),
+                Div(payment_table, list_footer(summary_bar, pay_pager), data_list_fill="1"),
                 cls="list-page",
             ),
             title=page_title("documents.payments"),

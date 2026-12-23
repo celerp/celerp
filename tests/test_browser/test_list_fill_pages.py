@@ -71,7 +71,7 @@ def test_each_page_has_the_fill_box_and_its_footer_on_a_desktop(page, ui_server,
     box = page.locator("[data-list-fill]")
     expect(box).to_have_count(1)
     expect(box.locator(".list-footer")).to_be_visible()
-    # A short list does not stretch: the footer sits on screen under the rows.
+    # The card ends on screen and its footer with it, however few the rows (GEN-094).
     footer = box.locator(".list-footer").bounding_box()
     assert footer and footer["y"] + footer["height"] <= 900
 

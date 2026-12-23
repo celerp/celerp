@@ -2759,9 +2759,11 @@ def server_pager(offset: int, limit: int, total: int, href, *,
                   total=f"{total:,}")
     else:
         label = t("table.page_range_none", total=f"{total:,}")
-    return Nav(*controls,
+    # Rows per page on the left, the range in the middle, the page buttons on the right (GEN-094),
+    # in that order in the page too, so Tab moves through them as they are seen.
+    return Nav(_page_size_select(page_sizes, limit, lambda n: href(0, n), hx_target, nav_js),
                Span(label, cls="page-count"),
-               _page_size_select(page_sizes, limit, lambda n: href(0, n), hx_target, nav_js),
+               Div(*controls, cls="page-buttons"),
                cls="pagination")
 
 
@@ -2801,10 +2803,11 @@ def cursor_pager(page: dict, limit: int, href, *, page_sizes: tuple[int, ...] = 
 
     label = (t("table.page_range", first=f"{newer + 1:,}", last=f"{newer + len(items):,}", total=f"{total:,}")
              if items else t("table.page_range_none", total=f"{total:,}"))
-    return Nav(_edge(t("btn.prev"), {"after": items[0]["id"]} if items and newer else (None if items else {})),
-               _edge(t("btn.next"), {"before": items[-1]["id"]} if items and page.get("has_older") else None),
+    return Nav(_page_size_select(page_sizes, limit, lambda n: href({}, n), hx_target, None),
                Span(label, cls="page-count"),
-               _page_size_select(page_sizes, limit, lambda n: href({}, n), hx_target, None),
+               Div(_edge(t("btn.prev"), {"after": items[0]["id"]} if items and newer else (None if items else {})),
+                   _edge(t("btn.next"), {"before": items[-1]["id"]} if items and page.get("has_older") else None),
+                   cls="page-buttons"),
                cls="pagination")
 
 

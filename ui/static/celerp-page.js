@@ -506,13 +506,25 @@
 
 // ---------------------------------------------------------------- list pages (GEN-069)
 // On a tall, wide window a list page fills it: its table box ([data-list-fill] .table-scroll-wrap)
-// is capped so the page ends at the window's bottom and only the rows scroll, under a header
+// is sized so the page ends at the window's bottom and only the rows scroll, under a header
 // that sticks to the top of the box (app.css .rows-scroll). A short or narrow window keeps the
 // normal page scroll and its pinned header. The footer's first row shows the totals of every
 // match, or "N selected" with the selection's own totals while rows are selected.
 (function () {
   var MIN_ROWS_H = 240;
   var roomy = window.matchMedia ? window.matchMedia('(min-width: 900px) and (min-height: 760px)') : null;
+  // A short page leaves the main area taller than its content (the shell keeps the page footer at
+  // the window's bottom): that empty space is the room the box grows into.
+  function slack(root) {
+    var main = root.closest('.main-content');
+    if (!main) return 0;
+    // A range over the content measures through wrappers that draw no box (display: contents).
+    var range = document.createRange();
+    range.selectNodeContents(main);
+    var end = range.getBoundingClientRect().bottom;
+    var pad = parseFloat(getComputedStyle(main).paddingBottom) || 0;
+    return Math.max(0, Math.floor(main.getBoundingClientRect().bottom - pad - end));
+  }
   function fit() {
     document.querySelectorAll('[data-list-fill]').forEach(function (root) {
       var wrap = root.querySelector('.table-scroll-wrap');
@@ -527,8 +539,10 @@
       var top = box.top + window.scrollY;
       // Everything after the box (footer, pager, the page's own bottom space) stays as it is.
       var after = document.documentElement.scrollHeight - (box.bottom + window.scrollY);
-      var h = Math.floor(window.innerHeight - top - after);
-      if (h < MIN_ROWS_H || h >= box.height) return;
+      var h = Math.floor(window.innerHeight - top - after + slack(root));
+      // The box takes all of that height, with few rows too, so the card ends at the same place
+      // on every list and its footer is pinned at the card's foot (GEN-094).
+      if (h < MIN_ROWS_H) return;
       wrap.style.setProperty('--rows-h', h + 'px');
       wrap.classList.add('rows-scroll');
       wrap.scrollTop = scrolled;
