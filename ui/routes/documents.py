@@ -7915,7 +7915,7 @@ def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, s
     return Div(
         *children,
         id="li-bulk-toolbar",
-        cls="bulk-toolbar",
+        cls="bulk-toolbar bulk-toolbar--overlay",
         style="display:none",
         **operation_key_attrs(),
     )
@@ -9734,13 +9734,6 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 Span("", id="scan-bar-status", cls="scan-bar-status", role="status"),
                 cls="scan-bar",
             ),
-            # Lists reserve while still drafts; a draft document cannot (acquiring stock is
-            # gated by its status) but gives back any hold it kept from before, so it offers
-            # Set as available only while it holds something.
-            _li_bulk_toolbar(entity_id, is_list, scan_marks=(pol["audit"] and status == _LF),
-                             show_reserve=is_list, show_release=_draft_show_item_status and _draft_holds,
-                             can_delete=can_edit_lines,
-                             show_back_to_memo=doc_type == "invoice" and any(li.get("drawn_from") for li in line_items)),
             # Audit terminal action sits right above its Counted column (right-aligned). (Marking/clearing
             # scanned highlights is a row-selection bulk action — see the bulk toolbar, not a button.)
             (Div(
@@ -9753,6 +9746,16 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 style="display:flex;justify-content:flex-end;margin:0.75rem 0;padding:0 0.75rem;",
             ) if pol["audit"] and status == _LF else None),
             (fund_set_all(_fv) if _fv else None),
+            # The selection bar lies over the table's header (doc-lines-frame), so selecting a line
+            # never moves the table.
+            Div(
+            # Lists reserve while still drafts; a draft document cannot (acquiring stock is
+            # gated by its status) but gives back any hold it kept from before, so it offers
+            # Set as available only while it holds something.
+            _li_bulk_toolbar(entity_id, is_list, scan_marks=(pol["audit"] and status == _LF),
+                             show_reserve=is_list, show_release=_draft_show_item_status and _draft_holds,
+                             can_delete=can_edit_lines,
+                             show_back_to_memo=doc_type == "invoice" and any(li.get("drawn_from") for li in line_items)),
             Div(
                 Table(
                     *([_line_colgroup] if _line_colgroup else []),
@@ -9766,6 +9769,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 ),
                 cls="table-scroll-wrap",
             ),
+            cls="doc-lines-frame"),
             # The Indian seed's default: say plainly what IGST is for, beside the lines that take it.
             (P(t("documents.igst_note"), cls="form-hint") if holds_tax(_taxes_list, "IGST 18%") else None),
             (_list_line_pager(entity_id, line_offset, line_limit,
@@ -12035,8 +12039,10 @@ async function celerpCsvImport(input, entityId) {
         _fin_total = line_total if line_total is not None else len(line_items)
         _fin_pager = _list_line_pager(entity_id, line_offset, line_limit, _fin_total) if is_list else None
         lines_section = Div(
-            _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, show_return=_inbound_returnable, is_inbound=_is_vendor_doc, inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
             (fund_set_all(_fv) if _fv else None),
+            # The selection bar lies over the table's header, so selecting a line never moves the table.
+            Div(
+            _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, show_return=_inbound_returnable, is_inbound=_is_vendor_doc, inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
             Table(
                 Thead(Tr(*_thead_base)),
                 Tbody(*([_li_row(li, line_offset + i) for i, li in enumerate(line_items)] if line_items else [
@@ -12047,6 +12053,7 @@ async function celerpCsvImport(input, entityId) {
                     + (" doc-lines--customs" if pol["customs"] else "")
                     + (" doc-lines--audit" if pol["audit"] else ""),
             ),
+            cls="doc-lines-frame"),
             Script("""
 (function(){
   var CFG = JSON.parse(document.currentScript.dataset.cfg);

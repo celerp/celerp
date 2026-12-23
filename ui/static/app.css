@@ -967,6 +967,9 @@ input[type="number"] { text-align: right; }
    draft (edit) and a finished document (view). The description has no width of its own: it takes
    what the others leave. A user's saved widths (doc_lines_<kind>) override these. */
 .doc-lines th.col-checkbox,    .doc-lines td.col-checkbox    { width: 32px;  padding: 0 4px; text-align: center; }
+/* The select-all box sits level with the header text beside it. */
+.doc-lines th.col-checkbox { vertical-align: middle; }
+.doc-lines th.col-checkbox input { margin: 0; vertical-align: middle; }
 .doc-lines th.col-item-status, .doc-lines td.col-item-status { width: 132px; }
 .doc-lines th.col-shipped-label, .doc-lines td.col-shipped-label { width: 120px; }
 /* Wide enough for a whole SKU such as DEMO-F&B-005 beside its eye, in its input or as text. */
@@ -1997,6 +2000,14 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .bulk-count { font-size: 14px; font-weight: 600; color: var(--c-accent); min-width: 72px; }
 /* The action dropdown in a selection bar is as wide as its longest label, never the full bar. */
 .bulk-toolbar > select.form-input { width: auto; min-width: 200px; max-width: 100%; }
+/* A document's line selection bar lies over the table's header, right of the select-all box, so
+   selecting a line never moves the table; what an action opens drops down over the lines. */
+.doc-lines-frame { position: relative; }
+.bulk-toolbar--overlay {
+  position: absolute; top: 0; left: 32px; right: 0; z-index: 6; margin: 0;
+  min-height: 33px; padding: 2px 8px; row-gap: 6px; border-radius: 0 6px 6px 0;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+}
 
 /* ── Upgrade / cloud-gate banner ─────────────────────────────────────── */
 .upgrade-banner {

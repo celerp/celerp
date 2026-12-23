@@ -122,3 +122,29 @@ def test_a_purchase_line_shows_its_sku_category_and_type_whole(page, ui_server, 
     # The description takes what is left, and an issued line folds its unit into the quantity.
     shared = (set(edit) & set(view)) - {"col-desc", "col-qty"}
     assert {k: view[k] for k in shared} == {k: edit[k] for k in shared}
+
+
+TABLE_TOP = "() => document.querySelector('table.doc-lines').getBoundingClientRect().top + scrollY"
+# The select-all box's middle against the middle of a header's text.
+CHECKBOX_OFFSET = """() => { const box = document.getElementById('li-select-all').getBoundingClientRect();
+    const th = document.querySelector('table.doc-lines thead th.col-sku'); const r = document.createRange();
+    r.selectNodeContents(th.firstChild); const text = r.getBoundingClientRect();
+    return (box.top + box.height / 2) - (text.top + text.height / 2); }"""
+
+
+@pytest.mark.parametrize("issued", [False, True])
+def test_selecting_a_line_does_not_move_the_table(page, ui_server, api, issued):
+    doc_id = _doc(api, "invoice", _item(api), finalize=issued)
+    _open(page, ui_server, doc_id)
+    assert abs(page.evaluate(CHECKBOX_OFFSET)) <= 2
+    top = page.evaluate(TABLE_TOP)
+    page.locator("table.doc-lines tbody .li-select").first.check()
+    page.wait_for_selector("#li-bulk-toolbar", state="visible")
+    assert page.evaluate(TABLE_TOP) == top
+    # The bar leaves the select-all box where it is, to clear the selection with.
+    assert page.locator("#li-select-all").is_visible()
+    box = page.locator("#li-select-all").bounding_box()
+    hit = page.evaluate("([x, y]) => document.elementFromPoint(x, y).id", [box["x"] + box["width"] / 2,
+                                                                        box["y"] + box["height"] / 2])
+    assert hit == "li-select-all"
+    assert abs(page.evaluate(CHECKBOX_OFFSET)) <= 2
