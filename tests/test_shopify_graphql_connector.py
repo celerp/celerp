@@ -127,11 +127,54 @@ GQL_CUSTOMERS = [
 ]
 
 
-def _graphql_store(calls: list, *, refuse_tokens=(), inventory_errors=None, stock_nodes=None):
+def _graphql_store(calls: list, *, refuse_tokens=(), inventory_errors=None, stock_nodes=None, sales=None):
     """A respx side effect answering the Admin GraphQL endpoint for this store. Each call
     is recorded as (token, query, variables). ``stock_nodes`` maps a variant gid to what
-    Shopify answers for it in a ``nodes`` read (absent: null, the variant is gone);
-    ``inventory_errors`` maps an inventory item gid to Shopify's refusal of its quantity."""
+    Shopify answers for it in a ``nodes`` read (absent: null, the variant is gone), each
+    level answering the available quantity the store holds; ``inventory_errors`` maps an
+    inventory item gid to Shopify's refusal of its quantity; ``sales`` maps an inventory
+    item gid to how many reads of it are each followed by a sale of one in the store.
+    A stock set is held to the Admin GraphQL 2026-10 contract of inventorySetQuantities:
+    without the @idempotent key or a changeFromQuantity on each quantity it is refused, and
+    a changeFromQuantity other than the held quantity is answered CHANGE_FROM_QUANTITY_STALE."""
+    held: dict = {}
+    sales = dict(sales or {})
+
+    def level_view(level: dict, item: str) -> dict:
+        place = (item, level["stockedAt"]["id"])
+        held.setdefault(place, level["available"])
+        return {"stockedAt": level["stockedAt"],
+                "quantities": [{"name": "available", "quantity": held[place]}]}
+
+    def variant_view(node):
+        if not node:
+            return node
+        inventory = dict(node["inventoryItem"])
+        inventory["inventoryLevels"] = {"nodes": [
+            level_view(level, inventory["id"]) for level in inventory["inventoryLevels"]["nodes"]]}
+        for level in inventory["inventoryLevels"]["nodes"]:
+            if sales.get(inventory["id"]):
+                sales[inventory["id"]] -= 1
+                held[(inventory["id"], level["stockedAt"]["id"])] -= 1
+        return {**node, "inventoryItem": inventory}
+
+    def set_quantities(query: str, variables: dict) -> httpx.Response:
+        quantities = variables["input"]["quantities"]
+        if ("@idempotent(key: $idempotencyKey)" not in query or not variables.get("idempotencyKey")
+                or "ignoreCompareQuantity" in variables["input"]
+                or any("changeFromQuantity" not in q for q in quantities)):
+            return httpx.Response(200, json={"errors": [{"message": "inventorySetQuantities 2026-10 body required"}]})
+        item = quantities[0]["inventoryItemId"]
+        refused = (inventory_errors or {}).get(item)
+        place = (item, quantities[0]["locationId"])
+        if not refused and quantities[0]["changeFromQuantity"] != held.get(place):
+            refused = [{"field": ["input", "quantities", "0", "changeFromQuantity"], "code": "CHANGE_FROM_QUANTITY_STALE",
+                        "message": "The quantity has changed since it was read"}]
+        if not refused:
+            held[place] = quantities[0]["quantity"]
+        return httpx.Response(200, json={"data": {"inventorySetQuantities": {
+            "inventoryAdjustmentGroup": None if refused else {"id": "gid://shopify/InventoryAdjustmentGroup/1"},
+            "userErrors": refused or []}}})
 
     def answer(request: httpx.Request) -> httpx.Response:
         token = request.headers.get("X-Shopify-Access-Token")
@@ -142,13 +185,9 @@ def _graphql_store(calls: list, *, refuse_tokens=(), inventory_errors=None, stoc
             return httpx.Response(401, json={"errors": "[API] Invalid API key or access token"})
         if "nodes(" in query:
             return httpx.Response(200, json={"data": {"nodes": [
-                (stock_nodes or {}).get(gid) for gid in variables["ids"]]}})
+                variant_view((stock_nodes or {}).get(gid)) for gid in variables["ids"]]}})
         if "inventorySetQuantities" in query:
-            item = variables["input"]["quantities"][0]["inventoryItemId"]
-            refused = (inventory_errors or {}).get(item)
-            return httpx.Response(200, json={"data": {"inventorySetQuantities": {
-                "inventoryAdjustmentGroup": None if refused else {"id": "gid://shopify/InventoryAdjustmentGroup/1"},
-                "userErrors": refused or []}}})
+            return set_quantities(query, variables)
         if "products" in query:
             second = bool(variables.get("after"))
             nodes = GQL_PRODUCTS_PAGE_2 if second else GQL_PRODUCTS_PAGE_1
@@ -258,10 +297,12 @@ def _stock_row(n: int, quantity: int, *, variant: int | None = None, sku: str | 
     return _outbound_row(item, "shopify", float(quantity), 1)
 
 
-def _variant(n: int, *, tracked=True, locations=(999,)) -> dict:
+def _variant(n: int, *, tracked=True, locations=(999,), available=7) -> dict:
+    """A variant as the store holds it, ``available`` in stock at each of its locations."""
     return {"id": _gid("ProductVariant", n), "inventoryItem": {
         "id": _gid("InventoryItem", 3000 + n), "tracked": tracked,
-        "inventoryLevels": {"nodes": [{"stockedAt": {"id": _gid("Location", loc)}} for loc in locations]}}}
+        "inventoryLevels": {"nodes": [{"stockedAt": {"id": _gid("Location", loc)}, "available": available}
+                                      for loc in locations]}}}
 
 
 async def _push_stock(ctx, rows, calls, **store):
@@ -271,8 +312,12 @@ async def _push_stock(ctx, rows, calls, **store):
             return await ShopifyConnector.sync_inventory_out.__wrapped__(ShopifyConnector(), ctx)
 
 
+def _sets_sent(calls) -> list[tuple[str, dict]]:
+    return [(q, v) for _, q, v in calls if "inventorySetQuantities" in q]
+
+
 def _quantities_sent(calls) -> list[dict]:
-    return [v["input"]["quantities"][0] for _, q, v in calls if "inventorySetQuantities" in q]
+    return [v["input"]["quantities"][0] for _, v in _sets_sent(calls)]
 
 
 @pytest.mark.usefixtures("inside_execution")
@@ -280,16 +325,83 @@ async def test_stock_push_sets_each_linked_item_at_its_one_location(ctx):
     rows = [_stock_row(1, 10, variant=11), _stock_row(2, 5, variant=12)]
     calls: list = []
     result = await _push_stock(ctx, rows, calls, stock_nodes={
-        _gid("ProductVariant", 11): _variant(11), _gid("ProductVariant", 12): _variant(12, locations=(998,))})
+        _gid("ProductVariant", 11): _variant(11),
+        _gid("ProductVariant", 12): _variant(12, locations=(998,), available=4)})
 
     assert result.entity == SyncEntity.INVENTORY and result.direction == SyncDirection.OUTBOUND
     assert result.updated == 2 and result.skipped == 0
     assert result.errors is None and result.attention == []
     assert _quantities_sent(calls) == [
-        {"inventoryItemId": _gid("InventoryItem", 3011), "locationId": _gid("Location", 999), "quantity": 10},
-        {"inventoryItemId": _gid("InventoryItem", 3012), "locationId": _gid("Location", 998), "quantity": 5}]
+        {"inventoryItemId": _gid("InventoryItem", 3011), "locationId": _gid("Location", 999), "quantity": 10,
+         "changeFromQuantity": 7},
+        {"inventoryItemId": _gid("InventoryItem", 3012), "locationId": _gid("Location", 998), "quantity": 5,
+         "changeFromQuantity": 4}]
     reads = [v["ids"] for _, q, v in calls if "nodes(" in q]
     assert reads == [[_gid("ProductVariant", 11), _gid("ProductVariant", 12)]]
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_stock_push_sends_the_2026_10_inventory_set_body(ctx):
+    """The Admin GraphQL 2026-10 inventorySetQuantities contract: every quantity carries
+    changeFromQuantity, the request carries the @idempotent key, and the pre-2026-07
+    ignoreCompareQuantity opt-out is gone. The key is the same for the same set, and a
+    different read or target is a different key."""
+    calls: list = []
+    await _push_stock(ctx, [_stock_row(1, 10, variant=11)], calls,
+                      stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+    again: list = []
+    await _push_stock(ctx, [_stock_row(1, 10, variant=11)], again,
+                      stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+    other_read: list = []
+    await _push_stock(ctx, [_stock_row(1, 10, variant=11)], other_read,
+                      stock_nodes={_gid("ProductVariant", 11): _variant(11, available=6)})
+    other_target: list = []
+    await _push_stock(ctx, [_stock_row(1, 9, variant=11)], other_target,
+                      stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+
+    [(query, variables)] = _sets_sent(calls)
+    assert "$idempotencyKey: String!" in query and "@idempotent(key: $idempotencyKey)" in query
+    assert "ignoreCompareQuantity" not in variables["input"]
+    assert variables["input"]["name"] == "available"
+    assert [q["changeFromQuantity"] for q in variables["input"]["quantities"]] == [7]
+    key = variables["idempotencyKey"]
+    assert key and _sets_sent(again)[0][1]["idempotencyKey"] == key
+    assert _sets_sent(other_read)[0][1]["idempotencyKey"] != key
+    assert _sets_sent(other_target)[0][1]["idempotencyKey"] != key
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_stock_push_reads_again_once_when_the_store_quantity_moved(ctx):
+    """A sale in the store between the read and the set answers CHANGE_FROM_QUANTITY_STALE:
+    the push reads the quantity again once and sets against the new read."""
+    calls: list = []
+    result = await _push_stock(ctx, [_stock_row(1, 10, variant=11)], calls, sales={_gid("InventoryItem", 3011): 1},
+                               stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+
+    assert [q["changeFromQuantity"] for q in _quantities_sent(calls)] == [7, 6]
+    assert len({v["idempotencyKey"] for _, v in _sets_sent(calls)}) == 2
+    assert [v["ids"] for _, q, v in calls if "nodes(" in q] == [[_gid("ProductVariant", 11)]] * 2
+    assert result.updated == 1 and result.errors is None and result.attention == []
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_stock_push_names_a_second_moved_quantity_as_a_conflict_and_never_overwrites(ctx):
+    """The store quantity moved again after the second read: the item is named as a stock
+    conflict for the merchant, nothing is overwritten (no changeFromQuantity null), and the
+    other items still sync."""
+    rows = [_stock_row(1, 10, variant=11), _stock_row(2, 5, variant=12)]
+    calls: list = []
+    result = await _push_stock(ctx, rows, calls, sales={_gid("InventoryItem", 3011): 2},
+                               stock_nodes={_gid("ProductVariant", 11): _variant(11),
+                                            _gid("ProductVariant", 12): _variant(12)})
+
+    sent = _quantities_sent(calls)
+    assert [(q["inventoryItemId"], q["changeFromQuantity"]) for q in sent] == [
+        (_gid("InventoryItem", 3011), 7), (_gid("InventoryItem", 3011), 6), (_gid("InventoryItem", 3012), 7)]
+    assert result.updated == 1 and result.skipped == 1 and result.errors is None
+    [entry] = result.attention
+    assert (entry["id"], entry["label"], entry["kind"]) == ("item:1", "Mug 1", "stock")
+    assert "changed in Shopify" in entry["reason"] and "{" not in entry["reason"]
 
 
 @pytest.mark.usefixtures("inside_execution")
