@@ -2168,6 +2168,26 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 /* Header actions behind a confirm (Close, Revert to Draft, Void) line up with plain buttons. */
 .doc-actions .void-section { margin-top: 0; }
 .doc-inventory-action { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+/* A line action panel (Receive Goods, Return Goods, Invoice selected, a credit memo's returns): a
+   heading, each line on its own row with labelled fields, helper text under a field, and the
+   action's primary button at the end. */
+.receive-return { flex: 1; }
+.line-action-panel { display: flex; flex-direction: column; gap: 12px; flex-basis: 100%; padding: 12px 14px;
+  background: var(--c-bg); border: 1px solid var(--c-border); border-radius: var(--radius); }
+.line-action-panel__title { margin: 0; font-size: 13px; font-weight: 600; color: var(--c-text); }
+.line-action-panel .receive-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 16px;
+  border: 0; padding: 0; margin: 0; min-width: 0; }
+.line-action-panel .receive-row > :first-child:not(.line-action-field) { flex: 0 0 220px; min-width: 0; }
+.line-action-panel .receive-row__label { padding-top: 25px; font-weight: 500; overflow-wrap: anywhere; }
+.line-action-panel .receive-row > .combobox-wrap { margin-top: 21px; }
+.line-action-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.line-action-field > .form-hint { max-width: 320px; white-space: normal; }
+.line-action-panel .receive-row > .form-hint, .line-action-panel .receive-row > details { flex-basis: 100%; }
+.line-action-panel input[type="number"], .line-action-panel select {
+  height: 32px; padding: 0 8px; font-size: 12px; color: var(--c-text);
+  background: var(--c-bg3); border: 1px solid var(--c-border); border-radius: var(--radius); }
+.line-action-panel input[type="number"]:focus, .line-action-panel select:focus { outline: none; border-color: var(--c-accent); }
+.line-action-panel__actions { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
 
 /* Metadata bar: one row of equal columns at top, however many cells it has */
 .doc-meta-bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; border: 1px solid var(--c-border); border-radius: 6px; overflow: hidden; margin-bottom: 16px; }

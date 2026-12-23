@@ -1535,6 +1535,18 @@ def _line_number_field(unit_label: str, **attrs) -> FT:
     )
 
 
+def _panel_field(label: str, field, hint=None, hint_cls: str = "") -> FT:
+    """A field of a line action panel (Receive Goods, Return Goods, a credit memo's returns): its
+    label over it and its helper text under it, the same in every panel."""
+    return Label(Span(label, cls="form-label"), field,
+                 Span(hint, cls=f"form-hint {hint_cls}".strip()) if hint else None, cls="line-action-field")
+
+
+def _panel_title(title: str) -> FT:
+    """The heading of a line action panel: the action it takes."""
+    return H4(title, cls="line-action-panel__title")
+
+
 def _with_notices(message: str, answer) -> tuple[str, bool]:
     """``message`` followed by the notices naming the lines an action left as they are and the
     shipped lines it took back into stock, and whether the toast stays until it is closed,
@@ -1755,15 +1767,17 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
                                       placeholder=t("documents.receive_other_product"),
                                       search_url="/docs/return-product-options",
                                       aria_label=t("documents.receive_other_product"))])
-        value = ([_line_number_field("", name=f"items[{i}][unit_cost]", min="0", step="any",
-                                     value=row.get("unit_cost") or "", placeholder=t("documents.receive_unit_value"),
-                                     aria_label=t("documents.receive_unit_value"), style="width:9em;",
-                                     cls="form-input li-measure-input", required=True)]
+        value = ([_panel_field(t("documents.receive_unit_value"), _line_number_field(
+                      "", name=f"items[{i}][unit_cost]", min="0", step="any",
+                      value=row.get("unit_cost") or "", placeholder=t("documents.receive_unit_value"),
+                      aria_label=t("documents.receive_unit_value"), style="width:9em;",
+                      cls="form-input li-measure-input", required=True))]
                  if row.get("unit_cost") or (row.get("sku") and row["sku"] in value_for) else [])
         return Div(*product,
                    *([Input(type="hidden", name=f"items[{i}][item_id]", value=row["item_id"])] if row.get("item_id") else []),
-                   _line_number_field(row.get("unit") or "", name=f"items[{i}][quantity]", min="0", step="any",
-                                      value=row.get("quantity") or "", style="width:6em;", cls="form-input li-qty-input"),
+                   _panel_field(t("label.quantity"), _line_number_field(
+                       row.get("unit") or "", name=f"items[{i}][quantity]", min="0", step="any",
+                       value=row.get("quantity") or "", style="width:6em;", cls="form-input li-qty-input")),
                    *value, cls="receive-row inline-form-row")
 
     if all(row.get("name") for row in rows):
@@ -1772,17 +1786,20 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
 
     target = dict(hx_post=f"/docs/{entity_id}/receive-return", hx_target=f"#{cid_safe}", hx_swap="outerHTML")
     form = Form(
+        _panel_title(t("btn.receive_returns")),
         *([Div(refusal_text(notice) if isinstance(notice, dict) else notice, cls="field-error", role="alert")]
           if notice else []),
         *lines,
         operation_key_input(operation_key),
-        Button(t("documents.receive_as_extra") if confirm_extra else t("btn.receive_returns"),
-               cls="btn btn--primary btn--sm", title=t("documents.receive_returns_tooltip"),
-               **({"name": "extra", "value": "1"} if confirm_extra else {})),
+        Div(Button(t("documents.receive_as_extra") if confirm_extra else t("btn.receive_returns"),
+                   cls="btn btn--primary", title=t("documents.receive_returns_tooltip"),
+                   **({"name": "extra", "value": "1"} if confirm_extra else {})),
+            cls="line-action-panel__actions"),
+        cls="line-action-panel",
         **target,
     )
     if not received:
-        return Div(form, id=cid_safe)
+        return Div(form, id=cid_safe, cls="receive-return")
     got = Ul(*[Li(f"{r.get('name') or r.get('sku')}: {plain_number(r.get('quantity'))}",
                   *([" ", Span(t("documents.received_no_sale"), cls="text-muted")] if r.get("no_sale") else []))
                for r in received], cls="receive-return__got")
@@ -1804,7 +1821,8 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
         hx_target=f"#{cid_safe}",
         hx_swap="outerHTML",
     )
-    return Div(got, *excess, undo_form, Details(Summary(t("documents.receive_more")), form, open=bool(notice)), id=cid_safe)
+    return Div(got, *excess, undo_form, Details(Summary(t("documents.receive_more")), form, open=bool(notice)), id=cid_safe,
+               cls="receive-return")
 
 
 def _doc_section_url(doc_type: str) -> str:
@@ -7576,12 +7594,12 @@ def _line_action_rows(line_items: list, available, unit, none_left: str, unit_ma
             if refusable and li.get("line_id"):
                 body.append(Input(type="hidden", name=f"pick_{i}", value=li["line_id"]))
         else:
-            body = [label, _line_qty_input(f"qty_{i}", qty, unit(li), qty, step=quantity_step(unit(li), unit_map)),
+            body = [label, _panel_field(t("label.quantity"),
+                                        _line_qty_input(f"qty_{i}", qty, unit(li), qty, step=quantity_step(unit(li), unit_map)),
+                                        why, "receive-row__note"),
                     *(extra(li, i) if extra else [])]
             if li.get("line_id"):
                 body.append(Input(type="hidden", name=f"line_id_{i}", value=li["line_id"]))
-            if why:
-                body.append(Span(why, cls="text-muted receive-row__note"))
         rows.append(Fieldset(*body, cls="receive-row inline-form-row", data_line_index=str(i),
                              disabled=True, style="display:none"))
     return rows
@@ -7638,10 +7656,11 @@ def _return_measure_inputs(meta: dict, key: str, disabled: bool = False,
     item has one and is not sold by weight, pieces likewise."""
     out = []
     if not meta.get("qty_is_weight") and (meta.get("weight") is not None or meta.get("weight_unit")):
-        out.append(_line_measure_input(f"weight_{key}", t("inventory.ph_weight_optional"),
-                                       meta.get("weight_unit") or "", "any", disabled, cls))
+        out.append(_panel_field(t("th.weight"), _line_measure_input(
+            f"weight_{key}", t("inventory.ph_weight_optional"), meta.get("weight_unit") or "", "any", disabled, cls)))
     if not meta.get("qty_is_pieces") and meta.get("pieces") is not None:
-        out.append(_line_measure_input(f"pieces_{key}", t("inventory.ph_pieces_optional"), "", "1", disabled, cls))
+        out.append(_panel_field(t("field.label.pieces"), _line_measure_input(
+            f"pieces_{key}", t("inventory.ph_pieces_optional"), "", "1", disabled, cls)))
     return out
 
 
@@ -7689,7 +7708,7 @@ def _return_row_extras(item_meta_map: dict, unit_map: dict):
         meta = item_meta_map.get(li.get("entity_id") or li.get("item_id") or "") or {}
         out = _return_measure_inputs(meta, str(i))
         if out:
-            out.append(Span(t("documents.return_measure_blank_hint"), cls="text-muted receive-row__hint"))
+            out.append(Span(t("documents.return_measure_blank_hint"), cls="form-hint receive-row__hint"))
         return [*out, _return_lot_picker(li, i, unit_map, meta)]
     return extras
 
@@ -7860,14 +7879,15 @@ def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, s
                       if loc_opts else "")
             children += [
                 (Form(
+                    _panel_title(_fulfill_label),
                     *_receive_rows(inbound_line_items or [], unit_map or {}),
                     operation_key_input(),
                     Div(
-                        loc_el,
-                        _line_action_submit(_fulfill_label, "btn btn--primary btn--sm"),
-                        cls="inline-form-row",
+                        _panel_field(t("label.location"), loc_el) if loc_el else "",
+                        _line_action_submit(_fulfill_label, "btn btn--primary"),
+                        cls="line-action-panel__actions",
                     ),
-                    id="li-bulk-fulfill-btn",
+                    id="li-bulk-fulfill-btn", cls="line-action-panel",
                     style="display:none",
                     hx_post=f"/docs/{entity_id}/receive",
                     hx_swap="none",
@@ -7875,10 +7895,11 @@ def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, s
                     hx_disabled_elt="find button[type=submit]",
                 ) if show_fulfill else None),
                 Form(
+                    _panel_title(_revert_label),
                     *_return_rows(inbound_line_items or [], unit_map or {}, item_meta_map or {}),
                     operation_key_input(),
-                    _line_action_submit(_revert_label, "btn btn--warning btn--sm"),
-                    id="li-bulk-revert-btn",
+                    Div(_line_action_submit(_revert_label, "btn btn--primary"), cls="line-action-panel__actions"),
+                    id="li-bulk-revert-btn", cls="line-action-panel",
                     style="display:none",
                     hx_post=f"/docs/{entity_id}/return-goods",
                     hx_swap="none",
@@ -8144,6 +8165,7 @@ def _draw_panel(entity_id: str, doc: dict, targets: list | None, unit_map: dict)
                              refusable=True)
     options = [("", t("documents.invoice_target_new")), *((tid, ref) for tid, ref in targets or [])]
     return Form(
+        _panel_title(t("btn.invoice_selected")),
         *rows,
         Input(type="hidden", name="currency", value=doc.get("currency") or ""),
         Div(Label(t("documents.invoice_target"), cls="form-label"),
@@ -8153,8 +8175,8 @@ def _draw_panel(entity_id: str, doc: dict, targets: list | None, unit_map: dict)
             **PREVIEW_ATTRS),
         operation_key_input(),
         # Enabled only by a preview of the current selection (ui.components.preview_confirm).
-        _line_action_submit(t("btn.invoice_selected"), "btn btn--primary btn--sm", disabled=True),
-        id="draw-panel", style="display:none", hx_post=f"/docs/{entity_id}/invoice-lines", hx_swap="none",
+        _line_action_submit(t("btn.invoice_selected"), "btn btn--primary", disabled=True),
+        id="draw-panel", cls="line-action-panel", style="display:none", hx_post=f"/docs/{entity_id}/invoice-lines", hx_swap="none",
         **CONFIRMS_PREVIEW,
         hx_disabled_elt="find button[type=submit]",
         # The preview inside swaps its own answer in; the form's swap and disabled element are the draw's alone.
