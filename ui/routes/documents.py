@@ -6102,7 +6102,10 @@ def setup_routes(app):
             unit_map = build_unit_map(await api.get_units(token)) if placed else {}
         except APIError:
             unit_map = {}
-        return _JSON({"scanned": res.get("scanned", 0), "failed": res.get("failed") or [],
+        # A code refused with a structured refusal reaches the scan bar as its sentence, in the
+        # reader's language, like every other refusal the page shows.
+        failed = [{**f, "label": refusal_text(f.get("label")) or f.get("code") or ""} for f in res.get("failed") or []]
+        return _JSON({"scanned": res.get("scanned", 0), "failed": failed,
                       "html": html, "version": res.get("version"), "lines": lines,
                       "added": [_scan_added_label(r, unit_map) for r in placed]})
 

@@ -174,7 +174,10 @@ DOC_SCAN_BEHAVIOR: dict[str, ScanBehavior] = {
     "proforma": _DOC_SCAN_SALE,
     "subscription_invoice": _DOC_SCAN_SALE,
     "debit_note": _DOC_SCAN_SALE,
-    "production_order": _DOC_SCAN_SALE,
+    # Goods to be made: a production order names stock it will make, so nothing need be on hand,
+    # no line is held to what is, and a repeat of a lot that may not be split is another piece.
+    "production_order": ScanBehavior(finalized="noop", priced=False, lots="consolidate", unstocked="one",
+                                     repeats="append"),
     "credit_note": ScanBehavior(finalized="noop", priced=True, lots="sold"),  # a return takes the sold lot
     # A quote may offer goods not yet in stock.
     "quotation": ScanBehavior(finalized="noop", priced=True, lots="consolidate", unstocked="one", sell_qty=True),

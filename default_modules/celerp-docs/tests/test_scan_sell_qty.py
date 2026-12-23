@@ -313,7 +313,6 @@ def test_only_goods_out_scans_read_the_amount():
     from celerp.services.list_behavior import DOC_SCAN_BEHAVIOR, scan_behavior
 
     on = {d for d, b in DOC_SCAN_BEHAVIOR.items() if b.sell_qty}
-    assert on == {"invoice", "memo", "proforma", "subscription_invoice", "debit_note", "production_order",
-                  "quotation"}
+    assert on == {"invoice", "memo", "proforma", "subscription_invoice", "debit_note", "quotation"}
     assert scan_behavior("lists", "quotation").sell_qty is True
     assert not any(scan_behavior("lists", k).sell_qty for k in ("transfer", "audit", "writeoff", "shipping_doc"))

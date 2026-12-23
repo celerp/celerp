@@ -608,8 +608,32 @@ async def _list_lines(client, t, list_id) -> list[dict]:
 
 # Documents that buy stock in, and documents that sell or take it out (shipping docs scan as lists).
 BUY_SIDE = ["purchase_order", "subscription_po", "bill", "consignment_in"]
-SALES_SIDE = ["invoice", "memo", "proforma", "subscription_invoice", "credit_note", "debit_note",
-              "production_order"]
+SALES_SIDE = ["invoice", "memo", "proforma", "subscription_invoice", "credit_note", "debit_note"]
+
+
+async def test_production_order_scan_takes_an_item_with_nothing_on_hand(client):
+    """A production order is an order to make stock, so the item it names often has none on hand:
+    each scan adds one to its line, and nothing is reported."""
+    t = await _register(client)
+    item = await _item(client, t, "MAKE0", qty=0)
+    doc = await _doc(client, t, "production_order")
+
+    body = (await _scan(client, t, doc, "MAKE0,MAKE0")).json()
+    assert body["scanned"] == 2 and body["failed"] == [], body
+    lines = await _lines(client, t, doc)
+    assert _ids(lines) == [item] and [float(line["quantity"]) for line in lines] == [2.0]
+
+
+async def test_production_order_scan_is_not_held_to_what_is_on_hand(client):
+    """What a production order makes is not taken from stock, so its line may name more than is on hand."""
+    t = await _register(client)
+    item = await _item(client, t, "MAKE1", qty=1, allow_splitting=True)
+    doc = await _doc(client, t, "production_order")
+
+    body = (await _scan(client, t, doc, "MAKE1,MAKE1,MAKE1")).json()
+    assert body["scanned"] == 3 and body["failed"] == [], body
+    lines = await _lines(client, t, doc)
+    assert _ids(lines) == [item] and [float(line["quantity"]) for line in lines] == [3.0]
 
 
 @pytest.mark.parametrize("doc_type", BUY_SIDE)
@@ -643,7 +667,7 @@ async def test_buy_side_repeat_of_a_lot_that_may_not_be_split_is_another_line(cl
     assert [float(line["quantity"]) for line in lines] == [5.0, 5.0]
 
 
-@pytest.mark.parametrize("doc_type", [*SALES_SIDE, "quotation", *BUY_SIDE])
+@pytest.mark.parametrize("doc_type", [*SALES_SIDE, "quotation", *BUY_SIDE, "production_order"])
 async def test_splittable_lot_scanned_three_times_is_one_line_of_three(client, doc_type):
     """A splittable lot starts a line of one and each repeat raises it by one, on every document
     type, and every scan's result names that line."""
