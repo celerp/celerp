@@ -562,6 +562,27 @@ def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, da
             assert _stored_submission(after, baseline)["external"]["acknowledgement"] == "ACK-2"
             return
 
+        if journey == "amendment of a hand filing":
+            # A filing made here by hand holds no identifier, so a record with its day, figures and
+            # answer is about it. The amendment corrects its figures: the page asks which
+            # submission it is, nothing is written, and the person says it is another one.
+            _box_row(form, 0).locator("input[name=tax]").fill("123.45")
+            body = _fill(form, "REC-3", confirmed=False)
+            _send(tab, form)
+            assert storage(company) == before, "a record that may be the hand filing wrote"
+            expect(tab.locator("#tax-return .error-banner")).to_be_visible()
+            # Kept as typed, open, with the choice of submission.
+            form = tab.locator("#tax-return form[hx-post$='/record']")
+            assert _hidden(form, "idempotency_key") == body["idempotency_key"]
+            assert _hidden(form, "kind") == "amended" and _hidden(form, "amends") == baseline
+            form.locator("input[name=target][value=new]").check()
+            assert _send(tab, form).ok
+            after = storage(company)
+            _written(before, after, body, identity, baseline)
+            stored = _stored_submission(after, SUBMISSION + body["idempotency_key"])
+            assert Decimal(str(stored["boxes"][0]["tax"])) == Decimal("123.45"), stored["boxes"]
+            return
+
         if journey == "rejected then accepted original":
             body = _fill(form, "REC-1", outcome="rejected")
             assert _send(tab, form).ok
