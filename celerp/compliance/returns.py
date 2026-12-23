@@ -174,6 +174,13 @@ def _answer(row) -> dict:
             "ids": json.loads(row.authority_ref or "{}")}
 
 
+def _acknowledgement(submission: dict) -> str | None:
+    """The acknowledgement a person recorded for a stored submission (stated with a submission
+    made elsewhere, or added later to one sent from here), as given; None when none was."""
+    return ((submission.get("external") or {}).get("acknowledgement")
+            or (submission.get("supplement") or {}).get("acknowledgement") or None)
+
+
 async def _sent(session, company_id, entity: str, stored: dict) -> list[dict]:
     """Every submission of the return the authority was sent, oldest first, where each stands:
     first each ``return`` operation of the company no stored submission names (a rejected filing
@@ -185,7 +192,8 @@ async def _sent(session, company_id, entity: str, stored: dict) -> list[dict]:
     amended by hand, sent by no operation) no answer (``state`` None). A submission whose
     operation the company does not hold and whose answer it never kept stands unanswered
     (``outcome_unknown``). Each carries the stored submission's immutable id (``submission``;
-    None for an operation no stored submission names)."""
+    None for an operation no stored submission names) and, when a person recorded one, its
+    ``acknowledgement`` (``_acknowledgement``), which is no id the authority answered with."""
     live = {o.operation_id: _answer(await operations.newest(session, company_id, o.operation_id))
             for o in await operations.for_document(session, company_id, entity) if o.kind == "return"}
     submissions = _submissions(stored)
@@ -202,7 +210,8 @@ async def _sent(session, company_id, entity: str, stored: dict) -> list[dict]:
                       "ids": {"reference": s["external"]["reference"]}}
         else:
             answer = {"operation": None, "state": None, "message": "", "ids": {}}
-        sent.append({**answer, "submission": s.get("submission")})
+        ack = _acknowledgement(s)
+        sent.append({**answer, "submission": s.get("submission"), **({"acknowledgement": ack} if ack else {})})
     return sent
 
 
@@ -269,8 +278,11 @@ async def end_unsent(session, company) -> None:
 
 def _cited(sent: dict | None) -> dict | None:
     """An earlier submission as a later one cites it to the module: its operation, where it
-    stands with the authority and the ids the authority gave it."""
-    return sent and {"operation_id": sent["operation"], "state": sent["state"], "authority_ids": sent["ids"]}
+    stands with the authority, the ids the authority gave it and, apart from them and only when
+    a person recorded one, its ``acknowledgement``, which tells it from another submission with
+    the same reference."""
+    return sent and {"operation_id": sent["operation"], "state": sent["state"], "authority_ids": sent["ids"],
+                     **({"acknowledgement": sent["acknowledgement"]} if "acknowledgement" in sent else {})}
 
 
 def _module_off(rtype: str, stored: dict) -> dict:
@@ -1341,8 +1353,7 @@ async def _every_submission(session, company_id, ret: Return) -> list[dict]:
             "reference": external.get("reference") or supplement.get("reference") or ids.get("reference"),
             "references": sorted({canonical_reference(r) for r in (external.get("reference"), supplement.get("reference"),
                                                                    *ids.values()) if r} - {""}),
-            "acknowledgement": canonical_reference(external.get("acknowledgement") or supplement.get("acknowledgement")
-                                                   or "") or None,
+            "acknowledgement": canonical_reference(_acknowledgement(s) or "") or None,
             "outcome": external.get("outcome") if provenance == "recorded" and not s.get("operation_id") else state,
             "stored": sid in stored, "unresolved": provenance != "recorded" and state in operations.OPEN_STATES,
             "revision": len(s.get("corrections") or [])})
