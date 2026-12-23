@@ -38,6 +38,7 @@ from celerp.connectors.base import (
     SyncDirection,
     SyncEntity,
     SyncResult,
+    follow_pages,
 )
 import celerp.connectors.upsert as _upsert
 from celerp.accounting_roles import Refused
@@ -61,6 +62,12 @@ def shop_key(handle: str | None) -> str:
     for pre in ("https://", "http://"):
         s = s.removeprefix(pre)
     return s.rstrip("/").removesuffix(".myshopify.com")
+
+
+def _next_page(connection: dict, variables: dict) -> dict | None:
+    """The variables that read the page after *connection*, or None after its last page."""
+    info = connection["pageInfo"]
+    return {**variables, "after": info["endCursor"]} if info.get("hasNextPage") else None
 _THROTTLE_RETRIES = 5
 
 
@@ -151,28 +158,28 @@ class ShopifyConnector(ConnectorBase):
     async def _read_all(self, ctx: ConnectorContext, conn: "_Connection", search: str | None) -> list[dict]:
         """Every node of a top-level connection, page by page on its cursor, each nested
         connection read to its end."""
-        nodes: list[dict] = []
-        after = None
         async with RateLimitedClient(require_execution=True) as client:
-            while True:
-                page = (await self._graphql(ctx, client, conn.query, {"after": after, "query": search}))[conn.root]
+            async def ask(variables: dict) -> tuple[list, dict | None]:
+                page = (await self._graphql(ctx, client, conn.query, variables))[conn.root]
                 for node in page["nodes"]:
                     for nested in conn.nested:
                         await self._read_rest_of(ctx, client, node, nested)
-                    nodes.append(node)
-                if not page["pageInfo"].get("hasNextPage"):
-                    return nodes
-                after = page["pageInfo"]["endCursor"]
+                return page["nodes"], _next_page(page, variables)
+
+            return await follow_pages(ask, {"after": None, "query": search})
 
     async def _read_rest_of(self, ctx: ConnectorContext, client: RateLimitedClient, node: dict,
                             nested: "_Nested") -> None:
         inner = node[nested.field]
-        while inner["pageInfo"].get("hasNextPage"):
-            data = await self._graphql(ctx, client, nested.page_query,
-                                       {"id": node["id"], "after": inner["pageInfo"]["endCursor"]})
-            more = (data.get("node") or {})[nested.field]
-            inner["nodes"].extend(more["nodes"])
-            inner["pageInfo"] = more["pageInfo"]
+
+        async def ask(variables: dict) -> tuple[list, dict | None]:
+            more = ((await self._graphql(ctx, client, nested.page_query, variables)).get("node") or {})[nested.field]
+            return more["nodes"], _next_page(more, variables)
+
+        first = _next_page(inner, {"id": node["id"]})
+        if first is not None:
+            inner["nodes"].extend(await follow_pages(ask, first))
+            inner["pageInfo"] = {"hasNextPage": False}
 
     # -- Products --------------------------------------------------------------
 

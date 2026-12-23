@@ -69,7 +69,7 @@ PINNED = {
     "celerp/connectors/registry.py": "a394746e74d17b47",
     "celerp/connectors/relay_token.py": "10fbe10d015f0a61",
     "celerp/connectors/remote_state.py": "d8c22b493674e612",
-    "celerp/connectors/shopify.py": "a15c80c3ccac031c",
+    "celerp/connectors/shopify.py": "d245d3ff3636179c",
     "celerp/connectors/shopify_compliance.py": "3b0d535797ab03ed",
     "celerp/connectors/stripe.py": "419162601bb01471",
     "celerp/connectors/sync_runner.py": "79a7b2ef1eb86e2f",
