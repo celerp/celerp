@@ -42514,5 +42514,7 @@
     "tests/test_l10n_c_backup_lifecycle.py::test_the_operations_outcome_action_never_rewrites_a_recorded_return_s_history[superseded original corrected-full recovery]": 3.2578999031102285,
     "tests/test_l10n_c_backup_lifecycle.py::test_the_operations_outcome_action_never_rewrites_a_recorded_return_s_history[superseded original corrected-local]": 2.217795629054308,
     "tests/test_l10n_c_backup_lifecycle.py::test_the_same_submission_named_new_twice_at_once_stands_once[zzES]": 2.1375141559401527,
-    "tests/test_l10n_c_backup_lifecycle.py::test_the_same_submission_named_new_twice_at_once_stands_once[zzPH]": 2.488901156000793
+    "tests/test_l10n_c_backup_lifecycle.py::test_the_same_submission_named_new_twice_at_once_stands_once[zzPH]": 2.488901156000793,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_sent_filing_s_recorded_acknowledgement_is_cited_apart_from_the_authority_s_ids[local]": 2.591611005133018,
+    "tests/test_l10n_c_backup_lifecycle.py::test_a_sent_filing_s_recorded_acknowledgement_is_cited_apart_from_the_authority_s_ids[portable]": 3.166385133867152
 }
