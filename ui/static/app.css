@@ -676,6 +676,8 @@ input[type="number"] { text-align: right; }
 .badge--inactive, .badge--sold, .badge--expired { background: rgba(139,148,172,0.15); color: var(--c-text2); border: 1px solid rgba(139,148,172,0.3); }
 .badge--not_received { background: rgba(139,148,172,0.10); color: var(--c-text2); border: 1px solid rgba(139,148,172,0.25); font-style: italic; }
 .badge--link { cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+/* A badge beside a field (Fulfilled under a document's status) is as wide as its text, never the column's. */
+.form-group > .badge { align-self: flex-start; }
 /* Doc number inside a status badge (SOLD: INV-xxxx): keep the badge's color, underline marks the link */
 .badge__doc-link { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .badge__doc-link:hover { color: inherit; }
