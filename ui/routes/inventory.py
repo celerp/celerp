@@ -6353,7 +6353,7 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
     e.stopPropagation();
     var isOpen = menu.style.display !== 'none';
     menu.style.display = isOpen ? 'none' : '';
-    if (!isOpen) syncCheckboxes();
+    if (!isOpen) { syncCheckboxes(); celerpFitMenu(menu); }
   });
 
   // Close on outside click

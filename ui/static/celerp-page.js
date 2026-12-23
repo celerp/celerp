@@ -650,8 +650,14 @@
 // ---------------------------------------------------------------- document More menu (GEN-064)
 // The header's More (<details class="doc-more">): one open at a time, closed by a click outside it
 // or by Escape (which hands focus back to its button). On open, a menu that would run past the
-// window's right edge lines up with the button's right edge instead.
+// window's right edge lines up with the button's right edge instead. A list's Columns menu
+// (.column-manager: a button and its menu) closes on the same Escape (INV-037).
 (function () {
+  function closeColumns(m) {
+    m.style.display = 'none';
+    var b = m.parentNode.querySelector(':scope > button');
+    if (b) b.focus();
+  }
   function close(d, focus) {
     d.open = false;
     // A step opened inside the menu (Void, Delete) folds with it: reopened, More lists its actions.
@@ -681,5 +687,12 @@
     // itself (a reason field backs out of its own step only).
     if (ev.key !== 'Escape' || ev.defaultPrevented || document.querySelector('dialog[open]')) return;
     document.querySelectorAll('.doc-more[open]').forEach(function (d) { close(d, true); });
+    document.querySelectorAll('.column-manager > .column-menu').forEach(function (m) { if (m.style.display !== 'none') closeColumns(m); });
   });
 })();
+
+// A list's Columns menu, as it opens: its height is held to the room left below it in the window,
+// so a long one scrolls inside instead of running past the bottom edge (INV-037).
+function celerpFitMenu(menu) {
+  menu.style.maxHeight = Math.max(160, document.documentElement.clientHeight - menu.getBoundingClientRect().top - 8) + 'px';
+}

@@ -2659,7 +2659,7 @@ def column_manager(schema: list[dict], entity_type: str, visible_cols: list[str]
     return Array.from(menu.querySelectorAll('label[data-col]')).map(function(l){return l.dataset.col;});
   }
   function syncCB(){var p=loadVis()||{};menu.querySelectorAll('input[type=checkbox]').forEach(function(c){if(c.value in p)c.checked=p[c.value]!==false;});}
-  btn.addEventListener('click',function(e){e.stopPropagation();var o=menu.style.display!=='none';menu.style.display=o?'none':'';if(!o)syncCB();});
+  btn.addEventListener('click',function(e){e.stopPropagation();var o=menu.style.display!=='none';menu.style.display=o?'none':'';if(!o){syncCB();celerpFitMenu(menu);}});
   document.addEventListener('click',function(e){if(!btn.contains(e.target)&&!menu.contains(e.target))menu.style.display='none';});
   menu.addEventListener('change',function(e){
     if(e.target.type!=='checkbox')return;

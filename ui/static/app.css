@@ -1220,7 +1220,10 @@ input[type="number"] { text-align: right; }
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow-y: auto;  /* held to the window by celerpFitMenu (INV-037) */
+  overscroll-behavior: contain;
 }
+.column-menu > * { flex-shrink: 0; }
 .column-option {
   display: flex;
   align-items: center;
