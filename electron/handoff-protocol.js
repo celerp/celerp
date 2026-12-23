@@ -22,20 +22,30 @@ function handoffRestorePath(pathname) {
   return "/settings/restore-backup";
 }
 
+// The page script that puts *value* into the field *selector* finds on the app's own page
+// and, with *submit*, sends its form (or points at a missing field the form still needs).
+// It answers false when the page is not the app's or has no such field, so the caller keeps
+// the link for the next page.
+function fieldFillScript(origin, selector, value, submit) {
+  return "(function () {"
+    + "if (location.origin !== " + JSON.stringify(origin) + ") return false;"
+    + "const field = document.querySelector(" + JSON.stringify(selector) + ");"
+    + "if (!field) return false;"
+    + "field.value = " + JSON.stringify(value) + ";"
+    + "field.dispatchEvent(new Event('input', { bubbles: true }));"
+    + (submit
+      ? "if (field.form.checkValidity()) { field.form.requestSubmit(); } else { field.form.reportValidity(); }"
+      : "field.focus();")
+    + "return true;"
+    + "})()";
+}
+
 // The page script that puts a company copy link into the restore form and opens it.
 // Opening only downloads the copy and shows what it contains; nothing is restored until
 // the owner confirms the preview. A form still asking for sign-in details keeps the link
 // and points at the missing field instead.
 function handoffOpenScript(origin, link) {
-  return "(function () {"
-    + "if (location.origin !== " + JSON.stringify(origin) + ") return false;"
-    + "const field = document.querySelector('[name=handoff_link]');"
-    + "if (!field) return false;"
-    + "field.value = " + JSON.stringify(link) + ";"
-    + "field.dispatchEvent(new Event('input', { bubbles: true }));"
-    + "if (field.form.checkValidity()) { field.form.requestSubmit(); } else { field.form.reportValidity(); }"
-    + "return true;"
-    + "})()";
+  return fieldFillScript(origin, "[name=handoff_link]", link, true);
 }
 
 function handoffFromArgs(args) {
@@ -47,4 +57,4 @@ function handoffFromArgs(args) {
   return null;
 }
 
-module.exports = { parseHandoffUrl, handoffFromArgs, handoffRestorePath, handoffOpenScript };
+module.exports = { parseHandoffUrl, handoffFromArgs, handoffRestorePath, handoffOpenScript, fieldFillScript };
