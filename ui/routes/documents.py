@@ -8402,10 +8402,13 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
     doc_type = doc.get("doc_type") or ""
     not_set = t("doc.not_set")
 
-    def fact(label: str, value, key: bool = False) -> FT:
+    def fact(label: str, value, key: bool = False, mirror: str | None = None) -> FT:
+        """``mirror`` names the totals panel figure the fact repeats (doc-total, doc-outstanding):
+        the page redraws it with the panel (_celerpShowStoredMoney, celerpUpdateTotals)."""
         shown = value if (value not in (None, "") and not (isinstance(value, str) and not value.strip())) else Span(not_set, cls="text-muted")
         # Some labels are shared with forms, where they end with a colon; in the strip none does.
-        return Div(Div(label.rstrip().rstrip(":：").rstrip(), cls="meta-label"), Div(shown, cls="meta-value"),
+        return Div(Div(label.rstrip().rstrip(":：").rstrip(), cls="meta-label"),
+                   Div(shown, cls="meta-value", **({"data_mirror": mirror} if mirror else {})),
                    cls="doc-summary-fact" + (" doc-summary-fact--key" if key else ""))
 
     def money(v):
@@ -8430,24 +8433,24 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
         facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue),
                  fact(t("doc.valid_until"), edit("valid_until", doc.get("valid_until"))),
                  fact(t("doc.currency"), currency), fact(t("doc.price_list"), price_list_name),
-                 fact(t("th.total"), total, key=True)]
+                 fact(t("th.total"), total, key=True, mirror="doc-total")]
     elif doc_type in ("invoice", "bill"):
         facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue), fact(t("doc.due_date"), due),
-                 fact(t("doc.payment_terms"), doc.get("payment_terms")), fact(t("th.total"), total),
-                 fact(t("doc.balance_due"), money(outstanding), key=True)]
+                 fact(t("doc.payment_terms"), doc.get("payment_terms")), fact(t("th.total"), total, mirror="doc-total"),
+                 fact(t("doc.balance_due"), money(outstanding), key=True, mirror="doc-outstanding")]
     elif doc_type in ("memo", "consignment_in"):
         facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue), fact(t("doc.return_by"), due),
-                 fact(t("th.items"), str(len(doc.get("line_items") or []))), fact(t("th.value"), total, key=True)]
+                 fact(t("th.items"), str(len(doc.get("line_items") or []))), fact(t("th.value"), total, key=True, mirror="doc-total")]
     elif doc_type in _NOTE_TARGETS:
         orig = (A(original.get("ref_id") or original.get("doc_number") or doc.get("original_doc_id"),
                   href=safe_url(doc_href(doc["original_doc_id"])), cls="table-link") if original else None)
         facts = [fact(t("doc.original_label", doc_type=doc_type_label((original or {}).get("doc_type", ""))) if original
                       else t("doc.original_document"), orig), fact(t("doc.issue_date"), issue),
-                 fact(t("th.total"), total), fact(t("doc.unapplied"), money(outstanding), key=True)]
+                 fact(t("th.total"), total, mirror="doc-total"), fact(t("doc.unapplied"), money(outstanding), key=True, mirror="doc-outstanding")]
     elif doc_type == "purchase_order":
         facts = [fact(t("label.reference"), ref), fact(t("doc.order_date"), issue),
                  fact(t("doc.expected_date"), due), fact(t("doc.currency"), currency),
-                 fact(t("th.total"), total, key=True)]
+                 fact(t("th.total"), total, key=True, mirror="doc-total")]
     elif doc_type == "list" and doc.get("list_type") == "transfer":
         # A transfer moves its items, each from where it is, to one location: no money, no party.
         moved_to = next((l.get("name") for l in (locations or [])
@@ -10794,6 +10797,15 @@ function celerpUpdateTotals() {
         const totEl = document.getElementById('doc-total');
         if (totEl) totEl.textContent = _fmt(_hd.taxable + _celerpStoredTax() + _CELERP_SHIPPING);
     }
+    _celerpMirrorMoney();
+}
+/* The summary strip repeats figures of the totals panel (data-mirror names the panel figure):
+   each redraw of the panel redraws them. */
+function _celerpMirrorMoney() {
+    document.querySelectorAll('[data-mirror]').forEach(el => {
+        const src = document.getElementById(el.dataset.mirror);
+        if (src) el.textContent = src.textContent;
+    });
 }
 // Document-level taxes keep the amounts the server last computed (#doc-stored-tax-rows); the
 // page never recomputes them: each line save, and each install of the stored lines, swaps in the
@@ -11146,6 +11158,7 @@ function _celerpShowStoredMoney(money) {
         const el = document.getElementById(id);
         if (el && money[key]) el.textContent = money[key];
     });
+    _celerpMirrorMoney();
     const panel = _celerpTotalPanel();
     if (panel) panel.classList.remove('total-panel--pending');
     window._celerpStoredMoney = money;

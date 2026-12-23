@@ -101,3 +101,28 @@ def test_no_price_list_on_purchasing_stock_or_production_documents(page, ui_serv
     _open(page, ui_server, api, kind, doc_type)
     assert page.locator("#doc-price-list").count() == 0
     assert page.locator(".price-list-bar").count() == 0
+
+
+@pytest.mark.parametrize("kind,doc_type", [("lists", "quotation"), ("docs", "invoice")])
+def test_a_scan_redraws_the_summary_total_and_leaves_the_lines_in_place(page, ui_server, api, kind, doc_type):
+    """The total in the summary strip at the top is the totals panel's figure, redrawn with it
+    after a scan; the scan's result shows over the page, so the lines under the bar stay put."""
+    tag = uuid.uuid4().hex[:6].upper()
+    sku = f"SB-{tag}"
+    r = api.post("/items", json={"status": "available", "sku": sku, "name": f"Scan bar {tag}",
+                                 "sell_by": "piece", "quantity": 5, "retail_price": 7})
+    assert r.status_code in {200, 201}, r.text
+    _open(page, ui_server, api, kind, doc_type)
+    strip_total = '.doc-summary-strip [data-mirror="doc-total"]'
+    panel_before = page.locator("#doc-total").inner_text()
+    lines_before = _box(page, "table.doc-lines")["y"] - _box(page, ".scan-bar")["y"]
+
+    _scan(page, sku)
+
+    page.wait_for_selector(f'#line-body [data-name="sku"][value="{sku}"]', timeout=8000)
+    assert page.locator("#scan-bar-status").inner_text().strip()
+    assert _box(page, "table.doc-lines")["y"] - _box(page, ".scan-bar")["y"] == lines_before
+    page.wait_for_function("() => !document.querySelector('.total-panel--pending')", timeout=8000)
+    panel = page.locator("#doc-total").inner_text()
+    assert panel != panel_before
+    assert page.locator(strip_total).inner_text() == panel

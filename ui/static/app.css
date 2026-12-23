@@ -2367,15 +2367,18 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 
 /* ── Barcode scan bar (documents + lists) ──
    One row, in a card's border: camera, input, Add, and the price list at the row's end where one
-   prices the lines. The result takes a line of its own under the input and no room while empty,
-   so the input keeps its place and size whatever the bar says. */
-.scan-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; margin-bottom: 10px;
+   prices the lines. The result shows on a line of its own just under the bar, laid over what is
+   below it and taking no room, so neither the input nor the lines under the bar move whatever
+   the bar says. */
+.scan-bar { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; margin-bottom: 10px;
   background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: 6px; }
 .scan-bar-icon { font-size: 16px; line-height: 1; flex-shrink: 0; }
 .scan-bar-input { flex: 1 1 0; min-width: 0; height: 34px; padding: 0 10px; font-size: 14px; font-family: inherit;
   color: var(--c-text); background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: 4px; outline: none; }
 .scan-bar-input:focus { border-color: var(--c-accent); box-shadow: 0 0 0 2px rgba(14,165,122,0.15); }
-.scan-bar-status { flex-basis: 100%; padding-left: 24px; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+.scan-bar-status { position: absolute; top: calc(100% - 1px); left: 0; right: 0; z-index: 7; padding: 4px 12px 4px 36px;
+  font-size: 12px; white-space: normal; overflow-wrap: anywhere; background: var(--c-bg2);
+  border: 1px solid var(--c-border); border-radius: 0 0 6px 6px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
 .scan-bar-status:empty { display: none; }
 .scan-bar-status--ok { color: var(--c-green-dark); font-weight: 600; }
 .scan-bar-status--err { color: var(--c-red); font-weight: 600; }
