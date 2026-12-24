@@ -702,13 +702,15 @@ async def test_landed_cost_the_sales_expensed_comes_back_by_what_each_lot_carrie
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cost, role, old, new, kind, parts", [
-    (150.0, "stock_gain", "4300", "4301", "revenue", (10,)), (150.0, "stock_gain", "4300", "4301", "revenue", (4, 6)),
-    (90.0, "stock_shrinkage", "6970", "6971", "expense", (10,)), (90.0, "stock_shrinkage", "6970", "6971", "expense", (4, 6)),
+    (150.0, "retained_earnings", "3200", "3201", "equity", (10,)),
+    (150.0, "retained_earnings", "3200", "3201", "equity", (4, 6)),
+    (90.0, "retained_earnings", "3200", "3201", "equity", (10,)),
+    (90.0, "retained_earnings", "3200", "3201", "equity", (4, 6)),
 ])
 async def test_goods_sent_back_take_a_cost_correction_back_off_the_account_it_was_booked_on(
         session, client, auth, cost, role, old, new, kind, parts):
-    """A parcel billed at 120 had its cost corrected (a gain or a loss booked on the account of the
-    day). After that role moves to a new account every unit goes back to the supplier, whole or in
+    """A parcel billed at 120 had its cost corrected up or down (booked on the retained earnings
+    account of the day, since the goods were still held). After that role moves to a new account every unit goes back to the supplier, whole or in
     parts: the correction comes back off the account it was booked on and the new account is never
     touched."""
     from test_supplier_return_settles_bill import _restated_bill, _send_back

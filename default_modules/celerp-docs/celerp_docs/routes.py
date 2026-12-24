@@ -5636,7 +5636,6 @@ async def remove_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     its entry, in the caller's transaction: what a person's deletion does once it is allowed
     (delete_doc_payment), and what Stripe detaching a share from its invoice does
     (payments._receive_split). Returns the deletion event."""
-    from celerp_docs.migration_sink import JOURNAL
     from celerp.services import auto_je
     payment_index = payment.get("index")
 
@@ -5701,7 +5700,7 @@ async def remove_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     if je_row is not None and je_row.state.get("status") == "posted":
         from celerp.services.je_keys import je_void_data as _je_void  # noqa: PLC0415
         await emit_event(
-            session, company_id=company_id, entity_id=je_id, entity_type=JOURNAL,
+            session, company_id=company_id, entity_id=je_id, entity_type="journal_entry",
             event_type="acc.journal_entry.voided",
             data=_je_void(f"Deleted: payment {payment_index} on {entity_id}. {reason or ''}".strip(),
                           je_row.state),
@@ -8637,8 +8636,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                                          done_value, done_gain, whole, currency)
             for total, booked_on, piece, done in ((gain, raised_on, back, done_gain),
                                                   (restated_loss, lowered_on, loss, done_gain - done_value)):
-                for key, part in auto_je.split_on_weights(booked_on, piece, currency, done):
-                    total[key] = money_total((total.get(key, Decimal(0)), part))
+                for side, part in auto_je.split_on_weights(booked_on, piece, currency, done):
+                    total[side] = money_total((total.get(side, Decimal(0)), part))
             restated = back - loss
             restated_back[it.item_id] = (done_value + restated, done_gain + back)
             if restated or back:

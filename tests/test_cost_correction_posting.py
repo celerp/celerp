@@ -188,7 +188,7 @@ async def _value_entries(session, auth, lot: str) -> int:
 
 
 @pytest.mark.parametrize("change", [
-    {"sell_by": {"old": "piece", "new": "gram"}},
+    {"sell_by": {"old": "piece", "new": "gram"}, "weight": {"old": None, "new": 1}, "weight_unit": {"old": None, "new": "gram"}},
     {"unit": {"old": None, "new": "box"}},
 ], ids=["sell_by", "unit"])
 async def test_a_change_that_moves_no_value_books_nothing(client, session, auth, change):

@@ -41,6 +41,8 @@ from celerp.services.money import round_money
 from ui.i18n import t
 
 SOURCE_SYSTEM = "express"
+# Express keeps one VAT rate, in its company settings; every taxed line is charged it.
+VAT_TYPE = "Company VAT rate"
 SOURCE_NAME = "Express"
 DAMAGED = "migration.err_express_damaged"
 BASE = "THB"
@@ -134,7 +136,7 @@ class _Reader:
 
     def _tax_code(self) -> str:
         name = tax_code_name(self.rate)
-        self.book.tax_codes.setdefault(name, TaxCode(name, self.rate))
+        self.book.tax_codes.setdefault(name, TaxCode(name, self.rate, source_type=VAT_TYPE))
         return name
 
     def read_lists(self) -> None:
