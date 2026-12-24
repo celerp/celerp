@@ -1478,12 +1478,21 @@ _DOC_TYPE_NAV_KEY: dict[str, str] = {
 }
 
 
+# A quotation opened as a document sits under the Quotations menu entry (celerp-docs nav,
+# key "lists"), the page that lists every quotation.
+_QUOTATIONS_SECTION = ("nav.lists_quotations", "/lists?type=quotation", "lists")
+
+
 def _doc_nav_key(doc_type: str) -> str:
+    if doc_type == "quotation":
+        return _QUOTATIONS_SECTION[2]
     return _DOC_TYPE_NAV_KEY.get(doc_type, "invoices")
 
 
 def _doc_section_label(doc_type: str) -> str:
     """Section label for breadcrumb (plural)."""
+    if doc_type == "quotation":
+        return t(_QUOTATIONS_SECTION[0])
     return t(_DOC_TYPE_PAGE_LABELS.get(doc_type, "page.documents"))
 
 
@@ -1829,6 +1838,8 @@ def _doc_section_url(doc_type: str) -> str:
     """URL for the doc type's listing page."""
     if doc_type == "list":
         return "/lists"
+    if doc_type == "quotation":
+        return _QUOTATIONS_SECTION[1]
     return f"/docs?type={doc_type}" if doc_type else "/docs"
 
 
@@ -9097,16 +9108,19 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
               cls="btn btn--ghost btn--icon", title=t("doc.export_line_items_csv")),
         )
         if is_draft:
-            action_btns_print.append(
-                Button(import_icon(), type="button",
-                       cls="btn btn--ghost btn--icon", title=t("doc.import_line_items_csv"),
-                       onclick="document.getElementById('csv-import-input').click()"),
-            )
-            action_btns_print.append(
-                Label(Input(type="checkbox", id="csv-import-celerp-export", name=CELERP_EXPORT_FIELD, value="1"),
-                      " " + t("import.celerp_export_label"), title=t("import.celerp_export_hint"),
-                      cls="form-hint"),
-            )
+            # The import opens a small menu: the Celerp export choice, then the file picker. The
+            # choice belongs to the import, so it never shows loose in the header.
+            action_btns_print.append(Details(
+                Summary(import_icon(), cls="btn btn--ghost btn--icon", title=t("doc.import_line_items_csv"),
+                        aria_haspopup="menu"),
+                Div(Label(Input(type="checkbox", id="csv-import-celerp-export", name=CELERP_EXPORT_FIELD, value="1"),
+                          " " + t("import.celerp_export_label"), title=t("import.celerp_export_hint"),
+                          cls="form-hint"),
+                    Button(t("doc.import_line_items_csv"), type="button", cls="btn btn--secondary btn--sm",
+                           onclick="this.closest('details').open=false;document.getElementById('csv-import-input').click()"),
+                    cls="doc-more-menu csv-import-menu"),
+                cls="doc-more csv-import-control",
+            ))
     action_btns_print.append(Span("", id="share-result"))
 
     # --- Slot: doc_detail_actions (module-contributed action buttons - go left) ---
@@ -12440,7 +12454,9 @@ async function celerpCsvImport(input, entityId) {
             _rate_display = str(_rate_val) if _rate_val else "--"
             _contact_rows.append(Div(Div(t("label.conversion_rate"), cls="form-label"), _cell("conversion_rate", _rate_display), cls="form-group"))
         # A subscription agreement is a template: what is owed is on the documents it issues.
-        if not is_list and doc_type not in TEMPLATE_DOC_TYPES and outstanding_value is not None:
+        # A quotation owes nothing either: it never posts, and the invoice it becomes is what is owed.
+        if (not is_list and doc_type not in TEMPLATE_DOC_TYPES and doc_type != "quotation"
+                and outstanding_value is not None):
             _outstanding_hint = P(t("doc.memo_outstanding_hint"), cls="form-hint") if doc_type == "memo" else ""
             _contact_rows.append(Div(Div(t("doc.outstanding"), cls="form-label"), Span(fmt_money(outstanding_value or 0, currency), id="doc-outstanding", cls="meta-value", **DOC_MONEY_ATTRS), _outstanding_hint, cls="form-group"))
 
