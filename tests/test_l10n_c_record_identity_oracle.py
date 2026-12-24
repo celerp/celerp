@@ -20,7 +20,7 @@ from migration_support import code_config, real_client, real_engine  # noqa: F40
 from tax_money_support import post
 from test_l10n_c_backup_lifecycle import (_recorded_company, _prepared_at, _submission, _recovery, _shown, _storage,  # noqa: F401
                                           _recording, _stated, _held_events, _stored_submission, _run, _authority,
-                                          _PATHS, RETURN, SUBMISSION)
+                                          _refused_key, _return_copy, _PATHS, RETURN, SUBMISSION)
 
 
 def _asks_or_converges(r, before, after, held):
@@ -197,3 +197,43 @@ async def test_an_answer_that_replaces_a_sent_submission_s_rejection_is_refused_
                    _recording(shown, "REJ-NOTICE-1", kind="filed", outcome="accepted", target=held))
     assert r.status_code == 409 and "err_record_contradicts" in r.text, r.text[:300]
     assert await _storage(real_engine, cid, RETURN) == before, "a refused record changed storage"
+
+
+# Two submissions recorded alike but for their references, no acknowledgement on either: naming
+# the first while stating the second's reference would leave two submissions indistinguishable,
+# so it is asked about naming both with nothing written, in the company and in a restored copy of
+# it; the second named, or found by its reference, is the one recorded.
+@pytest.mark.parametrize("country", ["zzES", "zzPH"])
+async def test_a_named_submission_never_takes_the_identity_of_another_one_recorded(
+        code_config, real_engine, real_client, zz_modules, data_dir, _authority, country):
+    path = _PATHS[country]
+    company = await _recorded_company(real_engine, real_client, country)
+    await _prepared_at(real_client, company, path)
+    first = _recording(await _shown(real_client, company, path), "REF-A")
+    assert (await post(real_client, company, f"{path}/record", first)).json()["result"] == "new"
+    second = _recording(await _shown(real_client, company, path), "REF-B", submitted_on=first["submitted_on"])
+    r = await post(real_client, company, f"{path}/record", second)
+    assert r.status_code == 200 and r.json()["result"] == "new", r.text[:300]
+    a, b = SUBMISSION + first["idempotency_key"], SUBMISSION + second["idempotency_key"]
+
+    for held in (company, await _return_copy(real_engine, real_client, company, country=country)):
+        cid = held["company_id"]
+        shown = await _shown(real_client, held, path)
+        before = await _storage(real_engine, cid, path)
+        assert {a, b} <= {k for _, k in _held_events(before)}, _held_events(before)
+        taking = _recording(shown, "REF-B", submitted_on=first["submitted_on"], target=a)
+        r = await post(real_client, held, f"{path}/record", taking)
+        assert _refused_key(r, "tax_return.err_record_ambiguous"), r.text[:300]
+        assert {h["submission"] for h in r.json()["detail"]["held"]} == {a, b}, r.json()["detail"]
+        assert await _storage(real_engine, cid, path) == before, "a refused record changed storage"
+        for target in (None, "new", b):
+            again = _recording(shown, "REF-B", submitted_on=first["submitted_on"],
+                               **({"target": target} if target else {}))
+            r = await post(real_client, held, f"{path}/record", again)
+            assert r.status_code == 200 and r.json()["result"] == "unchanged", (target, r.text[:300])
+        after = await _storage(real_engine, cid, path)
+        assert _held_events(after) == _held_events(before)
+        assert _stored_submission(after, a)["external"]["reference"] == "REF-A"
+        assert _stored_submission(after, b)["external"]["reference"] == "REF-B"
+        assert tuple(after[k] for k in ("operations", "sends", "journal", "lock")) == \
+            tuple(before[k] for k in ("operations", "sends", "journal", "lock"))
