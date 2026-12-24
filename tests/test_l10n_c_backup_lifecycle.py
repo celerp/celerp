@@ -2367,14 +2367,17 @@ def _answers_shown(view: dict) -> list[str]:
     import re
 
     from fasthtml.common import to_xml
+    from ui.i18n import t
     from ui.routes.tax_returns import _recovery_panel
 
     panel = to_xml(_recovery_panel(view))
     if "empty-state-msg" in panel:  # the return holds no submission
         return []
     table = re.search(r"<table.*?</table>", panel, re.S).group(0)
+    text = lambda cell: html.unescape(re.sub(r"<[^>]+>", "", cell)).strip()  # noqa: E731
+    column = [text(h) for h in re.findall(r"<th[^>]*>(.*?)</th>", table, re.S)].index(t("compliance.th_answer"))
     rows = [re.findall(r"<td[^>]*>(.*?)</td>", row, re.S) for row in re.findall(r"<tr[^>]*>(.*?)</tr>", table, re.S)]
-    return [html.unescape(re.sub(r"<[^>]+>", "", row[2])).strip() for row in rows if row]
+    return [text(row[column]) for row in rows if row]
 
 
 def _answer_shown(writer: str, answer: str) -> str:
