@@ -38,6 +38,7 @@ from ui.components.table import empty_mark, searchable_select
 
 from celerp.importers import tabular
 from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_unquote_rows
+from celerp.services.lot_origin import CONFIRM_VALUE_JUMP
 from celerp.output.doc_print import fmt_money
 from celerp.importers.tabular import (  # re-exported for the existing CSV importers
     CsvImportSpec,
@@ -1616,12 +1617,12 @@ def _review_decisions(plan: dict) -> FT | str:
         for g in plan.get("duplicate_groups") or [] if not g.get("conflict")
     ] + [
         # A confirmed row no longer shows its error, so it keeps its box to be unticked.
-        Label(Input(type="checkbox", name="confirm_value_jump", value=str(row),
-                    checked=row in (decisions.get("confirm_value_jump") or []),
+        Label(Input(type="checkbox", name=CONFIRM_VALUE_JUMP, value=str(row),
+                    checked=row in (decisions.get(CONFIRM_VALUE_JUMP) or []),
                     onchange="htmx.trigger(this.form,'submit')"),
               " ", t("import.value_jump_decision", row=row), cls="import-decision")
-        for row in sorted({e["row"] for e in plan.get("errors") or [] if e.get("code") == "confirm_value_jump"}
-                          | set(decisions.get("confirm_value_jump") or []))
+        for row in sorted({e["row"] for e in plan.get("errors") or [] if e.get("code") == CONFIRM_VALUE_JUMP}
+                          | set(decisions.get(CONFIRM_VALUE_JUMP) or []))
     ]
     return Div(*items, cls="import-decisions") if items else ""
 

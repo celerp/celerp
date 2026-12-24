@@ -49,7 +49,7 @@ SOURCE_NAME = "Sage 50 / Peachtree"
 DAMAGED = "migration.err_ptb_damaged"
 # The largest backup accepted. What its files unpack to is bounded by tabular.BoundedZip.
 MAX_BACKUP_BYTES = 512 * 1024 * 1024
-DICTIONARY = ("FILE.DDF", "FIELD.DDF")
+DICTIONARY = (ddf.FILE_DDF, ddf.FIELD_DDF)
 
 # Coverage labels of what the backup holds but no migration carries as itself.
 QUOTE = "Quote"

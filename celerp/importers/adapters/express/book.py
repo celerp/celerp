@@ -49,6 +49,7 @@ BASE = "THB"
 KINDS = {"invoice": "receivable invoice", "bill": "payable invoice"}
 RECORDS = {doc_type: key for key, (doc_type, _) in mapping.DOC_TYPES.items()}   # document type -> (table, RECTYP)
 
+DOCUMENT_TABLES = ("ARTRN", "APTRN")   # sales and purchase documents
 VAT_TYPES = {"ARTRN": "1", "APTRN": "2"}   # the VAT register's kind: output on sales, input on purchases
 Tables = dict[str, list[dict]]
 
@@ -232,7 +233,7 @@ class _Reader:
             cards[r["DOCNUM"]].append(r)
         # A document's journal (its voucher) and stock card lines name it by number alone, so a
         # number two receivable or payable records share cannot say whose they are.
-        numbers = Counter(r["DOCNUM"] for table in ("ARTRN", "APTRN") for r in self.rows(table))
+        numbers = Counter(r["DOCNUM"] for table in DOCUMENT_TABLES for r in self.rows(table))
         # The VAT register's figures for each document, over all its rows.
         registered: dict[str, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
         for r in self.rows("ISVAT"):
@@ -423,7 +424,7 @@ def coverage_counts(tables: Tables, book: Book, other_files: int) -> Counter:
         counts[mapping.UNMATCHED_SETTLEMENT] += sum(
             _paid(book, letter, r) is None or r["RCPNUM"] not in vouchers for r in tables.get(table, []))
     counts[mapping.OTHER_RECORD] += sum((table, r["RECTYP"]) not in mapping.DOC_TYPES
-                                        for table in ("ARTRN", "APTRN") for r in tables.get(table, []))
+                                        for table in DOCUMENT_TABLES for r in tables.get(table, []))
     return +counts
 
 

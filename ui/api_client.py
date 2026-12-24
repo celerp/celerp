@@ -21,6 +21,7 @@ from celerp.services.company_settings import BOOKS_KEYS, GENERAL
 from celerp.tax_regimes import doc_side, taxes_on
 from ui.i18n import current_lang, refusal_text, t
 from celerp.services.money import to_float
+from celerp.services.lot_origin import CONFIRM_VALUE_JUMP
 from ui.components.operation_key import FIELD
 
 logger = logging.getLogger(__name__)
@@ -1978,7 +1979,7 @@ async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_
         if cost_scope is not None:
             body["cost_scope"] = cost_scope
         if confirm_value_jump:
-            body["confirm_value_jump"] = True
+            body[CONFIRM_VALUE_JUMP] = True
         return _raise(await c.patch(f"/items/{entity_id}", json=body)).json()
 
 
@@ -3401,7 +3402,7 @@ async def receive_po(token: str, entity_id: str, data: dict) -> dict:
 async def adjust_item(token: str, entity_id: str, new_qty: float, confirm_value_jump: bool = False) -> dict:
     """Set an item's quantity; ``confirm_value_jump`` resends a change the API stopped as
     moving the item's value 1,000 times."""
-    body: dict = {"new_qty": new_qty, **({"confirm_value_jump": True} if confirm_value_jump else {})}
+    body: dict = {"new_qty": new_qty, **({CONFIRM_VALUE_JUMP: True} if confirm_value_jump else {})}
     async with _api_client(token) as c:
         return _raise(await c.post(f"/items/{entity_id}/adjust", json=body)).json()
 
@@ -5234,11 +5235,15 @@ async def migration_withdraw_move_request(token: str, request_id: str) -> dict:
     return _raise(r).json()
 
 
+# What a person may do to a Xero fetch under way, on the operation they saw.
+_FETCH_ACTS = ("confirm", "stop")
+
+
 async def migration_xero_attachments(token: str, run_id: str, action: str = "", operation: str = "") -> dict:
     """The Xero attachment fetch of a migration; ``action`` "start", "confirm" or "stop" acts
     on it first, confirm and stop on the ``operation`` the person saw. Starting and stopping
     reach the cloud, so they get the cloud's time to answer."""
-    acts = action in ("confirm", "stop")
+    acts = action in _FETCH_ACTS
     path = f"/migrations/{run_id}/xero-attachments" + (f"/{action}" if acts else "")
     async with _local_error_mapping():
         async with _local_client(token, timeout=40.0) as c:
@@ -5253,7 +5258,7 @@ async def migration_xero_snapshot(token: str | None, fetch_id: str = "", action:
     ``action`` is "confirm" or "stop", on the ``operation`` the person saw. A login with no company signs every call with its
     ``credentials`` (email, password); starting and stopping reach the cloud, so they get
     the cloud's time to answer."""
-    acts = bool(fetch_id) and action in ("confirm", "stop")
+    acts = bool(fetch_id) and action in _FETCH_ACTS
     path = "/migrations/xero-snapshot" if token else "/migrations/start-company/xero-snapshot"
     if fetch_id:
         path += f"/{fetch_id}" + (f"/{action}" if acts else "")

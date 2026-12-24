@@ -63,7 +63,7 @@ from celerp.services.company_handoff_sender import cloud_json
 from celerp.services.company_lock import hold_company, lock_company
 from celerp.services.migration_core_sink import stage_file_cleanup
 from celerp.services.money import round_money, to_decimal
-from celerp.services.migrations import _close_at_relay_again, _try_xact_lock, run_cleanup_task
+from celerp.services.migrations import NOT_FOUND, _close_at_relay_again, _try_xact_lock, run_cleanup_task
 from ui.i18n import refusal_text, t
 
 logger = logging.getLogger(__name__)
@@ -416,7 +416,7 @@ async def _owned_snapshot(session: AsyncSession, fetch_id: uuid.UUID, owner: sto
         query = query.with_for_update().execution_options(populate_existing=True)
     row = await session.scalar(query)
     if row is None or row.scan_owner != store.owner_json(owner):
-        raise HTTPException(status_code=404, detail=t("migration.err_not_found"))
+        raise HTTPException(status_code=404, detail=t(NOT_FOUND))
     return row
 
 
@@ -943,7 +943,7 @@ class _Fetch:
         """Write xero-snapshot.json from the stored pages, one page at a time, so what it
         holds stays near one page whatever the pages come to."""
         progress = {resource: int(self.progress.get(resource, 0)) for resource in SNAPSHOT_RESOURCES}
-        head = dump_json({"kind": "xero-snapshot", "organisation_id": self.tenant_id,
+        head = dump_json({"kind": xero.KIND, "organisation_id": self.tenant_id,
                           "fetched_at": datetime.now(timezone.utc).isoformat(), "progress": progress,
                           "fiscal_year_start": self.progress.get("fiscal_year_start"),
                           "unreadable": self.progress.get("unreadable", [])})

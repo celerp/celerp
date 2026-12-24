@@ -36,6 +36,7 @@ from celerp import config_store
 from celerp.accounting_roles import refusal_detail
 from celerp.config import settings
 from celerp.importers.adapters import registry
+from celerp.importers.adapters.exports.files import UNREADABLE
 from celerp.importers.adapters.base import (
     SCAN_DEPENDENCIES,
     Artifact,
@@ -70,7 +71,6 @@ STORE_FAILED = "migration.err_store_failed"
 CHOOSE_FILE = "migration.choose_file"
 SOURCE_MISSING = "migration.err_source_file_missing"
 ONE_FILE = "migration.err_upload_one_file"
-UNREADABLE = "migration.err_export_unreadable"
 XERO = "xero"
 XERO_UPLOADED = "migration.err_xero_uploaded"
 

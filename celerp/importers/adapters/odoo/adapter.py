@@ -36,7 +36,7 @@ from celerp.importers.adapters.odoo.book import (
     DRAFT_ENTRY, LOT, NO_CONTACT, OFF_BALANCE_LINE, SOURCE_NAME, SOURCE_SYSTEM, UNSTOCKED_LOT, OdooBook,
     read_odoo,
 )
-from celerp.importers.adapters.odoo.dump import Backup, freed, too_large
+from celerp.importers.adapters.odoo.dump import NOT_BACKUP, Backup, freed, too_large
 from celerp.importers.schema import (
     CIFAttachment,
     CIFCoverageEntry,
@@ -48,7 +48,6 @@ from celerp.importers.schema import (
 )
 from ui.i18n import t
 
-NOT_BACKUP = "migration.err_odoo_not_backup"
 
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
 SKIPPED = {DRAFT_ENTRY: CoverageClass.IGNORED_NON_BUSINESS, NO_CONTACT: CoverageClass.IGNORED_NON_BUSINESS,

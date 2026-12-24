@@ -85,11 +85,12 @@ MAX_SNAPSHOT_BYTES = min(LIMITS.file_bytes, MAX_HELD // HELD_PER_BYTE)
 # organisation, the time, each resource's page count and the parts Xero refused) and each
 # resource's name, and ", " between two pages.
 FRAME_BYTES, PAGE_SEPARATOR_BYTES = 4096, 2
+TRIAL_BALANCE = "Reports/TrialBalance"
 # What a snapshot holds, in the order the fetch reads it: the trial balance dates come from the
 # records before it. The fetch (services/migration_xero_attachments.py) reads these and no others.
 SNAPSHOT_RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items", "Invoices", "CreditNotes",
                       "Payments", "BankTransactions", "ManualJournals", "Overpayments", "Prepayments",
-                      "Reports/TrialBalance")
+                      TRIAL_BALANCE)
 PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", "ManualJournals", "Overpayments",
          "Prepayments")
 PAGE_SIZE = 100  # Xero's page size for its paged lists: a read short of it is the list's last
@@ -107,7 +108,6 @@ READ_PARAMS = {resource: {"order": f"{RECORD_IDS[resource]} ASC", **({"includeAr
                                                                       else {})} for resource in PAGED}
 # Xero may refuse these under the granted access; the trial balance adjustment then covers them.
 REFUSABLE = ("Overpayments", "Prepayments")
-TRIAL_BALANCE = "Reports/TrialBalance"
 # A trial balance that lists no account on a day the records have activity up to: no evidence of
 # the balances that day, so nothing is adjusted then and the person reviews it.
 UNEVIDENCED = "Trial balance listing no account"
@@ -1090,7 +1090,7 @@ def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, str, 
         if not lines:
             continue
         if sum((ln.amount for ln in lines), ZERO):
-            raise ScanError(t(FIELD, resource="Reports/TrialBalance", index=index, field="Rows"))
+            raise ScanError(t(FIELD, resource=TRIAL_BALANCE, index=index, field="Rows"))
         unexplained, adjusted = _check_controls(book, on, stated, running, lines, gains, explained)
         if unexplained:
             book.unexplained[on] = unexplained

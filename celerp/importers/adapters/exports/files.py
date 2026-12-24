@@ -27,6 +27,8 @@ from celerp.importers.adapters.base import CONVERSION_ERRORS, ArtifactSet, ScanE
 from celerp.services.money import money_number, round_places
 from ui.i18n import t
 
+UNREADABLE = "migration.err_export_unreadable"
+
 # A ledger export runs to several hundred thousand rows; the set as a whole is bounded
 # by the scan store's upload limit.
 LIMITS = tabular.Limits(rows=2_000_000, cells=40_000_000, file_bytes=512 * 1024 * 1024,
@@ -68,7 +70,7 @@ def _text(name: str, data: bytes) -> str:
             return data.decode(encoding)
         except UnicodeDecodeError:
             continue
-    raise ScanError(t("migration.err_export_unreadable", name=name))
+    raise ScanError(t(UNREADABLE, name=name))
 
 
 def _lines(name: str, data: bytes, holding: tabular.Holding) -> list[list[str]]:
@@ -85,7 +87,7 @@ def _lines(name: str, data: bytes, holding: tabular.Holding) -> list[list[str]]:
     except (csv.Error, SyntaxError, *CONVERSION_ERRORS) as exc:
         # A cell past the parser's size limit, a workbook part that is not well-formed XML
         # (ElementTree's ParseError is a SyntaxError), or a value its parser cannot hold.
-        raise ScanError(t("migration.err_export_unreadable", name=name)) from exc
+        raise ScanError(t(UNREADABLE, name=name)) from exc
 
 
 def _is_workbook(archive: zipfile.ZipFile) -> bool:
@@ -120,7 +122,7 @@ def _members(name: str, path: Path, holding: tabular.Holding) -> list[tuple[str,
         except tabular.MemberTooLarge as exc:
             raise ScanError(t("migration.err_export_archive_too_large", name=name)) from exc
         except tabular.ZIP_ERRORS as exc:
-            raise ScanError(t("migration.err_export_unreadable", name=name)) from exc
+            raise ScanError(t(UNREADABLE, name=name)) from exc
 
 
 def _match(lines: list[list[str]], layouts: tuple[Layout, ...]) -> tuple[Layout, int] | None:

@@ -39,6 +39,8 @@ from celerp.importers.tabular import (
 from celerp.services.money import to_decimal
 from ui.i18n import t
 
+NOT_BACKUP = "migration.err_odoo_not_backup"
+
 MANIFEST = "manifest.json"
 DUMP = "dump.sql"
 FILESTORE = "filestore/"
@@ -433,12 +435,12 @@ class Backup:
             self.holding = Holding(0, too_large())
             self.files = BoundedZip(self.archive, self.holding)
         except OSError as exc:
-            raise ScanError(t("migration.err_odoo_not_backup")) from exc
+            raise ScanError(t(NOT_BACKUP)) from exc
         except ZIP_ERRORS as exc:
             _refuse_custom_format([partial(open, path, "rb")])
             if _cut_short(path):
                 raise SourceRevisionError(t(UNREADABLE)) from exc
-            raise ScanError(t("migration.err_odoo_not_backup")) from exc
+            raise ScanError(t(NOT_BACKUP)) from exc
         except MemoryError as exc:
             # The zip's directory, not yet known to be a backup's, is more than the server holds:
             # refused as the directory past the budget is, by the file's size, for every source.
@@ -458,7 +460,7 @@ class Backup:
             with self.archive:
                 _refuse_custom_format(partial(_open, self.files, n) for n in self.archive.namelist()
                                       if n.count("/") <= 1 and not n.endswith("/"))
-            raise ScanError(t("migration.err_odoo_not_backup"))
+            raise ScanError(t(NOT_BACKUP))
         self.version = _major(manifest)
         if not OLDEST <= self.version <= NEWEST:
             self.archive.close()

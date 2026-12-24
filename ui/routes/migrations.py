@@ -39,7 +39,7 @@ from celerp.accounting_roles import account_label
 from celerp.services.app_paths import is_app_local_path
 from celerp.importers.adapters.base import COMPANY_QUESTION
 from celerp.importers.schema import HISTORY_CHECK, shown_count
-from celerp.services.migration_scan_store import LONGEST_TTL_SECONDS
+from celerp.services.migration_scan_store import LONGEST_TTL_SECONDS, XERO_UPLOADED
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.posting_accounts import NEW_ACCOUNT, account_picker
@@ -439,7 +439,7 @@ def _fetched_help(mode: WizardMode) -> list[tuple]:
     login to sign in with yet."""
     if mode.bootstrap:
         return [(t("migration.xero_snapshot_bootstrap"),)]
-    return [(t("migration.err_xero_uploaded"), " ",
+    return [(t(XERO_UPLOADED), " ",
              A(t("migration.xero_snapshot_connect"), href=safe_url(f"{mode.base}/xero"), cls="auth-link"))]
 
 
@@ -1005,7 +1005,7 @@ async def _several(request: Request, mode: WizardMode, *, error: str | None = No
     radios = [Label(Input(type="radio", name="source", value=key, checked=not key), Span(label),
                     cls="migration-source")
               for key, label in [("", t("migration.detect_source"))] + [(s["key"], s["display_name"]) for s in files]]
-    signed_in = [P(Strong(s["display_name"]), ": ", t("migration.err_xero_uploaded"), cls="form-hint")
+    signed_in = [P(Strong(s["display_name"]), ": ", t(XERO_UPLOADED), cls="form-hint")
                  for s in sources if s.get("fetched")]
     upload = Form(
         Fieldset(Legend(t("migration.source_label"), cls="form-label"), *radios, *signed_in, cls="form-group",

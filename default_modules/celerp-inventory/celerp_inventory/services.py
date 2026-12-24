@@ -46,11 +46,12 @@ from celerp.services.demo import delete_untouched_demo_items
 from celerp.services.goods_cost import (GOODS_COST_UNKNOWN, clears_goods_cost, event_goods_costs, lot_label,
                                        negative_cost_error, writes_goods_cost)
 from celerp.services.cost_visibility import COST_ITEM_KEYS
-from celerp.services.money import (Booked, allocate_pro_rata, booked_shares, currency_dp, figure_text, money_display, money_number, money_net, money_total, received_share, round_basis, round_money, to_decimal, to_float,
+from celerp.services.money import (SIDES, Booked, allocate_pro_rata, booked_shares, currency_dp, figure_text, money_display, money_number, money_net, money_total, received_share, round_basis, round_money, to_decimal, to_float,
                                    to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.lot_origin import (
+    CONFIRM_VALUE_JUMP,
     DELETED,
     book_lot_value,
     held_value,
@@ -998,7 +999,7 @@ async def _shortage_moves(session: AsyncSession, company_id, entity_id: str, sta
             credits = [e for e in entries if float(e.get("credit") or 0) > 0 and e.get("account") == code]
             if not debits or not credits:
                 raise _history_refusal(lot_label(state, entity_id), shortage.label, holds)
-            destination, inventory = ({k: v for k, v in line.items() if k not in ("debit", "credit")}
+            destination, inventory = ({k: v for k, v in line.items() if k not in SIDES}
                                       for line in (debits[0], credits[0]))
         moves.append(_ShortageMove(shortage.kind, shortage.ref, origin, float(share), destination, inventory))
     return moves
@@ -4239,7 +4240,7 @@ class ImportRejected(Exception):
         self.errors = errors
 
 
-_DECISION_ROW_KEYS = ("exclude", "import_summary", "confirm_value_jump")
+_DECISION_ROW_KEYS = ("exclude", "import_summary", CONFIRM_VALUE_JUMP)
 
 
 def normalize_import_decisions(decisions: dict | None, row_count: int) -> tuple[dict, list[dict]]:
@@ -4432,7 +4433,7 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
     change = {"old": exported_cost_text(stored.state or {}), "new": figure_text(round_basis(value, refuse=False))}
     if not confirmed and is_value_jump(
             patched.state, apply_item_event(patched.state, "item.updated", cost_event)):
-        return {"field": field, "code": "confirm_value_jump", "message": value_jump_refusal()["message"]}, change
+        return {"field": field, "code": CONFIRM_VALUE_JUMP, "message": value_jump_refusal()["message"]}, change
     return None, change
 
 
@@ -4649,7 +4650,7 @@ async def build_import_plan(
             )
         )
         cost_error, cost_change = await _planned_cost_change(
-            session, company_id, rec, rows[row_no - 1], confirmed=row_no in decisions["confirm_value_jump"])
+            session, company_id, rec, rows[row_no - 1], confirmed=row_no in decisions[CONFIRM_VALUE_JUMP])
         if cost_error:
             errors.append({"row": row_no, **cost_error})
         if cost_change:
@@ -4742,7 +4743,7 @@ async def import_items(
                 rec["data"]["location_id"] = location_ids[name]
 
     for rec, row_no in zip(plan.records, plan.record_rows):
-        rec["confirm_value_jump"] = row_no in plan.decisions["confirm_value_jump"]
+        rec[CONFIRM_VALUE_JUMP] = row_no in plan.decisions[CONFIRM_VALUE_JUMP]
         if rec["event_type"] == "item.created":
             key = f"{batch_key}:{rec['idempotency_key']}"
             rec["idempotency_key"] = rec["data"]["idempotency_key"] = key
