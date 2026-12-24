@@ -5285,13 +5285,16 @@ def setup_routes(app):
         rows = quiet_history(filter_history(
             history_rows(page["items"], category_names=category_names, docs_on=True), filters))
         dom_id = f"doc-history-{safe_id}"
-        # "Showing n of N" events, with Show all (the largest page) while more are left.
+        # "Showing n of N" events, with Show all (the largest page) while more are left. The count
+        # leaves out the events this page read but quiet_history hides, so it says what is shown.
         total = int(page.get("total") or 0)
-        shown = len(page.get("items") or [])
+        read = len(page.get("items") or [])
+        shown = len({r["id"] for r in rows})
         show_all = (Button(t("activity.show_all"), type="button", cls="btn btn--ghost btn--sm",
                            hx_get=f"{page_path}/history?" + urlencode({"per_page": _HISTORY_PAGE_SIZES[-1], **filters}),
                            hx_target=f"#{dom_id}", hx_swap="outerHTML")
-                    if total > shown and per_page < _HISTORY_PAGE_SIZES[-1] else None)
+                    if total > read and per_page < _HISTORY_PAGE_SIZES[-1] else None)
+        total -= read - shown
         footer = Div(
             Div(Span(t("activity.showing_n_of_total", n=shown, total=total), cls="text-muted"), show_all,
                 cls="history-count gap-sm", data_pane_count=total),

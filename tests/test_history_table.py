@@ -233,3 +233,18 @@ async def test_the_files_section_reads_any_page_value(ui_client, door, page):
          patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)):
         r = await ui_client.get(f"{door}/files/_section?page={page}", headers={"HX-Request": "true"})
     assert r.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_the_count_says_only_the_events_shown(ui_client):
+    """GEN-081: an update that changed nothing is left out of History (quiet_history), so the
+    footer's count leaves it out too: "Showing 3 of 3", never 4 of 4 over three rows."""
+    ui_client.cookies.update({"celerp_token": make_test_token(role="owner")})
+    quiet = _e(4, "doc.updated", {"fields_changed": {"updated_at": {"old": "a", "new": "b"}}})
+    fake, _ = _history([quiet, *_LEDGER])
+    with patch("ui.api_client.entity_history", new=fake), \
+         patch("ui.api_client.get_category_labels", new=AsyncMock(return_value={})):
+        r = await ui_client.get("/docs/doc:INV-1/history")
+    assert 'id="evt-4' not in r.text
+    assert t("activity.showing_n_of_total", n=3, total=3) in r.text, r.text[-1500:]
+    assert 'data-pane-count="3"' in r.text
