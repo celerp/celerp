@@ -1839,7 +1839,6 @@
   "error.connect_account_first": "መጀመሪያ የCelerp መለያ ማገናኘት አለብዎት። የርቀት መዳረሻን ይክፈቱ፣ Celerp Connectን ያገናኙና እንደገና ይሞክሩ።",
   "error.relay_unreachable": "Celerp የመስመር ላይ አገልግሎቱን ማግኘት አልቻለም። የኢንተርኔት ግንኙነትዎን ያረጋግጡና ከጥቂት ደቂቃዎች በኋላ እንደገና ይሞክሩ።",
   "error.relay_bad_reply": "የCelerp የመስመር ላይ አገልግሎት Celerp ሊያነበው ያልቻለውን መልስ ልኳል። ከጥቂት ደቂቃዎች በኋላ እንደገና ይሞክሩ፤ መከሰቱን ከቀጠለ በGitHub Issues ወይም Discussions ላይ ይጠይቁ።",
-  "error.cloud_refused_unsaid": "Celerp Connect ምክንያቱን ሳይገልጽ ይህን ውድቅ አድርጓል። ከታች ያለው ፓነል የመደብሩን ትስስር አሁን ባለበት ሁኔታ ያሳያል፤ እዚያ ይፈትሹ እና አሁንም ከፈለጉ እንደገና ይሞክሩ።",
   "error.relay_sign_in_failed": "Celerp ወደ የመስመር ላይ አገልግሎቱ መግባት አልቻለም። የበይነመረብ ግንኙነትዎን ይፈትሹና እንደገና ይሞክሩ፤ ችግሩ ከቀጠለ Celerp Connectን በርቀት መዳረሻ እንደገና ያገናኙ።",
   "error.deactivate_disconnect_failed": "Celerp {service}ን ማቋረጥ ስላልቻለ ኩባንያው እንዲቦዝን አልተደረገም። የኢንተርኔት ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።",
   "error.billing_portal_failed": "Celerp የምዝገባ ቅንብሮችዎን መክፈት አልቻለም። Celerp Connect በርቀት መዳረሻ መገናኘቱን ያረጋግጡና እንደገና ይሞክሩ።",
@@ -9620,16 +9619,7 @@
   "connectors.shopify_link": "የShopify መደብር አገናኝ",
   "connectors.shopify_link_code": "የማገናኛ ኮድ",
   "connectors.shopify_paste_code": "ከጫኑ በኋላ በመተግበሪያው ውስጥ Celerp Connectን ይክፈቱና ይህን ኮድ ይለጥፉ።",
-  "connectors.shopify_s2_notice": "ለዚህ መደብር የConnect ክፍያ ወደ Shopify ይዛወራል። የStripe ምዝገባዎ በ{date} ያበቃል። ሁለት ጊዜ አይከፍሉም፦ የShopify ሙከራ ካበቃ በኋላና ከ{date} በፊት ላሉት ቀናት የStripe ክፍያውን እንመልሳለን።",
-  "connectors.shopify_move_billing": "የConnect ክፍያን ወደ Shopify አዛውር",
-  "connectors.shopify_not_now": "አሁን አይደለም",
-  "connectors.shopify_waiting": "ማዛወሩን ለማጠናቀቅ በShopify የConnect ዕቅድን ያጽድቁ። በStripe ውስጥ ገና ምንም አልተለወጠም።",
-  "connectors.shopify_moved": "የConnect ክፍያ ወደ Shopify ተዛውሯል።",
-  "connectors.shopify_moved_refund": "Stripe በ{date} ያበቃል፤ የ{amount} ተመላሽ ክፍያ ተሰጥቷል።",
-  "connectors.shopify_moved_refund_not_made": "Stripe በ{date} ያበቃል። የ{amount} ተመላሽ ገንዘብን በራስ-ሰር መመለስ አልቻልንም። ቡድናችን ማሳወቂያ ደርሶታል እና በአንድ የሥራ ቀን ውስጥ ይመልሰዋል። ምንም ማድረግ አያስፈልግዎትም።",
-  "connectors.shopify_cancel_move": "ማዛወሩን ሰርዝ",
   "connectors.shopify_unlink": "ግንኙነት አቋርጥ",
-  "connectors.shopify_x10": "ክፍያዎ ወደ Shopify ተዛውሯል፣ ግን Stripeን ማዘመን አልቻልንም። ማሳወቂያ ደርሶናል፤ በአንድ የሥራ ቀን ውስጥ እናጠናቅቃለን።",
   "notice.shopify_data_request.title": "የShopify ደንበኛ ውሂብ ጥያቄ",
   "notice.shopify_data_request.body": "የ{shop} ደንበኛ ውሂቡን ከShopify ጠይቋል። በCelerp ለእሱ የተቀመጡ የእውቂያ መዝገቦች፦ {records}።",
   "notice.shopify_erased.title": "የShopify መደብር አገናኝ ተወግዷል",
@@ -9640,7 +9630,5 @@
   "connectors.shopify_stock_no_location": "{service} ይህን እቃ ልዩነት በማንኛውም ቦታ አያከማችም፤ ስለዚህ ክምችቱ አልተላከም። በ{service} ውስጥ በአንድ ቦታ ክምችት ያድርጉለት።",
   "connectors.shopify_stock_many_locations": "{service} ይህን እቃ ልዩነት ከአንድ በላይ ቦታዎች ያከማቻል፤ Celerp ግን ለአንድ እቃ አንድ መጠን ብቻ ይይዛል፣ ስለዚህ የትኛውን ማዘመን እንዳለበት አያውቅም። በ{service} በአንድ ቦታ ብቻ ያከማቹት።",
   "connectors.shopify_stock_conflict": "Celerp የዚህን እቃ ክምችት ሲልክ በ{service} ውስጥ ክምችቱ ሁለት ጊዜ ተቀይሯል። ሽያጭን እንዳይተካ Celerp በ{service} ያለውን መጠን አልቀየረም። በ{service} ያለውን መጠን ያረጋግጡ፤ በሚቀጥለው ማመሳሰል እንደገና ይላካል።",
-  "tool.shopify_cancel_move_connectors_shopify_link_move_delete": "የConnect ክፍያ ወደ Shopify ከመዛወሩ በፊት ማዛወሩን ሰርዝ። የStripe ክፍያ አይለወጥም።",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "የShopify መደብሩን ከዚህ ኩባንያ አላቅቅ።",
-  "field.confirm_billing_loss": "Connectን ቢያቋርጥም ግንኙነቱን አቋርጥ"
+  "tool.shopify_unlink_connectors_shopify_link_delete": "የShopify መደብሩን ከዚህ ኩባንያ አላቅቅ።"
 }

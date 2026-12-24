@@ -816,15 +816,14 @@ async def _revoke_remote(
     return None
 
 
-# The Shopify store link lives on Celerp Connect (one store to one installation, and the
-# move of Connect billing to Shopify); these routes pass its answers through.
+# The Shopify store link lives on Celerp Connect (one store to one installation);
+# these routes pass its answers through.
 _SHOPIFY_CHECK = {"x-celerp-agent-check": SETTINGS_PAGE}
 
 
 async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
     """One call of the Shopify store link on Celerp Connect: its answer, or its refusal
-    (bad or used code, store linked elsewhere, Stripe-paid, billing moved) as it came, and
-    a refusal that gives no words as a plain refusal."""
+    (bad or used code, store linked elsewhere) as it came."""
     from celerp.gateway.state import relay_http_url, relay_session_headers, relay_timeout
 
     try:
@@ -842,34 +841,25 @@ async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
     fields = detail if isinstance(detail, dict) else {"message": detail}
     words = fields.get("message")
     if r.status_code in (400, 409, 422, 429) and isinstance(words, str) and words:
-        # Celerp Connect's own words, quoted as what it answered, beside its fields
-        # (reason, period_end_display, actions) the panel reads.
+        # Celerp Connect's own words, quoted as what it answered, beside its reason.
         from celerp.accounting_roles import catalog_refusal
         raise HTTPException(status_code=r.status_code, detail={
             **{k: v for k, v in fields.items() if k != "message"},
             **catalog_refusal("error.cloud_said", reason=words)})
-    if r.status_code in (400, 409, 422, 429) and isinstance(detail, dict):
-        # A refusal with no words of its own (a move that ran since the page loaded):
-        # said plainly, with the redrawn panel as the way on.
-        from celerp.accounting_roles import catalog_refusal
-        raise HTTPException(status_code=r.status_code, detail={
-            **fields, **catalog_refusal("error.cloud_refused_unsaid")})
     raise HTTPException(status_code=502, detail=t("error.relay_bad_reply"))
 
 
 class ShopifyCodeRequest(BaseModel):
-    """A code for the store at *shop*, and consent to move Stripe billing to its Shopify plan."""
+    """A code for the store at *shop*."""
     shop: str = Field(max_length=255)
-    move_billing: bool = False
 
 
 class ShopifyRedeemRequest(BaseModel):
-    """A code the Shopify app showed, and consent to move Stripe billing to its Shopify plan."""
+    """A code the Shopify app showed."""
     code: str = Field(max_length=32)
-    move_billing: bool = False
 
 
-@router.get("/shopify/link", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Show the Shopify store linked to this installation, its granted access and where moving Connect billing to Shopify stands.")
+@router.get("/shopify/link", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Show the Shopify store linked to this installation, and its granted access.")
 async def shopify_link(_: None = require_permission("manage_integrations")) -> dict:
     return await _shopify_link_call("GET", "/shopify/link")
 
@@ -886,16 +876,9 @@ async def shopify_link_redeem(body: ShopifyRedeemRequest, _: None = require_perm
     return await _shopify_link_call("POST", "/shopify/link/redeem", json=body.model_dump())
 
 
-@router.delete("/shopify/link/move", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Cancel moving Connect billing to Shopify before it happens; Stripe stays as it is.")
-async def shopify_cancel_move(_: None = require_permission("manage_integrations")) -> dict:
-    return await _shopify_link_call("DELETE", "/shopify/link/move")
-
-
-@open_router.delete("/shopify/link", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Unlink the Shopify store from this installation; once Connect billing moved to the store, only with confirm_billing_loss, which ends Connect.")
-async def shopify_unlink(confirm_billing_loss: bool = False,
-                         _: None = require_permission("manage_integrations")) -> dict:
-    return await _shopify_link_call("DELETE", "/tokens/shopify",
-                                    params={"confirm_billing_loss": "1"} if confirm_billing_loss else None)
+@open_router.delete("/shopify/link", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Unlink the Shopify store from this installation.")
+async def shopify_unlink(_: None = require_permission("manage_integrations")) -> dict:
+    return await _shopify_link_call("DELETE", "/tokens/shopify")
 
 
 @router.delete("/{connector_name}/unassigned", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Disconnect a store or app that was connected before each company had its own connections.")

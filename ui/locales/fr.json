@@ -3415,7 +3415,6 @@
   "error.connect_account_first": "Vous devez d'abord connecter un compte Celerp. Ouvrez Accès à distance, connectez Celerp Connect, puis réessayez.",
   "error.relay_unreachable": "Celerp n'a pas pu joindre son service en ligne. Vérifiez votre connexion Internet et réessayez dans quelques minutes.",
   "error.relay_bad_reply": "Le service en ligne de Celerp a envoyé une réponse que Celerp n'a pas pu lire. Réessayez dans quelques minutes ; si cela continue, posez la question sur GitHub Issues ou Discussions.",
-  "error.cloud_refused_unsaid": "Celerp Connect a refusé cette action sans en donner la raison. Le panneau ci-dessous montre le lien de la boutique tel qu'il est maintenant ; vérifiez-le et réessayez si besoin.",
   "error.relay_sign_in_failed": "Celerp n'a pas pu se connecter à son service en ligne. Vérifiez votre connexion Internet et réessayez. Si le problème persiste, reconnectez Celerp Connect dans Accès à distance.",
   "error.deactivate_disconnect_failed": "Celerp n'a pas pu déconnecter {service}, l'entreprise n'a donc pas été désactivée. Vérifiez votre connexion Internet et réessayez.",
   "error.billing_portal_failed": "Celerp n'a pas pu ouvrir les paramètres de votre abonnement. Vérifiez que Celerp Connect est connecté dans Accès à distance, puis réessayez.",
@@ -9620,16 +9619,7 @@
   "connectors.shopify_link": "Lier une boutique Shopify",
   "connectors.shopify_link_code": "Code de liaison",
   "connectors.shopify_paste_code": "Après l'installation, ouvrez Celerp Connect dans l'application et collez ce code.",
-  "connectors.shopify_s2_notice": "La facturation de Connect pour cette boutique passe à Shopify. Votre abonnement Stripe se termine le {date}. Vous ne paierez pas deux fois : nous remboursons la part des frais Stripe correspondant aux jours après la fin de votre essai Shopify et avant le {date}.",
-  "connectors.shopify_move_billing": "Transférer la facturation Connect vers Shopify",
-  "connectors.shopify_not_now": "Pas maintenant",
-  "connectors.shopify_waiting": "Approuvez le forfait Connect dans Shopify pour terminer le transfert. Rien n'a encore changé dans Stripe.",
-  "connectors.shopify_moved": "Facturation Connect transférée vers Shopify.",
-  "connectors.shopify_moved_refund": "Stripe se termine le {date} ; un remboursement de {amount} a été émis.",
-  "connectors.shopify_moved_refund_not_made": "Stripe prend fin le {date}. Nous n'avons pas pu effectuer automatiquement le remboursement de {amount}. Notre équipe a été prévenue et l'effectuera sous un jour ouvré. Vous n'avez rien à faire.",
-  "connectors.shopify_cancel_move": "Annuler le transfert",
   "connectors.shopify_unlink": "Dissocier",
-  "connectors.shopify_x10": "Votre facturation a été transférée vers Shopify, mais nous n'avons pas pu mettre Stripe à jour. Nous avons été alertés et terminerons dans un jour ouvrable.",
   "notice.shopify_data_request.title": "Demande de données client Shopify",
   "notice.shopify_data_request.body": "Un client de {shop} a demandé ses données à Shopify. Contacts conservés pour lui dans Celerp : {records}.",
   "notice.shopify_erased.title": "Lien de boutique Shopify supprimé",
@@ -9640,7 +9630,5 @@
   "connectors.shopify_stock_no_location": "{service} ne stocke cette variante d'article à aucun emplacement, son stock n'a donc pas été envoyé. Ajoutez-la à un emplacement dans {service}.",
   "connectors.shopify_stock_many_locations": "{service} stocke cette variante à plusieurs emplacements, mais Celerp ne conserve qu'une quantité par article et ne peut déterminer laquelle mettre à jour. Stockez-la à un seul emplacement dans {service}.",
   "connectors.shopify_stock_conflict": "Le stock de cet article a changé deux fois dans {service} pendant son envoi par Celerp. Pour ne pas écraser une vente, Celerp a laissé la quantité de {service} inchangée. Vérifiez-la dans {service} ; la prochaine synchronisation la renverra.",
-  "tool.shopify_cancel_move_connectors_shopify_link_move_delete": "Annuler le transfert de facturation Connect vers Shopify avant qu'il ait lieu. La facturation Stripe reste inchangée.",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "Dissocier la boutique Shopify de cette entreprise.",
-  "field.confirm_billing_loss": "Dissocier même si cela met fin à Connect"
+  "tool.shopify_unlink_connectors_shopify_link_delete": "Dissocier la boutique Shopify de cette entreprise."
 }

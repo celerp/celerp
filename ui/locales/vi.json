@@ -3414,7 +3414,6 @@
   "error.connect_account_first": "Trước tiên bạn cần kết nối tài khoản Celerp. Mở Truy cập từ xa, kết nối Celerp Connect rồi thử lại.",
   "error.relay_unreachable": "Celerp không kết nối được dịch vụ trực tuyến của mình. Hãy kiểm tra kết nối internet và thử lại sau vài phút.",
   "error.relay_bad_reply": "Dịch vụ trực tuyến của Celerp gửi về một phản hồi mà Celerp không đọc được. Hãy thử lại sau vài phút; nếu vẫn xảy ra, hãy hỏi trên GitHub Issues hoặc Discussions.",
-  "error.cloud_refused_unsaid": "Celerp Connect đã từ chối việc này mà không nêu lý do. Bảng bên dưới cho thấy liên kết cửa hàng như hiện tại; hãy kiểm tra ở đó và thử lại nếu bạn vẫn cần.",
   "error.relay_sign_in_failed": "Celerp không thể đăng nhập dịch vụ trực tuyến. Kiểm tra kết nối Internet và thử lại; nếu vẫn lỗi, hãy kết nối lại Celerp Connect trong Truy cập từ xa.",
   "error.deactivate_disconnect_failed": "Celerp không ngắt kết nối được {service}, nên công ty chưa bị vô hiệu hóa. Hãy kiểm tra kết nối internet và thử lại.",
   "error.billing_portal_failed": "Celerp không mở được cài đặt đăng ký của bạn. Kiểm tra Celerp Connect đã kết nối trong Truy cập từ xa rồi thử lại.",
@@ -9620,16 +9619,7 @@
   "connectors.shopify_link": "Liên kết cửa hàng Shopify",
   "connectors.shopify_link_code": "Mã liên kết",
   "connectors.shopify_paste_code": "Sau khi cài đặt, mở Celerp Connect trong ứng dụng và dán mã này.",
-  "connectors.shopify_s2_notice": "Việc tính phí Connect cho cửa hàng này chuyển sang Shopify. Gói Stripe của bạn kết thúc vào {date}. Bạn sẽ không bị thu tiền hai lần: chúng tôi hoàn phần phí Stripe cho những ngày sau khi dùng thử Shopify kết thúc và trước {date}.",
-  "connectors.shopify_move_billing": "Chuyển việc tính phí Connect sang Shopify",
-  "connectors.shopify_not_now": "Để sau",
-  "connectors.shopify_waiting": "Phê duyệt gói Connect trong Shopify để hoàn tất việc chuyển. Chưa có thay đổi nào trên Stripe.",
-  "connectors.shopify_moved": "Đã chuyển việc tính phí Connect sang Shopify.",
-  "connectors.shopify_moved_refund": "Stripe kết thúc vào {date}; đã phát hành khoản hoàn tiền {amount}.",
-  "connectors.shopify_moved_refund_not_made": "Stripe kết thúc vào {date}. Chúng tôi không thể tự động hoàn tiền {amount}. Đội ngũ của chúng tôi đã được thông báo và sẽ hoàn tiền trong vòng một ngày làm việc. Bạn không cần làm gì.",
-  "connectors.shopify_cancel_move": "Hủy chuyển đổi",
   "connectors.shopify_unlink": "Hủy liên kết",
-  "connectors.shopify_x10": "Việc tính phí đã chuyển sang Shopify nhưng chúng tôi không thể cập nhật Stripe. Chúng tôi đã nhận cảnh báo và sẽ hoàn tất trong một ngày làm việc.",
   "notice.shopify_data_request.title": "Yêu cầu dữ liệu khách hàng Shopify",
   "notice.shopify_data_request.body": "Một khách hàng của {shop} đã yêu cầu Shopify cung cấp dữ liệu của họ. Các liên hệ được lưu cho khách hàng đó trong Celerp: {records}.",
   "notice.shopify_erased.title": "Đã xóa liên kết cửa hàng Shopify",
@@ -9640,7 +9630,5 @@
   "connectors.shopify_stock_no_location": "{service} không có tồn kho biến thể của mặt hàng này ở bất kỳ địa điểm nào, nên tồn kho không được gửi. Hãy đưa biến thể vào kho tại một địa điểm trong {service}.",
   "connectors.shopify_stock_many_locations": "{service} lưu biến thể của mặt hàng này ở nhiều địa điểm, trong khi Celerp chỉ lưu một số lượng cho mỗi mặt hàng nên không thể xác định số lượng cần cập nhật. Chỉ giữ tồn kho tại một địa điểm trong {service}.",
   "connectors.shopify_stock_conflict": "Tồn kho của mặt hàng này trên {service} thay đổi hai lần trong lúc Celerp gửi dữ liệu, nên Celerp giữ nguyên số lượng trên {service} để tránh ghi đè một giao dịch bán. Hãy kiểm tra số lượng trên {service}; lần đồng bộ tiếp theo sẽ gửi lại.",
-  "tool.shopify_cancel_move_connectors_shopify_link_move_delete": "Hủy việc chuyển tính phí Connect sang Shopify trước khi có hiệu lực. Việc tính phí qua Stripe vẫn giữ nguyên.",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "Hủy liên kết cửa hàng Shopify khỏi công ty này.",
-  "field.confirm_billing_loss": "Hủy liên kết dù việc này chấm dứt Connect"
+  "tool.shopify_unlink_connectors_shopify_link_delete": "Hủy liên kết cửa hàng Shopify khỏi công ty này."
 }

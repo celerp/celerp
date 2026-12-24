@@ -1793,8 +1793,5 @@
   },
   "POST /accounting/reconciliation/bank/{bank_id}/withdraw-question": {
     "path:bank_id": "Identifier of the bank or card account."
-  },
-  "DELETE /connectors/shopify/link": {
-    "query:confirm_billing_loss": "Unlink even though Connect billing moved to this store, which ends Connect. Without it, that unlink is refused and names the choices."
   }
 }

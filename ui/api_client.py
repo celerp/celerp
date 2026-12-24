@@ -4574,36 +4574,29 @@ async def delete_connector_credentials(token: str, platform: str, *, force: bool
 
 
 async def shopify_link(token: str) -> dict:
-    """GET /connectors/shopify/link - the linked Shopify store, its scopes and billing move."""
+    """GET /connectors/shopify/link - the linked Shopify store and its scopes."""
     async with _api_client(token) as c:
         return _raise(await c.get("/connectors/shopify/link")).json()
 
 
-async def shopify_link_code(token: str, shop: str, move_billing: bool) -> dict:
+async def shopify_link_code(token: str, shop: str) -> dict:
     """POST /connectors/shopify/link/codes - a link code and the store's connect screen."""
     async with _api_client(token) as c:
         return _raise(await c.post("/connectors/shopify/link/codes",
-                                   json={"shop": shop, "move_billing": move_billing})).json()
+                                   json={"shop": shop})).json()
 
 
-async def shopify_link_redeem(token: str, code: str, move_billing: bool) -> dict:
+async def shopify_link_redeem(token: str, code: str) -> dict:
     """POST /connectors/shopify/link/redeem - link the store whose Shopify app showed the code."""
     async with _api_client(token) as c:
         return _raise(await c.post("/connectors/shopify/link/redeem",
-                                   json={"code": code, "move_billing": move_billing})).json()
+                                   json={"code": code})).json()
 
 
-async def shopify_cancel_move(token: str) -> dict:
-    """DELETE /connectors/shopify/link/move - cancel the billing move before it runs."""
+async def shopify_unlink(token: str) -> dict:
+    """DELETE /connectors/shopify/link - unlink the store."""
     async with _api_client(token) as c:
-        return _raise(await c.delete("/connectors/shopify/link/move")).json()
-
-
-async def shopify_unlink(token: str, confirm_billing_loss: bool) -> dict:
-    """DELETE /connectors/shopify/link - unlink the store (after a billing move, confirmed)."""
-    async with _api_client(token) as c:
-        return _raise(await c.delete("/connectors/shopify/link",
-                                     params={"confirm_billing_loss": "true"} if confirm_billing_loss else None)).json()
+        return _raise(await c.delete("/connectors/shopify/link")).json()
 
 
 async def reset_unassigned_connector(token: str, platform: str, *, force: bool = False) -> dict:

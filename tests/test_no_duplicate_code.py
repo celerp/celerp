@@ -3547,7 +3547,6 @@ ALLOWED_DUPLICATES = {
            'ui/routes/settings.py::setup_routes.cloud_claim x3',
            'ui/routes/settings.py::setup_routes.cloud_send_otp x3',
            'ui/routes/settings_connectors.py::_shopify_panel',
-           'ui/routes/settings_connectors.py::setup_routes.shopify_connect',
            "value ('str', 'connect')"): _QUEUED,
     _group('celerp/routers/health.py::cloud_claim_api',
            'ui/routes/settings.py::setup_routes.cloud_claim',

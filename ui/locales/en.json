@@ -781,7 +781,6 @@
   "error.connect_account_first": "You need to connect a Celerp account first. Open Remote Access, connect Celerp Connect, then try again.",
   "error.relay_unreachable": "Celerp couldn't reach its online service. Check your internet connection and try again in a few minutes.",
   "error.relay_bad_reply": "Celerp's online service sent an answer Celerp couldn't read. Try again in a few minutes; if it keeps happening, ask on GitHub Issues or Discussions.",
-  "error.cloud_refused_unsaid": "Celerp Connect turned this down without saying why. The panel below shows the store link as it stands now; check it there and try again if you still need to.",
   "error.relay_sign_in_failed": "Celerp couldn't sign in to its online service. Check your internet connection and try again; if it keeps happening, connect Celerp Connect again in Remote Access.",
   "error.deactivate_disconnect_failed": "Celerp couldn't disconnect {service}, so the company was not deactivated. Check your internet connection and try again.",
   "error.billing_portal_failed": "Celerp couldn't open your subscription settings. Check that Celerp Connect is connected in Remote Access, then try again.",
@@ -9620,16 +9619,7 @@
   "connectors.shopify_link": "Link a Shopify store",
   "connectors.shopify_link_code": "Link code",
   "connectors.shopify_paste_code": "After installing, open Celerp Connect in the app and paste this code.",
-  "connectors.shopify_s2_notice": "Connect billing for this store moves to Shopify. Your Stripe subscription ends on {date}. You won't be charged twice: for any days after your Shopify trial ends and before {date}, we refund the Stripe charge for those days.",
-  "connectors.shopify_move_billing": "Move Connect billing to Shopify",
-  "connectors.shopify_not_now": "Not now",
-  "connectors.shopify_waiting": "Approve the Connect plan in Shopify to finish the move. Nothing has changed in Stripe yet.",
-  "connectors.shopify_moved": "Connect billing moved to Shopify.",
-  "connectors.shopify_moved_refund": "Stripe ends {date}; refund of {amount} issued.",
-  "connectors.shopify_moved_refund_not_made": "Stripe ends {date}. We couldn't make the refund of {amount} automatically. Our team has been alerted and will make it within one business day. You don't need to do anything.",
-  "connectors.shopify_cancel_move": "Cancel the move",
   "connectors.shopify_unlink": "Unlink",
-  "connectors.shopify_x10": "Your billing moved to Shopify, but we couldn't update Stripe. We've been alerted and will finish it within one business day.",
   "notice.shopify_data_request.title": "Shopify customer data request",
   "notice.shopify_data_request.body": "A customer of {shop} asked Shopify for their data. Contacts held for them in Celerp: {records}.",
   "notice.shopify_erased.title": "Shopify store link removed",
@@ -9640,7 +9630,5 @@
   "connectors.shopify_stock_no_location": "{service} does not stock this item's variant at any location, so its stock was not sent. Stock it at one location in {service}.",
   "connectors.shopify_stock_many_locations": "{service} stocks this item's variant at more than one location, and Celerp holds one quantity per item, so it cannot tell which to update. Stock it at one location in {service}.",
   "connectors.shopify_stock_conflict": "This item's stock changed in {service} twice while Celerp was sending it, so Celerp left the {service} quantity as it is rather than overwrite a sale. Check the quantity in {service}; the next sync sends it again.",
-  "tool.shopify_cancel_move_connectors_shopify_link_move_delete": "Cancel moving Connect billing to Shopify before it happens. Stripe billing stays as it is.",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "Unlink the Shopify store from this company.",
-  "field.confirm_billing_loss": "Unlink even though it ends Connect"
+  "tool.shopify_unlink_connectors_shopify_link_delete": "Unlink the Shopify store from this company."
 }

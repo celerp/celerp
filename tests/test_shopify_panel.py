@@ -2,9 +2,8 @@
 # SPDX-License-Identifier: BUSL-1.1
 """The Shopify panel in Settings > Connectors reads the store link from Celerp Connect
 (GET /shopify/link): an unlinked install offers Connect Shopify and Link a Shopify store;
-a linked one shows the store, its scopes and where the billing move stands, with Unlink.
-A Stripe-paid install is told what moving Connect billing to Shopify means before
-anything is linked, and one press of Link sends one request.
+a linked one shows the store and its scopes, with Unlink. Linking never asks about
+billing: one press of Link sends one request with the code alone.
 
 These run on the real database, through the app's own requests; Celerp Connect is the
 relay's answers, mocked."""
@@ -25,23 +24,10 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("signed_in_to_cloud")
 PAGE = "/settings/connectors/shopify"
 SHOP = "review-store.myshopify.com"
 CODE = "K7PM-4QXD-9T"
-PERIOD_END = "2027-01-15T00:00:00+00:00"
-PERIOD_END_DISPLAY = "January 15, 2027"
 
 CONNECT = "Connect Shopify"
 LINK = "Link a Shopify store"
 UNLINK = "Unlink"
-CANCEL_MOVE = "Cancel the move"
-S2_NOTICE = "Connect billing for this store moves to Shopify. Your Stripe subscription ends on"
-MOVE_BUTTON = "Move Connect billing to Shopify"
-NOT_NOW = "Not now"
-WAITING = "Approve the Connect plan in Shopify to finish the move. Nothing has changed in Stripe yet."
-MOVED = "Connect billing moved to Shopify."
-X10 = ("Your billing moved to Shopify, but we couldn't update Stripe. We've been alerted and will "
-       "finish it within one business day.")
-UNLINK_WARNING = ("Connect for this workspace is billed through this store. Unlinking ends Connect for "
-                  "the workspace; restart billing on celerp.com.")
-UNLINK_AND_END = "Unlink and end Connect"
 
 
 def _relay() -> str:
@@ -49,12 +35,12 @@ def _relay() -> str:
     return relay_http_url()
 
 
-def _link_state(shop=None, scopes=(), move=None) -> dict:
-    return {"shop": shop, "scopes": list(scopes), "move": move or {"state": "none"}}
+def _link_state(shop=None, scopes=()) -> dict:
+    return {"shop": shop, "instance_id": None, "scopes": list(scopes)}
 
 
-def _linked(move: dict) -> dict:
-    return _link_state(SHOP, ["read_products", "read_inventory", "write_inventory"], move)
+def _linked() -> dict:
+    return _link_state(SHOP, ["read_products", "read_inventory", "write_inventory"])
 
 
 async def _page(owner, mock, state: dict) -> str:
@@ -68,22 +54,15 @@ async def test_shopify_panel_unlinked_shows_actions(store_owner):
     with respx.mock(assert_all_called=False) as mock:
         html = await _page(store_owner, mock, _link_state())
     assert CONNECT in html and LINK in html
-    assert UNLINK not in html.replace(UNLINK_AND_END, "")
-    assert CANCEL_MOVE not in html
+    assert f">{UNLINK}<" not in html
 
 
 async def test_shopify_panel_link_single_submit(store_owner):
     redeemed: list[dict] = []
-    answers = iter([
-        httpx.Response(409, json={"detail": {"reason": "stripe_paid", "stripe_period_end": PERIOD_END,
-                                             "period_end_display": PERIOD_END_DISPLAY,
-                                             "message": "stripe_paid"}}),
-        httpx.Response(200, json={"linked": True}),
-    ])
 
     def redeem(request: httpx.Request) -> httpx.Response:
         redeemed.append(json.loads(request.content))
-        return next(answers)
+        return httpx.Response(200, json=_linked())
 
     with respx.mock(assert_all_called=False) as mock:
         html = await _page(store_owner, mock, _link_state())
@@ -91,67 +70,31 @@ async def test_shopify_panel_link_single_submit(store_owner):
         form = re.search(r'<form[^>]*hx-post="/settings/connectors/shopify/link"[^>]*>', html)
         assert form and "hx-disabled-elt=" in form.group(0)
         mock.post(f"{_relay()}/shopify/link/redeem").mock(side_effect=redeem)
+        mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=_linked()))
 
-        # A Stripe-paid install: the S2 notice, nothing stored, one request sent.
+        # One press: one request with the code alone, and the panel shows the linked store.
         r = await store_owner.ui.post(f"{PAGE}/link", data={"code": CODE})
-        assert r.status_code == 200, r.text
-        assert redeemed == [{"code": CODE, "move_billing": False}]
-        assert S2_NOTICE in r.text and PERIOD_END_DISPLAY in r.text and PERIOD_END[:10] not in r.text
-        assert MOVE_BUTTON in r.text and NOT_NOW in r.text
-
-        # Moving the billing is the merchant's own second press: one more request.
-        r = await store_owner.ui.post(f"{PAGE}/link", data={"code": CODE, "move_billing": "true"})
-        assert r.status_code == 200, r.text
-        assert redeemed[1:] == [{"code": CODE, "move_billing": True}]
-        assert len(redeemed) == 2
+    assert r.status_code == 200, r.text
+    assert redeemed == [{"code": CODE}]
+    assert SHOP in r.text and f">{UNLINK}<" in r.text
 
 
-async def test_shopify_panel_move_states(store_owner):
+async def test_shopify_panel_linked_store_unlinks_in_one_press(store_owner):
     with respx.mock(assert_all_called=False) as mock:
-        waiting = await _page(store_owner, mock, _linked({"state": "waiting", "stripe_period_end": PERIOD_END}))
-    assert SHOP in waiting and "read_inventory" in waiting
-    assert WAITING in waiting and CANCEL_MOVE in waiting and UNLINK in waiting
-
-    with respx.mock(assert_all_called=False) as mock:
-        moved = await _page(store_owner, mock, _linked({
-            "state": "moved", "stripe_period_end": PERIOD_END, "refund_amount_cents": 1234, "refund_currency": "usd",
-            "refund_display": "12.34 USD", "refund_failed": False}))
-    assert MOVED in moved and "12.34" in moved and CANCEL_MOVE not in moved
-
-    with respx.mock(assert_all_called=False) as mock:
-        failed = await _page(store_owner, mock, _linked({"state": "error", "stripe_period_end": PERIOD_END}))
-    assert X10 in failed
-
-    # Cancel the move: one request to Celerp Connect.
-    with respx.mock(assert_all_called=False) as mock:
-        mock.get(f"{_relay()}/shopify/link").mock(
-            return_value=httpx.Response(200, json=_link_state(SHOP, ["read_products"])))
-        cancel = mock.delete(f"{_relay()}/shopify/link/move").mock(return_value=httpx.Response(200, json={}))
-        r = await store_owner.ui.post(f"{PAGE}/cancel-move")
-        assert r.status_code == 200, r.text
-        assert cancel.call_count == 1
-
-    # Unlink after a move: the first press only warns; the confirmed press ends Connect.
-    with respx.mock(assert_all_called=False) as mock:
-        mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=_linked({"state": "moved"})))
+        linked = await _page(store_owner, mock, _linked())
+        assert SHOP in linked and "read_inventory" in linked and f">{UNLINK}<" in linked
         sent: list[httpx.Request] = []
 
         def unlink(request: httpx.Request) -> httpx.Response:
             sent.append(request)
-            if request.url.params.get("confirm_billing_loss") == "1":
-                return httpx.Response(200, json={})
-            return httpx.Response(409, json={"detail": {"message": UNLINK_WARNING,
-                                                        "actions": [UNLINK_AND_END, "Keep"]}})
+            return httpx.Response(200, json={})
 
         mock.delete(url__startswith=f"{_relay()}/tokens/shopify").mock(side_effect=unlink)
+        mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=_link_state()))
         r = await store_owner.ui.post(f"{PAGE}/unlink")
-        assert r.status_code == 200, r.text
-        assert UNLINK_WARNING in r.text and UNLINK_AND_END in r.text
-        assert [q.url.params.get("confirm_billing_loss") for q in sent] == [None]
-        r = await store_owner.ui.post(f"{PAGE}/unlink", data={"confirm_billing_loss": "1"})
-        assert r.status_code == 200, r.text
-        assert [q.url.params.get("confirm_billing_loss") for q in sent] == [None, "1"]
-
+    assert r.status_code == 200, r.text
+    assert len(sent) == 1 and not sent[0].url.params
+    assert CONNECT in r.text and LINK in r.text
 
 
 BAD_CODE = "This code isn't valid or has expired. Get a new code."
@@ -173,22 +116,3 @@ async def test_a_refused_link_keeps_the_panel_to_try_again(store_owner, status, 
     assert words.replace("'", "&#x27;") in r.text or words in r.text
     assert 'name="code"' in r.text and 'name="shop"' in r.text
     assert r.text.count('id="shopify-panel"') == 1
-
-
-async def test_a_refusal_without_words_says_so_and_keeps_the_panel(store_owner):
-    """Celerp Connect refuses with no words of its own (the move ran between the page load
-    and the press): the merchant reads a plain refusal with what to do next above the redrawn
-    panel, never a bad-reply error."""
-    from ui.i18n import t
-    with respx.mock(assert_all_called=False) as mock:
-        mock.get(f"{_relay()}/shopify/link").mock(
-            return_value=httpx.Response(200, json=_linked({"state": "moved", "stripe_period_end": PERIOD_END})))
-        mock.delete(f"{_relay()}/shopify/link/move").mock(
-            return_value=httpx.Response(409, json={"detail": {"reason": "no_open_move"}}))
-        r = await store_owner.ui.post(f"{PAGE}/cancel-move")
-    assert r.status_code == 200, r.text
-    said = t("error.cloud_refused_unsaid", "en")
-    assert said != "error.cloud_refused_unsaid"
-    assert said.replace("'", "&#x27;") in r.text
-    assert t("error.relay_bad_reply", "en").replace("'", "&#x27;") not in r.text
-    assert MOVED in r.text and r.text.count('id="shopify-panel"') == 1

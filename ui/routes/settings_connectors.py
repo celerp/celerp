@@ -1377,13 +1377,12 @@ def _connector_card(
 
 # The Shopify store link (Celerp Connect's /shopify/link): Connect Shopify opens the app in the
 # store's Shopify Admin with a code, Link takes a code the app showed, and a linked store
-# shows its scopes, where the move of Connect billing to Shopify stands, and Unlink.
+# shows its scopes and Unlink.
 
 
-def _shopify_button(label: str, path: str, vals: dict | None = None, cls: str = "btn btn--sm btn--secondary") -> FT:
-    extra = {"hx_vals": hx_vals(vals)} if vals else {}
-    return Button(label, type="button", cls=cls, hx_post=f"{SETTINGS_PAGE}/{path}",
-                  hx_target="#shopify-panel", hx_swap="outerHTML", hx_disabled_elt="this", **extra)
+def _shopify_button(label: str, path: str) -> FT:
+    return Button(label, type="button", cls="btn btn--sm btn--secondary", hx_post=f"{SETTINGS_PAGE}/{path}",
+                  hx_target="#shopify-panel", hx_swap="outerHTML", hx_disabled_elt="this")
 
 
 def _shopify_form(path: str, field: str, placeholder: str, label: str) -> FT:
@@ -1393,27 +1392,6 @@ def _shopify_form(path: str, field: str, placeholder: str, label: str) -> FT:
                 hx_disabled_elt="find button", cls="settings-action-group")
 
 
-def _shopify_move(move: dict, lang: str) -> FT:
-    state, end = move.get("state"), move.get("period_end_display") or "--"
-    if state == "waiting":
-        return Div(P(t("connectors.shopify_waiting", lang)),
-                   _shopify_button(t("connectors.shopify_cancel_move", lang), "cancel-move"))
-    if state == "moved":
-        # The cloud's view decides the words: refund_failed (Stripe never made the
-        # refund), and the refund and the day Stripe ends as the cloud formats them
-        # (refund_display, period_end_display).
-        refund = move.get("refund_display")
-        if move.get("refund_failed"):
-            return P(" ".join((t("connectors.shopify_moved", lang),
-                               t("connectors.shopify_moved_refund_not_made", lang, date=end, amount=refund or "--"))),
-                     cls="flash flash--warning")
-        told = t("connectors.shopify_moved_refund", lang, date=end, amount=refund) if refund else ""
-        return P(" ".join(x for x in (t("connectors.shopify_moved", lang), told) if x), cls="flash flash--success")
-    if state == "error":
-        return P(t("connectors.shopify_x10", lang), cls="flash flash--warning")
-    return ""
-
-
 def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "") -> FT:
     """The panel for the link *view* (None when Celerp Connect could not say), *notice* above it."""
     if view is None:
@@ -1421,7 +1399,6 @@ def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "") -> FT:
     elif view.get("shop"):
         body = Div(P(Strong(view["shop"])),
                    P(f"{t('field.scopes', lang)}: {', '.join(view.get('scopes') or []) or '--'}"),
-                   _shopify_move(view.get("move") or {}, lang),
                    _shopify_button(t("connectors.shopify_unlink", lang), "unlink"))
     else:
         body = Div(_shopify_form("connect", "shop", t("connectors.shop_url_placeholder", lang),
@@ -1431,25 +1408,9 @@ def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "") -> FT:
     return Div(notice, body, id="shopify-panel", cls="card settings-card")
 
 
-def _shopify_refusal(exc: Exception, lang: str, path: str, field: str, value: str) -> FT:
-    """What a refused link call shows: the S2 notice with its two choices, the billing-loss
-    warning with its two, or the refusal's own words."""
+def _shopify_refusal(exc: Exception, lang: str) -> FT:
+    """What a refused link call shows: the refusal's own words."""
     from ui.api_client import APIError, error_message
-    data = getattr(exc, "data", None) or {}
-    if data.get("reason") == "stripe_paid":
-        return Div(P(t("connectors.shopify_s2_notice", lang, date=data.get("period_end_display") or "--")),
-                   _shopify_button(t("connectors.shopify_move_billing", lang), path,
-                                   {field: value, "move_billing": "true"}, "btn btn--sm btn--primary"),
-                   Button(t("connectors.shopify_not_now", lang), type="button", cls="btn btn--sm btn--secondary",
-                          hx_get=SETTINGS_PAGE + "/panel", hx_target="#shopify-panel", hx_swap="outerHTML"),
-                   cls="flash flash--info")
-    if data.get("actions"):
-        keep = data["actions"][1] if len(data["actions"]) > 1 else t("connectors.shopify_not_now", lang)
-        return Div(P(refusal_text(data)),
-                   _shopify_button(data["actions"][0], "unlink", {"confirm_billing_loss": "1"}, "btn btn--sm btn--danger"),
-                   Button(keep, type="button", cls="btn btn--sm btn--secondary", hx_get=SETTINGS_PAGE + "/panel",
-                          hx_target="#shopify-panel", hx_swap="outerHTML"),
-                   cls="flash flash--warning")
     return P(error_message(exc) if isinstance(exc, APIError) else str(exc), cls="flash flash--warning")
 
 
@@ -2457,7 +2418,7 @@ def setup_routes(app):
         return html_response(section, headers=toast_header(
             t("accountant_access.from_posted", lang, date=date), "success"))
 
-    async def _shopify_press(request: Request, call, path: str, field: str):
+    async def _shopify_press(request: Request, call, field: str | None = None):
         """One press of a panel button: the call, then the panel as Celerp Connect has it now
         with what the call answered (or why it was refused) above it."""
         token = _token(request)
@@ -2468,32 +2429,28 @@ def setup_routes(app):
         from ui.api_client import APIError
         lang = get_lang(request)
         form = await request.form()
-        value = str(form.get(field) or "").strip()
+        value = str(form.get(field) or "").strip() if field else ""
         try:
-            notice = await call(token, value, form.get("move_billing") == "true", lang)
+            notice = await call(token, value, lang)
         except APIError as exc:
-            notice = _shopify_refusal(exc, lang, path, field, value)
+            notice = _shopify_refusal(exc, lang)
         return await _shopify_view(token, lang, notice or "")
 
-    async def _connect(token, shop, move, lang):
+    async def _connect(token, shop, lang):
         from ui.api_client import shopify_link_code
-        answer = await shopify_link_code(token, shop, move)
+        answer = await shopify_link_code(token, shop)
         url = answer.get("url") or ""
         return Div(Script(call("celerpOpen", url, "_blank", "noopener")) if url.startswith("https://admin.shopify.com/") else "",
                    P(t("connectors.shopify_paste_code", lang)), P(Strong(answer.get("code") or "")),
                    cls="flash flash--info")
 
-    async def _link(token, code, move, _lang):
+    async def _link(token, code, _lang):
         from ui.api_client import shopify_link_redeem
-        await shopify_link_redeem(token, code, move)
+        await shopify_link_redeem(token, code)
 
-    async def _cancel(token, _value, _move, _lang):
-        from ui.api_client import shopify_cancel_move
-        await shopify_cancel_move(token)
-
-    async def _unlink(token, confirm, _move, _lang):
+    async def _unlink(token, _value, _lang):
         from ui.api_client import shopify_unlink
-        await shopify_unlink(token, confirm == "1")
+        await shopify_unlink(token)
 
     @app.get(f"{SETTINGS_PAGE}/panel")
     async def shopify_panel(request: Request):
@@ -2506,19 +2463,15 @@ def setup_routes(app):
 
     @app.post(f"{SETTINGS_PAGE}/connect")
     async def shopify_connect(request: Request):
-        return await _shopify_press(request, _connect, "connect", "shop")
+        return await _shopify_press(request, _connect, "shop")
 
     @app.post(f"{SETTINGS_PAGE}/link")
     async def shopify_link_press(request: Request):
-        return await _shopify_press(request, _link, "link", "code")
-
-    @app.post(f"{SETTINGS_PAGE}/cancel-move")
-    async def shopify_cancel_press(request: Request):
-        return await _shopify_press(request, _cancel, "cancel-move", "none")
+        return await _shopify_press(request, _link, "code")
 
     @app.post(f"{SETTINGS_PAGE}/unlink")
     async def shopify_unlink_press(request: Request):
-        return await _shopify_press(request, _unlink, "unlink", "confirm_billing_loss")
+        return await _shopify_press(request, _unlink)
 
     @app.get("/settings/connectors/{platform}")
     async def connector_detail_page(request: Request, platform: str):

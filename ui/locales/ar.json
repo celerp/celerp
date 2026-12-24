@@ -3414,7 +3414,6 @@
   "error.connect_account_first": "يجب ربط حساب Celerp أولًا. افتح الوصول عن بُعد، واربط Celerp Connect، ثم حاول مجددًا.",
   "error.relay_unreachable": "تعذّر على Celerp الوصول إلى خدمته عبر الإنترنت. تحقّق من اتصالك بالإنترنت وحاول مرة أخرى بعد بضع دقائق.",
   "error.relay_bad_reply": "أرسلت خدمة Celerp عبر الإنترنت ردًا لم يستطع Celerp قراءته. حاول مرة أخرى بعد بضع دقائق، وإذا تكرر ذلك فاسأل في GitHub Issues أو Discussions.",
-  "error.cloud_refused_unsaid": "رفض Celerp Connect هذا الطلب دون ذكر السبب. تعرض اللوحة أدناه ربط المتجر كما هو الآن؛ تحقق منه هناك وحاول مرة أخرى إذا كنت لا تزال بحاجة إلى ذلك.",
   "error.relay_sign_in_failed": "تعذّر على Celerp تسجيل الدخول إلى خدمته عبر الإنترنت. افحص اتصال الإنترنت وحاول مجددًا؛ وإذا استمر الخطأ، فأعد ربط Celerp Connect من الوصول عن بُعد.",
   "error.deactivate_disconnect_failed": "تعذّر على Celerp قطع اتصال {service}، لذا لم يتم تعطيل الشركة. تحقّق من اتصالك بالإنترنت وحاول مرة أخرى.",
   "error.billing_portal_failed": "تعذّر على Celerp فتح إعدادات اشتراكك. تحقق من اتصال Celerp Connect في الوصول عن بُعد، ثم حاول مجددًا.",
@@ -9620,16 +9619,7 @@
   "connectors.shopify_link": "ربط متجر Shopify",
   "connectors.shopify_link_code": "رمز الربط",
   "connectors.shopify_paste_code": "بعد التثبيت، افتح Celerp Connect في التطبيق والصق هذا الرمز.",
-  "connectors.shopify_s2_notice": "تنتقل فوترة Connect لهذا المتجر إلى Shopify. ينتهي اشتراك Stripe في {date}. لن تُحاسب مرتين: نرد رسوم Stripe عن الأيام الواقعة بعد نهاية تجربة Shopify وقبل {date}.",
-  "connectors.shopify_move_billing": "نقل فوترة Connect إلى Shopify",
-  "connectors.shopify_not_now": "ليس الآن",
-  "connectors.shopify_waiting": "وافق على خطة Connect في Shopify لإكمال النقل. لم يتغير شيء في Stripe حتى الآن.",
-  "connectors.shopify_moved": "تم نقل فوترة Connect إلى Shopify.",
-  "connectors.shopify_moved_refund": "ينتهي Stripe في {date}؛ تم إصدار رد مبلغ {amount}.",
-  "connectors.shopify_moved_refund_not_made": "ينتهي Stripe في {date}. تعذّر علينا إجراء استرداد {amount} تلقائيًا. تم تنبيه فريقنا وسيُجري الاسترداد خلال يوم عمل واحد. لا يلزمك فعل أي شيء.",
-  "connectors.shopify_cancel_move": "إلغاء النقل",
   "connectors.shopify_unlink": "إلغاء الربط",
-  "connectors.shopify_x10": "انتقلت فوترتك إلى Shopify، لكن تعذر تحديث Stripe. تلقينا تنبيهًا وسنكمل العملية خلال يوم عمل واحد.",
   "notice.shopify_data_request.title": "طلب بيانات عميل Shopify",
   "notice.shopify_data_request.body": "طلب أحد عملاء {shop} بياناته من Shopify. جهات الاتصال المحفوظة له في Celerp: {records}.",
   "notice.shopify_erased.title": "تمت إزالة ربط متجر Shopify",
@@ -9640,7 +9630,5 @@
   "connectors.shopify_stock_no_location": "لا يحتفظ {service} بمخزون متغير هذا العنصر في أي موقع، لذا لم يُرسل. أضف المخزون في موقع واحد في {service}.",
   "connectors.shopify_stock_many_locations": "يحتفظ {service} بمخزون متغير هذا العنصر في أكثر من موقع، بينما يحتفظ Celerp بكمية واحدة لكل عنصر ولا يستطيع تحديد أيها يُحدَّث. احتفظ بمخزونه في موقع واحد في {service}.",
   "connectors.shopify_stock_conflict": "تغير مخزون هذا العنصر في {service} مرتين أثناء إرساله بواسطة Celerp، لذلك أبقى Celerp الكمية في {service} دون تغيير بدلًا من الكتابة فوق عملية بيع. تحقق من الكمية في {service}؛ ستُرسل مجددًا في المزامنة التالية.",
-  "tool.shopify_cancel_move_connectors_shopify_link_move_delete": "إلغاء نقل فوترة Connect إلى Shopify قبل حدوثه. تبقى فوترة Stripe كما هي.",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "إلغاء ربط متجر Shopify بهذه الشركة.",
-  "field.confirm_billing_loss": "إلغاء الربط حتى لو أدى إلى إنهاء Connect"
+  "tool.shopify_unlink_connectors_shopify_link_delete": "إلغاء ربط متجر Shopify بهذه الشركة."
 }

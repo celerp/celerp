@@ -3414,7 +3414,6 @@
   "error.connect_account_first": "Anda perlu menghubungkan akun Celerp terlebih dahulu. Buka Akses Jarak Jauh, hubungkan Celerp Connect, lalu coba lagi.",
   "error.relay_unreachable": "Celerp tidak dapat menjangkau layanan daringnya. Periksa koneksi internet Anda dan coba lagi dalam beberapa menit.",
   "error.relay_bad_reply": "Layanan daring Celerp mengirim jawaban yang tidak dapat dibaca Celerp. Coba lagi dalam beberapa menit; jika terus terjadi, tanyakan di GitHub Issues atau Discussions.",
-  "error.cloud_refused_unsaid": "Celerp Connect menolak ini tanpa menyebutkan alasannya. Panel di bawah menampilkan tautan toko seperti saat ini; periksa di sana dan coba lagi jika masih diperlukan.",
   "error.relay_sign_in_failed": "Celerp gagal masuk ke layanan online. Periksa koneksi internet dan coba lagi. Jika terus terjadi, hubungkan ulang Celerp Connect di Akses Jarak Jauh.",
   "error.deactivate_disconnect_failed": "Celerp tidak dapat memutuskan {service}, jadi perusahaan tidak dinonaktifkan. Periksa koneksi internet Anda dan coba lagi.",
   "error.billing_portal_failed": "Celerp tidak dapat membuka pengaturan langganan Anda. Periksa koneksi Celerp Connect di Akses Jarak Jauh, lalu coba lagi.",
@@ -9620,16 +9619,7 @@
   "connectors.shopify_link": "Tautkan toko Shopify",
   "connectors.shopify_link_code": "Kode penautan",
   "connectors.shopify_paste_code": "Setelah memasang aplikasi, buka Celerp Connect dan tempel kode ini.",
-  "connectors.shopify_s2_notice": "Penagihan Connect untuk toko ini beralih ke Shopify. Langganan Stripe Anda berakhir pada {date}. Anda tidak akan ditagih dua kali: kami mengembalikan biaya Stripe untuk hari-hari setelah uji coba Shopify berakhir dan sebelum {date}.",
-  "connectors.shopify_move_billing": "Pindahkan penagihan Connect ke Shopify",
-  "connectors.shopify_not_now": "Jangan sekarang",
-  "connectors.shopify_waiting": "Setujui paket Connect di Shopify untuk menyelesaikan pemindahan. Belum ada perubahan di Stripe.",
-  "connectors.shopify_moved": "Penagihan Connect dipindahkan ke Shopify.",
-  "connectors.shopify_moved_refund": "Stripe berakhir pada {date}; pengembalian dana {amount} telah diterbitkan.",
-  "connectors.shopify_moved_refund_not_made": "Stripe berakhir pada {date}. Kami tidak dapat melakukan pengembalian dana sebesar {amount} secara otomatis. Tim kami sudah diberi tahu dan akan melakukannya dalam satu hari kerja. Anda tidak perlu melakukan apa pun.",
-  "connectors.shopify_cancel_move": "Batalkan pemindahan",
   "connectors.shopify_unlink": "Putuskan tautan",
-  "connectors.shopify_x10": "Penagihan Anda telah pindah ke Shopify, tetapi kami tidak dapat memperbarui Stripe. Kami telah menerima peringatan dan akan menyelesaikannya dalam satu hari kerja.",
   "notice.shopify_data_request.title": "Permintaan data pelanggan Shopify",
   "notice.shopify_data_request.body": "Seorang pelanggan dari {shop} meminta datanya kepada Shopify. Kontak yang tersimpan untuk pelanggan tersebut di Celerp: {records}.",
   "notice.shopify_erased.title": "Tautan toko Shopify dihapus",
@@ -9640,7 +9630,5 @@
   "connectors.shopify_stock_no_location": "{service} tidak menyimpan stok varian item ini di lokasi mana pun, sehingga stoknya tidak dikirim. Tempatkan stoknya di satu lokasi di {service}.",
   "connectors.shopify_stock_many_locations": "{service} menyimpan varian item ini di lebih dari satu lokasi, sedangkan Celerp menyimpan satu jumlah per item sehingga tidak dapat menentukan jumlah mana yang harus diperbarui. Simpan stoknya di satu lokasi saja di {service}.",
   "connectors.shopify_stock_conflict": "Stok item ini berubah dua kali di {service} saat Celerp mengirimkannya, sehingga Celerp membiarkan jumlah di {service} apa adanya agar tidak menimpa penjualan. Periksa jumlah di {service}; sinkronisasi berikutnya akan mengirimkannya lagi.",
-  "tool.shopify_cancel_move_connectors_shopify_link_move_delete": "Batalkan pemindahan penagihan Connect ke Shopify sebelum terjadi. Penagihan Stripe tidak berubah.",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "Putuskan tautan toko Shopify dari perusahaan ini.",
-  "field.confirm_billing_loss": "Putuskan tautan meskipun Connect akan berakhir"
+  "tool.shopify_unlink_connectors_shopify_link_delete": "Putuskan tautan toko Shopify dari perusahaan ini."
 }

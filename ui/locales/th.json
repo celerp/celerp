@@ -3414,7 +3414,6 @@
   "error.connect_account_first": "ต้องเชื่อมต่อบัญชี Celerp ก่อน เปิดเมนูการเข้าถึงระยะไกล เชื่อมต่อ Celerp Connect แล้วลองอีกครั้ง",
   "error.relay_unreachable": "Celerp ติดต่อบริการออนไลน์ของตนไม่ได้ ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต แล้วลองอีกครั้งในอีกไม่กี่นาที",
   "error.relay_bad_reply": "บริการออนไลน์ของ Celerp ส่งคำตอบที่ Celerp อ่านไม่ได้ ลองอีกครั้งในอีกไม่กี่นาที หากยังเกิดขึ้นอีก ให้สอบถามที่ GitHub Issues หรือ Discussions",
-  "error.cloud_refused_unsaid": "Celerp Connect ปฏิเสธคำขอนี้โดยไม่ได้บอกเหตุผล แผงด้านล่างแสดงการเชื่อมโยงร้านค้าตามสถานะปัจจุบัน ตรวจสอบที่นั่นแล้วลองอีกครั้งหากยังต้องการ",
   "error.relay_sign_in_failed": "Celerp เข้าสู่ระบบบริการออนไลน์ไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้ง หากยังมีปัญหาให้เชื่อมต่อ Celerp Connect ใหม่ในเมนูการเข้าถึงระยะไกล",
   "error.deactivate_disconnect_failed": "Celerp ตัดการเชื่อมต่อ {service} ไม่ได้ จึงยังไม่ได้ปิดใช้งานบริษัท ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองอีกครั้ง",
   "error.billing_portal_failed": "Celerp เปิดการตั้งค่าการสมัครสมาชิกไม่ได้ ตรวจสอบว่า Celerp Connect เชื่อมต่ออยู่ในเมนูการเข้าถึงระยะไกลแล้วลองอีกครั้ง",
@@ -9620,16 +9619,7 @@
   "connectors.shopify_link": "เชื่อมโยงร้านค้า Shopify",
   "connectors.shopify_link_code": "รหัสเชื่อมโยง",
   "connectors.shopify_paste_code": "หลังติดตั้ง ให้เปิด Celerp Connect ในแอปแล้ววางรหัสนี้",
-  "connectors.shopify_s2_notice": "การเรียกเก็บเงินค่า Connect สำหรับร้านนี้จะย้ายไป Shopify การสมัครสมาชิก Stripe ของคุณสิ้นสุดในวันที่ {date} โดยจะไม่ถูกเรียกเก็บเงินซ้ำ เราจะคืนเงินค่า Stripe สำหรับวันหลังสิ้นสุดช่วงทดลอง Shopify แต่ก่อนวันที่ {date}",
-  "connectors.shopify_move_billing": "ย้ายการเรียกเก็บเงินค่า Connect ไป Shopify",
-  "connectors.shopify_not_now": "ไม่ใช่ตอนนี้",
-  "connectors.shopify_waiting": "อนุมัติแผน Connect ใน Shopify เพื่อดำเนินการย้ายให้เสร็จ ขณะนี้ยังไม่มีการเปลี่ยนแปลงใด ๆ ใน Stripe",
-  "connectors.shopify_moved": "ย้ายการเรียกเก็บเงินค่า Connect ไป Shopify แล้ว",
-  "connectors.shopify_moved_refund": "Stripe สิ้นสุดวันที่ {date} ออกเงินคืนจำนวน {amount} แล้ว",
-  "connectors.shopify_moved_refund_not_made": "Stripe สิ้นสุดวันที่ {date} เราไม่สามารถคืนเงิน {amount} โดยอัตโนมัติได้ ทีมงานของเราได้รับแจ้งแล้วและจะคืนเงินให้ภายในหนึ่งวันทำการ คุณไม่ต้องดำเนินการใดๆ",
-  "connectors.shopify_cancel_move": "ยกเลิกการย้าย",
   "connectors.shopify_unlink": "ยกเลิกการเชื่อมโยง",
-  "connectors.shopify_x10": "ย้ายการเรียกเก็บเงินไป Shopify แล้ว แต่เราอัปเดต Stripe ไม่สำเร็จ เราได้รับการแจ้งเตือนแล้วและจะดำเนินการให้เสร็จภายในหนึ่งวันทำการ",
   "notice.shopify_data_request.title": "คำขอข้อมูลลูกค้าจาก Shopify",
   "notice.shopify_data_request.body": "ลูกค้าของ {shop} ขอข้อมูลของตนจาก Shopify ข้อมูลผู้ติดต่อที่เก็บไว้ใน Celerp สำหรับลูกค้ารายนี้: {records}",
   "notice.shopify_erased.title": "นำการเชื่อมโยงร้านค้า Shopify ออกแล้ว",
@@ -9640,7 +9630,5 @@
   "connectors.shopify_stock_no_location": "{service} ไม่ได้จัดเก็บตัวเลือกสินค้านี้ในสถานที่ใดเลย จึงไม่ได้ส่งสต็อก ให้จัดเก็บไว้ในสถานที่หนึ่งแห่งใน {service}",
   "connectors.shopify_stock_many_locations": "{service} มีสต็อกตัวเลือกสินค้านี้มากกว่าหนึ่งสถานที่ แต่ Celerp เก็บจำนวนหนึ่งค่าต่อสินค้า จึงไม่ทราบว่าควรอัปเดตที่ใด ให้เก็บสต็อกไว้ที่สถานที่เดียวใน {service}",
   "connectors.shopify_stock_conflict": "สต็อกของสินค้านี้ใน {service} เปลี่ยนแปลงสองครั้งระหว่างที่ Celerp กำลังส่งข้อมูล Celerp จึงคงจำนวนใน {service} ไว้เพื่อไม่ให้เขียนทับยอดขาย ให้ตรวจสอบจำนวนใน {service} โดยการซิงค์ครั้งถัดไปจะส่งอีกครั้ง",
-  "tool.shopify_cancel_move_connectors_shopify_link_move_delete": "ยกเลิกการย้ายการเรียกเก็บเงินค่า Connect ไป Shopify ก่อนมีผล โดยการเรียกเก็บเงินผ่าน Stripe จะยังไม่เปลี่ยนแปลง",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "ยกเลิกการเชื่อมโยงร้านค้า Shopify จากบริษัทนี้",
-  "field.confirm_billing_loss": "ยกเลิกการเชื่อมโยงแม้ว่าจะทำให้ Connect สิ้นสุด"
+  "tool.shopify_unlink_connectors_shopify_link_delete": "ยกเลิกการเชื่อมโยงร้านค้า Shopify จากบริษัทนี้"
 }
