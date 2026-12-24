@@ -2099,6 +2099,6 @@ def test_a_held_submission_s_figures_are_compared_as_held_never_refused_as_if_ty
             "boxes": [{"box": "1", "label": "Sales", "base": 100.005, "tax": 7.0}]}
     stated = {"reference": "R-1", "acknowledgement": "A-1", "submitted_on": "2026-01-31", "outcome": "accepted",
               "boxes": [{"box": "1", "label": "Sales now", "base": 100.01, "tax": 7.0}]}
-    assert _changes(held, stated) == ({"boxes": stated["boxes"]}, True)
+    assert _changes(held, stated) == ({"boxes": stated["boxes"]}, {"boxes"})
     same = {**stated, "boxes": [{"box": "1", "label": "Other", "base": 100.005, "tax": 7}]}
-    assert _changes(held, same) == ({}, False)
+    assert _changes(held, same) == ({}, set())
