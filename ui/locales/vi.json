@@ -9618,7 +9618,7 @@
   "connectors.shopify_connect": "Kết nối Shopify",
   "connectors.shopify_link": "Liên kết cửa hàng Shopify",
   "connectors.shopify_link_code": "Mã liên kết",
-  "connectors.shopify_paste_code": "Sau khi cài đặt, mở Celerp Connect trong ứng dụng và dán mã này.",
+  "connectors.shopify_paste_code": "Sau khi cài đặt, mở Inventory Sync trong ứng dụng và dán mã này.",
   "connectors.shopify_unlink": "Hủy liên kết",
   "notice.shopify_data_request.title": "Yêu cầu dữ liệu khách hàng Shopify",
   "notice.shopify_data_request.body": "Một khách hàng của {shop} đã yêu cầu Shopify cung cấp dữ liệu của họ. Các liên hệ được lưu cho khách hàng đó trong Celerp: {records}.",

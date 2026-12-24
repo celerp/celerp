@@ -9618,7 +9618,7 @@
   "connectors.shopify_connect": "ربط Shopify",
   "connectors.shopify_link": "ربط متجر Shopify",
   "connectors.shopify_link_code": "رمز الربط",
-  "connectors.shopify_paste_code": "بعد التثبيت، افتح Celerp Connect في التطبيق والصق هذا الرمز.",
+  "connectors.shopify_paste_code": "بعد التثبيت، افتح Inventory Sync في التطبيق والصق هذا الرمز.",
   "connectors.shopify_unlink": "إلغاء الربط",
   "notice.shopify_data_request.title": "طلب بيانات عميل Shopify",
   "notice.shopify_data_request.body": "طلب أحد عملاء {shop} بياناته من Shopify. جهات الاتصال المحفوظة له في Celerp: {records}.",

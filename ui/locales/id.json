@@ -9618,7 +9618,7 @@
   "connectors.shopify_connect": "Hubungkan Shopify",
   "connectors.shopify_link": "Tautkan toko Shopify",
   "connectors.shopify_link_code": "Kode penautan",
-  "connectors.shopify_paste_code": "Setelah memasang aplikasi, buka Celerp Connect dan tempel kode ini.",
+  "connectors.shopify_paste_code": "Setelah memasang aplikasi, buka Inventory Sync dan tempel kode ini.",
   "connectors.shopify_unlink": "Putuskan tautan",
   "notice.shopify_data_request.title": "Permintaan data pelanggan Shopify",
   "notice.shopify_data_request.body": "Seorang pelanggan dari {shop} meminta datanya kepada Shopify. Kontak yang tersimpan untuk pelanggan tersebut di Celerp: {records}.",

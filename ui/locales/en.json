@@ -9618,7 +9618,7 @@
   "connectors.shopify_connect": "Connect Shopify",
   "connectors.shopify_link": "Link a Shopify store",
   "connectors.shopify_link_code": "Link code",
-  "connectors.shopify_paste_code": "After installing, open Celerp Connect in the app and paste this code.",
+  "connectors.shopify_paste_code": "After installing, open Inventory Sync in the app and paste this code.",
   "connectors.shopify_unlink": "Unlink",
   "notice.shopify_data_request.title": "Shopify customer data request",
   "notice.shopify_data_request.body": "A customer of {shop} asked Shopify for their data. Contacts held for them in Celerp: {records}.",

@@ -9618,7 +9618,7 @@
   "connectors.shopify_connect": "Shopify አገናኝ",
   "connectors.shopify_link": "የShopify መደብር አገናኝ",
   "connectors.shopify_link_code": "የማገናኛ ኮድ",
-  "connectors.shopify_paste_code": "ከጫኑ በኋላ በመተግበሪያው ውስጥ Celerp Connectን ይክፈቱና ይህን ኮድ ይለጥፉ።",
+  "connectors.shopify_paste_code": "ከጫኑ በኋላ በመተግበሪያው ውስጥ Inventory Syncን ይክፈቱና ይህን ኮድ ይለጥፉ።",
   "connectors.shopify_unlink": "ግንኙነት አቋርጥ",
   "notice.shopify_data_request.title": "የShopify ደንበኛ ውሂብ ጥያቄ",
   "notice.shopify_data_request.body": "የ{shop} ደንበኛ ውሂቡን ከShopify ጠይቋል። በCelerp ለእሱ የተቀመጡ የእውቂያ መዝገቦች፦ {records}።",
