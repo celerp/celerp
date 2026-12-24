@@ -39494,8 +39494,6 @@
     "tests/test_check_stale_translations.py::test_a_review_that_no_longer_matches_the_catalogs_is_a_problem[record0-new English no longer current]": 0.014079754007980227,
     "tests/test_check_stale_translations.py::test_a_review_that_no_longer_matches_the_catalogs_is_a_problem[record1-target no longer current]": 0.012633284088224173,
     "tests/test_check_stale_translations.py::test_a_review_that_no_longer_matches_the_catalogs_is_a_problem[record2-reverted: old equals new]": 0.013173146056942642,
-    "tests/test_check_stale_translations.py::test_a_review_that_no_longer_matches_the_catalogs_is_a_problem[record3-no reason]": 0.01404992607422173,
-    "tests/test_check_stale_translations.py::test_a_review_that_no_longer_matches_the_catalogs_is_a_problem[record4-missing field]": 0.01346379891037941,
     "tests/test_check_stale_translations.py::test_an_unchanged_translation_reviewed_for_exactly_this_change_passes_for_that_locale_only": 0.020304993842728436,
     "tests/test_check_stale_translations.py::test_an_unknown_base_is_an_error": 0.01395901502110064,
     "tests/test_check_stale_translations.py::test_english_in_a_locale_passes_only_as_a_valid_pending_entry[None-allow0-locales0]": 0.03225910197943449,
@@ -39531,5 +39529,10 @@
     "tests/test_check_stale_translations.py::test_a_pending_entry_is_checked_even_when_its_identical_review_is_new[entry0]": 0.026057546958327293,
     "tests/test_check_stale_translations.py::test_a_pending_entry_is_checked_even_when_its_identical_review_is_new[entry1]": 0.025022904970683157,
     "tests/test_check_stale_translations.py::test_the_remediation_names_every_file_a_queued_string_needs": 0.04931531997863203,
-    "tests/test_ci_translations_job.py::test_a_manual_base_is_never_read_as_a_git_option": 0.04903315403498709
+    "tests/test_ci_translations_job.py::test_a_manual_base_is_never_read_as_a_git_option": 0.04903315403498709,
+    "tests/test_check_stale_translations.py::test_a_queued_module_template_with_no_words_is_checked_as_pending": 0.057169515057466924,
+    "tests/test_check_stale_translations.py::test_a_review_record_of_the_wrong_shape_is_an_error[a]": 0.05653140298090875,
+    "tests/test_check_stale_translations.py::test_a_review_record_of_the_wrong_shape_is_an_error[record0]": 0.055742402910254896,
+    "tests/test_check_stale_translations.py::test_a_review_record_of_the_wrong_shape_is_an_error[record1]": 0.0548712951131165,
+    "tests/test_check_stale_translations.py::test_a_review_record_of_the_wrong_shape_is_an_error[record2]": 0.047930378932505846
 }

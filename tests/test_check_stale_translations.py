@@ -137,6 +137,15 @@ def test_a_module_template_with_no_words_may_equal_its_english(repo):
     assert stale(base, root) == {}
 
 
+def test_a_queued_module_template_with_no_words_is_checked_as_pending(repo):
+    """A pending entry is read before the wordless rule, as for the central catalog."""
+    root, base = repo
+    _write(root, MOD, {"en": {"a": "{n} / {m}", "b": "Same"}, "de": {"a": "{n} / {m}", "b": "Gleich"},
+                       "th": {"a": "{n} / {m}", "b": "เหมือน"}})
+    _pending(root, {}, {"celerp-x": {"a": {"en": "{n} / {m}", "params": []}}})
+    assert stale(base, root) == {MOD: {"a": ["de", "th"]}}
+
+
 def _review(old="List", new="Quotation", target="Liste", locale="de", catalog="ui/locales", reason="Same word"):
     return {"catalog": catalog, "key": "a", "locale": locale, "old": old, "new": new, "target": target,
             "reason": reason}
@@ -166,14 +175,28 @@ def test_a_review_of_another_change_never_excuses_this_one(repo, record):
     (_review(new="Quote"), "new English no longer current"),
     (_review(target="Angebot"), "target no longer current"),
     (_review(old="Quotation"), "reverted: old equals new"),
-    (_review(reason=" "), "no reason"),
-    ({k: v for k, v in _review().items() if k != "reason"}, "missing field"),
 ])
 def test_a_review_that_no_longer_matches_the_catalogs_is_a_problem(repo, record, change):
     root, _ = repo
     _write(root, "ui/locales", {"en": {"a": "Quotation", "b": "Same"}})
     _json(root, REVIEWED, [record])
     assert review_problems(root), change
+
+
+@pytest.mark.parametrize("record", [
+    _review(reason=" "),                                          # no reason
+    {k: v for k, v in _review().items() if k != "reason"},        # a field missing
+    _review(target=["Liste"]),                                    # a field not a string
+    "a",                                                          # not a record
+])
+def test_a_review_record_of_the_wrong_shape_is_an_error(repo, record):
+    root, base = repo
+    _write(root, "ui/locales", {"en": {"a": "Quotation", "b": "Same"}})
+    _json(root, REVIEWED, [record])
+    with pytest.raises(StaleCheckError, match="i18n_reviewed_unchanged.json"):
+        stale(base, root)
+    r = _main(root, base)
+    assert r.returncode == 2 and "Traceback" not in r.stderr and "i18n_reviewed_unchanged.json" in r.stdout
 
 
 def test_a_duplicate_review_is_a_problem(repo):

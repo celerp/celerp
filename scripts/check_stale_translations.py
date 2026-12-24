@@ -88,10 +88,14 @@ def _allowlist(text: str, where: str) -> dict[str, list[str]]:
     return data
 
 
-def _review_list(text: str, where: str) -> list:
+def _review_list(text: str, where: str) -> list[dict[str, str]]:
     data = _load(text, where)
     if not isinstance(data, list):
         raise StaleCheckError(f"{where}: not a list")
+    for i, r in enumerate(data):
+        if not isinstance(r, dict) or sorted(r) != sorted(REVIEW_FIELDS) or \
+                not all(isinstance(r[f], str) and r[f].strip() for f in REVIEW_FIELDS):
+            raise StaleCheckError(f"{where}: entry {i} needs exactly {', '.join(REVIEW_FIELDS)}, each nonempty")
     return data
 
 
@@ -134,19 +138,15 @@ def wordless(text: str) -> bool:
     return not re.search(r"[^\W\d_]", re.sub(r"\{\w+\}", "", text))
 
 
-def _reviews(root: Path) -> list:
+def _reviews(root: Path) -> list[dict[str, str]]:
     return _file(root, REVIEWED, _review_list, [])
 
 
 def review_problems(root: Path = ROOT) -> list[str]:
-    """Each reviewed-unchanged entry that no longer holds: a field missing or blank, a change that is no
-    change, a duplicate, or an English or translation that has moved on since the review."""
+    """Each reviewed-unchanged entry that no longer holds: a change that is no change, a duplicate, or an
+    English or translation that has moved on since the review."""
     problems, seen = [], set()
     for i, r in enumerate(_reviews(root)):
-        if not isinstance(r, dict) or sorted(r) != sorted(REVIEW_FIELDS) or \
-                not all(isinstance(r[f], str) and r[f].strip() for f in REVIEW_FIELDS):
-            problems.append(f"entry {i}: needs exactly {', '.join(REVIEW_FIELDS)}, each nonempty")
-            continue
         ident = (r["catalog"], r["key"], r["locale"])
         if ident in seen:
             problems.append(f"entry {i}: {ident} reviewed twice")
@@ -171,8 +171,7 @@ def stale(base: str, root: Path = ROOT) -> dict[str, dict[str, list[str]]]:
     pending = _file(root, PENDING, _pending_list, {})
     allow = _file(root, ALLOWLIST, _allowlist, {})
     allow_base = _at(sha, ALLOWLIST, root, _allowlist) or {}
-    reviewed = {(r.get("catalog"), r.get("key"), r.get("locale"), r.get("old"), r.get("new"), r.get("target"))
-                for r in _reviews(root) if isinstance(r, dict)}
+    reviewed = {tuple(r[f] for f in REVIEW_FIELDS[:-1]) for r in _reviews(root)}
     out: dict[str, dict[str, list[str]]] = {}
     for d in _catalog_dirs(root):
         if not (root / d / "en.json").exists():
@@ -193,11 +192,11 @@ def stale(base: str, root: Path = ROOT) -> dict[str, dict[str, list[str]]]:
             if (d.as_posix(), k, code, en_base[k], en[k], now) in reviewed:
                 return True
             if now == en[k]:
-                if not core and wordless(en[k]):
-                    return True
                 entry = queued.get(k)
-                if entry is None:  # reviewed identical with the change, or not at all
-                    return core and k in allow.get(code, []) and k not in allow_base.get(code, [])
+                if entry is None:  # a module template with no words, reviewed identical with the change, or neither
+                    if not core:
+                        return wordless(en[k])
+                    return k in allow.get(code, []) and k not in allow_base.get(code, [])
                 return (entry.get("en") == en[k] and entry.get("params") == params(en[k])
                         and code in pending.get("locales", []) and (not core or k in allow.get(code, [])))
             return now != then
