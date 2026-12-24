@@ -192,6 +192,22 @@ def format_value(v, fmt: str = "text", currency: str | None = None, domain: str 
 # Threshold above which a select must become searchable (UI/UX rule i)
 _SEARCHABLE_THRESHOLD = 10
 
+# The most boxes a row of status cards or summary facts holds (GEN-115), widest screen first:
+# above 1280px, up to 1280px, 1100px, 768px and 480px (app.css switches between them).
+_EVEN_ROW_TIERS = (("wide", 8), ("1280", 7), ("1100", 6), ("768", 4), ("480", 2))
+
+
+def even_rows(count: int) -> dict:
+    """The style that lays ``count`` boxes (status cards, a summary strip's facts) out in even
+    rows (GEN-115). For each width tier the boxes take as few rows as its most per row allows,
+    and every row the same number of boxes give or take one: 7 boxes go 4 + 3, never 6 + 1. At
+    two per row an odd last box spans the row (app.css)."""
+    def cols(most: int) -> int:
+        rows = -(-count // most)
+        return -(-count // rows) if count else 1
+    return {"style": ";".join(f"--cols-{tier}:{cols(most)}" for tier, most in _EVEN_ROW_TIERS)}
+
+
 # Colors supported by status_cards (maps to CSS modifier class)
 _STATUS_CARD_COLORS = {"green", "green-dark", "yellow", "red", "blue", "gray"}
 
@@ -247,7 +263,7 @@ def status_cards(cards: list[dict], base_url: str, active_status: str | None = N
             active_key=c.get("_active_key"),
             title=c.get("title"),
         ))
-    return Div(*els, cls="status-cards")
+    return Div(*els, cls="status-cards", **even_rows(len(els)))
 
 
 # Shared bulk-action toolbar: [N selected] [Action ▾] [Clear]. Reused across list pages so bulk

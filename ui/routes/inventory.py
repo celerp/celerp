@@ -45,7 +45,7 @@ from ui.components.encode import (
     safe_url,
     THIS,
 )
-from ui.components.table import shows_empty, fmt_money, data_table, search_bar, pagination, per_page_value, EMPTY, empty_mark, not_set_mark, breadcrumbs, status_cards, empty_state_cta, add_new_option, searchable_select, currency_symbol, SERVER_FILTER_JS, filter_th, sortable_th, table_pager, COLUMN_FILTER_JS, ENHANCED_TABLE_JS, date_range_filter, display_enum, display_unit, doc_href, status_chip
+from ui.components.table import even_rows, shows_empty, fmt_money, data_table, search_bar, pagination, per_page_value, EMPTY, empty_mark, not_set_mark, breadcrumbs, status_cards, empty_state_cta, add_new_option, searchable_select, currency_symbol, SERVER_FILTER_JS, filter_th, sortable_th, table_pager, COLUMN_FILTER_JS, ENHANCED_TABLE_JS, date_range_filter, display_enum, display_unit, doc_href, status_chip
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services import import_stage
 from celerp.services.ledger_display import run_reference
@@ -8062,14 +8062,17 @@ def _item_summary_strip(entity_id: str, item: dict, price_lists: list[dict] | No
     cost = next((n for n in names if is_cost_list_name(n)), None)
     sell = next((n for n in names if not is_cost_list_name(n)), None)
     category = item.get("category") or ""
-    return Div(
+    facts = [
         fact(t("field.label.quantity"), measure(item.get("quantity"))),
         fact(t("label.location"), item.get("location_name")),
         fact(t("field.label.category"), category_labels(category_names).get(category, category)),
         fact(t("th.type"), display_enum(item.get("inventory_type") or "stocked", "inventory_type")),
         fact(price_list_label(cost), unit_price(cost)) if cost else fact(t("field.label.reorder_point"), measure(item.get("reorder_point"))),
-        fact(price_list_label(sell), unit_price(sell), key=True) if sell else "",
-        id="item-summary", cls="doc-summary-strip",
+        *([fact(price_list_label(sell), unit_price(sell), key=True)] if sell else []),
+    ]
+    return Div(
+        *facts,
+        id="item-summary", cls="doc-summary-strip", **even_rows(len(facts)),
         hx_get=f"/api/items/{quote(entity_id, safe='')}/summary-strip", hx_swap="outerHTML",
         hx_trigger="htmx:afterRequest[detail.successful&&detail.requestConfig.verb!='get'] from:body delay:150ms",
     )

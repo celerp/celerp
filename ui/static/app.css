@@ -432,14 +432,14 @@ a:hover { text-decoration: underline; }
    classes and --scroll-x. */
 .scroll-more-left, .scroll-more-right { position: relative; }
 .scroll-more-left::before, .scroll-more-right::after {
-  content: ""; position: absolute; top: 0; bottom: 0; width: 20px; z-index: 4; pointer-events: none;
+  content: ""; position: absolute; top: 0; bottom: 0; width: 32px; z-index: 4; pointer-events: none;
 }
 /* The offset stops at the box's children, so a scroll restyles the box and its shades, never
    every cell under it. */
 [data-scroll-cue] > * { --scroll-x: 0px; }
 /* Moved by transform, so a scroll repaints two shades instead of laying out the table each frame. */
-.scroll-more-left::before { left: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to right, rgba(var(--shadow-rgb), 0.3), transparent); }
-.scroll-more-right::after { right: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to left, rgba(var(--shadow-rgb), 0.3), transparent); }
+.scroll-more-left::before { left: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to right, rgba(var(--shadow-rgb), 0.4), transparent); }
+.scroll-more-right::after { right: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to left, rgba(var(--shadow-rgb), 0.4), transparent); }
 @media print { .scroll-more-left::before, .scroll-more-right::after { content: none; } }
 /* An empty table's message wraps within the width its scroll box shows, and stays in view,
    rather than running on under the columns scrolled out of sight on a narrow screen. Only an
@@ -1667,6 +1667,25 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
   display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: var(--spacing-sm); margin-bottom: var(--spacing-md);
 }
+/* Even rows (GEN-115): status cards and a summary strip's facts carry, per width tier, how many
+   columns give rows of the same size give or take one (ui.components.table.even_rows: at most
+   8 a row above 1280px, 7 up to 1280px, 6 up to 1100px, 4 up to 768px, 2 up to 480px), so 7
+   cards go 4 + 3 and none is left alone on a row. The grid stretches the cards of a row to one
+   height. */
+.status-cards[style*="--cols-wide"], .doc-summary-strip[style*="--cols-wide"] { grid-template-columns: repeat(var(--cols-wide), minmax(0, 1fr)); }
+@media (max-width: 1280px) {
+  .status-cards[style*="--cols-1280"], .doc-summary-strip[style*="--cols-1280"] { grid-template-columns: repeat(var(--cols-1280), minmax(0, 1fr)); }
+}
+@media (max-width: 1100px) {
+  .status-cards[style*="--cols-1100"], .doc-summary-strip[style*="--cols-1100"] { grid-template-columns: repeat(var(--cols-1100), minmax(0, 1fr)); }
+}
+@media (max-width: 768px) {
+  .status-cards[style*="--cols-768"], .doc-summary-strip[style*="--cols-768"] { grid-template-columns: repeat(var(--cols-768), minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .status-cards[style*="--cols-480"], .doc-summary-strip[style*="--cols-480"] { grid-template-columns: repeat(var(--cols-480), minmax(0, 1fr)); }
+  .status-cards > :last-child:nth-child(odd), .doc-summary-strip > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
 .status-card {
   background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
   padding: var(--card-pad); text-decoration: none; color: var(--c-text); cursor: pointer;
@@ -1682,7 +1701,9 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .status-card--red { border-left: 3px solid var(--c-red); }
 .status-card--blue { border-left: 3px solid var(--c-blue); }
 .status-card--gray { border-left: 3px solid var(--c-text2); }
-.status-card-label { overflow-wrap: anywhere; hyphens: auto;
+/* A label wraps between its words, onto a second line where it needs one, and never inside a
+   word (German ZURÜCKGEGEBEN stays whole). */
+.status-card-label { overflow-wrap: normal; word-break: normal; hyphens: manual;
   font-size: 10px; color: var(--c-text2); text-transform: uppercase; letter-spacing: 0.04em;
   display: flex; align-items: center; gap: 6px;
 }
