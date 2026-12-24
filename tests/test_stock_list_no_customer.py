@@ -64,6 +64,9 @@ def test_where_the_goods_of_a_stock_list_are():
     assert stock_list_places({"list_type": "transfer"}, ["a"]) == (("a",), None)
     moved = {"list_type": "transfer", "moved_from_location_ids": ["a"], "moved_to_location_id": "c"}
     assert stock_list_places(moved, ["c"]) == (("a",), "c")
+    # Moved before the transfer kept where its goods left from: where they are now is where they
+    # went, so no From is shown (QA review).
+    assert stock_list_places({"list_type": "transfer", "moved_to_location_id": "c"}, ["c"]) == ((), "c")
 
 
 def _headers(html: str) -> list[str]:

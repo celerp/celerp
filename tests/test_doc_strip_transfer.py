@@ -89,3 +89,9 @@ def test_a_stock_list_page_has_one_strip_and_no_status_inside(list_type, status)
     assert [label.get_text(strip=True) for label in soup.select(".doc-summary-strip .meta-label")][0] == _NUMBER
     assert soup.select(".status-chip, .badge--closed") == []
     assert t("doc.status").rstrip(":") not in [el.get_text(strip=True).rstrip(":") for el in soup.select(".form-label")]
+
+
+def test_a_transfer_moved_before_it_kept_its_source_shows_no_from():
+    """QA review: such a transfer's items are where they went; the destination is never its From."""
+    facts = _facts({"moved_to_location_id": "loc-b", "line_items": [{"name": "A"}]}, item_locations=["loc-b"])
+    assert facts[2:4] == [(t("field.from"), t("doc.not_set"), False), (t("field.to"), "Back store", False)]

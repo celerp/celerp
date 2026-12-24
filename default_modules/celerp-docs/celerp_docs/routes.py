@@ -16039,12 +16039,16 @@ async def move_transfer(
     if not payload.to_location_id:
         raise HTTPException(status_code=422, detail=t("documents.err_transfer_destination"))
     moved = 0
-    # Where the goods leave from, read before they move, so the transfer keeps it (stock_list_places).
-    item_ids = [l.get("item_id") or l.get("entity_id") for l in (row.state.get("line_items") or [])]
-    moved_from = sorted({str(loc) for loc in (await session.execute(
-        select(Projection.state["location_id"].as_string()).where(
-            Projection.company_id == company_id, Projection.entity_type == "item",
-            Projection.entity_id.in_([i for i in item_ids if i])))).scalars() if loc})
+    # Where the goods leave from, read before they first move, so the transfer keeps it
+    # (stock_list_places). A repeated move keeps the first record; the destination is never a source.
+    moved_from = row.state.get("moved_from_location_ids")
+    if not moved_from:
+        item_ids = [l.get("item_id") or l.get("entity_id") for l in (row.state.get("line_items") or [])]
+        moved_from = sorted({str(loc) for loc in (await session.execute(
+            select(Projection.state["location_id"].as_string()).where(
+                Projection.company_id == company_id, Projection.entity_type == "item",
+                Projection.entity_id.in_([i for i in item_ids if i])))).scalars()
+            if loc and str(loc) != str(payload.to_location_id)})
     for l in (row.state.get("line_items") or []):
         item_id = l.get("item_id") or l.get("entity_id")
         if not item_id:
