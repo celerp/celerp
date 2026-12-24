@@ -4018,7 +4018,8 @@ async def test_a_stale_record_form_is_never_turned_into_an_amendment(
     assert {k: kept.get(k) for k in ("kind", "amends", "reference", FIELD, *BOX_KEYS)} == {
         k: typed.get(k) for k in ("kind", "amends", "reference", FIELD, *BOX_KEYS)}, kept
     r = await _record_page(company, path, kept)
-    assert r.status_code == 409 and _said(r, "tax_return.err_overlap"), (r.status_code, r.text[:300])
+    assert r.status_code == 200 and _said(r, "tax_return.err_overlap"), (r.status_code, r.text[:300])
+    assert _fields(_form_of(r.text)).get("reference") == typed.get("reference"), "the page dropped what was entered"
     assert await _storage(real_engine, cid, path) == before, "the stale form was recorded"
     again = _fields(await _form(company, path))
     assert (again["kind"], again["amends"]) == (["amended"], [other]) and again[FIELD] != sent[FIELD], again

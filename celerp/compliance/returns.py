@@ -944,10 +944,8 @@ async def _filing_refused(session, company_id, ret: Return, figures: dict, today
         return changed
     if action == "file" and ret.end >= today.isoformat():
         return catalog_refusal("tax_return.err_not_ended", period=ret.period, end=ret.end)
-    if action == "file" and ret.submitted:
-        return catalog_refusal("tax_return.err_overlap", type=ret.type, period=ret.period)
-    if action == "file" and figures["overlap"]:
-        return catalog_refusal("tax_return.err_overlap", type=ret.type, period=figures["overlap"])
+    if action == "file" and (refused := _standing_refusal(ret, figures["overlap"])):
+        return refused
     if refused := _unfileable(ret, figures):
         return refused
     if action == "amend" and ret.authority and ret.authority["state"] in operations.OPEN_STATES:
@@ -1124,6 +1122,18 @@ def _current(ret: Return, figures: dict, digest: str) -> None:
     """409 "prepare again" unless ``digest`` is both the live digest and the one last recorded."""
     if not (digest == figures["digest"] == ret.stored.get("digest")):
         refuse(409, "err_stale")
+
+
+def _standing_refusal(ret: Return, overlap: str | None) -> dict | None:
+    """Why a write cannot make ``ret`` stand as submitted (``_stands``), as the refusal's detail;
+    None when it can: a return of its type stands over the dates it was filed with (``overlap``,
+    ``_overlap``), or ``ret`` itself stands (a second submission standing in one return). The one
+    decision of every write that turns a return from not standing to standing (a filing, one
+    recorded as made elsewhere, a rejected filing's answer corrected to accepted); never asked
+    of a write that keeps a return standing or takes it out of standing."""
+    if ret.submitted or overlap:
+        return catalog_refusal("tax_return.err_overlap", type=ret.type, period=ret.period if ret.submitted else overlap)
+    return None
 
 
 async def _overlap(session, company_id, ret: Return) -> str | None:
@@ -1468,7 +1478,7 @@ def _figures_stated(ret: Return, entry: dict, figures: dict) -> tuple[list[dict]
 
 
 async def _reconcile(session, company, user_id, role: str, ret: Return, held: dict, stated: dict, named: bool,
-                     identity: dict, calculated: list[dict]) -> str:
+                     identity: dict, figures: dict) -> str:
     """Record information about the submission ``held`` (``_identify``) the return already
     holds, as one ``record_reconciled`` event under the request's key, which names it: ``facts``
     empty when nothing is new (a receipt, so the same key always answers it), else the new facts.
@@ -1479,7 +1489,9 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
     statement of them, beside the answer its operation already has (a supplement, never that
     operation's answer), and the answer to its operation still waiting for one only as that answer
     is recorded (``scheduler.record_outcome``: the operation's answer recorded by a person, with
-    that permission, ``operations.answer_refusal``); an operation that opened at the answer a
+    that permission, ``operations.answer_refusal``); a rejected filing stated accepted makes the
+    return stand again, refused (409 ``err_overlap``, ``_standing_refusal``) while another return
+    of its type stands over the dates it was filed with; an operation that opened at the answer a
     person stated (``operations.record_operation``) takes their correction only here, beside the
     lineage and lock below. A fact a person stated, replaced (on a recorded submission, or a
     supplement), needs the person to have named it after the warning (409 ``err_record_existing``). An
@@ -1507,6 +1519,8 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
         before = submissions[at + 1].get("date") if at is not None and at + 1 < len(submissions) else _today(ret)
         if not (after or "") <= stated["submitted_on"] <= min(before, _today(ret)):
             refuse(422, "err_record_day", earliest=after or "--", today=min(before, _today(ret)))
+    if held["kind"] == "filed" and changes.get("outcome") == "accepted" and not ret.submitted:
+        _refuse_unfileable(_standing_refusal(ret, figures["overlap"]))
     answer = {k: stated[k] for k in ANSWER_FACTS if k in changes} \
         if held["provenance"] == "recorded" or held["unresolved"] else {}
     first =held["operation_id"] and answer and await operations.opening(session, company.id, held["operation_id"])
@@ -1529,6 +1543,7 @@ async def _reconcile(session, company, user_id, role: str, ret: Return, held: di
             raise HTTPException(status_code=503, detail=catalog_refusal("compliance.outcome_failed"))
     facts = {k: v for k, v in changes.items() if held["provenance"] == "recorded" or k in ("reference", "acknowledgement")}
     if "boxes" in facts:
+        calculated = _figures(figures)
         facts["calculated"] = None if facts["boxes"] == calculated else calculated
     await _record(session, company, user_id, ret, "record_reconciled", {
         "submission": held["submission"], "facts": facts, "recorded_on": _today(ret),
@@ -1575,13 +1590,13 @@ async def record(session, company, user_id, rtype: str, period: str, key: str, e
     calculated = _figures(figures)
     operation_id = None
     if held is not None:
-        result = await _reconcile(session, company, user_id, role, ret, held, stated, named, identity, calculated)
+        result = await _reconcile(session, company, user_id, role, ret, held, stated, named, identity, figures)
     else:
         result = _RESULTS[f"{ENTITY}.{kind}"]
         if ret.authority and ret.authority["state"] in operations.OPEN_STATES:
             raise HTTPException(status_code=409, detail=catalog_refusal("tax_return.err_unanswered"))
-        if kind == "filed" and (ret.submitted or figures["overlap"]):
-            refuse(409, "err_overlap", type=ret.type, period=figures["overlap"] or ret.period)
+        if kind == "filed":
+            _refuse_unfileable(_standing_refusal(ret, figures["overlap"]))
         if kind == "amended" and not ret.submitted:
             refuse(409, "err_nothing_filed")
         if kind == "amended" and (recovery["accepted"] is None or entry.get("amends") != recovery["accepted"]):
@@ -1605,7 +1620,8 @@ async def record(session, company, user_id, rtype: str, period: str, key: str, e
         if kind == "filed" and entry["outcome"] == "accepted":
             _lock_through(company, ret, user_id)
     await session.commit()
-    return {**await _view(session, company.id, await resolve(session, company, rtype, period), figures,
+    ret = await resolve(session, company, rtype, period)
+    return {**await _view(session, company.id, ret, {**figures, "overlap": await _overlap(session, company.id, ret)},
                           business_today(ret.settings.get("timezone"))), "operation_id": operation_id, "result": result}
 
 

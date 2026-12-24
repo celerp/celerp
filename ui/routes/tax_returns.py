@@ -532,7 +532,8 @@ def setup_routes(app):
         """The return section after ``action``, or the refusal as the page's error text. A
         submission (``form`` given) is sent under the key its form carried. A record refused
         because the period's history or its figures changed since the page was shown
-        (``_REFRESHED``), or naming a submission it already holds (``_IDENTIFY``), comes back
+        (``_REFRESHED``), naming a submission it already holds (``_IDENTIFY``), or one the
+        return cannot take as it stands (``RECORD_REFUSED``: its refusal names what to do), comes back
         as the refreshed return with the refusal above it and what was entered kept as
         ``typed``, to review before recording again: nothing is recorded until the person sends
         it for the return as it stands now. A held submission the record was found to be is
@@ -548,7 +549,7 @@ def setup_routes(app):
                                    notice=t(f"tax_return.record_{result}") if result else "")
         except APIError as e:
             found = (e.data or {}).get("message_key")
-            if typed is None or found not in (*_REFRESHED, *_IDENTIFY):
+            if typed is None or found not in (*_REFRESHED, *_IDENTIFY, *RECORD_REFUSED):
                 return api.refusal_response(e)
             held = (e.data or {}).get("held") or []
             refused = "" if found == "tax_return.err_record_existing" else api.error_message(e)

@@ -501,8 +501,11 @@ def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, da
             assert "REC-1" in tab.locator("#tax-return [data-history]").inner_text()
             kept = _fill(form, "REC-2", confirmed=False)
             refused = _send(tab, form)
-            assert refused.status == 409 and refused.text() == t("tax_return.err_overlap", type=view["type"], period=view["period"]), \
-                (refused.status, refused.text())
+            assert refused.status == 200, (refused.status, refused.text())
+            expect(tab.locator("#tax-return .error-banner")).to_contain_text(
+                t("tax_return.err_overlap", type=view["type"], period=view["period"]))
+            form = tab.locator("#tax-return form[hx-post$='/record']")
+            assert _hidden(form, "kind") == "filed" and form.locator("input[name=reference]").input_value() == "REC-2"
             assert storage(company) == before, "a filing of a period that stands filed wrote"
             # Reloaded, the page offers the amendment of the accepted filing, under a new key.
             tab.goto(f"{ui_server}{page_path}", wait_until="domcontentloaded")
