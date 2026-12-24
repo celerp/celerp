@@ -547,6 +547,7 @@ _PICKER_START_PAGES = 5
 from celerp.services.list_behavior import (
     behavior as _list_behavior, status_key as _list_status_key, list_fact, SUPPLIER_DOC_TYPES,
     LIST_TYPES as _REG_LIST_TYPES, LIST_STATUSES as _LIST_STATUSES, DRAFT as _LD, FINALIZED as _LF, CLOSED as _LC,
+    DEFAULT_LIST_TYPE as _QUOTATION,
 )
 
 
@@ -1403,10 +1404,14 @@ _DOC_TYPE_PAGE_LABELS: dict[str, str] = {
     "production_order": "documents.page_stock_orders",
     "subscription_invoice": "documents.page_subscription_templates",
     "subscription_po": "documents.page_subscription_po_templates",
+    # A quotation is a list (GEN-095): its page is the Quotations list, named as the lists page is.
+    _QUOTATION: _list_nav(_QUOTATION)[0],
 }
+# A doc type whose page is not /docs?type=...: a quotation's is the Quotations list.
+_DOC_TYPE_SECTION_URLS: dict[str, str] = {_QUOTATION: f"/lists?type={_QUOTATION}"}
 # The search label per doc-type list, a whole sentence each (same doc types as above).
 _DOC_TYPE_SEARCH_LABELS: dict[str, str] = {
-    dt: "documents.search_lists" if dt == "list" else f"documents.search_{dt}" for dt in _DOC_TYPE_PAGE_LABELS
+    dt: "documents.search_lists" if dt in ("list", _QUOTATION) else f"documents.search_{dt}" for dt in _DOC_TYPE_PAGE_LABELS
 }
 # Short explanatory banner shown above certain doc-type lists where the purpose isn't
 # obvious. Values are i18n keys resolved at render time (see _doc_type_intro).
@@ -1475,24 +1480,21 @@ _DOC_TYPE_NAV_KEY: dict[str, str] = {
     "production_order": "production-orders",
     "subscription_invoice": "subscriptions_sales",
     "subscription_po": "subscriptions_purchasing",
+    # The Quotations menu entry, the one that lights for the lists page of quotations.
+    _QUOTATION: _list_nav(_QUOTATION)[1],
 }
-
-
-# A quotation opened as a document sits under the Quotations menu entry (celerp-docs nav,
-# key "lists"), the page that lists every quotation.
-_QUOTATIONS_SECTION = ("nav.lists_quotations", "/lists?type=quotation", "lists")
+# Doc types that owe nothing, so their party card shows no Outstanding: a subscription agreement is
+# a template (what is owed is on the documents it issues), and a quotation never posts (what is owed
+# is on the invoice it becomes).
+_NO_OUTSTANDING_DOC_TYPES = frozenset({*TEMPLATE_DOC_TYPES, _QUOTATION})
 
 
 def _doc_nav_key(doc_type: str) -> str:
-    if doc_type == "quotation":
-        return _QUOTATIONS_SECTION[2]
     return _DOC_TYPE_NAV_KEY.get(doc_type, "invoices")
 
 
 def _doc_section_label(doc_type: str) -> str:
     """Section label for breadcrumb (plural)."""
-    if doc_type == "quotation":
-        return t(_QUOTATIONS_SECTION[0])
     return t(_DOC_TYPE_PAGE_LABELS.get(doc_type, "page.documents"))
 
 
@@ -1838,9 +1840,7 @@ def _doc_section_url(doc_type: str) -> str:
     """URL for the doc type's listing page."""
     if doc_type == "list":
         return "/lists"
-    if doc_type == "quotation":
-        return _QUOTATIONS_SECTION[1]
-    return f"/docs?type={doc_type}" if doc_type else "/docs"
+    return _DOC_TYPE_SECTION_URLS.get(doc_type) or (f"/docs?type={doc_type}" if doc_type else "/docs")
 
 
 def _doc_singular_label(doc_type: str) -> str:
@@ -9113,8 +9113,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             # The import opens a small menu: the Celerp export choice, then the file picker. The
             # choice belongs to the import, so it never shows loose in the header.
             action_btns_print.append(Details(
-                Summary(import_icon(), cls="btn btn--ghost btn--icon", title=t("doc.import_line_items_csv"),
-                        aria_haspopup="menu"),
+                Summary(import_icon(), cls="btn btn--ghost btn--icon", title=t("doc.import_line_items_csv")),
                 Div(Label(Input(type="checkbox", id="csv-import-celerp-export", name=CELERP_EXPORT_FIELD, value="1"),
                           " " + t("import.celerp_export_label"), title=t("import.celerp_export_hint"),
                           cls="form-hint"),
@@ -12455,10 +12454,7 @@ async function celerpCsvImport(input, entityId) {
             _rate_val = doc.get("conversion_rate")
             _rate_display = str(_rate_val) if _rate_val else "--"
             _contact_rows.append(Div(Div(t("label.conversion_rate"), cls="form-label"), _cell("conversion_rate", _rate_display), cls="form-group"))
-        # A subscription agreement is a template: what is owed is on the documents it issues.
-        # A quotation owes nothing either: it never posts, and the invoice it becomes is what is owed.
-        if (not is_list and doc_type not in TEMPLATE_DOC_TYPES and doc_type != "quotation"
-                and outstanding_value is not None):
+        if not is_list and doc_type not in _NO_OUTSTANDING_DOC_TYPES and outstanding_value is not None:
             _outstanding_hint = P(t("doc.memo_outstanding_hint"), cls="form-hint") if doc_type == "memo" else ""
             _contact_rows.append(Div(Div(t("doc.outstanding"), cls="form-label"), Span(fmt_money(outstanding_value or 0, currency), id="doc-outstanding", cls="meta-value", **DOC_MONEY_ATTRS), _outstanding_hint, cls="form-group"))
 
