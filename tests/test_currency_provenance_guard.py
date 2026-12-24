@@ -23,6 +23,10 @@ REVIEWED: dict[str, str] = {
     "celerp/importers/adapters/exports/xero.py::read_xero": "the books' currency answered (the suggestion only shows the scan)",
     "celerp/importers/adapters/exports/sage50.py::__init__": "the books' currency answered (the suggestion only shows the scan)",
     "celerp/importers/adapters/exports/steps.py::decide_banks": "each open bank's currency answered",
+    "celerp/importers/adapters/exports/xero.py::_accounts": "each account record's CurrencyCode in the snapshot",
+    "celerp/importers/adapters/qbd/book.py::__init__": "the books' currency answered (the company file names none)",
+    "celerp/importers/adapters/sage50/book.py::__init__": "the books' currency answered (the backup names none)",
+    "celerp/importers/adapters/express/book.py::__init__": "Express keeps its books in baht only; its tables carry no currency field",
     "celerp/importers/adapters/odoo/book.py::__init__": "the company record's currency_id",
     "celerp/importers/adapters/odoo/book.py::read_chart": "each bank account record's currency_id",
     "celerp/importers/adapters/manager_io/book.py::_decode_object": "the BaseCurrency object and each account object's currency",
@@ -81,13 +85,13 @@ def test_every_answer_a_scan_depends_on_is_rescanned_before_its_dependents_are_c
     """The books' currency and the company are answers the scan's other questions depend on: for
     each option of each, in either order, the questions asked are the ones then accepted
     (migration_support.every_dependency_answer_is_asked_and_accepted)."""
-    import test_export_set_adapters as xero
+    import test_export_set_adapters as exports
     import test_odoo_adapter as odoo
     from fixtures.odoo_backup import build as odoo_build
     from migration_support import every_dependency_answer_is_asked_and_accepted
 
-    (tmp_path / "x").mkdir()
+    (tmp_path / "q").mkdir()
     (tmp_path / "o").mkdir()
-    assert every_dependency_answer_is_asked_and_accepted(xero._adapter(), xero._one_currency_set(tmp_path / "x")) > 1
+    assert every_dependency_answer_is_asked_and_accepted(exports._qbo_adapter(), exports._one_currency_set(tmp_path / "q")) > 1
     backup = odoo._file(tmp_path / "o", odoo_build.backup(17, odoo._second_company()))
     assert every_dependency_answer_is_asked_and_accepted(odoo._adapter(), backup) == 2

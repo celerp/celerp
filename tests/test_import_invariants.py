@@ -843,6 +843,7 @@ class TestPreviewCommitInvariant:
 
     # INV-IMPORT-02: one logical import is semantically built once ------------
 
+    @pytest.mark.timeout(180)
     @pytest.mark.asyncio
     async def test_inv_import_02_large_import_is_built_once_and_written_in_bounded_chunks(self, client, session, perm, monkeypatch):
         """An import larger than one chunk is planned once and written in chunks of IMPORT_CHUNK

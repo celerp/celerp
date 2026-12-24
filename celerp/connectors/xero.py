@@ -383,7 +383,7 @@ class XeroConnector(ConnectorBase):
             result.errors = [f"Xero API error: {exc}"]
             return result
         except XeroReadUnsettled as exc:
-            result.errors = [str(exc)]
+            result.errors = [stored_line(exc, self.name)]
             return result
 
         # An invoice Celerp may have created but not yet confirmed is left to the
@@ -448,7 +448,7 @@ class XeroConnector(ConnectorBase):
             result.errors = [f"Xero API error: {exc}"]
             return result
         except XeroReadUnsettled as exc:
-            result.errors = [str(exc)]
+            result.errors = [stored_line(exc, self.name)]
             return result
 
         for contact in contacts:

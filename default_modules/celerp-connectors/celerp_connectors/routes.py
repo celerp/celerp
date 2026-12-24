@@ -136,7 +136,6 @@ def _execution_refusals(connector):
     from celerp.connectors.execution import AdmissionBusy, ExecutionBusy, ExecutionRefused, LeaseLost, execution_refusal
     from celerp.connectors.ownership import ConnectorOwnershipError
     from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired
-    from celerp.connectors.sync_runner import stop_reason
 
     try:
         yield
@@ -144,8 +143,11 @@ def _execution_refusals(connector):
         raise HTTPException(status_code=409, detail=refusal_detail(exc)) from exc
     except ExecutionRefused as exc:
         raise HTTPException(status_code=409, detail=execution_refusal(exc, connector.name)) from exc
-    except (ExecutionBusy, AdmissionBusy, LeaseLost) as exc:
-        raise HTTPException(status_code=409, detail=stop_reason(connector, exc)) from exc
+    except (ExecutionBusy, AdmissionBusy) as exc:
+        raise HTTPException(status_code=409, detail=t("connectors.fail_busy")) from exc
+    except LeaseLost as exc:
+        raise HTTPException(status_code=409, detail=t("connectors.sync_lease_lost",
+                                                      service=connector.display_name)) from exc
     except ConnectorUpgradeRequired as exc:
         raise HTTPException(status_code=426, detail=exc.detail) from exc
     except ConnectRequired as exc:

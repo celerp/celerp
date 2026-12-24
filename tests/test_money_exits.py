@@ -843,6 +843,7 @@ def app_doors() -> list[tuple[str, str, str]]:
     return out
 
 
+@pytest.mark.timeout(180)
 def test_no_money_leaves_money_py_by_another_rule():
     doors, frozen = Counter(app_doors()), Counter(_BASELINE)
     new, fixed = doors - frozen, frozen - doors

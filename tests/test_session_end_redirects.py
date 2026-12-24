@@ -297,7 +297,9 @@ def _signed_out_helpers(root):
         parts = rel.with_suffix("").parts
         return ".".join(parts[2:] if parts[0] == "default_modules" else parts)
 
-    files = [*root.glob("ui/**/*.py"), *root.glob("default_modules/*/celerp_*/**/*.py")]
+    from shipped_sources import MODULE_ROOT, UI_ROOT, shipped_sources
+
+    files = [p for rel, p in shipped_sources((UI_ROOT, MODULE_ROOT)) if rel.startswith(UI_ROOT) or "/celerp_" in rel]
     mods = {}
     for p in files:
         tree = ast.parse(Path(p).read_text())

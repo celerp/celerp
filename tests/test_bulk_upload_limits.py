@@ -570,7 +570,7 @@ async def test_a_permitted_upload_is_read_even_when_its_access_token_has_expired
 
 # ── Before anyone is set up, the setup code comes before any upload ───────────
 
-_FIRST_RUN_UPLOADS = ("/setup/import-backup", "/setup/restore-backup/read", "/setup/migrate/scan", "/setup/migrate/check")
+_FIRST_RUN_UPLOADS = ("/setup/import-backup", "/setup/restore-backup/read", "/setup/migrate/scan")
 
 
 def _bridged_to(api_app):

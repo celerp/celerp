@@ -368,6 +368,10 @@ READERS = {
         # The upgrade's one rewrite of a pre-upgrade document: its withheld amount moves back
         # into the tax figure as a withholding (P2.18), read once from the stored state.
         ("celerp/localization/upgrade.py", 'get("tax"'),
+        # Express tables written back from an imported book: each document's own figures
+        # before tax, as Express stores them beside its tax amount.
+        ("celerp/importers/adapters/express/book.py", 'total - doc.tax_total, VATAMT=doc.tax'),
+        ("celerp/importers/adapters/express/book.py", 'total - doc.tax_total, VAT01=doc.tax'),
     },
     "amount_due": {
         ("celerp/services/doc_balance.py", 'def outstanding_balance'),
