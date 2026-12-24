@@ -13,6 +13,8 @@ _TH = json.loads((Path(__file__).parent.parent / "ui" / "locales" / "th.json").r
 _PINNED = {
     # The Type column and filter on every document list.
     "th.type": "ประเภท",
+    # The Number column.
+    "th.number": "เลขที่",
     # Print stays Print.
     "btn.print": "พิมพ์",
 }
