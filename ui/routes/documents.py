@@ -12933,8 +12933,9 @@ _DOC_CARD_KINDS: dict[str, _DocCard] = {
 
 # The status cards of each list, fixed by its document type (never by the rows), and which totals
 # they show: "receivable" every card's total (the invoice list, where every row is an invoice),
-# "status" the totals of the cards linked by status (one type's documents in that status), None
-# none (the all-types list would add documents of different types and of both sides).
+# "status" the totals of the cards linked by status (one type's documents in that status) and of
+# All and All issued (the statuses their links open), None none (the all-types list would add
+# documents of different types and of both sides).
 _ANY_TYPE_CARDS = ("all", "draft", "awaiting_payment", "overdue", "paid", "void")
 _NOTE_CARDS = ("all", "draft", "all_issued", "unapplied", "applied", "void")
 _DOC_CARDS: dict[str, tuple[tuple[str, ...], str | None]] = {
@@ -12977,6 +12978,7 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
     """The status cards _DOC_CARDS names for the list's document type, counted from the card
     summary. base_url carries the filters a card click keeps (search, dates, sort); it always
     holds a query string."""
+    from celerp_docs.doc_projections import UNISSUED_STATUSES
     sm = summary or {}
     base_url = base_url or f"/docs?type={doc_type}"
     by_count, by_total = sm.get("count_by_status") or {}, sm.get("total_by_status") or {}
@@ -12987,9 +12989,11 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
         statuses = [s for k, v in card.link if k in ("status", "status_in") for s in v.split(",")]
         if card.count:
             count, total = sm.get(card.count, 0), sm.get(card.total, 0.0) if card.total and totals == "receivable" else None
-            if kind == "all" and totals == "status":
-                # Every listed document but the drafts, in the company currency.
-                total = money_total(v for st, v in by_total.items() if st != "draft")
+            if kind in ("all", "all_issued") and totals == "status":
+                # Every listed document but the drafts (All), or but the drafts and the voids (All
+                # issued, the documents its link opens), in the company currency (GEN-082).
+                left_out = {"draft"} if kind == "all" else UNISSUED_STATUSES
+                total = money_total(v for st, v in by_total.items() if st not in left_out)
         else:
             count = sum(by_count.get(s, 0) for s in statuses)
             # A card valued by its own figure (what is left to apply) reads that; else the face totals.
