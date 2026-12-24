@@ -25,7 +25,7 @@ from tax_legacy_support import old_contact, upgrade_identities
 from tax_money_support import code, codes, doc, finalized, get, line, ok, pay, post
 from test_l10n_tax_identities import _contact_tax_ids
 from test_l10n_c_backup_lifecycle import (_IDENTITY, MANUAL_RETURN, NIF, RETURN, SUBMISSION, _governed_company,
-                                         _converged, _held_events, _recorded, _recorded_company, _recovery,
+                                         _calendar, _converged, _held_events, _recorded, _recorded_company, _recovery,
                                          _return_copy, _shown, _nif_rows, _storage, _stored_submission,
                                          _submission, _written)
 from test_l10n_c_issuance import _authority  # noqa: F401 (fixture)
@@ -601,5 +601,82 @@ def test_recovery_recording_journeys(page, api_server, ui_server, zz_modules, da
         _written(before, after, body, identity, baseline)
         if journey == "record an original unprepared":
             assert "tax_return.prepared" not in [e[0] for e in after["events"]], after["events"]
+    finally:
+        ctx.close()
+
+
+def test_the_recovery_history_tells_submissions_sharing_a_reference_apart(
+        page, api_server, ui_server, zz_modules, data_dir, _authority, monkeypatch):  # noqa: F811
+    """Two submissions recorded under one reference, each with its own acknowledgement, read as
+    two on the return page: the history shows each acknowledgement, marked as a person's beside
+    the authority's ids where the submission was sent from here, and the reference a person
+    recorded for a sent one, as corrected. Where the page may only correct a held submission,
+    each choice shows its acknowledgement, and the one chosen is recorded on that submission."""
+    from playwright.sync_api import expect
+
+    import celerp_l10n_zzes.compliance as zzes
+    from test_l10n_c_backup_lifecycle import _PATHS, _recording
+    from test_l10n_c_issuance import _run as _send_queued
+
+    path = _PATHS["zzES"]
+    page_path = RETURNS_PATH + path.removeprefix("/tax-returns")
+    recorded = t("tax_return.source_recorded")
+
+    async def shared(client, engine):
+        company = await _recorded_company(engine, client, "zzES")
+        first = await _recorded(client, company, path, "REC-1", acknowledgement="ACK-1")
+        second = await _recorded(client, company, path, "REC-1", acknowledgement="ACK-2")
+        return company, first, second
+
+    async def supplemented(client, engine):
+        company = await _recorded_company(engine, client, "zzES")
+        zzes.SCRIPT.update({"send": "rejected"})
+        try:
+            body, r = await _submission(client, company, "file", RETURN,
+                                        reconciled=(await _recovery(client, company, RETURN))["fingerprint"])
+            assert r.status_code == 200 and await _send_queued() == 1, r.text[:300]
+        finally:
+            zzes.SCRIPT.clear()
+        held = SUBMISSION + body["idempotency_key"]
+        for reference in ("REJ-NOTICE-1", "REJ-NOTICE-2"):
+            rec = _recording(await _shown(client, company, RETURN), reference, kind="filed", outcome="rejected",
+                             acknowledgement="ACK-R", target=held)
+            r = await post(client, company, f"{RETURN}/record", rec)
+            assert r.status_code == 200 and r.json()["result"] == "updated", r.text[:300]
+        return company
+
+    company = _db(api_server, supplemented)
+    ctx, tab = _tab(page, ui_server, company["tok"], RETURNS_PATH + RETURN.removeprefix("/tax-returns"))
+    try:
+        row = tab.locator("#tax-return [data-history] tbody tr").last
+        text = row.inner_text()
+        assert f"REJ-NOTICE-2 ({recorded})" in text and "REJ-NOTICE-1" not in text, text
+        assert f"ACK-R ({recorded})" in text, text
+    finally:
+        ctx.close()
+
+    company, first, second = _db(api_server, shared)
+    _calendar(monkeypatch, "zzES", moved={_IDENTITY[path][1]: {"start": "2026-07-15", "end": "2026-10-14"}})
+    view = _db(api_server, lambda c, e: _shown(c, company, path))
+    assert (view.get("refusal") or {}).get("message_key") == "tax_return.err_period_changed", view.get("refusal")
+    ctx, tab = _tab(page, ui_server, company["tok"], page_path)
+    try:
+        rows = tab.locator("#tax-return [data-history] tbody tr")
+        texts = [rows.nth(i).inner_text() for i in range(rows.count())]
+        assert [("ACK-1" in x, "ACK-2" in x) for x in texts] == [(True, False), (False, True)], texts
+        assert all("REC-1" in x for x in texts) and all(recorded not in x.split("\t")[2] for x in texts), texts
+        form = _record_form(tab)
+        expect(form).to_be_visible()
+        assert form.locator("input[name=target][value=new]").count() == 0
+        labels = {v: form.locator(f"label:has(input[name=target][value='{v}'])").inner_text() for v in (first, second)}
+        assert "ACK-1" in labels[first] and "ACK-2" in labels[second], labels
+        before = _db(api_server, lambda c, e: _storage(e, company["company_id"], path))
+        form.locator(f"input[name=target][value='{second}']").check()
+        body = _fill(form, "REC-1", day=view["filed"]["date"])
+        form.locator("input[name=acknowledgement]").fill("ACK-2")
+        assert _send(tab, form).ok
+        expect(tab.locator("#tax-return .flash--success")).to_have_text(t("tax_return.record_unchanged"))
+        _converged(before, _db(api_server, lambda c, e: _storage(e, company["company_id"], path)),
+                   body["idempotency_key"], second)
     finally:
         ctx.close()

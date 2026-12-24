@@ -9671,6 +9671,7 @@
   "tax_return.source_sent": "Sent from Celerp",
   "tax_return.source_hand": "Marked filed here, not sent",
   "tax_return.th_recorded_on": "Recorded on",
+  "tax_return.th_acknowledgement": "إشعار الاستلام",
   "tax_return.th_submitted_figures": "Figures submitted",
   "tax_return.th_calculated_figures": "Calculated now",
   "tax_return.record_confirmed": "The figures submitted were the ones shown on this page (the boxes below are then not used)",

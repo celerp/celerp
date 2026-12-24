@@ -189,7 +189,7 @@ def _recovery_panel(ret: dict, cur: str = "", typed: dict | None = None) -> FT |
     waiting = (ret.get("authority") or {}).get("state") in OPEN_STATES
     closed = (ret.get("refusal") or {}).get("message_key") in RECORD_REFUSED
     correcting = [{"submission": s["submission"], "reference": _reference(s, a),
-                   "acknowledgement": (s.get("external") or {}).get("acknowledgement"), "day": s.get("date"),
+                   "acknowledgement": _acknowledgement(s, a), "day": s.get("date"),
                    "outcome": a["state"]} for s, a in zip(held, answers)] if closed else None
     return Div(
         P(explained, cls="hint"),
@@ -214,7 +214,8 @@ def _figures_text(boxes: list[dict] | None, cur: str) -> str:
 def _history(held: list[dict], answers: list[dict], cur: str) -> FT:
     """The submissions the return holds, each as stored: the day it was submitted and, for one
     recorded by a person, the day it was recorded when another; the authority's reference (never
-    the local operation); its answer and whether the authority sent it or a person recorded it;
+    the local operation) and the acknowledgement that tells it from another submission with the
+    same reference; its answer and whether the authority sent it or a person recorded it;
     the figures submitted and, where they differ, the ones calculated now."""
     rows = []
     for s, answer in zip(held, answers):
@@ -222,21 +223,38 @@ def _history(held: list[dict], answers: list[dict], cur: str) -> FT:
         recorded = external.get("recorded_on")
         source = ("tax_return.source_recorded" if external else
                   "tax_return.source_sent" if s.get("operation_id") else "tax_return.source_hand")
-        rows.append([_day(s.get("date")), _reference(s, answer),
+        rows.append([_day(s.get("date")), _reference(s, answer), _acknowledgement(s, answer) or EMPTY,
                      display_enum(answer["state"] or "", "statutory_operation") or EMPTY,
                      _day(recorded) if recorded != s.get("date") else EMPTY, t(source),
                      _figures_text(s.get("boxes"), cur),
                      _figures_text(s["calculated"], cur) if s.get("calculated") else EMPTY])
-    return Div(_table([t("tax_return.record_submitted_on"), t("compliance.th_reference"), t("compliance.th_answer"),
+    return Div(_table([t("tax_return.record_submitted_on"), t("compliance.th_reference"),
+                       t("tax_return.th_acknowledgement"), t("compliance.th_answer"),
                        t("tax_return.th_recorded_on"), t("th.source"), t("tax_return.th_submitted_figures"),
                        t("tax_return.th_calculated_figures")], rows), data_history="")
 
 
+def _by_person(submission: dict, value: str | None) -> str | None:
+    """``value``, a person recorded for ``submission``, marked as theirs where the submission was
+    sent from here (its other identifiers came from the authority); a submission recorded as made
+    elsewhere is a person's record throughout (``_history`` says so)."""
+    return value and (value if submission.get("external") else f'{value} ({t("tax_return.source_recorded")})')
+
+
 def _reference(submission: dict, answer: dict) -> str:
     """How the tax authority names a stored submission: the reference of one recorded as made
-    elsewhere, else the ids its answer carries; never the local operation."""
+    elsewhere, else the ids its answer carries and beside them, marked as a person's, the
+    reference recorded for it later; never the local operation."""
+    supplement = (submission.get("supplement") or {}).get("reference")
     return ((submission.get("external") or {}).get("reference")
-            or ", ".join(str(v) for v in (answer.get("ids") or {}).values()) or EMPTY)
+            or ", ".join([*(str(v) for v in (answer.get("ids") or {}).values()), *filter(None, [
+                _by_person(submission, supplement)])]) or EMPTY)
+
+
+def _acknowledgement(submission: dict, answer: dict) -> str | None:
+    """The acknowledgement a person recorded for a stored submission, as its answer carries it
+    (``returns._sent``), marked as theirs (``_by_person``)."""
+    return _by_person(submission, answer.get("acknowledgement"))
 
 
 def _box_row(box: dict) -> FT:
