@@ -36,7 +36,7 @@ from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
     NOTE_TARGETS, ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
 )
-from celerp.importers.adapters.exports.files import LIMITS, money
+from celerp.importers.adapters.exports.files import LIMITS, money, too_long
 from celerp.importers.tabular import MAX_HELD, Holding
 from celerp.services.money import money_total, round_money
 from celerp.services.periods import fiscal_year_start_month
@@ -261,9 +261,12 @@ class _Row:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
             raise self.fail(field)
         try:
-            return round_money(native / Decimal(repr(value)), base)
+            converted = round_money(native / Decimal(repr(value)), base)
         except (ArithmeticError, ValueError) as exc:
             raise self.fail(field) from exc
+        if too_long(converted):
+            raise self.fail(field)
+        return converted
 
     def date(self, field: str, *, optional: bool = False) -> date | None:
         from celerp.connectors.xero import xero_when

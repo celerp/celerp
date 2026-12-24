@@ -287,9 +287,15 @@ def amount(value: str, where: str = "") -> Decimal:
         raise ScanError(t("migration.err_export_number", value=value, where=where))
     if sign == "-":
         number = -number
-    if number and number.adjusted() >= MAX_DIGITS:
+    if too_long(number):
         raise ScanError(t("migration.err_export_number", value=value, where=where))
     return -number if negative else number
+
+
+def too_long(number: Decimal) -> bool:
+    """An amount of more than MAX_DIGITS digits before the point: read from a set or worked out
+    from one (a foreign amount at its rate), it is a damaged value, never one to carry."""
+    return bool(number) and number.adjusted() >= MAX_DIGITS
 
 
 def money(value: str, where: str = "") -> Decimal:

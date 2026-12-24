@@ -50,6 +50,8 @@ def _native_balance(ledger: Ledger, code: str, currency: str) -> Decimal | None:
     if any(p.currency != currency for p in postings):
         return None
     return money_total(p.native for p in postings)
+
+
 def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     """Every figure the source's reports state about the books after the migration."""
     exact = CIFTolerance(kind="exact")

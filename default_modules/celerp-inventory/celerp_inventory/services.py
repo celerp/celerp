@@ -1086,7 +1086,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
         # A sold or written-off lot with nothing split off it carries its change through its
         # own sale or write-off below. A lot that left with no cost left at cost 0, so
         # adding or clearing a cost moves everything downstream by the whole amount.
-        delta = round_basis((new_basis or 0) - _basis_or_conflict(old, label))
+        delta = round_basis(money_net(new_basis, _basis_or_conflict(old, label)))
         if status == "merged" and new_basis is None:
             raise CostRestatementConflict(
                 "inventory.err_restate_merged_part",
@@ -1158,7 +1158,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
             total = round_money(to_decimal(delta) / to_decimal(root_qty) * sum(qtys, Decimal(0)), currency)
             shares = allocate_pro_rata(total, qtys, currency)
             for part, share in zip(lineage.parts, shares):
-                inflow[part.lot] = round_basis(inflow.get(part.lot, 0.0) + float(share))
+                inflow[part.lot] = round_basis(money_total([inflow.get(part.lot), share]))
             shortages = await _shortage_moves(session, company_id, entity_id, old, holds, lineage.shortages,
                                               shares[len(lineage.parts):])
             lists += [s.ref for s in shortages if s.kind == "audit"]
@@ -1172,11 +1172,11 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                 # count took out.
                 line = counted[0]
                 line["prior_cost"] = {**line["prior_cost"], "cost_base": round_basis(
-                    line["prior_cost"]["cost_base"] + delta + last.delta)}
+                    money_total([line["prior_cost"]["cost_base"], delta, last.delta]))}
                 line["adjustment_unit_cost"] = round_basis(auto_je.lot_unit_cost(new), refuse=False)
                 shortages[-1] = replace(last, count_lines=lines)
         if status == "merged":
-            inflow[old["merged_into"]] = round_basis(inflow.get(old["merged_into"], 0.0) + delta)
+            inflow[old["merged_into"]] = round_basis(money_total([inflow.get(old["merged_into"]), delta]))
         planned: dict[str, dict] = {entity_id: new}
         via = {out: label for out in onward[entity_id]}
         for eid in order[1:]:
@@ -1206,10 +1206,10 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
             running = d
             for part in lin.parts:
                 share = carve_cost({"quantity": part.held, "cost_base": running}, part.qty, currency).part_goods or 0.0
-                inflow[part.lot] = round_basis(inflow.get(part.lot, 0.0) + share)
-                running = round_basis(running - share)
+                inflow[part.lot] = round_basis(money_total([inflow.get(part.lot), share]))
+                running = round_basis(money_net(running, share))
             basis = _basis_or_conflict(state, current)
-            if basis + running < 0:
+            if money_total([basis, running]) < 0:
                 raise CostRestatementConflict(
                     "inventory.err_restate_successor_negative",
                     f"{label}'s cost went into {current}, whose cost cannot absorb a change of {running:g}",
@@ -1217,7 +1217,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
             # While a merge result's cost is still the merge's own, its goods cost is known
             # when every part that holds units or goods value is known; once a cost was set
             # on it, its own stands.
-            adjusted: dict = {"cost_total": round_basis(basis + running)}
+            adjusted: dict = {"cost_total": round_basis(money_total([basis, running]))}
             parts = await _merge_parts(session, company_id, eid)
             if parts is not None:
                 known = True
@@ -1237,7 +1237,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
             if str(state.get("status") or "").lower() == "merged":
                 if not state.get("merged_into"):
                     raise _lineage_missing(current)
-                inflow[state["merged_into"]] = round_basis(inflow.get(state["merged_into"], 0.0) + running)
+                inflow[state["merged_into"]] = round_basis(money_total([inflow.get(state["merged_into"]), running]))
             for out in onward[eid]:
                 via.setdefault(out, current)
 

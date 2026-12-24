@@ -3801,7 +3801,7 @@ async def test_a_currency_gain_no_record_explains_fails_verification_and_cannot_
     assert _history_days(run, UNEXPLAINED_DAY) == {on.isoformat(): "fail"} and len(carried) > 1
     failed = {(r["check"], r["key"]) for r in run.reconciliation["rows"]
               if r["result"] != "pass" and r["check"] != "history_complete"}
-    assert failed == ({("trial_balance", "090"), ("trial_balance", "499"), ("bank_cash", "090")}
+    assert failed == ({("trial_balance", "090"), ("trial_balance", "499"), ("bank_cash", "090"), ("bank_native", "090")}
                       | {("trial_balance_at", f"{code}@{day}") for code in ("090", "499") for day in carried})
     assert run.status == "failed" and not migrations.reviewable_differences(run.reconciliation)
     assert run.error_summary["message_key"] == "migration.err_differences_not_exact"
