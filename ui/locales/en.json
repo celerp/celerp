@@ -9630,5 +9630,8 @@
   "connectors.shopify_stock_no_location": "{service} does not stock this item's variant at any location, so its stock was not sent. Stock it at one location in {service}.",
   "connectors.shopify_stock_many_locations": "{service} stocks this item's variant at more than one location, and Celerp holds one quantity per item, so it cannot tell which to update. Stock it at one location in {service}.",
   "connectors.shopify_stock_conflict": "This item's stock changed in {service} twice while Celerp was sending it, so Celerp left the {service} quantity as it is rather than overwrite a sale. Check the quantity in {service}; the next sync sends it again.",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "Unlink the Shopify store from this company."
+  "tool.shopify_unlink_connectors_shopify_link_delete": "Unlink the Shopify store from this company.",
+  "connectors.shopify_plan_needed": "Shopify store sync comes with the Inventory Sync plan in Low Stock Reorder, or with Connect + AI. Approve Inventory Sync in Low Stock Reorder in your Shopify admin, then use Sync now.",
+  "connectors.shopify_scopes_needed": "Shopify store sync needs the access Connect asks for. Open Low Stock Reorder in your Shopify admin and allow Connect to sync your store, then use Sync now.",
+  "connectors.fail_store_sync_refused": "Celerp Connect isn't syncing {service} for this connection yet. Open the {service} panel under Connectors in Settings to see what it needs."
 }

@@ -9630,5 +9630,8 @@
   "connectors.shopify_stock_no_location": "{service} không có tồn kho biến thể của mặt hàng này ở bất kỳ địa điểm nào, nên tồn kho không được gửi. Hãy đưa biến thể vào kho tại một địa điểm trong {service}.",
   "connectors.shopify_stock_many_locations": "{service} lưu biến thể của mặt hàng này ở nhiều địa điểm, trong khi Celerp chỉ lưu một số lượng cho mỗi mặt hàng nên không thể xác định số lượng cần cập nhật. Chỉ giữ tồn kho tại một địa điểm trong {service}.",
   "connectors.shopify_stock_conflict": "Tồn kho của mặt hàng này trên {service} thay đổi hai lần trong lúc Celerp gửi dữ liệu, nên Celerp giữ nguyên số lượng trên {service} để tránh ghi đè một giao dịch bán. Hãy kiểm tra số lượng trên {service}; lần đồng bộ tiếp theo sẽ gửi lại.",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "Hủy liên kết cửa hàng Shopify khỏi công ty này."
+  "tool.shopify_unlink_connectors_shopify_link_delete": "Hủy liên kết cửa hàng Shopify khỏi công ty này.",
+  "connectors.shopify_plan_needed": "Đồng bộ cửa hàng Shopify có trong gói Inventory Sync của Low Stock Reorder hoặc trong Connect + AI. Hãy phê duyệt Inventory Sync trong Low Stock Reorder tại trang quản trị Shopify, rồi dùng Đồng bộ ngay.",
+  "connectors.shopify_scopes_needed": "Đồng bộ cửa hàng Shopify cần quyền truy cập mà Connect yêu cầu. Mở Low Stock Reorder trong trang quản trị Shopify và cho phép Connect đồng bộ cửa hàng của bạn, rồi dùng Đồng bộ ngay.",
+  "connectors.fail_store_sync_refused": "Celerp Connect chưa đồng bộ {service} cho kết nối này. Mở bảng {service} trong mục Trình kết nối của Cài đặt để xem còn thiếu gì."
 }

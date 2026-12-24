@@ -9630,5 +9630,8 @@
   "connectors.shopify_stock_no_location": "{service} ไม่ได้จัดเก็บตัวเลือกสินค้านี้ในสถานที่ใดเลย จึงไม่ได้ส่งสต็อก ให้จัดเก็บไว้ในสถานที่หนึ่งแห่งใน {service}",
   "connectors.shopify_stock_many_locations": "{service} มีสต็อกตัวเลือกสินค้านี้มากกว่าหนึ่งสถานที่ แต่ Celerp เก็บจำนวนหนึ่งค่าต่อสินค้า จึงไม่ทราบว่าควรอัปเดตที่ใด ให้เก็บสต็อกไว้ที่สถานที่เดียวใน {service}",
   "connectors.shopify_stock_conflict": "สต็อกของสินค้านี้ใน {service} เปลี่ยนแปลงสองครั้งระหว่างที่ Celerp กำลังส่งข้อมูล Celerp จึงคงจำนวนใน {service} ไว้เพื่อไม่ให้เขียนทับยอดขาย ให้ตรวจสอบจำนวนใน {service} โดยการซิงค์ครั้งถัดไปจะส่งอีกครั้ง",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "ยกเลิกการเชื่อมโยงร้านค้า Shopify จากบริษัทนี้"
+  "tool.shopify_unlink_connectors_shopify_link_delete": "ยกเลิกการเชื่อมโยงร้านค้า Shopify จากบริษัทนี้",
+  "connectors.shopify_plan_needed": "การซิงค์ร้าน Shopify มาพร้อมแพ็กเกจ Inventory Sync ใน Low Stock Reorder หรือกับ Connect + AI อนุมัติ Inventory Sync ใน Low Stock Reorder จากหน้าผู้ดูแล Shopify ของคุณ แล้วใช้ ซิงก์เดี๋ยวนี้",
+  "connectors.shopify_scopes_needed": "การซิงค์ร้าน Shopify ต้องได้รับสิทธิ์เข้าถึงที่ Connect ขอ เปิด Low Stock Reorder ในหน้าผู้ดูแล Shopify ของคุณ และอนุญาตให้ Connect ซิงค์ร้านของคุณ แล้วใช้ ซิงก์เดี๋ยวนี้",
+  "connectors.fail_store_sync_refused": "Celerp Connect ยังไม่ได้ซิงค์ {service} สำหรับการเชื่อมต่อนี้ เปิดแผง {service} ในส่วนตัวเชื่อมต่อของการตั้งค่า เพื่อดูว่ายังขาดอะไร"
 }

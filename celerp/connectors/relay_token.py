@@ -25,6 +25,29 @@ class ConnectRequired(KeyedRefusal):
     """Celerp Connect has ended, so the relay no longer serves this connector's credentials."""
 
 
+class StoreSyncRefused(KeyedRefusal):
+    """The relay holds the connection but does not serve its credentials until the person
+    does what the refusal says (for a Shopify store: its plan, or the Connect scopes)."""
+
+
+# The relay's codes for a linked store it does not sync yet, and the words for each, with
+# what to do.
+_SYNC_REFUSAL_KEYS = {
+    "plan_needed": "connectors.shopify_plan_needed",
+    "scopes_needed": "connectors.shopify_scopes_needed",
+}
+
+
+def store_sync_refusal(detail) -> StoreSyncRefused | None:
+    """The refusal the relay's *detail* names: the words for its code, or the relay's own
+    words quoted when it names no code this Celerp knows; None when it says nothing."""
+    fields = detail if isinstance(detail, dict) else {"message": detail}
+    if (code := fields.get("code")) in _SYNC_REFUSAL_KEYS:
+        return StoreSyncRefused(_SYNC_REFUSAL_KEYS[code])
+    words = fields.get("message")
+    return StoreSyncRefused("error.cloud_said", reason=words) if isinstance(words, str) and words else None
+
+
 class AccountShared(KeyedRefusal):
     """Card payments for another company of the installation go to the account this
     connection syncs, so syncing it here would book that company's money in this one."""
@@ -115,6 +138,8 @@ class RelayUnavailable(Exception):
 
 
 # Relay answers that the connection itself is missing or must be authorized again: final.
+# A 403 that says why is the relay holding the connection but refusing its sync
+# (store_sync_refusal).
 _NOT_CONNECTED = frozenset({400, 401, 403, 404})
 
 
@@ -151,7 +176,8 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
     """The relay's answer at /tokens/<connector>/<endpoint>. None when the relay answers that
     the connection is missing or must be authorized again; ConnectorUpgradeRequired when it
     serves the connector only to a newer Celerp; ConnectRequired when Connect has ended for a
-    connector that pauses then; RelayUnavailable when it could not be reached or erred."""
+    connector that pauses then; StoreSyncRefused when it holds the connection but refuses
+    its sync, saying why; RelayUnavailable when it could not be reached or erred."""
     import httpx
 
     from celerp.connectors.registry import service_name
@@ -168,6 +194,8 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
         raise ConnectorUpgradeRequired("error.connector_update_needed", service=service_name(connector_name))
     if r.status_code == 402 and connector_name in _CONNECT_PAUSES:
         raise ConnectRequired("connectors.connect_lapsed", service=service_name(connector_name))
+    if r.status_code == 403 and (refused := store_sync_refusal(_detail(r))) is not None:
+        raise refused
     if r.status_code in _NOT_CONNECTED:
         log.debug("relay token fetch for %s returned %d", connector_name, r.status_code)
         return None
@@ -179,6 +207,15 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
     except ValueError as exc:
         log.warning("relay token fetch for %s failed: %s", connector_name, exc)
         raise RelayUnavailable(str(exc)) from exc
+
+
+def _detail(r) -> object:
+    """The ``detail`` of a relay answer, None when its body is not JSON."""
+    try:
+        body = r.json()
+    except ValueError:
+        return None
+    return body.get("detail") if isinstance(body, dict) else None
 
 
 async def account_context(connector_name: str) -> dict | None:

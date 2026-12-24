@@ -113,7 +113,8 @@ class SyncResponse(BaseModel):
 
 async def _relay_answer(call):
     """What a relay read answers, its refusals as the answer a person sees."""
-    from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired, RelayUnavailable
+    from celerp.connectors.relay_token import (
+        ConnectorUpgradeRequired, ConnectRequired, RelayUnavailable, StoreSyncRefused)
 
     try:
         return await call
@@ -123,6 +124,8 @@ async def _relay_answer(call):
         raise HTTPException(status_code=426, detail=exc.detail) from exc
     except ConnectRequired as exc:
         raise HTTPException(status_code=402, detail=exc.detail) from exc
+    except StoreSyncRefused as exc:
+        raise HTTPException(status_code=403, detail=exc.detail) from exc
 
 
 async def _connector_context(company_id: str, connector_name: str, **kwargs):

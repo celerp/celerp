@@ -9630,5 +9630,8 @@
   "connectors.shopify_stock_no_location": "لا يحتفظ {service} بمخزون متغير هذا العنصر في أي موقع، لذا لم يُرسل. أضف المخزون في موقع واحد في {service}.",
   "connectors.shopify_stock_many_locations": "يحتفظ {service} بمخزون متغير هذا العنصر في أكثر من موقع، بينما يحتفظ Celerp بكمية واحدة لكل عنصر ولا يستطيع تحديد أيها يُحدَّث. احتفظ بمخزونه في موقع واحد في {service}.",
   "connectors.shopify_stock_conflict": "تغير مخزون هذا العنصر في {service} مرتين أثناء إرساله بواسطة Celerp، لذلك أبقى Celerp الكمية في {service} دون تغيير بدلًا من الكتابة فوق عملية بيع. تحقق من الكمية في {service}؛ ستُرسل مجددًا في المزامنة التالية.",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "إلغاء ربط متجر Shopify بهذه الشركة."
+  "tool.shopify_unlink_connectors_shopify_link_delete": "إلغاء ربط متجر Shopify بهذه الشركة.",
+  "connectors.shopify_plan_needed": "تأتي مزامنة متجر Shopify مع خطة Inventory Sync في Low Stock Reorder، أو مع Connect + AI. وافق على Inventory Sync في Low Stock Reorder من لوحة إدارة Shopify، ثم استخدم زر المزامنة الآن.",
+  "connectors.shopify_scopes_needed": "تحتاج مزامنة متجر Shopify إلى الوصول الذي يطلبه Connect. افتح Low Stock Reorder في لوحة إدارة Shopify واسمح لـ Connect بمزامنة متجرك، ثم استخدم زر المزامنة الآن.",
+  "connectors.fail_store_sync_refused": "لا يزامن Celerp Connect خدمة {service} لهذا الاتصال بعد. افتح لوحة {service} في قسم الموصلات ضمن الإعدادات لمعرفة ما ينقص."
 }

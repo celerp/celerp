@@ -9630,5 +9630,8 @@
   "connectors.shopify_stock_no_location": "{service} ይህን እቃ ልዩነት በማንኛውም ቦታ አያከማችም፤ ስለዚህ ክምችቱ አልተላከም። በ{service} ውስጥ በአንድ ቦታ ክምችት ያድርጉለት።",
   "connectors.shopify_stock_many_locations": "{service} ይህን እቃ ልዩነት ከአንድ በላይ ቦታዎች ያከማቻል፤ Celerp ግን ለአንድ እቃ አንድ መጠን ብቻ ይይዛል፣ ስለዚህ የትኛውን ማዘመን እንዳለበት አያውቅም። በ{service} በአንድ ቦታ ብቻ ያከማቹት።",
   "connectors.shopify_stock_conflict": "Celerp የዚህን እቃ ክምችት ሲልክ በ{service} ውስጥ ክምችቱ ሁለት ጊዜ ተቀይሯል። ሽያጭን እንዳይተካ Celerp በ{service} ያለውን መጠን አልቀየረም። በ{service} ያለውን መጠን ያረጋግጡ፤ በሚቀጥለው ማመሳሰል እንደገና ይላካል።",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "የShopify መደብሩን ከዚህ ኩባንያ አላቅቅ።"
+  "tool.shopify_unlink_connectors_shopify_link_delete": "የShopify መደብሩን ከዚህ ኩባንያ አላቅቅ።",
+  "connectors.shopify_plan_needed": "የShopify መደብር ማመሳሰል በLow Stock Reorder ውስጥ ካለው የInventory Sync ዕቅድ ወይም ከConnect + AI ጋር ይመጣል። በShopify አስተዳዳሪዎ ውስጥ በLow Stock Reorder Inventory Syncን ያጽድቁ፣ ከዚያ አሁን አመሳስልን ይጠቀሙ።",
+  "connectors.shopify_scopes_needed": "የShopify መደብር ማመሳሰል Connect የሚጠይቀውን መዳረሻ ይፈልጋል። በShopify አስተዳዳሪዎ ውስጥ Low Stock Reorderን ይክፈቱ እና Connect መደብርዎን እንዲያመሳስል ይፍቀዱ፣ ከዚያ አሁን አመሳስልን ይጠቀሙ።",
+  "connectors.fail_store_sync_refused": "Celerp Connect ለዚህ ግንኙነት {service}ን ገና እያመሳሰለ አይደለም። ምን እንደሚያስፈልግ ለማየት በቅንብሮች ውስጥ ባሉት አገናኞች ስር የ{service} ፓነሉን ይክፈቱ።"
 }

@@ -1377,7 +1377,7 @@ def _connector_card(
 
 # The Shopify store link (Celerp Connect's /shopify/link): Connect Shopify opens the app in the
 # store's Shopify Admin with a code, Link takes a code the app showed, and a linked store
-# shows its scopes and Unlink.
+# shows its scopes and Unlink, below why Celerp Connect does not sync it yet when it does not.
 
 
 def _shopify_button(label: str, path: str) -> FT:
@@ -1397,7 +1397,11 @@ def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "") -> FT:
     if view is None:
         body = ""
     elif view.get("shop"):
-        body = Div(P(Strong(view["shop"])),
+        from celerp.connectors.relay_token import store_sync_refusal
+        refused = store_sync_refusal(view.get("sync_refused"))
+        body = Div(P(t(refused.detail["message_key"], lang, **refused.detail["params"]), cls="flash flash--warning")
+                   if refused is not None else "",
+                   P(Strong(view["shop"])),
                    P(f"{t('field.scopes', lang)}: {', '.join(view.get('scopes') or []) or '--'}"),
                    _shopify_button(t("connectors.shopify_unlink", lang), "unlink"))
     else:

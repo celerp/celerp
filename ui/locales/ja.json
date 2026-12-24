@@ -9630,5 +9630,8 @@
   "connectors.shopify_stock_no_location": "{service}ではこの商品のバリエーションがどのロケーションにも在庫登録されていないため、在庫は送信されませんでした。{service}の1か所に在庫登録してください。",
   "connectors.shopify_stock_many_locations": "{service}ではこの商品のバリエーションが複数のロケーションに登録されています。一方Celerpは商品ごとに1つの数量しか保持しないため、更新先を特定できません。{service}の1か所だけで在庫を管理してください。",
   "connectors.shopify_stock_conflict": "Celerpが在庫を送信中、この商品の在庫が{service}で2回変更されました。販売を上書きしないよう、Celerpは{service}の数量を変更しませんでした。{service}の数量を確認してください。次回の同期で再送信します。",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "この会社とShopifyストアの連携を解除します。"
+  "tool.shopify_unlink_connectors_shopify_link_delete": "この会社とShopifyストアの連携を解除します。",
+  "connectors.shopify_plan_needed": "Shopify ストアの同期は、Low Stock Reorder の Inventory Sync プラン、または Connect + AI に含まれます。Shopify 管理画面の Low Stock Reorder で Inventory Sync を承認してから、今すぐ同期を使ってください。",
+  "connectors.shopify_scopes_needed": "Shopify ストアの同期には、Connect が求めるアクセスが必要です。Shopify 管理画面で Low Stock Reorder を開き、Connect によるストアの同期を許可してから、今すぐ同期を使ってください。",
+  "connectors.fail_store_sync_refused": "Celerp Connect はこの接続の {service} をまだ同期していません。設定のコネクタにある {service} パネルを開いて、必要なものを確認してください。"
 }

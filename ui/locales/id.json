@@ -9630,5 +9630,8 @@
   "connectors.shopify_stock_no_location": "{service} tidak menyimpan stok varian item ini di lokasi mana pun, sehingga stoknya tidak dikirim. Tempatkan stoknya di satu lokasi di {service}.",
   "connectors.shopify_stock_many_locations": "{service} menyimpan varian item ini di lebih dari satu lokasi, sedangkan Celerp menyimpan satu jumlah per item sehingga tidak dapat menentukan jumlah mana yang harus diperbarui. Simpan stoknya di satu lokasi saja di {service}.",
   "connectors.shopify_stock_conflict": "Stok item ini berubah dua kali di {service} saat Celerp mengirimkannya, sehingga Celerp membiarkan jumlah di {service} apa adanya agar tidak menimpa penjualan. Periksa jumlah di {service}; sinkronisasi berikutnya akan mengirimkannya lagi.",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "Putuskan tautan toko Shopify dari perusahaan ini."
+  "tool.shopify_unlink_connectors_shopify_link_delete": "Putuskan tautan toko Shopify dari perusahaan ini.",
+  "connectors.shopify_plan_needed": "Sinkronisasi toko Shopify tersedia dengan paket Inventory Sync di Low Stock Reorder, atau dengan Connect + AI. Setujui Inventory Sync di Low Stock Reorder dari admin Shopify Anda, lalu gunakan Sinkronkan sekarang.",
+  "connectors.shopify_scopes_needed": "Sinkronisasi toko Shopify memerlukan akses yang diminta Connect. Buka Low Stock Reorder di admin Shopify Anda dan izinkan Connect menyinkronkan toko Anda, lalu gunakan Sinkronkan sekarang.",
+  "connectors.fail_store_sync_refused": "Celerp Connect belum menyinkronkan {service} untuk koneksi ini. Buka panel {service} di bagian Konektor pada Pengaturan untuk melihat apa yang dibutuhkan."
 }

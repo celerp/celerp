@@ -9630,5 +9630,8 @@
   "connectors.shopify_stock_no_location": "{service} führt diese Artikelvariante an keinem Standort, daher wurde ihr Bestand nicht übertragen. Legen Sie sie an einem Standort in {service} auf Lager.",
   "connectors.shopify_stock_many_locations": "{service} führt diese Artikelvariante an mehreren Standorten. Da Celerp nur eine Menge je Artikel verwaltet, ist der zu aktualisierende Standort unklar. Führen Sie sie in {service} nur an einem Standort.",
   "connectors.shopify_stock_conflict": "Der Bestand dieses Artikels hat sich in {service} während der Übertragung durch Celerp zweimal geändert. Um keinen Verkauf zu überschreiben, hat Celerp die Menge in {service} unverändert gelassen. Prüfen Sie die Menge in {service}; bei der nächsten Synchronisierung wird sie erneut übertragen.",
-  "tool.shopify_unlink_connectors_shopify_link_delete": "Shopify-Shop von diesem Unternehmen trennen."
+  "tool.shopify_unlink_connectors_shopify_link_delete": "Shopify-Shop von diesem Unternehmen trennen.",
+  "connectors.shopify_plan_needed": "Die Shopify-Shop-Synchronisierung ist im Inventory Sync-Plan in Low Stock Reorder oder in Connect + AI enthalten. Genehmigen Sie Inventory Sync in Low Stock Reorder in Ihrem Shopify-Admin und verwenden Sie dann Jetzt synchronisieren.",
+  "connectors.shopify_scopes_needed": "Die Shopify-Shop-Synchronisierung braucht den Zugriff, den Connect anfordert. Öffnen Sie Low Stock Reorder in Ihrem Shopify-Admin, erlauben Sie Connect, Ihren Shop zu synchronisieren, und verwenden Sie dann Jetzt synchronisieren.",
+  "connectors.fail_store_sync_refused": "Celerp Connect synchronisiert {service} für diese Verbindung noch nicht. Öffnen Sie das {service}-Feld bei den Konnektoren in den Einstellungen, um zu sehen, was fehlt."
 }
