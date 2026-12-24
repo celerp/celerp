@@ -1791,6 +1791,8 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 /* ─── Breadcrumb navigation ───────────────────────────────────────────── */
 .breadcrumbs { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; font-size: 12px; }
 .breadcrumb-link { color: var(--c-accent); text-decoration: none; }
+/* An icon in a crumb (the gear of a settings page) keeps a space from its words (INV-036). */
+.breadcrumbs svg { margin-inline-end: 4px; vertical-align: -0.125em; }
 .breadcrumb-link:hover { text-decoration: underline; }
 .breadcrumb-sep { color: var(--c-text2); font-size: 10px; }
 .breadcrumb-current { color: var(--c-text); font-weight: 500; }

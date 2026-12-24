@@ -2412,7 +2412,7 @@ ALLOWED_DUPLICATES = {
            'ui/routes/documents.py::setup_routes._reserve_form',
            'ui/routes/inventory.py::<module> x8',
            'ui/routes/inventory.py::_advanced_panel',
-           'ui/routes/inventory.py::setup_routes.inventory_page',
+           'ui/routes/inventory.py::_search_label',
            'ui/routes/inventory.py::setup_routes.item_bring_back_in',
            'ui/routes/inventory.py::setup_routes.item_restore',
            'ui/routes/settings_cloud.py::_grace_notice',

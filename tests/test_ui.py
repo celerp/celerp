@@ -1435,15 +1435,16 @@ class TestInventoryPage:
 
     @pytest.mark.asyncio
     async def test_sold_view_total_card_shows_money(self, ui_client):
-        """The sold view's Total card carries the money total of the whole filtered set,
-        and names how many sold rows have no recorded price."""
+        """The sold view's Total card carries the stock value at cost of the whole filtered set,
+        as the Archived and Disposed cards do (INV-036), not the realized sale total."""
         sold = {**_ITEM, "entity_id": "gc:200", "status": "sold", "sold_price": 4200.0}
         resp = {"items": [sold], "total": 1, "sold_total": 4200.0, "sold_total_missing": 2}
+        valuation = {**_VALUATION, "count_by_status": {"sold": 1}, "cost_by_status": {"sold": "1300.00"}}
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
             patch("ui.api_client.list_items", new=AsyncMock(return_value=resp)),
-            patch("ui.api_client.get_valuation", new=AsyncMock(return_value=_VALUATION)),
+            patch("ui.api_client.get_valuation", new=AsyncMock(return_value=valuation)),
             patch("ui.api_client.get_company", new=AsyncMock(return_value=_COMPANY)),
         ):
             r = await ui_client.get("/inventory?status=sold")
@@ -1451,8 +1452,8 @@ class TestInventoryPage:
         html = r.content.decode()
         card = html.split('class="status-cards"', 1)[1].split("</div>", 1)[0]
         assert 'status-card-total' in card, "Total card must carry the money total"
-        assert "4,200.00" in card
-        assert "2 without a price" in card
+        assert "1,300.00" in card
+        assert "4,200.00" not in card and "without a price" not in card
 
     @pytest.mark.asyncio
     async def test_inventory_on_memo_scope_shows_quoted_value(self, ui_client):

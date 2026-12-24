@@ -1288,9 +1288,6 @@ async def _inventory_content(
     # Present only under a contact holdings scope: the value of the whole scoped set.
     holdings_total = items_resp.get("value_total")
     holdings_missing = int(items_resp.get("value_total_missing") or 0)
-    # Present only on the sold view: realized value of the whole filtered set.
-    sold_total = items_resp.get("sold_total")
-    sold_total_missing = int(items_resp.get("sold_total_missing") or 0)
     attribute_facets = items_resp.get("attribute_facets", {})
     # Totals of the same filtered set as the rows, refreshed with them.
     aggregates = items_resp.get("aggregates") or {}
@@ -1319,7 +1316,6 @@ async def _inventory_content(
     total_items = valuation.get("item_count", 0)
 
     cards = Div(_inventory_status_cards(count_by_status, p.get("status", ""), vertical, p, lang=lang,
-                                        sold_total=sold_total, sold_total_missing=sold_total_missing,
                                         currency=currency, cost_by_status=valuation.get("cost_by_status")),
                 id="inventory-cards")
     filters = _inventory_filters(p, category_counts, category_label_map, locations, lang)
@@ -1509,7 +1505,7 @@ def setup_routes(app):
             help=search_help(lang, panel_id="page-search-help-panel"),
             value=p.get("q", ""),
         )
-        search_label = t(_STATUS_SEARCH_LABELS.get(p.get("status") or "available", "inventory.search_any"), lang)
+        search_label = _search_label(p.get("status") or "", lang)
         # Sold, Archived and Disposed are the same page as Inventory under their own menu entry,
         # and their title is that entry's name (INV-005).
         title_key = _STATUS_VIEW_TITLES.get(p.get("status") or "", "page.inventory")
@@ -5440,8 +5436,16 @@ _VERTICAL_STATUS_TABS: dict[str, list[tuple[str, str]]] = {
 # language can word it naturally. Any other status gets the plain "Search inventory".
 _STATUS_SEARCH_LABELS: dict[str, str] = {
     s: f"inventory.search_{s}"
-    for s in ("available", "reserved", "sold", "archived", "all", "expired", "memo_out", "draft", "deleted")
+    for s in ("available", "reserved", "sold", "archived", "disposed", "all", "expired", "memo_out", "draft", "deleted")
 }
+
+
+def _search_label(status: str, lang: str | None = None) -> str:
+    """The search box's label on an inventory view: "Search <view> inventory" (INV-036), or
+    "Search inventory" for a view whose label no catalog has yet (t gives the key back)."""
+    key = _STATUS_SEARCH_LABELS.get(status or "available", "inventory.search_any")
+    label = t(key, lang)
+    return label if label != key else t("inventory.search_any", lang)
 
 _DEFAULT_STATUS_TABS: list[tuple[str, str]] = [
     ("", "chip.available"), ("reserved", "inventory.status_reserved"), ("sold", "chip.sold"),
@@ -5565,17 +5569,15 @@ _STATUS_VIEW_TITLES = {"sold": "nav.sold_inventory", "archived": "nav.archived_i
 
 
 def _inventory_status_cards(count_by_status: dict, active_status: str, vertical: str = "", p: dict | None = None, lang: str = "en",
-                            sold_total: float | None = None, sold_total_missing: int = 0, currency: str | None = None,
-                            cost_by_status: dict | None = None) -> FT:
+                            currency: str | None = None, cost_by_status: dict | None = None) -> FT:
     """Status cards driven by backend count_by_status dict (scoped to active category/status filter).
     Each card also shows its stock value at cost (GEN-095), from cost_by_status, which the API
     sends only to a role that may see costs; without it the cards show their counts alone.
 
     When a specific status filter is active (sold/archived/etc.), shows a single
-    'All' card with the total count for that filtered view instead of the
-    available/reserved breakdown (which would all be 0 and is meaningless).
-    On the sold view that card also carries the realized money total of the
-    whole filtered set (sold_total) and says how many rows have no price.
+    Total card with the count and value of that filtered view instead of the
+    available/reserved breakdown (which would all be 0 and is meaningless); Sold,
+    Archived and Disposed read alike (INV-036).
     """
     # Strip skus/q: clicking a status card is a catalog navigation action and should
     # clear any transient item-specific filters (post-split/merge result views etc.)
@@ -5586,15 +5588,8 @@ def _inventory_status_cards(count_by_status: dict, active_status: str, vertical:
     # defs are irrelevant. Show a single total card instead.
     _HIDDEN = {"sold", "archived", "merged", "expired", "disposed"}
     if active_status and active_status not in ("", "all"):
-        total = sum(count_by_status.values())
-        label = t("chip.total", lang)
-        if sold_total is not None and sold_total_missing:
-            label += " (" + t("inventory.sold_without_price", lang, n=sold_total_missing) + ")"
-        card = {"label": label, "count": total, "status": active_status, "color": "gray"}
-        if sold_total is not None:
-            card["total"] = sold_total
-        elif cost_by_status is not None:
-            card["total"] = money_total(cost_by_status.values())
+        card = {"label": t("chip.total", lang), "count": sum(count_by_status.values()), "status": active_status,
+                "color": "gray", **({"total": money_total(cost_by_status.values())} if cost_by_status is not None else {})}
         # Its one card, selected: an All card here would count this view yet lead back to the
         # whole inventory.
         return status_cards([card], base_url, active_status, currency=currency, show_all_card=False)
