@@ -4841,6 +4841,7 @@
   "inventory.search_reserved": "Pesquisar estoque reservado",
   "inventory.search_sold": "Pesquisar estoque vendido",
   "inventory.search_archived": "Pesquisar estoque arquivado",
+  "inventory.search_disposed": "Pesquisar estoque baixado",
   "inventory.search_deleted": "Pesquisar itens excluídos",
   "inventory.search_all": "Pesquisar todo o estoque",
   "inventory.search_expired": "Pesquisar estoque expirado",

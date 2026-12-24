@@ -4841,6 +4841,7 @@
   "inventory.search_reserved": "Cerca nel magazzino riservato",
   "inventory.search_sold": "Cerca nel magazzino venduto",
   "inventory.search_archived": "Cerca nel magazzino archiviato",
+  "inventory.search_disposed": "Cerca nel magazzino smaltito",
   "inventory.search_deleted": "Cerca articoli eliminati",
   "inventory.search_all": "Cerca in tutto il magazzino",
   "inventory.search_expired": "Cerca nel magazzino scaduto",

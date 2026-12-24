@@ -4841,6 +4841,7 @@
   "inventory.search_reserved": "Reservierten Bestand durchsuchen",
   "inventory.search_sold": "Verkauften Bestand durchsuchen",
   "inventory.search_archived": "Archivierten Bestand durchsuchen",
+  "inventory.search_disposed": "Ausgebuchten Bestand durchsuchen",
   "inventory.search_deleted": "Gelöschte Artikel durchsuchen",
   "inventory.search_all": "Gesamten Bestand durchsuchen",
   "inventory.search_expired": "Abgelaufenen Bestand durchsuchen",

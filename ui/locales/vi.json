@@ -4841,6 +4841,7 @@
   "inventory.search_reserved": "Tìm kiếm hàng tồn kho đã đặt trước",
   "inventory.search_sold": "Tìm kiếm hàng tồn kho đã bán",
   "inventory.search_archived": "Tìm kiếm hàng tồn kho đã lưu trữ",
+  "inventory.search_disposed": "Tìm kiếm hàng tồn kho đã thanh lý",
   "inventory.search_deleted": "Tìm mặt hàng đã xóa",
   "inventory.search_all": "Tìm kiếm tất cả hàng tồn kho",
   "inventory.search_expired": "Tìm kiếm hàng tồn kho hết hạn",

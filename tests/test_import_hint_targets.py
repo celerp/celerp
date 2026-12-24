@@ -111,6 +111,7 @@ _DE = json.loads((Path(__file__).parent.parent / "ui" / "locales" / "de.json").r
 _SEARCH_LABELS = [
     ("/inventory", "inventory.search_available", "Search available inventory"),
     ("/inventory?status=sold", "inventory.search_sold", "Search sold inventory"),
+    ("/inventory?status=disposed", "inventory.search_disposed", "Search disposed inventory"),
     ("/inventory?status=memo_out", "inventory.search_memo_out", "Search memo out inventory"),
     ("/inventory?status=nonsense", "inventory.search_any", "Search inventory"),
     ("/docs", "documents.search_all", "Search documents"),

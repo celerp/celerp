@@ -4914,6 +4914,7 @@
   "inventory.search_reserved": "Search reserved inventory",
   "inventory.search_sold": "Search sold inventory",
   "inventory.search_archived": "Search archived inventory",
+  "inventory.search_disposed": "Search disposed inventory",
   "inventory.search_deleted": "Search deleted items",
   "inventory.search_all": "Search all inventory",
   "inventory.search_expired": "Search expired inventory",

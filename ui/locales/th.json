@@ -4841,6 +4841,7 @@
   "inventory.search_reserved": "ค้นหาสินค้าคงคลังที่จองแล้ว",
   "inventory.search_sold": "ค้นหาสินค้าคงคลังที่ขายแล้ว",
   "inventory.search_archived": "ค้นหาสินค้าคงคลังที่เก็บถาวร",
+  "inventory.search_disposed": "ค้นหาสินค้าคงคลังที่ตัดจำหน่าย",
   "inventory.search_deleted": "ค้นหาสินค้าที่ลบแล้ว",
   "inventory.search_all": "ค้นหาสินค้าคงคลังทั้งหมด",
   "inventory.search_expired": "ค้นหาสินค้าคงคลังที่หมดอายุ",
