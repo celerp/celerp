@@ -126,3 +126,64 @@ SEVERAL = [
 @pytest.mark.parametrize("held,stated,target,verdict", [r[1:] for r in SEVERAL], ids=[r[0] for r in SEVERAL])
 def test_a_record_resolves_among_several_held_submissions(held, stated, target, verdict):
     assert _verdict(held, _stated(*stated), target) == verdict
+
+
+# A submission the person names keeps its own identity: a change that would leave it holding
+# another held submission's identifying facts (that one's reference and every fact it holds, no
+# distinct acknowledgement of its own) is asked about, naming both; an unchanged record against
+# it, or a change that stays distinguishable, is recorded on it. "A" and "B" share every fact
+# but their references; "C" is an older submission of its own beside them.
+_BOX_1 = [{"box": "1", "base": "100.00", "tax": "7.00"}]
+_BOX_2 = [{"box": "1", "base": "200.00", "tax": "14.00"}]
+
+
+def _submission(sid, references, ack=None, day=DAY, boxes=_BOX_1):
+    return {**_held(sid, ack=ack), "day": day, "boxes": boxes, "reference": references[0], "references": references}
+
+
+def _record(reference, ack=None, day=DAY, boxes=_BOX_1):
+    return {**_stated(reference, ack), "submitted_on": day, "boxes": boxes}
+
+
+_C = _submission("C", ["REF-C"], "ACK-C", day=OTHER_DAY, boxes=_BOX_2)
+NAMED = [
+    # name, held, stated, target, verdict
+    ("automatic-b-converges-on-b", [_submission("A", ["REF-A"]), _submission("B", ["REF-B"]), _C],
+     _record("REF-B"), None, ("converge", "B")),
+    ("new-b-converges-on-b", [_submission("A", ["REF-A"]), _submission("B", ["REF-B"]), _C],
+     _record("REF-B"), "new", ("converge", "B")),
+    ("a-corrected-to-b-identical-facts-asks", [_submission("A", ["REF-A"]), _submission("B", ["REF-B"]), _C],
+     _record("REF-B"), "A", ("ask", ("A", "B"))),
+    ("a-corrected-to-b-by-an-alias-of-its-reference-asks",
+     [_submission("A", ["REF-A"]), _submission("B", ["AUTH-B", "REF-B"]), _C],
+     _record("AUTH-B"), "A", ("ask", ("A", "B"))),
+    ("figures-only-correction-making-a-b-asks",
+     [_submission("A", ["REF-X"], boxes=_BOX_2), _submission("B", ["REF-X"]), _C],
+     _record("REF-X"), "A", ("ask", ("A", "B"))),
+    ("date-only-correction-making-a-b-asks",
+     [_submission("A", ["REF-X"], day=OTHER_DAY), _submission("B", ["REF-X"]), _C],
+     _record("REF-X"), "A", ("ask", ("A", "B"))),
+    ("correction-to-an-unused-reference-is-recorded", [_submission("A", ["REF-A"]), _submission("B", ["REF-B"]), _C],
+     _record("REF-NEW"), "A", ("converge", "A")),
+    ("shared-reference-distinguishable-facts-is-recorded",
+     [_submission("A", ["REF-X"], day=OTHER_DAY), _submission("B", ["REF-X"]), _C],
+     _record("REF-X", boxes=_BOX_2), "A", ("converge", "A")),
+    ("shared-reference-distinct-acknowledgements-is-recorded",
+     [_submission("A", ["REF-X"], "ACK-A", day=OTHER_DAY), _submission("B", ["REF-X"], "ACK-B"), _C],
+     _record("REF-X"), "A", ("converge", "A")),
+    ("omitted-acknowledgement-matching-another-without-one-retained-asks",
+     [_submission("A", ["REF-A"]), _submission("B", ["REF-B"], "ACK-B"), _C],
+     _record("REF-B"), "A", ("ask", ("A", "B"))),
+    ("acquiring-another-submission-s-acknowledgement-asks",
+     [_submission("A", ["REF-A"]), _submission("B", ["REF-B"], "ACK-B"), _C],
+     _record("REF-A", "ACK-B"), "A", ("ask", ("A", "B"))),
+    ("identical-named-record-is-recorded-unchanged", [_submission("A", ["REF-A"]), _submission("B", ["REF-B"]), _C],
+     _record("REF-B"), "B", ("converge", "B")),
+    ("identical-named-record-sharing-every-fact-is-recorded-unchanged",
+     [_submission("A", ["REF-X"]), _submission("B", ["REF-X"]), _C], _record("REF-X"), "A", ("converge", "A")),
+]
+
+
+@pytest.mark.parametrize("held,stated,target,verdict", [r[1:] for r in NAMED], ids=[r[0] for r in NAMED])
+def test_a_named_submission_never_takes_another_one_s_identity(held, stated, target, verdict):
+    assert _verdict(held, stated, target) == verdict

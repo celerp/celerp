@@ -1414,7 +1414,10 @@ def _identify(candidates: list[dict], stated: dict, target: str | None) -> tuple
     A named id must be one the return was ever given (409 ``err_record_target``), and is refused
     (409 ``err_record_ambiguous``, naming both) when another submission holds the acknowledgement
     it would end with (the one stated, else the one it keeps): references are shared, an
-    acknowledgement is one submission's own. Otherwise the one with both identifiers is it; an
+    acknowledgement is one submission's own. With no acknowledgement to tell them apart, a change
+    that would leave it holding another submission's reference and every fact that one holds (its
+    date, figures and outcome) is refused the same way; an unchanged record against it is not a
+    change. Otherwise the one with both identifiers is it; an
     acknowledgement held by a submission the reference does not name (held under another
     reference, or beside the one the reference names) is refused naming each. Else distinctness
     is positive evidence only: a submission is set aside only by an identifier it holds that
@@ -1434,7 +1437,10 @@ def _identify(candidates: list[dict], stated: dict, target: str | None) -> tuple
         if named is None:
             refuse(409, "err_record_target")
         final = ack or named["acknowledgement"]
-        taken = [c for c in candidates if final and c["acknowledgement"] == final and c["submission"] != target]
+        changed = bool(_changes(named, stated)[0])
+        taken = [c for c in candidates if c["submission"] != target and (
+            (final and c["acknowledgement"] == final)
+            or (not final and changed and stated["reference"] in c["references"] and not _changes(c, stated)[1]))]
         if taken:
             raise HTTPException(status_code=409, detail={
                 **refusal("err_record_ambiguous", reference=stated["reference"]), **_held([named, *taken])})
