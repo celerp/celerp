@@ -8472,7 +8472,8 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
                  fact(t("th.total"), total, key=True, mirror="doc-total")]
     elif doc_type == "list" and doc.get("list_type") in STOCK_LIST_TYPES:
         # A transfer, count or write-off (INV-034): no money and no party, but where the goods are,
-        # why, and how many lines; the status is the chip beside the title, never repeated here.
+        # its own reference (never the customer's; it has no reason field) and how many lines; the
+        # status is the chip beside the title, never repeated here.
         names = {loc.get("id"): loc.get("name") for loc in (locations or []) if loc.get("id")}
         here, to = stock_list_places(doc, item_locations)
         at = ", ".join(sorted(names[loc] for loc in here if loc in names))
@@ -8481,7 +8482,7 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
         shown = len(doc.get("line_items") or [])
         lines = line_count if line_count is not None else shown
         facts = [fact(t("doc.doc"), number if number is not None else doc.get("ref_id")), fact(t("doc.issue_date"), issue),
-                 *places, fact(t("label.reason"), ref),
+                 *places, fact(t("label.reference"), ref),
                  fact(t("th.items"), str(lines), key=True, mirror="line-count", data_off_page=str(lines - shown))]
     else:
         return ""

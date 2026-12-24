@@ -89,7 +89,7 @@ def _stock_list(api, list_type: str, state: str, line: dict | None = None) -> st
 @pytest.mark.parametrize("list_type", ["transfer", "audit", "writeoff"])
 def test_a_stock_list_has_the_shared_strip(page, ui_server, api, list_type, state):
     """INV-016, INV-034: a transfer, a stock count and a write-off show one strip (document number,
-    issue date, From and To or Location, reason, items last and key); no fact shows twice, and the
+    issue date, From and To or Location, reference, items last and key); no fact shows twice, and the
     status shows once, as the chip beside the title."""
     line = {"name": "A", "quantity": 1, "sku": f"T-{uuid.uuid4().hex[:6]}"}
     list_id = _stock_list(api, list_type, state, line)

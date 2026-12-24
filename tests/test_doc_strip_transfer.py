@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """INV-016, INV-034: a transfer, a stock count and a write-off share one summary strip: the
 document number, the issue date, where the goods are (From and To on a transfer, Location on a
-count or a write-off), the reason (INV-026) and the item count last as the key fact. An empty fact
+count or a write-off), its reference (never the customer's: a stock list has no reason field,
+so it shows no Reason; QA review) and the item count last as the key fact. An empty fact
 reads Not set, as on the other types. The status shows once, beside the title, never in the page."""
 from __future__ import annotations
 
@@ -38,7 +39,7 @@ def test_a_moved_transfer_shows_from_and_to_with_the_item_count_last():
         (_ISSUED, "2026-12-01", False),
         (t("field.from"), "Front shop", False),
         (t("field.to"), "Back store", False),
-        (t("label.reason"), "Restock", False),
+        (t("label.reference"), "Restock", False),
         (t("th.items"), "2", True),
     ]
 
@@ -52,7 +53,7 @@ def test_a_transfer_not_moved_yet_leaves_from_where_its_items_are():
 def test_a_count_and_a_write_off_show_their_location(list_type):
     doc = {"ref_id": "S-1", "issue_date": "2026-12-02", "location_id": "loc-a", "line_items": [{"name": "A"}]}
     facts = _facts(doc, list_type, item_locations=["loc-a"])
-    assert [label for label, _, _ in facts] == [_NUMBER, _ISSUED, t("th.location"), t("label.reason"), t("th.items")]
+    assert [label for label, _, _ in facts] == [_NUMBER, _ISSUED, t("th.location"), t("label.reference"), t("th.items")]
     assert facts[2][1] == "Front shop"
     assert facts[-1] == (t("th.items"), "1", True)
 
