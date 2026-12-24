@@ -50,12 +50,23 @@ def _git(root: Path, *args: str) -> str:
     return r.stdout
 
 
-def _catalog(text: str, where: str) -> dict[str, str]:
+def _load(text: str, where: str) -> object:
     try:
-        data = json.loads(text)
+        return json.loads(text)
     except ValueError as e:
         raise StaleCheckError(f"{where}: not JSON ({e})") from None
-    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+
+
+def _object(text: str, where: str) -> dict:
+    data = _load(text, where)
+    if not isinstance(data, dict):
+        raise StaleCheckError(f"{where}: not a JSON object")
+    return data
+
+
+def _catalog(text: str, where: str) -> dict[str, str]:
+    data = _object(text, where)
+    if not all(isinstance(v, str) for v in data.values()):
         raise StaleCheckError(f"{where}: not an object of strings")
     return data
 
@@ -68,10 +79,7 @@ def _json(root: Path, path: Path, empty: object) -> object:
     """A support file of the working tree; absent is its empty value."""
     if not (root / path).exists():
         return empty
-    try:
-        return json.loads((root / path).read_text(encoding="utf-8"))
-    except ValueError as e:
-        raise StaleCheckError(f"{path.as_posix()}: not JSON ({e})") from None
+    return _load((root / path).read_text(encoding="utf-8"), path.as_posix())
 
 
 def _at(sha: str, path: Path, root: Path, parse=_catalog):
@@ -79,16 +87,6 @@ def _at(sha: str, path: Path, root: Path, parse=_catalog):
     if not _git(root, "ls-tree", sha, "--", path.as_posix()).strip():
         return None
     return parse(_git(root, "show", f"{sha}:{path.as_posix()}"), f"{sha[:12]}:{path.as_posix()}")
-
-
-def _object(text: str, where: str) -> dict:
-    try:
-        data = json.loads(text)
-    except ValueError as e:
-        raise StaleCheckError(f"{where}: not JSON ({e})") from None
-    if not isinstance(data, dict):
-        raise StaleCheckError(f"{where}: not a JSON object")
-    return data
 
 
 def _catalog_dirs(root: Path) -> list[Path]:

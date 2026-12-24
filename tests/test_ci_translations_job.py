@@ -111,3 +111,10 @@ def test_the_checkout_holds_every_baseline_the_job_compares_with():
 def test_a_manual_run_documents_its_base_input():
     inputs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))[True]["workflow_dispatch"]["inputs"]
     assert inputs["translations_base"]["description"]
+
+
+def test_a_manual_base_is_never_read_as_a_git_option(history):
+    root, _ = history
+    _git(root, "remote", "add", "origin", str(root))
+    r = _run(root, "workflow_dispatch", base="--upload-pack=touch injected;")
+    assert r.returncode == 1 and not (root / "injected").exists()
