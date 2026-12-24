@@ -67,15 +67,11 @@ HISTORY_EVENTS = ("answered", "carried", "record_reconciled")
 
 
 def fold_submission_event(submissions: list[dict], kind: str, data: dict) -> None:
-    """Apply one history event of a return to the submissions given, in place: the projection's
-    stored ones (``apply_tax_return_event``) or every submission the return was ever given
-    (celerp/compliance/returns._every_submission), so both read a submission alike. ``answered``
-    keeps the authority's answer (``authority``) on the submission whose operation it answers;
-    ``carried`` (a restored company's own operation for a submission its backup left with no
-    answer, naming the operation the authority knows: the one a copy's backup was itself carried
-    from, if any) moves the submission to that operation with no answer yet, keeping the first one
-    it was carried from; ``record_reconciled`` corrects the submission it names
-    (``apply_record_correction``)."""
+    """Apply one history event to the submissions given, in place: the projection's stored ones
+    or every one the return was ever given (celerp/compliance/returns._every_submission), so both
+    read a submission alike. ``answered`` keeps the authority's answer on the submission whose
+    operation it answers; ``carried`` moves one its backup left unanswered to the restored
+    company's own operation, with no answer yet; ``record_reconciled`` corrects the one it names."""
     for submission in submissions:
         if kind == "answered" and submission.get("operation_id") == data["operation"]:
             submission["authority"] = {k: data[k] for k in ("operation", "state", "message", "ids")}

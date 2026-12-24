@@ -1309,9 +1309,10 @@ def _boxes_given(boxes: list[dict], currency: str) -> list[dict]:
 async def _every_submission(session, company_id, ret: Return) -> list[dict]:
     """Every submission the return was ever given, oldest first, read from its events (also one
     no longer stored: a rejected filing another replaced, or a restore dropped), each with what
-    became known of it since folded as the projection folds it (``fold_submission_event``), and
-    read with the answer ``_sent`` reads for it: its operation at its newest state where the
-    company holds it, else the answer the return keeps for it (none for one never answered): its immutable id, kind and predecessor, how it was made
+    became known of it folded as the projection folds it (``fold_submission_event``) and read
+    with the answer ``_sent`` reads: its operation at its newest state where the company holds
+    it, else the answer the return keeps (none for one never answered). Each carries its
+    immutable id, kind and predecessor, how it was made
     (``recorded`` elsewhere and stated here, ``electronic``: sent by an operation, or ``hand``:
     filed here with nothing sent), its operation, the references it is known by (the one stated,
     and each id the authority answered it with) and its acknowledgement, both in their canonical
