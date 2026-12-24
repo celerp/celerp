@@ -14,7 +14,7 @@ from fasthtml.common import *
 
 from celerp.services.update import CARD_REASONS, PIP_BLOCKERS, REASON_CODES, reason_key
 from ui.config import COOKIE_NAME, get_claims, get_role
-from ui.i18n import t, get_lang, available_langs, lang_label, may_take, refusal_text, try_again_pattern
+from ui.i18n import t, get_lang, available_langs, lang_label, lang_search, may_take, refusal_text, try_again_pattern
 from ui.components.doc_money import DOC_MONEY_JS
 from ui.components.encode import css_string, js_value, safe_url
 from ui.components.attrs import tip_attrs
@@ -861,10 +861,16 @@ function initCombobox(wrap) {
     }
     // Clear the summary so typing searches rather than filtering against "3 selected".
     if (isMulti) input.value = '';
+    // Select the shown choice so typing replaces it ("Thai", never "EnglishThai").
+    else input.select();
     filterOpts('');
     showList();
   }
   input.addEventListener('focus', openList);
+  // The mouseup of the click that focused the box would drop that selection: skip it once.
+  var focusingClick = false;
+  input.addEventListener('mousedown', function() { focusingClick = document.activeElement !== input; });
+  input.addEventListener('mouseup', function(e) { if (focusingClick) e.preventDefault(); focusingClick = false; });
   // A click on the field after Esc closed it opens it again; focus alone would not.
   input.addEventListener('click', function() { if (!list.classList.contains('open')) openList(); });
   input.addEventListener('input', function() {
@@ -2744,13 +2750,14 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
             data_quiet_error="1",
         ),
     )
-    # Language switcher: searchable combobox showing each locale's native name.
+    # Language switcher: searchable combobox showing each locale's native name, found by
+    # its English name too.
     parts.append(
         Div(
             Span(icon("globe"), cls="lang-switcher__globe"),
             searchable_select(
                 "lang",
-                [(code, lang_label(code)) for code in available_langs()],
+                [(code, lang_label(code), lang_search(code)) for code in available_langs()],
                 value=lang,
                 aria_label=t("label.language", lang),
             ),

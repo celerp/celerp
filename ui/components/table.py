@@ -844,7 +844,7 @@ def party_options(contacts: list[dict]) -> list[tuple[str, str]]:
 
 def searchable_select(
     name: str,
-    options: list[str | tuple[str, str]],
+    options: list[str | tuple[str, str] | tuple[str, str, str]],
     value: str = "",
     placeholder: str = "",
     cls_extra: str = "",
@@ -865,7 +865,8 @@ def searchable_select(
     Renders a visible text input + hidden value input + floating option list.
     Works with the initCombobox() JS in shell.py (no build step).
 
-    options: list of strings OR list of (value, label) tuples.
+    options: list of strings OR list of (value, label) tuples. A (value, label, search)
+        tuple also names text the box finds the option by besides its label (GEN-110).
     allow_custom: if True, user can type a value not in the list (saved as-is).
     custom_hint: the note shown when typed text still matches several options, for a box
         whose custom values follow a rule; defaults to offering Enter to add the text as typed.
@@ -891,6 +892,7 @@ def searchable_select(
         (o, o) if isinstance(o, str) else (o[0], o[1])
         for o in options
     ]
+    search_by_value = {o[0]: o[2] for o in options if not isinstance(o, str) and len(o) > 2}
     selected = list(values or [])
     label_by_value = {val: lbl for val, lbl in normalized}
     # Current label for display
@@ -919,11 +921,12 @@ def searchable_select(
         opt_els = [
             Div(label,
                 cls=_opt_cls(val) + (" combobox-option--selected" if val in chosen else ""),
-                data_value=val, role="option")
+                data_value=val, data_search=search_by_value.get(val), role="option")
             for val, label in normalized
         ]
     else:
-        opt_els = [Div(label, cls=_opt_cls(val), data_value=val, role="option") for val, label in normalized]
+        opt_els = [Div(label, cls=_opt_cls(val), data_value=val, data_search=search_by_value.get(val), role="option")
+                   for val, label in normalized]
     opt_els.append(Div(t("msg.no_results"), cls="combobox-option combobox-option--empty", style="display:none"))
 
     record_type = record_type or ({"contact_id": "contact", "customer_id": "contact", "supplier_id": "contact",

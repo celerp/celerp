@@ -3065,7 +3065,16 @@ class TestSearchableSelect:
         assert "Label Two" in result
         assert 'value="v1"' in result
 
-    
+    def test_a_third_option_field_is_what_the_box_also_finds_it_by(self):
+        """GEN-110: an option given as (value, label, search) carries the search text the
+        combobox filters on, so it can be found by more than its label; a pair carries none."""
+        from ui.components.table import searchable_select
+        from fasthtml.common import to_xml
+        result = to_xml(searchable_select("field", [("th", "ไทย", "ไทย thai th"), ("v2", "Two")]))
+        assert 'data-search="ไทย thai th"' in result
+        assert result.count("data-search=") == 1
+
+
 
 class TestDocumentPolish:
     """Tests for documents page QA fixes."""
