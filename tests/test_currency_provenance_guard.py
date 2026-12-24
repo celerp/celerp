@@ -21,7 +21,6 @@ REVIEWED: dict[str, str] = {
     "celerp/importers/adapters/exports/qbo.py::_accounts": "each account's Currency column in QuickBooks' account list",
     "celerp/importers/adapters/exports/qbo.py::read_qbo": "the books' currency answered (the suggestion only shows the scan)",
     "celerp/importers/adapters/exports/xero.py::read_xero": "the books' currency answered (the suggestion only shows the scan)",
-    "celerp/importers/adapters/exports/sage50.py::__init__": "the books' currency answered (the suggestion only shows the scan)",
     "celerp/importers/adapters/exports/steps.py::decide_banks": "each open bank's currency answered",
     "celerp/importers/adapters/exports/xero.py::_accounts": "each account record's CurrencyCode in the snapshot",
     "celerp/importers/adapters/qbd/book.py::__init__": "the books' currency answered (the company file names none)",
