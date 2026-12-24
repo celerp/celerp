@@ -1399,11 +1399,15 @@ def _shopify_move(move: dict, lang: str) -> FT:
         return Div(P(t("connectors.shopify_waiting", lang)),
                    _shopify_button(t("connectors.shopify_cancel_move", lang), "cancel-move"))
     if state == "moved":
-        cents = move.get("refund_amount_cents")
-        refund = (t("connectors.shopify_moved_refund", lang, date=end,
-                    amount=f"{Decimal(cents) / 100:.2f} {move.get('refund_currency') or ''}".strip())
-                  if cents else "")
-        return P(" ".join(x for x in (t("connectors.shopify_moved", lang), refund) if x), cls="flash flash--success")
+        # The cloud's view decides the words: refund_failed (Stripe never made the
+        # refund) and the refund as the cloud formats it (refund_display).
+        refund = move.get("refund_display")
+        if move.get("refund_failed"):
+            return P(" ".join((t("connectors.shopify_moved", lang),
+                               t("connectors.shopify_moved_refund_not_made", lang, date=end, amount=refund or "--"))),
+                     cls="flash flash--warning")
+        told = t("connectors.shopify_moved_refund", lang, date=end, amount=refund) if refund else ""
+        return P(" ".join(x for x in (t("connectors.shopify_moved", lang), told) if x), cls="flash flash--success")
     if state == "error":
         return P(t("connectors.shopify_x10", lang), cls="flash flash--warning")
     return ""

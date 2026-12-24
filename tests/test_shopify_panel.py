@@ -112,7 +112,8 @@ async def test_shopify_panel_move_states(store_owner):
 
     with respx.mock(assert_all_called=False) as mock:
         moved = await _page(store_owner, mock, _linked({
-            "state": "moved", "stripe_period_end": PERIOD_END, "refund_amount_cents": 1234, "refund_currency": "USD"}))
+            "state": "moved", "stripe_period_end": PERIOD_END, "refund_amount_cents": 1234, "refund_currency": "usd",
+            "refund_display": "12.34 USD", "refund_failed": False}))
     assert MOVED in moved and "12.34" in moved and CANCEL_MOVE not in moved
 
     with respx.mock(assert_all_called=False) as mock:

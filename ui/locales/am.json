@@ -9626,6 +9626,7 @@
   "connectors.shopify_waiting": "Approve the Connect plan in Shopify to finish the move. Nothing has changed in Stripe yet.",
   "connectors.shopify_moved": "Connect billing moved to Shopify.",
   "connectors.shopify_moved_refund": "Stripe ends {date}; refund of {amount} issued.",
+  "connectors.shopify_moved_refund_not_made": "Stripe በ{date} ያበቃል። የ{amount} ተመላሽ ገንዘብን በራስ-ሰር መመለስ አልቻልንም። ቡድናችን ማሳወቂያ ደርሶታል እና በአንድ የሥራ ቀን ውስጥ ይመልሰዋል። ምንም ማድረግ አያስፈልግዎትም።",
   "connectors.shopify_cancel_move": "Cancel the move",
   "connectors.shopify_unlink": "Unlink",
   "connectors.shopify_x10": "Your billing moved to Shopify, but we couldn't update Stripe. We've been alerted and will finish it within one business day.",
