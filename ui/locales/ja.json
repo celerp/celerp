@@ -9597,7 +9597,7 @@
   "inventory.err_switch_needs_quantity": "単位の変更と一緒に、この品目の{unit}での数量を指定してください。数量が別の単位から引き継がれることはありません。",
   "connectors.conflict_field_sell_by": "販売単位",
   "connectors.conflict_sell_by_on_item": "商品の販売単位を、新しい単位での数量とあわせて変更します",
-  "doc.ordered": "Ordered",
+  "doc.ordered": "発注済み",
   "documents.converted_from": "{ref} から変換",
   "documents.unnumbered": "番号なし",
   "inventory.err_weight_is_quantity": "この品目は{unit}単位で販売されるため、重量は{unit}での数量です。{field}を{expected}にするか、空欄のままにしてください。",

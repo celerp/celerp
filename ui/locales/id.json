@@ -9597,7 +9597,7 @@
   "inventory.err_switch_needs_quantity": "Berikan jumlah barang ini dalam {unit} bersama perubahan satuan. Jumlah tidak pernah dibawa dari satuan lain.",
   "connectors.conflict_field_sell_by": "Satuan Penjualan",
   "connectors.conflict_sell_by_on_item": "Ubah satuan jual pada barang, beserta jumlahnya dalam satuan baru",
-  "doc.ordered": "Ordered",
+  "doc.ordered": "Sudah dipesan",
   "documents.converted_from": "Dikonversi dari {ref}",
   "documents.unnumbered": "Tanpa nomor",
   "inventory.err_weight_is_quantity": "Barang ini dijual per {unit}, jadi beratnya adalah jumlahnya dalam {unit}. Isi {field} dengan {expected}, atau biarkan kosong.",

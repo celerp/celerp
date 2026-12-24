@@ -9597,7 +9597,7 @@
   "inventory.err_switch_needs_quantity": "Hãy cho biết số lượng của mặt hàng này tính bằng {unit} cùng với việc đổi đơn vị. Số lượng không bao giờ được lấy từ một đơn vị khác.",
   "connectors.conflict_field_sell_by": "Đơn vị bán hàng",
   "connectors.conflict_sell_by_on_item": "Đổi đơn vị bán trên mặt hàng, kèm số lượng theo đơn vị mới",
-  "doc.ordered": "Ordered",
+  "doc.ordered": "Đã đặt hàng",
   "documents.converted_from": "Chuyển đổi từ {ref}",
   "documents.unnumbered": "Chưa đánh số",
   "inventory.err_weight_is_quantity": "Mặt hàng này được bán theo {unit}, nên trọng lượng của nó là số lượng tính bằng {unit}. Đặt {field} thành {expected} hoặc để trống.",

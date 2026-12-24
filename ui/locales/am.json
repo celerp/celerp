@@ -9597,7 +9597,7 @@
   "inventory.err_switch_needs_quantity": "ከአሃዱ ለውጥ ጋር የዚህን ዕቃ ብዛት በ{unit} ይስጡ። ብዛት ከሌላ አሃድ አይወሰድም።",
   "connectors.conflict_field_sell_by": "የሚሸጥ ክፍል",
   "connectors.conflict_sell_by_on_item": "የሽያጭ መለኪያውን በዕቃው ላይ ይቀይሩ፣ ከብዛቱ ጋር በአዲሱ መለኪያ",
-  "doc.ordered": "Ordered",
+  "doc.ordered": "የግዢ ትዕዛዝ ተሰጥቷል",
   "documents.converted_from": "ከ{ref} የተቀየረ",
   "documents.unnumbered": "ቁጥር የሌለው",
   "inventory.err_weight_is_quantity": "ይህ ዕቃ የሚሸጠው በ{unit} ነው፣ ስለዚህ ክብደቱ በ{unit} ያለው ብዛቱ ነው። {field}ን {expected} ያድርጉት ወይም ባዶ ይተዉት።",
