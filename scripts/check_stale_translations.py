@@ -223,8 +223,9 @@ def main() -> int:
         for k, codes in keys.items():
             print(f"  {k}: {' '.join(codes)}")
     if found:
-        print("Translate them, queue them in tests/i18n_pending_translation.json with the English in every "
-              f"locale, or record a reviewed unchanged translation in {REVIEWED.as_posix()}.")
+        print(f"Translate them, queue them in {PENDING.as_posix()} with the English in every locale (for "
+              f"ui/locales also reviewed identical in {ALLOWLIST.as_posix()}), or record a reviewed unchanged "
+              f"translation in {REVIEWED.as_posix()}.")
     return 1 if found or problems else 0
 
 

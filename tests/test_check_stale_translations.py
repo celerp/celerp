@@ -283,3 +283,12 @@ def test_a_malformed_support_file_exits_with_a_message_not_a_traceback(repo):
     _json(root, "tests/i18n_pending_translation.json", {"locales": ["de"], "keys": []})
     r = _main(root, base)
     assert r.returncode == 2 and "Traceback" not in r.stderr and "i18n_pending_translation.json" in r.stdout
+
+
+def test_the_remediation_names_every_file_a_queued_string_needs(repo):
+    root, base = repo
+    _write(root, "ui/locales", {"en": {"a": "Quotation", "b": "Same"}})
+    r = _main(root, base)
+    assert r.returncode == 1
+    for rel in ("tests/i18n_pending_translation.json", "tests/i18n_source_identical_allowlist.json", REVIEWED):
+        assert rel in r.stdout
