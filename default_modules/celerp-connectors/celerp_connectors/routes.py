@@ -843,7 +843,7 @@ async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
     words = fields.get("message")
     if r.status_code in (400, 409, 422, 429) and isinstance(words, str) and words:
         # Celerp Connect's own words, quoted as what it answered, beside its fields
-        # (reason, stripe_period_end, actions) the panel branches on.
+        # (reason, period_end_display, actions) the panel reads.
         from celerp.accounting_roles import catalog_refusal
         raise HTTPException(status_code=r.status_code, detail={
             **{k: v for k, v in fields.items() if k != "message"},

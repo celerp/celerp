@@ -1394,13 +1394,14 @@ def _shopify_form(path: str, field: str, placeholder: str, label: str) -> FT:
 
 
 def _shopify_move(move: dict, lang: str) -> FT:
-    state, end = move.get("state"), move.get("stripe_period_end") or "--"
+    state, end = move.get("state"), move.get("period_end_display") or "--"
     if state == "waiting":
         return Div(P(t("connectors.shopify_waiting", lang)),
                    _shopify_button(t("connectors.shopify_cancel_move", lang), "cancel-move"))
     if state == "moved":
         # The cloud's view decides the words: refund_failed (Stripe never made the
-        # refund) and the refund as the cloud formats it (refund_display).
+        # refund), and the refund and the day Stripe ends as the cloud formats them
+        # (refund_display, period_end_display).
         refund = move.get("refund_display")
         if move.get("refund_failed"):
             return P(" ".join((t("connectors.shopify_moved", lang),
@@ -1436,7 +1437,7 @@ def _shopify_refusal(exc: Exception, lang: str, path: str, field: str, value: st
     from ui.api_client import APIError, error_message
     data = getattr(exc, "data", None) or {}
     if data.get("reason") == "stripe_paid":
-        return Div(P(t("connectors.shopify_s2_notice", lang, date=data.get("stripe_period_end") or "--")),
+        return Div(P(t("connectors.shopify_s2_notice", lang, date=data.get("period_end_display") or "--")),
                    _shopify_button(t("connectors.shopify_move_billing", lang), path,
                                    {field: value, "move_billing": "true"}, "btn btn--sm btn--primary"),
                    Button(t("connectors.shopify_not_now", lang), type="button", cls="btn btn--sm btn--secondary",
