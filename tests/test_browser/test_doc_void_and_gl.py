@@ -20,7 +20,9 @@ def test_a_void_document_names_who_voided_it(page, ui_server, api, doc_type):
     doc_id = _doc(api, doc_type, "void")
     page.goto(f"{ui_server}/docs/{doc_id}", wait_until="load")
     callout = page.locator(".doc-void-callout")
-    expect(callout).to_have_text(re.compile(r"^Voided \d{4}-\d{2}-\d{2} \d{2}:\d{2} by .+"))
+    expect(callout).to_have_text(re.compile(r"^\s*Voided \d{4}-\d{2}-\d{2} \d{2}:\d{2} by .+"))
+    # GEN-079: and why (the reason given when voiding).
+    expect(callout.locator(".doc-void-reason")).to_have_text("Reason: test")
     key = page.locator(".doc-summary-fact--key .meta-value")
     assert key.evaluate("e => getComputedStyle(e).textDecorationLine") == "line-through"
     assert page.locator(".doc-actions-left > .btn--primary").count() == 0
