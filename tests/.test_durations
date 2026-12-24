@@ -42672,5 +42672,21 @@
     "tests/test_l10n_c_standing_overlap_paths.py::test_a_correction_that_keeps_a_return_standing_is_never_refused_for_its_own_dates": 1.8457275269320235,
     "tests/test_l10n_c_standing_overlap_paths.py::test_a_return_made_standing_by_a_correction_holds_its_dates_against_the_next_one[zzES]": 2.5342791420407593,
     "tests/test_l10n_c_standing_overlap_paths.py::test_a_return_made_standing_by_a_correction_holds_its_dates_against_the_next_one[zzPH-copy]": 3.1030203180853277,
-    "tests/test_l10n_c_standing_overlap_paths.py::test_a_return_made_standing_by_a_correction_holds_its_dates_against_the_next_one[zzPH]": 1.9878966560354456
+    "tests/test_l10n_c_standing_overlap_paths.py::test_a_return_made_standing_by_a_correction_holds_its_dates_against_the_next_one[zzPH]": 1.9878966560354456,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[a-corrected-to-b-by-an-alias-of-its-reference-asks]": 0.039640571107156575,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[a-corrected-to-b-identical-facts-asks]": 0.003577444003894925,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[acquiring-another-submission-s-acknowledgement-asks]": 0.002876452053897083,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[automatic-b-converges-on-b]": 0.0027027070755138993,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[correction-to-an-unused-reference-is-recorded]": 0.0026648881612345576,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[date-only-correction-making-a-b-asks]": 0.002616720972582698,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[figures-only-correction-making-a-b-asks]": 0.002544894115999341,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[identical-named-record-is-recorded-unchanged]": 0.0024630019906908274,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[identical-named-record-sharing-every-fact-is-recorded-unchanged]": 0.002478849026374519,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[new-b-converges-on-b]": 0.0026561429258435965,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[omitted-acknowledgement-matching-another-without-one-retained-asks]": 0.0027112659299746156,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[shared-reference-distinct-acknowledgements-is-recorded]": 0.0025984400417655706,
+    "tests/test_l10n_c_record_identity.py::test_a_named_submission_never_takes_another_one_s_identity[shared-reference-distinguishable-facts-is-recorded]": 0.0025476488517597318,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_named_submission_never_takes_the_identity_of_another_one_recorded[zzES]": 4.211167055997066,
+    "tests/test_l10n_c_record_identity_oracle.py::test_a_named_submission_never_takes_the_identity_of_another_one_recorded[zzPH]": 3.6302578119793907,
+    "tests/test_browser/test_l10n_b_journey.py::test_the_recovery_history_tells_submissions_sharing_a_reference_apart[chromium]": 13.91245035699103
 }
