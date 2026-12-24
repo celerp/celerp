@@ -224,3 +224,18 @@ def test_a_later_unrelated_commit_does_not_hide_an_earlier_english_change(repo):
 
 def test_the_reviews_shipped_with_the_app_match_its_catalogs():
     assert review_problems(ROOT) == []
+
+
+@pytest.mark.parametrize("entry", [
+    {"en": "Quotation", "params": []},        # queued with the old text
+    {"en": "Quotation {n}", "params": []},    # parameters wrong
+])
+def test_a_pending_entry_is_checked_even_when_its_identical_review_is_new(repo, entry):
+    """A string queued with this change is reviewed identical with it too: the pending entry still has to
+    state the new English and its parameters."""
+    root, base = repo
+    _write(root, "ui/locales", {"en": {"a": "Quotation {n}", "b": "Same"}, "de": {"a": "Quotation {n}", "b": "Gleich"},
+                                "th": {"a": "Quotation {n}", "b": "เหมือน"}})
+    _json(root, "tests/i18n_source_identical_allowlist.json", {"de": ["a"], "th": ["a"]})
+    _pending(root, {"a": entry})
+    assert stale(base, root) == {"ui/locales": {"a": ["de", "th"]}}

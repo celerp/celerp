@@ -169,12 +169,13 @@ def stale(base: str, root: Path = ROOT) -> dict[str, dict[str, list[str]]]:
             if (d.as_posix(), k, code, en_base[k], en[k], now) in reviewed:
                 return True
             if now == en[k]:
-                entry = queued.get(k)
-                if core and k in allow.get(code, []) and k not in allow_base.get(code, []):
+                if not core and wordless(en[k]):
                     return True
-                return (not core and wordless(en[k])) or (
-                    isinstance(entry, dict) and entry.get("en") == en[k] and entry.get("params") == params(en[k])
-                    and code in pending.get("locales", []) and (not core or k in allow.get(code, [])))
+                entry = queued.get(k)
+                if entry is None:  # reviewed identical with the change, or not at all
+                    return core and k in allow.get(code, []) and k not in allow_base.get(code, [])
+                return (isinstance(entry, dict) and entry.get("en") == en[k] and entry.get("params") == params(en[k])
+                        and code in pending.get("locales", []) and (not core or k in allow.get(code, [])))
             return now != then
 
         left = {k: [c for c in codes if not accounted(k, c)] for k in changed}
