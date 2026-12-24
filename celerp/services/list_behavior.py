@@ -124,6 +124,23 @@ def is_money_list(list_type: str | None) -> bool:
     return behavior(list_type).money
 
 
+# Stock lists: they move, count or take out goods, are made out to no customer and carry no money.
+STOCK_LIST_TYPES: frozenset[str] = frozenset({"transfer", "audit", "writeoff"})
+
+
+def stock_list_places(state: dict, item_locations) -> tuple[tuple[str, ...], str | None]:
+    """Where a stock list's goods are, as location ids: (where they are or leave from, where a
+    transfer moved them). A count is at its own location; a write-off's goods are where its items
+    (``item_locations``) are; a transfer's leave from where its items were when it moved them, or,
+    while not moved, from where they are now."""
+    if state.get("list_type") == "audit":
+        return ((str(state["location_id"]),) if state.get("location_id") else ()), None
+    here = tuple(sorted({str(loc) for loc in item_locations if loc}))
+    if state.get("list_type") == "transfer":
+        return tuple(state.get("moved_from_location_ids") or here), state.get("moved_to_location_id") or None
+    return here, None
+
+
 @dataclass(frozen=True)
 class ScanBehavior:
     """What one scan does on a record, for the one scan primitive (lists and documents)."""

@@ -545,7 +545,7 @@ _PICKER_START_PAGES = 5
 # Lists constants
 # ---------------------------------------------------------------------------
 from celerp.services.list_behavior import (
-    behavior as _list_behavior, status_key as _list_status_key, list_fact, SUPPLIER_DOC_TYPES,
+    behavior as _list_behavior, status_key as _list_status_key, list_fact, SUPPLIER_DOC_TYPES, STOCK_LIST_TYPES,
     LIST_TYPES as _REG_LIST_TYPES, LIST_STATUSES as _LIST_STATUSES, DRAFT as _LD, FINALIZED as _LF, CLOSED as _LC,
     DEFAULT_LIST_TYPE as _QUOTATION,
 )
@@ -1038,7 +1038,8 @@ def _list_cards(state: dict[str, str], summary: dict, *, oob: bool = False, curr
 
 
 def _lists_content(state: dict[str, str], lists: list[dict], total_count: int,
-                   page: int, per_page: int, lang: str, date_from: str = "", date_to: str = "") -> FT:
+                   page: int, per_page: int, lang: str, date_from: str = "", date_to: str = "",
+                   show_cost: bool = False) -> FT:
     """Table and footer for a lists page state: the page embeds it and the live search replaces
     it (with the cards out of band), so both always describe the same result set. The footer
     (GEN-069) counts every match over the pager. It shows no value: the lists summary adds each
@@ -1048,7 +1049,8 @@ def _lists_content(state: dict[str, str], lists: list[dict], total_count: int,
     # The rows fill a tall window under their pinned header and footer, as on /docs.
     return Div(
         Div(_list_table(lists, lang=lang, period=_list_period("lists", state, date_from, date_to),
-                        list_type=list_type, clear_url=_narrowed_url("lists", state)), cls="table-scroll-wrap"),
+                        list_type=list_type, clear_url=_narrowed_url("lists", state), show_cost=show_cost),
+            cls="table-scroll-wrap"),
         list_footer(Span(count, cls="doc-summary-item"),
                     pagination(page, total_count, per_page, "/lists", _state_query(state, without=("per_page",))),
                     totals_id="lists-summary"),
@@ -5409,6 +5411,7 @@ def setup_routes(app):
         else:
             _new_btn = Button(_new_list_label(list_type, lang), hx_post=_new_url, hx_swap="none", cls="btn btn--primary", data_tip=t("documents.new_list_tooltip"))
         export_link = _export_link("lists", state, role_has_permission(_settings, _role, "import_export_data"))
+        _show_cost = role_has_permission(_settings, _role, "view_inventory_costs")
         return await base_shell(
             Div(
                 list_page_header(
@@ -5422,14 +5425,14 @@ def setup_routes(app):
                 # Quotations is a sales page: no other list type belongs there, so its Type dropdown
                 # would offer one value and is dropped (GEN-095). Stock lists keep theirs to switch type.
                 _list_filters(state, date_from, date_to, preset, lang, type_locked=list_type == "quotation",
-                              columns=column_manager(_list_columns(any(d.get("has_weight") for d in lists)), "lists",
+                              columns=column_manager(_list_columns(any(d.get("has_weight") for d in lists), list_type, _show_cost), "lists",
                                                      layout=(await api.column_layouts(token)).get("lists"),
                                                      table_selector="#list-table"), **({
                     "parties": await _party_options(token, state, "customer"), "currencies": summary.get("currencies") or [],
                 } if _made_out_to_customer(list_type) else {})),
                 # Self-explanatory page: the shipping type says what these are and what to do next.
                 (P(t("lists.shipping_intro", lang), cls="section-hint") if list_type == "shipping_doc" else ""),
-                _lists_content(state, lists, filtered_total, page, per_page, lang, date_from, date_to),
+                _lists_content(state, lists, filtered_total, page, per_page, lang, date_from, date_to, _show_cost),
                 cls="list-page",
             ),
             title=page_title(_list_nav(list_type)[0]),
@@ -5460,9 +5463,11 @@ def setup_routes(app):
             logger.warning("API error on lists_search: %s", e.detail)
             lists, filtered_total, summary = [], 0, {}
         lang = get_lang(request)
-        can_export = role_has_permission(company.get("settings") or {}, _get_role(request), "import_export_data")
+        settings, role = company.get("settings") or {}, _get_role(request)
+        can_export = role_has_permission(settings, role, "import_export_data")
+        show_cost = role_has_permission(settings, role, "view_inventory_costs")
         return search_results(
-            _lists_content(state, lists, filtered_total, page, per_page, lang, date_from, date_to),
+            _lists_content(state, lists, filtered_total, page, per_page, lang, date_from, date_to, show_cost),
             "/lists?" + _state_query(state),
             _list_cards(state, summary, oob=True, currency=company.get("currency")),
             _export_link("lists", state, can_export, oob=True),
@@ -6377,9 +6382,11 @@ _TABLE_COLUMN_LABELS = {
     "outstanding": "th.outstanding", "status": "th.status", "accounting_sync": "documents.th_accounting_sync",
     "ref": "th.ref", "items": "th.items", "weight": "th.weight", "amount": "label.amount",
     "document": "th.document", "method": "label.method", "reference": "label.reference",
+    "from_location": "field.from", "to_location": "field.to", "stock_location": "th.location",
+    "cost_value": "dashboard.cost_value",
 }
 # The columns that hold a number, set flush right.
-_NUMBER_COLUMNS = frozenset({"total", "outstanding", "items", "weight", "amount"})
+_NUMBER_COLUMNS = frozenset({"total", "outstanding", "items", "weight", "amount", "cost_value"})
 
 
 def _table_columns(*keys: str) -> list[dict]:
@@ -8515,6 +8522,9 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     # would charge; all payment hints/labels use this, never the face total.
     _pay_due = outstanding_balance(doc) or Decimal(0)
     list_type = (doc.get("list_type") or "") if doc_type == "list" else ""
+    # A transfer, stock count or write-off is made out to no customer (INV-026): no party card, no
+    # customer reference, no commission and nothing said about what the customer does not see.
+    is_stock_list = list_type in STOCK_LIST_TYPES
     pol = _list_column_policy(doc_type, list_type, status)
     # Write-off entry columns (qty_out / account / comment). Built once for every render path (draft
     # editable, finalized static) so the finalized _li_row - shared with non-list docs - always sees a
@@ -12531,7 +12541,7 @@ async function celerpCsvImport(input, entityId) {
             # Sales documents carry the customer's reference; purchasing ones the vendor's own.
             Div(Div(t("label.reference") + ":" if doc_type in ("purchase_order", "bill", "consignment_in", "debit_note")
                     else t("doc.reference"), cls="meta-label"),
-                _cell("reference", doc.get("reference")), cls="meta-cell") if not _strip else "",
+                _cell("reference", doc.get("reference")), cls="meta-cell") if not (_strip or is_stock_list) else "",
             (fund_document_meta(_fv) if _fv and doc.get("origin") else ""),
             (Div(Div(t("doc.original_label", doc_type=doc_type_label(original.get("doc_type", ""))), cls="meta-label"),
                  A(original.get("ref_id") or original.get("doc_number") or doc["original_doc_id"],
@@ -12563,7 +12573,7 @@ async function celerpCsvImport(input, entityId) {
             summary=doc.get("company_name") or t("doc.not_set"), cls="doc-card-from",
             style=_not_set_var,
         ),
-        section_card(
+        "" if is_stock_list else section_card(
             contact_label,
             *_contact_rows[1:],
             Div(Span(icon("truck"), cls="section-icon"), H3(t("page.ship_to"), cls="section-title"),
@@ -12657,8 +12667,8 @@ async function celerpCsvImport(input, entityId) {
             )),
             ("internal", t("doc.tab_internal"), None, (
                 # Internal information: shown in its tab or card, under what it is not shown to
-                P(t("doc.not_visible_to_vendor") if _is_vendor_doc else t("doc.not_visible_to_customer"),
-                  cls="section-hint"),
+                "" if is_stock_list else P(t("doc.not_visible_to_vendor") if _is_vendor_doc else t("doc.not_visible_to_customer"),
+                                           cls="section-hint"),
                 Div(
                         Div(
                             Div(Span(icon("notebook-pen"), cls="section-icon"), H3(t("page.internal_notes"), cls="section-title"), cls="section-header"),
@@ -12683,7 +12693,7 @@ async function celerpCsvImport(input, entityId) {
                                 Div(Div(t("doc.commission"), cls="form-label"), _cell("commission_rate_pct", doc.get("commission_rate_pct")), cls="form-group"),
                                 cls="detail-grid", style=_not_set_var),
                             cls="doc-section doc-section--half",
-                        ) if not _is_vendor_doc else ""),
+                        ) if not (_is_vendor_doc or is_stock_list) else ""),
                         cls="doc-row",
                 ),
             )),
@@ -13073,15 +13083,22 @@ def _new_list_label(list_type: str, lang: str | None = None) -> str:
     return t("table.new_doc_type", lang, type=_list_type_label(list_type))
 
 
-def _list_columns(show_weight: bool) -> list[dict]:
+def _list_columns(show_weight: bool, list_type: str = "", show_cost: bool = False) -> list[dict]:
     """The columns of the /lists table, in order: its headers and its Columns menu (GEN-096).
-    The Weight column shows only when some list on the page has a weighed line."""
-    return _table_columns("ref", "doc_type", "customer", "issue_date", "items", *(("weight",) if show_weight else ()),
-                          "amount", "status")
+    The Weight column shows only when some list on the page has a weighed line. A stock list
+    (INV-026) has no customer and no amount: its page shows where the goods are (From and To on
+    transfers, Location otherwise) and, to a role that may see costs, their value at cost."""
+    if list_type in STOCK_LIST_TYPES:
+        party = ("from_location", "to_location") if list_type == "transfer" else ("stock_location",)
+        value = ("cost_value",) if show_cost else ()
+    else:
+        party, value = ("customer",), ("amount",)
+    return _table_columns("ref", "doc_type", *party, "issue_date", "items", *(("weight",) if show_weight else ()),
+                          *value, "status")
 
 
 def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str] | None = None,
-                list_type: str = "", clear_url: str = "") -> FT:
+                list_type: str = "", clear_url: str = "", show_cost: bool = False) -> FT:
     if not lists and clear_url:
         return Div(empty_state_cta(t("msg.no_results", lang), t("acct.filter_clear", lang), clear_url), id="list-table")
     if not lists:
@@ -13096,6 +13113,8 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
 
     # The Weight column shows only when some list on the page has a weighed line.
     show_weight = any(d.get("has_weight") for d in lists)
+    columns = _list_columns(show_weight, list_type, show_cost)
+    keys = {c["key"] for c in columns}
 
     def _row(d: dict) -> FT:
         eid = d.get("entity_id") or d.get("id", "")
@@ -13107,21 +13126,26 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
         count_cell = str(int(raw_count)) if raw_count is not None else not_set_mark()
         weight = d.get("total_weight")
         weight_cell = f"{float(weight):g} {display_unit(d.get('weight_unit'))}" if weight is not None else not_set_mark()
+        # A stock list's places (INV-026): where its goods are or leave from, and where they went.
+        places = ", ".join(d.get("locations") or [])
+        party = {"customer": d.get("customer"), "from_location": places, "to_location": d.get("to_location"),
+                 "stock_location": places}
+        money = {"amount": d.get("total"), "cost_value": d.get("cost_value")}
         return Tr(
             Td(A(ref, href=f"/lists/{eid}", cls="table-link"), data_col="ref"),
             Td(format_value(d.get("list_type"), "badge"), data_col="doc_type"),
-            Td(format_cell(d.get("customer")), data_col="customer"),
+            *(Td(format_cell(value), data_col=key) for key, value in party.items() if key in keys),
             Td(format_cell(d.get("date"), "date"), data_col="issue_date"),
             Td(count_cell, cls="cell--number", data_col="items"),
             *((Td(weight_cell, cls="cell--number", data_col="weight"),) if show_weight else ()),
-            Td(format_cell(d.get("total"), "money"), cls="cell--number", data_col="amount"),
+            *(Td(format_cell(value, "money"), cls="cell--number", data_col=key) for key, value in money.items() if key in keys),
             # The label the list's own page shows (_list_status_label), computed by the index.
             Td(format_value(d.get("status_label") or d.get("status"), "badge", domain="doc_status"), data_col="status"),
             cls="data-row",
         )
 
     return Table(
-        Thead(Tr(*_column_headers(_list_columns(show_weight)))),
+        Thead(Tr(*_column_headers(columns))),
         Tbody(*[_row(d) for d in lists]),
         cls="data-table sticky-head",
         id="list-table",

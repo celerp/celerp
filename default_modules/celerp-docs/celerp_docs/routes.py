@@ -110,7 +110,7 @@ from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SP
 from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance
 from celerp.services.list_behavior import (
     DRAFT, FINALIZED, CLOSED, VOID, DEFAULT_LIST_TYPE, LIST_TYPES, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES, ScanBehavior,
-    behavior, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
+    STOCK_LIST_TYPES, behavior, list_fact, scan_behavior, status_key, stock_list_places, terminal_action, is_money_list,
 )
 from celerp.services.shipping import (
     INCOTERMS_2020, ITEM_AT_ISSUE, REASONS_FOR_EXPORT, customs_backfill, issued_item, item_at_issue)
@@ -9498,12 +9498,49 @@ def _list_weight(lines: list, state: dict, items: dict, unit_map: dict) -> dict:
             "has_weight": any(w not in (None, 0) for w, _ in measures)}
 
 
-@lists_router.get("", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True}, summary="Find lists, such as stock transfers, audits, write-offs and pick lists, by type, status, text or date.")
+async def _stock_list_facts(session: AsyncSession, company_id, rows: list, items: dict, currency: str,
+                            show_cost: bool) -> dict:
+    """Each stock list row's places and value, by list id: ``locations`` (where its goods are, or
+    leave from) and ``to_location`` (where a transfer moved them) by name, and, for a role that may
+    see costs, ``cost_value``: what its goods are worth at cost, each line's quantity (a write-off's
+    quantity out) at its item's unit cost, unknown (None) when any line's cost is."""
+    from celerp_inventory.services import shown_cost
+    stock = [r for r in rows if r.list_type in STOCK_LIST_TYPES]
+    if not stock:
+        return {}
+    names = {str(loc.id): loc.name for loc in (await session.execute(
+        select(Location).where(Location.company_id == company_id))).scalars()}
+    out: dict = {}
+    for r in stock:
+        state = {"list_type": r.list_type, "status": r.status, "customs_saved": r.customs_saved,
+                 "location_id": r.location_id, "moved_to_location_id": r.moved_to_location_id,
+                 "moved_from_location_ids": r.moved_from_location_ids}
+        lines = [line for line, _ in (r.weight_lines or [])]
+        here, to = stock_list_places(state, ((items.get(line.get("item_id")) or {}).get("location_id") for line in lines))
+        facts = {"locations": [names[loc] for loc in here if loc in names], "to_location": names.get(str(to or ""))}
+        if show_cost:
+            values = []
+            for line, count in (r.weight_lines or []):
+                item = issued_item(line, state) or items.get(line.get("item_id"))
+                unit = shown_cost(item)[1] if item else None
+                qty = line.get("qty_out") if r.list_type == "writeoff" else line.get("quantity")
+                if unit is None:
+                    values = None
+                    break
+                values.append(to_decimal(unit) * to_decimal(qty or 0) * count)
+            facts["cost_value"] = money_text(money_total(values), currency) if values is not None else None
+        out[r.id] = facts
+    return out
+
+
+@lists_router.get("", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-result-permissions": ["view_inventory_costs"]}, summary="Find lists, such as stock transfers, audits, write-offs and pick lists, by type, status, text or date.")
 async def list_lists(
     filters: ListIndexFilters = Depends(),
     limit: int | None = None,
     offset: int = 0,
     company_id: str = Depends(get_current_company_id),
+    role: str = Depends(get_current_role),
+    settings: dict = Depends(get_current_company_settings),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     sort_date = _list_sort_date(await _company_tz(session, company_id))
@@ -9521,7 +9558,7 @@ async def list_lists(
         "(SELECT json_agg(json_build_array(lw.line, lw.n)) FROM ("
         "SELECT jsonb_build_object('item_id', COALESCE(elem ->> 'item_id', elem ->> 'entity_id'), "
         "'quantity', elem -> 'quantity', 'unit', elem -> 'unit', 'sell_by', elem -> 'sell_by', "
-        "'weight', elem -> 'weight', 'weight_unit', elem -> 'weight_unit', "
+        "'weight', elem -> 'weight', 'weight_unit', elem -> 'weight_unit', 'qty_out', elem -> 'qty_out', "
         f"'{ITEM_AT_ISSUE}', elem -> '{ITEM_AT_ISSUE}') AS line, COUNT(*) AS n "
         "FROM json_array_elements(projections.state -> 'line_items') AS elem GROUP BY 1) AS lw)",
         type_=_sa.JSON,
@@ -9533,6 +9570,10 @@ async def list_lists(
             item_count.label("item_count"),
             weight_lines.label("weight_lines"),
             Projection.state["customs_saved"].as_boolean().label("customs_saved"),
+            # Where a stock list's goods are (_stock_list_facts).
+            Projection.state["location_id"].as_string().label("location_id"),
+            Projection.state["moved_to_location_id"].as_string().label("moved_to_location_id"),
+            Projection.state["moved_from_location_ids"].label("moved_from_location_ids"),
             # What status_key reads beyond the columns above; only the page's rows carry them, the CSV never does.
             *(Projection.state[key].as_string().label(key) for key in _LIST_STATUS_KEY_FIELDS),
         )
@@ -9548,6 +9589,8 @@ async def list_lists(
     lines = [line for r in rows for line, _ in (r.weight_lines or [])]
     items = await _page_item_meta(session, company_id, lines) if lines else {}
     unit_map = build_unit_map(await read_company_units(session, company_id)) if items else {}
+    stock = await _stock_list_facts(session, company_id, rows, items, books_currency(settings),
+                                    role_has_permission(settings, role, "view_inventory_costs"))
 
     out = [{
         **{name: getattr(r, name) for name in columns},
@@ -9558,6 +9601,7 @@ async def list_lists(
         # lifecycle value the filters and status cards use.
         "status_label": status_key({"status": r.status, "list_type": r.list_type,
                                     **{key: getattr(r, key) for key in _LIST_STATUS_KEY_FIELDS}}),
+        **stock.get(r.id, {}),
     } for r in rows]
     return {"items": out, "total": total}
 
@@ -15995,6 +16039,12 @@ async def move_transfer(
     if not payload.to_location_id:
         raise HTTPException(status_code=422, detail=t("documents.err_transfer_destination"))
     moved = 0
+    # Where the goods leave from, read before they move, so the transfer keeps it (stock_list_places).
+    item_ids = [l.get("item_id") or l.get("entity_id") for l in (row.state.get("line_items") or [])]
+    moved_from = sorted({str(loc) for loc in (await session.execute(
+        select(Projection.state["location_id"].as_string()).where(
+            Projection.company_id == company_id, Projection.entity_type == "item",
+            Projection.entity_id.in_([i for i in item_ids if i])))).scalars() if loc})
     for l in (row.state.get("line_items") or []):
         item_id = l.get("item_id") or l.get("entity_id")
         if not item_id:
@@ -16007,7 +16057,7 @@ async def move_transfer(
         )
         moved += 1
     await _set_list_fields(session, company_id, entity_id, user,
-                           {"moved_to_location_id": payload.to_location_id,
+                           {"moved_to_location_id": payload.to_location_id, "moved_from_location_ids": moved_from,
                             "moved_at": datetime.now(timezone.utc).isoformat()})
     await session.commit()
     return {"moved": moved, "to_location_id": payload.to_location_id}

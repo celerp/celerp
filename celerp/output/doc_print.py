@@ -25,7 +25,7 @@ from celerp.output.branding import BRAND_TEXT as _BRAND_LABEL, brand_url as _bra
 from celerp.output.document_context import prepare_document_output
 from celerp.services.doc_balance import doc_tax, doc_value, is_awaiting_payment, outstanding_balance
 from celerp.services.line_measures import line_identifier as _line_identifier, measure_sublines, qty_label, shared_unit_total
-from celerp.services.list_behavior import DEFAULT_LIST_TYPE, LIST_BEHAVIOR, SUPPLIER_DOC_TYPES
+from celerp.services.list_behavior import DEFAULT_LIST_TYPE, LIST_BEHAVIOR, STOCK_LIST_TYPES, SUPPLIER_DOC_TYPES
 from celerp.services.money import document_discount_amount, document_line_amount, money_display, money_text, to_decimal, to_float, money_total
 from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
@@ -44,8 +44,6 @@ LIST_PRINT_TITLES: dict[str, str] = {list_type: b.label for list_type, b in LIST
 # English (ENH-008 translates it), so this is the English string of the detail page's label
 # (documents.party_quote_to).
 LIST_PARTY_LABELS: dict[str, str] = {"quotation": "Quote to"}
-# Stock lists with no customer: they print no customer block.
-LIST_TYPES_WITHOUT_CUSTOMER: frozenset[str] = frozenset({"transfer", "audit", "writeoff"})
 
 # The celerp.com page a recipient lands on to import a shared document. It is
 # handed the share page's own address as `link`.
@@ -624,7 +622,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     else:
         # Sales docs: Bill To = the contact (customer); a list names its party per type, and a
         # list type without a customer prints none.
-        party_label = None if list_type in LIST_TYPES_WITHOUT_CUSTOMER else LIST_PARTY_LABELS.get(list_type, "Bill To")
+        party_label = None if list_type in STOCK_LIST_TYPES else LIST_PARTY_LABELS.get(list_type, "Bill To")
         parties_section = Div(
             Div(
                 P(party_label, cls="dp-party-label"),
