@@ -436,10 +436,11 @@ a:hover { text-decoration: underline; }
 }
 /* The offset stops at the box's children, so a scroll restyles the box and its shades, never
    every cell under it. */
-[data-scroll-cue] > * { --scroll-x: 0px; }
-/* Moved by transform, so a scroll repaints two shades instead of laying out the table each frame. */
-.scroll-more-left::before { left: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to right, rgba(var(--shadow-rgb), 0.4), transparent); }
-.scroll-more-right::after { right: 0; transform: translateX(var(--scroll-x, 0px)); background: linear-gradient(to left, rgba(var(--shadow-rgb), 0.4), transparent); }
+[data-scroll-cue] > * { --scroll-x: 0px; --scroll-y: 0px; }
+/* Moved by transform (across with the box, and down with rows that scroll under a pinned header),
+   so a scroll repaints two shades instead of laying out the table each frame. */
+.scroll-more-left::before { left: 0; transform: translate(var(--scroll-x, 0px), var(--scroll-y, 0px)); background: linear-gradient(to right, rgba(var(--shadow-rgb), 0.4), transparent); }
+.scroll-more-right::after { right: 0; transform: translate(var(--scroll-x, 0px), var(--scroll-y, 0px)); background: linear-gradient(to left, rgba(var(--shadow-rgb), 0.4), transparent); }
 @media print { .scroll-more-left::before, .scroll-more-right::after { content: none; } }
 /* An empty table's message wraps within the width its scroll box shows, and stays in view,
    rather than running on under the columns scrolled out of sight on a narrow screen. Only an

@@ -2249,6 +2249,8 @@ _STICKY_HEADER_JS = """
     box.classList.toggle('scroll-more-right', max > 1 && box.scrollLeft < max - 1);
     box.classList.toggle('scroll-more-left', max > 1 && box.scrollLeft > 1);
     box.style.setProperty('--scroll-x', box.scrollLeft + 'px');
+    // A box that also scrolls down (its rows under a pinned header) keeps the shade over the rows in view.
+    box.style.setProperty('--scroll-y', box.scrollTop + 'px');
   }
   // The box changes width with the window; the table changes width with its rows. A swap that
   // takes either out of the page ends the watch on it.

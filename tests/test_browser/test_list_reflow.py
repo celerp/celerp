@@ -114,3 +114,29 @@ def test_a_table_wider_than_its_box_shades_the_edge_with_more(page, ui_server, w
     box.evaluate("b => b.scrollLeft = b.scrollWidth")
     expect(box).to_have_class(css_class("scroll-more-left"))
     expect(box).not_to_have_class(css_class("scroll-more-right"))
+
+
+@pytest.fixture(scope="module")
+def many_wide_items(api):
+    """Enough wide rows that the inventory table's own box scrolls down as well as across."""
+    tag = uuid.uuid4().hex[:5].upper()
+    for i in range(40):
+        r = api.post("/items", json={"sku": f"RV{tag}-{i:02d}", "name": f"Reflow row with a long descriptive name {tag} {i}",
+                                     "quantity": 1, "sell_by": "piece", "category": f"Reflow category {tag}",
+                                     "retail_price": 10})
+        assert r.status_code in (200, 201), r.text
+    return tag
+
+
+def test_the_shade_stays_in_view_when_the_rows_scroll_down(page, ui_server, many_wide_items):
+    page.set_viewport_size({"width": 1100, "height": 800})
+    page.goto(f"{ui_server}/inventory?q=RV{many_wide_items}&per_page=100", wait_until="load")
+    box = page.locator("#inventory-content .table-scroll-wrap").first
+    expect(box).to_have_class(css_class("rows-scroll"))
+    expect(box).to_have_class(css_class("scroll-more-right"))
+    box.evaluate("b => b.scrollTop = 300")
+    page.wait_for_timeout(100)
+    # The shade is drawn over the rows in view, wherever the box is scrolled to.
+    seen = box.evaluate("""b => { const m = new DOMMatrixReadOnly(getComputedStyle(b, '::after').transform);
+      return [b.scrollTop, m.m42]; }""")
+    assert seen[0] > 0 and abs(seen[1] - seen[0]) <= 1, seen
