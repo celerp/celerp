@@ -1,63 +1,204 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
-"""Fail when an English string changed but no locale's translation followed it.
+"""Fail when an English string changed and a locale's translation did not follow it.
 
-    python scripts/check_stale_translations.py --base <ref>
+    python scripts/check_stale_translations.py --base <commit>
 
-A string whose English text differs from <ref> while every other locale still holds the text
-it held at <ref> (and that text is not the new English) is stale: the change never reached the
-translators. Translate it, or queue it in tests/i18n_pending_translation.json with the English
-in every locale until it is translated. Covers ui/locales and every bundled module's locales.
+For every string whose English differs from <commit>, each translated locale of ui/locales and of every
+bundled module's locales is accounted for on its own:
+
+- translated anew: a nonempty value that differs from the one it held at <commit>;
+- still pending: the new English, queued in tests/i18n_pending_translation.json with that English and its
+  {parameters} for that locale, and reviewed as identical where the catalog requires it (central catalogs:
+  tests/i18n_source_identical_allowlist.json; a module template with no words outside its {parameters}
+  needs no review);
+- reviewed identical with the change: the new English, its (locale, key) added to
+  tests/i18n_source_identical_allowlist.json since <commit> (an entry already there reviewed the old English);
+- reviewed unchanged: an entry in tests/i18n_reviewed_unchanged.json naming the catalog, key, locale, the
+  English before and after, the unchanged translation and the reason it still fits. The entry excuses
+  that one change only, and is removed once the English or the translation moves on.
+
+Any other locale is reported by name. A base that does not resolve, a Git read that fails, or a catalog
+that is not a JSON object of strings is an error (exit 2), never an empty history; a catalog that did not
+exist at <commit> has nothing to compare.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+PENDING = Path("tests/i18n_pending_translation.json")
+ALLOWLIST = Path("tests/i18n_source_identical_allowlist.json")
+REVIEWED = Path("tests/i18n_reviewed_unchanged.json")
+REVIEW_FIELDS = ("catalog", "key", "locale", "old", "new", "target", "reason")
 
 
-def _at(ref: str, path: Path, root: Path) -> dict[str, str]:
-    r = subprocess.run(["git", "-C", str(root), "show", f"{ref}:{path.as_posix()}"],
-                       capture_output=True, text=True)
-    return json.loads(r.stdout) if r.returncode == 0 else {}
+class StaleCheckError(Exception):
+    """The check could not read what it compares: a base, a Git object or a catalog."""
 
 
-def stale(base: str, root: Path = ROOT) -> dict[str, list[str]]:
-    """Each locale directory with its stale keys, from <base> to the working tree."""
-    out: dict[str, list[str]] = {}
-    for d in [Path("ui/locales"), *sorted(p.relative_to(root) for p in root.glob("default_modules/*/*/locales"))]:
+def _git(root: Path, *args: str) -> str:
+    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    if r.returncode:
+        raise StaleCheckError(f"git {' '.join(args)}: {r.stderr.strip()}")
+    return r.stdout
+
+
+def _catalog(text: str, where: str) -> dict[str, str]:
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise StaleCheckError(f"{where}: not JSON ({e})") from None
+    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+        raise StaleCheckError(f"{where}: not an object of strings")
+    return data
+
+
+def _read(root: Path, path: Path) -> dict[str, str]:
+    return _catalog((root / path).read_text(encoding="utf-8"), path.as_posix())
+
+
+def _json(root: Path, path: Path, empty: object) -> object:
+    """A support file of the working tree; absent is its empty value."""
+    if not (root / path).exists():
+        return empty
+    try:
+        return json.loads((root / path).read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise StaleCheckError(f"{path.as_posix()}: not JSON ({e})") from None
+
+
+def _at(sha: str, path: Path, root: Path, parse=_catalog):
+    """The file at <sha> parsed, or None when the path did not exist there."""
+    if not _git(root, "ls-tree", sha, "--", path.as_posix()).strip():
+        return None
+    return parse(_git(root, "show", f"{sha}:{path.as_posix()}"), f"{sha[:12]}:{path.as_posix()}")
+
+
+def _object(text: str, where: str) -> dict:
+    try:
+        data = json.loads(text)
+    except ValueError as e:
+        raise StaleCheckError(f"{where}: not JSON ({e})") from None
+    if not isinstance(data, dict):
+        raise StaleCheckError(f"{where}: not a JSON object")
+    return data
+
+
+def _catalog_dirs(root: Path) -> list[Path]:
+    return [Path("ui/locales"), *sorted(p.relative_to(root) for p in root.glob("default_modules/*/*/locales"))]
+
+
+def _params(text: str) -> list[str]:
+    return sorted(set(re.findall(r"\{(\w+)\}", text)))
+
+
+def _wordless(text: str) -> bool:
+    return not re.search(r"[^\W\d_]", re.sub(r"\{\w+\}", "", text))
+
+
+def _reviews(root: Path) -> list:
+    data = _json(root, REVIEWED, [])
+    if not isinstance(data, list):
+        raise StaleCheckError(f"{REVIEWED.as_posix()}: not a list")
+    return data
+
+
+def review_problems(root: Path = ROOT) -> list[str]:
+    """Each reviewed-unchanged entry that no longer holds: a field missing or blank, a change that is no
+    change, a duplicate, or an English or translation that has moved on since the review."""
+    problems, seen = [], set()
+    for i, r in enumerate(_reviews(root)):
+        if not isinstance(r, dict) or sorted(r) != sorted(REVIEW_FIELDS) or \
+                not all(isinstance(r[f], str) and r[f].strip() for f in REVIEW_FIELDS):
+            problems.append(f"entry {i}: needs exactly {', '.join(REVIEW_FIELDS)}, each nonempty")
+            continue
+        ident = (r["catalog"], r["key"], r["locale"])
+        if ident in seen:
+            problems.append(f"entry {i}: {ident} reviewed twice")
+        seen.add(ident)
+        d = Path(r["catalog"])
+        if d not in _catalog_dirs(root) or not (root / d / f"{r['locale']}.json").exists():
+            problems.append(f"entry {i}: no catalog {r['catalog']}/{r['locale']}.json")
+            continue
+        if r["old"] == r["new"]:
+            problems.append(f"entry {i}: {ident} the English before and after are the same")
+        if _read(root, d / "en.json").get(r["key"]) != r["new"]:
+            problems.append(f"entry {i}: {ident} the English is no longer {r['new']!r}")
+        if _read(root, d / f"{r['locale']}.json").get(r["key"]) != r["target"]:
+            problems.append(f"entry {i}: {ident} the translation is no longer {r['target']!r}")
+    return problems
+
+
+def stale(base: str, root: Path = ROOT) -> dict[str, dict[str, list[str]]]:
+    """Each catalog directory with its changed keys and, for each, the locales left unaccounted for, from
+    <base> to the working tree."""
+    sha = _git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").strip()
+    pending = _json(root, PENDING, {})
+    allow = _json(root, ALLOWLIST, {})
+    allow_base = _at(sha, ALLOWLIST, root, _object) or {}
+    if not isinstance(pending, dict) or not isinstance(allow, dict):
+        raise StaleCheckError("the pending list and the identical allowlist are JSON objects")
+    reviewed = {(r.get("catalog"), r.get("key"), r.get("locale"), r.get("old"), r.get("new"), r.get("target"))
+                for r in _reviews(root) if isinstance(r, dict)}
+    out: dict[str, dict[str, list[str]]] = {}
+    for d in _catalog_dirs(root):
         if not (root / d / "en.json").exists():
             continue
-        en, en_base = json.loads((root / d / "en.json").read_text(encoding="utf-8")), _at(base, d / "en.json", root)
-        changed = [k for k in en if k in en_base and en_base[k] != en[k]]
+        en, en_base = _read(root, d / "en.json"), _at(sha, d / "en.json", root)
+        changed = sorted(k for k in en if en_base and k in en_base and en_base[k] != en[k])
         codes = sorted(p.stem for p in (root / d).glob("*.json") if p.stem != "en")
         if not changed or not codes:
             continue
-        catalogs = {c: (json.loads((root / d / f"{c}.json").read_text(encoding="utf-8")), _at(base, d / f"{c}.json", root))
-                    for c in codes}
-        keys = [k for k in changed
-                if all(k in now and now[k] == then.get(k) and now[k] != en[k] for now, then in catalogs.values())]
-        if keys:
-            out[d.as_posix()] = keys
+        core = d == Path("ui/locales")
+        queued = pending.get("keys", {}) if core else pending.get("modules", {}).get(d.parts[1], {})
+        catalogs = {c: (_read(root, d / f"{c}.json"), _at(sha, d / f"{c}.json", root) or {}) for c in codes}
+
+        def accounted(k: str, code: str) -> bool:
+            now, then = catalogs[code][0].get(k), catalogs[code][1].get(k)
+            if not isinstance(now, str) or not now.strip():
+                return False
+            if (d.as_posix(), k, code, en_base[k], en[k], now) in reviewed:
+                return True
+            if now == en[k]:
+                entry = queued.get(k)
+                if core and k in allow.get(code, []) and k not in allow_base.get(code, []):
+                    return True
+                return (not core and _wordless(en[k])) or (
+                    isinstance(entry, dict) and entry.get("en") == en[k] and entry.get("params") == _params(en[k])
+                    and code in pending.get("locales", []) and (not core or k in allow.get(code, [])))
+            return now != then
+
+        left = {k: [c for c in codes if not accounted(k, c)] for k in changed}
+        if any(left.values()):
+            out[d.as_posix()] = {k: v for k, v in left.items() if v}
     return out
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", required=True)
-    found = stale(ap.parse_args().base)
+    ap.add_argument("--base", required=True, help="the commit the change is compared with")
+    try:
+        problems, found = review_problems(), stale(ap.parse_args().base)
+    except StaleCheckError as e:
+        print(f"Cannot check translations: {e}")
+        return 2
+    for p in problems:
+        print(f"{REVIEWED.as_posix()} {p}")
     for d, keys in found.items():
-        print(f"{d}: {len(keys)} English string(s) changed with every translation left as before:")
-        for k in keys:
-            print(f"  {k}")
+        print(f"{d}: {len(keys)} English string(s) changed with translations left as before:")
+        for k, codes in keys.items():
+            print(f"  {k}: {' '.join(codes)}")
     if found:
-        print("Translate them, or queue them in tests/i18n_pending_translation.json (English in every locale).")
-    return 1 if found else 0
+        print("Translate them, queue them in tests/i18n_pending_translation.json with the English in every "
+              f"locale, or record a reviewed unchanged translation in {REVIEWED.as_posix()}.")
+    return 1 if found or problems else 0
 
 
 if __name__ == "__main__":
