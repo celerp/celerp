@@ -14,7 +14,7 @@ from ui.components.attrs import tip_attrs
 from ui.components.icons import icon
 from celerp.services.field_schema import MIXED_VALUE
 from celerp.services.line_measures import splitting_allowed
-from celerp.services.lot_origin import expire_refusal, make_available_refusal
+from celerp.services.lot_origin import already_expired, expire_refusal, make_available_refusal
 from celerp.services.units import plain_number
 # Canonical definitions live with the shared document renderer; re-exported
 # here for the UI's many call sites. EMPTY is the canonical empty-value
@@ -209,9 +209,12 @@ def even_rows(count: int) -> dict:
 def _bulk_refusals(row: dict) -> dict:
     """The inventory row checkbox's data-refuse-<action> attributes (INV-031): for each bulk
     action that refuses the lot, the message that action's own check gives (make_available_refusal,
-    expire_refusal), in the reader's words."""
+    expire_refusal), in the reader's words. Expire skips a lot already expired without a word;
+    the menu disables it there, saying the lot is no longer stock on hand."""
     ref = row.get("id") or row.get("entity_id") or ""
-    refusals = {"make_available": make_available_refusal(row), "expire": expire_refusal(row, ref)}
+    expire = expire_refusal(row, ref) or (
+        t("inventory.err_expire_not_on_hand", status=row.get("status")) if already_expired(row) else None)
+    refusals = {"make_available": make_available_refusal(row), "expire": expire}
     return {f"data_refuse_{action}": refusal_text(why) if why else None for action, why in refusals.items()}
 
 

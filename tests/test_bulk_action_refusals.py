@@ -103,17 +103,33 @@ def test_only_an_inventory_row_carries_bulk_refusals():
     assert _checkbox({"status": "draft"}).has_attr("data-refuse-expire")
 
 
-async def test_expiring_an_expired_lot_is_refused_with_the_reason_the_menu_shows(client, session):
+async def test_expiring_an_expired_lot_again_succeeds_and_records_nothing(client, session):
+    """Expire is idempotent like Make Available: a retried or mixed bulk expire succeeds, and a lot
+    already expired is skipped with no second item.expired event."""
+    from sqlalchemy import func, select
+    from celerp.models.ledger import LedgerEntry
     ctx = await perm_setup(client, session)
     h = ctx["admin_h"]
-    r = await client.post("/items", json={"sku": "EXP-AGAIN", "name": "Lot", "quantity": 2, "sell_by": "piece",
-                                          "location_id": ctx["location_id"], "status": "available"}, headers=h)
-    assert r.status_code == 200, r.text
-    item_id = r.json()["id"]
-    if (await client.get(f"/items/{item_id}", headers=h)).json().get("status") == "draft":
-        assert (await client.post("/items/bulk/make-available", json={"entity_ids": [item_id]}, headers=h)).status_code == 200
-    assert (await client.post("/items/bulk/expire", json={"entity_ids": [item_id]}, headers=h)).status_code == 200
-    again = await client.post("/items/bulk/expire", json={"entity_ids": [item_id]}, headers=h)
-    assert again.status_code == 409, again.text
-    single = await client.post(f"/items/{item_id}/expire", headers=h)
-    assert single.status_code == 409, single.text
+    item_id = []
+    for sku in ("EXP-AGAIN", "EXP-FRESH"):
+        r = await client.post("/items", json={"sku": sku, "name": "Lot", "quantity": 2, "sell_by": "piece",
+                                              "location_id": ctx["location_id"], "status": "available"}, headers=h)
+        assert r.status_code == 200, r.text
+        item_id.append(r.json()["id"])
+    for eid in item_id:
+        if (await client.get(f"/items/{eid}", headers=h)).json().get("status") == "draft":
+            assert (await client.post("/items/bulk/make-available", json={"entity_ids": [eid]}, headers=h)).status_code == 200
+    expired, fresh = item_id
+    assert (await client.post("/items/bulk/expire", json={"entity_ids": [expired]}, headers=h)).status_code == 200
+    again = await client.post("/items/bulk/expire", json={"entity_ids": [expired, fresh]}, headers=h)
+    assert again.status_code == 200, again.text
+    assert again.json()["expired"] == 1
+    single = await client.post(f"/items/{expired}/expire", headers=h)
+    assert single.status_code == 200, single.text
+
+    async def events(eid):
+        return (await session.execute(select(func.count()).select_from(LedgerEntry).where(
+            LedgerEntry.entity_id == eid, LedgerEntry.event_type == "item.expired"))).scalar_one()
+    assert await events(expired) == 1
+    assert await events(fresh) == 1
+    assert (await client.get(f"/items/{fresh}", headers=h)).json()["status"] == "expired"

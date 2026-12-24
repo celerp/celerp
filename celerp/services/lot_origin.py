@@ -184,19 +184,26 @@ def make_available_refusal(state: dict | None):
 def expire_refusal(state: dict | None, ref: str = ""):
     """Why Expire refuses a lot (INV-031), or None: a draft or deleted lot is not stock
     (draft_refusal), goods a document holds wait for it (held_refusal), and only stock still
-    on the books, not expired already, can be expired."""
+    on the books can be expired. A lot already expired is not refused: Expire skips it
+    (already_expired), so a retried or mixed bulk expire succeeds."""
     from ui.i18n import t
     s = state or {}
     if detail := draft_refusal(s, ref) or held_refusal(s, "expired"):
         return detail
-    if in_stock(s) and str(s.get("status") or "").lower() != "expired":
+    if in_stock(s):
         return None
     return t("inventory.err_expire_not_on_hand", status=s.get("status") or "unknown")
 
 
+def already_expired(state: dict | None) -> bool:
+    """A lot Expire has nothing to do for: it is expired already."""
+    return str((state or {}).get("status") or "").lower() == "expired"
+
+
 def expirable(state: dict | None) -> bool:
-    """Whether Expire takes a lot (INV-031): expire_refusal finds nothing against it."""
-    return expire_refusal(state) is None
+    """Whether Expire does something to a lot (INV-031): nothing refuses it and it is not
+    expired already. The bulk menu offers Expire only then."""
+    return expire_refusal(state) is None and not already_expired(state)
 
 
 def ready_to_ship(state: dict | None) -> bool:

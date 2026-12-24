@@ -75,7 +75,7 @@ from celerp.services.journal_accounts import require_income_account
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.item_erasure import depended_on, erase_items, holding_files, referrers, release_from_imports
 from celerp.services.lot_origin import (
-    DELETED, RECORDED, RETIRED, book_resulting_value, booked_value, ever_became_stock, expire_refusal, held_refusal,
+    DELETED, RECORDED, RETIRED, already_expired, book_resulting_value, booked_value, ever_became_stock, expire_refusal, held_refusal,
     in_stock, is_authoring_event, is_draft, is_stock_type, make_available_refusal, recorded_value, refuse_draft,
 )
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
@@ -3147,10 +3147,12 @@ class BulkExpireBody(BaseModel):
 async def bulk_expire(payload: BulkExpireBody, company_id=Depends(get_current_company_id), _: None = require_permission("adjust_inventory"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
     if not payload.entity_ids:
         raise HTTPException(status_code=422, detail=t("inventory.err_none_selected"))
-    await _lock_selected_items(session, company_id, payload.entity_ids)
+    rows = await _lock_selected_items(session, company_id, payload.entity_ids)
     for eid in payload.entity_ids:
         await assert_expirable(session, company_id, eid)
-    for eid in payload.entity_ids:
+    # A lot already expired is skipped, as Make Available skips one already available.
+    todo = [eid for eid in dict.fromkeys(payload.entity_ids) if not already_expired(rows[eid].state)]
+    for eid in todo:
         await emit_event(
             session,
             company_id=company_id,
@@ -3165,7 +3167,7 @@ async def bulk_expire(payload: BulkExpireBody, company_id=Depends(get_current_co
             metadata_={},
         )
     await session.commit()
-    return {"expired": len(payload.entity_ids)}
+    return {"expired": len(todo)}
 
 
 
@@ -5173,6 +5175,8 @@ async def unreserve_item(entity_id: str, payload: ReserveBody, company_id=Depend
 @router.post("/{entity_id}/expire", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Mark an inventory item as expired.")
 async def expire_item(entity_id: str, company_id=Depends(get_current_company_id), _: None = require_permission("adjust_inventory"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
     await assert_expirable(session, company_id, entity_id)
+    if (row := await lock_item(session, company_id, entity_id)) is not None and already_expired(row.state):
+        return {"event_id": None}  # nothing to do: Expire is idempotent
     entry = await emit_event(
         session,
         company_id=company_id,
