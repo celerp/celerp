@@ -967,7 +967,7 @@ async def test_split_child_sale_and_parent_allocation_correct_once(client, sessi
     assert (await _doc_cogs(session, auth, ctx["doc"]), await _doc_cogs(session, auth, ctx["doc2"])) == (120.0, 60.0)
     numbers = {(await _state(session, auth, ctx[d]))["doc_number"]: d for d in ("doc", "doc2")}
     amounts = {numbers[c["doc_number"]]: c["amount"] for c in response.json()["cost_correction"]["cogs_adjusted"]}
-    assert amounts == {"doc": 20.0, "doc2": 10.0}
+    assert amounts == {"doc": "20.00", "doc2": "10.00"}
     await assert_settled(client, session, auth)
 
 
@@ -1510,7 +1510,7 @@ async def test_correction_notice_names_lots_and_destinations(client, session):
     notice = r.json()["cost_correction"]
     sold = [lot for lot in notice["lots"] if (lot.get("before"), lot.get("after")) == (20.0, 24.0)]
     assert len(sold) == 1 and sold[0].get("label"), notice
-    assert [c["amount"] for c in notice["cogs_adjusted"]] == [4.0], notice
+    assert [c["amount"] for c in notice["cogs_adjusted"]] == ["4.00"], notice
 
 
 @pytest.mark.asyncio

@@ -349,7 +349,7 @@ def _eur_receipt_book(bank_eur: Decimal | None):
     line states no EUR amount."""
     from celerp.importers.adapters.exports.book import Account, Book, Document, DocLine, GLJournal, GLLine
 
-    book = Book("xero", base="USD")
+    book = Book("xero", base="USD", unstated_balance=None)
     for a in (Account("610", "Receivable", "asset", "receivable"), Account("090", "EUR bank", "bank", "bank", "EUR"),
               Account("200", "Sales", "revenue"), Account("404", "Bank fees", "expense"),
               Account("498", "Exchange", "expense", "exchange_difference")):
@@ -427,7 +427,7 @@ def _eur_bank_book(stated: bool):
     journal D states USD 11 / EUR 10."""
     from celerp.importers.adapters.exports.book import Account, Book, GLJournal, GLLine
 
-    book = Book("xero", base="USD")
+    book = Book("xero", base="USD", unstated_balance=None)
     for a in (Account("090", "EUR bank", "bank", "bank", "EUR"), Account("091", "USD bank", "bank", "bank"),
               Account("300", "Capital", "equity"), Account("404", "Bank fees", "expense")):
         book.accounts[a.code] = a
@@ -502,7 +502,7 @@ def test_an_opening_keeps_a_foreign_bank_balance_whose_books_amount_nets_to_zero
     from celerp.importers.adapters.exports.bundle import Source, _journals
     from celerp.importers.adapters.exports.ledger import build_ledger
 
-    book = Book("xero", base="USD")
+    book = Book("xero", base="USD", unstated_balance=None)
     for a in (Account("090", "EUR bank", "bank", "bank", "EUR"), Account("300", "Capital", "equity")):
         book.accounts[a.code] = a
     D = Decimal
@@ -923,7 +923,7 @@ def test_balance_evidence_that_leaves_out_a_carried_account_is_refused_with_that
     report lists just the accounts with a balance, keeps the account as a difference to review.
     With no trial balance at all, reconcile states no trial balance expectation."""
     from celerp.importers.adapters.exports import steps
-    from celerp.importers.adapters.exports.adapter import FULL
+    FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
     from celerp.importers.adapters.exports.ledger import build_ledger
     from celerp.importers.adapters.exports.reconcile import expectations_from
     book = _read_book(key, tmp_path, monkeypatch)

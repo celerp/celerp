@@ -1173,7 +1173,7 @@ async def _restatement(session: AsyncSession, company_id, entity_id: str, event_
                 line = counted[0]
                 line["prior_cost"] = {**line["prior_cost"], "cost_base": round_basis(
                     line["prior_cost"]["cost_base"] + delta + last.delta)}
-                line["adjustment_unit_cost"] = auto_je.lot_unit_cost(new)
+                line["adjustment_unit_cost"] = round_basis(auto_je.lot_unit_cost(new), refuse=False)
                 shortages[-1] = replace(last, count_lines=lines)
         if status == "merged":
             inflow[old["merged_into"]] = round_basis(inflow.get(old["merged_into"], 0.0) + delta)
@@ -1504,7 +1504,7 @@ async def restate_item_cost(
             if not self_booked(entry):
                 await book_lot_value(
                     session, company_id, actor_id, move.origin, Decimal(str(delta)), corrected=Decimal(0),
-                    je_id=f"je:auto:{entity_id}:shortage-restated:{identity}:{move.ref}",
+                    lot_id=entity_id, je_id=f"je:auto:{entity_id}:shortage-restated:{identity}:{move.ref}",
                     idem=f"cost-restate-shortage:{identity}:{move.ref}", day=day,
                     metadata={"trigger": "item.cost_restated", "item_id": entity_id,
                               "shortage": move.ref, "restatement": identity})

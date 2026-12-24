@@ -131,7 +131,7 @@ def test_a_banks_currency_traces_only_to_metadata_or_a_persons_answer(seed):
     of a foreign currency is (a foreign journal, a foreign line, or neither)."""
     rng = random.Random(seed)
     base = "USD"
-    book = Book("xero", base=base)
+    book = Book("xero", base=base, unstated_balance=None)
     stated = rng.random() < 0.5
     stated_currency = rng.choice(CODES)
     book.accounts["090"] = Account("090", "Bank", "bank", "bank", stated_currency if stated else None)
