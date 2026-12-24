@@ -39516,5 +39516,20 @@
     "tests/test_ci_translations_job.py::test_a_push_without_its_baseline_fails[1111111111111111111111111111111111111111]": 0.050749132060445845,
     "tests/test_ci_translations_job.py::test_a_push_without_its_baseline_fails[]": 0.05790541414171457,
     "tests/test_ci_translations_job.py::test_event_data_reaches_the_script_as_data_never_as_shell_code": 0.02220732404384762,
-    "tests/test_ci_translations_job.py::test_the_checkout_holds_every_baseline_the_job_compares_with": 0.02113422390539199
+    "tests/test_ci_translations_job.py::test_the_checkout_holds_every_baseline_the_job_compares_with": 0.02113422390539199,
+    "tests/test_check_stale_translations.py::test_a_malformed_identical_allowlist_at_the_base_is_an_error": 0.054428436094895005,
+    "tests/test_check_stale_translations.py::test_a_malformed_pending_list_or_identical_allowlist_is_an_error[tests/i18n_pending_translation.json-data0]": 0.013607049942947924,
+    "tests/test_check_stale_translations.py::test_a_malformed_pending_list_or_identical_allowlist_is_an_error[tests/i18n_pending_translation.json-data1]": 0.013673376059159636,
+    "tests/test_check_stale_translations.py::test_a_malformed_pending_list_or_identical_allowlist_is_an_error[tests/i18n_pending_translation.json-data2]": 0.013986491016112268,
+    "tests/test_check_stale_translations.py::test_a_malformed_pending_list_or_identical_allowlist_is_an_error[tests/i18n_pending_translation.json-data3]": 0.013944140053354204,
+    "tests/test_check_stale_translations.py::test_a_malformed_pending_list_or_identical_allowlist_is_an_error[tests/i18n_pending_translation.json-data4]": 0.014112885924987495,
+    "tests/test_check_stale_translations.py::test_a_malformed_pending_list_or_identical_allowlist_is_an_error[tests/i18n_pending_translation.json-data5]": 0.014063619077205658,
+    "tests/test_check_stale_translations.py::test_a_malformed_pending_list_or_identical_allowlist_is_an_error[tests/i18n_source_identical_allowlist.json-data6]": 0.012787054874934256,
+    "tests/test_check_stale_translations.py::test_a_malformed_pending_list_or_identical_allowlist_is_an_error[tests/i18n_source_identical_allowlist.json-data7]": 0.01480144786182791,
+    "tests/test_check_stale_translations.py::test_a_malformed_pending_list_or_identical_allowlist_is_an_error[tests/i18n_source_identical_allowlist.json-data8]": 0.014838677016086876,
+    "tests/test_check_stale_translations.py::test_a_malformed_support_file_exits_with_a_message_not_a_traceback": 0.04520506120752543,
+    "tests/test_check_stale_translations.py::test_a_pending_entry_is_checked_even_when_its_identical_review_is_new[entry0]": 0.026057546958327293,
+    "tests/test_check_stale_translations.py::test_a_pending_entry_is_checked_even_when_its_identical_review_is_new[entry1]": 0.025022904970683157,
+    "tests/test_check_stale_translations.py::test_the_remediation_names_every_file_a_queued_string_needs": 0.04931531997863203,
+    "tests/test_ci_translations_job.py::test_a_manual_base_is_never_read_as_a_git_option": 0.04903315403498709
 }
