@@ -33,3 +33,9 @@ def test_without_a_reason_it_says_only_who_and_when():
 def test_the_reason_is_text_never_markup():
     html = to_xml(_void_callout({**_EVENT, "data": {"reason": "<b>x</b>"}}, "UTC"))
     assert "<b>x</b>" not in html and "&lt;b&gt;x&lt;/b&gt;" in html
+
+def test_the_void_notice_is_the_neutral_callout():
+    """GEN-101: a void document is not live: its notice is the gray callout, never the blue info one."""
+    for event in (_EVENT, None):
+        cls = BeautifulSoup(to_xml(_void_callout(event, "UTC")), "html.parser").div["class"]
+        assert "flash--muted" in cls and "flash--info" not in cls, cls

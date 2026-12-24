@@ -8470,11 +8470,11 @@ def _void_callout(event: dict | None, tz: str) -> FT:
     """The void notice above a void document: "Voided {date} by {user}" when its event is known,
     then the reason the event carries, when one was given."""
     if not event:
-        return Div(t("doc.voided"), cls="flash flash--info doc-void-callout")
+        return Div(t("doc.voided"), cls="flash flash--muted doc-void-callout")
     reason = str((event.get("data") or {}).get("reason") or "").strip()
     return Div(t("doc.voided_on_by", date=format_timestamp(str(event.get("ts") or "")), user=actor_label(event)),
                *((" ", Span(f"{t('label.reason')}: ", reason, cls="doc-void-reason")) if reason else ()),
-               cls="flash flash--info doc-void-callout")
+               cls="flash flash--muted doc-void-callout")
 
 
 def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = None, price_lists: list | None = None, tc_templates: list | None = None, tz: str = "UTC", company_taxes: list | None = None, bank_accounts: list | None = None, company_locations: list | None = None, role: str = "owner", settings: dict | None = None, item_categories: dict | None = None, notes: list | None = None, company_currency: str = "USD", suppress_doc_actions: bool = False, extra_left_actions: list | None = None, extra_right_actions: list | None = None, suppress_pdf: bool = False, free_send_offer: bool = False, email_used: int = 0, email_quota: int = 0, email_resets_on: str | None = None, share_enabled: bool = False, share_active: bool = False, payments_on: bool = False, item_status_map: dict | None = None, item_status_doc_map: dict | None = None, item_meta_map: dict | None = None, chart_accounts: list | None = None, contact_shipping_addresses: list | None = None, line_suggestions: dict | None = None, line_identifier_mode: str = "sku", relay_error: bool = False, line_offset: int = 0, line_total: int | None = None, line_limit: int = 100, column_prefs: dict | None = None,

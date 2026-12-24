@@ -25,6 +25,10 @@ def test_a_void_document_names_who_voided_it(page, ui_server, api, doc_type):
     expect(callout.locator(".doc-void-reason")).to_have_text("Reason: test")
     key = page.locator(".doc-summary-fact--key .meta-value")
     assert key.evaluate("e => getComputedStyle(e).textDecorationLine") == "line-through"
+    # GEN-101: the total is struck through too, and the notice is the neutral gray callout.
+    total = page.locator(".doc-summary-strip .meta-value[data-mirror='doc-total']")
+    assert total.evaluate("e => getComputedStyle(e).textDecorationLine") == "line-through"
+    assert callout.evaluate("e => getComputedStyle(e).backgroundColor") != "rgb(239, 246, 255)"
     assert page.locator(".doc-actions-left > .btn--primary").count() == 0
     expect(page.locator("h1.page-title .status-chip")).to_have_class(re.compile("status-chip--gray"))
 

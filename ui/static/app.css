@@ -4173,7 +4173,9 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 
 /* A void document (GEN-067): its key amount is struck through. */
 .doc-void-reason { margin-inline-start: 8px; }
-.doc-detail--void .doc-summary-fact--key .meta-value { text-decoration: line-through; color: var(--c-text2); }
+/* A void document's amounts no longer stand: its key amount and its total read struck through. */
+.doc-detail--void .doc-summary-fact--key .meta-value,
+.doc-detail--void .doc-summary-fact .meta-value[data-mirror="doc-total"] { text-decoration: line-through; color: var(--c-text2); }
 .gl-impact-none { margin: var(--spacing-sm) 14px; }
 
 /* The item page's action forms, opened from its header, and its folded empty fields. */
