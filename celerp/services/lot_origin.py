@@ -136,6 +136,28 @@ def in_stock(state: dict | None) -> bool:
     return status not in OFF_BOOKS and (status not in RETIRED or s.get(ON_BOOKS_FIELD) is True)
 
 
+# Statuses only a document sets and only that document releases.
+DOCUMENT_HELD_STATUSES = frozenset({"reserved", "memo_out"})
+
+# The statuses Make Available takes (INV-031): a draft, which it puts into stock, and an
+# available lot, which it leaves as it is.
+MAKE_AVAILABLE_FROM = frozenset({"draft", "available"})
+
+
+def document_held(state: dict | None) -> bool:
+    """Whether a document holds a lot's goods: one stamped the lot (status_doc_id), or the lot is
+    in a status only a document sets (reserved, out on memo). Only that document lets them go."""
+    s = state or {}
+    return bool(s.get("status_doc_id")) or str(s.get("status") or "").lower() in DOCUMENT_HELD_STATUSES
+
+
+def expirable(state: dict | None) -> bool:
+    """Whether Expire takes a lot (INV-031): stock still on the books (in_stock), held by no
+    document, and not expired already. The Expire action and the bulk menu both read it."""
+    s = state or {}
+    return in_stock(s) and not document_held(s) and str(s.get("status") or "").lower() != "expired"
+
+
 def ready_to_ship(state: dict | None) -> bool:
     """Whether a lot's goods are in stock and free to ship: goods of a stock type
     (is_stock_type), on the books, and neither archived, expired, nor out with a customer

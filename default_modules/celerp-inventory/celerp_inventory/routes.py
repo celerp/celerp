@@ -75,8 +75,8 @@ from celerp.services.journal_accounts import require_income_account
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.item_erasure import depended_on, erase_items, holding_files, referrers, release_from_imports
 from celerp.services.lot_origin import (
-    DELETED, RECORDED, RETIRED, book_resulting_value, booked_value, ever_became_stock, in_stock, is_authoring_event, is_draft, is_stock_type,
-    recorded_value, refuse_draft,
+    DELETED, MAKE_AVAILABLE_FROM, RECORDED, RETIRED, book_resulting_value, booked_value, document_held, ever_became_stock, expirable,
+    in_stock, is_authoring_event, is_draft, is_stock_type, recorded_value, refuse_draft,
 )
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user, get_current_role, ROLE_LEVELS
@@ -619,10 +619,6 @@ async def assert_status_change_allowed(
         )
 
 
-# Statuses only a document sets and only that document releases.
-_DOCUMENT_HELD_STATUSES = frozenset({"reserved", "memo_out"})
-
-
 async def _orphaned_hold(session: AsyncSession, company_id, state: dict) -> bool:
     """True for a reservation nothing can release any more: the record holding it is gone
     or void, or the line it was held for is no longer on that record. Only such a hold
@@ -647,7 +643,7 @@ def _reject_document_held(state: dict, status: str) -> None:
     stamped) are settled by that document: released, returned, converted or closed
     there. A status edit, Archive or Expire would take them from it behind its back,
     so they wait until the document lets go."""
-    if not state.get("status_doc_id") and str(state.get("status") or "").lower() not in _DOCUMENT_HELD_STATUSES:
+    if not document_held(state):
         return
     holder = state.get("status_doc_number") or state.get("status_doc_id") or "that holds it"
     raise HTTPException(status_code=409, detail=refusal(
@@ -684,7 +680,7 @@ async def assert_make_available_allowed(session: AsyncSession, company_id, entit
     """Already-available is a harmless no-op (mirrors the revert guard's own
     already-draft no-op), so a mixed bulk selection doesn't hard-fail."""
     current = _status_of(await lock_item(session, company_id, entity_id))
-    if current in ("draft", "available"):
+    if current in MAKE_AVAILABLE_FROM:
         return
     if current == DELETED:
         raise HTTPException(status_code=409, detail=RESTORE_ONLY)
@@ -696,12 +692,12 @@ async def assert_make_available_allowed(session: AsyncSession, company_id, entit
 
 async def assert_expirable(session: AsyncSession, company_id, entity_id: str) -> None:
     """Expire retires stock the company still owns, so the lot must hold stock on the
-    books when its row lock is taken."""
+    books when its row lock is taken, and not be expired already (expirable)."""
     await assert_not_draft(session, company_id, entity_id)
     row = await lock_item(session, company_id, entity_id)
     state = (row.state if row else {}) or {}
     _reject_document_held(state, "expired")
-    if row is not None and not in_stock(state):
+    if row is not None and not expirable(state):
         raise HTTPException(
             status_code=409,
             detail=t("inventory.err_expire_not_on_hand", status=state.get("status") or "unknown"),

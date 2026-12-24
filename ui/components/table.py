@@ -8,12 +8,13 @@ import math
 import re
 
 from fasthtml.common import *
-from ui.i18n import sentence, t, t_or, field_label
+from ui.i18n import item_status_label, sentence, t, t_or, field_label
 from ui.components.encode import call, EVENT, html_response, js_value, safe_url, THIS
 from ui.components.attrs import tip_attrs
 from ui.components.icons import icon
 from celerp.services.field_schema import MIXED_VALUE
 from celerp.services.line_measures import splitting_allowed
+from celerp.services.lot_origin import MAKE_AVAILABLE_FROM, expirable
 from celerp.services.units import plain_number
 # Canonical definitions live with the shared document renderer; re-exported
 # here for the UI's many call sites. EMPTY is the canonical empty-value
@@ -203,6 +204,18 @@ def even_rows(count: int) -> dict:
         return -(-count // rows) if count else 1
     return {"style": f"--cols-wide:{int(cols(8))};--cols-1280:{int(cols(7))};--cols-1100:{int(cols(6))};"
                      f"--cols-768:{int(cols(4))};--cols-480:{int(cols(2))}"}
+
+
+def _bulk_refusals(row: dict, status: str) -> dict:
+    """The row checkbox's data-refuse-<action> attributes (INV-031): for each bulk action whose
+    rule refuses the lot, the reason that action's own check gives. Make Available takes the
+    statuses MAKE_AVAILABLE_FROM names, Expire the lots ``expirable`` admits."""
+    label = item_status_label(status)
+    return {
+        "data_refuse_make_available": None if status in MAKE_AVAILABLE_FROM
+        else t("inventory.err_make_available_not_draft", status=label),
+        "data_refuse_expire": None if expirable(row) else t("inventory.err_expire_not_on_hand", status=label),
+    }
 
 
 # Colors supported by status_cards (maps to CSS modifier class)
@@ -1604,6 +1617,9 @@ def data_row(
                  data_sell_by=row.get("sell_by", ""),
                  data_status=status_val,
                  data_splitting=None if splitting_allowed(row) else "off",
+                 # Why a bulk action cannot take this lot (INV-031), by the rule the action's own
+                 # check applies; the bulk menu disables the action and shows the reason.
+                 **_bulk_refusals(row, status_val),
                  disabled=row_read_only,
            ), cls="col-checkbox")] if show_checkboxes else []
     row_cls = "data-row data-row--inactive" if status_val in INACTIVE_ITEM_STATUSES else "data-row"
@@ -2385,7 +2401,11 @@ function sendToTypeChanged(docType, docLabel){
     }).catch(function(){});
 }
 (function(){
-  function _meta(cb){return {sku:cb.dataset.sku||'',name:cb.dataset.name||'',qty:cb.dataset.qty||'0',weight:cb.dataset.weight||'',weight_unit:cb.dataset.weightUnit||'',sell_by:cb.dataset.sellBy||'',status:cb.dataset.status||'',splitting:cb.dataset.splitting||''};}
+  function _meta(cb){return {sku:cb.dataset.sku||'',name:cb.dataset.name||'',qty:cb.dataset.qty||'0',weight:cb.dataset.weight||'',weight_unit:cb.dataset.weightUnit||'',sell_by:cb.dataset.sellBy||'',status:cb.dataset.status||'',splitting:cb.dataset.splitting||'',refuse:{make_available:cb.dataset.refuseMakeAvailable||'',expire:cb.dataset.refuseExpire||''}};}
+  // An action some selected lot cannot take (INV-031) stays in the menu, disabled, with the
+  // reason its own check gives on the option and in the hint beside the menu.
+  function refuseOn(all,action){var ids=Object.keys(all);for(var i=0;i<ids.length;i++){
+    var r=(all[ids[i]].refuse||{})[action];if(r)return r;}return '';}
   function updateBulkToolbar(){
     var n=CelerpSelection.count();
     var toolbar=document.getElementById('bulk-toolbar');
@@ -2409,6 +2429,16 @@ function sendToTypeChanged(docType, docLabel){
     if(splitOpt) splitOpt.hidden=Object.keys(all).some(function(id){return all[id].splitting==='off'});
     var deleteOpt=document.querySelector('#bulk-action-select option[value="delete"]');
     if(deleteOpt) deleteOpt.hidden=!(deleteOpt.hasAttribute('data-samples')||((hasDraft||hasDeleted)&&!hasNonDraft));
+    var reasons=[];
+    ['make_available','expire'].forEach(function(action){
+      var opt=document.querySelector('#bulk-action-select option[value="'+action+'"]');
+      if(!opt)return;
+      var why=refuseOn(all,action);
+      opt.disabled=!!why;
+      if(why){opt.title=why;if(!opt.hidden)reasons.push(opt.textContent+': '+why);}else{opt.removeAttribute('title');}
+    });
+    var hint=document.getElementById('bulk-action-hint');
+    if(hint){hint.textContent=reasons.join(' ');hint.hidden=!reasons.length;}
   }
   var table=document.getElementById('data-table');
   if(!table) return;

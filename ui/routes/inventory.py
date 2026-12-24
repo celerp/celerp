@@ -5220,6 +5220,8 @@ def _bulk_toolbar(locations: list[dict], p: dict | None = None, total_items: int
             cls="form-input form-input--sm",
             onchange="bulkActionChanged(this.value)",
         ),
+        # Why an action the menu shows is disabled for the selection (INV-031, updateBulkToolbar).
+        Span(id="bulk-action-hint", cls="form-hint bulk-action-hint", hidden=True, aria_live="polite"),
         # Context area - swapped by JS based on action selection
         Div(id="bulk-context", cls="bulk-context"),
         Div(id="bulk-action-result"),
