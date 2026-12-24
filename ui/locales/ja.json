@@ -9633,5 +9633,7 @@
   "tool.shopify_unlink_connectors_shopify_link_delete": "この会社とShopifyストアの連携を解除します。",
   "connectors.shopify_plan_needed": "Shopify ストアの同期は、Low Stock Reorder の Inventory Sync プラン、または Connect + AI に含まれます。Shopify 管理画面の Low Stock Reorder で Inventory Sync を承認してから、今すぐ同期を使ってください。",
   "connectors.shopify_scopes_needed": "Shopify ストアの同期には、Connect が求めるアクセスが必要です。Shopify 管理画面で Low Stock Reorder を開き、Connect によるストアの同期を許可してから、今すぐ同期を使ってください。",
+  "connectors.shopify_reinstall_needed": "この Shopify ストアから Low Stock Reorder がアンインストールされました。Shopify App Store から再度インストールするとストアがこの Celerp に再びリンクされます。その後、今すぐ同期を使用してください。",
+  "connectors.shopify_plan_moved": "このストアのプランは、お使いのアカウントにサインインした Celerp に移りました。その Celerp からストアを同期するか、ここでアカウントにサインインしてください。",
   "connectors.fail_store_sync_refused": "Celerp Connect はこの接続の {service} をまだ同期していません。設定のコネクタにある {service} パネルを開いて、必要なものを確認してください。"
 }

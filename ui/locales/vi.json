@@ -9633,5 +9633,7 @@
   "tool.shopify_unlink_connectors_shopify_link_delete": "Hủy liên kết cửa hàng Shopify khỏi công ty này.",
   "connectors.shopify_plan_needed": "Đồng bộ cửa hàng Shopify có trong gói Inventory Sync của Low Stock Reorder hoặc trong Connect + AI. Hãy phê duyệt Inventory Sync trong Low Stock Reorder tại trang quản trị Shopify, rồi dùng Đồng bộ ngay.",
   "connectors.shopify_scopes_needed": "Đồng bộ cửa hàng Shopify cần quyền truy cập mà Connect yêu cầu. Mở Low Stock Reorder trong trang quản trị Shopify và cho phép Connect đồng bộ cửa hàng của bạn, rồi dùng Đồng bộ ngay.",
+  "connectors.shopify_reinstall_needed": "Low Stock Reorder đã bị gỡ khỏi cửa hàng Shopify này. Hãy cài lại từ Shopify App Store để cửa hàng được liên kết lại với Celerp này, rồi dùng Đồng bộ ngay.",
+  "connectors.shopify_plan_moved": "Gói của cửa hàng này đã chuyển sang Celerp đã đăng nhập vào tài khoản của bạn. Hãy đồng bộ cửa hàng từ Celerp đó, hoặc đăng nhập vào tài khoản của bạn tại đây.",
   "connectors.fail_store_sync_refused": "Celerp Connect chưa đồng bộ {service} cho kết nối này. Mở bảng {service} trong mục Trình kết nối của Cài đặt để xem còn thiếu gì."
 }

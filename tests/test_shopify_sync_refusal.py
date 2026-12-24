@@ -24,6 +24,15 @@ PLAN_WORDS = "Approve the Inventory Sync plan in Low Stock Reorder to start sync
 SCOPES_WORDS = "Allow Connect to sync your store"
 PLAN = {"code": "plan_needed", "message": PLAN_WORDS}
 SCOPES = {"code": "scopes_needed", "message": SCOPES_WORDS}
+REINSTALL = {"code": "reinstall_needed",
+             "message": "Install Low Stock Reorder again from the Shopify App Store to sync this store"}
+MOVED = {"code": "plan_moved", "message": ("This store's plan moved to the Celerp that signed in to your account. "
+                                          "Sync from that Celerp, or sign in to your account here")}
+NEWER_WORDS = "A reason this Celerp does not know yet"
+NEWER = {"code": "a_newer_reason", "message": NEWER_WORDS}
+# Every key the desktop tells a linked store that does not sync.
+REFUSAL_KEYS = ("connectors.shopify_plan_needed", "connectors.shopify_scopes_needed",
+                "connectors.shopify_reinstall_needed", "connectors.shopify_plan_moved")
 
 # Relay answer -> (ExecutionRefused reason, or None for a context; the message key the
 # merchant is told; its params). Each expectation is written from what the merchant
@@ -37,6 +46,14 @@ EXECUTION_TABLE = {
                     "store_sync_refused", "connectors.shopify_plan_needed", {}),
     "scopes_needed": (httpx.Response(403, json={"detail": SCOPES}),
                       "store_sync_refused", "connectors.shopify_scopes_needed", {}),
+    "reinstall_needed": (httpx.Response(403, json={"detail": REINSTALL}),
+                         "store_sync_refused", "connectors.shopify_reinstall_needed", {}),
+    "plan_moved": (httpx.Response(403, json={"detail": MOVED}),
+                   "store_sync_refused", "connectors.shopify_plan_moved", {}),
+    "unknown_code_with_words": (httpx.Response(403, json={"detail": NEWER}),
+                                "store_sync_refused", "error.cloud_said", {"reason": NEWER_WORDS}),
+    "refusal_without_words": (httpx.Response(403, json={"detail": {"code": "a_newer_reason"}}),
+                              "not_connected", "connectors.fail_not_connected", {}),
     "refusal_words_without_code": (httpx.Response(403, json={"detail": PLAN_WORDS}),
                                    "store_sync_refused", "error.cloud_said", {"reason": PLAN_WORDS}),
     "open_from_admin": (httpx.Response(409, json={"detail": "Open the app from Shopify Admin"}),
@@ -89,6 +106,10 @@ def test_plan_and_scopes_words_name_the_next_step():
     assert "Remote Access" not in plan
     scopes = t("connectors.shopify_scopes_needed", "en")
     assert "allow Connect" in scopes and "Remote Access" not in scopes
+    reinstall = t("connectors.shopify_reinstall_needed", "en")
+    assert "Install it again from the Shopify App Store" in reinstall
+    moved = t("connectors.shopify_plan_moved", "en")
+    assert "moved to the Celerp that signed in to your account" in moved and "sign in" in moved
 
 
 def _relay() -> str:
@@ -101,6 +122,10 @@ PANEL_TABLE = {
     "allowed": (None, None),
     "plan_needed": (PLAN, "connectors.shopify_plan_needed"),
     "scopes_needed": (SCOPES, "connectors.shopify_scopes_needed"),
+    "reinstall_needed": (REINSTALL, "connectors.shopify_reinstall_needed"),
+    "plan_moved": (MOVED, "connectors.shopify_plan_moved"),
+    "unknown_code_with_words": (NEWER, "error.cloud_said"),
+    "no_words": ({"code": "a_newer_reason"}, None),
 }
 
 
@@ -115,5 +140,6 @@ async def test_panel_linked_state_tells_why_the_store_does_not_sync(case, store_
         page = await store_owner.ui.get("/settings/connectors/shopify")
     assert page.status_code == 200, page.text
     assert SHOP in page.text
-    for words in (t("connectors.shopify_plan_needed", "en"), t("connectors.shopify_scopes_needed", "en")):
-        assert (words in page.text) == (key is not None and words == t(key, "en")), case
+    for each in REFUSAL_KEYS:
+        assert (t(each, "en") in page.text) == (each == key), (case, each)
+    assert (NEWER_WORDS in page.text) == (key == "error.cloud_said"), case

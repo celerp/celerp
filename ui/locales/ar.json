@@ -9633,5 +9633,7 @@
   "tool.shopify_unlink_connectors_shopify_link_delete": "إلغاء ربط متجر Shopify بهذه الشركة.",
   "connectors.shopify_plan_needed": "تأتي مزامنة متجر Shopify مع خطة Inventory Sync في Low Stock Reorder، أو مع Connect + AI. وافق على Inventory Sync في Low Stock Reorder من لوحة إدارة Shopify، ثم استخدم زر المزامنة الآن.",
   "connectors.shopify_scopes_needed": "تحتاج مزامنة متجر Shopify إلى الوصول الذي يطلبه Connect. افتح Low Stock Reorder في لوحة إدارة Shopify واسمح لـ Connect بمزامنة متجرك، ثم استخدم زر المزامنة الآن.",
+  "connectors.shopify_reinstall_needed": "تمت إزالة تثبيت Low Stock Reorder من متجر Shopify هذا. ثبّته مرة أخرى من Shopify App Store ليعود المتجر مرتبطًا بـ Celerp هذا، ثم استخدم المزامنة الآن.",
+  "connectors.shopify_plan_moved": "انتقلت خطة هذا المتجر إلى Celerp الذي سجّل الدخول إلى حسابك. زامن المتجر من Celerp ذلك، أو سجّل الدخول إلى حسابك هنا.",
   "connectors.fail_store_sync_refused": "لا يزامن Celerp Connect خدمة {service} لهذا الاتصال بعد. افتح لوحة {service} في قسم الموصلات ضمن الإعدادات لمعرفة ما ينقص."
 }

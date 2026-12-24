@@ -9633,5 +9633,7 @@
   "tool.shopify_unlink_connectors_shopify_link_delete": "Dissocier la boutique Shopify de cette entreprise.",
   "connectors.shopify_plan_needed": "La synchronisation des boutiques Shopify est incluse dans le forfait Inventory Sync de Low Stock Reorder, ou dans Connect + AI. Approuvez Inventory Sync dans Low Stock Reorder depuis votre admin Shopify, puis utilisez Synchroniser maintenant.",
   "connectors.shopify_scopes_needed": "La synchronisation des boutiques Shopify nécessite l'accès demandé par Connect. Ouvrez Low Stock Reorder dans votre admin Shopify et autorisez Connect à synchroniser votre boutique, puis utilisez Synchroniser maintenant.",
+  "connectors.shopify_reinstall_needed": "Low Stock Reorder a été désinstallé de cette boutique Shopify. Installez-le à nouveau depuis le Shopify App Store : la boutique sera de nouveau liée à ce Celerp, puis utilisez Synchroniser maintenant.",
+  "connectors.shopify_plan_moved": "Le forfait de cette boutique a été transféré vers le Celerp qui s'est connecté à votre compte. Synchronisez la boutique depuis ce Celerp, ou connectez-vous ici à votre compte.",
   "connectors.fail_store_sync_refused": "Celerp Connect ne synchronise pas encore {service} pour cette connexion. Ouvrez le panneau {service} dans les connecteurs des paramètres pour voir ce qu'il manque."
 }

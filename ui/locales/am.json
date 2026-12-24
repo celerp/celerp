@@ -9633,5 +9633,7 @@
   "tool.shopify_unlink_connectors_shopify_link_delete": "የShopify መደብሩን ከዚህ ኩባንያ አላቅቅ።",
   "connectors.shopify_plan_needed": "የShopify መደብር ማመሳሰል በLow Stock Reorder ውስጥ ካለው የInventory Sync ዕቅድ ወይም ከConnect + AI ጋር ይመጣል። በShopify አስተዳዳሪዎ ውስጥ በLow Stock Reorder Inventory Syncን ያጽድቁ፣ ከዚያ አሁን አመሳስልን ይጠቀሙ።",
   "connectors.shopify_scopes_needed": "የShopify መደብር ማመሳሰል Connect የሚጠይቀውን መዳረሻ ይፈልጋል። በShopify አስተዳዳሪዎ ውስጥ Low Stock Reorderን ይክፈቱ እና Connect መደብርዎን እንዲያመሳስል ይፍቀዱ፣ ከዚያ አሁን አመሳስልን ይጠቀሙ።",
+  "connectors.shopify_reinstall_needed": "Low Stock Reorder ከዚህ የShopify መደብር ተራግፏል። ከShopify App Store እንደገና ይጫኑት፤ መደብሩ ከዚህ Celerp ጋር እንደገና ይገናኛል፣ ከዚያ አሁን አመሳስልን ይጠቀሙ።",
+  "connectors.shopify_plan_moved": "የዚህ መደብር ዕቅድ ወደ መለያዎ የገባው Celerp ተዛውሯል። መደብሩን ከዚያ Celerp ያመሳስሉ፣ ወይም እዚህ ወደ መለያዎ ይግቡ።",
   "connectors.fail_store_sync_refused": "Celerp Connect ለዚህ ግንኙነት {service}ን ገና እያመሳሰለ አይደለም። ምን እንደሚያስፈልግ ለማየት በቅንብሮች ውስጥ ባሉት አገናኞች ስር የ{service} ፓነሉን ይክፈቱ።"
 }

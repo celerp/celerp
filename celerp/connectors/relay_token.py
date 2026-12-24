@@ -35,6 +35,8 @@ class StoreSyncRefused(KeyedRefusal):
 _SYNC_REFUSAL_KEYS = {
     "plan_needed": "connectors.shopify_plan_needed",
     "scopes_needed": "connectors.shopify_scopes_needed",
+    "reinstall_needed": "connectors.shopify_reinstall_needed",
+    "plan_moved": "connectors.shopify_plan_moved",
 }
 
 
