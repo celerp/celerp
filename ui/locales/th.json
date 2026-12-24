@@ -950,7 +950,7 @@
   "label.order_type": "ประเภทการสั่งซื้อ",
   "label.output_qty": "ปริมาณผลผลิต",
   "label.output_sku": "เอาท์พุท SKU",
-  "label.paid": "จ่าย",
+  "label.paid": "ชำระแล้ว",
   "label.parts": "ชิ้นส่วน (ปริมาณที่คั่นด้วยเครื่องหมายจุลภาค)",
   "label.password": "รหัสผ่าน",
   "label.payment_date": "วันที่ชำระเงิน",

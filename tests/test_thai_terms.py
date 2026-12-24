@@ -19,6 +19,8 @@ _PINNED = {
     "nav.inventory": "สินค้าคงคลัง",
     "nav.group.inventory": "สินค้าคงคลัง",
     "page.inventory": "สินค้าคงคลัง",
+    # The Paid status card.
+    "label.paid": "ชำระแล้ว",
     # Print stays Print.
     "btn.print": "พิมพ์",
 }
