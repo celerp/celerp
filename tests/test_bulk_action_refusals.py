@@ -65,11 +65,20 @@ def test_an_expired_lot_is_not_expired_again():
     assert expirable({"status": "available"})
 
 
-def _checkbox(row: dict):
+def _checkbox(row: dict, entity_type: str = "inventory"):
     from bs4 import BeautifulSoup
     from ui.components.table import data_row
-    html = to_xml(data_row({"id": "item:1", "sku": "LOT-1", "name": "Lot", **row}, [{"key": "sku", "label": "SKU"}]))
+    html = to_xml(data_row({"id": "item:1", "sku": "LOT-1", "name": "Lot", **row}, [{"key": "sku", "label": "SKU"}],
+                           entity_type=entity_type))
     return BeautifulSoup(html, "html.parser").select_one("input.row-select")
+
+
+def test_only_an_inventory_row_carries_bulk_refusals():
+    """A contacts list ticks its rows too, but the inventory bulk actions are not its own."""
+    contact = _checkbox({"status": "draft"}, entity_type="customers")
+    assert contact is not None
+    assert not [a for a in contact.attrs if a.startswith("data-refuse-")], contact.attrs
+    assert _checkbox({"status": "draft"}).has_attr("data-refuse-expire")
 
 
 def test_each_row_says_which_bulk_actions_it_refuses_and_why():

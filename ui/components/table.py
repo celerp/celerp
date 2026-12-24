@@ -1617,9 +1617,9 @@ def data_row(
                  data_sell_by=row.get("sell_by", ""),
                  data_status=status_val,
                  data_splitting=None if splitting_allowed(row) else "off",
-                 # Why a bulk action cannot take this lot (INV-031), by the rule the action's own
-                 # check applies; the bulk menu disables the action and shows the reason.
-                 **_bulk_refusals(row, status_val),
+                 # Why an inventory bulk action cannot take this lot (INV-031), by the rule the
+                 # action's own check applies; the bulk menu disables the action and shows the reason.
+                 **(_bulk_refusals(row, status_val) if entity_type == "inventory" else {}),
                  disabled=row_read_only,
            ), cls="col-checkbox")] if show_checkboxes else []
     row_cls = "data-row data-row--inactive" if status_val in INACTIVE_ITEM_STATUSES else "data-row"
