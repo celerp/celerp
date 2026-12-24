@@ -239,3 +239,47 @@ def test_a_pending_entry_is_checked_even_when_its_identical_review_is_new(repo, 
     _json(root, "tests/i18n_source_identical_allowlist.json", {"de": ["a"], "th": ["a"]})
     _pending(root, {"a": entry})
     assert stale(base, root) == {"ui/locales": {"a": ["de", "th"]}}
+
+
+@pytest.mark.parametrize("rel, data", [
+    ("tests/i18n_pending_translation.json", ["a"]),
+    ("tests/i18n_pending_translation.json", {"locales": ["de"], "keys": []}),
+    ("tests/i18n_pending_translation.json", {"locales": "de", "keys": {}}),
+    ("tests/i18n_pending_translation.json", {"locales": ["de"], "keys": {"a": "Quotation"}}),
+    ("tests/i18n_pending_translation.json", {"locales": ["de"], "keys": {}, "modules": []}),
+    ("tests/i18n_pending_translation.json", {"locales": ["de"], "keys": {}, "modules": {"celerp-x": []}}),
+    ("tests/i18n_source_identical_allowlist.json", ["a"]),
+    ("tests/i18n_source_identical_allowlist.json", {"de": "a"}),
+    ("tests/i18n_source_identical_allowlist.json", {"de": [1]}),
+])
+def test_a_malformed_pending_list_or_identical_allowlist_is_an_error(repo, rel, data):
+    root, base = repo
+    _write(root, "ui/locales", {"en": {"a": "Quotation", "b": "Same"}})
+    _json(root, rel, data)
+    with pytest.raises(StaleCheckError):
+        stale(base, root)
+
+
+def test_a_malformed_identical_allowlist_at_the_base_is_an_error(repo):
+    root, _ = repo
+    _json(root, "tests/i18n_source_identical_allowlist.json", {"de": "a"})
+    base = _commit(root, "allowlist")
+    _json(root, "tests/i18n_source_identical_allowlist.json", {})
+    _write(root, "ui/locales", {"en": {"a": "Quotation", "b": "Same"}})
+    with pytest.raises(StaleCheckError):
+        stale(base, root)
+
+
+def _main(root: Path, base: str) -> subprocess.CompletedProcess:
+    (root / "scripts").mkdir(exist_ok=True)
+    (root / "scripts/check_stale_translations.py").write_bytes((ROOT / "scripts/check_stale_translations.py").read_bytes())
+    return subprocess.run([sys.executable, "scripts/check_stale_translations.py", "--base", base], cwd=root,
+                          capture_output=True, text=True)
+
+
+def test_a_malformed_support_file_exits_with_a_message_not_a_traceback(repo):
+    root, base = repo
+    _write(root, "ui/locales", {"en": {"a": "Quotation", "b": "Same"}})
+    _json(root, "tests/i18n_pending_translation.json", {"locales": ["de"], "keys": []})
+    r = _main(root, base)
+    assert r.returncode == 2 and "Traceback" not in r.stderr and "i18n_pending_translation.json" in r.stdout

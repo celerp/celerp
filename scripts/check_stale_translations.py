@@ -18,9 +18,9 @@ bundled module's locales is accounted for on its own:
   English before and after, the unchanged translation and the reason it still fits. The entry excuses
   that one change only, and is removed once the English or the translation moves on.
 
-Any other locale is reported by name. A base that does not resolve, a Git read that fails, or a catalog
-that is not a JSON object of strings is an error (exit 2), never an empty history; a catalog that did not
-exist at <commit> has nothing to compare.
+Any other locale is reported by name. A base that does not resolve, a Git read that fails, a catalog
+that is not a JSON object of strings, or a pending list, allowlist or review record of the wrong shape is
+an error (exit 2), never an empty history; a catalog that did not exist at <commit> has nothing to compare.
 """
 
 from __future__ import annotations
@@ -64,6 +64,37 @@ def _object(text: str, where: str) -> dict:
     return data
 
 
+def _codes(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def _entries(value: object) -> bool:
+    return isinstance(value, dict) and all(isinstance(e, dict) for e in value.values())
+
+
+def _pending_list(text: str, where: str) -> dict:
+    data = _object(text, where)
+    if not (_codes(data.get("locales", [])) and _entries(data.get("keys", {}))
+            and isinstance(data.get("modules", {}), dict) and all(map(_entries, data.get("modules", {}).values()))):
+        raise StaleCheckError(f"{where}: needs locales as a list of codes, keys and each module's strings as "
+                              "objects of entries")
+    return data
+
+
+def _allowlist(text: str, where: str) -> dict[str, list[str]]:
+    data = _object(text, where)
+    if not all(map(_codes, data.values())):
+        raise StaleCheckError(f"{where}: each locale needs a list of keys")
+    return data
+
+
+def _review_list(text: str, where: str) -> list:
+    data = _load(text, where)
+    if not isinstance(data, list):
+        raise StaleCheckError(f"{where}: not a list")
+    return data
+
+
 def _catalog(text: str, where: str) -> dict[str, str]:
     data = _object(text, where)
     if not all(isinstance(v, str) for v in data.values()):
@@ -75,11 +106,11 @@ def _read(root: Path, path: Path) -> dict[str, str]:
     return _catalog((root / path).read_text(encoding="utf-8"), path.as_posix())
 
 
-def _json(root: Path, path: Path, empty: object) -> object:
-    """A support file of the working tree; absent is its empty value."""
+def _file(root: Path, path: Path, parse, empty: object) -> object:
+    """A support file of the working tree, parsed; absent is its empty value."""
     if not (root / path).exists():
         return empty
-    return _load((root / path).read_text(encoding="utf-8"), path.as_posix())
+    return parse((root / path).read_text(encoding="utf-8"), path.as_posix())
 
 
 def _at(sha: str, path: Path, root: Path, parse=_catalog):
@@ -104,10 +135,7 @@ def wordless(text: str) -> bool:
 
 
 def _reviews(root: Path) -> list:
-    data = _json(root, REVIEWED, [])
-    if not isinstance(data, list):
-        raise StaleCheckError(f"{REVIEWED.as_posix()}: not a list")
-    return data
+    return _file(root, REVIEWED, _review_list, [])
 
 
 def review_problems(root: Path = ROOT) -> list[str]:
@@ -140,11 +168,9 @@ def stale(base: str, root: Path = ROOT) -> dict[str, dict[str, list[str]]]:
     """Each catalog directory with its changed keys and, for each, the locales left unaccounted for, from
     <base> to the working tree."""
     sha = _git(root, "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}").strip()
-    pending = _json(root, PENDING, {})
-    allow = _json(root, ALLOWLIST, {})
-    allow_base = _at(sha, ALLOWLIST, root, _object) or {}
-    if not isinstance(pending, dict) or not isinstance(allow, dict):
-        raise StaleCheckError("the pending list and the identical allowlist are JSON objects")
+    pending = _file(root, PENDING, _pending_list, {})
+    allow = _file(root, ALLOWLIST, _allowlist, {})
+    allow_base = _at(sha, ALLOWLIST, root, _allowlist) or {}
     reviewed = {(r.get("catalog"), r.get("key"), r.get("locale"), r.get("old"), r.get("new"), r.get("target"))
                 for r in _reviews(root) if isinstance(r, dict)}
     out: dict[str, dict[str, list[str]]] = {}
@@ -172,7 +198,7 @@ def stale(base: str, root: Path = ROOT) -> dict[str, dict[str, list[str]]]:
                 entry = queued.get(k)
                 if entry is None:  # reviewed identical with the change, or not at all
                     return core and k in allow.get(code, []) and k not in allow_base.get(code, [])
-                return (isinstance(entry, dict) and entry.get("en") == en[k] and entry.get("params") == params(en[k])
+                return (entry.get("en") == en[k] and entry.get("params") == params(en[k])
                         and code in pending.get("locales", []) and (not core or k in allow.get(code, [])))
             return now != then
 
