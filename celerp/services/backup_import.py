@@ -871,7 +871,9 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     """Replace the database, file roots and enabled modules with *prepared*'s.
 
     Clears the restored connectors, records the restore for Celerp Connect
-    (``payments.record_recovery``) and ends every session. Returns the enabled
+    (``payments.record_recovery``), holds the statutory operations the backup left waiting
+    to be sent (``scheduler.hold_unsent``), every company's governed numbering until it is
+    confirmed and the recovery of its past return periods (``company_backup.written_from_copy``), and ends every session. Returns the enabled
     modules and whether a restart was scheduled. The caller holds the recovery locks and the recovery marker.
     """
     import asyncio
@@ -880,7 +882,10 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     from celerp.db import get_session_ctx
     from celerp.models.company import Company
     from celerp.modules.registry import load_set
+    from celerp.compliance import scheduler
     from celerp.services import payments, session_tracker
+    from celerp.services.company_backup import written_from_copy
+    from celerp.services.company_lock import lock_company, locked_company
 
     await _dispose_engine()
     await _run_restore_script(prepared.script, settings.database_url)
@@ -896,6 +901,18 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
         # No session from before the replacement stays valid; this also
         # commits the recorded restore (the connector cleanup committed on its own).
         await session_tracker.end_all_sessions(session)
+    async with get_session_ctx() as session:
+        # What the backup held waiting to be sent may have reached the authority since, and so
+        # may later numbers of its governed series (each waits for a person to confirm it) and
+        # filings or amendments of any return period that has ended (confirmed against the
+        # authority's records at the next filing or amendment of the period, or recorded).
+        ids = (await session.scalars(sa.select(Company.id))).all()
+        await lock_company(session, *ids)
+        for company_id in ids:
+            company = await locked_company(session, company_id)
+            company.settings = written_from_copy(company.settings or {}, prepared.meta.created_at)
+        await scheduler.hold_unsent(session)
+        await session.commit()
     await asyncio.to_thread(_swap_roots, prepared)
     return modules, _apply_modules(modules)
 
@@ -1014,12 +1031,15 @@ def _start_failed(prepared: PreparedRecovery, exc: Exception):
 
 @asynccontextmanager
 async def _recovery_locks():
-    """Exclude connector work, then pause writes, for a coherent safety archive and restore."""
+    """Exclude connector work, then pause writes, for a coherent safety archive and restore;
+    once writes resume, the statutory operations the restore held are shown as unanswered."""
+    from celerp.compliance.scheduler import announce_unanswered
     from celerp.connectors.ownership import connector_maintenance_guard
     from celerp.services.backup_state import writes_paused
     async with connector_maintenance_guard():
         with writes_paused():
             yield
+        await announce_unanswered()
 
 
 @asynccontextmanager

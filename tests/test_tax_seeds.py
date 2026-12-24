@@ -5,6 +5,7 @@ clear default, a new line's tax is built one way everywhere, and an existing com
 on a code that has been replaced is found so it can be told."""
 from __future__ import annotations
 
+import datetime as dt
 import copy
 import inspect
 
@@ -13,6 +14,9 @@ import pytest
 from celerp import tax_regimes
 from celerp.localization import packs
 from celerp.tax_regimes import default_line_taxes, get_regime
+from test_helpers import line_snapshot, with_versions
+
+_DAY = dt.date(2026, 10, 1)  # the day a document charges its taxes on
 
 
 def _rows(country: str) -> dict[str, dict]:
@@ -88,8 +92,8 @@ def test_india_reduced_rate_follows_the_2025_slabs():
 @pytest.mark.real_packs
 def test_india_default_is_igst():
     taxes = get_regime("IN")["taxes"]
-    assert [t["code"] for t in default_line_taxes(taxes, "invoice", doc=None)] == ["IGST 18%"]
-    assert [t["code"] for t in default_line_taxes(taxes, "bill", doc=None)] == ["IGST 18%"]
+    assert [t["code"] for t in default_line_taxes(taxes, "invoice", _DAY, doc=None)] == ["IGST 18%"]
+    assert [t["code"] for t in default_line_taxes(taxes, "bill", _DAY, doc=None)] == ["IGST 18%"]
     rows = _rows("IN")
     assert not rows["CGST 9%"]["is_default"] and not rows["SGST 9%"]["is_default"]
     assert "CGST 9%" in rows["IGST 18%"]["description"] and "SGST 9%" in rows["IGST 18%"]["description"]
@@ -107,12 +111,13 @@ def test_ethiopia_seeds_current_law():
 
 @pytest.mark.real_packs
 def test_quebec_qst_is_not_compound_and_charges_on_the_price():
-    from celerp_docs.taxes import TaxApplication, compute_tax_amounts
+    from celerp.localization.taxcodes import LineTaxSnapshot
+    from celerp_docs.taxes import compute_tax_amounts
 
     rows = _rows("CA")
     qst = rows["QST 9.975%"]
     assert qst["is_compound"] is False
-    applied = [TaxApplication(code=r["name"], rate=r["rate"], order=r["default_order"], is_compound=r["is_compound"])
+    applied = [LineTaxSnapshot(code=r["name"], rate=r["rate"], order=r["default_order"], is_compound=r["is_compound"])
                for r in (rows["GST 5%"], qst)]
     amounts = compute_tax_amounts(applied, 1000.0, "CAD")
     assert 1000.0 + sum(a.amount for a in amounts) == pytest.approx(1149.75)
@@ -122,7 +127,7 @@ def test_quebec_qst_is_not_compound_and_charges_on_the_price():
 def test_malaysia_seeds_codes_in_force():
     rows = _rows("MY")
     assert "SST 6%" not in rows
-    assert [t["code"] for t in default_line_taxes(get_regime("MY")["taxes"], "invoice", doc=None)] == [
+    assert [t["code"] for t in default_line_taxes(get_regime("MY")["taxes"], "invoice", _DAY, doc=None)] == [
         "Sales Tax 10%"]
     assert rows["Sales Tax 10%"]["rate"] == 10.0 and rows["Sales Tax 10%"]["tax_type"] == "sales"
     assert rows["Sales Tax 5%"]["rate"] == 5.0 and not rows["Sales Tax 5%"]["is_default"]
@@ -167,12 +172,12 @@ def test_default_line_taxes_matches_the_scan_line():
     from celerp_docs import routes
 
     th = get_regime("TH")["taxes"]
-    assert default_line_taxes(th, "invoice", doc=None) == [
-        {"code": "VAT 7%", "rate": 7.0, "amount": 0, "order": 0, "is_compound": False, "label": ""}]
-    assert default_line_taxes(get_regime("IN")["taxes"], "bill", doc=None)[0]["code"] == "IGST 18%"
-    assert default_line_taxes(get_regime("ZZ")["taxes"], "invoice", doc=None) == []
-    assert default_line_taxes(get_regime("MY")["taxes"], "bill", doc=None) == []
-    assert default_line_taxes(get_regime("TH")["taxes"], None, doc={"doc_taxes": []})[0]["code"] == "VAT 7%"
+    assert default_line_taxes(th, "invoice", _DAY, doc=None) == [
+        line_snapshot("VAT 7%", 7.0, code_id="th-vat-7", category="standard")]
+    assert default_line_taxes(get_regime("IN")["taxes"], "bill", _DAY, doc=None)[0]["code"] == "IGST 18%"
+    assert default_line_taxes(get_regime("ZZ")["taxes"], "invoice", _DAY, doc=None) == []
+    assert default_line_taxes(get_regime("MY")["taxes"], "bill", _DAY, doc=None) == []
+    assert default_line_taxes(get_regime("TH")["taxes"], None, _DAY, doc={"doc_taxes": []})[0]["code"] == "VAT 7%"
     assert "line_taxes" in inspect.signature(routes._scan_doc_line).parameters
     assert '"is_compound": bool(' not in inspect.getsource(routes._scan_doc_line)
 
@@ -181,15 +186,15 @@ def test_a_new_line_takes_every_default_tax():
     """A company set up before IGST became the India default holds CGST 9% and SGST 9% both as
     defaults: a new line carries both (18%), never only the first. A zero-rate default adds
     nothing."""
-    before = [
+    before = with_versions([
         {"name": "CGST 9%", "rate": 9.0, "tax_type": "both", "is_default": True},
         {"name": "SGST 9%", "rate": 9.0, "tax_type": "both", "is_default": True},
         {"name": "Exempt", "rate": 0.0, "tax_type": "both", "is_default": True},
         {"name": "IGST 18%", "rate": 18.0, "tax_type": "both", "is_default": False},
-    ]
-    assert [(t["code"], t["rate"]) for t in default_line_taxes(before, "invoice", doc=None)] == [
+    ])
+    assert [(t["code"], t["rate"]) for t in default_line_taxes(before, "invoice", _DAY, doc=None)] == [
         ("CGST 9%", 9.0), ("SGST 9%", 9.0)]
-    assert [t["code"] for t in default_line_taxes(before, "bill", doc=None)] == ["CGST 9%", "SGST 9%"]
+    assert [t["code"] for t in default_line_taxes(before, "bill", _DAY, doc=None)] == ["CGST 9%", "SGST 9%"]
 
 
 _VAT = {"code": "VAT 7%", "rate": 7.0, "amount": 7.0, "order": 0, "is_compound": False, "label": ""}
@@ -210,16 +215,18 @@ def _money(doc_taxes: list[dict], lines: list[dict]) -> tuple[float, float]:
 
 def test_a_document_taxed_as_a_whole_keeps_its_taxation_on_a_new_line():
     """While a draft charges a tax as a whole, a new line takes the taxes its lines all carry,
-    copied whole with no amount, never a company default; None (the user sets it) when its lines
+    copied whole with no amount or base (the server computes both for the new line), never a
+    company default; None (the user sets it) when its lines
     differ or it has none. A stored value of another shape is no document tax."""
     th = get_regime("TH")["taxes"]
     compound = {**_LEVY, "order": 1, "is_compound": True, "amount": 5.25}
-    assert default_line_taxes(th, "invoice", doc=_draft([_VAT], [], [])) == []
-    assert default_line_taxes(th, "invoice", doc=_draft([_VAT], [compound], [compound])) == [{**compound, "amount": 0}]
-    assert default_line_taxes(th, "invoice", doc=_draft([_VAT])) is None
-    assert default_line_taxes(th, "invoice", doc=_draft([_LEVY], [_VAT], [])) is None
-    assert default_line_taxes(th, "invoice", doc=_draft([_LEVY], [_VAT], [{**_VAT, "is_compound": True}])) is None
-    assert default_line_taxes(th, "invoice", doc=_draft("7%", []))[0]["code"] == "VAT 7%"
+    stored = {**compound, "base": 105.0}
+    assert default_line_taxes(th, "invoice", _DAY, doc=_draft([_VAT], [], [])) == []
+    assert default_line_taxes(th, "invoice", _DAY, doc=_draft([_VAT], [stored], [stored])) == [{**compound, "amount": 0, "base": None}]
+    assert default_line_taxes(th, "invoice", _DAY, doc=_draft([_VAT])) is None
+    assert default_line_taxes(th, "invoice", _DAY, doc=_draft([_LEVY], [_VAT], [])) is None
+    assert default_line_taxes(th, "invoice", _DAY, doc=_draft([_LEVY], [_VAT], [{**_VAT, "is_compound": True}])) is None
+    assert default_line_taxes(th, "invoice", _DAY, doc=_draft("7%", []))[0]["code"] == "VAT 7%"
     with pytest.raises(TypeError):
         default_line_taxes(th, "invoice")
 
@@ -228,16 +235,16 @@ def test_a_line_left_for_the_user_leaves_the_next_line_to_the_user():
     """A line stored with its tax still to be set (None) has decided nothing: on a draft taxed as a
     whole, a new line next to it is left for the user too, never given no tax as if decided."""
     th = get_regime("TH")["taxes"]
-    assert default_line_taxes(th, "invoice", doc=_draft([_LEVY], None)) is None
-    assert default_line_taxes(th, "invoice", doc=_draft([_LEVY], None, None)) is None
-    assert default_line_taxes(th, "invoice", doc=_draft([_LEVY], None, [])) is None
+    assert default_line_taxes(th, "invoice", _DAY, doc=_draft([_LEVY], None)) is None
+    assert default_line_taxes(th, "invoice", _DAY, doc=_draft([_LEVY], None, None)) is None
+    assert default_line_taxes(th, "invoice", _DAY, doc=_draft([_LEVY], None, [])) is None
 
 
 def test_a_document_wide_levy_leaves_vat_on_a_line_added_next_to_it():
     """A draft with a $100 line taxed VAT 7% and a document-wide 5% levy: a $100 line added to it
     still takes VAT 7%, so VAT is $14, the levy $10 and the total $224 (not $217)."""
     th = get_regime("TH")["taxes"]
-    added = default_line_taxes(th, "invoice", doc=_draft([_LEVY], [_VAT]))
+    added = default_line_taxes(th, "invoice", _DAY, doc=_draft([_LEVY], [_VAT]))
     assert [t["code"] for t in added] == ["VAT 7%"]
     lines = [{"quantity": 1, "unit_price": 100.0, "taxes": [_VAT]}, {"quantity": 1, "unit_price": 100.0, "taxes": added}]
     assert _money([_LEVY], lines) == (24.0, 224.0)
@@ -251,7 +258,7 @@ def test_a_tax_changed_in_settings_is_never_added_to_a_draft_taxed_as_a_whole(ch
     its own: the document's VAT 7% covers it, $14, total $214 (not $222)."""
     th = [{**tax, **change} if tax["name"] == "VAT 7%" else tax for tax in get_regime("TH")["taxes"]]
     whole = [{**_VAT, "amount": 0}]
-    added = default_line_taxes(th, "invoice", doc=_draft(whole, []))
+    added = default_line_taxes(th, "invoice", _DAY, doc=_draft(whole, []))
     lines = [{"quantity": 1, "unit_price": 100.0, "taxes": []}, {"quantity": 1, "unit_price": 100.0, "taxes": added}]
     assert added == []
     assert _money(whole, lines) == (14.0, 214.0)
@@ -260,13 +267,13 @@ def test_a_tax_changed_in_settings_is_never_added_to_a_draft_taxed_as_a_whole(ch
 def test_a_new_line_takes_the_companys_calculation_order():
     """VAT 5% (order 0) and a compound 10% levy (order 1) listed levy first: a $100 line is taxed
     VAT $5 then levy $10.50, total $115.50 (not $115), whatever order the list is in."""
-    taxes = [
+    taxes = with_versions([
         {"name": "Levy 10%", "rate": 10.0, "tax_type": "both", "is_default": True, "is_compound": True,
          "default_order": 1},
         {"name": "VAT 5%", "rate": 5.0, "tax_type": "both", "is_default": True, "is_compound": False,
          "default_order": 0},
-    ]
-    line_taxes = default_line_taxes(taxes, "invoice", doc=None)
+    ])
+    line_taxes = default_line_taxes(taxes, "invoice", _DAY, doc=None)
     assert [(t["code"], t["order"]) for t in line_taxes] == [("Levy 10%", 1), ("VAT 5%", 0)]
     assert _money([], [{"quantity": 1, "unit_price": 100.0, "taxes": line_taxes}]) == (15.5, 115.5)
 
@@ -280,26 +287,29 @@ def _settings(sales: list[dict] | None = None, purchasing: list[dict] | None = N
     return settings
 
 
+# The rows old seeds wrote, as a tax list stores them (schema 2: dated versions, a withholding
+# code's rate positive with its category).
 _OLD_ET = [
-    {"name": "VAT 15%", "rate": 15.0, "tax_type": "both", "is_default": True, "is_compound": False},
-    {"name": "TOT 2%", "rate": 2.0, "tax_type": "sales", "is_default": False, "is_compound": False},
-    {"name": "TOT 10%", "rate": 10.0, "tax_type": "sales", "is_default": False, "is_compound": False},
-    {"name": "WHT 2%", "rate": -2.0, "tax_type": "purchase", "is_default": False, "is_compound": False},
+    {"name": "VAT 15%", "versions": [{"rate": 15.0}], "tax_type": "both", "is_default": True, "is_compound": False},
+    {"name": "TOT 2%", "versions": [{"rate": 2.0}], "tax_type": "sales", "is_default": False, "is_compound": False},
+    {"name": "TOT 10%", "versions": [{"rate": 10.0}], "tax_type": "sales", "is_default": False, "is_compound": False},
+    {"name": "WHT 2%", "versions": [{"rate": 2.0}], "tax_type": "purchase", "category": "withholding",
+     "withholding_point": "document", "is_default": False, "is_compound": False},
 ]
 _OLD_IN = [
-    {"name": "CGST 9%", "rate": 9.0, "tax_type": "both", "is_default": True, "is_compound": False},
-    {"name": "SGST 9%", "rate": 9.0, "tax_type": "both", "is_default": True, "is_compound": False},
-    {"name": "IGST 18%", "rate": 18.0, "tax_type": "both", "is_default": False, "is_compound": False},
+    {"name": "CGST 9%", "versions": [{"rate": 9.0}], "tax_type": "both", "is_default": True, "is_compound": False},
+    {"name": "SGST 9%", "versions": [{"rate": 9.0}], "tax_type": "both", "is_default": True, "is_compound": False},
+    {"name": "IGST 18%", "versions": [{"rate": 18.0}], "tax_type": "both", "is_default": False, "is_compound": False},
 ]
 
 
-# The retired rows core listed before the country packs carried them, as they stood then. The
-# packs must keep telling the same companies the same things (golden), and a company is told,
-# never changed.
+# The retired rows core listed before the country packs carried them, at pack schema 2 (a rate
+# in the stored sign, with its category). The packs must keep telling the same companies the
+# same things (golden), and a company is told, never changed.
 OLD_CORE_RETIRED = {
     "IN": [{"id": "in-default-2025", "match": "all",
             "rows": [{"name": "CGST 9%", "is_default": True}, {"name": "SGST 9%", "is_default": True}]}],
-    "ET": [{"id": "et-wht-2025", "match": "any", "currency": "ETB", "rows": [{"name": "WHT 2%", "rate": -2.0}]},
+    "ET": [{"id": "et-wht-2025", "match": "any", "currency": "ETB", "rows": [{"name": "WHT 2%", "rate": 2.0, "category": "withholding"}]},
            {"id": "et-tot-2025", "match": "any", "rows": [{"name": "TOT 2%"}, {"name": "TOT 10%"}]}],
     "CA": [{"id": "ca-qst-compound", "match": "any", "rows": [{"name": "QST 9.975%", "is_compound": True}]}],
     "MY": [{"id": "my-sst-6", "match": "any", "rows": [{"name": "SST 6%", "rate": 6.0}]}],
@@ -349,8 +359,10 @@ def test_retired_seed_rows_matches_old_seeds(old_retired):
     # Without a saved purchasing list the derived copy of the sales list is not read twice.
     assert [m["lists"] for m in retired_seed_rows(_settings([_OLD_ET[3]]))] == [{"sales"}]
     # Old Quebec compound QST and Malaysia SST 6%.
-    qst = {"name": "QST 9.975%", "rate": 9.975, "tax_type": "both", "is_default": False, "is_compound": True}
-    sst = {"name": "SST 6%", "rate": 6.0, "tax_type": "sales", "is_default": True, "is_compound": False}
+    qst = {"name": "QST 9.975%", "versions": [{"rate": 9.975}], "tax_type": "both", "is_default": False,
+           "is_compound": True}
+    sst = {"name": "SST 6%", "versions": [{"rate": 6.0}], "tax_type": "sales", "is_default": True,
+           "is_compound": False}
     assert {m["id"] for m in retired_seed_rows(_settings([qst, sst]))} == {"ca-qst-compound", "my-sst-6"}
     # A fixed row no longer matches: one default left, QST not compound.
     fixed = [{**_OLD_IN[0], "is_default": False}, _OLD_IN[1], _OLD_IN[2]]

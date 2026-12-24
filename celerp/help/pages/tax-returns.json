@@ -1,0 +1,49 @@
+{
+  "id": "core.tax-returns",
+  "title": "Prepare and file tax returns",
+  "summary": "Prepare and file the tax returns your compliance module gives, period by period.",
+  "keywords": ["tax return", "vat return", "gst return", "file return", "tax period", "amend return", "export return"],
+  "routes": ["/reports/tax-returns", "/reports/tax-returns/{rtype}/{period}", "/reports/tax-returns/{rtype}/{period}/export"],
+  "permission": "manage_accounting",
+  "order": 12,
+  "checked": "f3bf6045a4422c87d5d349744f4c37cdc324cc9cb0fb3c729a397364beb94261",
+  "steps": [
+    {
+      "text": "Open {reports} and choose {title}. {summary}",
+      "labels": {"reports": "page.reports", "title": "page.tax_returns", "summary": "tax_return.summary"},
+      "image": "img/tax-returns-1.webp",
+      "capture": {"route": "/reports/tax-returns", "selector": "main", "actions": [], "evidence": ["{reports}", "{title}", "{summary}"]}
+    },
+    {
+      "text": "Open a period and click {prepare}: the period's issued documents are summed into the return's boxes and the figures are recorded. Click a box to see the lines behind it.",
+      "labels": {"prepare": "tax_return.btn_prepare"},
+      "image": "img/tax-returns-2.webp",
+      "capture": {"route": "/reports/tax-returns?status=prepared", "selector": "main", "actions": [{"click": "main a[href^=\"/reports/tax-returns/\"]"}], "evidence": ["{prepare}"]}
+    },
+    {
+      "text": "{unclassified} lists lines that carry tax with no tax code. Tick them, then {classify} them with a code or {exclude} them with a reason. {unmark} undoes either until the return is filed. The documents themselves are not changed.",
+      "labels": {"unclassified": "tax_return.unclassified_title", "classify": "tax_return.btn_classify", "exclude": "tax_return.btn_exclude", "unmark": "tax_return.btn_unmark"},
+      "image": "img/tax-returns-3.webp",
+      "capture": {"route": "/reports/tax-returns?status=prepared", "selector": "div:has(> #tax-return-unclassified)", "actions": [{"click": "main a[href^=\"/reports/tax-returns/\"]"}, {"click": "#tax-return-unclassified .bulk-select"}, {"click": "#tax-return-excluded .bulk-select"}], "evidence": ["{unclassified}", "#tax-return-unclassified .bulk-select:checked", "#tax-return-excluded .bulk-select:checked"]}
+    },
+    {
+      "text": "Once the period has ended, click {file} to record the figures as submitted. The books lock through the period end, and filing cannot be undone.",
+      "labels": {"file": "tax_return.btn_file"},
+      "image": "img/tax-returns-4.webp",
+      "capture": {"route": "/reports/tax-returns?status=prepared", "selector": "main", "actions": [{"click": "main a[href^=\"/reports/tax-returns/\"]"}], "evidence": ["{file}"]}
+    },
+    {
+      "text": "To correct a filed return, click {prepare} after the change, then {amend} with the reason; the filed figures stay on record.",
+      "labels": {"prepare": "tax_return.btn_prepare", "amend": "tax_return.btn_amend"},
+      "image": "img/tax-returns-5.webp",
+      "capture": {"route": "/reports/tax-returns?status=filed", "selector": "main", "actions": [{"click": "main a[href^=\"/reports/tax-returns/\"]"}], "evidence": ["{prepare}", "{amend}"]}
+    },
+    {
+      "text": "{export} downloads the return in the file format your compliance module writes for the tax authority.",
+      "labels": {"export": "btn.export"},
+      "image": "img/tax-returns-6.webp",
+      "capture": {"route": "/reports/tax-returns?status=prepared", "selector": "main", "actions": [{"click": "main a[href^=\"/reports/tax-returns/\"]"}], "evidence": ["{export}"]}
+    }
+  ],
+  "related": ["core.settings-tax-compliance", "core.settings-withholding-corrections"]
+}

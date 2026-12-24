@@ -50,6 +50,9 @@ USER_ACTION_EXCLUSIONS: dict[str, str] = {
     "no_company": "Serves a login that has no company left; the assistant runs inside a company, so "
                   "it is never there to take this step.",
     "installation": "Restarts the server, which stops the assistant before it can record what happened.",
+    "authority_statement": "Records the taxpayer's own statement about the compliance module it runs (an "
+                           "approved baseline, a classification, a submission or an authorization), "
+                           "which the tax authority holds the taxpayer to; a person records it.",
     "assistant": "The assistant's own controls and chat plumbing: confirming, dismissing, rerunning or "
                  "stopping its proposals and runs, starting or deleting a conversation, attachments; "
                  "as tools they would let it approve its own proposals or erase the conversation it runs in.",

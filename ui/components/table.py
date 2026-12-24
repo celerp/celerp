@@ -1081,6 +1081,7 @@ def editable_cell(
     searchable: bool = False,
     opened: str | None = None,
     opened_version: int | None = None,
+    include: str = "",
     extra_vals: dict | None = None,
 ) -> FT:
     """Table cell in edit mode. Fires HTMX PATCH on blur/change, swaps itself back to display_cell.
@@ -1098,6 +1099,8 @@ def editable_cell(
                read against it).
     opened_version: the item version the editor opened on, sent back beside ``opened`` (a cost
                cell's save is refused once the item has moved).
+    include:   a selector of more inputs the save sends beside the value (a list cell sends the
+               fingerprint of the list its table rendered).
     extra_vals: fields saved together with the value (the sell unit a quantity is given in)."""
     # Grey hint for empty inputs (e.g. a reorder suggestion). Kept separate from `value`
     # so it can never be saved: HTML placeholder is shown only while the input is empty and
@@ -1116,7 +1119,8 @@ def editable_cell(
     vals = {**({} if opened is None else {"opened": opened}),
             **({} if opened is None or opened_version is None else {"opened_version": opened_version}),
             **(extra_vals or {})}
-    swap = dict(hx_patch=patch_url, hx_target="closest td", hx_swap="outerHTML", hx_include="this",
+    swap = dict(hx_patch=patch_url, hx_target="closest td", hx_swap="outerHTML",
+                hx_include=f"this,{include}" if include else "this",
                 **({"hx_vals": json.dumps(vals)} if vals else {}))
     # Apply label_map to options for selects; a (value, label) option already has its label.
     if options is not None and label_map:

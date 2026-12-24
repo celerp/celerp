@@ -12,6 +12,7 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import text
 
+from celerp.modules.boundary import CompanyBusy
 from company_backup_support import company, member, owner, token
 from migration_support import OWNER_EMAIL, auth, count, maker, real_client, real_engine  # noqa: F401
 
@@ -205,17 +206,21 @@ async def test_two_logins_without_a_company_cannot_both_start_one_without_the_re
                                                                                     monkeypatch):
     from celerp.routers import auth as auth_router
     await _orphans(real_engine)
-    # The second start waits on the sign-in place, so it never reaches the meeting point; a short
-    # hold keeps the first's transaction well inside the second's lock timeout on a loaded machine.
+    # The second start waits on the sign-in place, so it never reaches the meeting point.
     _meet_after(monkeypatch, auth_router, "provision_additional_company", wait=0.1)
     with _direct_mode():
-        results = await asyncio.gather(*(
-            real_client.post("/auth/start-company", json={
-                "email": email, "password": PASSWORD, "company_name": f"{email} Ltd"})
-            for email in (MEMBER_EMAIL, SECOND_EMAIL)))
-
-    assert sorted(r.status_code for r in results) == [200, 409], [r.text for r in results]
-    assert [r.json()["detail"] for r in results if r.status_code == 409] == ["direct_connection_limit"]
+        start = {email: {"email": email, "password": PASSWORD, "company_name": f"{email} Ltd"}
+                 for email in (MEMBER_EMAIL, SECOND_EMAIL)}
+        results = await asyncio.gather(*(real_client.post("/auth/start-company", json=body)
+                                         for body in start.values()))
+        assert sorted(r.status_code for r in results) == [200, 409], [r.text for r in results]
+        # While the first start saves its company the second waits on the place; past the request
+        # lock timeout (a loaded machine) it is refused as busy instead, to try again.
+        refused = next(r for r in results if r.status_code == 409)
+        assert refused.json()["detail"] in ("direct_connection_limit", CompanyBusy().detail), refused.text
+        # Tried again once the first has its company, it is refused for the place itself.
+        again = await real_client.post("/auth/start-company", json=list(start.values())[results.index(refused)])
+    assert (again.status_code, again.json()["detail"]) == (409, "direct_connection_limit"), again.text
     assert await count(real_engine, "companies") == 1
     assert len(await _signed_in(real_engine)) == 1
 

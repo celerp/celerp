@@ -53,6 +53,21 @@ def _stored(sync_url: str) -> dict[str, str]:
                      {"k": list(NOTES)}))
 
 
+# How each NOTES title with no text form is stored: as the escape it was written with.
+KEPT = {"nul": '"title": "a\\u0000b"', "lone": '"title": "\\ud83d"'}
+
+
+def _noted(stored: dict[str, str]) -> dict[str, dict]:
+    """Each NOTES company's noted fields as read back; the upgrade adds settings of its own
+    (the tax codes upgrade) beside them."""
+    return {k: {f: json.loads(v).get(f) for f in NOTES[k]} for k, v in stored.items()}
+
+
+def _kept(stored: dict[str, str]) -> bool:
+    """Every title with no text form still stored as the escape it was written with."""
+    return all(fragment in stored[k] for k, fragment in KEPT.items())
+
+
 def _arrow(sync_url: str) -> dict[str, tuple]:
     """What ->> 'title' gives on each NOTES company: its text, or the first line of PostgreSQL's refusal."""
     out = {}
@@ -180,13 +195,13 @@ def test_u4v5w6x7y8z9_rewrites_escapes_on_every_encoding(encoding, start):
         _migrate(async_url)
 
         after = _stored(sync_url)
-        assert {k: json.loads(v) for k, v in after.items()} == NOTES
-        assert after["thai"] == dump_json(NOTES["thai"])
-        assert after["nul"] == before["nul"] == '{"title": "a\\u0000b"}'
-        assert after["lone"] == before["lone"] == '{"title": "\\ud83d"}'
-        assert after["mixed"] == '{"title": "%s", "body": "\\ud83d"}' % THAI
-        assert _sql(sync_url, "SELECT CAST(settings AS text) FROM companies WHERE slug = 'demo'") == [
-            (dump_json({"company_address": THAI}),)]
+        assert _noted(after) == NOTES
+        assert dump_json(NOTES["thai"])[1:-1] in after["thai"]
+        assert (before["nul"], before["lone"]) == ('{"title": "a\\u0000b"}', '{"title": "\\ud83d"}')
+        assert _kept(after)
+        assert '"title": "%s", "body": "\\ud83d"' % THAI in after["mixed"]
+        [(demo,)] = _sql(sync_url, "SELECT CAST(settings AS text) FROM companies WHERE slug = 'demo'")
+        assert dump_json({"company_address": THAI})[1:-1] in demo
         assert {k: arrow[k] for k in ("nul", "lone")} == {k: _arrow(sync_url)[k] for k in ("nul", "lone")}
         assert _sql(sync_url, "SELECT version_num FROM alembic_version") == [(head_rev(),)]
 
@@ -279,7 +294,7 @@ async def test_get_docs_reads_every_row_after_u4v5w6x7y8z9(encoded_db, real_engi
     for key, state, contact in (("doc:escaped", doc, "contact_name"), ("list:escaped", lst, "customer")):
         assert (got[key]["ref_id"], got[key][contact]) == (state["ref_id"], state["contact_name"])
     after = _stored(sync_url)
-    assert (after["nul"], after["lone"]) == (before["nul"], before["lone"])
+    assert _kept(before) and _kept(after)
     assert {k: arrow[k] for k in ("nul", "lone")} == {k: _arrow(sync_url)[k] for k in ("nul", "lone")}
     assert _arrow(sync_url)["thai"] == ("ok", THAI)
 

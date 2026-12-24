@@ -414,7 +414,8 @@ async def _charge_open_elsewhere(session, company_id, row) -> str | None:
 
 async def _attempted(session, company_id, row, payload: dict, answer, *, retry: bool) -> bool:
     """Record Cloud's answer to an attempt request; True when it queued a cancel to reconcile:
-    a refused first request stops collection, a refused retry of one whose first answer was lost
+    a refused first request stops collection (the company told to collect by hand while the
+    invoice owes, as no later pass asks it again), a refused retry of one whose first answer was lost
     never does (that first request may have charged), it is cancelled at Cloud instead."""
     current = row.state.get("collection") or {}
     if current.get("attempt_number") != payload["attempt_number"] or current.get("state") != "pending":
@@ -432,7 +433,10 @@ async def _attempted(session, company_id, row, payload: dict, answer, *, retry: 
     if retry:
         await collection.set_attempt(session, company_id, row, {"cancel": "queued", "reason": refusal})
         return True
-    await collection.set_attempt(session, company_id, row, {"state": "stopped", "reason": refusal})
+    if collection.is_open(row.state):
+        await collection.stop_for_hand(session, company_id, row, refusal)
+    else:
+        await collection.set_attempt(session, company_id, row, {"state": "stopped", "reason": refusal})
     return False
 
 
