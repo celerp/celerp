@@ -8,13 +8,13 @@ import math
 import re
 
 from fasthtml.common import *
-from ui.i18n import item_status_label, sentence, t, t_or, field_label
+from ui.i18n import refusal_text, sentence, t, t_or, field_label
 from ui.components.encode import call, EVENT, html_response, js_value, safe_url, THIS
 from ui.components.attrs import tip_attrs
 from ui.components.icons import icon
 from celerp.services.field_schema import MIXED_VALUE
 from celerp.services.line_measures import splitting_allowed
-from celerp.services.lot_origin import MAKE_AVAILABLE_FROM, expirable
+from celerp.services.lot_origin import expire_refusal, make_available_refusal
 from celerp.services.units import plain_number
 # Canonical definitions live with the shared document renderer; re-exported
 # here for the UI's many call sites. EMPTY is the canonical empty-value
@@ -206,16 +206,13 @@ def even_rows(count: int) -> dict:
                      f"--cols-768:{int(cols(4))};--cols-480:{int(cols(2))}"}
 
 
-def _bulk_refusals(row: dict, status: str) -> dict:
-    """The row checkbox's data-refuse-<action> attributes (INV-031): for each bulk action whose
-    rule refuses the lot, the reason that action's own check gives. Make Available takes the
-    statuses MAKE_AVAILABLE_FROM names, Expire the lots ``expirable`` admits."""
-    label = item_status_label(status)
-    return {
-        "data_refuse_make_available": None if status in MAKE_AVAILABLE_FROM
-        else t("inventory.err_make_available_not_draft", status=label),
-        "data_refuse_expire": None if expirable(row) else t("inventory.err_expire_not_on_hand", status=label),
-    }
+def _bulk_refusals(row: dict) -> dict:
+    """The inventory row checkbox's data-refuse-<action> attributes (INV-031): for each bulk
+    action that refuses the lot, the message that action's own check gives (make_available_refusal,
+    expire_refusal), in the reader's words."""
+    ref = row.get("id") or row.get("entity_id") or ""
+    refusals = {"make_available": make_available_refusal(row), "expire": expire_refusal(row, ref)}
+    return {f"data_refuse_{action}": refusal_text(why) if why else None for action, why in refusals.items()}
 
 
 # Colors supported by status_cards (maps to CSS modifier class)
@@ -1619,7 +1616,7 @@ def data_row(
                  data_splitting=None if splitting_allowed(row) else "off",
                  # Why an inventory bulk action cannot take this lot (INV-031), by the rule the
                  # action's own check applies; the bulk menu disables the action and shows the reason.
-                 **(_bulk_refusals(row, status_val) if entity_type == "inventory" else {}),
+                 **(_bulk_refusals(row) if entity_type == "inventory" else {}),
                  disabled=row_read_only,
            ), cls="col-checkbox")] if show_checkboxes else []
     row_cls = "data-row data-row--inactive" if status_val in INACTIVE_ITEM_STATUSES else "data-row"

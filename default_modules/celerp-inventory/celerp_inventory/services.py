@@ -52,6 +52,7 @@ from celerp.services.company_lock import holds_company_lock, lock_company, lock_
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.lot_origin import (
     DELETED,
+    RESTORE_ONLY,
     book_lot_value,
     is_deleted,
     place_company_stock,
@@ -4419,8 +4420,7 @@ async def _merge_category_schemas(session: AsyncSession, company_id, incoming: d
     return added
 
 
-# The only way out of Deleted.
-RESTORE_ONLY = refusal("inventory.err_restore_only", "A deleted item comes back only through Restore, as a draft.")
+
 
 # Why stock that has left the books cannot come back through a status edit or take a quantity
 # adjustment, by the status it left them in; each names the action that undoes it, so that

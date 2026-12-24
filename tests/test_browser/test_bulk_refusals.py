@@ -45,7 +45,7 @@ def test_expire_is_disabled_with_its_reason_while_an_expired_lot_is_ticked(page,
     page.locator(f'.row-select[value="{ids["expired"]}"]').check()
     expect(_option(page, "expire")).to_be_disabled()
     reason = _option(page, "expire").get_attribute("title")
-    assert reason and "Expired" in reason, reason
+    assert reason and "expired" in reason.lower(), reason
     expect(page.locator("#bulk-action-hint")).to_be_visible()
     expect(page.locator("#bulk-action-hint")).to_contain_text(reason)
     page.locator(f'.row-select[value="{ids["expired"]}"]').uncheck()

@@ -12,9 +12,9 @@ import pytest
 from fastapi import HTTPException
 from fasthtml.common import to_xml
 
-from celerp.services.lot_origin import MAKE_AVAILABLE_FROM, expirable
+from celerp.services.lot_origin import expirable
 from test_helpers import perm_setup
-from ui.i18n import item_status_label, t
+from ui.i18n import item_status_label, refusal_text, t
 
 _STATES = [
     {"status": "available"},
@@ -26,6 +26,7 @@ _STATES = [
     {"status": "reserved"},
     {"status": "memo_out"},
     {"status": "available", "status_doc_id": "doc:X"},
+    {"status": "reserved", "status_doc_id": "doc:INV-7", "status_doc_number": "INV-7"},
     {"status": "archived", "inventory_on_books": True},
     {"status": "archived"},
     {"status": "expired", "inventory_on_books": True},
@@ -43,20 +44,29 @@ def _lock_returning(monkeypatch, state: dict):
     return routes
 
 
-async def _passes(check, *args) -> bool:
+async def _refused(check, *args) -> str | None:
+    """The reason a server check gives, in the user's words, or None when it lets the lot through."""
     try:
         await check(*args)
-    except HTTPException:
-        return False
-    return True
+    except HTTPException as e:
+        return refusal_text(e.detail)
+    return None
 
 
 @pytest.mark.parametrize("state", _STATES, ids=lambda s: "-".join(f"{k}={v}" for k, v in s.items()))
-async def test_the_menu_rule_is_the_rule_the_actions_check(monkeypatch, state):
+async def test_the_menu_gives_the_reason_the_actions_check_gives(monkeypatch, state):
+    """The bulk menu refuses a lot exactly when the action's own check does, with its message.
+    The one difference: Expire skips a lot already expired (nothing to do, no error), and the
+    menu disables it there."""
     routes = _lock_returning(monkeypatch, state)
-    assert await _passes(routes.assert_expirable, None, "c", "item:1") is expirable(state)
-    assert await _passes(routes.assert_make_available_allowed, None, "c", "item:1") is (
-        state["status"] in MAKE_AVAILABLE_FROM)
+    box = _checkbox(state)
+    expire = await _refused(routes.assert_expirable, None, "c", "item:1")
+    if state["status"] == "expired" and expire is None:
+        assert box.get("data-refuse-expire")
+    else:
+        assert box.get("data-refuse-expire") == expire
+    assert box.get("data-refuse-make-available") == await _refused(
+        routes.assert_make_available_allowed, None, "c", "item:1")
 
 
 def test_an_expired_lot_is_not_expired_again():
@@ -73,24 +83,24 @@ def _checkbox(row: dict, entity_type: str = "inventory"):
     return BeautifulSoup(html, "html.parser").select_one("input.row-select")
 
 
+def test_each_row_says_which_bulk_actions_it_refuses_and_why():
+    expired = _checkbox({"status": "expired", "inventory_on_books": True})
+    assert expired["data-refuse-expire"] == t("inventory.err_expire_not_on_hand", status="expired")
+    assert expired["data-refuse-make-available"] == t("inventory.err_make_available_not_draft",
+                                                      status=item_status_label("expired"))
+    available = _checkbox({"status": "available"})
+    assert not available.has_attr("data-refuse-expire")
+    assert not available.has_attr("data-refuse-make-available")
+    draft = _checkbox({"status": "draft"})
+    assert draft.has_attr("data-refuse-expire") and not draft.has_attr("data-refuse-make-available")
+
+
 def test_only_an_inventory_row_carries_bulk_refusals():
     """A contacts list ticks its rows too, but the inventory bulk actions are not its own."""
     contact = _checkbox({"status": "draft"}, entity_type="customers")
     assert contact is not None
     assert not [a for a in contact.attrs if a.startswith("data-refuse-")], contact.attrs
     assert _checkbox({"status": "draft"}).has_attr("data-refuse-expire")
-
-
-def test_each_row_says_which_bulk_actions_it_refuses_and_why():
-    expired = _checkbox({"status": "expired", "inventory_on_books": True})
-    label = item_status_label("expired")
-    assert expired["data-refuse-expire"] == t("inventory.err_expire_not_on_hand", status=label)
-    assert expired["data-refuse-make-available"] == t("inventory.err_make_available_not_draft", status=label)
-    available = _checkbox({"status": "available"})
-    assert not available.has_attr("data-refuse-expire")
-    assert not available.has_attr("data-refuse-make-available")
-    draft = _checkbox({"status": "draft"})
-    assert draft.has_attr("data-refuse-expire") and not draft.has_attr("data-refuse-make-available")
 
 
 async def test_expiring_an_expired_lot_is_refused_with_the_reason_the_menu_shows(client, session):

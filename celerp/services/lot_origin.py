@@ -151,11 +151,52 @@ def document_held(state: dict | None) -> bool:
     return bool(s.get("status_doc_id")) or str(s.get("status") or "").lower() in DOCUMENT_HELD_STATUSES
 
 
-def expirable(state: dict | None) -> bool:
-    """Whether Expire takes a lot (INV-031): stock still on the books (in_stock), held by no
-    document, and not expired already. The Expire action and the bulk menu both read it."""
+# The only way out of Deleted.
+RESTORE_ONLY = refusal("inventory.err_restore_only", "A deleted item comes back only through Restore, as a draft.")
+
+
+def held_refusal(state: dict | None, status: str) -> dict | None:
+    """Goods a document holds (document_held) are settled by that document: released, returned,
+    converted or closed there. The refusal of any change to ``status`` while it holds them,
+    naming the document, or None when none does."""
     s = state or {}
-    return in_stock(s) and not document_held(s) and str(s.get("status") or "").lower() != "expired"
+    if not document_held(s):
+        return None
+    holder = s.get("status_doc_number") or s.get("status_doc_id") or "that holds it"
+    return refusal(
+        "inventory.err_held_by_document",
+        f"This item is held by document {holder}; resolve the document first (release or return the goods, "
+        f"or convert the document), then its status can change to {status}.", doc=holder, lot_status=status)
+
+
+def make_available_refusal(state: dict | None):
+    """Why Make Available refuses a lot (INV-031), or None: it takes MAKE_AVAILABLE_FROM; a
+    deleted lot comes back only through Restore."""
+    from ui.i18n import item_status_label, t
+    status = str((state or {}).get("status") or "").lower()
+    if status in MAKE_AVAILABLE_FROM:
+        return None
+    if status == DELETED:
+        return RESTORE_ONLY
+    return t("inventory.err_make_available_not_draft", status=item_status_label(status))
+
+
+def expire_refusal(state: dict | None, ref: str = ""):
+    """Why Expire refuses a lot (INV-031), or None: a draft or deleted lot is not stock
+    (draft_refusal), goods a document holds wait for it (held_refusal), and only stock still
+    on the books, not expired already, can be expired."""
+    from ui.i18n import t
+    s = state or {}
+    if detail := draft_refusal(s, ref) or held_refusal(s, "expired"):
+        return detail
+    if in_stock(s) and str(s.get("status") or "").lower() != "expired":
+        return None
+    return t("inventory.err_expire_not_on_hand", status=s.get("status") or "unknown")
+
+
+def expirable(state: dict | None) -> bool:
+    """Whether Expire takes a lot (INV-031): expire_refusal finds nothing against it."""
+    return expire_refusal(state) is None
 
 
 def ready_to_ship(state: dict | None) -> bool:
@@ -431,24 +472,36 @@ def is_deleted(state: dict) -> bool:
     return str(state.get("status") or "").lower() == DELETED
 
 
+def deleted_refusal(state: dict, ref: str = "") -> dict | None:
+    """The refusal for using a deleted item, naming the fix, or None when it is not deleted.
+    Names the item by its SKU, or by ``ref`` (its id) when it has none."""
+    if not is_deleted(state):
+        return None
+    sku = state.get("sku") or ref or state.get("entity_id") or ""
+    return refusal("item.deleted", f"{sku} was deleted: restore it from the Deleted list to use it.", sku=sku)
+
+
+def draft_refusal(state: dict, ref: str = "") -> dict | None:
+    """The refusal for moving a draft lot: a draft is not stock until it is made available. A
+    deleted lot is refused as deleted (deleted_refusal). None for any other lot."""
+    if deleted := deleted_refusal(state, ref):
+        return deleted
+    if not is_draft(state):
+        return None
+    sku = state.get("sku") or ref or state.get("entity_id") or ""
+    return refusal("item.draft", f"{sku} is a draft, not stock yet: make it available first.", sku=sku)
+
+
 def refuse_deleted(state: dict, ref: str = "") -> None:
-    """The one refusal for using a deleted item (409), naming the fix. Names the item by
-    its SKU, or by ``ref`` (its id) when it has none."""
-    if is_deleted(state):
-        sku = state.get("sku") or ref or state.get("entity_id") or ""
-        raise HTTPException(status_code=409, detail=refusal(
-            "item.deleted", f"{sku} was deleted: restore it from the Deleted list to use it.", sku=sku))
+    """The one refusal for using a deleted item (409): deleted_refusal."""
+    if detail := deleted_refusal(state, ref):
+        raise HTTPException(status_code=409, detail=detail)
 
 
 def refuse_draft(state: dict, ref: str = "") -> None:
-    """The one refusal for moving a draft lot (409): a draft is not stock until it is made
-    available. Names the lot by its SKU, or by ``ref`` (its id) when it has none. A
-    deleted lot is refused as deleted (refuse_deleted)."""
-    refuse_deleted(state, ref)
-    if is_draft(state):
-        sku = state.get("sku") or ref or state.get("entity_id") or ""
-        raise HTTPException(status_code=409, detail=refusal(
-            "item.draft", f"{sku} is a draft, not stock yet: make it available first.", sku=sku))
+    """The one refusal for moving a draft or deleted lot (409): draft_refusal."""
+    if detail := draft_refusal(state, ref):
+        raise HTTPException(status_code=409, detail=detail)
 
 
 # Item events that author a lot without moving it: none of them means the item has
