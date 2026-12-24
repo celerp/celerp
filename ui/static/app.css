@@ -523,6 +523,8 @@ a:hover { text-decoration: underline; }
 /* Free text that can run long (an asset's name) wraps at a readable measure instead of
    pushing every column after it out of view. */
 .data-table td.cell--text { white-space: normal; overflow-wrap: break-word; max-width: 32ch; }
+/* A code that names a record (its SKU, barcode) reads whole on one line (INV-035). */
+.data-table td:is([data-col="sku"], [data-col="barcode"]) { white-space: nowrap; }
 /* A sentence (what happened, why, what to do) wraps at a readable measure, breaking a long
    reference or an unspaced script anywhere, so the columns after it stay in view. */
 .data-table td.cell--note { white-space: normal; overflow-wrap: anywhere; max-width: 60ch; }
@@ -4234,7 +4236,7 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 .list-toolbar .page-search-wrap, .list-toolbar .search-input { width: 100%; }
 @media (max-width: 1100px) { .list-toolbar .filter-field--wide { flex-basis: 220px; } }
 @media (max-width: 768px) {
-  .list-toolbar { margin-inline: -15px; }
+  /* The box keeps the page's edges, lined up with the cards above it and the table under it (INV-035). */
   .list-toolbar > .list-filters { flex-basis: 100%; margin-inline: 0; }
   .list-toolbar .filter-field--wide { flex-basis: 100%; }
   /* More filters opens across the row, not off the side of it. */
