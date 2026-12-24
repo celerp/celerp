@@ -8450,6 +8450,8 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
                   href=safe_url(doc_href(doc["original_doc_id"])), cls="table-link") if original else None)
         facts = [fact(t("doc.original_label", doc_type=doc_type_label((original or {}).get("doc_type", ""))) if original
                       else t("doc.original_document"), orig), fact(t("doc.issue_date"), issue),
+                 # Why the credit was given; documents carry no reason field yet, so it reads Not set.
+                 fact(t("label.reason"), doc.get("reason")),
                  fact(t("th.total"), total, mirror="doc-total"), fact(t("doc.unapplied"), money(outstanding), key=True, mirror="doc-outstanding")]
     elif doc_type == "purchase_order":
         facts = [fact(t("label.reference"), ref), fact(t("doc.order_date"), issue),

@@ -14,7 +14,7 @@ pytestmark = pytest.mark.browser
 _TYPES = ("quotation", "invoice", "memo", "credit_note", "purchase_order", "bill", "debit_note",
           "consignment_in")
 _FACTS = {"quotation": 6, "invoice": 6, "bill": 6, "memo": 5, "consignment_in": 5,
-          "credit_note": 4, "debit_note": 4, "purchase_order": 5}
+          "credit_note": 5, "debit_note": 5, "purchase_order": 5}
 
 
 def _doc(api, doc_type: str, state: str) -> str:
