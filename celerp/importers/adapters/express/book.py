@@ -37,7 +37,7 @@ from celerp.importers.adapters.exports.book import (
 )
 from celerp.importers.adapters.exports.ledger import GENERAL_JOURNAL
 from celerp.importers.adapters.express import mapping
-from celerp.services.money import round_money
+from celerp.services.money import money_net, money_total, round_money
 from ui.i18n import t
 
 SOURCE_SYSTEM = "express"
@@ -182,7 +182,7 @@ class _Reader:
         for r in rows:
             quantity, value = r["LOCBAL"] or ZERO, r["LOCVAL"] or ZERO
             totals[r["STKCOD"]][0] += quantity
-            totals[r["STKCOD"]][1] += value
+            totals[r["STKCOD"]][1] = money_total((totals[r["STKCOD"]][1], value))
             key = f"{r['STKCOD']}|{r['LOCCOD']}"
             # Stock held away from the main location is kept under this key beside the items' own
             # codes: an item coded the same would have the one's stock taken for the other's.
@@ -237,8 +237,8 @@ class _Reader:
         # The VAT register's figures for each document, over all its rows.
         registered: dict[str, list[Decimal]] = defaultdict(lambda: [ZERO, ZERO])
         for r in self.rows("ISVAT"):
-            registered[r["DOCNUM"]][0] += r["AMT01"] or ZERO
-            registered[r["DOCNUM"]][1] += r["VAT01"] or ZERO
+            held = registered[r["DOCNUM"]]
+            held[:] = money_total((held[0], r["AMT01"] or ZERO)), money_total((held[1], r["VAT01"] or ZERO))
         for table, code, letter, parties in (("ARTRN", "CUSCOD", "S", "ARMAS"), ("APTRN", "SUPCOD", "P", "APMAS")):
             for r in self.rows(table):
                 found = mapping.DOC_TYPES.get((table, r["RECTYP"]))
@@ -271,7 +271,7 @@ class _Reader:
                 account = self.line_account(j) if cards.get(number) else ""
                 lines = [self.line(number, c, account) for c in sorted(cards.get(number, []), key=_sequence)]
                 if lines:
-                    _agree(number, f"{table}.TOTAL", subtotal, "STCRD.TRNVAL", sum((ln.net for ln in lines), ZERO))
+                    _agree(number, f"{table}.TOTAL", subtotal, "STCRD.TRNVAL", money_total(ln.net for ln in lines))
                 steps.spread_taxes(lines, {self._tax_code(): tax} if tax else {}, BASE)
                 book.documents[key] = Document(
                     key=key, number=number, doc_type=doc_type, source_type=source, contact=contact,
@@ -368,8 +368,8 @@ class _Reader:
         moved: dict[int, dict[str, Decimal]] = defaultdict(lambda: defaultdict(lambda: ZERO))
         for r in self.keyed("GLBAL", ("ACCNUM", "DEPCOD", "JOBCOD"), ("ACCNUM",)):
             acc = r["ACCNUM"]
-            opening[acc] += (r["BEGLY"] or ZERO) + (r["DEBITCLS"] or ZERO) - (r["CREDITCLS"] or ZERO) + sum(
-                ((r[f"DEBIT{n}LY"] or ZERO) - (r[f"CREDIT{n}LY"] or ZERO) for n in mapping.PERIODS), ZERO)
+            opening[acc] = money_total((opening[acc], r["BEGLY"] or ZERO, money_net(r["DEBITCLS"] or ZERO, r["CREDITCLS"] or ZERO), *(
+                money_net(r[f"DEBIT{n}LY"] or ZERO, r[f"CREDIT{n}LY"] or ZERO) for n in mapping.PERIODS)))
             for n in mapping.PERIODS:
                 change = (r[f"DEBIT{n}"] or ZERO) - (r[f"CREDIT{n}"] or ZERO)
                 if change:

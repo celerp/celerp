@@ -666,7 +666,7 @@ def _split_parts(entity_id: str, held_state: dict, new_qty, data: dict, origins:
             return origin.label
         carve = carve_cost(running, before - after, currency)
         if carve.part_goods is not None and (
-                origin.goods is None or abs(float(origin.goods) - carve.part_goods) > 1e-9):
+                origin.goods is None or abs(money_net(origin.goods, carve.part_goods)) > Decimal("1e-9")):
             return origin.label
         parts.append(_Part(d["child_id"], before, before - after))
         held = after
@@ -965,7 +965,7 @@ class _ShortageMove:
     kind: str
     ref: str
     origin: str | None
-    delta: float
+    delta: Decimal
     destination: dict | None
     inventory: dict | None
     count_lines: list[dict] | None = None
@@ -994,14 +994,14 @@ async def _shortage_moves(session: AsyncSession, company_id, entity_id: str, sta
             entries = [e for row in rows if (row.state or {}).get("status") == "posted"
                        for e in row.state.get("entries") or []]
             code = split_party_key(origin)[0]
-            debits = [e for e in entries if float(e.get("debit") or 0) > 0
+            debits = [e for e in entries if to_decimal(e.get("debit")) > 0
                       and AccountRole.STOCK_SHRINKAGE.value in (e.get("account_roles") or [])]
-            credits = [e for e in entries if float(e.get("credit") or 0) > 0 and e.get("account") == code]
+            credits = [e for e in entries if to_decimal(e.get("credit")) > 0 and e.get("account") == code]
             if not debits or not credits:
                 raise _history_refusal(lot_label(state, entity_id), shortage.label, holds)
             destination, inventory = ({k: v for k, v in line.items() if k not in SIDES}
                                       for line in (debits[0], credits[0]))
-        moves.append(_ShortageMove(shortage.kind, shortage.ref, origin, float(share), destination, inventory))
+        moves.append(_ShortageMove(shortage.kind, shortage.ref, origin, share, destination, inventory))
     return moves
 
 
@@ -1501,10 +1501,10 @@ async def restate_item_cost(
             delta = auto_je.round_money(move.delta, await auto_je.company_currency(session, company_id))
             if not delta:
                 continue
-            amount = float(abs(delta))
+            amount = to_stored_float(abs(delta))
             if not self_booked(entry):
                 await book_lot_value(
-                    session, company_id, actor_id, move.origin, Decimal(str(delta)), corrected=Decimal(0),
+                    session, company_id, actor_id, move.origin, delta, corrected=Decimal(0),
                     lot_id=entity_id, je_id=f"je:auto:{entity_id}:shortage-restated:{identity}:{move.ref}",
                     idem=f"cost-restate-shortage:{identity}:{move.ref}", day=day,
                     metadata={"trigger": "item.cost_restated", "item_id": entity_id,

@@ -38,7 +38,7 @@ from celerp.importers.adapters.exports.book import (
 )
 from celerp.importers.adapters.exports.files import LIMITS, double_money, money, too_long
 from celerp.importers.tabular import MAX_HELD, Holding
-from celerp.services.money import money_total, round_money, to_decimal
+from celerp.services.money import money_net, money_total, round_money, to_decimal
 from celerp.services.periods import fiscal_year_start_month
 from ui.i18n import t
 
@@ -555,8 +555,8 @@ def _allocations(book: Book, docs: dict[str, tuple[Document, _Row]], refunds: di
             raise row.fail("Allocations")
         for part in row.children("Allocations"):
             target, _ = _allocated_to(docs, row, part, NOTE_TARGETS[note.doc_type], note.contact, note.currency)
-            note.applied[target.key] = note.applied.get(target.key, ZERO) + part.amount("Amount")
-        if sum(note.applied.values(), refunds.get(note.key, ZERO)) != note.paid:
+            note.applied[target.key] = money_total((note.applied.get(target.key, ZERO), part.amount("Amount")))
+        if money_total((*note.applied.values(), refunds.get(note.key, ZERO))) != note.paid:
             raise row.fail("Allocations")
 
 
@@ -622,7 +622,7 @@ def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> di
             lines += [GLLine(book.tax_account_for(tax.code) or "", -sign * row.in_base(tax.amount, doc.currency, book.base),
                              None, ln.description, ln.tracking, currency=doc.currency) for tax in ln.taxes if tax.amount]
         foreign = sign * doc.total if book.is_foreign(doc.currency) else None
-        posted[doc.key] = -sign * sum((ln.amount for ln in lines), ZERO)
+        posted[doc.key] = -sign * money_total(ln.amount for ln in lines)
         lines.append(GLLine(book.party_account(doc.doc_type), sign * posted[doc.key], foreign, doc.number,
                             currency=doc.currency))
         journal = _journal(book, f"J:{doc.file}:{row.id('CreditNoteID' if doc.file == 'CreditNotes' else 'InvoiceID')}",
@@ -671,10 +671,10 @@ def _settling(book: Book, snapshot: dict, docs: dict[str, tuple[Document, _Row]]
         if doc.status != "posted" or doc.amount_due or not book.is_foreign(doc.currency):
             continue
         *earlier, (_, part, _) = sorted(settled)
-        unlisted = doc.total - sum(amount for _, _, amount in settled)
+        unlisted = money_net(doc.total, money_total(amount for _, _, amount in settled))
         if unlisted >= 0:
-            last[key, part] = posted[key] - sum(record.in_base(amount, doc.currency, book.base)
-                                                for amount in (unlisted, *(e[2] for e in earlier)))
+            last[key, part] = money_net(posted[key], money_total(record.in_base(amount, doc.currency, book.base)
+                                                                for amount in (unlisted, *(e[2] for e in earlier))))
     return last
 
 
@@ -689,7 +689,7 @@ def _clears(book: Book, settling: dict[tuple[str, tuple], Decimal], key: str | N
 
 def _with_gain(book: Book, lines: list[GLLine]) -> list[GLLine]:
     """The lines with what they leave unbalanced as a realised currency gain or loss."""
-    gain = -sum((ln.amount for ln in lines), ZERO)
+    gain = -money_total(ln.amount for ln in lines)
     return lines + [GLLine(book.fx_account or "REALISEDCURRENCYGAIN", gain, None, "Currency gain",
                             currency=book.base)] if gain else lines
 
@@ -802,7 +802,7 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str], docs
         if doc is None:
             continue
         if refund:
-            refunds[doc.key] = refunds.get(doc.key, ZERO) + amount
+            refunds[doc.key] = money_total((refunds.get(doc.key, ZERO), amount))
         else:
             journal.settles = {doc.key: amount}
     return refunds, left
@@ -873,7 +873,7 @@ def _bank_journals(book: Book, snapshot: dict, accounts: dict[str, str], taxes: 
         for ln in row.children("LineItems"):
             tax = ln.amount("TaxAmount", optional=True)
             net = ln.amount("LineAmount") - (tax if inclusive else ZERO)
-            stated += net + tax
+            stated = money_total((stated, net, tax))
             code = ln.text("AccountCode")
             tracking = {tr.text("Name"): tr.text("Option") for tr in ln.children("Tracking")
                         if tr.text("Name") and tr.text("Option")}
@@ -917,7 +917,7 @@ def _manual_journals(book: Book, snapshot: dict, accounts: dict[str, str]) -> No
             book.tracking |= set(tracking)
             lines.append(GLLine(ln.text("AccountCode") or _code(accounts, ln), ln.amount("LineAmount"), None,
                                 ln.text("Description"), tracking, currency=book.base))
-        if sum((ln.amount for ln in lines), ZERO):
+        if money_total(ln.amount for ln in lines):
             raise row.fail("JournalLines")
         _journal(book, f"J:ManualJournals:{row.id('ManualJournalID')}", row.date("Date"), "Manual Journal", lines,
                  reference=row.text("Narration"))
@@ -1000,7 +1000,7 @@ def _report_balances(read: _Row, on: date, accounts: dict[str, str], book: Book,
                     raise cells_row.fail("RowType")
                 totals = [debit, credit]
                 continue
-            listed = [listed[0] + debit, listed[1] + credit]
+            listed = [money_total((listed[0], debit)), money_total((listed[1], credit))]
             account_id = next((a.text("Value") for a in cells[0].children("Attributes")
                                if a.text("Id") == "account"), "")
             found = _CODE.search(label)
@@ -1008,7 +1008,7 @@ def _report_balances(read: _Row, on: date, accounts: dict[str, str], book: Book,
             if code not in book.accounts:
                 missing[code] = label
                 continue
-            balances[code] = balances.get(code, ZERO) + debit - credit
+            balances[code] = money_total((balances.get(code, ZERO), money_net(debit, credit)))
     if totals is not None and totals != listed:
         raise report.fail("Rows")
     return balances
@@ -1089,15 +1089,15 @@ def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, str, 
                  for code in sorted(stated) if stated[code] - running[code] != held[code]]
         if not lines:
             continue
-        if sum((ln.amount for ln in lines), ZERO):
+        if money_total(ln.amount for ln in lines):
             raise ScanError(t(FIELD, resource=TRIAL_BALANCE, index=index, field="Rows"))
         unexplained, adjusted = _check_controls(book, on, stated, running, lines, gains, explained)
         if unexplained:
             book.unexplained[on] = unexplained
             for ln, sign in [(ln, 1) for ln in lines] + [(ln, -1) for ln in adjusted]:
-                held[ln.account] += sign * ln.amount
+                held[ln.account] = money_total((held[ln.account], sign * ln.amount))
         for ln in adjusted:
-            running[ln.account] += ln.amount
+            running[ln.account] = money_total((running[ln.account], ln.amount))
             if kept := _kept_in(book, ln.account):
                 ln.foreign, ln.currency = unadjusted.pop(ln.account, ZERO), kept
         if adjusted:
@@ -1137,9 +1137,9 @@ def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: d
         moved[account] -= amount
     control = book.controlled("receivable", "payable")
     foreign = {a for a in control if _holds_foreign(book, a, on)} if any(moved[a] for a in gains) else set()
-    revalued = sum((moved[a] for a in foreign), ZERO)
-    left = revalued + sum((moved[a] for a in gains), ZERO) if foreign else ZERO
-    short = revalued + sum((moved[a] for a in gains if moved[a] * revalued < 0), ZERO)
+    revalued = money_total(moved[a] for a in foreign)
+    left = money_total((revalued, *(moved[a] for a in gains))) if foreign else ZERO
+    short = money_total((revalued, *(moved[a] for a in gains if moved[a] * revalued < 0)))
     payable = book.controlled("payable")
     for account in sorted(control, key=lambda a: (a in foreign, a)):
         if moved[account] and (account not in foreign or short * revalued > 0):
@@ -1150,13 +1150,13 @@ def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: d
         return {}, lines
     carried: dict[str, Decimal] = defaultdict(lambda: ZERO, explained)
     for account in foreign:
-        carried[account] += moved[account]
+        carried[account] = money_total((carried[account], moved[account]))
     unexplained = {}
     for account in sorted(gains):
         carries = moved[account] if moved[account] * revalued < 0 else ZERO
         carries = max(carries, -revalued) if revalued > 0 else min(carries, -revalued)
-        carried[account] += carries
-        revalued += carries
+        carried[account] = money_total((carried[account], carries))
+        revalued = money_total((revalued, carries))
         if moved[account] != carries:
             unexplained[account] = moved[account] - carries
     return unexplained, [GLLine(account, amount, None, ADJUSTMENT, currency=book.base)

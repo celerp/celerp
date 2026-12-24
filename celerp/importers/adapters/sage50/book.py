@@ -42,7 +42,7 @@ from celerp.importers.adapters.exports.book import (
     TaxCode,
 )
 from celerp.importers.adapters.sage50 import btrieve, ddf
-from celerp.services.money import money_total
+from celerp.services.money import money_display, money_total
 from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
@@ -247,7 +247,7 @@ class _Reader:
                   for r in rows]
         if difference := money_total(ln.amount for ln in posted):
             raise ScanError(t("migration.err_ptb_unbalanced", reference=h["Reference"],
-                              date=h["TransactionDate"].isoformat(), difference=f"{abs(difference):,.2f}"))
+                              date=h["TransactionDate"].isoformat(), difference=money_display(abs(difference), book.base)))
         letter = "S" if sales else "P"
         if h["Quote"]:
             book.skipped[QUOTE] += 1

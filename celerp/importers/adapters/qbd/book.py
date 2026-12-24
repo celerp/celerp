@@ -29,7 +29,7 @@ from celerp.importers.adapters.exports.book import Account, Book, Contact, GLJou
 from celerp.importers.adapters.exports.files import money
 from celerp.importers.adapters.exports.ledger import GENERAL_JOURNAL
 from celerp.importers.adapters.qbd import qbb
-from celerp.services.money import money_total
+from celerp.services.money import money_display, money_total
 from ui.i18n import t
 
 SOURCE_SYSTEM = "qbd"
@@ -352,14 +352,14 @@ class _Reader:
         unbalanced = [(j, total) for j in self.book.journals if (total := money_total(ln.amount for ln in j.lines))]
         if unbalanced:
             raise ScanError(t("migration.err_qbd_unbalanced", transactions="; ".join(
-                f"{j.number} ({j.date.isoformat()}, {abs(total):.2f})" for j, total in unbalanced)))
+                f"{j.number} ({j.date.isoformat()}, {money_display(abs(total), self.book.base)})" for j, total in unbalanced)))
         posted: dict[str, Decimal] = defaultdict(Decimal)
         for j in self.book.journals:
             for ln in j.lines:
-                posted[ln.account] += ln.amount
+                posted[ln.account] = money_total((posted[ln.account], ln.amount))
         missed = [(self.labels[account_id], posted[code], -balance)
                   for account_id, code in self.codes.items()
                   if (balance := ending[account_id]) is not None and posted[code] != -balance]
         if missed:
             raise ScanError(t("migration.err_qbd_balance_mismatch", accounts="; ".join(
-                f"{label} (posted {p + 0:.2f}, QuickBooks {e + 0:.2f})" for label, p, e in missed)))
+                f"{label} (posted {money_display(p + 0, self.book.base)}, QuickBooks {money_display(e + 0, self.book.base)})" for label, p, e in missed)))
