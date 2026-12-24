@@ -286,6 +286,7 @@ async def test_records_saved_through_every_read_stop_the_sync_by_name_saving_not
     says so and saves none of it, so the next sync reads it again."""
     from celerp.connectors.xero import _READS
     from ui.i18n import t
+    from ui.routes.settings_connectors import sync_failure_reason
 
     monkeypatch.setattr("celerp.connectors.xero._PAGE_SIZE", 2)
     requests, reads = [], []
@@ -302,6 +303,6 @@ async def test_records_saved_through_every_read_stop_the_sync_by_name_saving_not
     with respx.mock:
         respx.get(f"{xero_relay}/Contacts").mock(side_effect=busy)
         result = await xero.sync_contacts(ctx_xero)
-    assert result.errors == [t("connectors.xero_read_unsettled")]
+    assert [sync_failure_reason(e, "Xero") for e in result.errors] == [t("connectors.xero_read_unsettled")]
     assert len(reads) == _READS
     mock_upsert_contact_xero.assert_not_called()
