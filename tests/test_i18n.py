@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -21,6 +22,9 @@ import pytest
 # Force non-cached mode so lru_cache doesn't interfere across tests
 os.environ.pop("CELERP_DEBUG_I18N", None)
 from ui.i18n import t, _LOCALES_DIR
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+from check_stale_translations import wordless  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -819,7 +823,7 @@ def test_bundled_module_locales_no_untranslated_prose():
             loc = json.loads((locdir / f"{code}.json").read_text())
             identical = sorted(
                 k for k, v in loc.items()
-                if k in en and v == en[k] and re.search(r"[^\W\d_]", re.sub(r"\{\w+\}", "", en[k]))
+                if k in en and v == en[k] and not wordless(en[k])
                 and k not in pending
             )
             if identical:

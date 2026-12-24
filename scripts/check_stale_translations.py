@@ -95,11 +95,13 @@ def _catalog_dirs(root: Path) -> list[Path]:
     return [Path("ui/locales"), *sorted(p.relative_to(root) for p in root.glob("default_modules/*/*/locales"))]
 
 
-def _params(text: str) -> list[str]:
+def params(text: str) -> list[str]:
+    """The {parameters} a translation of <text> must keep, sorted."""
     return sorted(set(re.findall(r"\{(\w+)\}", text)))
 
 
-def _wordless(text: str) -> bool:
+def wordless(text: str) -> bool:
+    """A template with no words outside its {parameters}: no prose to translate."""
     return not re.search(r"[^\W\d_]", re.sub(r"\{\w+\}", "", text))
 
 
@@ -170,8 +172,8 @@ def stale(base: str, root: Path = ROOT) -> dict[str, dict[str, list[str]]]:
                 entry = queued.get(k)
                 if core and k in allow.get(code, []) and k not in allow_base.get(code, []):
                     return True
-                return (not core and _wordless(en[k])) or (
-                    isinstance(entry, dict) and entry.get("en") == en[k] and entry.get("params") == _params(en[k])
+                return (not core and wordless(en[k])) or (
+                    isinstance(entry, dict) and entry.get("en") == en[k] and entry.get("params") == params(en[k])
                     and code in pending.get("locales", []) and (not core or k in allow.get(code, [])))
             return now != then
 
