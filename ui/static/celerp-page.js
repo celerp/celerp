@@ -387,9 +387,18 @@
       b.setAttribute('aria-selected', on ? 'true' : 'false');
       b.tabIndex = on ? 0 : -1;
     });
+    // The tab row stays where the reader clicked it (SAL-024): when a shorter pane would end the
+    // page above the window's bottom, pulling the row down, the views keep the height the window
+    // needs and the page keeps its scroll.
+    var bar = root.querySelector('.detail-tabs'), y = window.scrollY, top = bar.getBoundingClientRect().top;
+    root.style.minHeight = '';
     root.querySelectorAll(':scope > .detail-pane').forEach(function (p) {
       p.hidden = p.dataset.pane !== key && !root.classList.contains('detail-views--list');
     });
+    for (var i = 0, shift; i < 3 && (shift = bar.getBoundingClientRect().top - top) > 0.5; i++) {
+      root.style.minHeight = (root.getBoundingClientRect().height + shift) + 'px';
+      window.scrollTo(window.scrollX, y);
+    }
     if (focus) tab.focus();
     store(false, KEY + location.pathname, key);
     return true;
@@ -428,6 +437,7 @@
       key = top || key;
     }
     root.classList.toggle('detail-views--list', list);
+    root.style.minHeight = '';
     root.querySelectorAll(':scope > .detail-pane').forEach(function (p) {
       p.hidden = !list && p.dataset.pane !== key;
     });

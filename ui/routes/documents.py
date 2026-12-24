@@ -6767,6 +6767,8 @@ async def _contact_picker(token: str, *, resource: str, entity_id: str, field: s
             placeholder=t("documents.search_contacts"),
             record_type="contact",
             search_url=f"/contacts/search-options?contact_type={contact_type}&field={field}",
+            # Opening the field is to search it: the cursor lands in the search box (SAL-024).
+            autofocus=True,
             **save_attrs,
         ),
         no_contacts,

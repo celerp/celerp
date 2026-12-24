@@ -4026,7 +4026,12 @@ svg[aria-hidden="true"] { vertical-align: -0.125em; flex-shrink: 0; }
 .doc-section .doc-card-group + .doc-card-group { border-top: 1px solid var(--c-border); }
 .doc-section .empty-state-msg { padding: 10px 14px; margin: 0; }
 .gl-impact-block + .gl-impact-block { border-top: 1px solid var(--c-border); }
-.gl-impact-entry { display: flex; align-items: center; gap: 8px; padding: 8px 14px 4px; font-size: 12px; font-weight: 600; }
+/* The GL impact table fits its card at a laptop width (SAL-024): its words wrap, its amounts,
+   dates and statuses stay on one line, and its entry cell is a table cell like the others. */
+.gl-impact-entry { font-weight: 600; }
+[id^="doc-gl-impact-"] .doc-card-table td { white-space: normal; overflow-wrap: anywhere; }
+[id^="doc-gl-impact-"] .doc-card-table td.cell--number, [id^="doc-gl-impact-"] .doc-card-table td:nth-child(3),
+[id^="doc-gl-impact-"] .doc-card-table td:nth-child(4) { white-space: nowrap; overflow-wrap: normal; }
 .gl-impact-totals td { font-weight: 600; border-top: 1px solid var(--c-border); background: var(--c-bg3); }
 
 /* Voided ledger lines stay readable and separate from the live totals. */
