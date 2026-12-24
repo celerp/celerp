@@ -138,3 +138,34 @@ def test_detail_pages_keep_to_1040px(page, ui_server, api, kind):
     page.set_viewport_size({"width": 390, "height": 844})
     page.reload(wait_until="load")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_list_view_names_each_section_once_and_keeps_the_header_in_view(page, ui_server, api):
+    """INV-033: in list view each section's title shows once (its card's head, never again inside
+    it: History, Related records, Files, Payments, GL impact), and switching from tabs to list keeps the
+    page's header and the switch button where they were, in view."""
+    doc_id = _doc(api, "invoice", "issued")
+    page.set_viewport_size({"width": 1470, "height": 900})
+    page.goto(f"{ui_server}/docs/{doc_id}", wait_until="load")
+    page.evaluate("localStorage.removeItem('celerp_detail_view')")
+    page.reload(wait_until="load")
+    # The lazy sections (history, related records, GL impact) have arrived.
+    page.wait_for_function("() => !document.querySelector('.detail-pane [hx-trigger=load]')", timeout=10000)
+    page.evaluate("scrollTo(0, 0)")
+    _toggle(page)
+    page.wait_for_timeout(300)
+    assert page.evaluate("scrollY") == 0
+    for sel in ("h1.page-title", ".detail-view-toggle"):
+        box = page.locator(sel).bounding_box()
+        assert box["y"] >= 0 and box["y"] + box["height"] <= 900, (sel, box)
+    repeats = page.evaluate("""() => Array.from(document.querySelectorAll('.detail-views--list > .detail-pane')).map(p => {
+        const head = p.querySelector(':scope > .detail-pane-head');
+        const pill = head.querySelector('.tab-count');
+        const title = head.textContent.replace(pill ? pill.textContent : '', '').trim().toLowerCase();
+        const again = Array.from(p.querySelectorAll('.section-title')).filter(
+            el => el.offsetParent !== null && el.textContent.trim().toLowerCase() === title);
+        return [title, again.length];
+    }).filter(([, n]) => n)""")
+    assert repeats == [], repeats
+    for key in ("history", "related", "files"):
+        assert page.locator(f"#dv-pane-{key} > .detail-pane-head").is_visible()

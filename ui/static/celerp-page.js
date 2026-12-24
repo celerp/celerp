@@ -436,11 +436,22 @@
       var t = list ? b.dataset.titleTabs : b.dataset.titleList;
       b.dataset.tip = t; b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', list ? 'true' : 'false');
     });
-    if (keepPlace && list && key) {
-      var pane = root.querySelector('#dv-pane-' + key);
-      setPane(pane, true);
-      pane.scrollIntoView({block: 'start'});
-    }
+    // The reader's tab stays open as a card; the page does not scroll, so the header and this
+    // switch stay where they were (INV-033).
+    if (keepPlace && list && key) setPane(root.querySelector('#dv-pane-' + key), true);
+  }
+  // In list view a card's head names its section, so the section's own header saying the same
+  // (History, Files, Related records, Payments, GL impact, in any case) is marked and shows only in tab view (INV-033). A
+  // header that opens its own card (a summary) stays. Lazy sections are marked as they arrive.
+  function markRepeats(root) {
+    root.querySelectorAll(':scope > .detail-pane').forEach(function (p) {
+      var head = p.querySelector(':scope > .detail-pane-head');
+      var title = head && head.firstChild ? head.firstChild.textContent.trim().toLowerCase() : '';
+      p.querySelectorAll('.section-title').forEach(function (el) {
+        var h = el.closest('.section-header');
+        if (title && h && h.tagName !== 'SUMMARY' && el.textContent.trim().toLowerCase() === title) h.classList.add('section-header--pane-title');
+      });
+    });
   }
   document.addEventListener('click', function (ev) {
     var tog = ev.target.closest && ev.target.closest('.detail-view-toggle');
@@ -483,7 +494,7 @@
     });
   }
   function initAll() {
-    document.querySelectorAll('[data-detail-views]').forEach(init);
+    document.querySelectorAll('[data-detail-views]').forEach(function (root) { init(root); markRepeats(root); });
   }
   // The address's target opens once, as the page loads: a later swap leaves the reader where they are.
   document.addEventListener('DOMContentLoaded', function () {

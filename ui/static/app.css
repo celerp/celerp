@@ -4169,6 +4169,7 @@ details[open] > .section-header .section-chevron { transform: rotate(0deg); }
 .detail-pane-head[aria-expanded="true"] .section-chevron { transform: rotate(0deg); }
 .detail-views--list > .detail-pane--closed { padding-bottom: 0; }
 .detail-views--list > .detail-pane--closed > :not(.detail-pane-head) { display: none; }
+.detail-views--list .section-header--pane-title { display: none; }
 .detail-view-toggle[aria-pressed="true"] { background: var(--c-bg3); }
 
 /* A void document (GEN-067): its key amount is struck through. */
