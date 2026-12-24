@@ -237,14 +237,21 @@ async def test_the_files_section_reads_any_page_value(ui_client, door, page):
 
 @pytest.mark.asyncio
 async def test_the_count_says_only_the_events_shown(ui_client):
-    """GEN-081: an update that changed nothing is left out of History (quiet_history), so the
-    footer's count leaves it out too: "Showing 3 of 3", never 4 of 4 over three rows."""
+    """GEN-081: an update that changed nothing is left out of History (quiet_history), so n counts
+    only the events this page shows, while N stays the record's whole history: it never moves as
+    the user pages (30 events, 2 of them quiet on page 1: "8 of 30", then "10 of 30")."""
     ui_client.cookies.update({"celerp_token": make_test_token(role="owner")})
-    quiet = _e(4, "doc.updated", {"fields_changed": {"updated_at": {"old": "a", "new": "b"}}})
-    fake, _ = _history([quiet, *_LEDGER])
-    with patch("ui.api_client.entity_history", new=fake), \
-         patch("ui.api_client.get_category_labels", new=AsyncMock(return_value={})):
-        r = await ui_client.get("/docs/doc:INV-1/history")
-    assert 'id="evt-4' not in r.text
-    assert t("activity.showing_n_of_total", n=3, total=3) in r.text, r.text[-1500:]
-    assert 'data-pane-count="3"' in r.text
+    quiet = [_e(100 + i, "doc.updated", {"fields_changed": {"updated_at": {"old": "a", "new": "b"}}})
+             for i in range(2)]
+    page1 = [*quiet, *(_e(200 + i, "doc.finalized") for i in range(8))]
+    page2 = [_e(300 + i, "doc.finalized") for i in range(10)]
+    texts = []
+    for items, extra in ((page1, {"has_older": True}), (page2, {"newer": 10, "has_older": True})):
+        fake, _ = _history(items, total=30, **extra)
+        with patch("ui.api_client.entity_history", new=fake), \
+             patch("ui.api_client.get_category_labels", new=AsyncMock(return_value={})):
+            texts.append((await ui_client.get("/docs/doc:INV-1/history")).text)
+    assert 'id="evt-100' not in texts[0]
+    assert t("activity.showing_n_of_total", n=8, total=30) in texts[0], texts[0][-1500:]
+    assert t("activity.showing_n_of_total", n=10, total=30) in texts[1], texts[1][-1500:]
+    assert all('data-pane-count="30"' in text for text in texts)
