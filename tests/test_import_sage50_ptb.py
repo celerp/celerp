@@ -140,7 +140,7 @@ def test_ptb_dictionary_of_many_fields_is_held_within_what_is_charged():
 
     def build_once():
         holding = _holding()
-        return ddf.dictionary(files["FILE.DDF"], files["FIELD.DDF"], holding), holding
+        return ddf.read_dictionary(files["FILE.DDF"], files["FIELD.DDF"], holding), holding
 
     held, charged = _held_beside(build_once)
     assert held <= charged + BOOKKEEPING
@@ -348,7 +348,7 @@ def test_ddf_zero_terminated_text_ends_at_its_nul_and_floats_read():
                                              ddf.Field("Rate", build.FLOAT, 8, 8, 0),
                                              ddf.Field("Weight", build.FLOAT, 16, 4, 0)])
     raw = b"ABC\0xyz " + struct.pack("<d", 1.25) + struct.pack("<f", 0.5)
-    assert ddf.values(table, raw, 1) == {"Memo": "ABC", "Rate": 1.25, "Weight": 0.5}
+    assert ddf.record_values(table, raw, 1) == {"Memo": "ABC", "Rate": 1.25, "Weight": 0.5}
 
 
 def test_ddf_short_dictionary_record_and_field_past_the_record_refused():
@@ -362,11 +362,11 @@ def test_ddf_short_dictionary_record_and_field_past_the_record_refused():
     for files, fields, table in ((build.dat(short_file), dictionary["FIELD.DDF"], "FILE.DDF"),
                                  (dictionary["FILE.DDF"], build.dat(short_field), "FIELD.DDF")):
         with pytest.raises(ScanError) as err:
-            ddf.dictionary(files, fields, _holding())
+            ddf.read_dictionary(files, fields, _holding())
         assert str(err.value) == t("migration.err_ptb_page", table=table, page=0)
     table = ddf.Table("Notes", "NOTES.DAT", [ddf.Field("Memo", build.STRING, 4, 8, 0)])
     with pytest.raises(ScanError) as err:
-        ddf.values(table, b"\0" * 10, 1)
+        ddf.record_values(table, b"\0" * 10, 1)
     assert str(err.value) == t("migration.err_ptb_page", table="Notes", page=0)
 
 

@@ -187,7 +187,7 @@ def _value_at_quantity(state: dict, quantity) -> Decimal:
     """What a lot in ``state`` would record holding ``quantity`` at the cost it records per
     unit: a cost total scales with the units, a unit cost is multiplied out."""
     held = Decimal(str(state.get("quantity") or 0))
-    if float(state.get("cost_total") or 0) and held:
+    if to_decimal(state.get("cost_total")) and held:
         return recorded_value(state) * Decimal(str(quantity or 0)) / held
     return recorded_value({**state, "quantity": quantity})
 

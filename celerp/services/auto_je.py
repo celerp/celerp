@@ -7858,9 +7858,9 @@ async def book_opening_inventory(
     # cost already left the books at finalize: the opening entry books no gap for them.
     for code, amount in (await recognized_unshipped(session, company_id)).items():
         sold = round_money(amount, base_currency)
-        catalog_total -= sold
+        catalog_total = money_net(catalog_total, sold)
         if code in by_lot_account:
-            by_lot_account[code] -= sold
+            by_lot_account[code] = money_net(by_lot_account[code], sold)
 
     gap = catalog_total - je_backed
 

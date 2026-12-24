@@ -36,9 +36,9 @@ from celerp.importers.adapters.exports import steps
 from celerp.importers.adapters.exports.book import (
     NOTE_TARGETS, ZERO, Account, Book, Contact, DocLine, Document, GLJournal, GLLine, Item, TaxCode, one_tax,
 )
-from celerp.importers.adapters.exports.files import LIMITS, money, too_long
+from celerp.importers.adapters.exports.files import LIMITS, double_money, money, too_long
 from celerp.importers.tabular import MAX_HELD, Holding
-from celerp.services.money import money_total, round_money
+from celerp.services.money import money_total, round_money, to_decimal
 from celerp.services.periods import fiscal_year_start_month
 from ui.i18n import t
 
@@ -248,11 +248,11 @@ class _Row:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise self.fail(field)
         try:
-            return money(format(Decimal(repr(value)), "f"))
+            return double_money(value)
         except (ScanError, InvalidOperation) as exc:
             raise self.fail(field) from exc
 
-    def base(self, native: Decimal, currency: str, base: str, field: str = "CurrencyRate") -> Decimal:
+    def in_base(self, native: Decimal, currency: str, base: str, field: str = "CurrencyRate") -> Decimal:
         """`native` in the base currency at the record's rate (record currency per base unit),
         rounded as Xero rounds it; a base currency record is its own amount."""
         if currency == base:
@@ -261,7 +261,7 @@ class _Row:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
             raise self.fail(field)
         try:
-            converted = round_money(native / Decimal(repr(value)), base)
+            converted = round_money(native / to_decimal(value), base)
         except (ArithmeticError, ValueError) as exc:
             raise self.fail(field) from exc
         if too_long(converted):
@@ -617,9 +617,9 @@ def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> di
         sign = (1 if doc.sales else -1) * (-1 if doc.doc_type in ("credit_note", "debit_note") else 1)
         lines = []
         for ln in doc.lines:
-            lines.append(GLLine(ln.account, -sign * row.base(ln.net, doc.currency, book.base), None, ln.description,
+            lines.append(GLLine(ln.account, -sign * row.in_base(ln.net, doc.currency, book.base), None, ln.description,
                                 ln.tracking, currency=doc.currency))
-            lines += [GLLine(book.tax_account_for(tax.code) or "", -sign * row.base(tax.amount, doc.currency, book.base),
+            lines += [GLLine(book.tax_account_for(tax.code) or "", -sign * row.in_base(tax.amount, doc.currency, book.base),
                              None, ln.description, ln.tracking, currency=doc.currency) for tax in ln.taxes if tax.amount]
         foreign = sign * doc.total if book.is_foreign(doc.currency) else None
         posted[doc.key] = -sign * sum((ln.amount for ln in lines), ZERO)
@@ -673,7 +673,7 @@ def _settling(book: Book, snapshot: dict, docs: dict[str, tuple[Document, _Row]]
         *earlier, (_, part, _) = sorted(settled)
         unlisted = doc.total - sum(amount for _, _, amount in settled)
         if unlisted >= 0:
-            last[key, part] = posted[key] - sum(record.base(amount, doc.currency, book.base)
+            last[key, part] = posted[key] - sum(record.in_base(amount, doc.currency, book.base)
                                                 for amount in (unlisted, *(e[2] for e in earlier)))
     return last
 
@@ -684,7 +684,7 @@ def _clears(book: Book, settling: dict[tuple[str, tuple], Decimal], key: str | N
     is left of the document it settles (_settling)."""
     if (key, part) in settling:
         return settling[key, part]
-    return record.base(amount, currency, book.base)
+    return record.in_base(amount, currency, book.base)
 
 
 def _with_gain(book: Book, lines: list[GLLine]) -> list[GLLine]:
@@ -747,7 +747,7 @@ def _left_refund(book: Book, accounts: dict[str, str], row: _Row) -> tuple[date,
     sign = -1 if REFUND_SALES[row.enum("PaymentType", REFUND_SALES)] else 1
     amount = own = row.amount("Amount")
     if row.get("CurrencyRate") is not None:
-        amount = row.base(amount, "", book.base)
+        amount = row.in_base(amount, "", book.base)
     party = book.party_account("invoice" if sign < 0 else "bill")
     return row.date("Date"), party, _code(accounts, row.child("Account")), -sign * amount, sign * own
 
@@ -792,7 +792,7 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str], docs
         same = bank in book.accounts and book.accounts[bank].currency == currency
         clears = _clears(book, settling, doc and doc.key, ("Payments", row.index), record, amount, currency)
         # A bank account in another currency than the payment's moves by its base amount.
-        lines = [GLLine(bank, sign * row.base(amount, currency, book.base), sign * amount if foreign and same else None,
+        lines = [GLLine(bank, sign * row.in_base(amount, currency, book.base), sign * amount if foreign and same else None,
                         number, currency=currency if same else book.base),
                  GLLine(party, -sign * clears, -sign * amount if foreign else None, number, currency=currency)]
         journal = _journal(book, f"J:Payments:{row.id('PaymentID')}", row.date("Date"),
@@ -878,13 +878,13 @@ def _bank_journals(book: Book, snapshot: dict, accounts: dict[str, str], taxes: 
             tracking = {tr.text("Name"): tr.text("Option") for tr in ln.children("Tracking")
                         if tr.text("Name") and tr.text("Option")}
             book.tracking |= set(tracking)
-            lines.append(GLLine(code, -sign * row.base(net, currency, book.base),
+            lines.append(GLLine(code, -sign * row.in_base(net, currency, book.base),
                                 -sign * net if foreign and code in parties else None, ln.text("Description"), tracking,
                                 currency=currency))
             if tax:
                 tax_type = ln.text("TaxType")
                 lines.append(GLLine(book.tax_account_for(taxes.get(tax_type, tax_type)) or "",
-                                    -sign * row.base(tax, currency, book.base), None, ln.text("Description"), tracking,
+                                    -sign * row.in_base(tax, currency, book.base), None, ln.text("Description"), tracking,
                                     currency=currency))
         total, reference = row.amount("Total"), row.text("Reference")
         if stated != total:

@@ -24,7 +24,7 @@ from pathlib import Path
 
 from celerp.importers import tabular
 from celerp.importers.adapters.base import CONVERSION_ERRORS, ArtifactSet, ScanError
-from celerp.services.money import money_number, round_places
+from celerp.services.money import figure_text, money_number, round_places, to_decimal
 from ui.i18n import t
 
 UNREADABLE = "migration.err_export_unreadable"
@@ -305,7 +305,20 @@ def money(value: str, where: str = "") -> Decimal:
     currency's minor units is checked once the currency is known (steps.check_precision). A
     workbook stores money as a binary fraction, 0.1 + 0.2 written 0.30000000000000004; no currency
     keeps more than four places, so a value printed past NOISE places is read at NOISE places."""
-    number = amount(value, where)
+    return _noiseless(amount(value, where))
+
+
+def double_money(number: float, where: str = "") -> Decimal:
+    """A double (a JSON number, a DBF B field) as money, from its shortest decimal text: 1e-13 left
+    over from a float sum is 0.0000000000001, then read at NOISE places as printed text is, and
+    refused as printed text is past MAX_DIGITS digits."""
+    figure = to_decimal(number)
+    if too_long(figure):
+        raise ScanError(t("migration.err_export_number", value=figure_text(figure), where=where))
+    return _noiseless(figure)
+
+
+def _noiseless(number: Decimal) -> Decimal:
     if number.as_tuple().exponent < -NOISE:
         number = round_places(number, NOISE).normalize()
     # Written as places, never as an exponent: a figure cut to NOISE places may normalize to 1E+3.

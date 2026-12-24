@@ -102,7 +102,7 @@ async def test_qbo_zip_scans_through_bootstrap(client, migration_env, monkeypatc
 async def test_qbo_zip_migrates_and_reconciles(real_engine, monkeypatch, tmp_path):
     """The zip migrates through the real runner with nothing rejected and every
     reconciliation check passing; replaying the ledger gives back the records stored."""
-    run, rejected = await migrate(real_engine, _zip(), ZIP_NAME, {"mode": "full_history"}, monkeypatch, tmp_path)
+    run, rejected = await migrate(real_engine, _zip(), ZIP_NAME, {"mode": "full_history", "mappings": qbo.MAPPINGS}, monkeypatch, tmp_path)
     assert rejected == []
     _passing(run)
     measures = {r["check"] for r in run.reconciliation["rows"]}

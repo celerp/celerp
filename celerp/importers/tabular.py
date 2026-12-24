@@ -176,7 +176,8 @@ class Holding:
     def charge(self, row: Collection) -> None:
         """Charges one row read: its container and each value it holds."""
         values = row.values() if isinstance(row, Mapping) else row
-        self.hold(sys.getsizeof(row) + sum(sys.getsizeof(v) for v in values if id(v) not in _SHARED))
+        sizes = (sys.getsizeof(v) for v in values if id(v) not in _SHARED)
+        self.hold(sys.getsizeof(row) + sum(sizes))
 
 
 class DuplicateMember(zipfile.BadZipFile):

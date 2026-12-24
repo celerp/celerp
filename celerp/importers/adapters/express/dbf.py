@@ -13,8 +13,9 @@ from decimal import Decimal, InvalidOperation
 from typing import NamedTuple
 
 from celerp.importers.adapters.base import ScanError
-from celerp.importers.adapters.exports.files import money
+from celerp.importers.adapters.exports.files import double_money, money
 from celerp.importers.tabular import Holding
+from celerp.services.money import figure_text, round_places, to_float
 from ui.i18n import t
 
 VERSIONS = (0x30, 0x03)
@@ -74,13 +75,7 @@ def _value(kind: str, raw: bytes, where: str):
     number = struct.unpack("<d", raw)[0]
     if not math.isfinite(number):
         raise ValueError(raw)
-    return _double(number, where)
-
-
-def _double(number: float, where: str) -> Decimal:
-    """A double as money, from its shortest decimal text written as places: 1e-13 left over from
-    a float sum is 0.0000000000001 (then read at money's noise places), never an exponent."""
-    return money(format(Decimal(repr(number)), "f"), where)
+    return double_money(number, where)
 
 
 def read(data: bytes, table: str, holding: Holding) -> list[dict]:
@@ -157,24 +152,23 @@ def encode(f: Field, value) -> bytes:
         return b" " * f.width
     if not isinstance(value, Decimal) or not value.is_finite():
         raise ValueError("is not a finite number")
-    step = Decimal(1).scaleb(-f.decimals)
     try:
-        exact = value.quantize(step) == value
-    except InvalidOperation as exc:  # more digits than any field holds
+        placed = round_places(value, f.decimals)
+    except InvalidOperation as exc:  # past every figure a double holds
         raise ValueError(f"is too wide for {f.width} digits") from exc
-    if not exact:
+    if placed != value:
         raise ValueError(f"has more than {f.decimals} decimals")
     if f.type == "B":
-        number = float(value)
+        number = to_float(value)
         try:
-            back = _double(number, f.name)
+            back = double_money(number, f.name)
         except ScanError:  # past the digits money reads
             back = None
         if back != value:
             raise ValueError("has more digits than a double holds")
         return struct.pack("<d", number)
-    text = format(value.quantize(step), "f").encode("ascii")
-    if len(text) > f.width:
+    text = figure_text(placed).encode("ascii")
+    if b"E" in text or len(text) > f.width:  # an exponent only past every field's digits
         raise ValueError(f"is too wide for {f.width} digits")
     return text.rjust(f.width, b" ")
 

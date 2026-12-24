@@ -42,6 +42,7 @@ from celerp.importers.adapters.exports.book import (
     TaxCode,
 )
 from celerp.importers.adapters.sage50 import btrieve, ddf
+from celerp.services.money import money_total
 from ui.i18n import t
 
 SOURCE_SYSTEM = "sage50"
@@ -116,7 +117,7 @@ def _members(artifact: Artifact, holding: tabular.Holding) -> dict[str, bytes]:
                 reader = tabular.BoundedZip(archive, holding)
                 dictionary = reader.read_all(found.values())
                 out = {d: dictionary[info.filename] for d, info in found.items()}
-                tables = ddf.dictionary(out["FILE.DDF"], out["FIELD.DDF"], holding)
+                tables = ddf.read_dictionary(out["FILE.DDF"], out["FIELD.DDF"], holding)
                 located = {}
                 for table in TABLES:
                     info = entry(tables[table].location.upper()) if table in tables else None
@@ -157,7 +158,7 @@ class _Reader:
             self.book.unread[UNREAD.format(name, f.name, f.type)] = len(records)
         rows = []
         for n, raw in enumerate(records, start=1):
-            rows.append(ddf.values(table, raw, n))
+            rows.append(ddf.record_values(table, raw, n))
             self.holding.charge(rows[-1])
         return rows
 
@@ -244,7 +245,7 @@ class _Reader:
                          contact=contact if r["RowType"] in (PARTY, RETAINAGE_ROW) and contact else None,
                          currency=book.base)
                   for r in rows]
-        if difference := sum((ln.amount for ln in posted), ZERO):
+        if difference := money_total(ln.amount for ln in posted):
             raise ScanError(t("migration.err_ptb_unbalanced", reference=h["Reference"],
                               date=h["TransactionDate"].isoformat(), difference=f"{abs(difference):,.2f}"))
         letter = "S" if sales else "P"
@@ -314,7 +315,7 @@ class _Reader:
             key=key, number=number, doc_type=doc_type, source_type=source, contact=contact,
             reference=h["ApplyToInvoice"] if credit else "", date=h["TransactionDate"], due=h["DateDue"],
             currency=book.base, status="posted", lines=lines, total=total,
-            tax_total=sum((ln.tax for ln in lines), ZERO), paid=ZERO, amount_due=total)
+            tax_total=money_total(ln.tax for ln in lines), paid=ZERO, amount_due=total)
         if not credit:
             self.documents.setdefault((letter, number, contact), []).append(key)
         side = "receivable" if sales else "payable"
@@ -342,7 +343,7 @@ class _Reader:
         elif ref and doc is None and f"{letter}:{ref}" not in self.carried:
             self.book.skipped[UNMATCHED] += 1
         elif doc is not None and not voided:
-            moved = abs(sum((ln.amount for r, ln in zip(rows, posted) if r["RowType"] == PARTY), ZERO))
+            moved = abs(money_total(ln.amount for r, ln in zip(rows, posted) if r["RowType"] == PARTY))
             if moved:
                 settles[doc] = moved
         kind = ("receivable payment" if sales else "payable payment") if settles else \

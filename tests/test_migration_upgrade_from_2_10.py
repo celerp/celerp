@@ -43,7 +43,7 @@ async def test_a_quickbooks_online_run_interrupted_under_2_10_is_refused_with_a_
         monkeypatch.setattr(sink, "import_batch", stop_at_the_fifth)
     with pytest.raises(Interrupted):
         await migrate_set(real_engine, [("export.zip", zipped(list(qbo.files().items())))],
-                          {"mode": "full_history"}, monkeypatch, tmp_path)
+                          {"mode": "full_history", "mappings": qbo.MAPPINGS}, monkeypatch, tmp_path)
 
     async with real_engine.begin() as conn:
         run_id = (await conn.execute(text(

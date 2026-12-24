@@ -26,6 +26,7 @@ from decimal import Decimal
 from celerp.importers.adapters.base import ScanError
 from celerp.importers.adapters.sage50 import btrieve
 from celerp.importers.tabular import Holding
+from celerp.services.money import to_decimal
 from ui.i18n import t
 
 FILE_DDF, FIELD_DDF = "FILE.DDF", "FIELD.DDF"
@@ -82,11 +83,11 @@ def _keep(holding: Holding, into: list | dict, item: Field | Table, key: int | N
         into.append(item)
     else:
         into[key] = item
-    holding.hold(sys.getsizeof(item) + sum(sys.getsizeof(getattr(item, f.name)) for f in fields(item))
-                 + sys.getsizeof(into) - before)
+    sizes = (sys.getsizeof(getattr(item, f.name)) for f in fields(item))
+    holding.hold(sys.getsizeof(item) + sum(sizes) + sys.getsizeof(into) - before)
 
 
-def dictionary(file_ddf: bytes, field_ddf: bytes, holding: Holding) -> dict[str, Table]:
+def read_dictionary(file_ddf: bytes, field_ddf: bytes, holding: Holding) -> dict[str, Table]:
     """Table name -> its file and fields, from the two dictionary files, their records charged to
     `holding`, and each table and field charged as it is kept."""
     files: dict[int, Table] = {}
@@ -113,10 +114,10 @@ def _bcd(raw: bytes, dec: int) -> Decimal | None:
     digits, sign = nibbles[:-1], nibbles[-1]
     if any(d > 9 for d in digits) or sign not in NEGATIVE + POSITIVE:
         return None
-    return Decimal((int(sign in NEGATIVE), tuple(digits), -dec))
+    return to_decimal(f"{'-' if sign in NEGATIVE else ''}{''.join(map(str, digits))}E-{dec}")
 
 
-def values(table: Table, raw: bytes, number: int) -> dict[str, object]:
+def record_values(table: Table, raw: bytes, number: int) -> dict[str, object]:
     """One record's known fields by name; `number` (1-based) names it in a refusal."""
     out: dict[str, object] = {}
     for f in table.fields:

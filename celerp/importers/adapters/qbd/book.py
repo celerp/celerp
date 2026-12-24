@@ -29,6 +29,7 @@ from celerp.importers.adapters.exports.book import Account, Book, Contact, GLJou
 from celerp.importers.adapters.exports.files import money
 from celerp.importers.adapters.exports.ledger import GENERAL_JOURNAL
 from celerp.importers.adapters.qbd import qbb
+from celerp.services.money import money_total
 from ui.i18n import t
 
 SOURCE_SYSTEM = "qbd"
@@ -348,7 +349,7 @@ class _Reader:
         """Refuses the books unless every transaction nets to zero and every account's postings
         come to the balance the file states for it. An account with no stated balance is not
         compared here: the coverage blocks it and its checks fail without the source's figure."""
-        unbalanced = [(j, total) for j in self.book.journals if (total := sum(ln.amount for ln in j.lines))]
+        unbalanced = [(j, total) for j in self.book.journals if (total := money_total(ln.amount for ln in j.lines))]
         if unbalanced:
             raise ScanError(t("migration.err_qbd_unbalanced", transactions="; ".join(
                 f"{j.number} ({j.date.isoformat()}, {abs(total):.2f})" for j, total in unbalanced)))
