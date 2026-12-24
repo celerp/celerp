@@ -1390,6 +1390,16 @@ def test_every_write_tool_has_a_way_back():
     assert reverse.SCREEN_ONLY.search("Same as the screen.")
 
 
+def test_every_way_back_row_names_a_route_the_app_has():
+    """A way back belongs to a change the app still offers. A row for a route that was
+    removed is a stale promise of an undo, so every row names a walked route."""
+    from celerp.ai import reverse
+
+    app = real_agent_app()
+    walked = {(method, path) for path, methods, _ in ai_tools._api_routes(app) for method in methods}
+    assert sorted(route for route in reverse.WAY_BACK if route not in walked) == []
+
+
 def test_every_download_tool_names_a_ui_route():
     """A file is never sent through the chat. A download tool answers a link to the
     signed-in screen that serves the file, so that link must be a live UI route."""

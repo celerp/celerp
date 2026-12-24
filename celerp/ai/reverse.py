@@ -206,7 +206,6 @@ WAY_BACK: dict[tuple[str, str], str] = {
     # The credentials are a secret the user re-enters on that connector's screen, which the card names; typed into the chat they would go to the AI provider.
     ('DELETE', '/connectors/{connector_name}/credentials'): 'screen:/settings/connectors/{platform}',
     ('DELETE', '/connectors/shopify/link'): 'screen:/settings/connectors/shopify',
-    ('DELETE', '/connectors/shopify/link/move'): 'screen:/settings/connectors/shopify',
     ('POST', '/connectors/{connector_name}/directions'): 'tool:POST /connectors/{connector_name}/directions',
     ('POST', '/connectors/{connector_name}/frequency'): 'tool:POST /connectors/{connector_name}/frequency',
     ('POST', '/connectors/{connector_name}/first-sync'): 'reason:sync',
