@@ -1,8 +1,8 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
-"""GEN-078: a void document is read-only. The API refuses to edit a void document
-(_assert_doc_editable: "Unvoid it first"), so its page opens no click-to-edit cell or picker:
-party cards, dates, currency, reference and number read as plain values, on every type."""
+"""GEN-078: a void document's page is read-only, so it is changed only after Unvoid (the way back
+the API names for a void document). It opens no click-to-edit cell or picker: party cards, dates,
+currency, reference, number and line cells read as plain values, on every type."""
 from __future__ import annotations
 
 import re

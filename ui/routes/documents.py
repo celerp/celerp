@@ -6842,8 +6842,8 @@ def _writeoff_static_cell(field: str, value, acct_labels: dict | None = None) ->
 
 
 def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "", read_only: bool = False) -> FT:
-    """A header field's value, click to edit. ``read_only`` (a void document, which the API refuses
-    to edit) shows the value alone."""
+    """A header field's value, click to edit. ``read_only`` (a void document, which the page keeps
+    read-only) shows the value alone."""
     _prefix = "/lists" if doc_type == "list" else "/docs"
     # Status is a state-machine field; transitions happen via lifecycle buttons only.
     if field == "status":
@@ -8585,7 +8585,9 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     ref = _pick("ref_id", "doc_number", "ref", "external_id") or entity_id
     _memo_self = (entity_id, ref) if doc_type == "memo" else None
 
-    # The API refuses every edit of a void document ("Unvoid it first", _assert_doc_editable).
+    # A void document's page is read-only: it is changed by Unvoid first, the way back the API names
+    # for a void document (_assert_doc_editable). The API itself still accepts the corrective fields
+    # of a finalized document (_FINALIZED_EDITABLE_FIELDS) on a void one; the page offers none of them.
     is_void = status == "void"
 
     def _cell(field: str, value) -> FT:
