@@ -104,7 +104,7 @@ LINKED_ELSEWHERE = "This store is linked to another Celerp workspace. Unlink it 
 @pytest.mark.parametrize("status,detail,words", [
     (400, BAD_CODE, BAD_CODE),
     (409, {"reason": "linked_elsewhere", "message": LINKED_ELSEWHERE}, LINKED_ELSEWHERE),
-])
+], ids=["bad_code", "linked_elsewhere"])
 async def test_a_refused_link_keeps_the_panel_to_try_again(store_owner, status, detail, words):
     """A mistyped, used or taken code is refused with its reason, and the panel stays whole
     under it: the code field to try again and the store field to get a new code, in one panel."""
