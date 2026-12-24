@@ -51,7 +51,7 @@ from celerp.services.money import to_float
 log = logging.getLogger(__name__)
 
 _API_VERSION = "2026-10"
-# The desktop screen for the Shopify store link and the billing move.
+# The desktop screen for the Shopify store link.
 SETTINGS_PAGE = "/settings/connectors/shopify"
 
 
