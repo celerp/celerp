@@ -19,11 +19,10 @@ import types
 import uuid
 
 import pytest
-from fastapi import HTTPException, UploadFile
+from fastapi import HTTPException, Request
 from PIL import Image
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from starlette.datastructures import Headers
 
 from celerp.events.engine import emit_event
 from celerp.models.accounting import UserCompany
@@ -44,15 +43,29 @@ def _local_files(monkeypatch, tmp_path):
     monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
 
 
-def _photo() -> UploadFile:
+def _photo_upload(asked: asyncio.Event | None = None, sent: asyncio.Event | None = None) -> Request:
+    """A request whose multipart form carries one PNG in its "file" part, the body the doors read.
+    With *asked* and *sent*, the client is slow: *asked* is set when the door starts reading the
+    body, which arrives only once *sent* is set."""
     out = io.BytesIO()
     Image.new("RGB", (64, 48), (200, 40, 40)).save(out, "PNG")
-    out.seek(0)
-    return UploadFile(out, filename="photo.png", headers=Headers({"content-type": "image/png"}))
+    body = (b"--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"photo.png\"\r\n"
+            b"Content-Type: image/png\r\n\r\n" + out.getvalue() + b"\r\n--B--\r\n")
+
+    async def receive():
+        if asked is not None:
+            asked.set()
+            await sent.wait()
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return Request({"type": "http", "method": "POST", "path": "/", "query_string": b"",
+                    "headers": [(b"content-type", b"multipart/form-data; boundary=B"),
+                                (b"content-length", str(len(body)).encode())]}, receive)
 
 
-def _record_stores(monkeypatch) -> list[str]:
-    """Ids of the files the upload stores, so the test knows it got that far."""
+def _record_stores(monkeypatch, then=None) -> list[str]:
+    """Ids of the files the upload stores, so the test knows it got that far; *then* runs once
+    a file is stored (the commit that records it is still to come)."""
     from celerp.services import attachments
     stored: list[str] = []
     real = attachments.store_file
@@ -60,6 +73,8 @@ def _record_stores(monkeypatch) -> list[str]:
     async def store_file(*args, **kwargs):
         meta = await real(*args, **kwargs)
         stored.append(meta["id"])
+        if then is not None:
+            then()
         return meta
 
     monkeypatch.setattr(attachments, "store_file", store_file)
@@ -85,13 +100,13 @@ async def _seed(factory) -> tuple[uuid.UUID, types.SimpleNamespace]:
     return company_id, types.SimpleNamespace(id=user_id)
 
 
-def _attachments_door(s, company_id, user):
-    return uploads.upload_attachment(_ITEM, file=_photo(), attachment_type=None, company_id=company_id,
+def _attachments_door(s, company_id, user, request=None):
+    return uploads.upload_attachment(_ITEM, request or _photo_upload(), attachment_type=None, company_id=company_id,
                                      _=None, user=user, session=s)
 
 
-def _files_door(s, company_id, user):
-    return uploads.upload_item_file(_ITEM, file=_photo(), document_tag=None, as_hero=False,
+def _files_door(s, company_id, user, request=None):
+    return uploads.upload_item_file(_ITEM, request or _photo_upload(), document_tag=None, as_hero=False,
                                     company_id=company_id, _=None, user=user, session=s)
 
 
@@ -165,8 +180,6 @@ async def test_an_upload_whose_commit_lands_then_fails_keeps_its_file(committed_
     _local_files(monkeypatch, tmp_path)
     factory = async_sessionmaker(bind=committed_engine, class_=AsyncSession, expire_on_commit=False)
     company_id, user = await _seed(factory)
-    stored = _record_stores(monkeypatch)
-
     async with factory() as s:
         real_commit = s.commit
 
@@ -174,7 +187,7 @@ async def test_an_upload_whose_commit_lands_then_fails_keeps_its_file(committed_
             await real_commit()
             raise ConnectionResetError("connection lost after commit")
 
-        s.commit = commit_then_drop
+        stored = _record_stores(monkeypatch, then=lambda: setattr(s, "commit", commit_then_drop))
         with pytest.raises(ConnectionResetError):
             await door(s, company_id, user)
 
@@ -192,11 +205,9 @@ async def test_an_upload_holding_the_item_first_is_saved_and_the_delete_keeps_it
     _local_files(monkeypatch, tmp_path)
     factory = async_sessionmaker(bind=committed_engine, class_=AsyncSession, expire_on_commit=False)
     company_id, user = await _seed(factory)
-    stored = _record_stores(monkeypatch)
-
     async with factory() as a, factory() as b:
         commit_upload = a.commit
-        a.commit = _deferred
+        stored = _record_stores(monkeypatch, then=lambda: setattr(a, "commit", _deferred))
         uploaded = await door(a, company_id, user)
         delete = asyncio.create_task(_delete(b, company_id, user))
         await _until_waiting_or_done(committed_engine, delete)
@@ -212,3 +223,74 @@ async def test_an_upload_holding_the_item_first_is_saved_and_the_delete_keeps_it
             {"c": company_id, "e": _ITEM})).scalar_one()
     assert status == "deleted"
     assert any(stored[0] in path for path in _company_files(tmp_path, company_id))
+
+
+@pytest.mark.parametrize("door", [_attachments_door, _files_door], ids=["attachments", "files"])
+async def test_a_company_reset_during_a_slow_upload_is_not_blocked(committed_engine, tmp_path, monkeypatch, door):
+    """While the client is still sending the file, the upload holds no transaction: a company
+    reset takes the company at once instead of waiting for the body, and the upload, once its
+    body arrives, is saved."""
+    from celerp.services.company_lock import lock_company_for_deletion
+
+    _local_files(monkeypatch, tmp_path)
+    factory = async_sessionmaker(bind=committed_engine, class_=AsyncSession, expire_on_commit=False)
+    company_id, user = await _seed(factory)
+    asked, sent = asyncio.Event(), asyncio.Event()
+
+    async with factory() as b, factory() as reset:
+        await b.get(User, user.id)  # the route's sign-in checks read through its session first
+        upload = asyncio.create_task(door(b, company_id, user, _photo_upload(asked, sent)))
+        await asyncio.wait_for(asked.wait(), timeout=30)
+        await reset.execute(text("SET LOCAL lock_timeout = '2s'"))
+        assert await lock_company_for_deletion(reset, company_id)
+        await reset.rollback()
+        sent.set()
+        await asyncio.wait_for(upload, timeout=30)
+
+    assert await _rows(committed_engine, company_id, "ledger") >= 2
+    assert _company_files(tmp_path, company_id)
+
+
+
+def _scan_door(s, company_id, user, request):
+    from celerp.routers import migrations
+    return migrations.scan(request, ctx=types.SimpleNamespace(user=user), session=s)
+
+
+def _several_door(s, company_id, user, request):
+    from celerp.routers import migrations
+    return migrations.upload_several(request, ctx=types.SimpleNamespace(user=user), session=s)
+
+
+def _bundle_door(s, company_id, user, request):
+    from celerp_docs import routes_share
+    return routes_share.import_bundle_upload(request, company_id=company_id, _=None, user=user, session=s)
+
+
+@pytest.mark.parametrize("door", [_attachments_door, _files_door, _scan_door, _several_door, _bundle_door],
+                         ids=["attachments", "files", "migration-scan", "migration-several", "document-file"])
+async def test_an_upload_holds_no_transaction_while_its_body_arrives(committed_engine, tmp_path, monkeypatch, door):
+    """Every route that reads its own body (an uploaded form, the migration upload stream, a
+    sent document file) ends the reads its checks made before the client sends: no transaction,
+    lock or pool slot is held through the body."""
+    from celerp.services import migration_scan_store as store
+    from celerp.services.migrations import MigrationError
+
+    _local_files(monkeypatch, tmp_path)
+    factory = async_sessionmaker(bind=committed_engine, class_=AsyncSession, expire_on_commit=False)
+    company_id, user = await _seed(factory)
+    asked, sent = asyncio.Event(), asyncio.Event()
+
+    async with factory() as b:
+        await b.get(User, user.id)  # the route's sign-in checks read through its session first
+        assert b.in_transaction()
+        upload = asyncio.create_task(door(b, company_id, user, _photo_upload(asked, sent)))
+        await asyncio.wait_for(asked.wait(), timeout=30)
+        held = b.in_transaction()
+        sent.set()
+        try:
+            await asyncio.wait_for(upload, timeout=30)
+        except (HTTPException, store.ScanStoreError, MigrationError):
+            pass  # what the route answers for this body is not the point here
+
+    assert not held

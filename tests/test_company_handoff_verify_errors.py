@@ -13,7 +13,8 @@ import pytest
 
 from company_backup_support import download
 from migration_support import real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir, _fresh_install  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
+from test_company_backup_lifecycle import _fresh_install
 from ui.i18n import refusal_text
 
 pytestmark = pytest.mark.asyncio

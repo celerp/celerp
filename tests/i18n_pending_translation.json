@@ -12,7 +12,191 @@
     "th",
     "vi"
   ],
-  "keys": {},
+  "keys": {
+    "doc.ordered": {
+      "en": "Ordered",
+      "params": []
+    },
+    "tax_return.err_reconcile": {
+      "en": "This company was restored from a backup of {day}, so the tax authority may hold a filing or amendment for {period} that this company does not have. Check the authority's records for {period}, tick the box to confirm they match, then try again.",
+      "params": [
+        "day",
+        "period"
+      ]
+    },
+    "tax_return.err_reconcile_stale": {
+      "en": "The records for {period} changed after you confirmed them. Check them against the tax authority's records again, confirm, then try again.",
+      "params": [
+        "period"
+      ]
+    },
+    "tax_return.err_record_unaffected": {
+      "en": "{period} ended after this company was restored, so it files here as usual and there is nothing to record.",
+      "params": [
+        "period"
+      ]
+    },
+    "tax_return.err_record_day": {
+      "en": "Enter the day the tax authority received it, from {earliest} to {today}.",
+      "params": [
+        "earliest",
+        "today"
+      ]
+    },
+    "tax_return.err_record_figures": {
+      "en": "Enter the box figures you submitted, or confirm they were the ones shown here.",
+      "params": []
+    },
+    "tax_return.recovery_made": {
+      "en": "This company was restored from a backup made on {day}. The tax authority may hold a filing or amendment of this period made after that day that this company does not have. Check the authority's records before you file or amend here, and record below any submission made elsewhere. Stop filing returns from the old installation.",
+      "params": [
+        "day"
+      ]
+    },
+    "tax_return.recovery_restored": {
+      "en": "This company was restored on {day} from a backup whose date is not known, so Celerp cannot tell whether it holds every filing and amendment of this period. Check the tax authority's records before you file or amend here, and record below any submission made elsewhere. Stop filing returns from the old installation.",
+      "params": [
+        "day"
+      ]
+    },
+    "tax_return.recovery_none": {
+      "en": "This company holds no filing or amendment of this period.",
+      "params": []
+    },
+    "tax_return.recovery_confirm": {
+      "en": "The tax authority's records for this period match the ones shown here",
+      "params": []
+    },
+    "tax_return.recovery_unanswered": {
+      "en": "Record the tax authority's answer in Tax compliance > Operations",
+      "params": []
+    },
+    "tax_return.record_title": {
+      "en": "Record a submission made elsewhere",
+      "params": []
+    },
+    "tax_return.record_submitted_on": {
+      "en": "Submitted on",
+      "params": []
+    },
+    "tax_return.record_boxes": {
+      "en": "Enter the figures you submitted for each box.",
+      "params": []
+    },
+    "tax_return.err_period_changed": {
+      "en": "The {type} return for {period} was filed for {start} to {end}, but the tax module now dates this period {now_start} to {now_end}. The return keeps the dates it was filed with, so nothing more can be filed, amended or recorded against the new dates. Correct it directly with the tax authority.",
+      "params": [
+        "end",
+        "now_end",
+        "now_start",
+        "period",
+        "start",
+        "type"
+      ]
+    },
+    "tax_return.err_record_stale": {
+      "en": "The records for {period} changed after this page was loaded. Review the refreshed return, then record the submission again.",
+      "params": [
+        "period"
+      ]
+    },
+    "tax_return.err_record_figures_both": {
+      "en": "Enter the box figures you submitted, or confirm the figures shown here. Not both.",
+      "params": []
+    },
+    "tax_return.err_record_ambiguous": {
+      "en": "This may be a submission this return already holds with the reference {reference}. Select the one you are recording, or select that it is another submission, then record it.",
+      "params": [
+        "reference"
+      ]
+    },
+    "tax_return.err_record_box_twice": {
+      "en": "The box {box} is entered twice. Enter each box once, as it was submitted.",
+      "params": [
+        "box"
+      ]
+    },
+    "tax_return.record_waiting": {
+      "en": "The tax authority has not answered the newest submission of this period yet, so another one can't be recorded. Record its answer first, then come back here.",
+      "params": []
+    },
+    "tax_return.source_recorded": {
+      "en": "Recorded by a person",
+      "params": []
+    },
+    "tax_return.source_sent": {
+      "en": "Sent from Celerp",
+      "params": []
+    },
+    "tax_return.source_hand": {
+      "en": "Marked filed here, not sent",
+      "params": []
+    },
+    "tax_return.th_recorded_on": {
+      "en": "Recorded on",
+      "params": []
+    },
+    "tax_return.th_submitted_figures": {
+      "en": "Figures submitted",
+      "params": []
+    },
+    "tax_return.th_calculated_figures": {
+      "en": "Calculated now",
+      "params": []
+    },
+    "tax_return.record_confirmed": {
+      "en": "The figures submitted were the ones shown on this page (the boxes below are then not used)",
+      "params": []
+    },
+    "tax_return.record_add_box": {
+      "en": "Add box",
+      "params": []
+    },
+    "tax_return.err_record_rows": {
+      "en": "Each box needs its box number, base and tax. Complete or remove the incomplete row, then record the submission again.",
+      "params": []
+    },
+    "tax_return.err_record_existing": {
+      "en": "This submission is already recorded. Recording newer information will update its existing record. Nothing will be submitted to the tax authority.",
+      "params": []
+    },
+    "tax_return.err_record_contradicts": {
+      "en": "This differs from the submission {reference} as Celerp sent or filed it, so that submission stays as it is. If this is another submission, select that below, then record it.",
+      "params": [
+        "reference"
+      ]
+    },
+    "tax_return.err_record_lineage": {
+      "en": "A later submission of this return depends on this one, so {reference} is not updated. Check the answer you entered, then record it again.",
+      "params": [
+        "reference"
+      ]
+    },
+    "tax_return.record_unchanged": {
+      "en": "Already up to date.",
+      "params": []
+    },
+    "tax_return.record_updated": {
+      "en": "Existing record updated.",
+      "params": []
+    },
+    "tax_return.record_new": {
+      "en": "New submission recorded.",
+      "params": []
+    },
+    "tax_return.record_choice": {
+      "en": "Which submission is this?",
+      "params": []
+    },
+    "tax_return.record_another": {
+      "en": "Another submission, not listed here",
+      "params": []
+    },
+    "event.tax_return.record_reconciled": {
+      "en": "Information about a submission recorded",
+      "params": []
+    }
+  },
   "modules": {
     "celerp-fixed-assets": {},
     "celerp-labels": {}

@@ -41,6 +41,10 @@ from pydantic import (
 )
 
 from celerp.compat import StrEnum
+from celerp.localization.taxcodes import TaxCategory
+from celerp.schemas.numbers import MONEY_LIMIT
+from celerp.tax_regimes import TAX_TYPES
+from celerp.services.money import money_total
 
 
 CIF_VERSION = "1"
@@ -313,9 +317,15 @@ class CIFAccount(CIFSourceRecord):
 
 
 class CIFTaxCode(CIFSourceRecord):
+    """A source tax code. ``category`` is what it is (celerp.importers.tax_types), None when the
+    source's type ``source_tax_type`` has no mapping; ``tax_type`` is the side it applies to.
+    The rate is never below zero: a tax withheld is a withholding code."""
     name: NonEmptyStr
-    rate_percent: CIFDecimal                  # below zero for a tax withheld
-    inclusive: bool = False
+    rate_percent: Annotated[CIFDecimal, Field(ge=0, le=MONEY_LIMIT)]
+    category: TaxCategory | None = None
+    component: str | None = None
+    tax_type: Literal[TAX_TYPES] = "both"
+    source_tax_type: str | None = None
     account_external_id: str | None = None    # tax control account
 
 
@@ -453,7 +463,7 @@ class CIFSettlement(CIFSourceRecord):
 
     @model_validator(mode="after")
     def allocations_within_amount(self) -> "CIFSettlement":
-        allocated = sum((a.amount for a in self.allocations), Decimal(0))
+        allocated = money_total(a.amount for a in self.allocations)
         if allocated > self.amount:
             raise ValueError(f"Allocations total {allocated} exceeds settlement amount {self.amount}.")
         return self
@@ -498,8 +508,8 @@ class CIFJournalEntry(CIFSourceRecord):
 
     @model_validator(mode="after")
     def balanced(self) -> "CIFJournalEntry":
-        debits = sum((ln.debit for ln in self.lines), Decimal(0))
-        credits = sum((ln.credit for ln in self.lines), Decimal(0))
+        debits = money_total(ln.debit for ln in self.lines)
+        credits = money_total(ln.credit for ln in self.lines)
         if debits != credits:
             raise ValueError(f"Journal is unbalanced: debits {debits} != credits {credits}.")
         return self
@@ -591,6 +601,7 @@ class ReconciliationMeasure(StrEnum):
     AR_DOCUMENT_RESIDUAL = "ar_document_residual"
     AP_DOCUMENT_RESIDUAL = "ap_document_residual"
     BANK_CASH = "bank_cash"
+    BANK_NATIVE = "bank_native"               # key: a bank account; the figure is in the account's own currency
     INVENTORY_QUANTITY = "inventory_quantity"
     INVENTORY_VALUE = "inventory_value"
     TAX_CONTROL = "tax_control"

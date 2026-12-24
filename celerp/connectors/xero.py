@@ -27,22 +27,25 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from celerp.connectors.http import RateLimitedClient
-from celerp.connectors.util import money
+from celerp.connectors.execution import stored_line
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
     ConnectorContext,
     EntityFlow,
     FirstSync,
+    GovernedChange,
     RemoteOrder,
     RemoteProduct,
     SyncDirection,
     SyncEntity,
     SyncResult,
+    follow_pages,
 )
 import celerp.connectors.upsert as _upsert
 from celerp.importers.adapters.exports.xero import RECORD_IDS
 from celerp.modules.boundary import needs_modules
+from celerp.services.money import to_decimal, to_float
 
 if TYPE_CHECKING:
     from celerp.connectors.outbound_queue import OutboundOperation
@@ -86,8 +89,8 @@ def _invoice_request(inv: dict) -> dict:
                 {
                     "Description": line.get("description", ""),
                     "Quantity": float(line.get("quantity", 1)),
-                    "UnitAmount": float(line.get("unit_price", 0)),
-                    "LineAmount": float(line.get("total", 0)),
+                    "UnitAmount": to_float(line.get("unit_price", 0)),
+                    "LineAmount": to_float(line.get("total", 0)),
                 }
                 for line in (inv.get("line_items") or [])
             ],
@@ -106,7 +109,7 @@ def _new_attempt(state: dict) -> dict:
 
 def _line_signatures(invoice: dict) -> Counter:
     def number(value) -> Decimal:
-        return Decimal(str(value if value is not None else 0))
+        return to_decimal(value)
 
     return Counter(
         (line.get("Description") or "", number(line.get("Quantity")),
@@ -268,22 +271,19 @@ class XeroConnector(ConnectorBase):
     async def _pages(self, client, path: str, key: str, since: datetime | None, where: str | None,
                      paginated: bool = True) -> list[dict[str, Any]]:
         """Every page of one read of *path*, modified since *since* when given."""
-        results: list[dict[str, Any]] = []
-        page = 1
         headers = _headers()
         if since:
             headers["If-Modified-Since"] = since.strftime("%a, %d %b %Y %H:%M:%S GMT")
-        while True:
-            params = {"page": page, "pageSize": _PAGE_SIZE} if paginated else {}
-            if where:
-                params["where"] = where
+
+        async def ask(params: dict[str, Any]) -> tuple[list, dict[str, Any] | None]:
             resp = await client.get(f"{_api_base()}{path}", headers=headers, params=params)
             resp.raise_for_status()
             items = resp.json().get(key, [])
-            results.extend(items)
-            if not paginated or len(items) < _PAGE_SIZE:
-                return results
-            page += 1
+            more = paginated and len(items) >= _PAGE_SIZE
+            return items, {**params, "page": params["page"] + 1} if more else None
+
+        first = {"page": 1, "pageSize": _PAGE_SIZE} if paginated else {}
+        return await follow_pages(ask, {**first, "where": where} if where else first)
 
     # -- Products (Items in Xero) ----------------------------------------------
 
@@ -329,14 +329,14 @@ class XeroConnector(ConnectorBase):
                     name=xero_item.get("Name") or sku,
                     description=xero_item.get("Description") or "",
                     sell_by="piece",
-                    sale_price=money((xero_item.get("SalesDetails") or {}).get("UnitPrice")),
-                    cost_price=money((xero_item.get("PurchaseDetails") or {}).get("UnitPrice")),
+                    sale_price=to_float((xero_item.get("SalesDetails") or {}).get("UnitPrice"), tolerant=True),
+                    cost_price=to_float((xero_item.get("PurchaseDetails") or {}).get("UnitPrice"), tolerant=True),
                     idempotency_key=idempotency_key,
                 )
                 await _upsert.import_accounting_item(ctx, self, item, result=result, pending=pending,
                                                      processed=processed, first_sync=first_sync)
             except Exception as exc:
-                errors.append(f"SKU {sku}: {exc}")
+                errors.append(stored_line(exc, self.name, f"SKU {sku}"))
 
         result.errors = errors or None
         result.attention = _upsert.carried_attention(attention, pending, processed)
@@ -352,8 +352,13 @@ class XeroConnector(ConnectorBase):
     async def sync_orders(
         self, ctx: ConnectorContext, since: datetime | None = None,
         orders_from: datetime | None = None, first_sync: FirstSync | None = None,
+        attention: list[dict] | None = None,
     ) -> SyncResult:
         """
+        An invoice issued under a tax authority obligation is never rewritten: a payment the
+        platform reports is recorded on it, and a credit or a changed invoice goes on the
+        result's attention list for a person; ``attention`` is the list the run before left.
+
         Pull Xero Invoices (ACCREC type) -> Celerp documents, none dated before
         ``orders_from``.
 
@@ -368,6 +373,8 @@ class XeroConnector(ConnectorBase):
 
         result = SyncResult(entity=SyncEntity.ORDERS)
         errors: list[str] = []
+        pending: dict[str, dict] = {}
+        processed: set[str] = set()
 
         try:
             invoices = await self._paginate(ctx, "/Invoices", "Invoices", since=since,
@@ -390,12 +397,18 @@ class XeroConnector(ConnectorBase):
             if inv.get("Type") != "ACCREC" or inv.get("InvoiceNumber") in unresolved:
                 result.skipped += 1
                 continue
+            processed.add(str(inv["InvoiceID"]))
             try:
                 result.record(await _upsert.upsert_invoice_from_xero(ctx.company_id, inv, first_sync))
+            except GovernedChange as change:
+                _upsert.hold_issued_change(pending, attention, str(inv["InvoiceID"]), str(inv.get("InvoiceNumber") or inv["InvoiceID"]), change)
             except Exception as exc:
-                errors.append(f"Invoice {inv.get('InvoiceNumber')}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Invoice {inv.get('InvoiceNumber')}"))
 
         result.errors = errors or None
+        result.attention = await _upsert.invoices_awaiting_issue(
+            ctx.company_id, self.name
+        ) + await _upsert.issued_change_attention(ctx.company_id, self, attention, pending, processed)
         log.info(
             "xero.sync_orders company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),
@@ -408,7 +421,7 @@ class XeroConnector(ConnectorBase):
             key=str(i["ItemID"]), product_id=str(i["ItemID"]), variation_id=None,
             sku=(i.get("Code") or "").strip(), name=i.get("Name") or "",
             description=i.get("Description"),
-            price=money((i.get("SalesDetails") or {}).get("UnitPrice")),
+            price=to_float((i.get("SalesDetails") or {}).get("UnitPrice"), tolerant=True),
             modified=xero_when(i.get("UpdatedDateUTC")),
         ) for i in items]
 
@@ -418,7 +431,7 @@ class XeroConnector(ConnectorBase):
             id=str(inv["InvoiceID"]), number=str(inv.get("InvoiceNumber") or inv["InvoiceID"]),
             status=str(inv.get("Status") or "").lower(),
             created=xero_when(inv.get("DateString") or inv.get("Date")),
-            total=money(inv.get("Total")), currency=inv.get("CurrencyCode"), posts=False,
+            total=to_float(inv.get("Total"), tolerant=True), currency=inv.get("CurrencyCode"), posts=False,
         ) for inv in invoices if inv.get("Type") == "ACCREC"]
 
     # -- Contacts --------------------------------------------------------------
@@ -442,7 +455,7 @@ class XeroConnector(ConnectorBase):
             try:
                 result.record(await _upsert.upsert_contact_from_xero(ctx.company_id, contact))
             except Exception as exc:
-                errors.append(f"Contact {contact.get('ContactID')}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Contact {contact.get('ContactID')}"))
 
         result.errors = errors or None
         return result
@@ -469,7 +482,7 @@ class XeroConnector(ConnectorBase):
             invoices = await _upsert.list_unsynced_invoices(company_id, platform="xero")
             queued = await queued_outbound(company_id, self.name, "invoice")
         except Exception as exc:
-            result.errors = [f"Failed to load invoices: {exc}"]
+            result.errors = [stored_line(exc, self.name, "Failed to load invoices")]
             return result
 
         labels = {doc_id: doc_id for doc_id in queued}
@@ -480,7 +493,7 @@ class XeroConnector(ConnectorBase):
                     await enqueue_outbound(company_id, self.name, "invoice", doc_id)
                 outcome = await process_outbound_identity(company_id, self.name, "invoice", doc_id)
             except Exception as exc:
-                errors.append(f"Invoice {label}: {exc}")
+                errors.append(stored_line(exc, self.name, f"Invoice {label}"))
                 continue
             if outcome.error:
                 errors.append(f"Invoice {label}: {outcome.error}")

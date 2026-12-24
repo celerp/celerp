@@ -8,6 +8,7 @@ written-off portion ends as a hidden `disposed` item row - the permanent disposa
 JE and restores each disposed lot to `available`. Mirrors the audit list flow (test_audits.py)."""
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
@@ -166,7 +167,7 @@ async def test_writeoff_full_row_disposes_and_posts_je(client):
     r = await _terminal(client, t, wo)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["written_off"] == 1 and body["skipped"] == 0 and body["value"] == 40.0
+    assert body["written_off"] == 1 and body["skipped"] == 0 and Decimal(body["value"]) == Decimal("40.0")
 
     # The whole row is now a hidden `disposed` item (no split).
     assert (await client.get(f"/items/{a}", headers=_h(t))).json()["status"] == "disposed"
@@ -197,7 +198,7 @@ async def test_writeoff_partial_splits_child(client):
     await _finalize(client, t, wo)
     r = await _terminal(client, t, wo)
     assert r.status_code == 200, r.text
-    assert r.json()["value"] == 30.0
+    assert Decimal(r.json()["value"]) == Decimal("30.0")
 
     # Parent lot stays available with the reduced quantity; a carved child lot is disposed at qty_out.
     parent = (await client.get(f"/items/{a}", headers=_h(t))).json()
@@ -225,7 +226,7 @@ async def test_writeoff_two_lines_same_item_one_balanced_je(client):
     await _finalize(client, t, wo)
     r = await _terminal(client, t, wo)
     assert r.status_code == 200, r.text
-    assert r.json()["value"] == 50.0
+    assert Decimal(r.json()["value"]) == Decimal("50.0")
 
     ledger = (await client.get("/ledger?entity_type=journal_entry", headers=_h(t))).json()["items"]
     jes = [e for e in ledger if wo in (e["data"].get("memo") or "")]
@@ -275,7 +276,7 @@ async def test_writeoff_exact_exhaustion_disposes_parent_no_phantom(client, firs
 
     r = await _terminal(client, t, wo)
     assert r.status_code == 200, r.text
-    assert r.json()["written_off"] == 2 and r.json()["value"] == 50.0
+    assert r.json()["written_off"] == 2 and Decimal(r.json()["value"]) == Decimal("50.0")
 
     # The original item row ends disposed (no phantom 0-qty available parent): hidden from the default
     # list and present under the disposed filter.
@@ -367,7 +368,7 @@ async def test_writeoff_weighed_parcel_missing_weight_leaves_weight_unknown(clie
     await _finalize(client, t, wo)
     r = await _terminal(client, t, wo)
     assert r.status_code == 200, r.text
-    assert r.json()["value"] == 30.0
+    assert Decimal(r.json()["value"]) == Decimal("30.0")
     parent = (await client.get(f"/items/{a}", headers=_h(t))).json()
     assert float(parent["quantity"]) == 7.0 and parent.get("weight") is None
     disposed = (await client.get("/items?status=disposed", headers=_h(t))).json()["items"]
@@ -501,7 +502,7 @@ async def test_audit_adjustment_still_posts_after_refactor(client):
     assert (await client.patch(f"/lists/{audit}/line/{a}", headers=_h(t), json={"counted_qty": 8})).status_code == 200
     r = await client.post(f"/lists/{audit}/adjust", headers=_h(t))
     assert r.status_code == 200, r.text
-    assert r.json()["shrinkage_value"] == 20.0
+    assert Decimal(r.json()["shrinkage_value"]) == Decimal("20.0")
     ledger = (await client.get("/ledger?entity_type=journal_entry", headers=_h(t))).json()["items"]
     je = next(e for e in ledger if audit in (e["data"].get("memo") or ""))
     entries = je["data"]["entries"]
@@ -586,7 +587,7 @@ async def test_writeoff_single_step_finalizes_and_disposes(client):
     # No finalize call: the terminal runs straight from DRAFT.
     r = await _terminal(client, t, wo)
     assert r.status_code == 200, r.text
-    assert r.json()["written_off"] == 1 and r.json()["value"] == 40.0
+    assert r.json()["written_off"] == 1 and Decimal(r.json()["value"]) == Decimal("40.0")
     assert (await client.get(f"/items/{a}", headers=_h(t))).json()["status"] == "disposed"
     st = await _state(client, t, wo)
     assert st["status"] == "closed" and st["result"] == "written_off"

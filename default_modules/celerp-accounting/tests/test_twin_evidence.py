@@ -9,6 +9,7 @@ or post anyway, and a transfer leaves the other bank's line open with the transf
 suggestion. Each case reaches the same books in either order, and they equal their rebuild."""
 from __future__ import annotations
 
+from decimal import Decimal
 import pytest
 
 import bank_statement_helpers as B
@@ -127,7 +128,7 @@ async def _books(client, session, co) -> dict:
     postings = sorted(sorted((x["account"], x.get("contact") or "", float(x["debit"]), float(x["credit"]))
                              for x in state.get("entries") or [])
                       for (kind, _), state in before.items() if kind == "journal_entry")
-    return {"ledger": {l["code"]: (round(l["total_debit"], 2), round(l["total_credit"], 2)) for l in tb["lines"]},
+    return {"ledger": {l["code"]: (Decimal(l["total_debit"]), Decimal(l["total_credit"])) for l in tb["lines"]},
             "postings": postings}
 
 

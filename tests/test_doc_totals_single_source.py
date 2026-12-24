@@ -232,6 +232,27 @@ async def test_line_save_stores_computed_money_not_client_figures(client, sessio
     assert credit.get("2120") == 9.0, (debit, credit)
 
 
+
+async def test_create_stores_the_money_its_lines_give_not_a_sent_total(client, session):
+    """A document created with 300 x 0.1 of lines and a total of 30 sent beside them (the
+    import a caller adds up itself) and one sent a total of 10 for them store the money the
+    lines give, as an edit does: subtotal 30, total 30, owed 30. A credit note's limit is
+    its invoice's total its lines give, never a smaller total sent with them."""
+    auth = await _auth_company(session)
+    lines = [{"description": f"L{i}", "quantity": 1, "unit_price": 0.1} for i in range(300)]
+    for sent in (30.0, 10.0):
+        r = await client.post("/docs", headers=auth["headers"], json={
+            "doc_type": "invoice", "line_items": lines, "total": sent})
+        assert r.status_code == 200, r.text
+        doc = (await client.get(f"/docs/{r.json()['id']}", headers=auth["headers"])).json()
+        assert (doc["subtotal"], doc["total"], doc["amount_outstanding"]) == (30.0, 30.0, 30.0), doc
+    inv = r.json()["id"]
+    assert (await client.post(f"/docs/{inv}/finalize", headers=auth["headers"])).status_code == 200
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "credit_note", "original_doc_id": inv, "total": 1.0,
+        "line_items": [{"description": "Back", "quantity": 1, "unit_price": 40.0}]})
+    assert r.status_code == 409, r.text
+
 # A document's tax amount computed from rates is derived: removing the last rate on a draft
 # leaves no tax, never the amount the old rates gave. Only a tax amount the document never
 # had a rate for (an imported total) stands on its own.

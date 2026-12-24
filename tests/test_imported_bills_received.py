@@ -8,6 +8,7 @@ since the imported opening stock may already hold them."""
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -52,7 +53,7 @@ def _record(status: str = "awaiting_payment", item: str | None = "item-1", metad
     )
     context = SimpleNamespace(run_id=uuid.uuid4(), company_id=uuid.uuid4(),
                               idempotency_key=lambda r, op: f"k:{op}")
-    out = _doc_record(context, record, "USD", {}, {"item-1": "item:1"}, {}, {"5000": "5000"}, {}, {})
+    out = _doc_record(context, record, "USD", {}, {"item-1": "item:1"}, {}, {"5000": "5000"}, {}, date(2024, 3, 4), {})
     assert not isinstance(out, str), out
     return out.data
 

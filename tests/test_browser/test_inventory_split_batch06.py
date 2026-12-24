@@ -37,6 +37,6 @@ def test_invalid_batch_never_posts(page,ui_server,item,field,value):
     form.locator('[name=batch_qty]').fill('2');form.locator('[name=batch_count]').fill('2')
     if value=='nonnumeric':form.locator('[name='+field+']').press_sequentially('e')
     else:form.locator('[name='+field+']').fill(value)
-    form.locator('.btn--batch-submit').click()
+    form.locator('[data-batch-submit]').click()
     expect(form.locator('[name='+field+']')).to_be_focused()
     assert calls==[]

@@ -25,8 +25,10 @@ from pathlib import Path
 import httpx
 
 from celerp.config import settings
+from celerp.modules.license import PRICE_FIELDS
 from celerp.services import staged_downloads
 from ui.config import RELAY_URL
+from celerp.services.money import to_float
 
 CATALOG_SOURCES = (
     f"{RELAY_URL}/marketplace/catalog/v2",
@@ -39,6 +41,7 @@ _STR_LIMITS = {
     "id": 64, "name": 80, "description": 300, "author": 80, "license": 60,
     "version": 30, "min_celerp_version": 30, "data_access": 500,
     "network_calls": 500, "repo": 300, "homepage": 300, "feedback": 300,
+    "release_notes": 2000,
 }
 _URL_FIELDS = ("repo", "homepage", "feedback")
 
@@ -73,7 +76,7 @@ def _clean(entry) -> dict | None:
     if not all(c.isascii() and (c.isalnum() or c in "-_") for c in out["id"]):
         return None
     for field in ("version", "min_celerp_version", "data_access", "network_calls",
-                  *_URL_FIELDS):
+                  "release_notes", *_URL_FIELDS):
         v = entry.get(field)
         if isinstance(v, str) and v.strip():
             v = v.strip()[: _STR_LIMITS[field]]
@@ -82,12 +85,12 @@ def _clean(entry) -> dict | None:
             if field == "repo" and github_repo(v) is None:
                 continue
             out[field] = v
-    for field in ("price_monthly", "price_once"):
+    for field in PRICE_FIELDS:
         v = entry.get(field)
         # bool is a subclass of int in Python: reject True/False so a stray
         # "price_monthly": true does not render as "$1/mo".
         if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
-            out[field] = float(v)
+            out[field] = to_float(v)
     # Module dependencies: the ids of other modules this one needs. Same id
     # grammar as the module's own id, so a buyer sees what else a listing pulls
     # in before purchasing. Absent or empty drops the field (rendered "--").
@@ -151,14 +154,20 @@ async def fetch_catalog() -> tuple[list[dict], bool]:
     cached = read_cached()
     if cached is None:
         raise ConnectionError("catalog unavailable from all sources")
-    return cached, True
+    return cached[0], True
 
 
-def read_cached() -> list[dict] | None:
+def read_cached() -> tuple[list[dict], float | None] | None:
+    """The cached catalog and when it was fetched (epoch seconds, None when the cache
+    does not say), or None without a readable cache."""
     try:
         doc = json.loads(_cache_path().read_text(encoding="utf-8"))
         modules = doc.get("modules")
-        return [m for m in (_clean(e) for e in modules) if m] if isinstance(modules, list) else None
+        if not isinstance(modules, list):
+            return None
+        fetched_at = doc.get("fetched_at")
+        when = float(fetched_at) if isinstance(fetched_at, (int, float)) and not isinstance(fetched_at, bool) else None
+        return [m for m in (_clean(e) for e in modules) if m], when
     except Exception:
         return None
 

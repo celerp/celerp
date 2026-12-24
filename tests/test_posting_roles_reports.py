@@ -76,8 +76,8 @@ async def test_a_statement_keeps_receivable_history_after_the_receivable_moves(s
     r = await client.get(f"/accounting/soa/{contact}", headers=auth["headers"])
     assert r.status_code == 200, r.text
     soa = r.json()
-    assert [row["debit"] for row in soa["rows"]] == [100.0, 40.0]
-    assert soa["closing_balance"] == pytest.approx(140.0)
+    assert [row["debit"] for row in soa["rows"]] == ["100.00", "40.00"]
+    assert soa["closing_balance"] == "140.00"
 
 
 @pytest.mark.asyncio
@@ -136,8 +136,8 @@ async def test_cash_held_in_an_account_nested_below_the_cash_header_is_cash(clie
     await _je(client, auth, [{"account": "1116", "debit": 80.0, "credit": 0.0},
                              {"account": "4100", "debit": 0.0, "credit": 80.0}])
     data = await _cash_flow(client, auth)
-    assert data["net_change"] == pytest.approx(80.0)
-    assert data["direct"]["operating"]["total"] == pytest.approx(80.0)
+    assert data["net_change"] == "80.00"
+    assert data["direct"]["operating"]["total"] == "80.00"
     assert _section(data, "1116") is None
 
 
@@ -163,7 +163,7 @@ async def test_a_cash_header_moved_to_another_account_moves_what_counts_as_cash(
     await _je(client, auth, [{"account": "1181", "debit": 60.0, "credit": 0.0},
                              {"account": "4100", "debit": 0.0, "credit": 60.0}])
     data = await _cash_flow(client, auth)
-    assert data["direct"]["operating"]["total"] == pytest.approx(60.0)
+    assert data["direct"]["operating"]["total"] == "60.00"
     assert data["balanced"] is True
 
 
@@ -176,4 +176,4 @@ async def test_accounts_under_a_former_cash_header_stop_counting_as_cash(session
                              {"account": "4100", "debit": 0.0, "credit": 25.0}])
     data = await _cash_flow(client, auth)
     assert "1115" not in data["cash_accounts"]
-    assert data["net_change"] == pytest.approx(0.0)
+    assert data["net_change"] == "0.00"

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from contextvars import ContextVar
@@ -37,6 +38,9 @@ from celerp.services.peer_lines import (
     keep_fund_choices, mark_journal, refuse_inbound,
 )
 from celerp.services.business_time import business_date_of
+from celerp.services.money import to_float
+from celerp.services.units import NET_WEIGHT_WRITES, SEALED_NET_WEIGHT
+from celerp.services.payments import STRIPE
 
 
 def apply_event(state: dict, event: LedgerEntry) -> dict:
@@ -46,6 +50,10 @@ def apply_event(state: dict, event: LedgerEntry) -> dict:
 STRIPE_OWNED_PAYMENT = refusal(
     "error.payment_stripe_owned",
     "This payment was received through Stripe, so it can only be refunded or reversed in Stripe.")
+STRIPE_HELD_DOCUMENT = refusal(
+    "error.document_paid_through_stripe",
+    "This document holds a payment received through Stripe, and only a refund in Stripe takes it off. "
+    "Refund it in Stripe and void any other payments first.")
 PAYMENT_NOT_NAMED = refusal(
     "error.payment_not_named",
     "A payment can be taken off a document only by naming it, and a deletion keeps its place.")
@@ -67,7 +75,7 @@ async def _stripe_receipts(session, company_id, entity_id) -> list[dict]:
             LedgerEntry.company_id == company_id,
             LedgerEntry.entity_id == entity_id,
             LedgerEntry.event_type == "doc.payment.received",
-            LedgerEntry.source == "stripe",
+            LedgerEntry.source == STRIPE,
         )
     )).scalars().all())
 
@@ -89,7 +97,7 @@ async def stripe_receipt_references(session, company_id, entity_id, *, managed: 
 
 def is_stripe_receipt(payment: dict, references: set[str]) -> bool:
     """Whether *payment* is one of the Stripe receipts *references* names."""
-    return payment.get("method") == "stripe" and payment.get("reference") in references
+    return payment.get("method") == STRIPE and payment.get("reference") in references
 
 
 async def stripe_payment_indexes(session, company_id, entity_id, payments: list[dict]) -> set[int]:
@@ -100,7 +108,7 @@ async def stripe_payment_indexes(session, company_id, entity_id, payments: list[
     disconnected a payment is no longer linked to it (``stripe_released_at``) and is
     refunded or voided here like any other.
     """
-    if not any(p.get("method") == "stripe" for p in payments):
+    if not any(p.get("method") == STRIPE for p in payments):
         return set()
     managed = await stripe_receipt_references(session, company_id, entity_id, managed=True)
     return {p.get("index") for p in payments if is_stripe_receipt(p, managed) and not p.get("stripe_released_at")}
@@ -111,12 +119,13 @@ async def refuse_stripe_payment_removal(session, company_id, entity_id, payments
     """422 when *event_type* would take the payment at *index* off the document while
     Stripe holds its money (``stripe_payment_indexes``), or would delete a payment
     received through Stripe (``stripe_receipt_references``). A payment a person
-    recorded on the document from the unmatched payments, and that was never
-    refunded, may be deleted: that puts it back with them (``payments.return_unmatched``)."""
+    recorded on the document from the unmatched payments, and that nothing followed on
+    since (``payments.returnable_payments``), may be deleted: that puts it back with them
+    (``payments.return_unmatched``)."""
     payment = next((p for p in payments if p.get("index") == index), None)
-    if event_type == "doc.payment.deleted" and payment is not None and not payment.get("refunded"):
-        from celerp.services.payments import recorded_unmatched
-        if payment.get("reference") in await recorded_unmatched(session, company_id, entity_id):
+    if event_type == "doc.payment.deleted" and payment is not None:
+        from celerp.services.payments import returnable_payments
+        if index in await returnable_payments(session, company_id, entity_id, payments):
             return
     if index in await stripe_payment_indexes(session, company_id, entity_id, payments):
         raise HTTPException(status_code=422, detail=STRIPE_OWNED_PAYMENT)
@@ -125,10 +134,31 @@ async def refuse_stripe_payment_removal(session, company_id, entity_id, payments
         raise HTTPException(status_code=422, detail=catalog_refusal("error.stripe_receipt_kept"))
 
 
+async def stripe_held_refusal(session, company_id, entity_id, payments: list[dict]) -> dict | None:
+    """``STRIPE_HELD_DOCUMENT`` when a payment on the document still holds money that
+    only a refund in Stripe takes off (``refuse_stripe_payment_removal`` refuses it here),
+    else None. A change refused for the document's payments names this instead of
+    "void the payments", which would be refused. A payment deleting puts back with the
+    unmatched payments (``payments.returnable_payments``) is left out."""
+    held = await stripe_payment_indexes(session, company_id, entity_id, payments)
+    if not held:
+        return None
+    from celerp.services.money import to_decimal
+    from celerp.services.payments import returnable_payments
+    returnable = await returnable_payments(session, company_id, entity_id, payments)
+    if any(p.get("index") in held and p.get("status") == "active"
+           and to_decimal(p.get("amount") or 0) > to_decimal(p.get("refunded") or 0)
+           and p.get("index") not in returnable for p in payments):
+        return STRIPE_HELD_DOCUMENT
+    return None
+
+
 async def _refuse_stripe_payment_removal(session, kwargs: dict) -> None:
-    """``refuse_stripe_payment_removal`` for every writer, except a refund Stripe
-    itself reports (``payments.receive_refund``)."""
-    if kwargs.get("event_type") == "doc.payment.refunded" and kwargs.get("source") == "stripe":
+    """``refuse_stripe_payment_removal`` for every writer, except a change Stripe itself
+    reports: a refund (``payments.receive_refund``) or a share it detached from the
+    invoice (``routes_payments.record_stripe_detach``)."""
+    if (kwargs.get("event_type") in ("doc.payment.refunded", "doc.payment.deleted")
+            and kwargs.get("source") == STRIPE):
         return
     row = await session.get(Projection, (kwargs.get("company_id"), kwargs.get("entity_id")))
     if row is None or row.entity_type != "doc":
@@ -473,6 +503,75 @@ def _record_consignor_payable(kwargs: dict, previous_state: dict | None) -> None
 _ON_BOOKS_WRITERS = frozenset({"item.status.set", "item.expired", "item.updated", "item.inventory_on_books.recorded"})
 
 
+NET_WEIGHT_KEYS = frozenset({"quantity", "sell_by", "weight", "weight_unit"})
+
+
+async def _seal_net_weight(session, kwargs: dict, previous_state: dict | None) -> None:
+    """An item sold by a weight unit stores that unit as its weight unit and its quantity as
+    its weight (units.net_weight_fields), whatever its writer passes and whichever event
+    writes it: a create or edit that leaves it otherwise (a copied mother or template, a
+    category default, a changed sell unit) and every event that changes its quantity or weight
+    (a sale, return, split, adjustment, consumption or production). An item that keeps, as it
+    was, a weight an earlier release stored in another weight unit keeps it: neither figure
+    can be read as the other (units.net_weight_in_other_unit), so only a person resolves it; so
+    does a lot a merge creates from sources that all keep one (its metadata names them).
+    Recorded in the event (an edit's fields_changed, a create's fields, any other event's
+    units.SEALED_NET_WEIGHT, which the projection applies), so a replay stores what the write
+    stored. The item (``previous_state``) and the units are read under the company lock
+    emit_event already holds, as its last holder committed them (company_lock.held_company),
+    so the engine takes no lock of its own. A change of sell unit without the quantity in the
+    new unit is refused (units.net_weight_refusal), never stored as the old number under the
+    new unit; so is a weight given under the old preset key weight_g that is not the quantity,
+    judged as the weight the projection lands from it."""
+    event_type = kwargs["event_type"]
+    before = previous_state or {}
+    after = ProjectionEngine._apply(before, event_type, kwargs["data"])
+    if event_type not in NET_WEIGHT_WRITES and all(after.get(k) == before.get(k) for k in NET_WEIGHT_KEYS):
+        return
+    from celerp.services.company_lock import held_company
+    from celerp.services.field_schema import LEGACY_CATEGORY_FIELDS
+    from celerp.services.units import WEIGHT_FIELDS, build_unit_map, net_weight_fields, net_weight_refusal, units_of
+
+    unit_map = build_unit_map(units_of(await held_company(session, kwargs["company_id"])))
+    given = ({k: (c or {}).get("new") for k, c in kwargs["data"]["fields_changed"].items()}
+             if event_type == "item.updated" else kwargs["data"])
+    # The weight fields a writer passes are replaced below, so only the quantity is judged, and
+    # a weight the item takes from an old preset key (weight_g, which the projection lands on
+    # the weight: LEGACY_CATEGORY_FIELDS) is judged as the weight it lands, naming that key. A
+    # writer that also passes the weight it derives from the quantity (an item write's resolved
+    # amounts) does not hide the key: it is judged as it lands without the writer's weight.
+    legacy = next(old for old, core in LEGACY_CATEGORY_FIELDS.items() if core == "weight")
+    lands = after
+    if event_type in NET_WEIGHT_WRITES and "weight" in given and legacy in {
+            **given, **(given.get("attributes") if isinstance(given.get("attributes"), dict) else {})}:
+        unweighed = {k: v for k, v in (kwargs["data"]["fields_changed"] if event_type == "item.updated"
+                                       else kwargs["data"]).items() if k not in WEIGHT_FIELDS}
+        lands = ProjectionEngine._apply(before, event_type, {**kwargs["data"], "fields_changed": unweighed}
+                                        if event_type == "item.updated" else unweighed)
+    landed = ({"weight": lands.get("weight")} if event_type in NET_WEIGHT_WRITES and (
+        lands is not after or "weight" not in given) and lands.get("weight") != before.get("weight") else {})
+    if refused := net_weight_refusal({"quantity": given.get("quantity"), **landed}, lands, unit_map,
+                                     lambda key: legacy if key in landed else key, before=previous_state):
+        raise HTTPException(status_code=422, detail=refused)
+    # A merged lot is born keeping what its sources kept: a weight they all hold in one other
+    # weight unit, summed (celerp_inventory _plan_merge), is kept as an edit keeps the item's own.
+    kept = after if previous_state is None and (kwargs.get("metadata_") or {}).get("merged_from") else previous_state
+    # A landed weight is recorded with the sell unit even when its number is the quantity: the
+    # event then writes the weight itself, so the old key no longer lands it in grams.
+    fill = {k: v for k, v in net_weight_fields(after, unit_map, kept).items() if after.get(k) != v or k in landed}
+    if not fill:
+        return
+    data = dict(kwargs["data"])
+    if event_type == "item.updated":
+        data["fields_changed"] = {**data["fields_changed"],
+                                  **{k: {"old": before.get(k), "new": v} for k, v in fill.items()}}
+    elif event_type in NET_WEIGHT_WRITES:
+        data.update(fill)
+    else:
+        data[SEALED_NET_WEIGHT] = fill
+    kwargs["data"] = data
+
+
 def _guard_on_books(kwargs: dict) -> None:
     """Whether retired stock stays on the books follows from the action that retired it
     (projections._keep_on_books); nothing may enter it, an import or a field edit least
@@ -539,7 +638,7 @@ def _carved_by(carve: HeldLotCarve | None, entity_id: str, changed: dict) -> boo
         if part is None:
             if after is not None:
                 return False
-        elif after is None or abs(float(before or 0) - float(part) - float(after)) > 1e-9:
+        elif after is None or abs(to_float(before or 0) - to_float(part) - float(after)) > 1e-9:
             return False
     return True
 
@@ -600,6 +699,7 @@ async def _item_applied(session, entry: LedgerEntry, transition, held_lot_carve:
     # output, for one); a handler that cannot be resolved fails the event, never skips it.
     for handler in sorted({c["handler"] for c in get_slot("item_lineage_guard")}):
         await resolve_handler(handler)(session=session, entry=entry, transition=transition)
+    await _refuse_out_of_category_attributes(session, entry, transition)
     await _refuse_held_lot_change(session, entry, transition, held_lot_carve)
     refuse_value_jump(entry, transition)
     if units_leaving(transition.before, transition.after) > 1e-9:
@@ -631,6 +731,25 @@ async def _item_applied(session, entry: LedgerEntry, transition, held_lot_carve:
     # the caller the event will reach a connected store.
     entry.outbound_queued = await enqueue_item_change(session, entry, previous_state=transition.before)
     await session.flush()
+
+
+async def _refuse_out_of_category_attributes(session, entry: LedgerEntry, transition) -> None:
+    """The item's category attributes after the write, judged against the attributes it
+    held before, or for a new lot those of the lots it was made from (``parent_id`` of a
+    split, transform or carve, ``merged_from`` of a merge), so a copy of a lot never
+    fails on a value the lot already had (field_schema.refuse_out_of_category_attributes)."""
+    from celerp.models.company import Company
+    from celerp.services.field_schema import refuse_out_of_category_attributes
+
+    company = await session.get(Company, entry.company_id)
+    meta = entry.metadata_ or {}
+    sources = [meta.get("parent_id"), *(meta.get("merged_from") or [])]
+    held = [((transition.before or {}).get("attributes") or {})]
+    for source in filter(None, sources):
+        row = await session.get(Projection, (entry.company_id, source))
+        if row is not None:
+            held.append((row.state or {}).get("attributes") or {})
+    refuse_out_of_category_attributes(dict(company.settings or {}) if company else {}, transition.after, held)
 
 
 async def _check_asset_lines(session, kwargs: dict) -> None:
@@ -721,15 +840,34 @@ async def _stamp_items_at_sale(session, kwargs: dict) -> None:
                                  "attributes": (state or {}).get("attributes") or {}} for eid, state in rows}
 
 
+def _store_numbers_as_read(raw, read):
+    """Put in place, in the payload ``raw``, each number the schema read from text (``read``, its
+    dump): one reading per number, so every judge after it and the stored event see the figure
+    the schema checked ("1,234.56" as 1234.56), never text a Decimal cannot read. Returns the
+    value for ``raw``'s place."""
+    if isinstance(raw, dict) and isinstance(read, dict):
+        for key, value in raw.items():
+            if key in read:
+                raw[key] = _store_numbers_as_read(value, read[key])
+    elif isinstance(raw, list) and isinstance(read, list) and len(raw) == len(read):
+        raw[:] = [_store_numbers_as_read(a, b) for a, b in zip(raw, read)]
+    elif isinstance(raw, str) and isinstance(read, (int, float)) and not isinstance(read, bool):
+        return read
+    return raw
+
+
 async def emit_event(
     session, *, preserve_external_code_conflicts: bool = False,
     memo_draw: MemoDraw | MemoReturn | None = None, held_lot_carve: HeldLotCarve | None = None,
-    origin: str | None = None, fund_grant: FundChoiceGrant | None = None, keep_gifts: bool = False, **kwargs
+    origin: str | None = None, fund_grant: FundChoiceGrant | None = None, keep_gifts: bool = False,
+    books_currency: str | None = None, **kwargs
 ) -> LedgerEntry:
     # ``origin``: only an arrival writer passes it (peer_lines.ORIGINS), marking the record and
     # the lines it brings; ``fund_grant``: the fund keys this write may set (peer_lines);
     # ``keep_gifts``: the journal's lines carry the gift answers these books gave them (a
-    # document's posting, or a copy of posted lines), so the boundary keeps them.
+    # document's posting, or a copy of posted lines), so the boundary keeps them;
+    # ``books_currency``: the books an automatic posting is written on when it reverses a payment
+    # on the books that payment kept (None: the company's), the precision the boundary keeps.
     fund_choices_cleared: dict = {}
     # A backup represents a clean point in time: while one is building, pause writes
     # (reads, which never emit, are unaffected) so nothing changes mid-backup.
@@ -741,6 +879,9 @@ async def emit_event(
     from celerp.services.company_lock import judge_module_writes
     await judge_module_writes(session, kwargs["company_id"])
 
+    # The net-weight record is the seal's own (_seal_net_weight): one a writer hands in is dropped
+    # before anything reads the event, so only the seal's fill is judged, applied and stored.
+    kwargs["data"].pop(SEALED_NET_WEIGHT, None)
     schema = EVENT_SCHEMA_MAP.get(kwargs["event_type"])
     if schema is None:
         raise ValueError(f"Unknown event_type: {kwargs['event_type']}")
@@ -763,7 +904,7 @@ async def emit_event(
             stored = proj.state if proj is not None and proj.entity_type == "list" else None
         kwargs["data"] = with_list_totals(stored, kwargs["event_type"], kwargs["data"])
 
-    schema(**kwargs["data"])
+    _store_numbers_as_read(kwargs["data"], schema(**kwargs["data"]).model_dump())
 
     # The schema validates a Pydantic-made copy, so any code canonicalization it applies
     # (rfid_epc -> trimmed upper-case, gtin -> validated form) never reaches the raw dict
@@ -810,6 +951,19 @@ async def emit_event(
             await check_fund_void(session, kwargs.get("company_id"), kwargs["entity_id"])
         await void_reversal(session, kwargs.get("company_id"), kwargs["entity_id"], kwargs["data"])
 
+    # An issued governed document stays as it was issued, and a document of a governed type is
+    # issued only through the check before issuing, whichever path writes to it.
+    if not restoring and kwargs.get("entity_type") == "doc":
+        from celerp.compliance.guard import refuse_issued_change, refuse_unchecked_issue
+
+        proj = await session.get(Projection, (kwargs.get("company_id"), kwargs.get("entity_id")))
+        state = proj.state if proj is not None else None
+        refuse_issued_change(state, kwargs["event_type"], kwargs.get("data"))
+        await refuse_unchecked_issue(
+            session, kwargs.get("company_id"), state, kwargs.get("data"), lambda: apply_event(
+                copy.deepcopy(state or {}), LedgerEntry(entity_id=kwargs.get("entity_id"), entity_type="doc",
+                                                        event_type=kwargs["event_type"], data=kwargs.get("data") or {})))
+
     # Enforce period lock
     await _check_period_lock(session, kwargs.get("company_id"), kwargs.get("data", {}))
 
@@ -826,8 +980,20 @@ async def emit_event(
         await held_fund_ledger(session, kwargs.get("company_id"), kwargs["entity_id"], kwargs.get("actor_id"))
         await hold_movement_actor(session, kwargs.get("company_id"), kwargs["entity_id"], kwargs.get("actor_id"))
 
-    # Every journal entry change, whoever produced it, is judged against the bank
-    # reconciliations: one that would change what a reconciliation counts is refused.
+    # A new entry's lines are judged and kept as they will be stored before anything else reads
+    # their amounts. An arrival journal carries its origin on the entry and every line first.
+    if kwargs["event_type"] == "acc.journal_entry.created":
+        from celerp.services.journal_accounts import normalize_journal_entry
+
+        if origin is not None:
+            await _judge_inbound(session, kwargs.get("company_id"), journal_inbound_keys(kwargs["data"], fund_grant), origin)
+            mark_journal(kwargs["data"], origin)
+        await normalize_journal_entry(session, kwargs.get("company_id"), kwargs["data"],
+                                      restored=restoring, books_currency=books_currency)
+
+    # Every journal entry change, whoever produced it, is judged against the bank accounts:
+    # one that would change what a reconciliation counts, or add a row to a bank whose label
+    # and entries disagree, is refused.
     if kwargs["event_type"] in _JOURNAL_CHANGES:
         from celerp.services import journal_accounts
 
@@ -836,16 +1002,10 @@ async def emit_event(
             await access.guard_journal_change(
                 session, kwargs.get("company_id"), kwargs["entity_id"], kwargs["event_type"], kwargs["data"])
 
-    # Every journal line, whoever produced it, passes the one account boundary. An arrival
-    # journal carries its origin on the entry and every line before the boundary reads them;
-    # a line copying one these books posted (``posted_from``, rule V) keeps its own fund keys,
+    # Every journal line, whoever produced it, passes the one account boundary: a line copying one these books posted (``posted_from``, rule V) keeps its own fund keys,
     # and a local user's choice (``fund_grant``, by line number) sets the ones it names.
     if kwargs["event_type"] == "acc.journal_entry.created":
         from celerp.services.journal_accounts import prepare_journal_entry
-
-        if origin is not None:
-            await _judge_inbound(session, kwargs.get("company_id"), journal_inbound_keys(kwargs["data"], fund_grant), origin)
-            mark_journal(kwargs["data"], origin)
 
         await prepare_journal_entry(session, kwargs.get("company_id"), kwargs["data"], restored=restoring,
                                     keep_gifts=keep_gifts, actor_id=kwargs.get("actor_id"),
@@ -869,13 +1029,22 @@ async def emit_event(
     if kwargs.get("entity_type") in ("doc", "list"):
         data = kwargs.get("data") or {}
         changed = data.get("fields_changed") if isinstance(data.get("fields_changed"), dict) else {}
-        # The fields the write sets, whether it carries them whole or as changes.
-        sets = {field: data[field] for field in ("line_items", "contact_id", "currency") if field in data}
+        # The fields the write sets, whether it carries them whole or as changes. A payment
+        # step (PAYMENT_TRIGGER) sets none of them: its currency is the payment's, kept on it.
+        from celerp.services.lot_origin import PAYMENT_TRIGGER
+
+        whole = {} if kwargs.get("event_type", "").startswith(PAYMENT_TRIGGER) else data
+        terms = ("line_items", "contact_id", "currency")
+        sets = {field: whole[field] for field in terms if field in whole}
         sets.update({field: change["new"] for field, change in changed.items()
-                     if field in ("line_items", "contact_id", "currency") and isinstance(change, dict)
+                     if field in terms and isinstance(change, dict)
                      and "new" in change})
         line_set = sets.get("line_items") if isinstance(sets.get("line_items"), list) else None
         sets["line_items"] = line_set
+        # A document or List is kept only in a recognised currency, whichever writer sets it.
+        from celerp.services.currencies import require_currency_code
+
+        require_currency_code(sets.get("currency"))
         # The header fund keys the write sets (peer_lines).
         header = {key: data[key] for key in HEADER_KEYS if key in data}
         header.update({key: change["new"] for key, change in changed.items()
@@ -1042,7 +1211,13 @@ async def emit_event(
         from celerp.services.journal_accounts import held_fund_ledger
 
         await held_fund_ledger(session, kwargs["company_id"])
+        # The item as the last holder of the company lock committed it: a writer that changed
+        # it while this one waited for the lock is what the seals below are judged against.
+        previous = await session.get(Projection, key, populate_existing=True)
+        previous_item_state = (deepcopy(previous.state or {})
+                               if previous is not None and previous.entity_type == "item" else None)
         _guard_on_books(kwargs)
+        await _seal_net_weight(session, kwargs, previous_item_state)
         await _record_lot_account(session, kwargs, previous_item_state)
         _record_consignor_payable(kwargs, previous_item_state)
 

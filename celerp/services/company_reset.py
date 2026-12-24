@@ -20,12 +20,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp import db_catalog
-from celerp.accounting_roles import refusal
+from celerp.accounting_roles import Refused, refusal
 from celerp.db import sqlstate
 
 from celerp.models.accounting import UserCompany
@@ -52,6 +52,8 @@ INSTALL_WIDE = {
     "unmatched_payments": "online payments received for a company or invoice that no longer exists",
     "unmatched_refunds": "refunds of online payments kept until their payment is on its invoice",
     "migration_relay_closes": "Xero access closes the relay has not confirmed, which outlive the company",
+    "receipt_allocations": ("each online payment's newest allocation, its release and the card disputes no "
+                            "invoice holds, which outlive its company"),
 }
 
 AI_BATCH_ACTIVE = ("Wait for the assistant to finish its work before resetting this company. "
@@ -367,6 +369,19 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
         raise ResetRefused(409, refusal(
             "company_reset.connected", f"Disconnect {', '.join(connected)} before resetting this company. "
             "Nothing was deleted.", connectors=", ".join(connected)))
+    # What the company sent to the tax authority is kept for the authority's record, and no
+    # backup carries it (company_backup.EXCLUDED_TABLES), so nothing may delete it.
+    from celerp.models.compliance import StatutoryOperationRow
+    sent = (await session.scalars(
+        select(StatutoryOperationRow.number).where(StatutoryOperationRow.company_id == company.id)
+        .group_by(StatutoryOperationRow.number).order_by(func.min(StatutoryOperationRow.id)).limit(4))).all()
+    if sent:
+        documents = ", ".join(sent[:3]) + (", ..." if len(sent) > 3 else "")
+        raise ResetRefused(409, refusal(
+            "company_reset.sent_to_authority",
+            f"This company has sent {documents} to the tax authority, and that record must be kept, so it "
+            "cannot be reset or replaced. To work from a backup, restore it as a new company instead. "
+            "Nothing was deleted.", documents=documents))
     # A connector set up before companies had their own is adopted by the only company left
     # at the next startup, so a reset must never be what leaves one company standing beside it.
     # An unfinished import's company does not count: discarding it removes it again.
@@ -416,6 +431,8 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
         await session.flush()
     except HTTPException as exc:  # the next session refused: a sign-out came first
         raise ResetRefused(exc.status_code, exc.detail, closure) from exc
+    except Refused as exc:  # a card dispute step its payment keeps conflicts with the books
+        raise ResetRefused(409, exc.detail, closure) from exc
     except SQLAlchemyError as exc:
         if isinstance(exc, DBAPIError) and sqlstate(exc) in BUSY:
             raise ResetRefused(409, _busy().detail, closure) from exc

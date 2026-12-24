@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """Document numbering follows one period rule.
 
-A counter resets only when the pattern shows a period (year, month, day) and the company's
-own calendar day has moved into a later one. A pattern without a year never resets, a
-saved next number is kept, the period never moves back, and the preview on the Numbering
-tab is the reference the next document gets.
+A counter resets only when the pattern shows a period (year, month, day): each period keeps
+its own counter, read on the company's own calendar day. A pattern without a year never
+resets, a saved next number is kept, a document dated in an earlier period draws from that
+period's counter, and the preview on the Numbering tab is the reference the next document gets.
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def _preview(company, doc_type: str = "invoice") -> str:
 
 def test_pattern_without_year_never_resets(monkeypatch):
     company = _company(sequences={"invoice": {
-        "prefix": "INV", "pattern": "{PREFIX}-{####}", "next": 42, "year": 2026, "month": 12, "day": 31}})
+        "prefix": "INV", "pattern": "{PREFIX}-{####}", "period_counters": {"*": 42}}})
     freeze(monkeypatch, datetime(2027, 1, 1, 9, 0, tzinfo=timezone.utc))
     assert next_doc_ref(company, "invoice", ()) == "INV-0042"
 
@@ -58,7 +58,7 @@ def test_saved_next_without_stored_day_is_kept(monkeypatch):
 def test_saved_next_after_the_period_turned_is_kept(monkeypatch):
     """A counter last used in September, set to 500 in October: October's documents start at 500."""
     company = _company(sequences={"invoice": {
-        "prefix": "INV", "pattern": "{PREFIX}-{YY}{MM}-{####}", "next": 7, "year": 2026, "month": 9, "day": 30}})
+        "prefix": "INV", "pattern": "{PREFIX}-{YY}{MM}-{####}", "period_counters": {"2026/09": 7}}})
     freeze(monkeypatch, datetime(2026, 10, 22, 9, 0, tzinfo=timezone.utc))
     update_sequence(company, "invoice", next_num=500)
     assert _preview(company) == "INV-2610-0500"
@@ -74,12 +74,16 @@ def test_numbering_uses_company_business_day(monkeypatch):
     assert next_doc_ref(company, "invoice", ()) == "INV-2611-0001"
 
 
-def test_numbering_never_moves_back_a_period(monkeypatch):
+def test_an_earlier_period_draws_its_own_counter(monkeypatch):
+    """1 November in Bangkok, then 31 October in Los Angeles: October counts from its own
+    counter and November's carries on where it was."""
     company = _company(timezone="Asia/Bangkok")
     freeze(monkeypatch, datetime(2026, 10, 31, 18, 0, tzinfo=timezone.utc))
     assert next_doc_ref(company, "invoice", ()) == "INV-2611-0001"
     company.settings["timezone"] = "America/Los_Angeles"
     freeze(monkeypatch, datetime(2026, 10, 31, 19, 0, tzinfo=timezone.utc))
+    assert next_doc_ref(company, "invoice", ()) == "INV-2610-0001"
+    company.settings["timezone"] = "Asia/Bangkok"
     assert next_doc_ref(company, "invoice", ()) == "INV-2611-0002"
 
 

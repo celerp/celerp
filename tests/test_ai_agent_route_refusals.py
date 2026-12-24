@@ -23,7 +23,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from starlette.responses import Response
 
-from celerp.accounting_roles import Refused, catalog_refusal, refusal, refusal_detail
+from celerp.accounting_roles import Refused, catalog_refusal, named_refusal, refusal, refusal_detail
 from celerp.ai.tools import _api_routes, keyed_error
 from celerp.error_body import error_response
 from ui import i18n
@@ -56,6 +56,18 @@ def _key_index(callee, seen: frozenset = frozenset()) -> int | None:
         if isinstance(node, ast.Call) and (inner := _key_index(_resolve(node.func, scope), seen | {callee})) is not None \
                 and len(node.args) > inner and isinstance(node.args[inner], ast.Name) and node.args[inner].id == "key":
             return index
+    return None
+
+
+def _field_of_local(node) -> tuple[str, str] | None:
+    """(local, field) for ``local["field"]`` or ``local.get("field")``, else None."""
+    if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) \
+            and isinstance(node.slice, ast.Constant) and isinstance(node.slice.value, str):
+        return node.value.id, node.slice.value
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "get" \
+            and isinstance(node.func.value, ast.Name) and len(node.args) == 1 \
+            and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+        return node.func.value.id, node.args[0].value
     return None
 
 
@@ -253,6 +265,21 @@ def _exception_handlers(app) -> list[tuple]:
     found = [(handler, None if isinstance(key, int) else key) for key, handler in app.exception_handlers.items()]
     assert found
     return found
+
+
+def _is_none(node) -> bool:
+    """A returned ``None``: no refusal."""
+    return isinstance(node, ast.Constant) and node.value is None
+
+
+def _refusals_returned(node) -> list:
+    """The values a ``return`` gives that may be a refusal: none for ``None``, the branches
+    that are not ``None`` of a choice (``refusal if refused else None``), else the value."""
+    if node is None or _is_none(node):
+        return []
+    if isinstance(node, ast.IfExp):
+        return _refusals_returned(node.body) + _refusals_returned(node.orelse)
+    return [node]
 
 
 class _Walk:
@@ -475,6 +502,9 @@ class _Walk:
                 not any(isinstance(v, ast.List) for v in values) or self._list_keyed(node.id, fn, scope, tree, True))
         if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name) and node.value.id in scope:
             return _held_keyed(scope[node.value.id], every=True)  # one of a module's refusals
+        if (field := _field_of_local(node)) is not None \
+                and (held := self._field_keyed(*field, fn, scope, tree)) is not None:
+            return held  # a field of the dict a first-party helper answers with
         if isinstance(node, ast.Subscript) and isinstance(node.value, ast.Name):
             return keyed(node.value)  # an entry of a list of refusals, each keyed
         if isinstance(node, (ast.List, ast.Tuple)):
@@ -503,6 +533,8 @@ class _Walk:
                 return False
             if callee is i18n.t and node.args:
                 return _catalog_key(node.args[0], scope, tree)
+            if callee is named_refusal:
+                return True  # a caught refusal's own detail only when it carries its key, else None
             if callee is refusal_detail and len(node.args) == 1 and isinstance(node.args[0], ast.Name):
                 # A caught exception's detail when it has one, else its text: each class
                 # it may be keys its detail, or every raise of it is keyed.
@@ -576,22 +608,25 @@ class _Walk:
 
     def _unpacked(self, name: str, fn, tree, scope) -> bool | None:
         """For a local bound by unpacking what first-party helpers return (``a, b = f()``):
-        whether its entry of each is keyed; None when no such binding binds it."""
+        whether its entry of each is keyed; None when no such binding binds it. A coroutine
+        helper's (``a, b = await f()``) is read as what it returns."""
         found = None
         for n in ast.walk(tree):
-            if not (isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)):
+            call = n.value.value if isinstance(n, ast.Assign) and isinstance(n.value, ast.Await) else getattr(n, "value", None)
+            if not (isinstance(n, ast.Assign) and isinstance(call, ast.Call)):
                 continue
             for target in n.targets:
                 names = [e.id if isinstance(e, ast.Name) else None for e in getattr(target, "elts", [])]
                 if isinstance(target, ast.Tuple) and name in names:
-                    callee = _resolve(n.value.func, scope)
+                    callee = _resolve(call.func, scope)
                     keyed = lambda v: self._keyed(v, fn, scope, tree)  # noqa: E731
                     found = (found is not False and inspect.isfunction(callee) and _first_party(callee)
-                             and self._given_keyed(callee, n.value, keyed, at=names.index(name)))
+                             and self._given_keyed(callee, call, keyed, at=names.index(name)))
         return found
 
     def _returns_keyed_at(self, fn, at: int) -> bool:
-        """A helper returning tuples: the ``at`` entry of every tuple it returns is keyed."""
+        """A helper returning tuples: the ``at`` entry of every tuple it returns is keyed, or
+        None (no refusal), as for a helper returning one value (_returns_keyed)."""
         fn = inspect.unwrap(fn)
         if (fn, at) not in self._returns:
             self._returns[(fn, at)] = False
@@ -600,9 +635,34 @@ class _Walk:
             scope = _scope(fn, tree) if tree is not None else {}
             returns = [n.value for n in _own_returns(tree or ast.Module(body=[])) if n.value is not None]
             self._returns[(fn, at)] = bool(returns) and all(
-                isinstance(r, ast.Tuple) and len(r.elts) > at and self._keyed(r.elts[at], fn, scope, tree)
-                for r in returns)
+                isinstance(r, ast.Tuple) and len(r.elts) > at and (
+                    _is_none(r.elts[at]) or self._keyed(r.elts[at], fn, scope, tree))
+                for r in returns) and not all(_is_none(r.elts[at]) for r in returns)
         return self._returns[(fn, at)]
+
+    def _field_keyed(self, name: str, field: str, fn, scope, tree) -> bool | None:
+        """For a local bound only to what first-party helpers return: whether ``field`` of
+        every dict they return is keyed where it is set (a dict without it gives nothing);
+        None when the local is bound otherwise."""
+        values = [n.value for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == name for t in n.targets)]
+        calls = [v.value if isinstance(v, ast.Await) else v for v in values]
+        helpers = [_resolve(c.func, scope) for c in calls if isinstance(c, ast.Call)]
+        if not values or len(helpers) != len(values) \
+                or not all(inspect.isfunction(h) and _first_party(h) for h in helpers):
+            return None
+        for helper in map(inspect.unwrap, helpers):
+            inner = _tree(helper)
+            returns = [n.value for n in _own_returns(inner or ast.Module(body=[]))
+                       if n.value is not None and not (isinstance(n.value, ast.Constant) and n.value.value is None)]
+            if not returns or not all(isinstance(r, ast.Dict) for r in returns):
+                return False
+            inner_scope = _scope(helper, inner)
+            given = [v for r in returns for k, v in zip(r.keys, r.values)
+                     if isinstance(k, ast.Constant) and k.value == field]
+            if not all(self._keyed(v, helper, inner_scope, inner) for v in given):
+                return False
+        return True
 
     def _local_classes(self, name: str, tree, scope) -> list | None:
         """The classes a local is built as: each binding a call of a first-party helper whose
@@ -667,8 +727,7 @@ class _Walk:
             self._handed_back[fn] = dict.fromkeys(inspect.signature(fn).parameters, False)
             tree = _tree(fn)
             scope = _scope(fn, tree) if tree is not None else {}
-            returns = [n.value for n in _own_returns(tree or ast.Module(body=[]))
-                       if n.value is not None and not (isinstance(n.value, ast.Constant) and n.value.value is None)]
+            returns = [r for n in _own_returns(tree or ast.Module(body=[])) for r in _refusals_returned(n.value)]
             self._returns[fn] = bool(returns) and all(self._keyed(r, fn, scope, tree) for r in returns)
         return self._returns[fn]
 

@@ -96,7 +96,8 @@ async def woo_contact(company_id: str, customer: dict) -> str:
     """A WooCommerce order's customer, imported with the order."""
     from celerp_contacts.services import upsert_contact_from_woocommerce
 
-    return await upsert_contact_from_woocommerce(company_id, customer)
+    outcome, _ = await upsert_contact_from_woocommerce(company_id, customer)
+    return outcome
 
 
 # ── Orders / invoices ─────────────────────────────────────────────────────────
@@ -120,6 +121,67 @@ async def test_woocommerce_order_creates_doc(use_test_session):
     assert st["total"] == 10.0
     assert st["line_items"][0]["unit_price"] == 5.0
     assert st["woocommerce_order_id"] == "55"
+
+
+@pytest.mark.asyncio
+async def test_a_woocommerce_order_not_yet_paid_owes_its_total(use_test_session):
+    session = use_test_session
+    cid = await _seed_company(session, "WooOwed")
+    order = {"id": 56, "number": "1002", "status": "on-hold",
+             "line_items": [{"name": "Widget", "quantity": 2, "price": "5.00", "total": "10.00"}], "total": "10.00"}
+    assert await u.upsert_order_from_woocommerce(str(cid), order) == "created"
+    st = await _state(session, cid, "woocommerce:order:56")
+    assert (st["total"], st["amount_paid"], st["amount_outstanding"]) == (10.0, 0.0, 10.0)
+
+    # Synced again with a changed total, the order owes the new total.
+    order = {**order, "line_items": [{"name": "Widget", "quantity": 3, "price": "5.00", "total": "15.00"}],
+             "total": "15.00"}
+    await u.upsert_order_from_woocommerce(str(cid), order)
+    st = await _state(session, cid, "woocommerce:order:56")
+    assert (st["total"], st["amount_paid"], st["amount_outstanding"]) == (15.0, 0.0, 15.0)
+
+
+@pytest.mark.parametrize("state", ["live", "merged", "deleted"])
+async def test_a_woocommerce_order_names_the_live_contact_of_its_customer(use_test_session, state):
+    """A registered customer's order names the contact the person kept after a merge, keeps the
+    customer's snapshot alone when they deleted it, and never writes onto either."""
+    from celerp.events.engine import emit_event
+
+    session = use_test_session
+    cid = await _seed_company(session, f"WooContact{state}")
+    src = "contact:woocommerce:customer:7"
+    customer = {"id": 7, "first_name": "Buyer", "last_name": "Co", "email": "buyer@example.com", "billing": {}}
+    assert await woo_contact(str(cid), customer) == "created"
+    kept = "contact:kept-7"
+
+    async def emit(entity_id, event_type, data):
+        await emit_event(session, company_id=cid, entity_id=entity_id, entity_type="contact", event_type=event_type,
+                         data=data, actor_id=None, location_id=None, source="api",
+                         idempotency_key=str(uuid.uuid4()), metadata_={})
+
+    if state == "merged":
+        await emit(kept, "crm.contact.created", {"name": "Buyer Company Ltd", "contact_type": "customer"})
+        await emit(src, "crm.contact.updated", {"fields_changed": {"merged_into": {"new": kept}}})
+    elif state == "deleted":
+        await emit(src, "crm.contact.updated", {"fields_changed": {"deleted": {"new": True}}})
+    await session.commit()
+    before = await _ledger_rows_of(session, cid, src)
+    order = {
+        "id": 56, "number": "1002", "status": "completed", "date_paid": "2024-06-01T10:00:00", "customer_id": 7,
+        "billing": {"first_name": "Buyer", "last_name": "Co", "email": "new@example.com"},
+        "line_items": [{"name": "Widget", "quantity": 1, "price": "5.00", "total": "5.00"}], "total": "5.00",
+    }
+    assert await u.upsert_order_from_woocommerce(str(cid), order) == "created"
+    st = await _state(session, cid, "woocommerce:order:56")
+    assert st["contact_id"] == {"live": src, "merged": kept, "deleted": None}[state]
+    assert st["contact_name"] == "Buyer Co"
+    if state != "live":
+        assert await _ledger_rows_of(session, cid, src) == before, "wrote onto the merged or deleted contact"
+
+
+async def _ledger_rows_of(session, cid, entity_id) -> int:
+    return (await session.execute(text(
+        "SELECT count(*) FROM ledger WHERE company_id = :c AND entity_id = :e"), {"c": cid, "e": entity_id})).scalar_one()
 
 
 @pytest.mark.asyncio
@@ -606,6 +668,54 @@ async def test_woocommerce_processing_order_reserves_across_lots(use_test_sessio
 
 
 @pytest.mark.asyncio
+async def test_woocommerce_line_over_lots_is_shared_by_the_one_allocation(use_test_session):
+    """A line drawn from several lots shares its total by the books' one allocation: 1.00 over
+    three single pieces is 0.34 / 0.33 / 0.33, never a unit price rounded per lot with the
+    remainder on the last."""
+    from datetime import datetime, timezone
+
+    from celerp.models.projections import Projection
+    from celerp.services.money import allocate_pro_rata, to_decimal
+    from celerp_inventory.services import upsert_external_product
+
+    session = use_test_session
+    cid = await _seed_company(session, "WooLotShares")
+    now = datetime.now(timezone.utc)
+    _, root_id = await upsert_external_product(
+        str(cid), platform="woocommerce", product_id="511", variation_id=None, sku="SHARE-SKU",
+        name="Share Product", seed_quantity=False, link_fields={"manage_stock": True},
+    )
+    for suffix in "abc":
+        session.add(Projection(
+            company_id=cid, entity_id=f"item:share-{suffix}", entity_type="item",
+            version=1, created_at=now, updated_at=now,
+            state={
+                "sku": "SHARE-SKU", "name": "Share Product", "quantity": 1,
+                "status": "available", "sell_by": "piece", "lot": True,
+                "parent_item_id": root_id, "allow_splitting": True,
+            },
+        ))
+    await session.commit()
+    order = {
+        "id": 992, "number": "992", "status": "processing", "currency": "USD",
+        "total": "1.00", "total_tax": "0",
+        "line_items": [{
+            "product_id": 511, "variation_id": 0, "sku": "SHARE-SKU", "name": "Share Product",
+            "quantity": 3, "total": "1.00", "total_tax": "0",
+        }],
+        "shipping_lines": [], "fee_lines": [],
+    }
+
+    assert await u.upsert_order_from_woocommerce(str(cid), order) == "created"
+    doc = (await session.execute(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_id == "doc:woocommerce:order:992",
+    ))).scalar_one()
+    lines = doc.state["line_items"]
+    assert [line["quantity"] for line in lines] == [1, 1, 1]
+    assert [to_decimal(line["line_total"]) for line in lines] == allocate_pro_rata("1.00", [1, 1, 1], "USD")
+
+
+@pytest.mark.asyncio
 async def test_woocommerce_same_sku_keeps_the_live_external_link(use_test_session):
     cid = await _seed_company(use_test_session, "WooIdentity")
     from celerp_inventory.services import upsert_external_product
@@ -913,7 +1023,7 @@ async def test_woocommerce_refund_does_not_guess_restock_and_pauses_outbound_sto
     from celerp_connectors.routes import _set_order_reconciled
 
     await _attention_run(session, cid, [_entry("742", refund.value)])
-    await _set_order_reconciled(session, cid, "742", refund.value.signature, None)
+    await _set_order_reconciled(session, cid, "woocommerce", "742", refund.value.signature, None)
     session.expire_all()
     root = await session.get(
         Projection, {"company_id": cid, "entity_id": root_id},
@@ -980,13 +1090,13 @@ async def test_woocommerce_stock_stays_paused_while_any_refund_on_the_product_is
             "inventory_sync_paused"
         )
 
-    await _set_order_reconciled(session, cid, "762", refunds["762"].signature, None)
+    await _set_order_reconciled(session, cid, "woocommerce", "762", refunds["762"].signature, None)
     assert await _paused() is True
 
-    await _set_order_reconciled(session, cid, "763", refunds["763"].signature, None)
+    await _set_order_reconciled(session, cid, "woocommerce", "763", refunds["763"].signature, None)
     assert await _paused() is False
 
-    await _set_order_reconciled(session, cid, "763", None, None)
+    await _set_order_reconciled(session, cid, "woocommerce", "763", None, None)
     assert await _paused() is True
 
 
@@ -1345,13 +1455,14 @@ async def test_woocommerce_payment_books_to_the_chosen_deposit_account(use_test_
     assert [p["bank_account"] for p in st["payments"]] == [expected]
 
 
-async def _bank_on(session, cid, code: str, *, active: bool = True) -> None:
-    """An active asset chart account *code* with a bank account on it (archived when not *active*)."""
+async def _bank_on(session, cid, code: str, *, active: bool = True, currency: str = "USD") -> None:
+    """An active asset chart account *code* with a bank account on it kept in *currency*
+    (archived when not *active*)."""
     from celerp_accounting.models import Account, BankAccount
     session.add(Account(company_id=cid, code=code, name=f"Bank {code}", account_type="asset"))
     session.add(BankAccount(
         company_id=cid, chart_account_code=code, bank_name=f"Bank {code}", account_number="",
-        bank_type="checking", currency="USD", opening_balance=0, is_active=active,
+        bank_type="checking", currency=currency, opening_balance=0, is_active=active,
     ))
     await session.commit()  # set up by its own request, committed before an import reads it
 
@@ -1367,6 +1478,8 @@ async def _deposit_case(session, cid, other, case: str) -> str:
         await session.commit()  # archived by its own request
     elif case == "archived_bank":
         await _bank_on(session, cid, code, active=False)
+    elif case == "third_currency":
+        await _bank_on(session, cid, code, currency="EUR")
     elif case == "other_company":
         await _bank_on(session, other, code)
     company = await locked_company(session, cid)
@@ -1376,7 +1489,8 @@ async def _deposit_case(session, cid, other, case: str) -> str:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", ["missing", "archived_cash", "archived_bank", "not_asset", "other_company"])
+@pytest.mark.parametrize("case", ["missing", "archived_cash", "archived_bank", "not_asset", "other_company",
+                                  "third_currency"])
 async def test_woocommerce_payment_waits_for_a_person_when_its_deposit_account_cannot_take_it(
         use_test_session, case):
     """A paid store order whose deposit account is missing, archived, another company's or
@@ -1552,8 +1666,8 @@ async def test_sku_lookups_stay_exact_when_sql_cannot_narrow(use_test_session):
     assert loaded == expected
 
 
-async def _attention_run(session, cid, entries):
-    """The latest orders sync left these WooCommerce orders waiting on a person."""
+async def _attention_run(session, cid, entries, connector="woocommerce"):
+    """The latest orders sync of ``connector`` left these orders waiting on a person."""
     import json
     from datetime import datetime, timezone
 
@@ -1561,7 +1675,7 @@ async def _attention_run(session, cid, entries):
 
     now = datetime.now(timezone.utc)
     session.add(SyncRun(
-        company_id=str(cid), connector="woocommerce", entity="orders",
+        company_id=str(cid), connector=connector, entity="orders",
         started_at=now, finished_at=now, created_count=0, updated_count=0,
         skipped_count=0, status="success", attention_json=json.dumps(entries),
     ))
@@ -1637,7 +1751,7 @@ async def test_marking_a_change_that_was_replaced_is_refused(use_test_session):
         })
 
     with pytest.raises(HTTPException) as refused:
-        await _set_order_reconciled(session, cid, "2106", first.value.signature, None)
+        await _set_order_reconciled(session, cid, "woocommerce", "2106", first.value.signature, None)
     assert refused.value.status_code == 409
     session.expire_all()
     st = await _state(session, cid, "woocommerce:order:2106")
@@ -1682,14 +1796,14 @@ async def test_woocommerce_reconciled_order_is_left_alone_until_it_changes(use_t
         await u.upsert_order_from_woocommerce(str(cid), refunded)
     await _attention_run(session, cid, [_entry("2103", first.value)])
 
-    marked = await _set_order_reconciled(session, cid, "2103", first.value.signature, None)
+    marked = await _set_order_reconciled(session, cid, "woocommerce", "2103", first.value.signature, None)
     assert marked["entry"]["reconciled"] is True
     session.expire_all()
     st = await _state(session, cid, "woocommerce:order:2103")
     assert st["woocommerce_reconciliation_required"] is None
     assert await u.upsert_order_from_woocommerce(str(cid), refunded) == "noop"
 
-    undone = await _set_order_reconciled(session, cid, "2103", None, None)
+    undone = await _set_order_reconciled(session, cid, "woocommerce", "2103", None, None)
     assert undone["entry"]["reconciled"] is False
     session.expire_all()
     st = await _state(session, cid, "woocommerce:order:2103")
@@ -1697,7 +1811,7 @@ async def test_woocommerce_reconciled_order_is_left_alone_until_it_changes(use_t
     with pytest.raises(WooCommerceReconciliationRequired):
         await u.upsert_order_from_woocommerce(str(cid), refunded)
 
-    await _set_order_reconciled(session, cid, "2103", first.value.signature, None)
+    await _set_order_reconciled(session, cid, "woocommerce", "2103", first.value.signature, None)
     with pytest.raises(WooCommerceReconciliationRequired) as second:
         await u.upsert_order_from_woocommerce(str(cid), {
             **refunded, "refunds": [*refunded["refunds"], {"id": 58, "total": "-1.00"}],
@@ -1724,7 +1838,7 @@ async def test_mark_reconciled_refusals(use_test_session, order_id, entry, signa
     if entry is not None:
         await _attention_run(session, cid, [entry])
     with pytest.raises(HTTPException) as exc:
-        await _set_order_reconciled(session, cid, order_id, signature, None)
+        await _set_order_reconciled(session, cid, "woocommerce", order_id, signature, None)
     assert exc.value.status_code == status
 
 
@@ -1793,7 +1907,7 @@ async def test_woocommerce_change_reverted_to_the_reconciled_state_releases_its_
     with pytest.raises(WooCommerceReconciliationRequired) as first:
         await u.upsert_order_from_woocommerce(str(cid), refunded)
     await _attention_run(session, cid, [_entry("782", first.value)])
-    await _set_order_reconciled(session, cid, "782", first.value.signature, None)
+    await _set_order_reconciled(session, cid, "woocommerce", "782", first.value.signature, None)
     assert await _woo_stock_paused(session, cid, root_id) is False
 
     with pytest.raises(WooCommerceReconciliationRequired):
@@ -1809,7 +1923,7 @@ async def test_woocommerce_change_reverted_to_the_reconciled_state_releases_its_
     assert st["woocommerce_reconciled_signature"] == first.value.signature
     assert await _woo_stock_paused(session, cid, root_id) is False
 
-    undone = await _set_order_reconciled(session, cid, "782", None, None)
+    undone = await _set_order_reconciled(session, cid, "woocommerce", "782", None, None)
     assert undone["entry"]["reconciled"] is False
     assert await _woo_stock_paused(session, cid, root_id) is True
 
@@ -1863,7 +1977,7 @@ async def test_woocommerce_order_missing_from_the_store_waits_on_a_person(use_te
     assert await _woo_stock_paused(session, cid, root_id) is True
 
     await _attention_run(session, cid, [entry])
-    await _set_order_reconciled(session, cid, "802", "gone", None)
+    await _set_order_reconciled(session, cid, "woocommerce", "802", "gone", None)
     assert await _woo_stock_paused(session, cid, root_id) is False
     assert await u.hold_missing_woocommerce_order(str(cid), "802") == {**entry, "reconciled": True}
     assert await _woo_stock_paused(session, cid, root_id) is False
@@ -2043,6 +2157,50 @@ async def test_mark_and_undo_reconciled_through_the_routes(client, use_test_sess
     assert r.json()["entry"]["reconciled"] is False
     session.expire_all()
     assert (await _state(session, cid, "woocommerce:order:2190"))["woocommerce_reconciliation_required"] == str(first.value)
+
+
+@pytest.mark.asyncio
+async def test_mark_and_undo_reconciled_for_an_order_of_another_platform(client, use_test_session, monkeypatch):
+    """An order a Shopify sync listed for a person (an issued invoice the shop changed) takes
+    Mark reconciled and Undo through the same routes: the list holds the mark, a mark for a
+    state the order no longer has is refused naming Shopify, and an entry that clears by
+    itself (no signature) takes none."""
+    import secrets
+
+    from jose import jwt
+    import celerp.gateway.state as gw_state
+    from celerp.config import settings
+
+    session = use_test_session
+    r = await client.post("/auth/register", json={
+        "company_name": "ShopRouteMark", "email": f"shop-{uuid.uuid4().hex[:8]}@example.test",
+        "name": "Admin", "password": "pwvalid1",
+    })
+    assert r.status_code == 200, r.text
+    token = r.json()["access_token"]
+    gateway_token = secrets.token_hex(32)
+    monkeypatch.setattr(gw_state, "_session_token", gateway_token, raising=False)
+    h = {"Authorization": f"Bearer {token}", "X-Session-Token": gateway_token}
+    cid = jwt.decode(token, settings.jwt_secret, algorithms=[settings.jwt_algorithm])["company_id"]
+    await _attention_run(session, cid, [
+        {"id": "9001", "label": "#9001", "doc_id": "doc:shopify:order:9001", "reason": "refunded",
+         "signature": "sig-1"},
+        {"id": "9002", "label": "#9002", "doc_id": "doc:shopify:order:9002", "reason": "paid",
+         "payment": {"paid": "100", "paid_on": None}},
+    ], connector="shopify")
+    path = "/connectors/shopify/orders/9001/reconciled"
+
+    r = await client.post(path, headers=h, json={"signature": "sig-0"})
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "connectors.order_changed", r.text
+    assert "Shopify" in r.json()["detail"]["message"], r.text
+    r = await client.post(path, headers=h, json={"signature": "sig-1"})
+    assert r.status_code == 200 and r.json()["entry"]["reconciled"] is True, r.text
+    r = await client.delete(path, headers=h)
+    assert r.status_code == 200 and r.json()["entry"]["reconciled"] is False, r.text
+    r = await client.post("/connectors/shopify/orders/9002/reconciled", headers=h, json={"signature": "sig-1"})
+    assert r.status_code == 409, r.text
+    r = await client.post("/connectors/nowhere/orders/9001/reconciled", headers=h, json={"signature": "sig-1"})
+    assert r.status_code == 404, r.text
 
 
 # ── First sync: linking matched products ──────────────────────────────────────
@@ -2388,24 +2546,33 @@ async def _retire_contact(session, cid, contact_id: str, fate: str) -> str | Non
 @pytest.mark.asyncio
 @pytest.mark.parametrize("fate", ["merged", "deleted"])
 @pytest.mark.parametrize("door", sorted(_CONTACT_DOORS))
-async def test_a_connector_never_writes_onto_a_merged_or_deleted_contact(use_test_session, door, fate):
-    """A platform record whose contact a person merged or deleted is refused by name:
-    the contact is left as it is and no new one appears."""
+async def test_a_connector_follows_a_merged_contact_and_refuses_a_deleted_one(use_test_session, door, fate):
+    """A platform record whose contact a person merged lands on the contact they kept; one
+    whose contact they deleted is refused by name. The retired contact is left as it is and
+    no new one appears."""
+    from celerp_contacts.services import ContactGone
+
     session = use_test_session
     cid = await _seed_company(session, "Gone")
     fn, make, key = _CONTACT_DOORS[door]
     assert await fn()(str(cid), make("buyer@x.test")) == "created"
     assert await fn()(str(cid), make("moved@x.test")) == "updated"  # a live contact takes the change
     contact_id = next(eid for eid, s in (await _contact_rows(session, cid)).items() if s.get("idempotency_key") == key)
-    await _retire_contact(session, cid, contact_id, fate)
+    kept = await _retire_contact(session, cid, contact_id, fate)
     before, events = await _contact_rows(session, cid), await _entity_events(session, cid, contact_id)
 
-    with pytest.raises(ValueError, match="was merged into another contact or deleted") as refused:
-        await fn()(str(cid), make("new@x.test"))
-
-    assert contact_id in str(refused.value)
-    session.expire_all()
-    assert await _contact_rows(session, cid) == before
+    if fate == "deleted":
+        with pytest.raises(ContactGone) as refused:
+            await fn()(str(cid), make("new@x.test"))
+        assert refused.value.detail["params"]["contact_id"] == contact_id
+        session.expire_all()
+        assert await _contact_rows(session, cid) == before
+    else:
+        assert await fn()(str(cid), make("new@x.test")) == "updated"
+        session.expire_all()
+        after = await _contact_rows(session, cid)
+        assert after[kept]["email"] == "new@x.test"
+        assert after[contact_id] == before[contact_id] and set(after) == set(before)
     assert await _entity_events(session, cid, contact_id) == events
 
 
@@ -2434,3 +2601,168 @@ async def test_a_woocommerce_order_of_a_merged_or_deleted_customer_still_imports
     assert st["contact_name"] == "Buyer Renamed" and st["contact_email"] == "new@x.test"
     session.expire_all()
     assert (await _contact_rows(session, cid))[contact_id] == before
+
+
+# A store sync never moves a linked item onto another sell unit when the move needs the
+# item's quantity in the new unit (units.sell_unit_needs_quantity): a store has no quantity
+# in a Celerp weight unit. The item keeps its unit, takes the store's other changes, and
+# the sync records the unit as a conflict a person resolves.
+async def _carat_item_linked_to_the_store(session, cid, platform="woocommerce"):
+    from celerp.events.engine import emit_event
+    from celerp_inventory.services import upsert_external_product
+    _, eid = await upsert_external_product(str(cid), platform=platform, product_id="9001", variation_id=None,
+                                           sku="CT-1", name="Ruby", sale_price=100.0)
+    st = await session.scalar(text("SELECT state FROM projections WHERE company_id=:c AND entity_id=:e"),
+                              {"c": cid, "e": eid})
+    await emit_event(session, company_id=cid, entity_id=eid, entity_type="item", event_type="item.updated",
+                     data={"fields_changed": {"sell_by": {"old": st.get("sell_by"), "new": "carat"},
+                                              "quantity": {"old": st.get("quantity"), "new": 2.5}}},
+                     actor_id=None, location_id=None, source="api", idempotency_key=f"ct:{eid}", metadata_={})
+    await session.commit()
+    return eid
+
+
+async def _sync(cid, connector, display, **fields):
+    from types import SimpleNamespace
+    from celerp.connectors.base import SyncEntity, SyncResult
+    errors, pending = [], {}
+    await u.import_store_product(
+        SimpleNamespace(company_id=str(cid)), SimpleNamespace(name=connector, display_name=display),
+        key="9001", label="Ruby", result=SyncResult(entity=SyncEntity.PRODUCTS), pending=pending, errors=errors,
+        product_id="9001", variation_id=None, sku="CT-1", name="Ruby", **fields)
+    return errors, pending
+
+
+async def _item(session, cid, eid) -> dict:
+    session.expire_all()
+    return await session.scalar(text("SELECT state FROM projections WHERE company_id=:c AND entity_id=:e"),
+                                {"c": cid, "e": eid})
+
+
+@pytest.mark.asyncio
+async def test_a_store_sync_keeps_a_weight_sell_unit_takes_the_price_and_asks_a_person(use_test_session):
+    session = use_test_session
+    cid = await _seed_company(session, "StoreCarat")
+    eid = await _carat_item_linked_to_the_store(session, cid)
+    errors, pending = await _sync(cid, "woocommerce", "WooCommerce", sale_price=120.0,
+                                  inventory_type="service", sell_by="service")
+    st = await _item(session, cid, eid)
+    assert errors == []
+    assert (st["sell_by"], float(st["quantity"]), float(st["retail_price"])) == ("carat", 2.5, 120.0)
+    assert st.get("inventory_type") != "service"
+    [entry] = pending.values()
+    assert entry["kind"] == "conflict" and entry["fields"] == {"sell_by": {"celerp": "carat", "remote": "service"}}
+    assert "Sell Unit" in entry["reason"]
+
+
+@pytest.mark.asyncio
+async def test_a_store_sync_moving_a_weight_item_to_another_weight_unit_is_a_unit_correction(use_test_session):
+    """A move between two weight units needs no quantity (units.sell_unit_needs_quantity): the
+    store's unit is taken with the numbers kept, and nothing waits on a person."""
+    session = use_test_session
+    cid = await _seed_company(session, "StoreGram")
+    eid = await _carat_item_linked_to_the_store(session, cid)
+    errors, pending = await _sync(cid, "woocommerce", "WooCommerce", sale_price=120.0, sell_by="gram")
+    st = await _item(session, cid, eid)
+    assert (errors, pending) == ([], {})
+    assert (st["sell_by"], float(st["quantity"]), float(st["weight"]), st["weight_unit"]) == ("gram", 2.5, 2.5, "gram")
+
+
+@pytest.mark.asyncio
+async def test_keeping_celerps_sell_unit_is_not_asked_again(use_test_session):
+    from celerp.services.field_fingerprints import LINK_KEY, fingerprint
+    from celerp_inventory.services import set_external_link_state
+    session = use_test_session
+    cid = await _seed_company(session, "StoreCaratKept")
+    eid = await _carat_item_linked_to_the_store(session, cid)
+    st = await _item(session, cid, eid)
+    # What the conflict's "keep Celerp's" choice stores: the link agrees on the store's value.
+    agreed = {**st["external_links"]["woocommerce"][LINK_KEY], "sell_by": fingerprint("service")}
+    await set_external_link_state(session, cid, eid, "woocommerce", link_updates={LINK_KEY: agreed})
+    await session.commit()
+    errors, pending = await _sync(cid, "woocommerce", "WooCommerce", sale_price=130.0,
+                                  inventory_type="service", sell_by="service")
+    st = await _item(session, cid, eid)
+    assert (errors, pending) == ([], {})
+    assert (st["sell_by"], float(st["retail_price"])) == ("carat", 130.0)
+
+
+@pytest.mark.asyncio
+async def test_a_shopify_sync_keeps_the_sell_unit_a_person_chose(use_test_session):
+    """Shopify has no sell unit: a sync of a linked product takes its price and leaves the
+    item's own unit (10 meters never become 10 pieces)."""
+    import httpx
+    import respx
+    from celerp.connectors.base import ConnectorContext
+    from celerp.connectors.shopify import ShopifyConnector
+    from celerp.events.engine import emit_event
+    from celerp_inventory.services import upsert_external_product
+    session = use_test_session
+    cid = await _seed_company(session, "ShopifyMeter")
+    _, eid = await upsert_external_product(str(cid), platform="shopify", product_id="1", variation_id="10",
+                                           sku="ROPE-1", name="Rope", sale_price=5.0)
+    st = await _item(session, cid, eid)
+    await emit_event(session, company_id=cid, entity_id=eid, entity_type="item", event_type="item.updated",
+                     data={"fields_changed": {"sell_by": {"old": st.get("sell_by"), "new": "meter"},
+                                              "quantity": {"old": st.get("quantity"), "new": 10}}},
+                     actor_id=None, location_id=None, source="api", idempotency_key=f"m:{eid}", metadata_={})
+    await session.commit()
+    ctx = ConnectorContext(company_id=str(cid), access_token="shpat_test", store_handle="meter.myshopify.com")
+    with respx.mock:
+        respx.get("https://meter.myshopify.com/admin/api/2024-01/products.json").mock(
+            return_value=httpx.Response(200, json={"products": [
+                {"id": 1, "title": "Rope", "images": [], "variants": [
+                    {"id": 10, "sku": "ROPE-1", "title": "Default Title", "price": "6.00"}]}]}))
+        result = await ShopifyConnector().sync_products(ctx)
+    st = await _item(session, cid, eid)
+    assert not result.errors
+    assert (st["sell_by"], float(st["quantity"]), float(st["retail_price"])) == ("meter", 10.0, 6.0)
+
+
+# -- a store figure past what the books store ---------------------------------------------
+
+async def _item_rows(session, cid) -> list:
+    from celerp.models.projections import Projection
+    return (await session.execute(select(Projection.state).where(
+        Projection.company_id == cid, Projection.entity_type == "item"))).scalars().all()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["sale_price", "cost_price"])
+async def test_an_accounting_item_past_the_ceiling_is_refused_and_nothing_stored(use_test_session, field):
+    """A synced item's price or cost past money.MAX_AMOUNT is refused in money's words, on a
+    new item and on a re-import of one already brought in, and nothing is stored."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    session = use_test_session
+    cid = await _seed_company(session, "SyncCeiling")
+    item = SimpleNamespace(sku="BIG-1", name="Big", description=None, sale_price=10.0, quantity=None,
+                           cost_price=4.0, idempotency_key="xero:item:big")
+    for value in (5e15, "5000000000000000"):
+        with pytest.raises(HTTPException) as refused:
+            await u.upsert_item(str(cid), SimpleNamespace(**{**vars(item), field: value}))
+        assert refused.value.status_code == 422
+        assert refused.value.detail["message_key"] == "money.err_amount_too_large"
+    assert await _item_rows(session, cid) == []
+    assert await u.upsert_item(str(cid), item) == "created"
+    before = await _item_rows(session, cid)
+    with pytest.raises(HTTPException):
+        await u.upsert_item(str(cid), SimpleNamespace(**{**vars(item), field: 5e15}))
+    assert await _item_rows(session, cid) == before
+
+
+@pytest.mark.asyncio
+async def test_a_store_product_price_past_the_ceiling_is_refused_and_nothing_stored(use_test_session):
+    from fastapi import HTTPException
+
+    from celerp_inventory.services import upsert_external_product
+
+    session = use_test_session
+    cid = await _seed_company(session, "StoreCeiling")
+    with pytest.raises(HTTPException) as refused:
+        await upsert_external_product(str(cid), platform="woocommerce", product_id="77", variation_id=None,
+                                      sku="BIG-2", name="Big", sale_price=5e15)
+    assert refused.value.detail["message_key"] == "money.err_amount_too_large"
+    assert await _item_rows(session, cid) == []

@@ -16,11 +16,12 @@ import pytest
 from fasthtml.common import to_xml
 
 from ui import i18n
-from ui.routes.search import _enum_status, _status_tag
+from ui.routes.search import _doc_type_name, _enum_status, _status_tag
 
 # Sentinel catalog: one unmistakable value for a status the search bar renders.
 _XX = {
     "enum.item_status.sold": "XX_SOLD_STATUS",
+    "settings_sales.doc_type_quotation": "XX_QUOTATION_LIST",
 }
 
 
@@ -56,3 +57,10 @@ def test_status_tag_unknown_value_falls_back():
 def test_status_tag_empty_status_renders_no_chip():
     """An empty status produces no chip at all."""
     assert _status_tag(_enum_status("item_status")({}, "")) == ""
+
+
+def test_result_type_names_a_lists_type_and_a_documents_type():
+    """A List result reads as its list type, in the request language; a document as its type."""
+    assert _doc_type_name({"kind": "list", "list_type": "quotation"}) == "XX_QUOTATION_LIST"
+    assert _doc_type_name({"kind": "doc", "doc_type": "zz_note"}) == "Zz Note"
+    assert _doc_type_name({"kind": "doc"}) == ""

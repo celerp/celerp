@@ -1,6 +1,7 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
 
+import json
 import uuid
 from collections.abc import Sequence
 
@@ -9,17 +10,24 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from celerp.events.engine import emit_event, find_event_by_idempotency
-from celerp.importers.results import ImportOutcome, failure_reason, message_text, record_refused, row_refusal
+from celerp.importers.results import REFUSED_STATUSES, ImportOutcome, failure_reason, record_refused, row_refusal
 from celerp.models.projections import Projection
-from celerp.accounting_roles import catalog_refusal
+from celerp.accounting_roles import Refused, catalog_refusal
+from celerp.localization.identity import checked_rows, legacy_identity_row
+from celerp.localization.language import require_document_language
+from celerp.services.account_roles import current_settings
 from celerp.services.currencies import require_currency_code, require_email, require_phone
+from celerp.services.money import check_typed_amount
 from celerp.services.peer_import import SourceRevision
+from ui.components.operation_key import FIELD
 
 CONTACT_CREATED = "crm.contact.created"
+# The flag of a Stripe customer that was deleted.
+_DELETED = "deleted"
 CONTACT_WRITE_FIELDS = frozenset({
     "name", "company_name", "website", "email", "phone", "currency",
-    "billing_address", "shipping_address", "tax_id", "contact_type",
-    "price_list", "payment_terms", "credit_limit", "attributes", "tags",
+    "billing_address", "shipping_address", "tax_ids", "contact_type",
+    "price_list", "payment_terms", "credit_limit", "attributes", "tags", "document_language",
 })
 
 
@@ -29,7 +37,7 @@ def require_contact_write_fields(values: dict) -> None:
 
 
 _NULLABLE_CONTACT_FIELDS = frozenset({
-    "company_name", "email", "phone", "billing_address", "shipping_address", "currency",
+    "company_name", "email", "phone", "billing_address", "shipping_address", "currency", "document_language",
 })
 
 
@@ -47,16 +55,39 @@ class CRMImportRecord(BaseModel):
 
 def require_contact_fields(values: dict, current: dict | None = None) -> None:
     """Refuse (422) a contact write breaking the rules every contact keeps, whichever door
-    it comes through: a name that is not blank, a supported currency, a phone with enough
-    digits and one email address. ``values`` are the fields the write sets; ``current`` is
-    the contact as it stands, None for a new one. A currency the contact already holds is
-    kept even where ISO 4217 has since withdrawn it."""
+    it comes through: a name that is not blank, a recognised currency, a phone with enough
+    digits, one email address, a document language the app has and a credit limit the books
+    can store (money's storage check). ``values`` are the fields the write sets; ``current``
+    is the contact as it stands, None for a new one."""
     if (current is None or "name" in values) and not str(values.get("name") or "").strip():
         raise HTTPException(status_code=422, detail=catalog_refusal("contacts.err_name_required"))
-    if values.get("currency") != (current or {}).get("currency"):
-        require_currency_code(values.get("currency"))
+    require_currency_code(values.get("currency"))
     require_phone(values.get("phone"))
     require_email(values.get("email"))
+    require_document_language(values.get("document_language"))
+    check_typed_amount(values.get("credit_limit"))
+
+
+def imported_tax_ids(data: dict, settings: dict) -> tuple[dict, list[dict]]:
+    """An imported row's data with its tax numbers as a ``tax_ids`` list, and the rows converted
+    from a plain ``tax_id``. A ``tax_ids`` cell from a CSV file is JSON text and wins over a
+    ``tax_id`` beside it (an exported file carries both); a blank cell leaves the field as it is.
+    A ``tax_id`` alone becomes one row by the company's country rule, a value over 64 characters
+    kept whole under ``other``. Rows that are not JSON or not a list refuse the row (422)."""
+    out = {k: v for k, v in data.items() if k not in ("tax_id", "tax_ids")}
+    cell, plain = data.get("tax_ids"), data.get("tax_id")
+    if isinstance(cell, str) and cell.strip():
+        try:
+            out["tax_ids"] = json.loads(cell)
+        except ValueError:
+            raise HTTPException(status_code=422, detail=catalog_refusal("tax_id.err_list")) from None
+    elif cell not in (None, ""):
+        out["tax_ids"] = cell
+    elif isinstance(plain, str) and plain.strip():
+        row, _ = legacy_identity_row(plain.strip(), (settings.get("localization") or {}).get("country"), settings)
+        out["tax_ids"] = [row]
+        return out, [row]
+    return out, []
 
 
 def contact_import_identity(data: dict) -> str:
@@ -71,6 +102,20 @@ def contact_import_identity(data: dict) -> str:
 
 def _live(state: dict) -> bool:
     return not state.get("deleted") and not state.get("merged_into")
+
+
+def live_successor(states: dict, contact_id: str | None) -> str | None:
+    """The live contact ``contact_id`` is now: itself when live, else the contact it was merged
+    into, followed to a live one; None when it, or the end of its merges, was deleted. An import
+    that names a contact resolves it here, so it lands on the contact the person kept and never
+    writes onto a merged or deleted one."""
+    seen = set()
+    while contact_id in states and contact_id not in seen:
+        if _live(states[contact_id]):
+            return contact_id
+        seen.add(contact_id)
+        contact_id = states[contact_id].get("merged_into")
+    return None
 
 
 def _imported_type(current: str | None, imported: str) -> str:
@@ -109,6 +154,7 @@ async def import_contact_records(
         select(Projection.entity_id).where(Projection.company_id == company_id, Projection.entity_type == "contact")
     )).scalars().all()
     states = {cid: dict(r.state or {}) for cid, r in (await lock_contacts(session, company_id, ids)).items()}
+    settings = await current_settings(session, company_id)
     outcome = ImportOutcome()
     for rec in records:
         label = str(rec.data.get("name") or rec.entity_id)
@@ -119,20 +165,21 @@ async def import_contact_records(
             outcome.add(rec.entity_id, "rejected", row_refusal(label, catalog_refusal("contacts.err_import_own_contact")))
             continue
         try:
-            require_contact_write_fields(rec.data)
+            data, converted = imported_tax_ids(rec.data, settings)
+            require_contact_write_fields(data)
         except HTTPException as exc:
             outcome.add(rec.entity_id, "rejected", row_refusal(label, exc))
             continue
-        identity = contact_import_identity(rec.data)
+        identity = contact_import_identity(data)
         keyed = await find_event_by_idempotency(session, company_id, rec.idempotency_key)
         # A row sharing the identity of the company's own contact is another contact.
         candidates = {cid for cid, state in states.items() if match_identity and identity and _live(state)
                       and not state.get("is_self")
                       and contact_import_identity(state) == identity}
         for cid in (rec.entity_id, keyed.entity_id if keyed is not None else None):
-            if cid in states and _live(states[cid]):
-                candidates.add(cid)
-        if rec.entity_id in states and not _live(states[rec.entity_id]):
+            if (live := live_successor(states, cid)) is not None:
+                candidates.add(live)
+        if rec.entity_id in states and live_successor(states, rec.entity_id) is None:
             outcome.add(rec.entity_id, "rejected", record_refused(label, "contact_gone", contact_id=rec.entity_id))
             continue
         if any(states[cid].get("is_self") for cid in candidates):
@@ -144,10 +191,13 @@ async def import_contact_records(
             continue
         contact_id = next(iter(candidates), None)
         state = states[contact_id] if contact_id else None
-        incoming = {k: v for k, v in rec.data.items()
+        incoming = {k: v for k, v in data.items()
                     if v is not None or (contact_id and allow_null_updates and k in _NULLABLE_CONTACT_FIELDS)}
         try:
             require_contact_fields(incoming, state)
+            if "tax_ids" in incoming:
+                incoming["tax_ids"] = checked_rows(
+                    incoming["tax_ids"], [*(state or {}).get("tax_ids", []), *converted], settings)
         except HTTPException as exc:
             outcome.add(rec.entity_id, "rejected", row_refusal(label, exc))
             continue
@@ -226,61 +276,74 @@ async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
             "country": addr.get("country"),
         },
     }
-    return await _emit_contact(company_id, idem_key, data)
+    outcome, _ = await _emit_contact(company_id, idem_key, data)
+    return outcome
 
 
-class ContactGone(ValueError):
-    """A connector's record names a contact a person merged into another or deleted.
-    Nothing was written. ``kept`` is the live contact the merge kept, when there is one."""
-
-    def __init__(self, contact_id: str, kept: str | None):
-        super().__init__(message_text(catalog_refusal("import.record.contact_gone", contact_id=contact_id)))
-        self.contact_id, self.kept = contact_id, kept
+class ContactGone(Refused):
+    """A platform's record names a contact the person deleted: nothing was written."""
 
 
-async def _kept_contact(session, company_id, state: dict) -> str | None:
-    """The live contact at the end of a merged contact's ``merged_into`` trail, or None."""
-    seen: set[str] = set()
-    while (kept := state.get("merged_into")) and kept not in seen:
-        seen.add(kept)
-        row = await session.get(Projection, {"company_id": company_id, "entity_id": kept})
-        if row is None or row.entity_type != "contact":
-            return None
-        state = dict(row.state or {})
-        if _live(state):
-            return kept
-    return None
+async def _contact_states(session, company_id, idem_key: str) -> dict:
+    """The company's contacts by entity id, the one imported under ``idem_key`` first; empty
+    when none was. The rest are read only when that one is not live, for live_successor."""
+    from celerp_contacts.migration_sink import CONTACT
+    scope = (Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == CONTACT)
+    row = (await session.execute(select(Projection.entity_id, Projection.state).where(
+        *scope, Projection.state[FIELD].as_string() == idem_key).limit(1))).first()
+    if row is None:
+        return {}
+    states = {row[0]: dict(row[1] or {})}
+    if not _live(states[row[0]]):
+        for eid, state in (await session.execute(select(Projection.entity_id, Projection.state).where(*scope))).all():
+            states.setdefault(eid, dict(state or {}))
+    return states
 
 
-async def _emit_contact(company_id: str, idem_key: str, data: dict) -> str:
-    """Shared contact create-or-update: drop None fields, then upsert (content-based
-    dedup, resolved to the contact's stable idem_key). Returns "created", "updated",
-    or "noop"; a changed re-import updates the same contact. A contact a person merged
-    into another or deleted is theirs to keep that way: the record is refused with
-    ContactGone and nothing is written, the rule import_contact_records applies. The
-    contact is locked first, as a merge and a delete lock it."""
+async def _emit_contact(company_id: str, idem_key: str, data: dict,
+                        on_create: dict | None = None) -> tuple[str, str]:
+    """Shared contact create-or-update of a platform's record, as (outcome, entity_id): drop
+    None fields, then upsert (content-based dedup, resolved to the contact's stable idem_key);
+    outcome "created", "updated" or "noop". ``on_create`` holds what only a new contact is
+    given (connector_upsert), so the same record met again is the same content. A contact a person merged into another is followed
+    (live_successor): the change lands on the contact they kept, its attributes kept beside the
+    platform's, through the contact import's own writer. One they deleted refuses the record."""
     from celerp.db import SessionLocal
-    from celerp.events.engine import connector_entity_id, connector_upsert
-    from celerp_contacts.references import lock_contacts
+    from celerp.events.engine import connector_upsert
 
     data = {k: v for k, v in data.items() if v is not None}
-    try:
-        require_contact_write_fields(data)
-        require_contact_fields(data)
-    except HTTPException as exc:
-        raise ValueError(failure_reason(exc)) from None
-    cid = uuid.UUID(str(company_id))
     async with SessionLocal() as session:
-        contact_id, _ = await connector_entity_id(session, cid, "contact", idem_key)
-        row = (await lock_contacts(session, cid, [contact_id])).get(contact_id)
-        if row is not None and not _live(dict(row.state or {})):
-            raise ContactGone(contact_id, await _kept_contact(session, cid, dict(row.state or {})))
-        outcome = await connector_upsert(
-            session, company_id=company_id, entity_type="contact",
-            event_type="crm.contact.created", idem_key=idem_key, data=data, origin=None,
-        )
+        states = await _contact_states(session, company_id, idem_key)
+        keyed = next(iter(states), None)
+        try:
+            require_contact_write_fields(data)
+            if keyed is None:
+                require_contact_fields({**(on_create or {}), **data})
+            else:
+                require_contact_fields(data, states[keyed])
+        except HTTPException as exc:
+            raise ValueError(failure_reason(exc)) from None
+        if keyed is None or _live(states[keyed]):
+            outcome = await connector_upsert(
+                session, company_id=company_id, entity_type="contact",
+                event_type=CONTACT_CREATED, idem_key=idem_key, data=data, on_create=on_create,
+                origin=None,
+            )
+            await session.commit()
+            return outcome, keyed or f"contact:{idem_key}"
+        target = live_successor(states, keyed)
+        if target is None:
+            raise ContactGone("import.record.contact_gone", contact_id=keyed)
+        if isinstance(data.get("attributes"), dict):
+            data["attributes"] = {**(states[target].get("attributes") or {}), **data["attributes"]}
+        result = await import_contact_records(session, company_id, None, [CRMImportRecord(
+            entity_id=target, event_type=CONTACT_CREATED, data=data, source="connector",
+            idempotency_key=idem_key)], match_identity=False)
+        (rec,) = result.records
+        if rec.status in REFUSED_STATUSES:
+            raise Refused.of(rec.message) if isinstance(rec.message, dict) else ValueError(str(rec.message))
         await session.commit()
-        return outcome
+        return {"updated": "updated"}.get(rec.status, "noop"), rec.entity_id
 
 
 def _woocommerce_address_text(address: dict | None) -> str | None:
@@ -302,8 +365,9 @@ def _woocommerce_address_text(address: dict | None) -> str | None:
     return text or None
 
 
-async def upsert_contact_from_woocommerce(company_id: str, customer: dict) -> str:
-    """Create/update a WooCommerce customer with complete billing/shipping details."""
+async def upsert_contact_from_woocommerce(company_id: str, customer: dict) -> tuple[str, str]:
+    """Create/update a WooCommerce customer with complete billing/shipping details, as
+    (outcome, the live contact it is); ContactGone when the person deleted it."""
     idem_key = f"woocommerce:customer:{customer['id']}"
     billing = customer.get("billing") or {}
     shipping = customer.get("shipping") or {}
@@ -343,7 +407,53 @@ async def upsert_contact_from_quickbooks(company_id: str, customer: dict) -> str
             "country": bill_addr.get("Country"),
         },
     }
-    return await _emit_contact(company_id, idem_key, data)
+    outcome, _ = await _emit_contact(company_id, idem_key, data)
+    return outcome
+
+
+async def upsert_contact_from_stripe(company_id: str, customer: dict,
+                                     invoice: dict | None) -> tuple[str, str | None]:
+    """The contact of a Stripe invoice's customer, as (outcome, entity_id): the one imported
+    for it before (updated from Stripe; followed to the contact it was merged into), else a
+    contact of the company that is the same customer (``contact_matches``: email, else name;
+    left as the company keeps it), else a new one. When the person deleted the imported one
+    and no contact matches, the record is refused, naming the way out: add a contact for the
+    customer. A customer deleted in Stripe, or named by id only, is the name and email the
+    invoice kept; an imported contact keeps what Stripe does not give.
+    With no invoice it is a change to the customer in Stripe: only a live contact imported for
+    it follows it; anything else is ("skipped", None).
+    Idempotency: stripe:customer:{id}."""
+    from celerp_contacts.migration_sink import CONTACT
+    from sqlalchemy import func, or_
+    from celerp.connectors.base import contact_matches
+    from celerp.db import SessionLocal
+
+    idem_key = f"stripe:customer:{customer['id']}"
+    if customer.get(_DELETED) or customer.get("object") != "customer":
+        name, email, phone = (invoice or {}).get("customer_name"), (invoice or {}).get("customer_email"), None
+    else:
+        name, email, phone = customer.get("name"), customer.get("email"), customer.get("phone")
+    scope = (Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == CONTACT)
+    async with SessionLocal() as session:
+        states = await _contact_states(session, company_id, idem_key)
+        imported = next(iter(states), None)
+        gone = imported is not None and live_successor(states, imported) is None
+        if invoice is None and (imported is None or gone or customer.get(_DELETED)):
+            return "skipped", None
+        if (imported is None or gone) and (email or name):
+            keys = [func.lower(Projection.state[k].as_string()) == str(v).strip().lower()
+                    for k, v in (("email", email), ("name", name)) if v]
+            remote = {"email": email, "phone": phone, "name": name}
+            for row in (await session.execute(select(Projection).where(*scope, or_(*keys)))).scalars():
+                if _live(row.state or {}) and contact_matches(row.state or {}, remote):
+                    return "noop", row.entity_id
+    if gone:
+        raise Refused("connectors.stripe_contact_deleted", name=states[imported].get("name") or imported,
+                      customer=str(customer["id"]))
+    data = {"name": name or email, "email": email, "phone": phone,
+            "attributes": {"stripe_id": str(customer["id"])}}
+    return await _emit_contact(company_id, idem_key, data, on_create={
+        "name": f"stripe:{customer['id']}", "contact_type": "customer"})
 
 
 async def upsert_contact_from_xero(company_id: str, contact: dict) -> str:
@@ -367,4 +477,5 @@ async def upsert_contact_from_xero(company_id: str, contact: dict) -> str:
             "country": addr.get("Country"),
         },
     }
-    return await _emit_contact(company_id, idem_key, data)
+    outcome, _ = await _emit_contact(company_id, idem_key, data)
+    return outcome

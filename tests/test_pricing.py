@@ -11,6 +11,7 @@ and the settings/pricing UI fragments.
 from __future__ import annotations
 
 import uuid
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -35,7 +36,7 @@ from ui.i18n import t, refusal_text
 
 class TestRounding:
     def test_none_leaves_value_unrounded(self):
-        assert round_half_up_to_increment(503.30, None) == 503.30
+        assert round_half_up_to_increment(503.30, None) == Decimal("503.30")
 
     def test_nearest_whole(self):
         assert round_half_up_to_increment(503.30, 1) == 503.0
@@ -49,16 +50,16 @@ class TestRounding:
 
     def test_decimal_beats_float_representation(self):
         """round() would give 2.67 here; half-up via Decimal gives 2.68."""
-        assert round_half_up_to_increment(2.675, 0.01) == 2.68
+        assert round_half_up_to_increment(2.675, 0.01) == Decimal("2.68")
 
     def test_small_increments(self):
-        assert round_half_up_to_increment(1.234, 0.05) == 1.25
-        assert round_half_up_to_increment(1.22, 0.05) == 1.2
+        assert round_half_up_to_increment(1.234, 0.05) == Decimal("1.25")
+        assert round_half_up_to_increment(1.22, 0.05) == Decimal("1.2")
 
 
 class TestDerivedPrice:
     def test_factor_only(self):
-        assert derived_price(719, {"multiplier": 0.7}) == 503.3
+        assert derived_price(719, {"multiplier": 0.7}) == Decimal("503.3")
 
     def test_factor_and_rounding(self):
         assert derived_price(719, {"multiplier": 0.7, "rounding": 5}) == 505.0
@@ -435,8 +436,8 @@ async def test_valuation_includes_derived_totals(client):
     await _create_item(client, h, retail_price=719, quantity=1)
 
     after = (await client.get("/items/valuation", headers=h)).json()["price_totals"]
-    assert after["Retail"] - before.get("Retail", 0) == pytest.approx(100 * 2 + 719)
-    assert after["Trade"] - before.get("Trade", 0) == pytest.approx(70 * 2 + 505)
+    assert Decimal(after["Retail"]) - Decimal(before.get("Retail", "0")) == 100 * 2 + 719
+    assert Decimal(after["Trade"]) - Decimal(before.get("Trade", "0")) == 70 * 2 + 505
 
 
 @pytest.mark.asyncio
@@ -455,8 +456,8 @@ async def test_fractional_quantity_holds_end_to_end(client):
 
     after = (await client.get("/items/valuation", headers=h)).json()["price_totals"]
     # Valuation totals are rounded to the company currency (USD cents).
-    assert after["Retail"] - before.get("Retail", 0) == pytest.approx(15.285 * 35.56, abs=0.01)
-    assert after["Trade"] - before.get("Trade", 0) == pytest.approx(10.0 * 35.56, abs=0.01)
+    assert Decimal(after["Retail"]) - Decimal(before.get("Retail", "0")) == Decimal("543.53")  # 15.285 x 35.56
+    assert Decimal(after["Trade"]) - Decimal(before.get("Trade", "0")) == Decimal("355.60")  # 10 x 35.56
 
 
 @pytest.mark.asyncio
@@ -538,13 +539,13 @@ def test_readonly_price_cells_oob_refresh_fragments():
     from fasthtml.common import to_xml
     from ui.routes.inventory import _readonly_price_cells
 
-    unit, total = _readonly_price_cells("trade_price", 505.0, 2.0, True, 6, oob=True)
+    unit, total = _readonly_price_cells("trade_price", 505.0, 2.0, True, oob=True, currency="USD")
     html = to_xml(unit) + to_xml(total)
-    assert 'id="derived_unit_trade_price"' in html and "505" in html
-    assert 'id="derived_total_trade_price"' in html and "1010.00" in html
+    assert 'id="derived_unit_trade_price"' in html and "$505.00" in html
+    assert 'id="derived_total_trade_price"' in html and "$1,010.00" in html
     assert html.count('hx-swap-oob="true"') == 2
     # An unpriced derived list refreshes to the empty placeholder, not a stale number
-    unit_empty, _ = _readonly_price_cells("trade_price", 0.0, 2.0, True, 6, oob=True)
+    unit_empty, _ = _readonly_price_cells("trade_price", 0.0, 2.0, True, oob=True, currency="USD")
     assert "--" in to_xml(unit_empty)
 
 
@@ -596,14 +597,14 @@ class TestValidationGateHardening:
         assert out[0]["rounding"] == 5.0 and isinstance(out[0]["rounding"], float)
 
 
-class TestCoercePrice:
+class TestTolerantPriceReader:
     def test_garbage_reads_as_missing(self):
-        from celerp.services.pricing import coerce_price
+        from celerp.services.money import to_float
 
         for garbage in (None, True, False, "abc", "", [1], {}, float("nan"), float("inf"), "inf"):
-            assert coerce_price(garbage) is None, garbage
-        assert coerce_price("12.5") == 12.5
-        assert coerce_price(7) == 7.0
+            assert to_float(garbage, tolerant=True) is None, garbage
+        assert to_float("12.5", tolerant=True) == 12.5
+        assert to_float(7, tolerant=True) == 7.0
 
     def test_resolve_price_survives_garbage_state(self):
         assert resolve_price({"vip_price": "abc"}, "VIP") == 0.0
@@ -691,6 +692,33 @@ async def test_patch_price_lists_rejects_exotic_factors_and_new_cost_names(clien
     r = await _set_config(client, h, price_lists=[{"name": "Retail"}, {"name": "retail"}])
     assert r.status_code == 422
     assert r.json()["detail"]["message_key"] == "company.err_price_list_name_taken"
+
+
+@pytest.mark.asyncio
+async def test_a_factor_written_with_a_thousands_comma_is_stored_as_it_was_judged(client):
+    """A factor the check reads ("1,000" as one thousand) is stored as that figure: the config
+    judged is the config stored, never read again from the text sent."""
+    h = _auth(await _register(client))
+    r = await _set_config(client, h, price_lists=[
+        {"name": "Retail"}, {"name": "Wholesale"}, {"name": "Trade", "multiplier": "1,000", "rounding": "1,000"}])
+    assert r.status_code == 200, r.text
+    lists = (await client.get("/companies/me/price-lists", headers=h)).json()
+    trade = next(pl for pl in lists if pl["name"] == "Trade")
+    assert (trade["multiplier"], trade["rounding"]) == (1000.0, 1000.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["multiplier", "rounding"])
+async def test_a_factor_a_float_would_change_is_refused_naming_it_and_never_stored(client, key):
+    """A submitted factor is stored exactly as typed or refused naming the figure: text a float
+    cannot keep (0.123456789012345678) is never stored rounded."""
+    h = _auth(await _register(client))
+    before = (await client.get("/companies/me/price-lists", headers=h)).json()
+    r = await _set_config(client, h, price_lists=[
+        {"name": "Retail"}, {"name": "Wholesale"}, {"name": "Trade", key: "0.123456789012345678"}])
+    assert r.status_code == 422, r.text
+    assert "0.123456789012345678" in refusal_text(r.json()["detail"])
+    assert (await client.get("/companies/me/price-lists", headers=h)).json() == before
 
 
 @pytest.mark.asyncio

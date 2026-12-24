@@ -231,6 +231,7 @@ _HELD_WHILE_NOT_CURRENT = {
     "celerp.connectors.outbound_queue.outbound_queue_loop": "outbound_stock_sync",
     "celerp.connectors.daily_scheduler.scheduler_loop_all": "connector_sync",
     "celerp.services.reorder.reorder_alert_loop": "reorder_alerts",
+    "celerp.compliance.scheduler.statutory_loop": "statutory_operations",
 }
 _STARTED_WHEN_CURRENT = ["guard", "on_modules_ready", *_HELD_WHILE_NOT_CURRENT.values()]
 
@@ -309,6 +310,18 @@ async def test_projections_are_rebuilt_before_the_modules_settle_data(monkeypatc
     assert order == _STARTED_WHEN_CURRENT
     assert app.state.data_current is True
     notify.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_boot_stores_the_compliance_fixture_check_for_governed_issue(monkeypatch):
+    """Every start runs the compliance modules' fixture check and keeps its failures where
+    governed issue reads them."""
+    from celerp.compliance import gate
+
+    monkeypatch.setattr(gate, "STARTUP", [])
+    monkeypatch.setattr(gate, "startup_check", lambda: ["celerp_l10n_zz: differs"])
+    await _boot_in_order(monkeypatch, AsyncMock(return_value={"changed": False, "rebuilt": False, "current": True}))
+    assert gate.STARTUP == ["celerp_l10n_zz: differs"]
 
 
 @pytest.mark.asyncio
@@ -478,6 +491,41 @@ async def test_shutdown_returns_with_every_boot_task_finished(monkeypatch):
          settings.backup_encryption_key, settings.backup_enabled) = saved
 
     assert finished == sorted(tasks.values())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("token,public_url", [("", ""), ("tok", ""), ("tok", "https://acme.celerp.com")],
+                         ids=["no_relay", "free", "paid"])
+async def test_payment_reconcile_runs_at_boot_however_the_install_reaches_the_relay(monkeypatch, token, public_url):
+    """A Stripe connector can exist on any install, linked to the relay or not, so the step
+    that settles what a stop left owed on online payments (reconcile_payments_loop) starts
+    at every boot."""
+    import asyncio
+
+    import celerp.main as main_mod
+    from celerp.config import settings
+
+    started: list[str] = []
+
+    def _runs(name: str):
+        async def _task(*args, **kwargs):
+            started.append(name)
+            await asyncio.Event().wait()
+        return _task
+
+    monkeypatch.setattr("celerp.services.payments.reconcile_payments_loop", _runs("reconcile"))
+    for target in ("celerp.services.session_tracker.run_jti_cleanup_loop",
+                   "celerp.connectors.outbound_queue.outbound_queue_loop",
+                   "celerp.connectors.daily_scheduler.scheduler_loop_all", "celerp.services.reorder.reorder_alert_loop",
+                   "celerp.services.update.update_loop", "celerp.services.backup_scheduler._db_backup_loop",
+                   "celerp.main._try_auto_activate", "celerp.ai.cleanup.run_cleanup_loop"):
+        monkeypatch.setattr(target, _runs(target))
+    monkeypatch.setattr("celerp.gateway.ensure_running", lambda: None)
+    monkeypatch.setattr(settings, "gateway_token", token)
+    monkeypatch.setattr(settings, "celerp_public_url", public_url)
+    async with main_mod.lifespan(MagicMock()):
+        await asyncio.sleep(0)
+    assert "reconcile" in started
 
 
 @pytest.mark.asyncio

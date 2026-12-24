@@ -125,7 +125,7 @@ async def test_executor_real_app_parity_get_item(client, session):
     authorization behavior of its own."""
     from celerp.main import app
 
-    ctx = await perm_setup(client, session)
+    ctx = await perm_setup(client, session, currency="USD")
     admin = ctx["admin_h"]
     item_id = ctx["item_id"]
 
@@ -295,3 +295,28 @@ def test_tool_arguments_that_are_not_one_json_object_are_refused_before_any_tool
     call = {"id": "c", "function": {"name": "read_items", "arguments": raw}}
     _, _, _, arguments, error = service._parse_call(call, caps, {"read_items"})
     assert arguments is None and error["error"]["code"] == "invalid_arguments"
+
+
+@pytest.mark.parametrize("action", ["file", "amend"])
+async def test_the_persons_own_confirmation_never_reaches_the_route_from_the_assistant(action):
+    """File and Amend take the person's confirmation that a restored company's records match the
+    authority's (``x-celerp-agent-person``). The assistant files with the person's own access, so
+    the server cannot tell its request apart: a call that carries the confirmation all the same
+    reaches the route without it."""
+    from fastapi import Body
+
+    from test_helpers import real_agent_app
+
+    caps = ai_tools.compile_agent_capabilities(real_agent_app(), {}, "owner", caller_gates=frozenset())
+    cap = next(c for c in caps.values() if c["path"].startswith("/tax-returns/") and c["path"].endswith(f"/{action}"))
+    echo = FastAPI()
+
+    @echo.post(cap["path"])
+    async def received(body: dict = Body(...)):
+        return body
+
+    arguments = {"path": {name: "x" for name in cap["path_names"]},
+                 "body": {"digest": "d" * 64, "reconciled": "f" * 64, "reason": "A late invoice"}}
+    got = await ai_tools.execute_agent_capability(echo, "Bearer user-token", cap, arguments, "call-1")
+    assert got["ok"] is True, got
+    assert "reconciled" not in got["data"] and got["data"]["digest"] == "d" * 64, got["data"]

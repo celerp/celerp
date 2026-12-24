@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 
 from ui.components.icons import icon
+from ui.components.branding import logo
 from fasthtml.common import *
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
@@ -32,7 +34,7 @@ from celerp.services.currencies import CURRENCY_CODES
 from ui.config import COOKIE_NAME
 from ui.i18n import t, get_lang
 from celerp.services.vertical_presets import list_presets, load_preset
-from celerp.tax_regimes import country_name, missing_pack_refusal, tax_countries, tax_country
+from celerp.tax_regimes import country_name, country_refusal, tax_countries, tax_country
 from ui.components.encode import js_value, safe_url
 
 logger = logging.getLogger(__name__)
@@ -84,10 +86,8 @@ def company_setup_error(currency: str, vertical: str, country: str) -> tuple[str
         return "vertical", t("setup.business_type_required")
     if vertical not in {value for value, _ in business_type_options()}:
         return "vertical", t("setup.unknown_business_type", value=repr(vertical))
-    if refusal := missing_pack_refusal(country):
+    if refusal := country_refusal(country):
         return "country", refusal
-    if country and not tax_country(country):
-        return "country", t("setup.invalid_country", value=repr(country))
     return None
 
 
@@ -100,27 +100,19 @@ def tax_country_options(current: str = "") -> list[tuple[str, str]]:
     return named + [("", t("setup.country_other"))]
 
 
-async def set_tax_country(token: str, country: str) -> None:
-    """Name ``country`` on the company's default location, which starts the company
-    with the tax rates in force there (the server keeps taxes the company set itself)."""
-    from ui.routes.settings import location_address
-    locations = (await api.get_locations(token)).get("items", [])
-    default = next((loc for loc in locations if loc.get("is_default")), None)
-    if default is not None:
-        await api.patch_location(token, default["id"],
-                                 {"address": location_address(default.get("address"), country=country)})
-
-
 async def apply_company_setup(token: str, currency: str, timezone: str, vertical: str,
                               country: str) -> str:
-    """Store the currency and timezone, name the tax country, then apply the business
-    type, and return where the user goes next. Raises APIError when a step fails; the
-    business type is applied last, so a company without one has not finished setup,
-    and applying it again is safe. The currency is stored first, so the one chosen
-    stays the books' currency whatever the country's usual one is."""
+    """Store the currency and timezone, store the country and apply its pack, then apply
+    the business type, and return where the user goes next. Raises APIError when a step
+    fails; the business type is applied last, so a company without one has not finished
+    setup, and applying it again is safe. No country (Other country) keeps the neutral tax
+    list. The currency is stored first, so the one chosen stays the books' currency
+    whatever the country's usual one is."""
     await api.patch_company(token, {"currency": currency, "timezone": setup_timezone(timezone)})
     if country:
-        await set_tax_country(token, tax_country(country))
+        await api.patch_company(token, {"settings": {"country": tax_country(country)}})
+        preview = await api.localization_preview(token)
+        await api.localization_confirm(token, preview["fingerprint"], uuid.uuid4().hex)
     result = await api.set_business_type(token, vertical)
     if not result.get("restart_required"):
         return "/dashboard"
@@ -435,7 +427,7 @@ def _company_setup_form(values: dict, error: str | None = None) -> FT:
     company."""
     return Div(
         Div(
-            Img(src="/static/logo.png", alt="Celerp", cls="auth-logo"),
+            logo("auth-logo"),
             H1(t("setup.finish_title"), cls="auth-title"),
             cls="auth-header",
         ),
@@ -456,7 +448,7 @@ def _activating_form(lang: str = "en") -> FT:
     """Spinner page shown while server restarts to load new modules."""
     return Div(
         Div(
-            Img(src="/static/logo.png", alt="Celerp", cls="auth-logo"),
+            logo("auth-logo"),
             H1(t("page.activating_your_modules"), cls="auth-title"),
             P(t("setup.your_erp_is_being_configured_this_takes_just_a_mom"), cls="auth-subtitle"),
             cls="auth-header",
@@ -473,6 +465,9 @@ def _activating_form(lang: str = "en") -> FT:
               id="activating-failed", cls="auth-alt-action", hidden=True),
             cls="activating-body",
         ),
+        Template(icon("check"), id="setup-module-done"),
+        Template(icon("x"), id="setup-module-error"),
+        Template(icon("hourglass"), id="setup-module-pending"),
         Script("""
 (function() {
   var CFG = JSON.parse(document.currentScript.dataset.cfg);
@@ -518,7 +513,12 @@ def _activating_form(lang: str = "en") -> FT:
       var li = document.createElement('li');
       var state = m.running ? 'done' : (failed ? 'error' : 'pending');
       li.className = 'activating-module activating-module--' + state;
-      li.textContent = (m.running ? '✓' : (failed ? '✗' : '◌')) + ' ' + (m.label || m.name);
+      var indicator = document.createElement('span');
+      indicator.setAttribute('role', 'img');
+      indicator.setAttribute('aria-label', CFG.moduleStatus[state]);
+      indicator.appendChild(document.getElementById('setup-module-' + state).content.cloneNode(true));
+      li.textContent = ' ' + (m.label || m.name);
+      li.prepend(indicator);
       list.appendChild(li);
     }
     modulesEl.appendChild(list);
@@ -586,7 +586,10 @@ def _activating_form(lang: str = "en") -> FT:
   // Give the /system/restart background task ~600ms to fire before first poll
   setTimeout(poll, 600);
 })();
-""", data_cfg=js_value({'activatingXofY': t('setup.activating_module_x_of_y', lang), 'loadingModules': t('setup.loading_modules', lang), 'allLoaded': t('setup.all_modules_loaded', lang), 'timedOut': t('setup.activating_timed_out', lang), 'restarting': t('setup.restarting_server', lang), 'applying': t('setup.applying_configuration', lang), 'modulesFailed': t('setup.modules_failed_to_start', lang)})),
+""", data_cfg=js_value({'activatingXofY': t('setup.activating_module_x_of_y', lang), 'loadingModules': t('setup.loading_modules', lang), 'allLoaded': t('setup.all_modules_loaded', lang), 'timedOut': t('setup.activating_timed_out', lang), 'restarting': t('setup.restarting_server', lang), 'applying': t('setup.applying_configuration', lang), 'modulesFailed': t('setup.modules_failed_to_start', lang),
+                    'moduleStatus': {'done': t('settings.running', lang),
+                                     'error': t('settings.failed', lang),
+                                     'pending': t('settings.pending', lang)}})),
         cls="auth-card",
     )
 
@@ -613,7 +616,7 @@ def _cloud_form() -> FT:
     ]
     return Div(
         Div(
-            Img(src="/static/logo.png", alt="Celerp", cls="auth-logo"),
+            logo("auth-logo"),
             H1(t("page.one_last_thing"), cls="auth-title"),
             P(
                 t("setup.cloud_subtitle"),
@@ -676,7 +679,7 @@ def _new_company_form(error: str = "", lang: str = "en") -> FT:
     back_link = P(A(t("btn.back", lang), href="/setup/new-company", cls="auth-link"), cls="auth-footer-text")
     return Div(
         Div(
-            Img(src="/static/logo.png", alt="Celerp", cls="auth-logo"),
+            logo("auth-logo"),
             H1(t("setup.new_company_title", lang), cls="auth-title"),
             P(t("setup.new_company_subtitle", lang), cls="auth-subtitle"),
             cls="auth-header",

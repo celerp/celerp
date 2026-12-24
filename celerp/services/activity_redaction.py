@@ -24,17 +24,18 @@ from sqlalchemy import (ColumnElement, Select, Text, and_, bindparam, case, cast
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.dialects.postgresql import JSONB
 
+from celerp.projections.handlers.tax_return import PREFIX as TAX_RETURN_PREFIX
 from celerp.services.cost_visibility import COST_DERIVED_ITEM_KEYS, COST_ITEM_KEYS
 from celerp.services.permissions import role_has_permission
 from celerp.services.pricing import COST_PRICE_LIST_NAMES, is_cost_price_type
 
 # The one cost-key registry for event data: item cost and its companions (the keys the item
-# API strips), COGS on fulfillment, manufacturing unit cost and transform cost totals. A key
-# starting with ``cost_`` or naming a cost price list is a cost key too. Sell prices
-# (retail_price etc.) are deliberately excluded - they are visible to all roles, matching
-# item-level visibility.
+# API strips), COGS on fulfillment, the per-line and per-lot COGS snapshot an invoice's entry
+# records, the COGS a return reversed, manufacturing unit cost and transform cost totals. A key starting with ``cost_`` or naming a cost price list is a cost key
+# too. Sell prices (retail_price etc.) are deliberately excluded - they are visible to all roles,
+# matching item-level visibility.
 COST_DATA_KEYS = COST_ITEM_KEYS | COST_DERIVED_ITEM_KEYS | frozenset(
-    {"total_cogs", "cogs", "unit_cost", "parent_cost_total", "child_cost_total"})
+    {"total_cogs", "cogs", "cogs_allocations", "total_cogs_reversed", "unit_cost", "parent_cost_total", "child_cost_total"})
 
 
 def is_cost_key(key: str) -> bool:
@@ -46,6 +47,7 @@ def is_cost_key(key: str) -> bool:
 _CORE_EVENT_PERMISSIONS = {
     "sys.older_stock.": "view_inventory",
     "sys.": "manage_company_settings",
+    TAX_RETURN_PREFIX: "view_financial_reports",
     "payment_batch.": "view_payments",
     "line_action.": "view_documents",
     "sub.": "view_subscriptions",

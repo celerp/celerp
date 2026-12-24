@@ -19,6 +19,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
+from ui.components.icons import icon
 from ui.api_client import APIError
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
 from ui.components.table import (
@@ -27,17 +28,17 @@ from ui.components.table import (
 from ui.components.journal import (
     journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar,
     journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle,
-    journal_rows, journal_table,
+    journal_rows, journal_table, posting_money,
 )
 from ui.components.report_kit import (
-    action_bar, csv_amount, csv_response, date_params, fname_date, href, journal_totals,
+    report_action_buttons, csv_amount, csv_response, date_params, fname_date, href, journal_totals,
     period_subtitle, plain_error_response, print_shell, report_header, source_href, totals_chips,
 )
 from ui.config import get_token as _token
 from ui.i18n import t, get_lang
 from celerp.services.business_time import business_today
 from celerp.services.journal_accounts import funds_enabled
-from celerp.services.money import to_decimal
+from celerp.services.money import money_total, to_decimal, to_float
 from ui.routes.reports import (
     OPERATIONAL_REPORTS, _date_filter_bar, _get_company, _parse_dates,
     _resolve_preset,
@@ -141,9 +142,9 @@ def _report_path(key: str) -> str:
     return REPORTS[key][0]
 
 
-def _bars(key: str, params) -> FT:
+def _report_actions(key: str, params) -> tuple[FT, FT]:
     _page, print_path, csv_path, _title = REPORTS[key]
-    return action_bar(print_path, csv_path, params)
+    return report_action_buttons(print_path, csv_path, params)
 
 
 def page_params(key: str, d_from: str, d_to: str) -> list[tuple[str, str]]:
@@ -515,25 +516,32 @@ def _ledger_view(data: dict, currency: str | None = None,
                       date_from=date_from, date_to=date_to)
 
 
+def _signed_cell(val, currency: str | None, strong: bool = False) -> FT:
+    """A money cell showing the answer's exact figure, marked when it is below zero."""
+    v = to_decimal(val or 0)
+    formatted = fmt_money(v, currency)
+    return Td(Strong(formatted) if strong else formatted, cls="cell--number cell--negative" if v < 0 else "cell--number")
+
+
+def _share_of_revenue(amount, pnl: dict) -> str:
+    """A P&L line as a percent of the period's revenue ("" without revenue)."""
+    revenue = to_decimal(pnl.get("revenue", {}).get("total", 0) or 0)
+    pct = abs(to_decimal(amount)) / revenue * 100 if revenue else None
+    return "" if pct is None else f"{pct:.1f}%"
+
+
 def _pnl_view(data: dict, currency: str | None = None, date_from: str = "", date_to: str = "",
               period: tuple[str, str, str] | None = None) -> FT:
-    rev_total = float(data.get("revenue", {}).get("total", 0) or 0)
-
     _dqs = href("", [("date_from", date_from), ("date_to", date_to)])
 
     def _ledger_href(code: str) -> str:
         return _drill_ledger_href(code, "pnl", date_from, date_to)
 
-    def _pct_of_rev(amount: float) -> str:
-        if not rev_total:
-            return "--"
-        return f"{abs(amount) / rev_total * 100:.1f}%"
-
     def _section(title, section_data, show_pct: bool = False, cls="", total_href: str = ""):
         lines = section_data.get("lines", [])
         rows = []
         for l in lines:
-            amt = float(l.get("amount", 0) or 0)
+            amt = l.get("amount", 0) or 0
             code = l.get("code", "")
             label = f"{code} {l.get('name', '')}".strip()
             name_cell = Td(A(label, href=safe_url(_ledger_href(code)), cls="drilldown-link") if code else label)
@@ -542,7 +550,7 @@ def _pnl_view(data: dict, currency: str | None = None, date_from: str = "", date
                 Td(fmt_money(amt, currency), cls="cell--number"),
             ]
             if show_pct:
-                cells.append(Td(_pct_of_rev(amt), cls="cell--right cell--muted"))
+                cells.append(Td(_share_of_revenue(amt, data) or "--", cls="cell--right cell--muted"))
             rows.append(Tr(*cells))
         header_row = Tr(
             Th(t("th.account")),
@@ -561,7 +569,7 @@ def _pnl_view(data: dict, currency: str | None = None, date_from: str = "", date
             cls=f"report-section {cls}",
         )
 
-    net = float(data.get("net_profit", 0))
+    net = to_decimal(data.get("net_profit", 0))
     activity = any(data.get(k, {}).get("lines") for k in ("revenue", "cogs", "expenses"))
     return Div(
         "" if activity else period_empty_note(period),
@@ -631,15 +639,13 @@ def _balance_sheet_view(data: dict, currency: str | None = None, as_of: str = ""
         )
 
     balanced = data.get("balanced", True)
-    total_liab = data.get("liabilities", {}).get("total", 0)
-    total_equity = data.get("equity", {}).get("total", 0)
     return Div(
         _section(t("acct.section_assets"), data.get("assets", {})),
         _section(t("acct.section_liabilities"), data.get("liabilities", {})),
         _section(t("acct.section_equity"), data.get("equity", {})),
         Div(
             P(
-                Strong(f"{t('financial.total_liabilities_equity')}: {fmt_money(total_liab + total_equity, currency)}"),
+                Strong(f"{t('financial.total_liabilities_equity')}: {fmt_money(data.get('total_liabilities_equity'), currency)}"),
                 cls="section-total",
             ),
             Span(t("acct.balance_checks_out") if balanced else t("acct.imbalance_detected"),
@@ -659,10 +665,7 @@ def _general_ledger_view(data: dict, currency: str | None = None,
     totals = data.get("totals", {})
 
     def _num_cell(val, strong: bool = False) -> FT:
-        v = float(val or 0)
-        cls = "cell--number cell--negative" if v < 0 else "cell--number"
-        formatted = fmt_money(v, currency)
-        return Td(Strong(formatted) if strong else formatted, cls=cls)
+        return _signed_cell(val, currency, strong)
 
     body = [
         Tr(
@@ -752,14 +755,8 @@ def _soa_kind_label(kind: str) -> str:
 
 def _soa_table(data: dict, currency: str | None = None,
                date_from: str = "", date_to: str = "") -> FT:
-    def _fmt_nonzero(val: float) -> str:
-        return fmt_money(val, currency) if val else ""
-
     def _bal_cell(val, strong: bool = False) -> FT:
-        v = float(val or 0)
-        cls = "cell--number cell--negative" if v < 0 else "cell--number"
-        formatted = fmt_money(v, currency)
-        return Td(Strong(formatted) if strong else formatted, cls=cls)
+        return _signed_cell(val, currency, strong)
 
     rows = [Tr(
         Td(date_from, cls="cell--mono"),
@@ -778,8 +775,8 @@ def _soa_table(data: dict, currency: str | None = None,
             Td(row.get("date", ""), cls="cell--mono"),
             Td(ref_cell),
             Td(_soa_kind_label(str(row.get("kind") or ""))),
-            Td(_fmt_nonzero(float(row.get("debit") or 0)), cls="cell--number"),
-            Td(_fmt_nonzero(float(row.get("credit") or 0)), cls="cell--number"),
+            Td(posting_money(row.get("debit"), currency), cls="cell--number"),
+            Td(posting_money(row.get("credit"), currency), cls="cell--number"),
             _bal_cell(row.get("balance", 0)),
         ))
     rows.append(Tr(
@@ -866,9 +863,7 @@ def _soa_summary(sections: list[dict], currency: str | None) -> FT | None:
 def _cash_flow_view(data: dict, currency: str | None = None) -> FT:
     """Both methods side by side, with the reconciliation that ties them."""
     def _amount_cell(val) -> FT:
-        v = float(val or 0)
-        cls = "cell--number cell--negative" if v < 0 else "cell--number"
-        return Td(fmt_money(v, currency), cls=cls)
+        return _signed_cell(val, currency)
 
     def _head(first_col: str) -> FT:
         """The figures are money, so the header sits right-aligned over them."""
@@ -898,7 +893,7 @@ def _cash_flow_view(data: dict, currency: str | None = None) -> FT:
             Span(f"{t('acct.cf_opening_cash')}: {fmt_money(data.get('opening_cash', 0), currency)}", cls="val-chip"),
             Span(f"{t('acct.cf_net_change')}: {fmt_money(data.get('net_change', 0), currency)}", cls="val-chip"),
             Span(f"{t('acct.cf_closing_cash')}: {fmt_money(data.get('closing_cash', 0), currency)}", cls="val-chip"),
-            Span(t("acct.balanced") if balanced else t("acct.cf_methods_disagree"),
+            Span(t("acct.balanced") if balanced else t("acct.cf_methods_disagree"), " " if balanced else "", icon("check") if balanced else None,
                  cls="val-chip" if balanced else "val-chip val-chip--alert"),
             cls="valuation-bar",
         ),
@@ -970,31 +965,40 @@ def setup_routes(app):
         return await _page(request, page_header(t("page.reports", lang)), content,
                            title=page_title("page.reports"))
 
-    @app.get("/reports/pnl")
-    async def pnl_report(request: Request):
+    async def _period_report(request: Request, key: str, fetch, view, heading: str, title: str):
+        """A report over a date range: its nav, date filter, print and CSV actions, and
+        ``view(data, currency, date_from, date_to, period)`` (the report's own blocks)."""
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
         try:
             company = await _get_company(token)
-            currency = company.get("currency")
             d_from, d_to, preset = await _dates(request, token)
             params = date_params(d_from, d_to)
-            data = await api.get_pnl(token, params)
+            data = await fetch(token, params)
+            actions = _report_actions(key, params)
             content = Div(
-                report_nav("pnl", d_from or "", d_to or "", company),
-                _date_filter_bar(_report_path("pnl"), d_from, d_to, preset,
+                report_nav(key, d_from or "", d_to or "", company),
+                _date_filter_bar(_report_path(key), d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company"),
-                Div(_bars("pnl", params), cls="flex-row mt-md mb-md"),
-                _pnl_view(data, currency, date_from=d_from or "", date_to=d_to or "",
-                          period=(d_from, d_to, f"{_report_path('pnl')}?preset=all")),
+                *view(data, company.get("currency"), d_from or "", d_to or "",
+                      (d_from, d_to, f"{_report_path(key)}?preset=all")),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_pnl", get_lang(request))), content,
-                           title=page_title("page.profit_loss"))
+        return await _page(request, page_header(t(heading, get_lang(request)), *actions), content,
+                           title=page_title(title))
+
+    @app.get("/reports/pnl")
+    async def pnl_report(request: Request):
+        return await _period_report(
+            request, "pnl", api.get_pnl,
+            lambda data, currency, d_from, d_to, period: (
+                _pnl_view(data, currency, date_from=d_from, date_to=d_to, period=period),),
+            "acct.tab_pnl", "page.profit_loss")
 
     @app.get("/reports/balance-sheet")
     async def balance_sheet_report(request: Request):
@@ -1012,45 +1016,28 @@ def setup_routes(app):
                 Button(t("btn.apply"), type="submit", cls="btn btn--secondary btn--sm"),
                 action=safe_url(_report_path("balance-sheet")), method="get", cls="date-custom-form",
             )
+            actions = _report_actions("balance-sheet", {"as_of": as_of})
             content = Div(
                 report_nav("balance-sheet", "", as_of, company),
                 Div(as_of_form, cls="date-filter-bar"),
-                Div(_bars("balance-sheet", {"as_of": as_of}), cls="flex-row mt-md mb-md"),
                 _balance_sheet_view(data, currency, as_of=as_of),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_balance_sheet", get_lang(request))),
+        return await _page(request, page_header(t("acct.tab_balance_sheet", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_balance_sheet"))
 
     @app.get("/reports/trial-balance")
     async def trial_balance_report(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        try:
-            company = await _get_company(token)
-            currency = company.get("currency")
-            d_from, d_to, preset = await _dates(request, token)
-            params = date_params(d_from, d_to)
-            data = await api.get_trial_balance(token, params)
-            content = Div(
-                report_nav("trial-balance", d_from or "", d_to or "", company),
-                _date_filter_bar(_report_path("trial-balance"), d_from, d_to, preset,
-                                 settings_link="/settings/general?tab=company"),
+        return await _period_report(
+            request, "trial-balance", api.get_trial_balance,
+            lambda data, currency, d_from, d_to, period: (
                 _trial_balance_summary(data, currency),
-                Div(_bars("trial-balance", params), cls="flex-row mt-md mb-md"),
-                _trial_balance_table(data, currency, date_from=d_from or "", date_to=d_to or "",
-                                     period=(d_from, d_to, f"{_report_path('trial-balance')}?preset=all")),
-            )
-        except APIError as e:
-            if e.status == 401:
-                return RedirectResponse("/login", status_code=302)
-            content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_trial_balance", get_lang(request))),
-                           content, title=page_title("acct.tab_trial_balance"))
+                _trial_balance_table(data, currency, date_from=d_from, date_to=d_to, period=period)),
+            "acct.tab_trial_balance", "acct.tab_trial_balance")
 
     @app.get("/reports/opening-tie-out")
     async def opening_tie_out_report(request: Request):
@@ -1061,16 +1048,17 @@ def setup_routes(app):
             company = await _get_company(token)
             data = await api.get_opening_tie_out(token)
             as_of = data.get("as_of") or ""
+            actions = _report_actions("opening-tie-out", {}) if as_of else ()
             content = Div(
                 report_nav("opening-tie-out", "", as_of, company),
-                Div(_bars("opening-tie-out", {}), cls="flex-row mt-md mb-md") if as_of else "",
                 _tie_out_view(data, company.get("currency")),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("rpt.opening_tie_out", get_lang(request))),
+        return await _page(request, page_header(t("rpt.opening_tie_out", get_lang(request)), *actions),
                            content, title=page_title("rpt.opening_tie_out"))
 
     @app.get("/reports/general-ledger")
@@ -1085,26 +1073,27 @@ def setup_routes(app):
             params = date_params(d_from, d_to)
             data = await api.get_general_ledger(token, params)
             totals = data.get("totals") or {}
+            actions = _report_actions("general-ledger", params)
             content = Div(
                 report_nav("general-ledger", d_from or "", d_to or "", company),
                 _date_filter_bar(_report_path("general-ledger"), d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company"),
-                totals_chips(float(totals.get("debit", 0) or 0),
-                             float(totals.get("credit", 0) or 0),
+                totals_chips(totals.get("debit", 0) or 0,
+                             totals.get("credit", 0) or 0,
                              bool(data.get("balanced", True)), currency,
                              extra=[A(t("acct.tab_trial_balance"),
                                       href=safe_url(href(_report_path("trial-balance"),
                                                          page_params("trial-balance", d_from or "", d_to or ""))),
                                       cls="btn btn--ghost btn--sm")]),
-                Div(_bars("general-ledger", params), cls="flex-row mt-md mb-md"),
                 _general_ledger_view(data, currency, date_from=d_from or "", date_to=d_to or "",
                                      period=(d_from, d_to, f"{_report_path('general-ledger')}?preset=all")),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_general_ledger", get_lang(request))),
+        return await _page(request, page_header(t("acct.tab_general_ledger", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_general_ledger"))
 
     @app.get("/reports/cash-flow")
@@ -1118,18 +1107,19 @@ def setup_routes(app):
             d_from, d_to, preset = await _dates(request, token)
             params = date_params(d_from, d_to)
             data = await api.get_cash_flow(token, params)
+            actions = _report_actions("cash-flow", params)
             content = Div(
                 report_nav("cash-flow", d_from or "", d_to or "", company),
                 _date_filter_bar(_report_path("cash-flow"), d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company"),
-                Div(_bars("cash-flow", params), cls="flex-row mt-md mb-md"),
                 _cash_flow_view(data, currency),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_cash_flow", get_lang(request))),
+        return await _page(request, page_header(t("acct.tab_cash_flow", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_cash_flow"))
 
     @app.get("/reports/extended-journal")
@@ -1149,6 +1139,7 @@ def setup_routes(app):
             # their preset into a fixed range that no longer moves with the year.
             carried = ({"preset": preset} if preset and preset != "custom"
                        else {"from": d_from, "to": d_to})
+            actions = _report_actions("extended-journal", params)
             content = Div(
                 report_nav("extended-journal", d_from or "", d_to or "", company),
                 _date_filter_bar(path, d_from, d_to, preset,
@@ -1158,7 +1149,6 @@ def setup_routes(app):
                 journal_totals(data, currency,
                                filter_words=journal_filter_words(filters, get_lang(request)),
                                clear_href=href(path, carried)),
-                Div(_bars("extended-journal", params), cls="flex-row mt-md mb-md"),
                 journal_bulk_toolbar(params, carried, items=True),
                 journal_table(journal_rows(data, items=True), items=True, currency=currency,
                               select=True, filtered=bool(data.get("filtered")),
@@ -1167,8 +1157,9 @@ def setup_routes(app):
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_extended_journal", get_lang(request))),
+        return await _page(request, page_header(t("acct.tab_extended_journal", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_extended_journal"))
 
     @app.get("/reports/ledger/{account_code}")
@@ -1307,7 +1298,7 @@ def setup_routes(app):
                      else await api.get_ap_aging(token))
             key = "customer_id" if pick == "ar_balance" else "supplier_id"
             return [("c", l[key]) for l in aging.get("lines", [])
-                    if l.get(key) and float(l.get("total") or 0)]
+                    if l.get(key) and to_float(l.get("total") or 0)]
         return []
 
     def _quick_pick_buttons(d_from: str, d_to: str) -> FT:
@@ -1375,6 +1366,9 @@ def setup_routes(app):
                 *[_soa_section(s["kind"], s["data"], currency, d_from or "", d_to or "",
                                merged=s["merged"]) for s in sections],
             )
+        # Keep one account parameter per selected subject in the export links.
+        actions = (_report_actions("statement", list(params.items()) + _subject_params(subjects))
+                   if sections else ())
         content = Div(
             report_nav("statement", d_from or "", d_to or "", company),
             _date_filter_bar(_report_path("statement"), d_from, d_to, preset,
@@ -1382,14 +1376,9 @@ def setup_routes(app):
                              extra_params="".join(f"&account={subject_token(k, i)}"
                                                   for k, i in subjects)),
             selector,
-            # Pairs, not a mapping: one key per subject is what a statement over
-            # several subjects sends, and a mapping keeps only the last of them.
-            (Div(_bars("statement", list(date_params(d_from, d_to).items())
-                       + _subject_params(subjects)),
-                 cls="flex-row mt-md mb-md") if sections else None),
             body,
         )
-        return await _page(request, page_header(t("acct.soa_title", get_lang(request))),
+        return await _page(request, page_header(t("acct.soa_title", get_lang(request)), *actions),
                            content, title=page_title("acct.soa_title"))
 
     # ── Print ──────────────────────────────────────────────────────────────
@@ -1590,7 +1579,7 @@ def setup_routes(app):
             for line in row.get("lines", []):
                 debit = to_decimal(line.get("debit") or 0)
                 credit = to_decimal(line.get("credit") or 0)
-                running += (debit - credit) if debit_normal else (credit - debit)
+                running = money_total((running, (debit - credit) if debit_normal else (credit - debit)))
                 rows.append([code, name, line.get("date", ""), line.get("source_ref") or "",
                              line.get("memo", ""), csv_amount(debit, currency),
                              csv_amount(credit, currency), csv_amount(running, currency)])
@@ -1689,18 +1678,14 @@ def setup_routes(app):
             data = await api.get_pnl(token, date_params(d_from, d_to))
         except APIError as e:
             return plain_error_response(e)
-        rev_total = float(data.get("revenue", {}).get("total", 0) or 0)
-
-        def _pct(amount: float) -> str:
-            return f"{abs(amount) / rev_total * 100:.1f}%" if rev_total else ""
-
         rows: list[list] = [["Section", "Code", "Account", "Amount", "% of Revenue"]]
         for key, label in [("revenue", "Revenue"), ("cogs", "Cost of Goods Sold"),
                            ("expenses", "Operating Expenses")]:
             section = data.get(key, {})
             for line in section.get("lines", []):
-                amt = float(line.get("amount", 0) or 0)
-                rows.append([label, line.get("code", ""), line.get("name", ""), csv_amount(amt, currency), _pct(amt)])
+                amt = line.get("amount", 0) or 0
+                rows.append([label, line.get("code", ""), line.get("name", ""), csv_amount(amt, currency),
+                             _share_of_revenue(amt, data)])
             rows.append([f"TOTAL {label}", "", "", csv_amount(section.get("total", 0), currency), ""])
         rows += [[], ["Gross Profit", "", "", csv_amount(data.get("gross_profit", 0), currency), ""],
                  ["Net Profit", "", "", csv_amount(data.get("net_profit", 0), currency), ""]]

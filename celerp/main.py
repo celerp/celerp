@@ -19,13 +19,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from celerp import __version__, runtime as _runtime
 _runtime.watch_supervisor_pipe()
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal
-from celerp.error_body import error_response
-from celerp.db import create_tables, engine, lifecycle_engine, mask_db_credentials, sqlstate
+from celerp.error_body import error_response, money_refusal
+from celerp.db import create_tables, engine, get_lifecycle_session_ctx, lifecycle_engine, mask_db_credentials, sqlstate
 from celerp.modules.boundary import LOCK_TIMEOUT, CompanyBusy
 from celerp.openapi_parameters import describe_parameters
 from celerp.services.account_roles import PostingRoleError
 from celerp.services.business_time import InvalidTimezoneError
 from celerp.services.journal_accounts import UnbalancedJournalEntry
+from celerp.services.money import holding
 from celerp.config import settings, assert_secure_jwt, ensure_instance_id, load_cloud_config, load_backup_config
 load_cloud_config()
 load_backup_config()
@@ -49,7 +50,7 @@ from celerp.held_back import (
 from celerp.middleware import DrainMiddleware, MaxBodySizeMiddleware, ModuleStartupMiddleware, OlderStockMiddleware, RecoveryMaintenanceMiddleware, SecurityHeadersMiddleware, SlidingTokenRefreshMiddleware, log_unhandled_exception, notify_refused
 from ui.i18n import I18nMiddleware
 
-from celerp.routers import auth, companies, company_backup, company_peers, ledger, migrations
+from celerp.routers import auth, companies, company_backup, company_peers, ledger, localization, migrations, tax_compliance, tax_returns
 from celerp.routers import health, notifications, system, events as events_router_mod
 from celerp.routers import stars as stars_router_mod
 from celerp.importers.sinks import register_sink
@@ -183,6 +184,7 @@ async def _verify_runtime_dependencies() -> None:
     from celerp.services.peer_access import expiry_warning_loop
     from celerp.services.migration_xero_attachments import fetch_loop as xero_fetch_loop
     from celerp.services.reorder import reorder_alert_loop
+    from celerp.compliance.scheduler import statutory_loop
     from celerp.services.update import update_loop
 
     # Keep imports live so packaging/signature regressions surface in verification.
@@ -198,6 +200,7 @@ async def _verify_runtime_dependencies() -> None:
         scheduler_loop_all,
         rerun_sweeper_loop,
         reorder_alert_loop,
+        statutory_loop,
         expiry_warning_loop,
         xero_fetch_loop,
         update_loop,
@@ -224,6 +227,7 @@ async def _hold_back(app: FastAPI, cause: HeldBack) -> bool:
     return False
 
 
+@holding
 async def _bring_data_current(app: FastAPI, *, modules_ready: bool) -> bool:
     """Startup data steps, in order: projections are rebuilt when the handlers that
     wrote them computed state differently (the upgrade guard), then the loaded
@@ -235,7 +239,9 @@ async def _bring_data_current(app: FastAPI, *, modules_ready: bool) -> bool:
     Returns whether the stored records are current, and records it as
     ``app.state.data_current``: while it is False, changes to records are refused
     (``DrainMiddleware``) and nothing that reads the projections to change data runs.
-    ``app.state.held_back`` records why (``celerp.held_back``)."""
+    ``app.state.held_back`` records why (``celerp.held_back``). Every step works from the
+    records the books hold, with no amount coming in (money.holding): a figure an older
+    release stored past today's ceiling is carried, never refused."""
     # Upgrade guard: after a develop build, or a change in projection semantics,
     # rebuild projections with this build's handlers (now that all handlers are
     # registered). Gated by markers so it runs once per change. A failure must not
@@ -463,7 +469,10 @@ async def _serve(_app: FastAPI, held):
     _loaded_modules = []
     _enabled: set[str] = set()
     if _MODULE_DIR:
+        from celerp.modules.importer import recover_candidates
         from celerp.modules.loader import load_all, register_api_routes
+        # A module swap a stop interrupted is put back before any module is read.
+        recover_candidates()
         from celerp.config import read_config as _read_config
         if not update_verify:
             # Registration's starter records are kept by the starter modules, which are
@@ -525,6 +534,13 @@ async def _serve(_app: FastAPI, held):
         await _verify_runtime_dependencies()
         yield
         return
+
+    # The running compliance modules' fixture outputs are checked at every start, and the
+    # modules an approved baseline names are read for the installer.
+    from celerp.compliance import gate as _gate, records as _records
+    _gate.STARTUP = _gate.startup_check()
+    async with get_lifecycle_session_ctx() as _session:
+        await _records.refresh_pins(_session)
 
     data_current = await _bring_data_current(_app, modules_ready=bool(_enabled))
 
@@ -650,6 +666,7 @@ async def _serve(_app: FastAPI, held):
     from celerp.connectors.daily_scheduler import scheduler_loop_all
     from celerp.connectors.execution import rerun_sweeper_loop
     from celerp.services.reorder import reorder_alert_loop
+    from celerp.compliance.scheduler import statutory_loop
     # Outbound stock delivery, the daily connector reconciliation and the reorder
     # alerts all read the projections to change data or tell other systems, so
     # none starts while they are not current; the next start that brings them
@@ -667,6 +684,9 @@ async def _serve(_app: FastAPI, held):
             # per dip when items reach their reorder point (no-op for companies with
             # alerts disabled or no reorder points set).
             asyncio.create_task(reorder_alert_loop()),
+            # Statutory operations: sends each governed issue to the tax authority,
+            # queries an unanswered one and records the answer on its document.
+            asyncio.create_task(statutory_loop()),
         ]
         # Modules' own background loops (the background_loop slot), on the same rule.
         background += module_loops()
@@ -793,7 +813,7 @@ app.add_middleware(RecoveryMaintenanceMiddleware)
 app.add_middleware(ModuleStartupMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(SlidingTokenRefreshMiddleware)
-app.add_middleware(MaxBodySizeMiddleware, max_body_size_bytes=10 * 1024 * 1024)
+app.add_middleware(MaxBodySizeMiddleware)
 # Outermost, so every message the API returns, the other middleware's included,
 # reads in the language the request asks for.
 app.add_middleware(I18nMiddleware)
@@ -846,7 +866,11 @@ def _finite_or_text(value: float) -> float | str:
 
 @app.exception_handler(RequestValidationError)
 async def request_validation_handler(request: Request, exc: RequestValidationError):
-    # A rejected NaN or Infinity is echoed back as text, since JSON cannot carry it as a number.
+    # A figure past what the books store reads as money's own refusal, as at every other money
+    # door; any other field error is the field list (error_body.keyed), a rejected NaN or
+    # Infinity echoed back as text, since JSON cannot carry it as a number.
+    if (money := money_refusal(exc.errors())) is not None:
+        return error_response(request, 422, money.detail)
     return error_response(request, 422, jsonable_encoder(exc.errors(), custom_encoder={float: _finite_or_text}))
 
 
@@ -909,6 +933,9 @@ app.include_router(help_router_mod.router, tags=["help"])
 app.include_router(migrations.router)
 app.include_router(company_backup.router)
 app.include_router(company_peers.router)
+app.include_router(localization.router)
+app.include_router(tax_returns.router)
+app.include_router(tax_compliance.router)
 register_sink(CORE_SINK)
 
 # Backup router — always registered; individual endpoints gate on cloud connection.

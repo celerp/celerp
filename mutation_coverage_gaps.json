@@ -1,16 +1,6 @@
 [
  {
-  "route": "api POST /auth/password-reset-notices/acknowledge",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit."
- },
- {
   "route": "api POST /backup/import-bootstrap",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE, commit, write delete, write session.add, write session.delete."
- },
- {
-  "route": "api POST /backup/import/continue",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE, commit, write delete, write session.add, write session.delete."
  },
@@ -95,26 +85,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches lock lock_company, lock locked_company."
  },
  {
-  "route": "api POST /migrations/several",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit, write session.add."
- },
- {
-  "route": "api DELETE /migrations/several/{file_id}",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit, write session.delete."
- },
- {
-  "route": "api POST /migrations/start-company/scan",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches write update."
- },
- {
-  "route": "api DELETE /migrations/templates/{source_system}",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit."
- },
- {
   "route": "api POST /settings/cloud-activate",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
@@ -123,21 +93,6 @@
   "route": "api POST /settings/cloud-claim",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
-  "route": "api DELETE /stars/badge",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE, commit, write session.delete."
- },
- {
-  "route": "api POST /stars/badge",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit, write session.add."
- },
- {
-  "route": "api POST /stars/dismiss",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches commit, write session.add."
  },
  {
   "route": "ui POST /account/email",
@@ -201,13 +156,13 @@
  },
  {
   "route": "ui POST /api/items/bulk/make-available",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api POST."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
   "route": "ui POST /api/items/bulk/revert-to-draft",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api POST."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
   "route": "ui POST /api/items/bulk/transfer",
@@ -305,11 +260,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
-  "route": "ui POST /backup/import/continue",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
   "route": "ui POST /backup/restore/{backup_id}",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
@@ -318,21 +268,6 @@
   "route": "ui POST /backup/trigger",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
-  "route": "ui POST /contacts/{contact_id}/addresses",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api POST."
- },
- {
-  "route": "ui PATCH /contacts/{contact_id}/addresses/{address_id}",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
- },
- {
-  "route": "ui POST /contacts/{contact_id}/addresses/{address_id}/make-primary",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
  },
  {
   "route": "ui POST /contacts/{contact_id}/files",
@@ -490,11 +425,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE."
  },
  {
-  "route": "ui POST /docs/{entity_id}/receive-return",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
   "route": "ui POST /docs/{entity_id}/refund",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
@@ -578,11 +508,6 @@
   "route": "ui POST /lists/new-audit",
   "class": "requested, no durable write",
   "reason": "Tests request this route with the API client mocked, so none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
-  "route": "ui POST /lists/{entity_id}/items/csv",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
  },
  {
   "route": "ui POST /lists/{entity_id}/notes",
@@ -680,19 +605,14 @@
   "reason": "No test requests this route; its source reaches api POST."
  },
  {
-  "route": "ui POST /password-reset-notices/acknowledge",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
   "route": "ui POST /settings/accountant-access/grants",
   "class": "never requested",
   "reason": "No test requests this route; its source reaches api POST."
  },
  {
   "route": "ui PATCH /settings/accounting/bank-accounts/{bank_id}",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api PATCH."
  },
  {
   "route": "ui PATCH /settings/accounting/bank-accounts/{bank_id}/toggle",
@@ -800,11 +720,6 @@
   "reason": "No test requests this route; its source reaches api POST."
  },
  {
-  "route": "ui DELETE /settings/connectors/{platform}/attention/{record_id}/reconciled",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE, api POST."
- },
- {
   "route": "ui POST /settings/connectors/{platform}/connect-apikey",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST, commit, lock lock_company, write session.add, write session.delete."
@@ -836,8 +751,8 @@
  },
  {
   "route": "ui PATCH /settings/contacts/defaults",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route with the API client mocked, so none of their requests made a durable write of company data; its source reaches api PATCH."
  },
  {
   "route": "ui POST /settings/contacts/tags",
@@ -865,29 +780,19 @@
   "reason": "No test requests this route; its source reaches api DELETE."
  },
  {
-  "route": "ui PATCH /settings/locations/{location_id}/{field}",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api PATCH."
- },
- {
   "route": "ui POST /settings/partner-claim/accept",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
   "route": "ui POST /settings/partner-claim/resolve",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api POST."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
   "route": "ui POST /settings/password",
   "class": "never requested",
   "reason": "No test requests this route; its source reaches api POST."
- },
- {
-  "route": "ui POST /settings/payments",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
  },
  {
   "route": "ui POST /settings/payments/connect",
@@ -901,8 +806,8 @@
  },
  {
   "route": "ui PATCH /settings/price-lists/{idx}/{field}",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api PATCH."
+  "class": "requested, no durable write",
+  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api PATCH."
  },
  {
   "route": "ui PATCH /settings/sales/line-identifier",
@@ -951,11 +856,6 @@
  },
  {
   "route": "ui POST /stars/claim",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
-  "route": "ui POST /stars/dismiss",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
@@ -1044,28 +944,34 @@
   "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
  },
  {
-  "site": "celerp/services/payments.py receive_payment execute",
+  "site": "celerp/services/payments.py _allocate execute",
   "count": 1,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
  {
-  "site": "celerp/services/payments.py receive_refund execute",
+  "site": "celerp/services/payments.py _release_split execute",
   "count": 1,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
  {
-  "site": "celerp/services/payments.py receive_release execute",
+  "site": "celerp/services/payments.py _follow_kept_refund execute",
+  "count": 2,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
+ },
+ {
+  "site": "celerp/services/payments.py _refunds_on_share execute",
   "count": 1,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
  {
-  "site": "celerp/services/payments.py unrecord_company execute",
+  "site": "celerp/services/payments.py _keep_refund execute",
   "count": 1,
-  "class": "reached from a route",
-  "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
  {
   "site": "celerp/services/peer_identity.py resolve_peer_location add",
@@ -1194,12 +1100,6 @@
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
  {
-  "site": "default_modules/celerp-docs/celerp_docs/legacy_credit_notes.py _post emit_event",
-  "count": 1,
-  "class": "reached from a route",
-  "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
- },
- {
   "site": "default_modules/celerp-docs/celerp_docs/legacy_credit_notes.py _void_with_invoice emit_event",
   "count": 1,
   "class": "reached from a route",
@@ -1210,12 +1110,6 @@
   "count": 1,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
- },
- {
-  "site": "default_modules/celerp-docs/celerp_docs/routes.py _payments_tip_suffix add",
-  "count": 1,
-  "class": "reached from a route",
-  "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
  },
  {
   "site": "default_modules/celerp-docs/celerp_docs/routes.py record_historical_delivery emit_event",
@@ -1230,25 +1124,7 @@
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
  {
-  "site": "default_modules/celerp-docs/celerp_docs/routes.py reverse_payment_refund emit_event",
-  "count": 1,
-  "class": "reached from a route",
-  "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
- },
- {
   "site": "default_modules/celerp-docs/celerp_docs/routes.py unvoid_doc emit_event",
-  "count": 1,
-  "class": "reached from a route",
-  "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
- },
- {
-  "site": "default_modules/celerp-docs/celerp_docs/routes_payments.py record_stripe_dispute emit_event",
-  "count": 1,
-  "class": "not reached from a route",
-  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
- },
- {
-  "site": "default_modules/celerp-docs/celerp_docs/routes_payments.py record_stripe_release emit_event",
   "count": 1,
   "class": "reached from a route",
   "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
@@ -1268,6 +1144,12 @@
  {
   "site": "default_modules/celerp-inventory/celerp_inventory/services.py upsert_external_product emit_event",
   "count": 3,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
+ },
+ {
+  "site": "default_modules/celerp-inventory/celerp_inventory/weight_unit_repair.py _repair_company emit_event",
+  "count": 1,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
@@ -1336,5 +1218,11 @@
   "count": 1,
   "class": "not reached from a route",
   "reason": "Runs only after the unattended billing pass commits: run_due queues _expire_attempts_for on its report, and celerp_docs.periodic.run_company, called only by the dispatcher's tick and loop with a session of its own, runs it outside any request. It deletes the company's stored send messages past their retention. Driven by default_modules/celerp-subscriptions/tests/test_subscription_sends.py::test_the_pass_drops_stored_messages_past_their_retention."
+ },
+ {
+  "site": "celerp/localization/upgrade.py _write_event execute",
+  "count": 2,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  }
 ]

@@ -34,7 +34,7 @@ from ui.api_client import APIError
 from ui.components.shell import toast_header
 from ui.config import PRIVACY_POLICY_URL, RELAY_URL
 from ui.i18n import t, get_lang, tier_label
-from ui.routes.settings import _token
+from ui.routes.settings import _refusal_message, _token
 from ui.security import is_safe_authorize_url, owner_refusal
 from celerp.services.auth import ROLE_LEVELS as _ROLE_LEVELS
 from ui.components.encode import call, html_response, safe_url
@@ -267,7 +267,7 @@ def _claim_body(lang: str, panel_id: str) -> list:
     parts: list = [
         H4(t("page.already_subscribed", lang), cls="account-panel__title"),
         P(t("settings.if_you_already_subscribed_on_the_website_we_can_li", lang),
-          cls="settings-hint", style="margin-bottom:12px;"),
+          cls="settings-hint settings-section-copy"),
         # Auto-connect button (tries to match by instance_id)
         Div(
             Button(t("btn.connect_automatically", lang),
@@ -279,9 +279,8 @@ def _claim_body(lang: str, panel_id: str) -> list:
                    hx_sync=f"#{panel_id}:drop",
                    id="cloud-connect-btn"),
             Span(t("settings.connecting", lang), id="cloud-connecting",
-                 cls="settings-hint htmx-indicator",
-                 style="margin-left:12px;display:none;"),
-            style="margin-bottom:16px;",
+                 cls="settings-hint htmx-indicator settings-inline-indicator"),
+            cls="mb-md",
         ),
     ]
     parts += [
@@ -293,14 +292,14 @@ def _claim_body(lang: str, panel_id: str) -> list:
                   value="connect" if panel_id == "cloud-relay-tab" else "account"),
             Input(type="email", name="claim_email", required=True,
                   placeholder=t("account.claim_email_placeholder", lang),
-                  cls="input input--sm", style="width:260px;"),
+                  cls="input input--sm settings-email-input"),
             Button(t("btn.link_subscription", lang), type="submit",
-                   cls="btn btn--sm btn--outline", style="margin-left:8px;"),
+                   cls="btn btn--sm btn--outline"),
             hx_post="/settings/cloud-send-otp",
             **_panel_target(panel_id),
             hx_disabled_elt="find button[type='submit']",
             hx_sync=f"#{panel_id}:drop",
-            style="display:flex;align-items:center;margin-top:8px;",
+            cls="settings-action-group mt-sm",
         ),
     ]
     return parts
@@ -377,7 +376,7 @@ def _waiting_panel(lang: str, panel_id: str, mode: str, n: int = 0,
                                      next_action),
                    **_panel_target(panel_id),
                    cls="btn btn--sm btn--secondary"),
-            style="display:flex;gap:8px;",
+            cls="settings-link-row",
         ),
     ]
     if safe_authorize:
@@ -519,7 +518,7 @@ def setup_routes(app):
         try:
             res = await api.account_signup(token, email)
         except APIError as e:
-            res = {"error": e.detail or str(e)}
+            res = {"error": _refusal_message(e)}
         if res.get("error"):
             methods = await signup_methods(token)
             return account_panel(lang, panel_id=panel_id,

@@ -9,12 +9,14 @@ duplicate JEs regardless of trigger source (API, import, doctor repair).
 
 from __future__ import annotations
 
+import json
 import re
+import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from datetime import date, datetime
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Callable, Mapping
+from typing import TYPE_CHECKING, Callable, Collection, Mapping
 from decimal import Decimal as _Dec
 
 from celerp.accounting_roles import (
@@ -28,13 +30,18 @@ from celerp.accounting_roles import (
     Refused,
     catalog_refusal,
     refusal,
+    refused,
 )
 from celerp.events.engine import emit_event
+from celerp.events.schemas import FEE_ASKERS
+from celerp.json_text import dump_json
 from celerp.models.projections import Projection
 from celerp.services.account_roles import (
     AmbiguousOriginError,
     ConsignmentNoCostError,
     ConsignorUnknownError,
+    LotOriginError,
+    NotOwnedError,
     consignor_of,
     current_settings,
     is_consigned,
@@ -56,25 +63,33 @@ from celerp.services.account_roles import (
 from celerp.services.business_time import business_date_of, company_today
 from celerp.services.record_quantities import sent_out_by
 from celerp.services import doc_asset_lines, recognition
-from celerp.services.company_lock import lock_company
+from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.document_lines import line_item_id
+from celerp.services.fulfill import SHIPMENT_EVENTS
 from celerp.services.je_keys import je_idempotency_key, je_void_data, unminted_payment_key
 from celerp.services.journal_accounts import (
-    CONTROL, HEADER, UnbalancedJournalEntry, bank_currencies, copy_fund_split, fund_legs, fund_open_amounts,
-    fund_open_shares, funds_enabled, income_account_of, lock_accounts, note_fund_lines, posted_fund_shares,
-    require_income_account,
+    CONTROL, HEADER, Funded, UnbalancedJournalEntry, bank_currencies, copy_fund_split, fund_legs, fund_open_amounts,
+    fund_open_shares, funds_enabled, income_account_of, line_legs, lock_accounts, note_fund_lines, posted_copies,
+    posted_fund_shares, require_income_account,
 )
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
-from celerp.services.lot_origin import held_value, in_stock, is_stock_type, recorded_value
-from celerp.services.money import allocate_pro_rata, checked_exchange_rate, document_line_amount, line_moves, received_share, require_doc_rate, require_line_amount, round_money, to_base, to_decimal, to_stored_float
+from celerp.services.lot_origin import (
+    booked_value, held_value, in_stock, is_stock_type, left_since_added, placed_automatically, recorded_not_placed,
+    recorded_value, value_moved,
+)
+from celerp.services.money import LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, split_to_base, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
-from celerp.tax_regimes import doc_side, misplaced_tax, tax_entries
+from celerp.services.withholding_correction import FIX as WITHHOLDING_FIX
+from celerp.tax_regimes import (cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax, self_assessed,
+                                tax_entries, withheld_on_document)
 from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
 from sqlalchemy import select as _select
 from ui.i18n import t
+from celerp.services.company_settings import SYSTEM
+from celerp.services.payments import STRIPE
 
 if TYPE_CHECKING:
     from celerp.models.ledger import LedgerEntry
@@ -85,6 +100,12 @@ R = AccountRole
 def _line(code: str, role, debit=0.0, credit=0.0) -> dict:
     """A journal line posted for ``role``: the role rides on the line as its snapshot."""
     return {"account": code, "account_roles": [str(role)], "debit": debit, "credit": credit}
+
+
+def swapped(line: dict) -> dict:
+    """``line`` posted back: its debit and credit exchanged, everything else (account, roles,
+    fund, party) kept, so the pair nets to nothing on every key."""
+    return {**line, "debit": line.get("credit") or 0, "credit": line.get("debit") or 0}
 
 
 def _origin_line(settings: dict, code: str, role, debit=0.0, credit=0.0) -> dict:
@@ -104,6 +125,15 @@ def _revenue_line(settings: dict, code: str, debit=0.0, credit=0.0) -> dict:
     if code in scope_codes(settings, R.SALES_REVENUE):
         return _line(code, R.SALES_REVENUE, debit, credit)
     return {"account": code, "account_roles": [], "debit": debit, "credit": credit}
+
+
+def _tax_line(acc: dict, role, code: str, debit=0.0, credit=0.0) -> dict:
+    """A tax line on ``code``: posted for ``role`` on that role's account; an account a tax code
+    names for itself (a perception's account for the authority) is classified by the books at
+    posting, as any line naming only its account, so it is never read as the side's tax role."""
+    if code == acc.get(role):
+        return _line(code, role, debit, credit)
+    return {"account": code, "debit": debit, "credit": credit}
 
 
 def _lot_line(settings: dict, key: str, debit=0.0, credit=0.0) -> dict:
@@ -163,16 +193,15 @@ def imported_issue_kind(data: dict) -> str | None:
     the import screen (which asks for the treatment) and the Doctor (which only repairs
     an entry the document's own history says should exist)."""
     status = str(data.get("status") or "draft")
-    total = float(data.get("total", 0) or 0)
     doc_type = str(data.get("doc_type") or "")
-    if total > 0 and status in IMPORTED_ISSUE_STATUSES.get(doc_type, ()):
+    if status in IMPORTED_ISSUE_STATUSES.get(doc_type, ()) and books_entry(data):
         return doc_type
     return None
 
 
 def _exchange_gap(entries: list[dict]) -> _Dec:
-    return (sum((to_decimal(e.get("debit")) for e in entries), _Dec(0))
-            - sum((to_decimal(e.get("credit")) for e in entries), _Dec(0)))
+    return (money_total(e.get("debit") for e in entries)
+            - money_total(e.get("credit") for e in entries))
 
 
 def _fx_difference_role(entries: list[dict]) -> AccountRole | None:
@@ -232,7 +261,7 @@ async def company_currency(session, company_id) -> str:
     """The currency the company keeps its books in."""
     from celerp.models.company import Company
     company = await session.get(Company, company_id)
-    return str((company.settings or {}).get("currency") or "USD").upper() if company else "USD"
+    return books_currency(company.settings or {}) if company else "USD"
 
 
 async def entry_day(session, company_id, recorded: object = None) -> str:
@@ -266,23 +295,41 @@ async def _emit_auto_posted_je(
 ) -> None:
     """Post an automatic JE. The one place its amounts become money: every line is rounded
     to the company currency (*currency* when the producer already holds the books it posts
-    on), and an entry that does not balance after rounding is refused, so producers build
+    on), except a copy of a posted line, which the boundary keeps as posted, and an entry that does not balance after rounding is refused, so producers build
     their lines to balance once rounded. *record_id* names the record the entry posts for
     (a document, a List, an item, an order; None for an entry of no record), so the boundary
     judges the entry by where that record came from; the gift answers on its lines (_stamp_gifts)
     are the ones the boundary keeps. *extra* adds fields the created event records
     with the entry (a module journal's source and request hash). A line that moves nothing
-    once rounded (``line_moves``) is not written, so no producer can post one."""
+    once rounded (``line_moves``) is not written, so no producer can post one; a copy of a
+    posted line is written as posted, so its line numbers and amounts are its source's. Each
+    line keeps the number it was given at (money.line_no) whatever parts it is written as."""
     currency = currency or await company_currency(session, company_id)
-    rounded = (
-        {**e,
-         "debit": to_stored_float(round_money(e.get("debit") or 0, currency)),
-         "credit": to_stored_float(round_money(e.get("credit") or 0, currency))}
-        for e in entries
-    )
-    entries = [e for e in rounded if line_moves(e)]
-    debits = sum((to_decimal(e["debit"]) for e in entries), _Dec(0))
-    credits = sum((to_decimal(e["credit"]) for e in entries), _Dec(0))
+    # A copy or part of a posted entry is left as posted, as the boundary keeps it
+    # (posted_copies); a line naming an entry it does not conserve is left as given for the
+    # boundary to judge, which refuses rounding what it carries; any other line is rounded.
+    copies = await posted_copies(session, company_id, entries, currency)
+
+    def kept(e: dict, copy: bool) -> list[dict]:
+        if copy or e.get("posted_from") or any(e.get(key) for key in SIDE_PAIRS[1]):
+            return [{**e, **{side: to_stored_float(to_decimal(e.get(side) or 0) if copy or e.get("posted_from")
+                                                   else round_money(e.get(side) or 0, currency), posted=copy)
+                             for side in SIDES}}]
+        # A computed amount in the books' currency is written as the parts a stored float keeps
+        # (money.stored_parts), one line each, so a sum of keepable amounts posts exactly. A line
+        # with a foreign amount is one line, as its two currencies must say the same move.
+        parts = {side: stored_parts(round_money(e.get(side) or 0, currency)) for side in SIDES}
+        if all(len(p) == 1 for p in parts.values()):
+            return [{**e, "debit": parts["debit"][0], "credit": parts["credit"][0]}]
+        return [{**e, "debit": 0.0, "credit": 0.0, side: part} for side in SIDES for part in parts[side]]
+
+    # Each line keeps its number (money.line_no) through the parts it is written as and the
+    # lines not written, so a reference to a line names it as stored (money.line_parts).
+    rounded = [(line, copy) for n, (e, copy) in enumerate(zip(entries, copies))
+               for line in kept({**e, LINE_NO: line_no(e, n)}, copy)]
+    entries = numbered([e for e, copy in rounded if copy or line_moves(e)])
+    debits = money_total(e["debit"] for e in entries)
+    credits = money_total(e["credit"] for e in entries)
     if debits != credits:
         raise UnbalancedJournalEntry("error.auto_je_unbalanced", memo=memo, debits=str(debits),
                                      credits=str(credits), currency=currency)
@@ -305,6 +352,7 @@ async def _emit_auto_posted_je(
         idempotency_key=idem_create,
         metadata_=metadata_,
         keep_gifts=True,
+        books_currency=currency,
     )
     await emit_event(
         session,
@@ -338,22 +386,23 @@ class CogsResult:
     """
     total: float = 0.0
     allocations: dict[str, dict] = field(default_factory=dict)
-    by_account: dict[str, float] = field(default_factory=dict)
+    by_account: dict[str, _Dec] = field(default_factory=dict)
     ambiguous: bool = False
     payables: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 
-def lot_unit_cost(state: dict) -> float:
-    """A lot's per-unit cost: cost_total spread over its own quantity when that
+def lot_unit_cost(state: dict) -> _Dec:
+    """A lot's per-unit cost, exact: cost_total spread over its own quantity when that
     quantity is positive; otherwise the unit cost a zero-quantity lot keeps
     (cost_price, landed cost included), which is what each unit that arrives will be
-    costed at."""
+    costed at. It stays a Decimal until it is stored (round_basis) or becomes money
+    (round_money)."""
     cost_total = state.get("cost_total")
-    qty = float(state.get("quantity") or 0)
+    qty = to_decimal(state.get("quantity"))
     if cost_total is not None and qty > 0:
-        return float(cost_total) / qty
-    return float(state.get("cost_price") or 0)
+        return to_decimal(cost_total) / qty
+    return to_decimal(state.get("cost_price"))
 
 
 async def doc_lot_pool(session, company_id, doc_id: str | None, line_items: list[dict]):
@@ -383,12 +432,12 @@ async def doc_lot_pool(session, company_id, doc_id: str | None, line_items: list
 def _span_line_lots(
     lots: dict[str, dict], attributed: dict[int, list[str]], line_items: list[dict], index: int,
     primary_proj, needed: float, method: str, remaining: dict[str, float],
-) -> tuple[list[dict], float, float]:
+) -> tuple[list[dict], float]:
     """Resolve a spanning line's draws across the SKU's lots with the shared line
     planner: the line's own holds, its bound lot, then free lots of the SKU in pick
     order, never a lot another line holds or binds, and never stock an earlier line of
     the document already drew or another unshipped invoice already costed
-    (``remaining``). Returns (lots, provisional_qty, amount); the shortfall no lot covers
+    (``remaining``). Returns (lots, provisional_qty); the shortfall no lot covers
     costs nothing until goods for it ship, when fulfillment books their actual cost.
     """
     own, primary, free = line_draw_sources(line_items, index, lots, attributed, method)
@@ -400,16 +449,34 @@ def _span_line_lots(
         primary = lots.get(bound) or as_lot(bound, primary_proj.created_at, primary_proj.state or {}, None)
     draws, short_qty = plan_line_draws(needed, own=own, primary=primary, free=free,
                                        method=method, remaining=remaining)
-    out = [{"lot_entity_id": lot["entity_id"], "qty": take, "unit_cost": lot_unit_cost(lot["state"]),
-            "state": lot["state"]} for lot, take, _is_full in draws]
-    amount = sum(row["qty"] * row["unit_cost"] for row in out)
-    return out, short_qty, amount
+    units = [lot_unit_cost(lot["state"]) for lot, _take, _is_full in draws]
+    out = [{"lot_entity_id": lot["entity_id"], "qty": take, "unit_cost": round_basis(unit, refuse=False),
+            "state": lot["state"]} for (lot, take, _is_full), unit in zip(draws, units)]
+    return out, short_qty
+
+
+def _draw_value(state: dict, take: float, currency: str) -> _Dec:
+    """What a lot's account gives up when ``take`` units of it are drawn: what it is booked at
+    less what the units staying keep, each to the cent (lot_origin.value_moved), so the draws
+    of a lot sum to what it is booked at; units past its own quantity at its unit cost."""
+    qty, want = to_decimal(state.get("quantity")), to_decimal(take)
+    own = min(want, max(qty, _Dec(0)))
+    beyond = round_money(lot_unit_cost(state) * (want - own), currency) if want > own else _Dec(0)
+    if own <= 0:
+        return beyond
+    after = None
+    if own < qty:
+        after = {**state, "quantity": float(qty - own)}
+        if state.get("cost_total") is not None:
+            after["cost_total"] = round_money(to_decimal(state["cost_total"]) * (qty - own) / qty, currency)
+    return value_moved(state, after, currency) + beyond
 
 
 
 
 async def compute_doc_cogs(
     session, company_id, doc: dict, *, span_lots: bool = False, doc_id: str | None = None,
+    booked: dict[str, dict] | None = None,
 ) -> CogsResult:
     """Cost a document's stock lines at posting time, lot by lot.
 
@@ -439,6 +506,10 @@ async def compute_doc_cogs(
     Consigned goods are costed against the consignor payable: the one the lot recorded
     on its first sale, else the role's account now (in ``payables``). Consigned goods
     with no known cost are refused.
+
+    ``booked`` reads each lot as a past entry booked it (_states_when_booked) in place of
+    its projection now; a lot it does not hold is left out, so the result cannot reproduce
+    that entry and its caller refuses.
     """
     result = CogsResult()
     payable: list[str] = []  # the consignor payable role's account, resolved once when needed
@@ -478,10 +549,13 @@ async def compute_doc_cogs(
         item_id = li.get("item_id") or li.get("entity_id")
         if not item_id:
             continue
-        proj = await session.get(Projection, {"company_id": company_id, "entity_id": str(item_id)})
-        if not proj:
+        if booked is None:
+            proj = await session.get(Projection, {"company_id": company_id, "entity_id": str(item_id)})
+            state = proj.state if proj else None
+        else:
+            state = booked.get(str(item_id))
+        if not state:
             continue
-        state = proj.state
         if is_non_stock_line(state.get("inventory_type"), state.get("sell_by")):
             continue
         unit_cost = lot_unit_cost(state)
@@ -502,21 +576,23 @@ async def compute_doc_cogs(
                     lot = pool[0].get(lot_id)
                     if lot is not None:
                         remaining[lot_id] = max(0.0, float(lot["quantity"]) - qty)
-            lots, provisional_qty, amount = _span_line_lots(
+            lots, provisional_qty = _span_line_lots(
                 pool[0], pool[1], line_items, index, proj, line_qty,
                 resolve_pick_method(state, settings), remaining)
         elif span_lots and line_qty > free + 1e-9:
-            lots = [{"lot_entity_id": str(item_id), "qty": free, "unit_cost": unit_cost, "state": state}
-                    ] if free > 1e-9 else []
+            lots = [{"lot_entity_id": str(item_id), "qty": free, "unit_cost": round_basis(unit_cost, refuse=False),
+                     "state": state}] if free > 1e-9 else []
             provisional_qty = line_qty - free
-            amount = unit_cost * free
         else:
-            lots = [{"lot_entity_id": str(item_id), "qty": line_qty, "unit_cost": unit_cost, "state": state}]
+            lots = [{"lot_entity_id": str(item_id), "qty": line_qty, "unit_cost": round_basis(unit_cost, refuse=False),
+                     "state": state}]
             provisional_qty = 0.0
-            amount = unit_cost * line_qty
-        # The line's cost is money from here on: rounded once to the cent, and every
-        # posting, claim, release and reversal of it uses that figure (_shares).
-        amount = to_stored_float(round_money(max(0.0, amount), currency))
+        # Each lot is booked at what its account gives up, to the cent as the books carry it
+        # (_draw_value): the allocation identity every posting, claim, release and reversal of
+        # the line reads (_identified), and the line's cost is their sum.
+        for lot in lots:
+            lot["booked"] = to_stored_float(max(_Dec(0), _draw_value(lot["state"], lot["qty"], currency)))
+        amount = to_stored_float(money_total(lot["booked"] for lot in lots))
         states = {lot["lot_entity_id"]: lot.pop("state") for lot in lots}
         states.setdefault(str(item_id), state)
         for lot_id, lot_state in states.items():
@@ -527,15 +603,14 @@ async def compute_doc_cogs(
         for lot in lots:
             lot["account"] = await sold_account(lot["lot_entity_id"], states[lot["lot_entity_id"]]) if amount > 0 else None
         if amount > 0:
-            parts = {lot["lot_entity_id"]: lot["qty"] * lot["unit_cost"] for lot in lots}
-            for lot_id, share in _shares(parts, amount, currency).items():
-                code = await sold_account(lot_id, states[lot_id])
+            for lot in lots:
+                lot_id, code = lot["lot_entity_id"], lot["account"]
                 if is_consigned(states[lot_id]):
                     code = party_key(code, await consignor_of(session, company_id, lot_id, states[lot_id]))
-                result.by_account[code] = result.by_account.get(code, 0.0) + share
+                result.by_account[code] = money_total((result.by_account.get(code, 0), lot["booked"]))
         result.allocations[str(index)] = {
             "lots": lots, "provisional_qty": provisional_qty, "amount": amount}
-        result.total += amount
+        result.total = money_total((result.total, amount))
     return result
 
 
@@ -551,15 +626,116 @@ async def record_consignor_payables(session, company_id, user_id, payables: dict
             idempotency_key=f"consignor-payable:{lot_id}", metadata_={})
 
 
-def _shares(parts: dict[str, float], amount: float, currency: str) -> dict[str, float]:
-    """``amount`` rounded to the cent and split in proportion to ``parts`` in whole cents
-    (allocate_pro_rata), or all on the first part when no part carries weight. The shares
-    always sum to the rounded amount, so a cost claim is never re-derived unrounded."""
-    weighted = {k: v for k, v in parts.items() if v > 0}
-    if not weighted:
-        return {next(iter(parts)): to_stored_float(round_money(amount, currency))}
-    return {k: to_stored_float(share) for k, share in zip(
-        weighted, allocate_pro_rata(amount, [to_decimal(v) for v in weighted.values()], currency))}
+def _identified(allocations: dict, currency: str, *, whole_line: bool = False) -> dict:
+    """A finalize allocation snapshot as its allocation identity: every allocated lot with
+    ``booked``, the value it holds now, and ``whole`` and ``value``, the units and value it was
+    allocated, which every later release reads (_take), so a claim, a cancel, a cost move or a
+    partial shipment gives up exactly what that lot was booked at, whatever order or grouping
+    they come in. The line's quantity not tied to a lot is ``provisional``, the same way.
+
+    Finalize books each lot (compute_doc_cogs) and nothing on the provisional quantity, which
+    is costed when it ships. A snapshot an older release kept with only the line's amount has
+    it shared over its lots by their cost (booked_shares, nothing booked apart): the one place
+    a line's amount is spread. An imported invoice's amount (``whole_line``) is what its source
+    booked for the whole line, so each delivered lot holds its own cost and the quantity not
+    yet delivered holds the rest. The line's amount is the sum of what its parts hold."""
+    out = {}
+    for idx, alloc in allocations.items():
+        lots = [dict(lot) for lot in alloc.get("lots") or []]
+        held = to_decimal(alloc.get("provisional_booked"))
+        if any("booked" not in lot for lot in lots) or (whole_line and "provisional_booked" not in alloc):
+            costs = [to_decimal(lot.get("qty")) * to_decimal(lot.get("unit_cost")) for lot in lots]
+            parts = ([Booked(round_money(c, currency), to_decimal(lot.get("qty"))) for c, lot in zip(costs, lots)]
+                     + [Booked(None, to_decimal(alloc.get("provisional_qty")))] if whole_line
+                     else [Booked(None, c) for c in costs])
+            shares = booked_shares(parts, alloc.get("amount"), currency) if parts else []
+            for lot, share in zip(lots, shares):
+                lot["booked"] = share
+            held = shares[-1] if whole_line and parts else _Dec(0)
+        for lot in lots:
+            lot["booked"] = to_decimal(lot["booked"])
+            lot.setdefault("whole", lot.get("qty"))
+            lot.setdefault("value", lot["booked"])
+        provisional = {"qty": float(alloc.get("provisional_qty") or 0), "booked": held}
+        provisional.update(whole=provisional["qty"], value=held)
+        out[idx] = {**alloc, "lots": lots, "provisional": provisional, "moved_qty": 0.0,
+                    "amount": money_total((*(lot["booked"] for lot in lots), held))}
+    return out
+
+
+def _stored(allocations: dict) -> dict:
+    """An allocation identity (_identified) as a snapshot is stored: each lot with the value
+    it holds as ``booked`` and the provisional quantity with the value it holds, so the
+    snapshot read again starts from what is held now."""
+    out = {}
+    for idx, alloc in allocations.items():
+        provisional = alloc["provisional"]
+        out[idx] = {**{k: v for k, v in alloc.items() if k not in ("provisional", "moved_qty")},
+                    "lots": [{**{k: v for k, v in lot.items() if k not in ("whole", "value")},
+                              "booked": to_stored_float(lot["booked"])} for lot in alloc["lots"]],
+                    "provisional_qty": alloc["provisional_qty"], "amount": to_stored_float(alloc["amount"]),
+                    **({"provisional_booked": to_stored_float(provisional["booked"])} if provisional["booked"] else {})}
+    return out
+
+
+def _take(lot: dict, units, currency: str) -> _Dec:
+    """What ``units`` more of an allocated lot (_identified) give up of its booked value
+    (booked_shares in units, over what it was allocated): the lot then holds that many units
+    and that much value less."""
+    units = min(to_decimal(units), to_decimal(lot.get("qty")))
+    whole, value = to_decimal(lot["whole"]), to_decimal(lot["value"])
+    share = booked_shares([Booked(value, whole, money_net(value, lot["booked"]), whole - to_decimal(lot.get("qty")))],
+                          [units], currency)[0]
+    lot["qty"] = float(to_decimal(lot.get("qty")) - units)
+    lot["booked"] = money_net(lot["booked"], share)
+    return share
+
+
+def _release(alloc: dict, units, currency: str, lots: list[dict] | None = None) -> float:
+    """Release ``units`` of a line's allocation (_identified) no lot names: its provisional
+    quantity first, then ``lots`` (its lots unless given) from the last allocated, each part
+    giving up what it holds for them (_take), and last the units it owes for goods another
+    invoice took with their cost (_less_moved), which hold nothing. That order never depends
+    on whether a release came before or after a move, so what it released when it was booked
+    is what it releases on every later reading. Returns the units no part held."""
+    left_units = to_decimal(units)
+    for part in (alloc["provisional"], *reversed(alloc["lots"] if lots is None else lots)):
+        take = min(left_units, to_decimal(part.get("qty")))
+        if take > 0:
+            _take(part, take, currency)
+            left_units -= take
+    if lots is None:
+        take = min(left_units, to_decimal(alloc["moved_qty"]))
+        alloc["moved_qty"] = float(to_decimal(alloc["moved_qty"]) - take)
+        left_units -= take
+    _settle(alloc)
+    return float(left_units)
+
+
+def _settle(alloc: dict) -> None:
+    """A line's allocation once parts of it were released: lots holding no units dropped, the
+    provisional quantity and the line's amount read from what its parts hold."""
+    alloc["lots"] = [lot for lot in alloc["lots"] if float(lot.get("qty") or 0) > 1e-9]
+    alloc["provisional_qty"] = alloc["provisional"]["qty"] + alloc["moved_qty"]
+    alloc["amount"] = money_total((*(lot["booked"] for lot in alloc["lots"]), alloc["provisional"]["booked"]))
+
+
+def _copy_identity(allocations: dict) -> dict:
+    return {idx: {**alloc, "lots": [dict(lot) for lot in alloc["lots"]], "provisional": dict(alloc["provisional"])}
+            for idx, alloc in allocations.items()}
+
+
+async def _allocated_origin(session, company_id, lot_id: str, among) -> str | None:
+    """The lot of ``among`` whose goods ``lot_id`` holds: itself, or the lot it was split off,
+    or that one's, in turn (the split lineage _held_where follows down). None when none is."""
+    seen: set[str] = set()
+    while lot_id and lot_id not in seen:
+        if lot_id in among:
+            return lot_id
+        seen.add(lot_id)
+        row = await session.get(Projection, {"company_id": company_id, "entity_id": lot_id})
+        lot_id = ((row.state or {}) if row is not None else {}).get("split_from")
+    return None
 
 
 def _recognition_metadata(trigger: str, doc_id: str, allocations: dict | None) -> dict:
@@ -580,7 +756,16 @@ def _sale_totals(doc: dict, base_currency: str) -> tuple[float, float, float]:
     rate = require_doc_rate(doc, base_currency)
     total = to_base(to_stored_float(round_money(doc.get("total", 0), currency)), rate, base_currency)
     tax = to_base(to_stored_float(round_money(doc.get("tax", 0), currency)), rate, base_currency)
-    return total, tax, to_stored_float(to_decimal(total) - to_decimal(tax))
+    return total, tax, to_stored_float(money_net(total, tax))
+
+
+def _ledger_withheld(doc: dict, base_currency: str) -> _Dec:
+    """The tax withheld on a document (its ``withheld``, tax the payer keeps back for the
+    authority; its withheld role, tax_roles), in the books' currency: 0 when none was."""
+    withheld = role_amount(doc, "withheld")
+    if not withheld:
+        return _Dec(0)
+    return to_decimal(to_base(to_stored_float(withheld), require_doc_rate(doc, base_currency), base_currency))
 
 
 def _line_allocations(doc: dict, base_currency: str, revenue) -> dict[str, dict]:
@@ -623,18 +808,18 @@ async def _asset_split(session, company_id, doc: dict, base_currency: str, reven
     if not doc_asset_lines.asset_lines(doc):
         return allocations, [], revenue
     code = await resolve(session, company_id, R.ASSET_DISPOSAL_CLEARING)
-    clearing, cleared = [], _Dec(0)
+    clearing, cleared = [], []
     for index, share in allocations.items():
         asset_id = doc["line_items"][int(index)].get("asset_id")
         if asset_id:
             share["account"] = code
         if asset_id and share["base"]:
             amount = to_decimal(share["base"])
-            cleared += amount
+            cleared.append(amount)
             on_debit = debit == (amount > 0)
             clearing.append({**_line(code, R.ASSET_DISPOSAL_CLEARING, debit=abs(share["base"]) if on_debit else 0.0,
                                      credit=0.0 if on_debit else abs(share["base"])), "asset_id": asset_id})
-    return allocations, clearing, to_stored_float(to_decimal(revenue) - cleared)
+    return allocations, clearing, to_stored_float(money_net(revenue, money_total(cleared)))
 
 
 def _finalize_cycle(doc: dict, kind: str) -> tuple[str, str]:
@@ -644,24 +829,15 @@ def _finalize_cycle(doc: dict, kind: str) -> tuple[str, str]:
     return (f"fin:{cycle}", f"{kind}.finalized:{cycle}") if cycle else ("fin", f"{kind}.finalized")
 
 
-def refuse_negative_output_tax(doc: dict) -> None:
-    """Refuse (409) a sale whose taxes come to less than zero. Output tax is never
-    negative: a withholding tax netted into it would understate it."""
-    if to_decimal(doc.get("tax") or 0) < 0:
-        from fastapi import HTTPException
-
-        raise HTTPException(status_code=409, detail=t("error.output_tax_negative"))
-
-
 def refuse_misplaced_tax(settings: dict, doc_type: str | None, state: dict, lines: list[dict]) -> None:
     """Refuse (422, naming the tax) a document carrying a tax for the other side: a
     withholding or other purchase tax on a sale, or a sales-only tax on a purchase. Every
-    tax line counts: each line's taxes (or its rate and code), the document taxes and the
-    header rate."""
-    applied = [*tax_entries(state.get("doc_taxes")), {"code": "", "rate": state.get("tax_rate")}]
+    tax line counts: each line's taxes (or its code), the document taxes and the shipping
+    taxes."""
+    applied = [*tax_entries(state.get("doc_taxes")), *tax_entries(state.get("shipping_taxes"))]
     for line in lines:
         if isinstance(line, dict):
-            applied += tax_entries(line.get("taxes")) or [{"code": line.get("tax_code"), "rate": line.get("tax_rate")}]
+            applied += tax_entries(line.get("taxes")) or [{"code": line.get("tax_code")}]
     name = misplaced_tax(settings, doc_type, applied)
     if name is not None:
         from fastapi import HTTPException
@@ -672,12 +848,9 @@ def refuse_misplaced_tax(settings: dict, doc_type: str | None, state: dict, line
 
 def refuse_unissuable_taxes(settings: dict, doc_type: str | None, doc: dict) -> None:
     """Refuse a document issued as ``doc_type`` with a tax for the other side
-    (refuse_misplaced_tax), and a sale or customer credit note whose taxes come to less than
-    zero (refuse_negative_output_tax). Every way a document is issued checks it: finalize,
-    import and unvoid, and every posting of an issued document's entry."""
+    (refuse_misplaced_tax). Every way a document is issued checks it: finalize, import and
+    unvoid, and every posting of an issued document's entry."""
     refuse_misplaced_tax(settings, doc_type, doc, doc.get("line_items") or [])
-    if doc_side(doc_type) == "sales":
-        refuse_negative_output_tax(doc)
 
 
 def finalized_entry_day(doc: dict) -> str | None:
@@ -720,10 +893,10 @@ def _income_lines(settings: dict, allocations: dict | None, incomes: dict[str, s
         code = share.setdefault("account", incomes.get(index, default))
         if index in incomes and code != default:
             own[code] = own.get(code, _Dec(0)) + to_decimal(share["base"])
-    rest = to_decimal(revenue) - sum(own.values(), _Dec(0))
-    lines = [_line(default, R.SALES_REVENUE, credit=to_stored_float(rest))] if rest else []
-    return lines + [_line(code, R.DEFERRED_REVENUE, credit=to_stored_float(amount)) if code == deferred
-                    else _revenue_line(settings, code, credit=to_stored_float(amount)) for code, amount in own.items()]
+    rest = to_decimal(revenue) - money_total(own.values())
+    lines = [_line(default, R.SALES_REVENUE, credit=rest)] if rest else []
+    return lines + [_line(code, R.DEFERRED_REVENUE, credit=amount) if code == deferred
+                    else _revenue_line(settings, code, credit=amount) for code, amount in own.items()]
 
 
 async def _gift_lines(session, company_id, doc: dict, settings: dict) -> set[int]:
@@ -741,24 +914,30 @@ async def _gift_lines(session, company_id, doc: dict, settings: dict) -> set[int
     return {n for n, li in enumerate(lines, 1) if categories.get(line_item_id(li)) in gifts}
 
 
-def _stamp_gifts(entries: list[dict], bases: list, gifted: list, currency: str) -> tuple[list[dict], list]:
+def _stamp_gifts(entries: list[dict], bases: list, gifted: list, currency: str,
+                 amounts: list | None = None) -> tuple[list[dict], list]:
     """Each revenue line split by the document lines behind it (``bases``, line -> weight): the
     part its gift lines account for (``gifted``, the same shape, None for none) is stamped
     ``gift`` True on the line, where the books keep it from then on, and every other line or part
     ``gift`` False. Donor history reads gifts by that classification alone, so a later change of
-    an item's category, the gift setting or a category's account never moves one already posted."""
+    an item's category, the gift setting or a category's account never moves one already posted.
+    The gift part is the gift lines' share of the line, or the amount ``amounts`` names for it
+    where the caller reads it from what the books already hold (a credit note's running share
+    of its invoice's gifts)."""
     out, out_bases = [], []
-    for entry, behind, gift in zip(entries, bases, gifted):
-        weight = sum((to_decimal(w) for w in (gift or {}).values()), _Dec(0))
-        whole = sum((to_decimal(w) for w in behind.values()), _Dec(0)) if isinstance(behind, dict) else _Dec(0)
+    for i, (entry, behind, gift) in enumerate(zip(entries, bases, gifted)):
+        weight = money_total(to_decimal(w) for w in (gift or {}).values())
+        whole = money_total(to_decimal(w) for w in behind.values()) if isinstance(behind, dict) else _Dec(0)
         if not weight or not whole:
             out.append({**entry, "gift": False})
             out_bases.append(behind)
             continue
         side = "credit" if entry.get("credit") else "debit"
-        part, rest = allocate_pro_rata(to_decimal(entry[side]), [min(weight, whole), max(whole - weight, _Dec(0))],
-                                       currency)
-        rest_behind = {n: left for n, w in behind.items() if (left := to_decimal(w) - to_decimal(gift.get(n, 0))) > 0}
+        amount = to_decimal(entry[side])
+        exact = amounts[i] if amounts is not None else None
+        part, rest = ((min(exact, amount), amount - min(exact, amount)) if exact is not None else
+                      allocate_pro_rata(amount, [min(weight, whole), max(whole - weight, _Dec(0))], currency))
+        rest_behind = {n: left for n, w in behind.items() if (left := money_net(w, gift.get(n, 0))) > 0}
         for amount, line_bases, stamp in ((part, gift, True), (rest, rest_behind, False)):
             if amount:
                 out.append({**entry, side: to_stored_float(amount), "gift": stamp})
@@ -775,11 +954,206 @@ async def _emit_schedules(session, *, company_id, user_id, cycle: str, records: 
                          source="doc.finalized", idempotency_key=f"{sid}:created:{cycle}", metadata_={})
 
 
-def _line_tax_basis(doc: dict):
-    """Where a document's tax belongs: each line's tax (bill_line_charges) by line number, or
-    the document's own fund when no line carries any."""
-    basis = {n: tax for n, (_, _, tax) in enumerate(bill_line_charges(doc), 1) if tax > 0}
+@dataclass(frozen=True)
+class Pending:
+    """Where a cash-basis code's tax posts at issue: the side's pending tax ``role``, held for its
+    ``code`` (cash_basis_key) and the account it is due on once paid, ``due`` (the code's own
+    account; None: the side's tax role)."""
+    role: AccountRole
+    code: str | None
+    due: str | None
+
+
+def held_for(e: dict) -> tuple[str | None, str | None]:
+    """On a line of a pending tax role, the code it holds cash-basis tax for and the account that
+    tax is due on (due_tags); (None, None) on a line that names neither."""
+    return e.get("tax_code"), e.get("tax_account")
+
+
+def due_tags(held: tuple[str | None, str | None]) -> dict:
+    """What a pending tax line holding tax for ``held`` (held_for) carries: ``tax_code`` and
+    ``tax_account``, each only when set."""
+    code, account = held
+    return {**({"tax_code": code} if code else {}), **({"tax_account": account} if account else {})}
+
+
+DOC_LINE = "doc_line"  # on a tax line taking back a document's tax: the document line (0-based) it is that line's
+
+
+def takes_back_tax(doc_id: str, je_id: str) -> bool:
+    """Whether ``je_id`` is an entry of ``doc_id`` that takes the document's tax back from the
+    lines it was charged on (a return to the supplier, create_for_supplier_return) or puts that
+    back (the bill going back to its order, reverse_return_charges), restores included. Its tax
+    lines name the document line they take tax back from (DOC_LINE); one naming none stands for
+    no one line, never for the document's own tax."""
+    prefix = _doc_je_prefix(doc_id)
+    return je_id.startswith(prefix) and je_id[len(prefix):].split(":")[0] in ("rtn", "rtn-bill")
+
+
+def doc_line_tag(line: int | None) -> dict:
+    """What a tax line taking back the tax of document line ``line`` carries (DOC_LINE); nothing
+    for tax no one line stands behind."""
+    return {DOC_LINE: line} if line is not None else {}
+
+
+def _by_doc_line(behind: dict, line: dict, currency: str) -> list[tuple[dict, list[dict]]]:
+    """``line``, one account's part of the input tax a supplier return takes back, over the document
+    lines ``behind`` it (what each takes back, by line), each piece naming its line (doc_line_tag) so
+    the tax return puts it in that line's box: as (the line behind it, [its piece]). The pieces add up
+    to ``line``."""
+    named = [(n, w) for n, w in behind.items() if w]
+    if not named:
+        return [(behind, [line])]
+    parts = allocate_pro_rata(to_decimal(line["credit"]), [abs(w) for _, w in named], currency)
+    return [({n: w}, [{**line, "credit": part, **doc_line_tag(n)}]) for (n, w), part in zip(named, parts) if part]
+
+
+def _posts_to(tax: dict, target) -> bool:
+    """Whether a charged ``tax`` posts where ``target`` says (_tax_by_target): a Pending for a
+    cash-basis code, an account a code names for itself, or None for the side's tax role."""
+    if isinstance(target, Pending):
+        return bool(tax.get("cash_basis")) and cash_basis_key(tax) == (target.code, target.due)
+    return not tax.get("cash_basis") and (tax.get("account") or None) == target
+
+
+def _line_tax_basis(doc: dict, target):
+    """Where a document's tax that posts to ``target`` (_posts_to) belongs: each line's share of
+    it (bill_line_charges) by line number, or the document's own fund when no line carries any.
+    The side's tax role (target None) takes each line's whole tax less what posts elsewhere, so
+    tax the document states without itemising it stays on the lines (as _sale_tax_lines' rest)."""
+    if target is None:
+        elsewhere = bill_line_charges(doc, lambda t: not _posts_to(t, None))
+        taxes = [tax - other for (_, _, tax), (_, _, other) in zip(bill_line_charges(doc), elsewhere)]
+    else:
+        taxes = [tax for _, _, tax in bill_line_charges(doc, lambda t: _posts_to(t, target))]
+    basis = {n: tax for n, tax in enumerate(taxes, 1) if tax > 0}
     return basis or HEADER
+
+
+def pending_line_tax(doc: dict, pending: AccountRole) -> dict[Pending, list[_Dec]]:
+    """Per cash-basis target of a document (_tax_by_target on the ``pending`` role), the tax its
+    codes charge on each line (bill_line_charges), in the document's currency."""
+    return {target: [tax for _, _, tax in bill_line_charges(doc, lambda t, target=target: _posts_to(t, target))]
+            for target in _tax_by_target(doc, pending) if isinstance(target, Pending)}
+
+
+def due_tag(target, due: str) -> dict:
+    """What a tax line for ``target`` carries: on a Pending, its code and the account its tax is
+    due on (due_tags; the code's own account, else ``due``, the side's tax account)."""
+    return due_tags((target.code, target.due or due)) if isinstance(target, Pending) else {}
+
+
+def _tax_by_target(doc: dict, pending: AccountRole) -> dict[Pending | str, _Dec]:
+    """The tax a document charges (charged) that does not post to the side's tax role, in the
+    document's currency, by where it posts: a cash-basis code's tax on the ``pending`` role, held
+    for its code and the account it is due on (Pending; due as the document is paid,
+    cash_basis.settle), and a
+    code naming its own account (a snapshot's ``account``, such as a perception credited to the
+    authority's account) on that account. Every other tax posts to the side's tax role."""
+    out: dict[Pending | str, _Dec] = {}
+    for tax in (tax for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes)):
+        target = Pending(pending, *cash_basis_key(tax)) if tax.get("cash_basis") else tax.get("account") or None
+        if charged(tax) and target:
+            out[target] = money_total((out.get(target, _Dec(0)), to_decimal(tax.get("amount") or 0)))
+    return {target: amount for target, amount in sorted(out.items(), key=lambda kv: str(kv[0])) if amount}
+
+
+def cash_basis_charged(tax: dict) -> bool:
+    """Whether ``tax`` is charged on a cash-basis code."""
+    return charged(tax) and bool(tax.get("cash_basis"))
+
+
+def has_cash_basis_tax(doc: dict) -> bool:
+    """Whether a document charges tax on a cash-basis code."""
+    return any(cash_basis_charged(tax) for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes))
+
+
+def tax_parts(doc: dict, pending: AccountRole, tax: _Dec) -> list[tuple[Pending | str | None, _Dec]]:
+    """A document's charged tax ``tax`` (in its own currency) by where it posts: each target of
+    _tax_by_target its codes' tax, and the side's tax role (target None) the rest."""
+    own = _tax_by_target(doc, pending)
+    rest = tax - money_total(own.values())
+    return [*([(None, rest)] if rest else []), *own.items()]
+
+
+@dataclass(frozen=True)
+class TaxRole:
+    """One tax role a document's entry books (tax_roles): its ``kind`` (charged, self_assessed,
+    withheld), where a charged part posts (``target``, as tax_parts; None for the others), its
+    ``amount`` in the document's currency, the snapshots behind it (``picks``) and the roles or
+    accounts it moves (``books``)."""
+    kind: str
+    target: Pending | str | None
+    amount: _Dec
+    picks: Callable[[dict], bool]
+    books: tuple[AccountRole | str, ...]
+
+
+def tax_roles(doc: dict) -> list[TaxRole]:
+    """Every tax role a document's entry books, each at its net over every line, the shipping and
+    the document taxes, and only those that are not zero: each charged part (tax_parts: the side's
+    tax role, a cash-basis code's pending role, an account a code names), on a supplier document
+    the self-assessed tax (booked both ways, input and output), and the tax withheld on it
+    (``withheld``). Posting books these and nothing else, and a document is admitted only when
+    none is below zero (doc_money.negative_tax_role), so the two cannot disagree on which exist."""
+    from celerp.services.cash_basis import side_roles
+
+    currency = doc.get("currency")  # its places: a document with none is in two (currency_dp)
+    pending, side = side_roles(doc)
+    purchase = side == R.TAX_INPUT
+    roles = [TaxRole("charged", target, amount, lambda t, target=target: charged(t) and _posts_to(t, target),
+                     (target.role if isinstance(target, Pending) else target or side,))
+             for target, amount in tax_parts(doc, pending, round_money(to_decimal(doc.get("tax") or 0), currency))]
+    if (books := self_assessed_books(purchase)) and (assessed := _tax_by_line(doc, self_assessed)[1]):
+        roles.append(TaxRole("self_assessed", None, assessed, self_assessed, books))
+    if withheld := round_money(to_decimal(doc.get("withheld") or 0), currency):
+        roles.append(TaxRole("withheld", None, withheld, withheld_on_document,
+                             (R.TAX_WITHHELD_PAYABLE if purchase else R.TAX_WITHHELD_CREDIT,)))
+    return roles
+
+
+def self_assessed_books(purchase: bool) -> tuple[AccountRole, ...]:
+    """The roles a self-assessed tax books on a document of a side: both ways (input and output)
+    on a supplier document, none on a sale. The one place this is decided (tax_roles, the return)."""
+    return (R.TAX_INPUT, R.TAX_OUTPUT) if purchase else ()
+
+
+def books_entry(doc: dict) -> bool:
+    """Whether an issued document's entry books anything: a total above zero, or any tax role
+    (tax_roles), which books at its net whatever the total is (a self-assessed or withheld tax
+    never enters it). The one place an entry decides this; a document with neither posts nothing."""
+    return round_money(to_decimal(doc.get("total") or 0), doc.get("currency")) > 0 or bool(tax_roles(doc))
+
+
+def role_amount(doc: dict, kind: str) -> _Dec:
+    """What a document's entry books on the tax roles of ``kind`` (tax_roles), in its currency."""
+    return money_total(role.amount for role in tax_roles(doc) if role.kind == kind)
+
+
+def role_codes(doc: dict, role: TaxRole) -> list[str]:
+    """The codes behind a tax role of a document (tax_roles), by the name the document shows
+    them, each once."""
+    return sorted({str(tax.get("code") or tax.get("label")) for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes)
+                   if role.picks(tax) and (tax.get("code") or tax.get("label"))})
+
+
+def tax_in_base(doc: dict, pending: AccountRole, base_currency: str) -> list[tuple[Pending | str | None, _Dec]]:
+    """A document's tax by where it posts (tax_parts) in the books' currency: the document's tax
+    converted once and split over its parts (split_to_base), so the parts add up to the converted
+    tax at any rate, and a cash-basis code is released by exactly the figure its issue booked."""
+    parts = tax_parts(doc, pending, round_money(to_decimal(doc.get("tax", 0) or 0), doc.get("currency", "USD")))
+    return list(zip([target for target, _ in parts],
+                    split_to_base([a for _, a in parts], require_doc_rate(doc, base_currency), base_currency)))
+
+
+def _sale_tax_lines(doc: dict, acc: dict, base_currency: str) -> list[tuple[dict, object]]:
+    """Where a sale's tax is credited, as (credit line, its target), at tax_in_base: the pending
+    output tax role for each cash-basis code, each account its codes name, and the output tax
+    role's account (target None) the rest. ``acc`` holds the pending role when has_cash_basis_tax."""
+    return [({**_tax_line(acc, *((target.role, acc[target.role]) if isinstance(target, Pending) else
+                                (R.TAX_OUTPUT, target or acc[R.TAX_OUTPUT])), credit=to_stored_float(a)),
+              **due_tag(target, acc[R.TAX_OUTPUT])}, target)
+            for target, a in tax_in_base(doc, R.TAX_OUTPUT_PENDING, base_currency)]
 
 
 def _clearing_bases(doc: dict, allocations: dict | None, clearing: list[dict]) -> list[dict]:
@@ -810,9 +1184,14 @@ async def create_for_doc_finalized(session, *, company_id, user_id, doc_id: str,
     # bound lot recognizes at the sibling lots that will actually be drawn.
     cogs_result = await compute_doc_cogs(session, company_id, doc, span_lots=span_lots, doc_id=doc_id)
     cogs = cogs_result.total
+    kept = _ledger_withheld(doc, base_currency)
     roles = [R.RECEIVABLE, R.SALES_REVENUE]
     if tax:
         roles.append(R.TAX_OUTPUT)
+    if tax and has_cash_basis_tax(doc):
+        roles.append(R.TAX_OUTPUT_PENDING)
+    if kept:
+        roles.append(R.TAX_WITHHELD_CREDIT)
     if cogs > 0:
         roles.append(R.COGS)
     if periods:
@@ -831,13 +1210,19 @@ async def create_for_doc_finalized(session, *, company_id, user_id, doc_id: str,
               if allocations else HEADER for e in income]
     income, behind = _stamp_gifts(income, behind, [{n: w for n, w in b.items() if n in gifts}
                                                    if isinstance(b, dict) else None for b in behind], base_currency)
-    entries = [_line(acc[R.RECEIVABLE], R.RECEIVABLE, debit=total), *clearing, *income]
+    entries = [_line(acc[R.RECEIVABLE], R.RECEIVABLE, debit=to_stored_float(to_decimal(total) - kept)),
+               *clearing, *income]
     bases = [CONTROL, *_clearing_bases(doc, allocations, clearing), *behind]
-    if tax:
-        entries.append(_line(acc[R.TAX_OUTPUT], R.TAX_OUTPUT, credit=tax))
-        bases.append(_line_tax_basis(doc))
+    for line, target in _sale_tax_lines(doc, acc, base_currency) if tax else []:
+        entries.append(line)
+        bases.append(_line_tax_basis(doc, target))
+    if kept:
+        # The customer keeps the withheld tax back for the authority: a credit against the
+        # company's own tax, not part of what the customer owes.
+        entries.append(_line(acc[R.TAX_WITHHELD_CREDIT], R.TAX_WITHHELD_CREDIT, debit=to_stored_float(kept)))
+        bases.append(_tax_by_line(doc, withheld_on_document)[0] or HEADER)
     if cogs > 0:
-        cost = _cogs_lines(settings, acc[R.COGS], cogs_result.by_account, await company_currency(session, company_id))
+        cost = _cogs_lines(settings, {acc[R.COGS]: _Dec(1)}, cogs_result.by_account, await company_currency(session, company_id))
         entries += cost
         bases += [None] * len(cost)
     entries = _document_fund_legs(settings, doc, entries, bases, base_currency)
@@ -868,13 +1253,19 @@ async def create_for_doc_finalized(session, *, company_id, user_id, doc_id: str,
                                  change="finalize")
 
 
-async def _revenue_sold_on(session, company_id, doc_id: str,
-                           settings: dict) -> tuple[list[tuple[str, _Dec]], dict[str, _Dec]]:
-    """Each account a document's live finalize entry moved revenue on, with its net credit
-    (below zero on a discount account the sale was debited to), in code order, and the part of
-    that net its lines stamped as gifts (_stamp_gifts) by account. A line names its revenue by
-    its role, or one that carries no role (an imported document's own lines) by its account
-    being a revenue account in the chart (_revenue_line). Empty when it moved none."""
+def _cell(account: str, fund: str | None) -> str:
+    """The key of an (account, fund) cell of a sale's revenue: the account alone for no fund."""
+    return dump_json([account, fund]) if fund else account
+
+
+async def _revenue_sold_on(session, company_id, doc_id: str, settings: dict
+                           ) -> tuple[list[tuple[str, _Dec]], dict[str, _Dec], dict[str, tuple[str, str | None]]]:
+    """Each (account, fund) cell (_cell; the fund only where funds are on) a document's live
+    finalize entry moved revenue on, with its net credit (below zero on a discount account the
+    sale was debited to), in key order, the part of that net its lines stamped as gifts
+    (_stamp_gifts) by cell, and each cell's account and fund. A line names its revenue by its
+    role, or one that carries no role (an imported document's own lines) by its account being
+    a revenue account in the chart (_revenue_line). Empty when it moved none."""
     lines = [e for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
              if _finalize_root(doc_id, f"je:auto:{doc_id}:{suffix}") is not None
              and (row.state or {}).get("status") == "posted"
@@ -883,50 +1274,173 @@ async def _revenue_sold_on(session, company_id, doc_id: str,
     chart = (await lock_accounts(session, company_id, roleless) if roleless else None) or {}
     net: dict[str, _Dec] = {}
     gift: dict[str, _Dec] = {}
+    cells: dict[str, tuple[str, str | None]] = {}
+    funds_on = funds_enabled(settings)
     for e in lines:
         typed = not e.get("account_roles") and chart.get(e["account"], {}).get("account_type") in ROLE_TYPES[R.SALES_REVENUE]
         if typed or line_has_role(settings, e, R.SALES_REVENUE):
-            moved = to_decimal(e.get("credit")) - to_decimal(e.get("debit"))
-            net[e["account"]] = net.get(e["account"], _Dec(0)) + moved
+            fund = (e.get("fund_id") or None) if funds_on else None
+            code = _cell(e["account"], fund)
+            cells[code] = (e["account"], fund)
+            moved = money_net(e.get("credit"), e.get("debit"))
+            net[code] = money_total((net.get(code, _Dec(0)), moved))
             if e.get("gift"):
-                gift[e["account"]] = gift.get(e["account"], _Dec(0)) + moved
-    return sorted((code, amount) for code, amount in net.items() if amount), gift
+                gift[code] = money_total((gift.get(code, _Dec(0)), moved))
+    return (sorted((code, amount) for code, amount in net.items() if amount), gift,
+            {code: cells[code] for code, amount in net.items() if amount})
 
 
-def _revenue_shares(revenue, sold_on: list[tuple[str, _Dec]], currency: str) -> list[tuple[str, _Dec]]:
-    """``revenue`` spread over the accounts a sale moved revenue on, each in the proportion of
-    its net: a full credit returns every account to where it was, a discount account the
-    sale was debited to included (that one takes its share the other way). Each side is
-    split by allocate_pro_rata, so the shares sum to ``revenue`` exactly. A sale whose
-    revenue nets to nothing or less is spread over its credited accounts alone."""
-    credited = [(code, amount) for code, amount in sold_on if amount > 0]
-    debited = [(code, -amount) for code, amount in sold_on if amount < 0]
-    net = sum((amount for _, amount in sold_on), _Dec(0))
-    if not debited or net <= 0:
-        return list(zip([c for c, _ in credited], allocate_pro_rata(revenue, [a for _, a in credited], currency)))
-    gross = round_money(to_decimal(revenue) * sum((a for _, a in credited), _Dec(0)) / net, currency)
-    back = gross - round_money(revenue, currency)
-    return [*zip([c for c, _ in credited], allocate_pro_rata(gross, [a for _, a in credited], currency)),
-            *zip([c for c, _ in debited], (-share for share in allocate_pro_rata(back, [a for _, a in debited], currency)))]
+async def credited_cells(session, company_id, note: dict, settings: dict) -> set[tuple[str, str | None]]:
+    """The (account, fund) cells (fund None: no fund) a credit note's invoice booked revenue on,
+    which the note's revenue takes back (_credit_note_lines lays it on its invoice's cells);
+    empty for any other document."""
+    original = note.get("original_doc_id") if note.get("doc_type") == "credit_note" else None
+    return set((await _revenue_sold_on(session, company_id, original, settings))[2].values()) if original else set()
 
 
-async def _posted_line_shares(session, company_id, doc_id: str) -> dict[str, dict]:
-    """line_id -> that line's share as a document's live finalize entry posted it (its
-    ``account`` and ``base``), read from the entry's line allocations (never from the item's
-    account today)."""
+def _revenue_credit(sold_on: list[tuple[str, _Dec]], given: dict[str, _Dec], linked_before: dict[str, _Dec],
+                    linked: dict[str, _Dec], unlinked, currency: str, funds: dict[str, str | None] | None = None,
+                    funded: dict[str, _Dec] | None = None) -> dict[str, _Dec]:
+    """One credit note's revenue per account (or revenue schedule) a sale moved revenue on:
+    its ``linked`` parts (lines linked to the invoice line behind them) and its ``unlinked``
+    part, after what the notes before took back on each (``given``, of which ``linked_before``
+    was linked). One budget over money.booked_shares: the credited accounts hold every note's
+    links so far first (Booked.pinned, each up to its net) and the rest of the running total by
+    their net within the room left, so notes in any order or grouping land each account where
+    one note of all of them would, never past its net while revenue is left, and a full credit
+    returns every account to where it was. A discount account the sale was debited to takes its
+    share the other way, read from the running net alone; a link to it joins the unlinked part.
+    A sale whose revenue nets to nothing or less is spread over its credited accounts alone.
+
+    Where funds are on, each account is one part per fund it was booked in (_cell; ``funds``
+    gives each part's fund) and what every note so far took on lines with a fund chosen
+    (``funded``, by fund) is named on that fund's parts like a link, split by their booked
+    revenue (the running split of that total), so a chosen fund takes its own cells first
+    and the rest spreads by booked proportion."""
+    pins = {code: money_total((linked_before.get(code, _Dec(0)), linked.get(code, _Dec(0)))) for code, _ in sold_on}
+    for fund, amount in sorted((funded or {}).items()):
+        mine = [(code, net) for code, net in sold_on if (funds or {}).get(code) == fund and net > 0]
+        if mine and amount:
+            for (code, _), share in zip(mine, booked_shares([Booked(net, 1) for _, net in mine], amount, currency)):
+                pins[code] = money_total((pins[code], share))
+    shares = booked_shares([Booked(amount, 1, given.get(code, _Dec(0)), pinned=pins[code]) for code, amount in sold_on],
+                           money_total((*linked.values(), unlinked)), currency)
+    return {code: share for (code, _), share in zip(sold_on, shares) if share}
+
+
+async def _live_finalize_metadata(session, company_id, doc_id: str) -> list[dict]:
+    """The metadata a document's live finalize entries were posted with."""
     from celerp.models.ledger import LedgerEntry
 
     live = [f"je:auto:{doc_id}:{suffix}" for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
             if _finalize_root(doc_id, f"je:auto:{doc_id}:{suffix}") is not None
             and (row.state or {}).get("status") == "posted"]
     if not live:
-        return {}
-    created = (await session.execute(_select(LedgerEntry.metadata_).where(
+        return []
+    return [m or {} for m in (await session.execute(_select(LedgerEntry.metadata_).where(
         LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(sorted(live)),
-        LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all()
-    return {share["line_id"]: share for metadata_ in created
-            for share in ((metadata_ or {}).get("line_allocations") or {}).values()
+        LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all()]
+
+
+async def _posted_line_shares(session, company_id, doc_id: str) -> dict[str, dict]:
+    """line_id -> that line's share as a document's live finalize entry posted it (its
+    ``account`` and ``base``), read from the entry's line allocations (never from the item's
+    account today)."""
+    return {share["line_id"]: share for metadata_ in await _live_finalize_metadata(session, company_id, doc_id)
+            for share in (metadata_.get("line_allocations") or {}).values()
             if share.get("line_id") and share.get("account")}
+
+
+# What a credit note's entry spread of the revenue it credited over its invoice's accounts, and
+# what of it its lines linked to the invoice's lines named per account (the pins of the budget).
+_REVENUE_SPREAD = "revenue_spread"
+_REVENUE_LINKED = "revenue_linked"
+_REVENUE_GIFT_LINKED = "revenue_gift_linked"  # of the linked part, what its lines linked to gift lines named
+_REVENUE_FUNDED = "revenue_funded"  # what of it its lines with a fund chosen named per fund
+_REVENUE_RECORD = (_REVENUE_SPREAD, _REVENUE_LINKED, _REVENUE_GIFT_LINKED, _REVENUE_FUNDED)
+
+
+async def _revenue_credited(session, company_id, original: str, doc_id: str, settings: dict,
+                            sold_codes: set[str], schedules: dict[str, dict],
+                            weights: list[tuple[str, _Dec]],
+                            currency: str) -> tuple[dict[str, _Dec], ...]:
+    """What the other credit notes on invoice ``original`` standing now took back of its revenue,
+    per account (or revenue schedule), of that what their linked lines named per account (the
+    budget's pins, _revenue_credit), of its gifts per account, of the linked part what their lines
+    linked to gift lines named per account (_REVENUE_GIFT_LINKED), and what their lines with a fund
+    chosen named per fund (_REVENUE_FUNDED): one budget for linked lines,
+    unlinked spreads and notes posted before notes recorded their spread. A note that recorded
+    no linked parts (_REVENUE_LINKED) counts what it took back on each account as named there,
+    its gifts as named on gift lines, so a later note never moves it. An account's revenue
+    and gifts are what each note's standing entry moved on it (_revenue_sold_on); a schedule's
+    is what the note's entry recorded for it (_REVENUE_SPREAD, its linked and unlinked parts
+    together). A note that recorded none is read from its entry alone: the deferred revenue
+    each schedule's credit took off it (its amendment naming the note) and, of revenue on a
+    schedule's account the invoice sold nothing else on, each schedule's share by its posted
+    base (money.booked_shares inside that account)."""
+    notes = [note for note in await _notes_on(session, company_id, original, "credit_note") if note != doc_id]
+    given: dict[str, _Dec] = {}
+    linked_before: dict[str, _Dec] = {}
+    gift_given: dict[str, _Dec] = {}
+    gift_linked_before: dict[str, _Dec] = {}
+    funded_before: dict[str, _Dec] = {}
+    weight = dict(weights)
+    funds_on = funds_enabled(settings)
+
+    def add(into: dict, code: str, amount) -> None:
+        into[code] = money_total((into.get(code, _Dec(0)), to_decimal(amount)))
+
+    by_account: dict[str, list[str]] = {}
+    for sid in sorted(schedules):
+        fund = schedules[sid].get("fund_id") if funds_on else None
+        by_account.setdefault(_cell(schedules[sid]["account"], fund), []).append(sid)
+    for note in sorted(notes):
+        metadata_ = await _live_finalize_metadata(session, company_id, note)
+        if not metadata_:
+            continue
+        net, gift, _ = await _revenue_sold_on(session, company_id, note, settings)
+        spread: dict[str, _Dec] = {}
+        for m in metadata_:
+            for code, share in (m.get(_REVENUE_SPREAD) or {}).items():
+                add(spread, code, share)
+        recorded = bool(spread) or any(_REVENUE_SPREAD in m for m in metadata_)
+        pinned = any(_REVENUE_LINKED in m for m in metadata_)
+        for m in metadata_:
+            for code, share in (m.get(_REVENUE_LINKED) or {}).items():
+                add(linked_before, code, share)
+            for code, share in (m.get(_REVENUE_GIFT_LINKED) or {}).items():
+                add(gift_linked_before, code, share)
+            for fund, share in (m.get(_REVENUE_FUNDED) or {}).items():
+                add(funded_before, fund, share)
+        took: dict[str, _Dec] = {}
+        deferred = {sid: money_total(to_decimal(c.get("amount")) for c in s.get("amendments") or ()
+                                     if c.get("kind") == "credit" and c.get("note_id") == note)
+                    for sid, s in schedules.items()}
+        on_account = {code: -amount for code, amount in net}
+        for code, amount in gift.items():
+            add(gift_given, code, -amount)
+            if not pinned:
+                add(gift_linked_before, code, -amount)
+        for account, sids in sorted(by_account.items()):
+            if recorded:
+                part = {sid: money_net(spread.get(sid), deferred[sid]) for sid in sids}
+            elif account in sold_codes or not on_account.get(account):
+                part = {}
+            else:
+                part = dict(zip(sids, booked_shares([Booked(weight[sid], 1, given.get(sid, _Dec(0))) for sid in sids],
+                                                    on_account[account], currency)))
+            for sid in sids:
+                add(took, sid, money_total((part.get(sid, _Dec(0)), deferred[sid])))
+            if account in on_account:
+                on_account[account] = money_net(on_account[account], money_total(part.values()))
+        for code, amount in on_account.items():
+            if code in sold_codes:
+                add(took, code, amount)
+        for code, amount in took.items():
+            add(given, code, amount)
+            if not pinned:
+                add(linked_before, code, amount)
+    return given, linked_before, gift_given, gift_linked_before, funded_before
 
 
 async def _note_with_posted_funds(session, company_id, doc: dict) -> dict:
@@ -940,7 +1454,7 @@ async def _note_with_posted_funds(session, company_id, doc: dict) -> dict:
 
 
 async def _credit_note_lines(session, company_id, doc: dict, base_currency: str, *, day: date | None = None,
-                             releasing: bool = False) -> tuple[list[dict], dict | None, dict] | None:
+                             releasing: bool = False, doc_id: str = "") -> tuple[list[dict], dict | None, dict, dict] | None:
     """A credit note's issue lines (Dr revenue and output tax, Cr receivable, each on the
     account its invoice recognized it on), or with *releasing* the same lines the other
     way round, with its line allocations (_asset_split). Revenue goes back
@@ -960,18 +1474,35 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     deferred revenue as far as the schedule still plans it (recognition.credited_segments)
     and off the line's revenue account for the rest, and the third value holds each such
     schedule's new segments and credit for the caller to record. A release runs only once
-    the invoice is void, when no schedule takes part."""
-    total, tax, revenue = _sale_totals(doc, base_currency)
-    if not total:
+    the invoice is void, when no schedule takes part.
+
+    The note's revenue, linked and unlinked, takes from one budget with what the invoice's other
+    notes standing now took back (_revenue_credited, _revenue_credit): a linked line stays on its
+    account while that account has revenue left, and notes in any order or parts return each
+    account and its gifts exactly what the invoice posted. The fourth value is what its entry
+    records: its whole credit per account (_REVENUE_SPREAD) and its linked part per account
+    (_REVENUE_LINKED). A release spreads afresh."""
+    if not books_entry(doc):
         return None
+    total, tax, revenue = _sale_totals(doc, base_currency)
     allocations, clearing, revenue = await _asset_split(session, company_id, doc, base_currency, revenue,
                                                         debit=not releasing)
     settings = await current_settings(session, company_id)
     original = str(doc.get("original_doc_id") or "")
+    if original:
+        # The invoice's row holds its revenue budget: a note on it posted alongside waits here,
+        # and its take is read once it commits.
+        await lock_projections(session, company_id, [original])
     ar = await party_origin(session, company_id, original, R.RECEIVABLE, settings) if original else None
-    sold_on, gift_on = await _revenue_sold_on(session, company_id, original, settings) if original else ([], {})
+    sold_on, gift_on, cells = await _revenue_sold_on(session, company_id, original, settings) if original else ([], {}, {})
+    carried = await _note_with_posted_funds(session, company_id, doc)
+    funds_on = funds_enabled(settings)
+    line_funds = leg_funds(carried)[0] if funds_on else {}
     roles = [r for r, have in ((R.RECEIVABLE, ar), (R.SALES_REVENUE, sold_on)) if not have]
-    acc = await resolve_many(session, company_id, [*roles, *([R.TAX_OUTPUT] if tax else [])])
+    withheld = _ledger_withheld(doc, base_currency)
+    acc = await resolve_many(session, company_id, [*roles, *([R.TAX_OUTPUT] if tax else []),
+                                                   *([R.TAX_OUTPUT_PENDING] if tax and has_cash_basis_tax(doc) else []),
+                                                   *([R.TAX_WITHHELD_CREDIT] if withheld else [])])
 
     def side(amount: float, debit: bool) -> dict:
         debit = (debit != releasing) != (amount < 0)
@@ -983,46 +1514,111 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
                  if s.get("line_id") in posted} if posted and not releasing else {}
     by_line = {s["line_id"]: sid for sid, s in schedules.items()}
     weights = [(sid, to_decimal(posted[s["line_id"]]["base"])) for sid, s in sorted(schedules.items())]
-    sold_codes = {code for code, _ in sold_on}
+    part_fund = {**{code: fund for code, (_, fund) in cells.items()},
+                 **{sid: s.get("fund_id") if funds_on else None for sid, s in schedules.items()}}
     linked: dict[str, _Dec] = {}
+    linked_gift: dict[str, _Dec] = {}
     on_code: dict[int, str] = {}
     gift_linked: set[int] = set()
     for index, share in (allocations or {}).items():
         line = doc["line_items"][int(index)]
         source = line.get("source_line_id") if isinstance(line, dict) and not line.get("asset_id") else None
-        code = by_line.get(source) or (posted.get(source) or {}).get("account")
-        if code in sold_codes or code in schedules:
-            share["account"] = schedules[code]["account"] if code in schedules else code
-            linked[code] = linked.get(code, _Dec(0)) + to_decimal(share["base"])
+        account = (posted.get(source) or {}).get("account")
+        # A linked line names the cell of its invoice line: its account, in the fund it posted with.
+        code = by_line.get(source) or (_cell(account, line_funds.get(int(index) + 1)) if account else None)
+        if code in cells or code in schedules:
+            share["account"] = schedules[code]["account"] if code in schedules else cells[code][0]
+            linked[code] = money_total((linked.get(code, _Dec(0)), share["base"]))
             on_code[int(index) + 1] = code
             if (posted.get(source) or {}).get("gift"):
                 gift_linked.add(int(index) + 1)
+                linked_gift[code] = money_total((linked_gift.get(code, _Dec(0)), share["base"]))
     # The document lines behind each revenue line: a linked line on its own account, every
     # other line (not an asset's) on each account in the proportion that account takes of them.
     spread = {int(i) + 1: to_decimal(share["base"]) for i, share in (allocations or {}).items()
               if int(i) + 1 not in on_code and not doc["line_items"][int(i)].get("asset_id")}
+    # What of the unlinked lines a fund chosen on them names, per fund (_revenue_credit).
+    funded: dict[str, _Dec] = {}
+    for n, base in spread.items():
+        if line_funds.get(n):
+            funded[line_funds[n]] = money_total((funded.get(line_funds[n], _Dec(0)), base))
     credits: dict[str, tuple[list[dict], dict]] = {}
+    record: dict[str, dict[str, str]] = {}
     if sold_on or weights:
-        rest = to_decimal(revenue) - sum(linked.values(), _Dec(0))
-        shares: dict[str, _Dec] = dict(linked)
-        for code, share in (_revenue_shares(rest, [*sold_on, *weights], base_currency) if rest else []):
-            shares[code] = shares.get(code, _Dec(0)) + share
-        shares = {code: share for code, share in shares.items() if share}
-        entries, bases, gifted = [], [], []
+        rest = to_decimal(revenue) - money_total(linked.values())
+        given, linked_before, gift_given, gift_linked_before, funded_before = (
+            ({}, {}, {}, {}, {}) if releasing else await _revenue_credited(
+            session, company_id, original, doc_id, settings, set(cells), schedules, weights, base_currency))
+        funded_all = {fund: money_total((funded_before.get(fund, _Dec(0)), funded.get(fund, _Dec(0))))
+                      for fund in {*funded_before, *funded}}
+        shares = _revenue_credit([*sold_on, *weights], given, linked_before, linked, rest, base_currency,
+                                 part_fund, funded_all)
+        record = {_REVENUE_SPREAD: {code: str(share) for code, share in shares.items()},
+                  _REVENUE_LINKED: {code: str(amount) for code, amount in linked.items() if amount},
+                  **({_REVENUE_GIFT_LINKED: {code: str(amount) for code, amount in linked_gift.items()}}
+                     if linked_gift else {}),
+                  **({_REVENUE_FUNDED: {fund: str(amount) for fund, amount in funded.items()}} if funded else {})}
+        # Each account keeps the linked lines on it as far as its share holds them (all of them
+        # unless its revenue ran out); the rest of every share comes from the unlinked lines and
+        # what the linked lines left over, in proportion.
+        kept = {code: min(amount, max(shares.get(code, _Dec(0)), _Dec(0))) for code, amount in linked.items()}
+
+        def weighed(weights: dict[int, _Dec], amount: _Dec) -> dict[int, _Dec]:
+            """``amount`` over the document lines ``weights`` names, in their proportion: a first
+            split of what this note moves on an account, never a take from what those lines gave
+            before. An amount the other way (the share of an account the sale debited, a discount)
+            splits as its opposite does, negated, so it is not read as a take back past nothing."""
+            sign = -1 if amount < 0 else 1
+            return dict(zip(weights, (sign * share for share in booked_shares(
+                [Booked(w, 1) for w in weights.values()], abs(amount), base_currency))))
+
+        def added(*parts: dict[int, _Dec]) -> dict[int, _Dec]:
+            """The document lines' weights of ``parts`` added up per line: a linked line whose
+            account kept part of it and spread the rest is behind both parts."""
+            return {n: money_total(part.get(n, _Dec(0)) for part in parts) for part in parts for n in part}
+
+        lines_of = {code: {n: to_decimal(allocations[str(n - 1)]["base"]) for n, c in on_code.items() if c == code}
+                    for code in linked}
+        pool = {**spread}
+        for code, amount in linked.items():
+            if amount != kept[code]:
+                pool.update(weighed(lines_of[code], amount - kept[code]))
+        pool_total = money_total(shares.values()) - money_total(kept.values())
+        entries, bases, gifted, exact = [], [], [], []
         ledger = await recognition.run_ledger(session, company_id) if schedules else None
         sold_net = dict(sold_on)
         for code, share in shares.items():
-            own = {n: to_decimal(allocations[str(n - 1)]["base"]) for n, c in on_code.items() if c == code}
-            spread_on = {n: base * (share - linked.get(code, _Dec(0))) / rest for n, base in spread.items()} if rest else {}
-            behind = {**own, **spread_on} or HEADER
+            mine = kept.get(code, _Dec(0))
+            own = weighed(lines_of[code], mine) if mine else {}
+            unlinked = share - mine
+            spread_on = weighed(pool, unlinked) if pool and pool_total else {}
+            behind = added(own, spread_on) or HEADER
             if code not in schedules:
-                # What the invoice posted as gifts comes back as gifts: a linked line as its
-                # invoice line, the rest at the gift part of the invoice's revenue on the account.
-                ratio = gift_on.get(code, _Dec(0)) / sold_net[code] if sold_net.get(code) else _Dec(0)
-                entries.append(_revenue_line(settings, code, **side(to_stored_float(share), True)))
+                # What the invoice posted as gifts comes back as gifts: its gift and the rest of its
+                # revenue on the cell are two parts of the cell's budget (booked_shares), each pinned
+                # by what every note so far linked to its lines, so notes in any order or grouping
+                # never take back more gifts than it booked and return them all with its revenue.
+                gift, net_on = gift_on.get(code, _Dec(0)), sold_net.get(code, _Dec(0))
+                own_gift = money_total(w for n, w in own.items() if n in gift_linked)
+                spread_gift = _Dec(0)
+                if gift > 0 and net_on > 0:
+                    gift_pin = money_total((gift_linked_before.get(code, _Dec(0)), linked_gift.get(code, _Dec(0))))
+                    gift_had = gift_given.get(code, _Dec(0))
+                    gift_share = booked_shares([
+                        Booked(gift, 1, gift_had, pinned=gift_pin),
+                        Booked(net_on - gift, 1, money_net(given.get(code, _Dec(0)), gift_had),
+                               pinned=money_net(money_total((linked_before.get(code, _Dec(0)), linked.get(code, _Dec(0)))),
+                                                gift_pin))], share, base_currency)[0]
+                    spread_gift = max(money_net(gift_share, own_gift), _Dec(0))
+                    own_gift = min(own_gift, max(gift_share, _Dec(0)))
+                entries.append({**_revenue_line(settings, cells[code][0], **side(to_stored_float(share), True)),
+                                "fund_id": part_fund[code]})
                 bases.append(behind)
-                gifted.append({**{n: w for n, w in own.items() if n in gift_linked},
-                               **{n: w * ratio for n, w in spread_on.items()}})
+                own_gifted = {n: w for n, w in own.items() if n in gift_linked}
+                others = ({n: left for n, w in behind.items() if (left := money_net(w, own_gifted.get(n, _Dec(0)))) > 0}
+                          if behind is not HEADER else {})
+                gifted.append(added(own_gifted, weighed(others, spread_gift) if spread_gift and others else {}))
+                exact.append(own_gift + spread_gift)
                 continue
             schedule = schedules[code]
             deferred, segments = recognition.credited_segments(code, schedule, ledger, share, day)
@@ -1032,10 +1628,13 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
                                (_revenue_line(settings, schedule["account"], **side(to_stored_float(share - deferred), True)),
                                 share - deferred)):
                 if part:
-                    entries.append(line)
-                    bases.append({n: b * part / share for n, b in behind.items()} if behind is not HEADER else HEADER)
+                    entries.append({**line, "fund_id": part_fund[code]})
+                    bases.append(weighed(behind, part) if behind is not HEADER else HEADER)
                     gifted.append(None)
-        entries, bases = _stamp_gifts(entries, bases, gifted, base_currency)
+                    exact.append(None)
+        entries, bases = _stamp_gifts(entries, bases, gifted, base_currency, exact)
+        # Each revenue line is carried by the fund of the cell it takes back, not by the lines behind it.
+        bases = [Funded(e.pop("fund_id"), b if isinstance(b, dict) else {}) for e, b in zip(entries, bases)]
     elif revenue or not clearing:
         incomes = await _line_income_accounts(session, company_id, doc, settings)
         gifts = await _gift_lines(session, company_id, doc, settings)
@@ -1050,14 +1649,53 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     entries += clearing
     bases += _clearing_bases(doc, allocations, clearing)
     if tax:
-        entries.append(_line(acc[R.TAX_OUTPUT], R.TAX_OUTPUT, **side(tax, True)))
-        bases.append(_line_tax_basis(doc))
-    entries.append(_origin_line(settings, ar, R.RECEIVABLE, **side(total, False)) if ar
-                   else _line(acc[R.RECEIVABLE], R.RECEIVABLE, **side(total, False)))
-    entries = _document_fund_legs(settings, await _note_with_posted_funds(session, company_id, doc), entries,
-                                  [*bases, CONTROL], base_currency)
-    return entries, allocations, credits
+        # Output tax goes back off the accounts the invoice holds it on; a release, off those the
+        # note's own entry took it to. A cash-basis code's tax and a code's own account go back
+        # where they post (_sale_tax_lines).
+        held = (entry_lines(await _doc_auto_jes(session, company_id, doc_id, posted=True)) if releasing and doc_id
+                else await held_legs(session, company_id, original, "credit_note", doc_id) if original else [])
+        for line, target in _sale_tax_lines(doc, acc, base_currency):
+            if target in (None, acc[R.TAX_OUTPUT]):
+                lines = [_origin_line(settings, on, R.TAX_OUTPUT, **side(to_stored_float(part), True))
+                         for on, part in split_on_weights(await booked_role_weights(
+                             session, company_id, held, R.TAX_OUTPUT, credit=not releasing), line["credit"], base_currency)]
+            else:
+                lines = [{**line, **side(line["credit"], True)}]
+            entries += lines
+            bases += [_line_tax_basis(doc, target)] * len(lines)
+    if withheld:
+        entries.append(_line(acc[R.TAX_WITHHELD_CREDIT], R.TAX_WITHHELD_CREDIT,
+                             **side(to_stored_float(withheld), False)))
+        bases.append(_tax_by_line(doc, withheld_on_document)[0] or HEADER)
+    owed = to_stored_float(to_decimal(total) - withheld)
+    entries.append(_origin_line(settings, ar, R.RECEIVABLE, **side(owed, False)) if ar
+                   else _line(acc[R.RECEIVABLE], R.RECEIVABLE, **side(owed, False)))
+    entries = _document_fund_legs(settings, carried, entries, [*bases, CONTROL], base_currency)
+    return entries, allocations, credits, record
 
+
+
+async def _record_schedule_credits(session, company_id, user_id, doc_id: str, credits: Mapping, on: date,
+                                   generation: str, source: str) -> None:
+    """Record on each schedule the credit the note's entry ``generation`` took off it
+    (``credits`` of _credit_note_lines), once per entry."""
+    for sid, (segments, amount) in sorted(credits.items()):
+        entry = recognition.amendment("credit", on.isoformat(), None, user_id, note_id=doc_id, amount=amount)
+        await recognition.record_amendment(session, company_id, user_id, sid, segments, entry,
+                                           key=f"{sid}:credit:{doc_id}:{generation}", source=source)
+
+
+async def withdraw_schedule_credits(session, company_id, user_id, doc_id: str, je_id: str, source: str) -> None:
+    """A credit note's entry just voided gives back what it took off its invoice's revenue
+    schedules (recognition.withdraw_credits). Every door that voids an automatic entry of a
+    document calls this; any other entry is left alone."""
+    if _recognition_root(je_id[len(_doc_je_prefix(doc_id)):]) is None:
+        return
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+    state = (row.state or {}) if row else {}
+    if state.get("doc_type") == "credit_note" and state.get("original_doc_id"):
+        await recognition.withdraw_credits(session, company_id, user_id, doc_id, str(state["original_doc_id"]),
+                                           source=source)
 
 
 async def create_for_credit_note_finalized(session, *, company_id, user_id, doc_id: str, doc: dict,
@@ -1073,13 +1711,14 @@ async def create_for_credit_note_finalized(session, *, company_id, user_id, doc_
     refuse_unissuable_taxes(await current_settings(session, company_id), "credit_note", doc)
     day = ts or finalized_entry_day(doc)
     on = date.fromisoformat(str(day)[:10]) if day else await company_today(session, company_id)
-    built = await _credit_note_lines(session, company_id, doc, base_currency, day=on)
+    built = await _credit_note_lines(session, company_id, doc, base_currency, day=on, doc_id=doc_id)
     if built:
-        entries, allocations, credits = built
+        entries, allocations, credits, record = built
         cycle_suffix, je_type_key = _finalize_cycle(doc, "credit_note")
         metadata_ = {"trigger": "doc.finalized", "doc_id": doc_id}
         if allocations:
             metadata_["line_allocations"] = allocations
+        metadata_.update(record)
         await _emit_auto_posted_je(
             session,
             company_id=company_id,
@@ -1092,10 +1731,7 @@ async def create_for_credit_note_finalized(session, *, company_id, user_id, doc_
             entries=entries,
             metadata_=metadata_,
         )
-        for sid, (segments, amount) in sorted(credits.items()):
-            entry = recognition.amendment("credit", on.isoformat(), None, user_id, note_id=doc_id, amount=amount)
-            await recognition.record_amendment(session, company_id, user_id, sid, segments, entry,
-                                               key=f"{sid}:credit:{doc_id}:{cycle_suffix}", source="doc.finalized")
+        await _record_schedule_credits(session, company_id, user_id, doc_id, credits, on, cycle_suffix, "doc.finalized")
     await doc_asset_lines.notify(session, company_id=company_id, user_id=user_id, doc_id=doc_id, doc=doc,
                                  change="credit")
 
@@ -1114,14 +1750,31 @@ async def create_for_debit_note_finalized(session, *, company_id, user_id, doc_i
         return
     original = str(doc.get("original_doc_id") or "")
     ap = await party_origin(session, company_id, original, R.PAYABLE, settings) if original else None
-    entries = []
-    for e in built[0]:
-        swapped = {**e, "debit": e.get("credit", 0.0), "credit": e.get("debit", 0.0)}
-        if ap and line_has_role(settings, e, R.PAYABLE):
-            swapped = _origin_line(settings, ap, R.PAYABLE, debit=swapped["debit"])
-        entries.append(swapped)
+    held = await held_legs(session, company_id, original, "debit_note", doc_id) if original else []
+    entries, bases = [], []
+    for e, basis in zip(built[0], _bill_bases(doc, built), strict=True):
+        back = swapped(e)
+        code, roles, _ = _net_key(settings, e)
+        if ap and str(R.PAYABLE) in roles:
+            parts = [_origin_line(settings, ap, R.PAYABLE, debit=back["debit"])]
+        elif held and len(roles) == 1 and code == await resolve(session, company_id, roles[0]):
+            # A line booked for a role (tax, expense, an asset) goes back off the accounts the
+            # bill holds that role on, never where the role maps to now: a line the bill credited
+            # (withheld tax payable, self-assessed output tax) off the accounts it credited. A
+            # pending tax line keeps the code it holds tax for (due_tags), as the bill's does.
+            role = AccountRole(roles[0])
+            credited = bool(to_decimal(back["debit"]))
+            side = "debit" if credited else "credit"
+            parts = [{**_origin_line(settings, code, role, **{side: to_stored_float(part)}), **due_tags(held_for(e))}
+                     for code, part in split_on_weights(
+                         await booked_role_weights(session, company_id, held, role, credit=credited),
+                         back[side], base_currency)]
+        else:
+            parts = [back]
+        entries += parts
+        bases += [basis] * len(parts)
     entries = _document_fund_legs(settings, await _note_with_posted_funds(session, company_id, doc), entries,
-                                  _bill_bases(doc, built), base_currency)
+                                  bases, base_currency)
     cycle_suffix, je_type_key = _finalize_cycle(doc, "debit_note")
     await _emit_auto_posted_je(
         session,
@@ -1137,28 +1790,57 @@ async def create_for_debit_note_finalized(session, *, company_id, user_id, doc_i
     )
 
 
+def _open_share_taxes(doc: dict, amount: _Dec, owed: _Dec, currency: str) -> dict:
+    """``doc`` with every tax it charges (doc_tax_holders) cut to the share of it ``amount`` of
+    ``owed`` holds (booked_shares), so each code's tax goes back where it posts in that share."""
+    def cut(tax):
+        if not isinstance(tax, dict) or not tax.get("amount"):
+            return tax
+        whole = to_decimal(tax["amount"])
+        part = booked_shares([Booked(abs(whole), owed)], [amount], currency)[0]
+        return {**tax, "amount": to_stored_float(part if whole > 0 else -part)}
+    out = {**doc, "line_items": list(doc.get("line_items") or [])}
+    for holder, taxes in doc_tax_holders(doc):
+        if not isinstance(taxes, list):
+            continue
+        if isinstance(holder, int):
+            out["line_items"][holder] = {**out["line_items"][holder], "taxes": [cut(t) for t in taxes]}
+        else:
+            out[holder] = [cut(t) for t in taxes]
+    return out
+
+
 async def release_credit_note_open(session, *, company_id, user_id, doc_id: str, doc: dict, amount,
                                    base_currency: str = "USD") -> None:
     """Take back the part of a credit note's issue entry its open balance holds, once its
     invoice is void: the sale it reversed no longer stands, so the credit nobody used is
-    released (Dr receivable, Cr revenue and output tax, in the issue entry's proportions)
-    and only what it already paid out stays booked. Posts nothing when nothing is open."""
+    released (Dr receivable, Cr revenue, output tax and withheld tax, in the issue entry's
+    proportions, each code's tax in its own share: _open_share_taxes) and only what it already
+    paid out stays booked, with the cash-basis tax that part holds (moved where it is due as it was
+    paid out, or left pending as an import found it). ``amount`` is part of what the note owes
+    (its total less the tax withheld on it). Posts nothing when nothing is open."""
     currency = doc.get("currency", "USD")
     total = to_decimal(round_money(doc.get("total", 0), currency))
+    owed = total - to_decimal(round_money(doc.get("withheld") or 0, currency))
     amount = to_decimal(round_money(amount or 0, currency))
-    if amount <= 0 or total <= 0:
+    if amount <= 0 or owed <= 0:
         return
-    tax = to_decimal(round_money(to_decimal(doc.get("tax") or 0) * amount / total, currency))
-    share = {**doc, "total": to_stored_float(amount), "tax": to_stored_float(tax)}
-    built = await _credit_note_lines(session, company_id, share, base_currency, releasing=True)
+    part, tax = booked_shares([Booked(total, owed), Booked(to_decimal(round_money(doc.get("tax") or 0, currency)), owed)],
+                              [amount, amount], currency)
+    share = {**_open_share_taxes(doc, amount, owed, currency), "total": to_stored_float(part), "tax": to_stored_float(tax),
+             "withheld": to_stored_float(part - amount)}
+    built = await _credit_note_lines(session, company_id, share, base_currency, releasing=True, doc_id=doc_id)
     if not built:
         return
     entries = built[0]
+    # It takes back part of the issue entry, so it posts on that entry's day while it is open.
+    issued_on = finalized_entry_day(doc)
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id, je_id=f"je:auto:{doc_id}:release", record_id=doc_id,
         idem_create=je_idempotency_key(doc_id, "credit_note.release", "c"),
         idem_posted=je_idempotency_key(doc_id, "credit_note.release", "p"),
         memo=f"Credit left open on {doc_id} released: its invoice is void",
+        ts=await correction_day(session, company_id, issued_on) or issued_on,
         entries=entries,
         metadata_={"trigger": "doc.voided", "doc_id": doc_id},
     )
@@ -1171,8 +1853,8 @@ async def _restate_receivable(session, *, company_id, user_id, doc_id: str, sett
     receivable. Posts nothing when ``gap`` is 0."""
     if not gap:
         return
-    entries = [_origin_line(settings, ar, R.RECEIVABLE, debit=to_stored_float(max(gap, _Dec(0))),
-                            credit=to_stored_float(max(-gap, _Dec(0))))]
+    entries = [_origin_line(settings, ar, R.RECEIVABLE, debit=max(gap, _Dec(0)),
+                            credit=max(-gap, _Dec(0)))]
     entries = await _with_fx_difference(session, company_id, entries)
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id, je_id=je_id, record_id=doc_id,
@@ -1195,7 +1877,7 @@ async def _credit_note_payment_receivable(session, company_id, doc_id: str, paym
     if row is None or (row.state or {}).get("status") != "posted":
         return None, je_id
     lines = [e for e in (row.state or {}).get("entries") or [] if e.get("account") == ar and to_decimal(e.get("debit"))]
-    return (sum((to_decimal(e.get("debit")) for e in lines), _Dec(0)) if lines else None), je_id
+    return (money_total(e.get("debit") for e in lines) if lines else None), je_id
 
 
 async def true_up_credit_note_rate(session, *, company_id, user_id, doc_id: str, doc: dict,
@@ -1217,9 +1899,8 @@ async def true_up_credit_note_rate(session, *, company_id, user_id, doc_id: str,
     posted = [row for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
               if (row.state or {}).get("status") == "posted"]
     if posted:
-        taken = sum((to_decimal(e.get("credit")) - to_decimal(e.get("debit"))
-                     for row in posted for e in (row.state or {}).get("entries") or [] if e.get("account") == ar),
-                    _Dec(0))
+        taken = money_total(money_net(e.get("credit"), e.get("debit"))
+                     for row in posted for e in (row.state or {}).get("entries") or [] if e.get("account") == ar)
         await _restate_receivable(
             session, company_id=company_id, user_id=user_id, doc_id=doc_id, settings=settings, ar=ar,
             gap=taken - to_decimal(_sale_totals(doc, base_currency)[0]), je_id=f"je:auto:{doc_id}:fin:rate",
@@ -1234,7 +1915,7 @@ async def true_up_credit_note_rate(session, *, company_id, user_id, doc_id: str,
         if put_back is None:
             continue
         index = payment.get("index")
-        should = to_decimal(to_base(float(payment.get("amount") or 0), rate, base_currency))
+        should = to_decimal(to_base(to_float(payment.get("amount") or 0), rate, base_currency))
         await _restate_receivable(
             session, company_id=company_id, user_id=user_id, doc_id=doc_id, settings=settings, ar=ar,
             gap=should - put_back, je_id=f"je:auto:{doc_id}:payrate:{index}", op=f"credit_note.payrate:{index}",
@@ -1361,8 +2042,7 @@ async def party_origin(session, company_id, doc_id: str, role, settings: dict | 
     its balance sits where the bill's does."""
     if settings is None:
         settings = await current_settings(session, company_id)
-    rows = [row for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
-            if suffix.split(":")[0] in ("fin", "bill")]
+    rows = await _doc_bill_recognition_jes(session, company_id, doc_id)
     posted = [row for row in rows if (row.state or {}).get("status") == "posted"]
     posted += await _doc_receipt_jes(session, company_id, doc_id)
     codes: set[str] = set()
@@ -1380,6 +2060,16 @@ async def party_origin(session, company_id, doc_id: str, role, settings: dict | 
         if state.get("doc_type") == "debit_note" and state.get("original_doc_id"):
             return await party_origin(session, company_id, str(state["original_doc_id"]), role, settings)
     return next(iter(codes), None)
+
+
+async def _payable_line(session, company_id, doc_id: str, settings: dict, debit=0.0, credit=0.0) -> dict:
+    """A purchase document's accounts payable line: on the account its payable was recognized
+    on (party_origin, which refuses a document recognized on several), whatever the role maps
+    to today, or for a document that recognized none yet, on the account it maps to now."""
+    origin = await party_origin(session, company_id, doc_id, R.PAYABLE, settings)
+    if origin:
+        return _origin_line(settings, origin, R.PAYABLE, debit, credit)
+    return _line(await resolve(session, company_id, R.PAYABLE), R.PAYABLE, debit, credit)
 
 
 async def _settlement_accounts(session, company_id, *, doc_id: str, control: AccountRole, bank: str | None,
@@ -1464,7 +2154,25 @@ async def payment_bank_fx(session, company_id, doc_id: str, base_currency: str, 
     return lambda code: fx if currencies.get(code) == currency else None
 
 
-async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, amount: float, payment_index: int, bank_account_code: str | None, doc_type: str = "invoice", payment_date: str, base_currency: str = "USD", doc_rate: float, settlement_rate: float, fund_allocation: list[tuple[str | None, float]] | None = None) -> None:
+# The roles of the line a payment posts for tax its payer withheld (withheld_payment_line).
+WITHHELD_PAYMENT_ROLES = frozenset({str(R.TAX_WITHHELD_PAYABLE), str(R.TAX_WITHHELD_CREDIT)})
+
+
+async def withheld_payment_line(session, company_id, doc_type: str, ledger_withheld: float) -> list[dict]:
+    """The line a payment posts for the tax its payer withheld, *ledger_withheld* in the
+    books' currency: a bill payment credits withheld tax payable (the company owes it to the
+    authority), a receipt debits withheld tax credit (the customer paid it to the authority
+    for the company). None when nothing was withheld."""
+    if not ledger_withheld:
+        return []
+    if doc_type in _PURCHASE_TYPES:
+        role = R.TAX_WITHHELD_PAYABLE
+        return [_line((await resolve_many(session, company_id, [role]))[role], role, credit=ledger_withheld)]
+    role = R.TAX_WITHHELD_CREDIT
+    return [_line((await resolve_many(session, company_id, [role]))[role], role, debit=ledger_withheld)]
+
+
+async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, amount: float, payment_index: int, bank_account_code: str | None, doc_type: str = "invoice", payment_date: str, base_currency: str = "USD", doc_rate: float, settlement_rate: float, fund_allocation: list[tuple[str | None, float]] | None = None, withheld: float = 0.0) -> None:
     """Create JE for a payment.
 
     bank_account_code: chart account the cash moves through. None only for a payment
@@ -1488,13 +2196,21 @@ async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, a
 
     With funds in use the payment settles each fund's open share of the document's balance
     (journal_accounts.fund_open_shares), or the shares of ``fund_allocation`` (fund or None,
-    in the document's currency, adding up to ``amount``), and the entry records the split.
+    withheld: the part of ``amount`` the payer kept back for the tax authority (doc currency).
+    The control line still clears ``amount``; the bank moves the rest, and the withheld part
+    is debited to withheld tax credit on a receipt or credited to withheld tax payable on a
+    bill payment (withheld_payment_line), at the document's rate.
     """
     paid_key = str(payment_index)
-    ledger_amount, bank_amount = payment_amounts(amount=amount, base_currency=base_currency, doc_rate=doc_rate,
-                                                 settlement_rate=settlement_rate)
+    cash = to_stored_float(to_decimal(amount) - to_decimal(withheld))
+    ledger_amount = payment_amounts(amount=amount, base_currency=base_currency, doc_rate=doc_rate,
+                                    settlement_rate=settlement_rate)[0]
+    ledger_cash, bank_amount = payment_amounts(amount=cash, base_currency=base_currency, doc_rate=doc_rate,
+                                               settlement_rate=settlement_rate)
+    kept = await withheld_payment_line(session, company_id, doc_type,
+                                       to_stored_float(to_decimal(ledger_amount) - to_decimal(ledger_cash)))
 
-    bank_fx = await payment_bank_fx(session, company_id, doc_id, base_currency, amount, settlement_rate)
+    bank_fx = await payment_bank_fx(session, company_id, doc_id, base_currency, cash, settlement_rate)
     control_codes: set[str] = set()
 
     def entries_for(control, bank):
@@ -1503,7 +2219,7 @@ async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, a
             control_codes.add(line["account"])
             return line
         return payment_lines(doc_type, control_line, {"account": bank}, ledger_amount, bank_amount,
-                             bank_fx=bank_fx(bank))
+                             bank_fx=bank_fx(bank)) + kept
 
     entries = await _settlement_accounts(
         session, company_id, doc_id=doc_id, control=_control_role(doc_type), bank=bank_account_code,
@@ -1526,6 +2242,14 @@ async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, a
         metadata_={"trigger": "doc.payment.received", "doc_id": doc_id, "payment_index": payment_index},
         extra={"fund_allocation": split} if split else None,
     )
+    await settle_cash_basis(session, company_id, user_id, [doc_id], payment_date)
+
+
+async def settle_cash_basis(session, company_id, user_id, doc_ids: list[str], day: str) -> None:
+    """Move the cash-basis tax of documents an allocation changed to where it is due
+    (cash_basis.settle), on the allocation's day."""
+    from celerp.services import cash_basis
+    await cash_basis.settle(session, company_id, user_id, doc_ids, day)
 
 
 async def doc_fund_open(session, company_id, doc_id: str, doc_type: str) -> dict[str | None, Decimal]:
@@ -1539,7 +2263,8 @@ async def doc_fund_open(session, company_id, doc_id: str, doc_type: str) -> dict
     role = _control_role(doc_type)
     code = await party_origin(session, company_id, doc_id, role, settings) \
         or (await resolve_many(session, company_id, [role]))[role]
-    return {fund: amount for fund, (amount, _) in (await fund_open_amounts(session, company_id, doc_id, {code})).items()}
+    return {fund: amount for fund, (amount, _, _) in (await fund_open_amounts(session, company_id, doc_id, {code})).items()
+            if amount > 0}
 
 
 async def _split_as_posted(session, company_id, entries: list[dict], follows: str, codes: set[str], base: str,
@@ -1552,6 +2277,94 @@ async def _split_as_posted(session, company_id, entries: list[dict], follows: st
     row = await session.get(Projection, {"company_id": company_id, "entity_id": follows})
     posted = ((row.state or {}).get("entries") or []) if row is not None else []
     return copy_fund_split(entries, posted_fund_shares(posted, codes), base, sources or follows)
+
+
+def online_fees_token(transaction_id: str) -> str:
+    """The name create_for_online_fees gives the entry of one provider transaction's fees."""
+    import hashlib
+    return hashlib.sha256(transaction_id.encode("utf-8")).hexdigest()[:24]
+
+
+def online_fees_key(transaction_id: str, stage: str = "c") -> str:
+    """The idempotency key of the entry create_for_online_fees posts for one provider
+    transaction's fees, at *stage* (je_idempotency_key)."""
+    return je_idempotency_key("online-fees", f"online-fees:{online_fees_token(transaction_id)}", stage)
+
+
+def stripe_balance_key(transaction_id: str, stage: str = "c") -> str:
+    """The idempotency key of the entry the Stripe balance sync posts for one balance
+    transaction (record_stripe_balance_move), at *stage* (je_idempotency_key)."""
+    return je_idempotency_key("stripe-balance", transaction_id, stage)
+
+
+def online_fee_notice_key(transaction_id: str) -> str:
+    """The entity of the record that a person was asked about one provider transaction's fee
+    (sys.online_fee.noticed, written only by ask_about_fee, and sys.online_fee.withdrawn,
+    only by withdraw_fee_ask), and the idempotency key of its first ask."""
+    return f"online-fee-notice:{online_fees_token(transaction_id)}"
+
+
+async def _fee_ask(session, company_id, transaction_id: str) -> dict:
+    """The record of the asks about one provider transaction's fee: who asks now (``by``, None
+    once withdrawn) and how many asks were made (``asks``); empty when none was."""
+    from celerp.models.projections import Projection
+
+    row = (await session.execute(_select(Projection.state).where(
+        Projection.company_id == uuid.UUID(str(company_id)),
+        Projection.entity_id == online_fee_notice_key(transaction_id)))).scalar_one_or_none()
+    return row or {}
+
+
+async def fee_asked(session, company_id, transaction_id: str) -> str | None:
+    """Who asks a person about one provider transaction's fee (FEE_ASKERS), None if no one
+    does (never asked, or the ask was withdrawn: withdraw_fee_ask)."""
+    return (await _fee_ask(session, company_id, transaction_id)).get("by")
+
+
+async def ask_about_fee(session, company_id, transaction_id: str, by: str) -> str | None:
+    """The one place a person is asked about a provider transaction's fee. A fee already in
+    the books (its fee report's entry, create_for_online_fees, or the Stripe balance sync's,
+    key stripe-balance) is never asked: None. Otherwise the first asker (*by*, one of
+    FEE_ASKERS) is recorded, once, and returned on every later call, so a fee is asked by one
+    asker only: a notice is sent only while this returns "notice", and a listing names a fee
+    a notice asked for as the notice's. The caller commits."""
+    from celerp.events.engine import emit_event, find_event_by_idempotency
+
+    if by not in FEE_ASKERS:
+        raise ValueError(by)
+    for booked in (online_fees_key(transaction_id), stripe_balance_key(transaction_id)):
+        if await find_event_by_idempotency(session, company_id, booked) is not None:
+            return None
+    record = await _fee_ask(session, company_id, transaction_id)
+    asked, asks = record.get("by"), record.get("asks", 0)
+    if asked is None:
+        key = online_fee_notice_key(transaction_id)
+        await emit_event(session, company_id=company_id, entity_id=key, entity_type="online_fee_notice",
+                         event_type="sys.online_fee.noticed", actor_id=None, location_id=None,
+                         source=SYSTEM, idempotency_key=f"{key}:{asks}" if asks else key, metadata_={},
+                         data={"transaction_id": transaction_id, "by": by})
+    return asked or by
+
+
+async def withdraw_fee_ask(session, company_id, transaction_id: str) -> None:
+    """Take back the ask the Stripe balance sync's listing made about one transaction's fee,
+    once a person has undone every mark that recorded the move by hand: the fee is no longer
+    theirs, so a later fee report books it and the listing asks again when it shows the fee as
+    a line of its own (ask_about_fee). While a mark on the move still counts
+    (reconciled_marks.marks) its hand entry may hold the fee, so the ask stays. A notice's
+    ask stays: it was sent. The caller commits."""
+    from celerp.events.engine import emit_event
+    from celerp.services import reconciled_marks
+
+    if (await reconciled_marks.marks(session, company_id, STRIPE)).get(transaction_id, {}).get("live"):
+        return
+    record = await _fee_ask(session, company_id, transaction_id)
+    if record.get("by") == "listing":
+        key = online_fee_notice_key(transaction_id)
+        await emit_event(session, company_id=company_id, entity_id=key, entity_type="online_fee_notice",
+                         event_type="sys.online_fee.withdrawn", actor_id=None, location_id=None,
+                         source=SYSTEM, idempotency_key=f"{key}:withdrawn:{record['asks']}", metadata_={},
+                         data={"transaction_id": transaction_id})
 
 
 async def create_for_online_fees(
@@ -1576,9 +2389,8 @@ async def create_for_online_fees(
     # The provider identifies each settled fee adjustment independently. The same
     # transaction may be redelivered, but cannot revise its accounting facts.
     tx = fees["transaction_id"]
-    token = hashlib.sha256(tx.encode("utf-8")).hexdigest()[:24]
-    suffix = f"online-fees:{token}"
-    create_key = je_idempotency_key("online-fees", suffix, "c")
+    token = online_fees_token(tx)
+    create_key = online_fees_key(tx)
     digest = hashlib.sha256(json.dumps(
         {"reference": reference, "fees": fees, "paid_bank": payment["bank_account"],
          "rate": payment["conversion_rate"]},
@@ -1589,6 +2401,12 @@ async def create_for_online_fees(
         if (previous.event_type != "acc.journal_entry.created"
                 or (previous.metadata_ or {}).get("fee_hash") != digest):
             raise ValueError("Online fee transaction was previously posted with other details")
+        return None
+    # The Stripe balance sync posted what this transaction moves beyond its source
+    # (record_stripe_balance_move): the bank already moved by its net. Or a person was
+    # asked to record the fee by hand (ask_about_fee): it is theirs to record, never booked.
+    if (await find_event_by_idempotency(session, company_id, stripe_balance_key(tx)) is not None
+            or await fee_asked(session, company_id, tx) is not None):
         return None
 
     from celerp.services.payments import stripe_amount
@@ -1613,7 +2431,7 @@ async def create_for_online_fees(
     converted = _Dec(0)
     entries: list[dict] = []
     for label, name in parts:
-        running += stripe_amount(fees[name], fees["currency"])
+        running = money_total((running, stripe_amount(fees[name], fees["currency"])))
         total = to_decimal(to_base(running, rate, base))
         signed = total - converted
         converted = total
@@ -1650,7 +2468,7 @@ async def create_for_online_fees(
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id,
         je_id=f"je:auto:{doc_id}:online-fees:{token}", record_id=doc_id,
-        idem_create=create_key, idem_posted=je_idempotency_key("online-fees", suffix, "p"),
+        idem_create=create_key, idem_posted=online_fees_key(tx, "p"),
         memo=f"Online payment processing fees for {doc_id}",
         ts=day, currency=base,
         entries=await _split_as_posted(session, company_id, entries, f"je:auto:{doc_id}:pay:{payment.get('index')}",
@@ -1751,27 +2569,40 @@ def _reversal_template(entry: dict) -> dict:
 
 async def payment_return_entries(session, company_id, *, doc_id: str, payment_index: int, doc_type: str,
                                  bank_account_code: str | None, amount: float, already_given_back: float,
-                                 base_currency: str, doc_rate: float, settlement_rate: float) -> list[dict]:
-    """The balanced lines that give back *amount* of a payment after *already_given_back*
-    of it was given back (``payment_amounts``), on the accounts the payment's own entry
-    posted to - its bank, its receivable or payable, and its exchange difference -
-    never on what the company's roles point at today. A payment with no entry of its
-    own (recorded before automatic entries existed) gives back on its document's origin
-    account and *bank_account_code*. A restored piece posts these lines swapped."""
+                                 base_currency: str, doc_rate: float, settlement_rate: float,
+                                 withheld: bool = False) -> list[dict]:
+    """The balanced lines that give back *amount* of a payment's cash after
+    *already_given_back* of it was given back (``payment_amounts``), on the accounts the
+    payment's own entry posted to - its bank, its receivable or payable, and its exchange
+    difference - never on what the company's roles point at today. A payment with no entry
+    of its own (recorded before automatic entries existed) gives back on its document's
+    origin account and *bank_account_code*. A restored piece posts these lines swapped.
+
+    The tax the payer withheld never moved through the bank, so a refund leaves it; with
+    *withheld* (a void) its lines are reversed as posted (WITHHELD_PAYMENT_ROLES) and the
+    receivable or payable gives that much back too."""
     ledger_amount, bank_amount = payment_amounts(
         amount=amount, base_currency=base_currency, doc_rate=doc_rate, settlement_rate=settlement_rate,
         already_given_back=already_given_back)
     outflow = doc_type in _PURCHASE_TYPES or doc_type == "credit_note"
     bank_fx = await payment_bank_fx(session, company_id, doc_id, base_currency, amount, settlement_rate)
 
-    def entries_for(control, bank):
-        bank_line = bank if isinstance(bank, dict) else {"account": bank}
-        return payment_lines(doc_type, control, bank_line, ledger_amount, bank_amount, returning=True,
-                             bank_fx=bank_fx(bank_line["account"]))
-
     paid_id = f"je:auto:{doc_id}:pay:{payment_index}"
     original = await session.get(Projection, {"company_id": company_id, "entity_id": paid_id})
     posted = (original.state or {}).get("entries") or [] if original is not None else []
+    kept = [e for e in posted if set(e.get("account_roles") or ()) & WITHHELD_PAYMENT_ROLES]
+    posted = [e for e in posted if e not in kept]
+    kept_back = [{**_reversal_template(e), "debit": e.get("credit") or 0.0, "credit": e.get("debit") or 0.0}
+                 for e in kept] if withheld else []
+    ledger_kept = to_stored_float(money_total(side for e in kept_back
+                                              for side in (e.get("debit") or 0, e.get("credit") or 0)))
+
+    def entries_for(control, bank):
+        bank_line = bank if isinstance(bank, dict) else {"account": bank}
+        return payment_lines(doc_type, control, bank_line,
+                             to_stored_float(to_decimal(ledger_amount) + to_decimal(ledger_kept)), bank_amount,
+                             returning=True, bank_fx=bank_fx(bank_line["account"])) + kept_back
+
     # One line per account: a payment split by fund wrote each of its lines once per fund.
     distinct = list({(e["account"], tuple(e.get("account_roles") or ())): e for e in posted[::-1]}.values())
     distinct = sorted(distinct, key=posted.index)
@@ -1794,21 +2625,26 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
         entries = _balanced_with_fx_difference(entries, difference)
     if not funds_enabled(await current_settings(session, company_id)):
         return entries
-    # Each fund gets back its part of what the pieces so far and this one take off the
-    # control line, less what the earlier pieces took (rule V), so the pieces add up to
-    # each fund's part of the payment exactly.
+    # Each fund gets back its running share of what the pieces so far and this one take off
+    # the control line, less what the earlier pieces took (rule V; booked_shares, so a fund's
+    # running share never falls as more is given back), so the pieces add up to each fund's
+    # part of the payment exactly and none pays a fund in.
     shares = posted_fund_shares(posted, {control_entry["account"]})
 
     def taken(given_back: float) -> list:
         ledger = payment_amounts(amount=given_back, base_currency=base_currency, doc_rate=doc_rate,
                                  settlement_rate=settlement_rate)[0] if given_back else 0
-        return allocate_pro_rata(ledger, [share for _, share in shares], base_currency) if shares else []
-    pieces = [after - before for after, before in zip(taken(already_given_back + amount), taken(already_given_back))]
+        return booked_shares([Booked(share, 1) for _, share in shares], ledger, base_currency) if shares else []
+    if kept_back:
+        # A void gives back each fund's whole part, the withheld share with it.
+        pieces = [share - before for (_, share), before in zip(shares, taken(already_given_back))]
+    else:
+        pieces = [after - before for after, before in zip(taken(already_given_back + amount), taken(already_given_back))]
     return copy_fund_split(entries, [(fund, piece) for (fund, _), piece in zip(shares, pieces) if piece],
                            base_currency, paid_id)
 
 
-async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, payment_index: int, amount: float, bank_account_code: str | None, doc_type: str = "invoice", refund_date: str | None = None, base_currency: str = "USD", doc_rate: float, settlement_rate: float, refund_number: int | None = None, already_given_back: float = 0.0) -> None:
+async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, payment_index: int, amount: float, bank_account_code: str | None, doc_type: str = "invoice", refund_date: str | None = None, base_currency: str = "USD", doc_rate: float, settlement_rate: float, refund_number: int | None = None, already_given_back: float = 0.0, withheld: bool = False, source_key: str | None = None) -> None:
     """Reverse a payment JE, or the refunded share of it, by creating a counter-entry.
 
     The counter-entry posts to the accounts the payment's own entry posted to - its
@@ -1817,8 +2653,9 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
     automatic entries existed) reverses on its document's origin account and
     ``bank_account_code``.
 
-    refund_date: ISO date for the reversal JE (defaults to today if None). Used when
-        void is actually a refund - the date affects bank ledger position.
+    refund_date: ISO date for the reversal JE and the cash-basis tax it moves (today in the
+        company's timezone if None, entry_day). Used when void is actually a refund - the date
+        affects bank ledger position.
     base_currency: company base currency for JE conversion.
     doc_rate, settlement_rate: the same two rates the payment posted at, so the counter
         entry is the mirror of it line for line, exchange difference included. Reversing
@@ -1828,7 +2665,11 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
         payment is its own entry, reversing `amount` of it at the payment's rates.
     already_given_back: how much of the payment earlier refunds reversed. Each piece
         reverses what the payment's total so far converts to, less what the earlier pieces
-        did, so the pieces add up to exactly what the payment posted.
+        did, so the pieces add up to exactly what the payment posted. Both count cash only.
+    withheld: the payment had tax withheld from it, which a void reverses too
+        (payment_return_entries).
+    source_key: the idempotency key of the refund's event, kept on the entry so a reader
+        finds the entry that event posted.
     """
     if refund_number is None:
         kind, key, trigger = "payvoid", f"void_{payment_index}", "doc.payment.voided"
@@ -1838,10 +2679,11 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
         memo = f"Auto JE for {doc_id} payment refund (index {payment_index})"
     op = trigger.removeprefix("doc.")
     key = await unminted_payment_key(session, company_id, doc_id, op, key)
+    day = await entry_day(session, company_id, refund_date)
     entries = await payment_return_entries(
         session, company_id, doc_id=doc_id, payment_index=payment_index, doc_type=doc_type,
         bank_account_code=bank_account_code, amount=amount, already_given_back=already_given_back,
-        base_currency=base_currency, doc_rate=doc_rate, settlement_rate=settlement_rate,
+        base_currency=base_currency, doc_rate=doc_rate, settlement_rate=settlement_rate, withheld=withheld,
     )
     await _emit_auto_posted_je(
         session,
@@ -1851,14 +2693,16 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
         idem_create=je_idempotency_key(doc_id, f"{op}:{key}", "c"),
         idem_posted=je_idempotency_key(doc_id, f"{op}:{key}", "p"),
         memo=memo,
-        ts=refund_date,
+        ts=day,
         currency=base_currency.upper(),
         entries=entries,
-        metadata_={"trigger": trigger, "doc_id": doc_id, "payment_index": payment_index},
+        metadata_={"trigger": trigger, "doc_id": doc_id, "payment_index": payment_index,
+                   **({"source_key": source_key} if source_key else {})},
     )
+    await settle_cash_basis(session, company_id, user_id, [doc_id], day)
 
 
-async def create_for_cn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str | None = None, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
+async def create_for_cn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
     """Create JE for credit note application: AR-to-AR transfer.
 
     The invoice's receivable is credited on the account the invoice recognized it on,
@@ -1879,7 +2723,7 @@ async def create_for_cn_application(session, *, company_id, user_id, doc_id: str
     )
 
 
-async def create_for_dn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str | None = None, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
+async def create_for_dn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
     """Create JE for a supplier credit note applied to a bill: AP-to-AP transfer, the
     bill's payable debited and the note's credited, each on the account it sits on."""
     await _create_for_note_application(
@@ -1889,14 +2733,14 @@ async def create_for_dn_application(session, *, company_id, user_id, doc_id: str
     )
 
 
-async def _create_for_note_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int, payment_date: str | None, base_currency: str, conversion_rate: float, target_rate: float, currency: str, role, kind: str, label: str) -> None:
+async def _create_for_note_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int, payment_date: str, base_currency: str, conversion_rate: float, target_rate: float, currency: str, role, kind: str, label: str) -> None:
     """One credit note applied to one document: the document's control balance cleared
     against the note's, on the accounts each recognized it on. A receivable is credited
     on the document's side, a payable debited. With funds in use it settles only what both
     hold open in the same fund (journal_accounts.note_fund_lines), and the entry names the
     note among the records it ``settles``."""
-    note_amount = to_base(float(amount), checked_exchange_rate(conversion_rate), base_currency)
-    target_amount = to_base(float(amount), checked_exchange_rate(target_rate), base_currency)
+    note_amount = to_base(to_float(amount), checked_exchange_rate(conversion_rate), base_currency)
+    target_amount = to_base(to_float(amount), checked_exchange_rate(target_rate), base_currency)
     app_key = f"{kind}_apply_{note_id}:{payment_index}"
     settings = await current_settings(session, company_id)
     doc_account = await party_origin(session, company_id, doc_id, role, settings)
@@ -1932,6 +2776,7 @@ async def _create_for_note_application(session, *, company_id, user_id, doc_id: 
         metadata_={"trigger": f"{kind}.applied", "doc_id": doc_id, f"{kind}_id": note_id},
         extra={"settles": [note_id]},
     )
+    await settle_cash_basis(session, company_id, user_id, [doc_id, note_id], payment_date)
 
 
 def bill_line_kind(line: dict) -> str:
@@ -1962,19 +2807,16 @@ async def _post_po_receipt(session, *, company_id, user_id, po_id: str, receipt_
     currency) is what this receipt booked; the entry carries it, so the receipt's items
     are read from the receipt and not from the whole order."""
     currency = await company_currency(session, company_id)
-    rounded = {key: round_money(sum(by_line.values()), currency) for key, by_line in debits.items()}
-    total = sum(rounded.values(), _Dec(0))
+    rounded = {key: money_total(by_line.values(), currency) for key, by_line in debits.items()}
+    total = money_total(rounded.values())
     if total <= 0:
         return
     settings = await current_settings(session, company_id)
-    ap = await party_origin(session, company_id, po_id, R.PAYABLE, settings)
     roles = [k for k, amt in rounded.items() if amt and isinstance(k, AccountRole)]
-    acc = await resolve_many(session, company_id, [*roles, *([] if ap else [R.PAYABLE])])
-    entries = [_line(acc[k], k, debit=to_stored_float(amt)) if isinstance(k, AccountRole)
-               else _lot_line(settings, k, debit=to_stored_float(amt))
+    acc = await resolve_many(session, company_id, roles) if roles else {}
+    entries = [_line(acc[k], k, debit=amt) if isinstance(k, AccountRole) else _lot_line(settings, k, debit=amt)
                for k, amt in rounded.items() if amt]
-    entries.append(_origin_line(settings, ap, R.PAYABLE, credit=to_stored_float(total)) if ap
-                   else _line(acc[R.PAYABLE], R.PAYABLE, credit=to_stored_float(total)))
+    entries.append(await _payable_line(session, company_id, po_id, settings, credit=total))
     if funds_enabled(settings):
         order = await session.get(Projection, {"company_id": company_id, "entity_id": po_id})
         bases = [{n: cost for n, cost in by_line.items() if n is not None}
@@ -2019,9 +2861,9 @@ async def create_for_imported_document(
     invoice finalized in Celerp.
     """
     suffix = _IMPORTED_DOC_SUFFIX[doc_type]
-    gap = sum(to_decimal(e.get("debit")) for e in entries) - sum(to_decimal(e.get("credit")) for e in entries)
-    party = {"account": party_account, "debit": to_stored_float(max(-gap, _Dec(0))),
-             "credit": to_stored_float(max(gap, _Dec(0)))}
+    gap = money_total(e.get("debit") for e in entries) - money_total(e.get("credit") for e in entries)
+    party = {"account": party_account, "debit": max(-gap, _Dec(0)),
+             "credit": max(gap, _Dec(0))}
     if contact_id:
         party["contact"] = contact_id
     je_type = {"fin": "invoice.finalized", "bill": "po.converted_to_bill:0"}[suffix]
@@ -2070,14 +2912,9 @@ def _net_group(roles: tuple[str, ...]) -> tuple[str, ...]:
 
 async def _doc_receipt_jes(session, company_id, doc_id: str) -> list[Projection]:
     """The posted receipt entries of a document."""
-    prefix = f"je:auto:{doc_id}:rcv"
-    rows = (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id,
-        Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(prefix, autoescape=True),
-    ))).scalars().all()
-    return [row for row in rows if row.state.get("status") == "posted"
-            and (row.entity_id == prefix or row.entity_id.startswith(f"{prefix}:"))]
+    prefix = f"{_doc_je_prefix(doc_id)}rcv"
+    return [row for row in await _doc_auto_jes(session, company_id, doc_id, "rcv", posted=True)
+            if row.entity_id == prefix or row.entity_id.startswith(f"{prefix}:")]
 
 
 async def _doc_receipt_booked(session, company_id, doc_id: str, settings: dict) -> dict[tuple, _Dec]:
@@ -2086,8 +2923,25 @@ async def _doc_receipt_booked(session, company_id, doc_id: str, settings: dict) 
     for row in await _doc_receipt_jes(session, company_id, doc_id):
         for e in row.state.get("entries") or []:
             key = _net_key(settings, e)
-            net[key] = net.get(key, _Dec(0)) + to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0)
+            net[key] = money_total((net.get(key, _Dec(0)), money_net(e.get("debit"), e.get("credit"))))
     return net
+
+
+async def _posted_line_funds(session, company_id, doc_id: str) -> dict[int, str | None]:
+    """The fund each line of a document posted with (rule V): the fund of its posted automatic
+    entries' legs that name the line (fund_legs ``source_lines``, 1-based). A copy of those legs
+    carries that fund, whatever the document's lines say today. A line's fund is fixed once the
+    document posts, so its legs agree; a line they name on two funds (or on one and on none)
+    is refused (posting.fund.line_on_several), never settled by whichever entry is read last."""
+    funds: dict[int, set[str | None]] = {}
+    for row in await _doc_auto_jes(session, company_id, doc_id, posted=True):
+        for e in row.state.get("entries") or []:
+            for n in e.get("source_lines") or []:
+                funds.setdefault(n, set()).add(e.get("fund_id") or None)
+    for n, held in sorted(funds.items()):
+        if len(held) > 1:
+            raise refused(409, "posting.fund.line_on_several", line=n, document=doc_id)
+    return {n: next(iter(held)) for n, held in funds.items()}
 
 
 async def landed_role_for_line(session, company_id, li: dict) -> AccountRole | None:
@@ -2129,104 +2983,393 @@ async def landed_role_for_line(session, company_id, li: dict) -> AccountRole | N
     return role
 
 
-def _inventory_lines(settings: dict, total: _Dec, by_account: dict[str, float], currency: str, *,
+def _inventory_lines(settings: dict, total: _Dec, by_account: dict, currency: str, *,
                      debit: bool) -> list[dict]:
     """``total`` on the inventory accounts of the lots it belongs to, split in proportion
-    to ``by_account`` so the lines sum to ``total`` exactly."""
-    codes = sorted(code for code, v in by_account.items() if v > 0)
-    shares = allocate_pro_rata(total, [to_decimal(by_account[c]) for c in codes], currency)
-    return [_lot_line(settings, code, debit=to_stored_float(share) if debit else 0.0,
-                      credit=0.0 if debit else to_stored_float(share))
-            for code, share in zip(codes, shares) if share]
+    to ``by_account`` so the lines sum to ``total`` exactly. A key of ``by_account`` is an
+    account or (account, lot): the line of the second names its lot (_took_landed)."""
+    keys = sorted(key for key, v in by_account.items() if v > 0)
+    shares = allocate_pro_rata(total, [to_decimal(by_account[key]) for key in keys], currency)
+    return [{**_lot_line(settings, code, debit=share if debit else 0.0,
+                         credit=0.0 if debit else to_stored_float(share)), **_took_landed(None, lot)}
+            for (code, lot), share in zip((key if isinstance(key, tuple) else (key, None) for key in keys), shares)
+            if share]
+
+
+def _held_by_fund(lines, on, cell=lambda e: e.get("fund_id") or None) -> dict:
+    """What each fund (None for no fund) holds, debit less credit, on the posted ``lines`` that
+    ``on`` picks, the funds that hold nothing or less left out. ``cell`` tells the holdings
+    apart by something other than the fund alone (_landed_cell)."""
+    net: dict = {}
+    for e in lines:
+        if on(e):
+            fund = cell(e)
+            net[fund] = money_total((net.get(fund, _Dec(0)), money_net(e.get("debit"), e.get("credit"))))
+    return {fund: v for fund, v in sorted(net.items(), key=lambda kv: kv[0] or "") if v > 0}
+
+
+def _held_by_line(lines, on, gross: Mapping[int, _Dec], currency: str) -> dict[int, _Dec]:
+    """What each document line (numbered from 1) holds on the posted ``lines`` that ``on``
+    picks and that name their lines: a leg naming several is split over them as Change fund
+    would split it (fund_legs, by what the bill charged for each, ``gross``)."""
+    named = [e for e in lines if on(e) and e.get("source_lines")]
+    apart = fund_legs(named, [{n: gross.get(n, 0) for n in e["source_lines"]} for e in named],
+                      {n: str(n) for e in named for n in e["source_lines"]}, None, currency)
+    return {int(n): v for n, v in _held_by_fund(apart, lambda e: True).items()}
+
+
+def _side_by_funds(lines: list[dict], parts: list[tuple[str | None, _Dec, Mapping[int, _Dec] | None]],
+                   funds: Mapping[int, str | None], currency: str) -> list[dict]:
+    """``lines``, all on one side, written once per part of ``parts`` (fund, amount, the
+    document lines the part is for, numbered from 1, each with what it has of the part, 0
+    where one line has it all; the amounts adding up to the lines' total): each part's lines
+    add up to its amount and each line's parts to the line (split_on_weights, every part
+    taking after the ones before it). A part is written once per line it is for that posted
+    with its fund (``funds``, _posted_line_funds; line_legs), so Change fund carries each
+    line's share with that line and not with another line of the fund; a fund none of
+    them posted with (it gave for another fund's line, or the part is for no line) names
+    every line that posted with it. A part whose lines are None is one the books hold for
+    no line they name (_as_booked): it is written on its fund and names none, so it stays
+    where it was booked whatever fund a line of the document takes later. Such a part also
+    carries the marks of the cell it is (the goods that took it), written on each of its lines."""
+    def carried(line: dict, fund, behind, marks=(), **amount) -> list[dict]:
+        leg = {**line, **amount, **({"fund_id": fund} if fund else {}), **dict(marks)}
+        if behind is None:
+            return [leg]
+        of_fund = sorted(n for n, f in funds.items() if f == fund)
+        return line_legs(leg, {n: behind[n] for n in of_fund if n in behind} or dict.fromkeys(of_fund, 0), currency)
+
+    side = "debit" if any(line.get("debit") for line in lines) else "credit"
+    weights = {i: to_decimal(line[side]) for i, line in enumerate(lines) if line.get(side)}
+    out, taken = [], _Dec(0)
+    for fund, amount, behind, *marks in parts:
+        out += [leg for i, share in split_on_weights(weights, amount, currency, taken) if share
+                for leg in carried(lines[i], fund, behind, *marks, **{side: to_stored_float(share)})]
+        taken += amount
+    return out
+
+
+def _took_landed(index: int | None, lot: str | None = None) -> dict:
+    """The marks on a line that carries landed cost: the bill line ``index`` whose goods took
+    it and the ``lot`` its receipt put it on (None for either: no such mark)."""
+    return {**({} if index is None else {"goods_lines": [index + 1]}), **({"goods_lot": lot} if lot else {})}
 
 
 _LANDED_ROLES = frozenset(role.value for role in LANDED_ROLE_BY_KIND.values())
+
+
+def landed_cap_id(doc_id: str, receipt: str) -> str:
+    """The id of the entry that capitalised a bill's landed cost on its receipt ``receipt``
+    (the receipt's key)."""
+    return f"je:auto:{doc_id}:landed-cap:{receipt}"
+
+
+async def _posted_landed_caps(session, company_id, doc_id: str) -> list[Projection]:
+    """The posted entries that capitalised a bill's landed cost from clearing on its receipts."""
+    return await _doc_auto_jes(session, company_id, doc_id, "landed-cap:", posted=True)
+
+
+def _on_landed_roles(rows, sign: int, settings: dict) -> dict[str, dict[str, _Dec]]:
+    """Per landed-cost role, what ``rows`` put on each clearing account (debit less credit,
+    times ``sign``)."""
+    held: dict[str, dict[str, _Dec]] = {}
+    for row in rows:
+        for e in row.state.get("entries") or []:
+            amount = sign * (money_net(e.get("debit"), e.get("credit")))
+            for role in _LANDED_ROLES.intersection(line_roles(settings, e)):
+                on_role = held.setdefault(role, {})
+                on_role[e["account"]] = money_total((on_role.get(e["account"], _Dec(0)), amount))
+    return held
+
+
+async def _posted_bill_entry(session, company_id, doc_id: str) -> Projection | None:
+    """The bill's entry standing now, whichever generation it is (current_entry), if posted."""
+    bill = await session.get(Projection, {"company_id": company_id, "entity_id": await current_entry(
+        session, company_id, f"je:auto:{doc_id}:bill")})
+    return bill if bill is not None and (bill.state or {}).get("status") == "posted" else None
 
 
 async def landed_clearing(session, company_id, doc_id: str, settings: dict) -> dict[str, dict[str, _Dec]]:
     """Per landed-cost role, the clearing accounts a bill's charges sit in and how much
     is on each, read off the bill's own entry; for a bill received before it was
     finalized, off what its receipts drew from clearing."""
-    bill = await session.get(Projection, {"company_id": company_id, "entity_id": f"je:auto:{doc_id}:bill"})
-    if bill is not None and (bill.state or {}).get("status") == "posted":
-        rows, sign = [bill], 1
-    else:
-        rows = [row for row in (await session.execute(_select(Projection).where(
-            Projection.company_id == company_id,
-            Projection.entity_type == "journal_entry",
-            Projection.entity_id.startswith(f"je:auto:{doc_id}:landed-cap:", autoescape=True),
-        ))).scalars().all() if row.state.get("status") == "posted"]
-        sign = -1
-    held: dict[str, dict[str, _Dec]] = {}
-    for row in rows:
-        for e in row.state.get("entries") or []:
-            amount = sign * (to_decimal(e.get("debit") or 0) - to_decimal(e.get("credit") or 0))
-            for role in _LANDED_ROLES.intersection(line_roles(settings, e)):
-                on_role = held.setdefault(role, {})
-                on_role[e["account"]] = on_role.get(e["account"], _Dec(0)) + amount
-    return held
+    if (bill := await _posted_bill_entry(session, company_id, doc_id)) is not None:
+        return _on_landed_roles([bill], 1, settings)
+    return _on_landed_roles(await _posted_landed_caps(session, company_id, doc_id), -1, settings)
 
 
-async def _clearing_lines(session, company_id, doc_id: str, settings: dict, amounts: dict[str, _Dec],
-                          currency: str, *, debit: bool) -> list[dict]:
-    """Each kind of landed cost in ``amounts`` on the clearing account the bill parked
-    it in, split by what the bill put on each where it used more than one. A charge the
-    bill has not recognized yet draws on the kind's current clearing account."""
-    held = await landed_clearing(session, company_id, doc_id, settings)
+async def _held_of_charge(session, company_id, doc_id: str, settings: dict
+                          ) -> tuple[Projection | None, dict[str, dict[str, _Dec]]]:
+    """The bill's posted entry standing now (None before it is posted) and, per landed-cost
+    role, what each clearing account holds of its charge: what that entry parked less what
+    the bill's posted receipts drew, under whichever release they were posted. Before the
+    entry is posted, what the receipts drew (landed_clearing)."""
+    bill = await _posted_bill_entry(session, company_id, doc_id)
+    if bill is None:
+        return None, await landed_clearing(session, company_id, doc_id, settings)
+    held = _on_landed_roles([bill], 1, settings)
+    for role, drawn in _on_landed_roles(await _posted_landed_caps(session, company_id, doc_id), 1,
+                                        settings).items():
+        on_role = held.setdefault(role, {})
+        for code, v in drawn.items():
+            on_role[code] = money_total((on_role.get(code, _Dec(0)), v))
+    return bill, held
+
+
+async def landed_left(session, company_id, doc_id: str, allocation: dict[int, dict[str, _Dec]]) -> dict[str, _Dec]:
+    """Per kind of landed cost, what is left of a bill's charge to capitalise: what its standing
+    entry parked on clearing less what its posted receipts drew (_held_of_charge), the persisted
+    figures, never a share worked out again. Before the entry is posted, the charge is what
+    the bill allocates to its lines (``allocation``) less what its receipts drew."""
+    bill, held = await _held_of_charge(session, company_id, doc_id, await current_settings(session, company_id))
+    on = {kind: money_total(held.get(role.value, {}).values()) for kind, role in LANDED_ROLE_BY_KIND.items()}
+    if bill is not None:
+        return on
+    return {kind: money_total([*(kinds.get(kind) for kinds in allocation.values()), -on[kind]])
+            for kind in LANDED_ROLE_BY_KIND}
+
+
+async def _clearing_lines(session, company_id, doc_id: str, settings: dict,
+                          drawn: Mapping[int | None, Mapping[str, _Dec]], currency: str
+                          ) -> list[tuple[int | None, dict]]:
+    """Each kind of landed cost in ``drawn`` (bill line index, None for no line -> kind ->
+    amount) taken off the clearing account the bill parked it in, each credit with the bill
+    line that drew it (None where no one line did). Once the bill is posted, a
+    draw is weighed by what each of its clearing accounts still holds of the bill's charge
+    (_held_of_charge), and a draw beyond that is refused by name
+    (landed.err_clearing_overdrawn): so the receipt that takes the last of a charge empties
+    each account exactly, however the goods were split. Where funds are on, each line's draw
+    comes off the fund the line posted with (_posted_line_funds), as far as that fund still
+    holds the charge (_held_by_fund), never off another line's fund because both parked theirs
+    on the same account, and each credit names one line: the line that drew it as far as that
+    line parked the charge there and, beyond that, each of the fund's other lines whose parked
+    charge it takes, by what that line still holds (_held_by_line), so every line keeps the
+    amount its own goods took however many lines one receipt took together, and Change fund
+    moves each line's parked charge and what drew it together; what a fund no longer holds
+    (a charge part drawn under an earlier
+    release, or a rounding unit) comes off the funds that still hold it, by what each has left,
+    so the last draw empties each fund too. A charge the bill has not recognized yet draws on
+    the kind's current clearing account, with no fund."""
+    amounts: dict[str, _Dec] = {}
+    for kinds in drawn.values():
+        for kind, amt in kinds.items():
+            amounts[kind] = money_total((amounts.get(kind, _Dec(0)), amt))
+    bill, held = await _held_of_charge(session, company_id, doc_id, settings)
     parked = {kind: {c: v for c, v in held.get(LANDED_ROLE_BY_KIND[kind].value, {}).items() if v > 0}
               for kind, amt in amounts.items() if amt}
+    if bill is not None:
+        for kind, codes in parked.items():
+            if amounts[kind] > (left := money_total(codes.values())):
+                raise refused(422, "landed.err_clearing_overdrawn",
+                              kind=catalog_refusal(f"posting.role.landed_{kind}"),
+                              amount=money_text(amounts[kind], currency), left=money_text(left, currency))
     unheld = [LANDED_ROLE_BY_KIND[kind] for kind, codes in parked.items() if not codes]
     acc = await resolve_many(session, company_id, unheld) if unheld else {}
+    funded = funds_enabled(settings) and bill is not None
+    posted = entry_lines([bill, *await _posted_landed_caps(session, company_id, doc_id)]) if funded else []
+    funds = await _posted_line_funds(session, company_id, doc_id) if funded else {}
+    doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id}) if funded else None
+    gross = line_gross(doc.state) if doc is not None else {}
     lines = []
     for kind, codes in parked.items():
         role = LANDED_ROLE_BY_KIND[kind]
         codes = codes or {acc[role]: _Dec(1)}
         order = sorted(codes)
-        for code, share in zip(order, allocate_pro_rata(amounts[kind], [codes[c] for c in order], currency)):
-            if share:
-                amount = to_stored_float(share)
-                lines.append(_line(code, role, debit=amount if debit else 0.0, credit=0.0 if debit else amount))
+        if not funded:
+            lines += [(None, _line(code, role, credit=to_stored_float(share))) for code, share in
+                      zip(order, allocate_pro_rata(amounts[kind], [codes[c] for c in order], currency)) if share]
+            continue
+        cells = {code: _held_by_fund(posted, lambda e, code=code: _net_key(settings, e)[0] == code) for code in order}
+        room: dict[str | None, _Dec] = {}
+        for on_code in cells.values():
+            for fund, v in on_code.items():
+                room[fund] = money_total((room.get(fund, _Dec(0)), v))
+        fund_of = {n: funds.get(n + 1) if n is not None else None for n in drawn}
+        wants: dict[str | None, _Dec] = {}
+        # What each line still has to draw, the lines before no line.
+        owed = {n: kinds[kind] for n, kinds in sorted(drawn.items(), key=lambda kv: (kv[0] is None, kv[0] or 0))
+                if kinds.get(kind)}
+        for n, amount in owed.items():
+            wants[fund_of[n]] = money_total((wants.get(fund_of[n], _Dec(0)), amount))
+        take = {fund: min(wants.get(fund, _Dec(0)), left) for fund, left in room.items()}
+        spare = {fund: left - take[fund] for fund, left in room.items() if left > take[fund]}
+        for fund, share in split_on_weights(spare, amounts[kind] - money_total(take.values()), currency):
+            take[fund] = money_total((take[fund], share))
+        # Per account and fund: what is given there, and what each line still holds of it.
+        given = [[code, fund, share, _held_by_line(
+                      posted, lambda e, at=(code, fund): _net_key(settings, e)[::2] == at, gross, currency)]
+                 for fund, amount in sorted(take.items(), key=lambda kv: kv[0] or "")
+                 for code, share in split_on_weights(
+                     {code: by[fund] for code, by in cells.items() if fund in by}, amount, currency)]
+        credits: dict[tuple, _Dec] = {}
+
+        def credit(cell: list, n: int | None, named: int | None, part: _Dec) -> None:
+            """``part`` of ``cell`` drawn by line ``n`` off what line ``named`` parked there."""
+            if part > 0:
+                key = (n, cell[0], cell[1], named)
+                credits[key] = money_total((credits.get(key, _Dec(0)), part))
+                owed[n] = money_net(owed[n], part)
+                cell[2] = money_net(cell[2], part)
+                if named in cell[3]:
+                    cell[3][named] = money_net(cell[3][named], part)
+
+        for cell in given:  # each line first takes what it parked itself, in its own fund
+            for n in owed:
+                if n is not None and fund_of[n] == cell[1]:
+                    credit(cell, n, n + 1, min(owed[n], cell[2], cell[3].get(n + 1, _Dec(0))))
+        for cell in given:  # then the rest of its fund, then what another fund gives for it
+            for n in sorted(owed, key=lambda n: fund_of[n] != cell[1]):
+                for named in sorted(cell[3], key=lambda m: (m - 1 in owed, m)):
+                    credit(cell, n, named, min(owed[n], cell[2], cell[3][named]))
+                credit(cell, n, n + 1 if n is not None and fund_of[n] == cell[1] else None, min(owed[n], cell[2]))
+        for (n, code, fund, named), part in credits.items():
+            lines += [(n, line) for line in _side_by_funds(
+                [_line(code, role, credit=to_stored_float(part))],
+                [(fund, part, {} if named is None else {named: 0})], funds, currency)]
     return lines
 
 
+def _on_lot(settings: dict, e: Mapping) -> bool:
+    """Whether a line of an entry that moves a bill's landed cost stands on a lot's inventory
+    account: such an entry posts every other line for a role (clearing, shrinkage, cost of
+    sales) and a lot's line for inventory or, on an account that never served it, for none
+    (_lot_line)."""
+    return set(line_roles(settings, e)) <= set(_LOT_ROLES)
+
+
+def _as_booked(cell: tuple[str, int, str, tuple[int, ...]], amount: _Dec) -> tuple:
+    """A part of _side_by_funds for ``amount`` of the landed cost a posted line holds as
+    ``cell`` (_landed_cell), written as that cell and no other, so what is read of a cell is
+    what is taken off it: in its fund, for the document lines it names, or for none where it
+    names none (booked before the lines that paid were recorded), never for lines taken from
+    the funds the document's lines carry now, and with the goods that took it (_took_landed)."""
+    lot, index, fund, named = cell
+    return (fund or None, amount, dict.fromkeys(named, 0) if named else None,
+            _took_landed(index - 1 if index else None, lot))
+
+
+def _landed_cell(e: Mapping) -> tuple[str, int, str, tuple[int, ...]]:
+    """Whose landed cost a stock line of a bill's capitalisation holds, as that entry booked
+    it: the lot its receipt put it on (``goods_lot``, "" where the entry names none: booked by
+    a release that kept no such record), the document line whose goods took it (``goods_lines``,
+    0 where the entry names none), the fund that paid for it ("" for no fund) and the lines
+    that paid (``source_lines``)."""
+    return (e.get("goods_lot") or "", (e.get("goods_lines") or [0])[0], e.get("fund_id") or "",
+            tuple(e.get("source_lines") or ()))
+
+
+async def _landed_on_lots(session, company_id, doc_id: str, settings: dict, **apart) -> dict:
+    """What each fund holds on inventory accounts of the landed cost a bill's receipts
+    capitalised: what those entries put there less what its goods sent back took off again
+    (``cell=_landed_cell``: the same told apart by the goods that took it and who paid)."""
+    rows = [*await _posted_landed_caps(session, company_id, doc_id),
+            *await _landed_returns(session, company_id, doc_id)]
+    return _held_by_fund(entry_lines(rows), lambda e: _on_lot(settings, e), **apart)
+
+
+async def _landed_returns(session, company_id, doc_id: str) -> list[Projection]:
+    """The posted entries by which a bill's goods sent back took landed cost off its lots and
+    its standing capitalisation still answers for: those of the returns made since its
+    capitalisation was last reversed (void_landed_capitalisation). That reversal took every
+    lot's landed cost off stock and brought back what the returns before it had expensed, so
+    those are settled and take nothing off what a later receipt capitalises. A return and a
+    reversal are placed by when the entry first made for them was entered: an entry written
+    again in its place (Change fund, a void undone) is the same return or reversal
+    (_without_restores)."""
+    from celerp.events.types import EventType
+    from celerp.models.ledger import LedgerEntry
+
+    returns = await _doc_auto_jes(session, company_id, doc_id, "landed-rtn:", posted=True)
+    reversals = await _doc_auto_jes(session, company_id, doc_id, "landed-left:", posted=True)
+    if not (returns and reversals):
+        return returns
+    first = {row.entity_id: _without_restores(row.entity_id) for row in (*returns, *reversals)}
+    entered = dict((await session.execute(_select(LedgerEntry.entity_id, func.min(LedgerEntry.id)).where(
+        LedgerEntry.company_id == company_id,
+        LedgerEntry.entity_id.in_(sorted(set(first.values()))),
+        LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED,
+    ).group_by(LedgerEntry.entity_id))).all())
+    reversed_at = max(entered[first[row.entity_id]] for row in reversals)
+    return [row for row in returns if entered[first[row.entity_id]] > reversed_at]
+
+
 async def create_for_landed_capitalisation(
-    session, *, company_id, user_id, doc_id: str, landed_by_kind: dict[str, float],
-    landed_by_account: dict[str, float], receive_suffix: str,
-    expensed: dict[AccountRole, float] | None = None,
+    session, *, company_id, user_id, doc_id: str, landed_by_line: dict[int | None, dict[str, float]],
+    kept_by_line: dict[int | None, dict[str, float]], receive_suffix: str,
+    expensed: dict[int | None, dict[AccountRole, float]] | None = None,
 ) -> None:
     """Capitalise received landed cost from the clearing accounts into goods inventory on receipt:
-    Dr the receiving lots' inventory accounts (``landed_by_account``) / Cr the clearing account
-    the bill parked each kind in. Balances by construction. The share of goods already gone when
-    the bill is finalized after they came in is expensed instead, per role in ``expensed``.
+    Dr the receiving lots' inventory accounts (``kept_by_line``: per bill line, by (account,
+    lot that took it)) / Cr the clearing account
+    the bill parked each kind in (``landed_by_line``). Balances by construction. The share of
+    goods already gone when the bill is finalized after they came in is expensed instead, per
+    role in ``expensed``. Each of the three is told per bill line (its index, None for no line).
 
     The bill posting (create_for_bill_conversion) parks freight/insurance/duty/non-recoverable-VAT in
     the clearing accounts; this draws the received portion down into inventory so that COGS, which
     relieves the item's full cost_total (base + landed), reconciles against the same account.
-    Dated today in the company's timezone (entry_day).
+    Dated today in the company's timezone (entry_day). Where funds are on, each line's cost
+    keeps the fund the line posted with: the clearing accounts give it up in that fund
+    (_clearing_lines) and that line's lots and expense take it on in the same fund; what another
+    fund gave for a line (_clearing_lines) that line's debits take on in the fund that gave it
+    (_side_by_funds), each naming the line that paid in ``source_lines``, the line whose
+    goods took it in ``goods_lines`` and the lot it went onto in ``goods_lot``: the record
+    every later movement of that cost reads (_landed_cell).
     """
     currency = await company_currency(session, company_id)
-    credits = {kind: round_money(amt or 0, currency) for kind, amt in landed_by_kind.items()}
-    total = sum(credits.values(), _Dec(0))  # the debit is the sum of the rounded credits
-    if total <= 0:
+    credits = {n: {kind: round_money(amt or 0, currency) for kind, amt in kinds.items()}
+               for n, kinds in landed_by_line.items()}
+    if money_total(v for kinds in credits.values() for v in kinds.values()) <= 0:
         return
     settings = await current_settings(session, company_id)
-    spent = {role: round_money(amount, currency) for role, amount in (expensed or {}).items()}
-    spent = {role: amount for role, amount in spent.items() if amount}
-    held = total - sum(spent.values(), _Dec(0))
-    if spent and not any(v > 0 for v in landed_by_account.values()):
-        # Nothing left on hand: the unit of rounding goes with what was expensed.
-        largest = max(spent, key=lambda r: (spent[r], r.value))
-        spent[largest] += held
-        held = _Dec(0)
-    acc = await resolve_many(session, company_id, list(spent)) if spent else {}
-    entries = [*(_inventory_lines(settings, held, landed_by_account, currency, debit=True) if held else []),
-               *(_line(acc[role], role, debit=to_stored_float(amount)) for role, amount in sorted(spent.items())),
-               *await _clearing_lines(session, company_id, doc_id, settings, credits, currency, debit=False)]
+    expensed = expensed or {}
+    roles = sorted({role for by in expensed.values() for role, amount in by.items() if amount}, key=lambda r: r.value)
+    acc = await resolve_many(session, company_id, roles) if roles else {}
+
+    def landed_debits(lines) -> list[dict]:
+        """What the bill lines ``lines`` drew, on their lots' accounts and their expense."""
+        def over(by_line: dict) -> dict:
+            out: dict = {}
+            for n in lines:
+                for key, amount in (by_line.get(n) or {}).items():
+                    out[key] = money_total((out.get(key, _Dec(0)), amount))
+            return out
+
+        total = money_total(over(credits).values())  # the debit is the sum of the rounded credits
+        kept = over(kept_by_line)
+        spent = {role: share for role, amount in over(expensed).items() if (share := round_money(amount, currency))}
+        held = total - money_total(spent.values())
+        if spent and not any(v > 0 for v in kept.values()):
+            # Nothing left on hand: the unit of rounding goes with what was expensed.
+            largest = max(spent, key=lambda r: (spent[r], r.value))
+            spent[largest] = money_total((spent[largest], held))
+        return [*(_inventory_lines(settings, held, kept, currency, debit=True) if held else []),
+                *(_line(acc[role], role, debit=amount) for role, amount in sorted(spent.items()))]
+
+    every = sorted({*credits, *kept_by_line, *expensed}, key=lambda n: (n is None, n or 0))
+    drawn = await _clearing_lines(session, company_id, doc_id, settings, credits, currency)
+    entries = landed_debits(every)
+    if any("source_lines" in line for _, line in drawn):
+        funds = await _posted_line_funds(session, company_id, doc_id)
+        # Each debit names the line the clearing credit it takes on names.
+        gave: dict[int | None, dict[tuple, _Dec]] = {}
+        for n, line in drawn:
+            source = (line.get("fund_id") or None, tuple(line["source_lines"]))
+            gave.setdefault(n, {})[source] = money_total((gave.setdefault(n, {}).get(source, _Dec(0)), line["credit"]))
+        parts = {n: [(fund, amount, dict.fromkeys(named, 0)) for (fund, named), amount in
+                     sorted(by.items(), key=lambda kv: (kv[0][0] or "", kv[0][1]))] for n, by in gave.items()}
+        # Each line's lots and expense take on what that line drew, as its credits name it. A
+        # lot's line no line paid for names none, the cell what takes it off again writes
+        # (_as_booked): on a stock account an empty list says nothing more (for_no_line).
+        entries = [{**{k: v for k, v in line.items() if k != "source_lines" or v or not _on_lot(settings, line)},
+                    **_took_landed(n)} for n in every if n in parts
+                   for line in _side_by_funds(landed_debits([n]), parts[n], funds, currency)]
+    entries += [line for _, line in drawn]
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
         user_id=user_id,
-        je_id=f"je:auto:{doc_id}:landed-cap:{receive_suffix}", record_id=doc_id,
+        je_id=landed_cap_id(doc_id, receive_suffix), record_id=doc_id,
         idem_create=je_idempotency_key(doc_id, f"landed.cap:{receive_suffix}", "c"),
         idem_posted=je_idempotency_key(doc_id, f"landed.cap:{receive_suffix}", "p"),
         memo=f"Auto JE for {doc_id} landed-cost capitalisation",
@@ -2236,18 +3379,22 @@ async def create_for_landed_capitalisation(
     )
 
 
-def _bill_debit_parts(doc: dict) -> list[tuple[int | AccountRole, _Dec]]:
+def _bill_debit_parts(doc: dict) -> list[tuple[int | AccountRole | str, _Dec]]:
     """What a bill's entry debits, in the document's currency: each line it charges for (by
-    line index) at its amount less its share of the discount, the tax, and the shipping."""
+    line index) at its amount less its share of the discount, the tax (on the input tax role,
+    the pending input tax role for a cash-basis code, or the account a code names for itself),
+    and the shipping."""
     currency = doc.get("currency", "USD")
-    parts: list[tuple[int | AccountRole, _Dec]] = [
+    parts: list[tuple[int | AccountRole | str, _Dec]] = [
         (index, line_total - discount)
         for index, (line_total, discount, _tax) in enumerate(bill_line_charges(doc)) if line_total > 0]
     # Input VAT: debit the EFFECTIVE tax that create_doc rolled into `total` (line `taxes[].amount`
     # + doc_taxes), not a per-line `tax_rate` the structured-tax create path never sets.
+    # A cash-basis code's tax waits on the pending input tax role, and a code naming its own
+    # account (a perception paid) is debited there (_tax_by_target).
     tax_d = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if doc.get("line_items") else _Dec(0)
     if tax_d > 0:
-        parts.append((R.TAX_INPUT, tax_d))
+        parts += [(target or R.TAX_INPUT, a) for target, a in tax_parts(doc, R.TAX_INPUT_PENDING, tax_d)]
     # Doc-level shipping on a bill is inbound freight: debit the freight clearing account.
     shipping_d = round_money(doc.get("shipping", 0) or 0, currency)
     if shipping_d > 0:
@@ -2255,16 +3402,19 @@ def _bill_debit_parts(doc: dict) -> list[tuple[int | AccountRole, _Dec]]:
     return parts
 
 
-def _base_debits(parts: list[tuple[object, _Dec]], base_total: float, rate, base_currency: str) -> list[_Dec]:
-    """AP is the bill total in base; the debits are converted one by one, and the unit of
-    rounding that conversion can leave goes to the largest goods line (a line index) so the
-    entry balances. Input VAT and freight are booked exactly as converted: VAT is reclaimed
-    at that figure and freight clearing must empty to the cent. Only a bill with no goods
-    line puts it on its largest debit."""
-    debits = [to_decimal(to_base(to_stored_float(a), rate, base_currency)) for _, a in parts]
+def _base_debits(doc: dict, parts: list[tuple[object, _Dec]], base_total: float, rate,
+                 base_currency: str) -> list[_Dec]:
+    """AP is the bill total in base. The tax parts are the bill's tax in base (tax_in_base, as
+    its return and a cash-basis release read it); every other debit is converted on its own,
+    and the unit of rounding that leaves goes to the largest goods line (a line index) so the
+    entry balances. Freight is booked exactly as converted, so freight clearing empties to the
+    cent. Only a bill with no goods line puts it on its largest debit."""
+    taxes = {target or R.TAX_INPUT: a for target, a in tax_in_base(doc, R.TAX_INPUT_PENDING, base_currency)}
+    debits = [taxes[part] if not isinstance(part, int) and part in taxes
+              else to_decimal(to_base(to_stored_float(a), rate, base_currency)) for part, a in parts]
     goods = [i for i, (part, _) in enumerate(parts) if isinstance(part, int)] or range(len(debits))
     largest = max(goods, key=lambda i: debits[i])
-    debits[largest] += to_decimal(base_total) - sum(debits, _Dec(0))
+    debits[largest] = money_total((debits[largest], to_decimal(base_total) - money_total(debits)))
     return debits
 
 
@@ -2276,36 +3426,67 @@ def bill_line_base(doc: dict, base_currency: str) -> dict[int, _Dec]:
         return {}
     rate = require_doc_rate(doc, base_currency)
     total_d = round_money(doc.get("total", 0) or 0, doc.get("currency", "USD"))
-    if sum((a for _, a in parts), _Dec(0)) == total_d:
-        debits = _base_debits(parts, to_base(to_stored_float(total_d), rate, base_currency), rate, base_currency)
+    if money_total(a for _, a in parts) == total_d:
+        debits = _base_debits(doc, parts, to_base(to_stored_float(total_d), rate, base_currency), rate, base_currency)
     else:  # a bill that does not add up is refused at finalize; each line converts on its own
         debits = [to_decimal(to_base(to_stored_float(a), rate, base_currency)) for _, a in parts]
     return {part: d for (part, _), d in zip(parts, debits) if isinstance(part, int)}
 
 
-def bill_line_charges(doc: dict) -> list[tuple[_Dec, _Dec, _Dec]]:
+def bill_line_charges(doc: dict, kept: Callable[[dict], bool] | None = None) -> list[tuple[_Dec, _Dec, _Dec]]:
     """Per document line, what a bill charged for it in the document's currency: the line's
     amount, its share of the bill's discount and the tax on it. The discount is shared over
     the lines in proportion to their amounts, as the bill's entry books it
     (create_for_bill_conversion). Each line carries the tax computed on it, and tax the bill
     computed on its total is shared over the lines in proportion to what they cost after
-    the discount."""
+    the discount. A line below 0 (a document allowance stated as its own line, in its VAT group)
+    is part of the discount and keeps no tax: what its taxes take off goes to the lines charging
+    the same tax (code and rate), in proportion to what that tax charges them, so each tax's sum
+    stays and no line's tax goes below 0. With ``kept`` the tax is only what the charged codes it keeps charge (such as
+    cash_basis_charged: the part the bill booked as pending, _tax_by_target), shared the same way."""
     currency = doc.get("currency", "USD")
     items = doc.get("line_items") or []
-    gross = [max(require_line_amount(li, currency), _Dec(0)) for li in items]
-    goods = sum(gross, _Dec(0))
+    amounts = [require_line_amount(li, currency) for li in items]
+    gross = [max(amount, _Dec(0)) for amount in amounts]
+    goods = money_total(gross)
     tax = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if items else _Dec(0)
     discount = (goods + tax + round_money(doc.get("shipping", 0) or 0, currency)
                 - round_money(doc.get("total", 0) or 0, currency))
     discounts = (allocate_pro_rata(discount, gross, currency) if 0 < discount <= goods
                  else [_Dec(0)] * len(items))
-    taxes = [round_money(sum((to_decimal(t.get("amount") or 0) for t in tax_entries(li.get("taxes"))), _Dec(0)), currency)
-             for li in items]
+
+    def counted(t: dict) -> bool:
+        return charged(t) and (kept is None or kept(t))
+    if kept is not None and items:
+        tax = round_money(money_total(t.get("amount") or 0 for taxes in doc_tax_lists(doc)
+                                      for t in tax_entries(taxes) if counted(t)), currency)
+    held: list[dict[tuple, _Dec]] = []
+    for li in items:
+        by_tax: dict[tuple, _Dec] = {}
+        for t in tax_entries(li.get("taxes")):
+            if counted(t):
+                key = (t.get("code_id") or t.get("code"), to_decimal(t.get("rate") or 0))
+                by_tax[key] = money_total((by_tax.get(key, _Dec(0)), to_decimal(t.get("amount") or 0)))
+        held.append(by_tax)
+    for n, amount in enumerate(amounts):
+        for key, tax_off in (held[n].items() if amount < 0 else ()):
+            into = [m for m in range(len(items)) if gross[m] > 0 and held[m].get(key)]
+            if into:
+                for m, share in zip(into, allocate_pro_rata(tax_off, [abs(held[m][key]) for m in into], currency)):
+                    held[m][key] = money_total((held[m][key], share))
+                held[n][key] = _Dec(0)
+    taxes = [round_money(money_total(by_tax.values()), currency) for by_tax in held]
     net = [g - d for g, d in zip(gross, discounts)]
-    rest = tax - sum(taxes, _Dec(0))
-    if rest and sum(net, _Dec(0)) > 0:
+    rest = tax - money_total(taxes)
+    if rest and money_total(net) > 0:
         taxes = [t + share for t, share in zip(taxes, allocate_pro_rata(rest, net, currency))]
     return list(zip(gross, discounts, taxes))
+
+
+def line_gross(doc: dict) -> dict[int, _Dec]:
+    """Per document line (numbered from 1), the amount a bill charged for it (bill_line_charges):
+    the shares by which Change fund splits a posted leg that several lines stand behind."""
+    return {n: amount for n, (amount, _, _) in enumerate(bill_line_charges(doc), 1)}
 
 
 async def _sum_lines(session, company_id, prefix: str, settings: dict, sides: dict[str, str]) -> dict[str, _Dec]:
@@ -2321,55 +3502,79 @@ async def _sum_lines(session, company_id, prefix: str, settings: dict, sides: di
             continue
         for e in row.state.get("entries") or []:
             for role in set(sides).intersection(line_roles(settings, e)):
-                out[role] += to_decimal(e.get(sides[role]) or 0)
+                out[role] = money_total((out[role], to_decimal(e.get(sides[role]) or 0)))
     return out
 
 
-@dataclass(frozen=True)
-class Restatements:
-    """What changes in a lot's value booked while it was on hand (lot_origin.book_value_change):
-    the increases (``raised``) and decreases (``lowered``), and the part of each that corrected
-    what the stock cost, booked to retained earnings rather than stock gains or shrinkage."""
-
-    raised: _Dec
-    lowered: _Dec
-    raised_retained: _Dec
-    lowered_retained: _Dec
+# What a lot's value changes booked while it was on hand put on each role and account: an increase
+# credits stock gains, a decrease debits stock shrinkage, and a correction to what the stock cost
+# credits or debits retained earnings (lot_origin.book_value_change).
+_RESTATED_SIDES = ((R.STOCK_GAIN, "credit", True), (R.STOCK_SHRINKAGE, "debit", False),
+                   (R.RETAINED_EARNINGS, "credit", True), (R.RETAINED_EARNINGS, "debit", False))
 
 
-async def lot_restatements(session, company_id, lot_id: str) -> Restatements:
-    """What changes in a lot's value booked while it was on hand (Restatements)."""
+async def lot_restatements(session, company_id, lot_id: str) -> tuple[dict[tuple[AccountRole, str], _Dec],
+                                                                       dict[tuple[AccountRole, str], _Dec]]:
+    """What changes in a lot's value booked while it was on hand (_RESTATED_SIDES), per role and
+    account they were booked on: the increases and the decreases."""
     settings = await current_settings(session, company_id)
-    prefix, retained = f"je:auto:{lot_id}:value-changed:", R.RETAINED_EARNINGS.value
-    got = await _sum_lines(session, company_id, prefix, settings,
-                           {R.STOCK_GAIN.value: "credit", R.STOCK_SHRINKAGE.value: "debit", retained: "credit"})
-    debited = (await _sum_lines(session, company_id, prefix, settings, {retained: "debit"}))[retained]
-    return Restatements(raised=got[R.STOCK_GAIN.value] + got[retained], lowered=got[R.STOCK_SHRINKAGE.value] + debited,
-                        raised_retained=got[retained], lowered_retained=debited)
+    raised: dict[tuple[AccountRole, str], _Dec] = {}
+    lowered: dict[tuple[AccountRole, str], _Dec] = {}
+    for e in entry_lines(await _doc_auto_jes(session, company_id, lot_id, "value-changed:", posted=True)):
+        code, roles, _ = _net_key(settings, e)
+        for role, side, up in _RESTATED_SIDES:
+            amount = to_decimal(e.get(side) or 0)
+            if str(role) in roles and amount:
+                booked = raised if up else lowered
+                booked[role, code] = money_total((booked.get((role, code), _Dec(0)), amount))
+    return dict(sorted(raised.items())), dict(sorted(lowered.items()))
 
 
 @dataclass(frozen=True)
 class BillOwed:
-    """What a bill owes, for taking returns off it: its total in its own currency and in the
-    company's (``base``, what it put on accounts payable), and what earlier returns already
-    took off it in its own currency."""
+    """What a bill owes, for taking returns off it. In its own currency: its ``total``, the
+    tax ``withheld`` on it, what it owes (``whole``, doc_balance.amount_due) and what earlier
+    returns already took off that (``credited``). In the company's: what it put on accounts
+    payable (``base``) and on withheld tax payable (``withheld_base``)."""
 
+    currency: str
+    total: _Dec
+    withheld: _Dec
     whole: _Dec
     base: _Dec
+    withheld_base: _Dec
     credited: _Dec
+
+    @classmethod
+    def of(cls, state: dict, rate, base_currency: str) -> "BillOwed":
+        currency = str(state.get("currency") or base_currency)
+        total = round_money(state.get("total", 0) or 0, currency)
+        withheld = round_money(state.get("withheld") or 0, currency)
+        kept = to_decimal(to_base(withheld, rate, base_currency))
+        return cls(currency=currency, total=total, withheld=withheld, whole=total - withheld,
+                   base=to_decimal(to_base(total, rate, base_currency)) - kept, withheld_base=kept,
+                   credited=to_decimal(state.get("returned_credit") or 0))
+
+    def kept(self, charged: _Dec) -> _Dec:
+        """The tax withheld on ``charged`` of the bill's total, in its own currency: the same
+        share of what the bill withheld. The bill owes the rest of ``charged``."""
+        return booked_shares([Booked(self.withheld, self.total)], [charged], self.currency)[0] if self.withheld else _Dec(0)
 
 
 @dataclass(frozen=True)
 class ReturnCharges:
     """What a supplier return takes off a bill beyond the goods' own cost, in the company's
     currency. ``rate`` and ``currency`` are the document's exchange rate and currency. ``tax`` is
-    the tax the bill booked on the goods. ``settles`` is set on the return that sends back the
-    last of the bill's goods: what all its returns together take off accounts payable and input
-    tax. ``owed`` is set for a bill (BillOwed)."""
+    the tax the bill booked on the goods, per document line (0-based index; None for goods no
+    one line stands behind); ``pending`` the part of it on cash-basis codes, which the bill booked
+    as pending input tax, per line the same way. ``settles`` is set on the return that sends back the
+    last of the bill's goods: what all its returns together take off accounts payable, input
+    tax (``tax``, of it ``pending`` pending) and withheld tax payable. ``owed`` is set for a bill (BillOwed)."""
 
     rate: _Dec
     currency: str
-    tax: float = 0.0
+    tax: dict = field(default_factory=dict)
+    pending: dict = field(default_factory=dict)
     settles: dict | None = None
     owed: BillOwed | None = None
 
@@ -2382,23 +3587,35 @@ def _return_difference(gain: _Dec, difference: _Dec, shrinkage: _Dec = _Dec(0)) 
     return {R.STOCK_GAIN: gain + min(difference, _Dec(0)), R.STOCK_SHRINKAGE: shrinkage + max(difference, _Dec(0))}
 
 
-def _return_difference_lines(acc: dict, held: dict[AccountRole, _Dec]) -> list[dict]:
-    return [_line(acc[role], role, debit=to_stored_float(max(amt, _Dec(0))), credit=to_stored_float(max(-amt, _Dec(0))))
-            for role, amt in held.items() if amt]
+def _return_difference_lines(settings: dict, acc: dict, held: dict[AccountRole, _Dec],
+                             back: dict[AccountRole, dict[str, _Dec]] | None = None) -> list[dict]:
+    """The stock gain and shrinkage lines of goods sent back: ``held`` (_return_difference) on the
+    accounts ``acc`` maps each role to today, and ``back`` (debits per role and account) on the
+    accounts a correction to the goods' cost was booked on, one line per role and account."""
+    net: dict[tuple[AccountRole, str], _Dec] = {}
+    for role, code, amt in [*((role, acc[role], amt) for role, amt in held.items() if amt),
+                            *((role, code, amt) for role, by in (back or {}).items() for code, amt in by.items())]:
+        net[role, code] = money_total((net.get((role, code), _Dec(0)), amt))
+    return [_origin_line(settings, code, role, debit=max(amt, _Dec(0)), credit=max(-amt, _Dec(0)))
+            for (role, code), amt in net.items() if amt]
 
 
 async def create_for_supplier_return(
     session, *, company_id, user_id, doc_id: str, return_key: str, goods: dict[AccountRole | str, float],
-    billed: dict[AccountRole | str, float], charges: ReturnCharges, gain: float, loss: float,
-    gain_retained: float, loss_retained: float, landed_by_account: dict[str, _Dec],
+    billed: dict[AccountRole | str, float], charges: ReturnCharges,
+    gain: dict[tuple[AccountRole, str], _Dec], loss: dict[tuple[AccountRole, str], _Dec],
+    landed_by_account: dict[str, _Dec],
+    landed_lines: Mapping[tuple[int | None, str], Mapping[str, _Dec]],
+    landed_counted: Collection[tuple[int | None, str]],
 ) -> _Dec:
     """Goods sent back to the supplier come off accounts payable at what the document charged
-    for them. Returns what the return takes off what the document owes, in the document's
-    currency.
+    for them, less the tax a bill withheld on that, which comes back off withheld tax payable.
+    Returns what the return takes off what the document owes, in the document's currency.
 
     ``goods`` is what the goods carried and ``billed`` what the document charged for them after
     its discount, both keyed by the inventory account of the lot the goods leave, or by the role
-    goods not held in stock were received to. Dr AP / Cr goods at what the document charged
+    goods not held in stock were received to; ``billed`` holds it per document line (0-based
+    index; None for goods no one line stands behind). Dr AP / Cr goods at what the document charged
     / Cr input tax for the tax it booked on them (``charges``), AP on
     the account the document recognized its payable on. The return that sends back the last of
     the goods takes what the earlier returns left, so accounts payable and input tax hold
@@ -2407,15 +3624,21 @@ async def create_for_supplier_return(
     charged, in an entry of its own that a void or revert of the document leaves standing, as
     the goods it values are gone. A difference that comes from corrections to the lot's cost
     after the goods came in goes back through the accounts the corrections were booked to
-    (lot_origin.book_lot_value): ``gain`` off stock gains, ``loss`` back onto stock shrinkage,
-    except the parts of them that corrected what the stock cost (``gain_retained``,
-    ``loss_retained``), which go back through retained earnings.
+    (lot_origin.book_lot_value): ``gain`` off stock gains, ``loss`` back onto stock shrinkage, and
+    the parts of them that corrected what the stock cost back through retained earnings, each per
+    role and account the correction was booked on (lot_restatements), with no fund, as it was booked.
     Any other difference is classified (_return_difference_lines): a supplier credit beyond
     what the goods carried is a stock gain, goods carrying more than the credit a shrinkage
     loss; cost of sales already recognised never moves. Landed
     cost the goods carried (``landed_by_account``: what each inventory account's lots gave up
     beyond the goods cost, to the cent, either sign), the bill's shipping among it, is a cost of
-    goods that are gone: it is expensed to stock shrinkage off the lots' inventory accounts.
+    goods that are gone: it is expensed to stock shrinkage off the lots' inventory accounts,
+    each lot's part (``landed_lines``: the same by the line the goods came from and the lot
+    their receipt put them on; ``landed_counted``: those of them that are goods named by
+    their lot, for a line they count against) on the funds that paid for it and for the lines that paid, as
+    the capitalisation onto that lot booked them (_landed_cell), as far as that left so much
+    there (_landed_on_lots); the rest, which a release that named no lot put there on no
+    fund, on no fund.
     The bill still owes it. All are dated today in the company's timezone (entry_day).
 
     A bill in another currency owes in that currency, so accounts payable must follow what
@@ -2423,21 +3646,27 @@ async def create_for_supplier_return(
     currency, to the cent, and off accounts payable that part of what the bill put there
     (received_share, so the parts add up to the whole); where that differs from the goods
     and tax at the company's figures, the difference is an exchange difference. The return
-    of the last goods takes exactly what is left and reverses the earlier differences."""
+    of the last goods takes exactly what is left and reverses the earlier differences.
+
+    Where funds are on, the entry copies the funds the lines behind it posted with (rule V,
+    _posted_line_funds): goods and tax by the lines they come from, any difference by the goods,
+    accounts payable balancing each fund (fund_legs); goods no one line stands behind carry none."""
     currency = await company_currency(session, company_id)
     settings = await current_settings(session, company_id)
     day = await entry_day(session, company_id)
-    rounded = {key: round_money(billed[key] or 0, currency) for key in goods}
+    rounded = {key: round_money(money_total(billed[key].values()), currency) for key in goods}
     revalued = {key: round_money(amount or 0, currency) - rounded[key] for key, amount in goods.items()}
     revalued = {key: change for key, change in revalued.items() if change}
-    change = sum(revalued.values(), _Dec(0))
-    gain_d, loss_d = round_money(gain, currency), round_money(loss, currency)
-    gain_r, loss_r = round_money(gain_retained, currency), round_money(loss_retained, currency)
-    # Debits to stock gains, stock shrinkage and retained earnings that balance the goods
-    # leaving at what they carried.
-    held = _return_difference(gain_d - gain_r, change - gain_d + loss_d, -(loss_d - loss_r))
-    held[R.RETAINED_EARNINGS] = gain_r - loss_r
-    if revalued or any(held.values()):
+    change = money_total(revalued.values())
+    back: dict[AccountRole, dict[str, _Dec]] = {}
+    for booked, sign in ((gain, 1), (loss, -1)):
+        for (role, code), v in sorted(booked.items()):
+            by = back.setdefault(role, {})
+            by[code] = money_total((by.get(code, _Dec(0)), sign * round_money(v, currency)))
+    # Debits to stock gains, stock shrinkage and retained earnings that balance the goods leaving
+    # at what they carried: the corrections come back where they were booked, any other difference is new.
+    held = _return_difference(_Dec(0), change - money_total(v for by in back.values() for v in by.values()))
+    if revalued or any(held.values()) or any(v for by in back.values() for v in by.values()):
         acc = await resolve_many(session, company_id, [role for role, amt in held.items() if amt])
 
         def _goods_line(key, debit=0.0, credit=0.0) -> dict:
@@ -2456,14 +3685,15 @@ async def create_for_supplier_return(
             memo=f"Auto JE for {doc_id} corrected cost of goods returned to supplier",
             ts=day,
             entries=[
-                *_return_difference_lines(acc, held),
-                *(_goods_line(key, credit=to_stored_float(max(c, _Dec(0))), debit=to_stored_float(max(-c, _Dec(0))))
+                *_return_difference_lines(settings, acc, held, back),
+                *(_goods_line(key, credit=max(c, _Dec(0)), debit=max(-c, _Dec(0)))
                   for key, c in revalued.items()),
             ],
             metadata_={"trigger": "doc.items_returned", "doc_id": doc_id},
         )
     credits = dict(rounded)
-    tax_d = round_money(charges.tax, currency)
+    tax_d = round_money(money_total(charges.tax.values()), currency)
+    pending_d = round_money(money_total(charges.pending.values()), currency)
     settled: dict = {}
     if charges.settles is not None:
         # The last goods back take what the earlier returns left, so the bill's goods and
@@ -2472,29 +3702,72 @@ async def create_for_supplier_return(
         # that is classified, never spread over the stock.
         earlier = await _sum_lines(session, company_id, f"je:auto:{doc_id}:rtn:", settings,
                                    {R.PAYABLE.value: "debit", R.TAX_INPUT.value: "credit",
+                                    R.TAX_INPUT_PENDING.value: "credit", R.TAX_WITHHELD_PAYABLE.value: "debit",
                                     R.FX_GAIN.value: "credit", R.FX_LOSS.value: "debit"})
         payable = round_money(charges.settles["payable"], currency) - earlier[R.PAYABLE.value]
-        tax_d = round_money(charges.settles["tax"], currency) - earlier[R.TAX_INPUT.value]
+        pending_d = round_money(charges.settles["pending"], currency) - earlier[R.TAX_INPUT_PENDING.value]
+        tax_d = (round_money(charges.settles["tax"], currency) - earlier[R.TAX_INPUT.value]
+                 - earlier[R.TAX_INPUT_PENDING.value])
+        kept_d = round_money(charges.settles["withheld"], currency) - earlier[R.TAX_WITHHELD_PAYABLE.value]
         exchanged = earlier[R.FX_GAIN.value] - earlier[R.FX_LOSS.value]
-        settled = _return_difference(_Dec(0), sum(credits.values(), _Dec(0)) - (payable - tax_d + exchanged))
-    goods_d = sum(credits.values(), _Dec(0)) - sum(settled.values(), _Dec(0))
+        taken_off = payable + kept_d - tax_d + exchanged
+        settled = _return_difference(_Dec(0), money_total(credits.values()) - taken_off)
+    goods_d = money_total(credits.values()) - money_total(settled.values())
     payable_d = goods_d + tax_d
     taken = round_money(payable_d / charges.rate, charges.currency)
     if charges.settles is not None:
         payable_d = payable
-    elif (owed := charges.owed) is not None:
+    elif (owed := charges.owed) is not None and owed.whole > 0:
+        # The bill owes what it charged less the tax withheld on that: the return takes that
+        # part of what the bill put on accounts payable, and the withheld tax at the bill's rate.
+        # A bill that charged nothing owes nothing, so there is no share of it to take.
+        kept = owed.kept(taken)
+        taken -= kept
+        kept_d = to_decimal(to_base(kept, charges.rate, currency))
         payable_d = received_share(owed.base, owed.credited, owed.credited + taken, owed.whole, currency)
+    else:
+        kept_d = _Dec(0)
     if payable_d or goods_d or tax_d:
-        ap = await party_origin(session, company_id, doc_id, R.PAYABLE, settings)
         roles = [k for k, amt in credits.items() if amt and isinstance(k, AccountRole)]
-        acc = await resolve_many(session, company_id, [*roles, *([] if ap else [R.PAYABLE]),
-                                                       *([R.TAX_INPUT] if tax_d else []),
+        acc = await resolve_many(session, company_id, [*roles, *([R.TAX_WITHHELD_PAYABLE] if kept_d else []),
                                                        *(role for role, amt in settled.items() if amt)])
-        ap_line = (_origin_line(settings, ap, R.PAYABLE, debit=to_stored_float(payable_d)) if ap
-                   else _line(acc[R.PAYABLE], R.PAYABLE, debit=to_stored_float(payable_d)))
-        goods_lines = [_line(acc[k], k, credit=to_stored_float(amt)) if isinstance(k, AccountRole)
-                       else _lot_line(settings, k, credit=to_stored_float(amt))
+        ap_line = await _payable_line(session, company_id, doc_id, settings, debit=payable_d)
+        kept_lines = _return_difference_lines(settings, acc, {R.TAX_WITHHELD_PAYABLE: kept_d})
+        goods_lines = [_line(acc[k], k, credit=amt) if isinstance(k, AccountRole)
+                       else _lot_line(settings, k, credit=amt)
                        for k, amt in credits.items() if amt]
+        difference_lines = _return_difference_lines(settings, acc, settled)
+        # The tax of the goods on a cash-basis code comes off where the bill left it pending; the
+        # settle after the return then keeps pending the share of what the bill still owes.
+        # Each cash-basis code's tax comes off pending for that code and the account it is due on
+        # (due_tags).
+        legs = await held_legs(session, company_id, doc_id, "debit_note")
+        tax_parts: list[tuple[dict, list[dict]]] = []  # (the lines behind it, by line; its lines)
+        if round_money(tax_d - pending_d, currency):
+            behind = {n: money_net(t, charges.pending.get(n, 0)) for n, t in charges.tax.items()}
+            for code, part in split_on_weights(await booked_role_weights(session, company_id, legs, R.TAX_INPUT),
+                                               tax_d - pending_d, currency):
+                tax_parts += _by_doc_line(behind, _origin_line(settings, code, R.TAX_INPUT, credit=part), currency)
+        if round_money(pending_d, currency):
+            held_on = await booked_role_weights(session, company_id, legs, R.TAX_INPUT_PENDING)
+            for held, (amount, behind) in (await _returned_pending(session, company_id, doc_id, charges, pending_d,
+                                                                   currency)).items():
+                tax_parts.append((behind, [{**_origin_line(settings, code, R.TAX_INPUT_PENDING, credit=part),
+                                            **due_tags(held)}
+                                           for code, part in split_on_weights(held_on, amount, currency)]))
+        tax_lines = [line for _, lines in tax_parts for line in lines]
+        entries = await _with_fx_difference(session, company_id, [ap_line, *kept_lines, *goods_lines, *difference_lines, *tax_lines])
+        if funds_enabled(settings):
+            def _basis(by_line: dict) -> dict:  # fund_legs numbers lines from 1; 0 names no line
+                return {(n + 1 if n is not None else 0): v for n, v in by_line.items()}
+
+            every = _basis({n: money_total(by[n] for by in billed.values() if n in by)
+                            for n in {n for by in billed.values() for n in by}})
+            bases = [CONTROL, *([every] * len(kept_lines)), *(_basis(billed[k]) for k, amt in credits.items() if amt),
+                     *([every] * len(difference_lines)),
+                     *(_basis(behind) for behind, lines in tax_parts for _ in lines)]
+            entries = fund_legs(entries, [*bases, *([every] * (len(entries) - len(bases)))],
+                                await _posted_line_funds(session, company_id, doc_id), None, currency)
         await _emit_auto_posted_je(
             session,
             company_id=company_id,
@@ -2504,19 +3777,82 @@ async def create_for_supplier_return(
             idem_posted=je_idempotency_key(doc_id, f"items.returned:{return_key}", "p"),
             memo=f"Auto JE for {doc_id} goods returned to supplier",
             ts=day,
-            entries=await _with_fx_difference(session, company_id, [
-                ap_line, *goods_lines, *_return_difference_lines(acc, settled),
-                *([_line(acc[R.TAX_INPUT], R.TAX_INPUT, credit=to_stored_float(tax_d))] if tax_d else [])]),
+            entries=entries,
             metadata_={"trigger": "doc.items_returned", "doc_id": doc_id},
         )
     landed = {code: round_money(v, currency) for code, v in sorted(landed_by_account.items())}
-    landed_total = sum(landed.values(), _Dec(0))
+    landed_total = money_total(landed.values())
     if any(landed.values()):
         acc = await resolve_many(session, company_id, [R.STOCK_SHRINKAGE])
-        entries = [*([_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=to_stored_float(max(landed_total, _Dec(0))),
-                            credit=to_stored_float(max(-landed_total, _Dec(0))))] if landed_total else []),
-                   *(_lot_line(settings, code, debit=to_stored_float(max(-v, _Dec(0))), credit=to_stored_float(max(v, _Dec(0))))
-                     for code, v in landed.items() if v)]
+
+        def leaving(by_account: Mapping[str, _Dec]) -> list[dict]:
+            total = money_total(by_account.values())
+            return [*([_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=max(total, _Dec(0)),
+                             credit=max(-total, _Dec(0)))] if total else []),
+                    *(_lot_line(settings, code, debit=max(-v, _Dec(0)), credit=max(v, _Dec(0)))
+                      for code, v in by_account.items() if v)]
+
+        entries = leaving(landed)
+        if funds_enabled(settings):
+            cells = await _landed_on_lots(session, company_id, doc_id, settings, cell=_landed_cell)
+            funds = await _posted_line_funds(session, company_id, doc_id)
+            # Each lot's goods take their landed cost off stock on the funds that paid for it
+            # and for the lines that paid, as the capitalisation that put it on that lot booked
+            # it (_landed_cell), by what each still holds there: the cells of the line whose
+            # goods go back or, named by the lot, count against (document_lines.take_off_lines),
+            # every cell of the lot only where its goods can be told from no line. What the
+            # lot's own record does not hold was capitalised by a release that booked it on no
+            # fund and named no lot, so it comes off no fund: never off what another lot's
+            # record holds.
+            weights: dict[str, dict[tuple[int | None, str], _Dec]] = {}
+            for of, by_account in landed_lines.items():
+                for code, v in by_account.items():
+                    weights.setdefault(code, {})[of] = v
+            # A lot that gives up less than its goods were billed takes nothing off: that
+            # amount goes back onto its account as it stands, on no fund and for no line, and
+            # the lots that do give up landed cost there share the rest, each on its own record.
+            by_lot: dict[tuple[int | None, str], dict[str, _Dec]] = {}
+            unrecorded: dict[str, _Dec] = {}
+            for code, v in landed.items():
+                gave = {of: w for of, w in weights.get(code, {}).items() if w > 0}
+                back = money_total(round_money(w, currency) for w in weights.get(code, {}).values() if w < 0)
+                if gave and v - back > 0:
+                    for of, part in split_on_weights(gave, v - back, currency):
+                        if part:
+                            by_lot.setdefault(of, {})[code] = part
+                    v = back
+                if v:
+                    unrecorded[code] = v
+            paid: dict[tuple[int | None, str], list[tuple]] = {}
+            booked = {cell[:2] for cell in _held_by_fund(
+                entry_lines(await _posted_landed_caps(session, company_id, doc_id)),
+                lambda e: _on_lot(settings, e), cell=_landed_cell)}
+            in_order = sorted(by_lot.items(), key=lambda kv: (kv[0][0] is None, kv[0][0] or 0, kv[0][1]))
+            for of, part in in_order:
+                # The line's own cells give first. Where they hold less than the goods now
+                # take, the lot's other cells give the rest, each written as the cell it is:
+                # for goods named by their lot and counted against the line
+                # (``landed_counted``), which take the lot's cost per unit whatever the line
+                # paid of it, and for a line the lot was booked cells for (goods named by the
+                # lot took them); never for a line named whose goods no cell was booked for.
+                need = money_total(part.values())
+                paid[of] = []
+                for mine in (True, False) if of in landed_counted or (of[1], (of[0] or 0) + 1) in booked else (True,):
+                    own = {key: v for key, v in cells.items() if key[0] == of[1] and v > 0 and mine == (
+                        of[0] is None or key[1] in (0, of[0] + 1))}
+                    give = min(need, money_total(own.values()))
+                    for key, share in split_on_weights(own, give, currency) if give else ():
+                        if share:
+                            paid[of].append(_as_booked(key, share))
+                            cells[key] = money_net(cells[key], share)
+                    need = money_net(need, give)
+                if need:
+                    paid[of].append(_as_booked((of[1], 0 if of[0] is None else of[0] + 1, "", ()), need))
+            if paid:
+                entries = [*(line for of, part in in_order
+                             for side in SIDES if (lines := [e for e in leaving(part) if e.get(side)])
+                             for line in _side_by_funds(lines, paid[of], funds, currency)),
+                           *leaving(unrecorded)]
         await _emit_auto_posted_je(
             session,
             company_id=company_id,
@@ -2532,17 +3868,57 @@ async def create_for_supplier_return(
     return taken
 
 
+async def _returned_pending(session, company_id, doc_id: str, charges: ReturnCharges, pending_d: _Dec,
+                            currency: str) -> dict[tuple[str | None, str], tuple[_Dec, dict]]:
+    """A supplier return's cash-basis tax ``pending_d`` by the code it is held for and the account
+    it is due on (held_for; the code's own account, else the input tax account), with what of it
+    each returned line carries (by line, as ``charges.pending``). Each line's share
+    (``charges.pending``) splits by the cash-basis tax the bill charged on that line per code
+    (pending_line_tax; goods no one line stands behind by every line's); the return of the last
+    goods takes what the bill's entries still hold pending for each code (cash_basis.issued), so
+    every code empties to the cent."""
+    from celerp.services import cash_basis
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+    state = row.state or {}
+    acc = await resolve_many(session, company_id, [R.TAX_INPUT])
+    on_line: dict[int | None, dict[tuple[str | None, str], _Dec]] = {}
+    for target, taxes in pending_line_tax(state, R.TAX_INPUT_PENDING).items():
+        held = (target.code, target.due or acc[R.TAX_INPUT])
+        for n, tax in enumerate(taxes):
+            for key in (n, None):
+                cell = on_line.setdefault(key, {})
+                cell[held] = money_total((cell.get(held, _Dec(0)), tax))
+    behind: dict[tuple[str | None, str], dict] = {}
+    for n, share in charges.pending.items():
+        weights = {a: w for a, w in sorted(on_line.get(n, {}).items(), key=lambda kv: str(kv[0])) if w > 0}
+        for account, part in zip(weights, allocate_pro_rata(share, list(weights.values()), currency) if share and weights else []):
+            behind.setdefault(account, {})[n] = part
+    if charges.settles is not None:
+        stands = {a: v for a, v in sorted((await cash_basis.issued(session, company_id, doc_id, state)).items(),
+                                          key=lambda kv: str(kv[0])) if v > 0}
+    else:
+        stands = {a: money_total(by.values()) for a, by in sorted(behind.items(), key=lambda kv: str(kv[0]))}
+    if not stands:
+        return {}
+    return {a: (part, behind.get(a, {})) for a, part in zip(stands, allocate_pro_rata(
+        pending_d, list(stands.values()), currency)) if part}
+
+
 async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, revert_count: int) -> None:
     """A bill going back to its purchase order leaves its returns to the supplier with the order
     (void_for_doc_finalized, goods_movements=False): the goods they took off stock stay off,
-    against the payable the order's receipts booked. The input tax they took off and the
-    exchange difference they booked belong to the bill, so they reverse with it, against
-    accounts payable, in one entry per revert. Finalizing the bill again voids that entry
-    (restore_return_charges), so the returns take off what they did before."""
+    against the payable the order's receipts booked. The input tax and withheld tax they took
+    off and the exchange difference they booked belong to the bill, so they reverse with it, against
+    accounts payable, in one entry per revert (their cash-basis tax back onto pending input tax,
+    where they took it from). Finalizing the bill again voids that entry
+    (restore_return_charges), so the returns take off what they did before. Each leg copies the
+    fund of the legs it reverses (rule V), and accounts payable balances each fund."""
     settings = await current_settings(session, company_id)
-    charged = {R.TAX_INPUT.value, R.FX_GAIN.value, R.FX_LOSS.value}
-    back: dict[tuple[str, str], _Dec] = {}  # (account, role) -> what reverses, debit positive
-    payable: dict | None = None
+    charged = {R.TAX_INPUT.value, R.TAX_INPUT_PENDING.value, R.TAX_WITHHELD_PAYABLE.value, R.FX_GAIN.value,
+               R.FX_LOSS.value}
+    # (account, role, fund, what a pending line holds tax for: held_for, the document line it took tax
+    # back from: DOC_LINE) -> what reverses, debit positive
+    back: dict[tuple[str, str, str | None, tuple[str | None, str | None], int | None], _Dec] = {}
     for row in (await session.execute(_select(Projection).where(
             Projection.company_id == company_id,
             Projection.entity_type == "journal_entry",
@@ -2550,19 +3926,23 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
     ))).scalars().all():
         if row.state.get("status") != "posted":
             continue
-        entries = row.state.get("entries") or []
-        # The line that took the goods off accounts payable: posted for that role, or, on an
-        # account recognized before it served the role, the entry's first line.
-        payable = payable or next((e for e in entries if R.PAYABLE.value in line_roles(settings, e)), entries[0])
-        for e in entries:
+        for e in row.state.get("entries") or []:
             for role in charged.intersection(line_roles(settings, e)):
-                key = (e["account"], role)
-                back[key] = back.get(key, _Dec(0)) + to_decimal(e.get("credit") or 0) - to_decimal(e.get("debit") or 0)
-    back = {key: amount for key, amount in back.items() if amount}
-    if not back or payable is None:
+                key = (e["account"], role, e.get("fund_id") or None, held_for(e), e.get(DOC_LINE))
+                back[key] = money_total((back.get(key, _Dec(0)), money_net(e.get("credit"), e.get("debit"))))
+    back = {key: amount for key, amount in sorted(back.items(), key=lambda kv: (*kv[0][:2], kv[0][2] or "", str(kv[0][3]), str(kv[0][4])))
+            if amount}
+    if not back:
         return
-    total = sum(back.values(), _Dec(0))
-    ap = {**payable, "debit": to_stored_float(max(-total, _Dec(0))), "credit": to_stored_float(max(total, _Dec(0)))}
+    owed: dict[str | None, _Dec] = {}
+    for (_, _, fund, _, _), amount in back.items():
+        owed[fund] = money_total((owed.get(fund, _Dec(0)), amount))
+    payable = await _payable_line(session, company_id, doc_id, settings)
+    legs = [*((fund, {**_line(code, role, debit=max(v, _Dec(0)), credit=max(-v, _Dec(0))), **due_tags(held),
+                       **doc_line_tag(line)})
+              for (code, role, fund, held, line), v in back.items()),
+            *((fund, {**payable, "debit": max(-total, _Dec(0)), "credit": max(total, _Dec(0))})
+              for fund, total in owed.items() if total)]
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -2572,8 +3952,8 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
         idem_posted=je_idempotency_key(doc_id, f"items.returned.bill:{revert_count}", "p"),
         memo=f"Auto JE for {doc_id} tax and exchange difference of its returns, reversed with the bill",
         ts=await entry_day(session, company_id),
-        entries=[*(_line(code, role, debit=to_stored_float(max(v, _Dec(0))), credit=to_stored_float(max(-v, _Dec(0))))
-                   for (code, role), v in sorted(back.items())), ap],
+        entries=fund_legs([line for _, line in legs], [Funded(fund, {}) for fund, _ in legs], {}, None,
+                          await company_currency(session, company_id)),
         metadata_={"trigger": "doc.reverted_to_draft", "doc_id": doc_id},
     )
 
@@ -2615,7 +3995,10 @@ async def _bill_line_target(session, company_id, li: dict):
 
 
 def _bill_debit_line(acc: dict, target, amount: float) -> dict:
-    """The debit line for a bill line's target (see _bill_line_target); ``acc`` resolves roles."""
+    """The debit line for a bill line's target (see _bill_line_target, _tax_by_target); ``acc``
+    resolves roles."""
+    if isinstance(target, Pending):
+        return {**_line(acc[target.role], target.role, debit=amount), **due_tag(target, acc[R.TAX_INPUT])}
     if isinstance(target, AccountRole):
         return _line(acc[target], target, debit=amount)
     if isinstance(target, tuple):
@@ -2623,8 +4006,14 @@ def _bill_debit_line(acc: dict, target, amount: float) -> dict:
     return {"account": target, "debit": amount, "credit": 0.0}
 
 
+async def _undo_books_unclear(session, company_id, lot: str) -> HTTPException:
+    """The refusal of a receipt undo whose value the books do not place on one account."""
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": lot})
+    return refused(409, "docs.undo_receipt_books_unclear", sku=((row.state if row else None) or {}).get("sku") or lot)
+
+
 async def create_for_receipt_undone(
-    session, *, company_id, user_id, doc_id: str, undo_key: str, lots: list[tuple[str, dict, float]],
+    session, *, company_id, user_id, doc_id: str, undo_key: str, lots: list[tuple[str, str, int, dict, float]],
 ) -> None:
     """Undoing a bill's receipts takes goods its purchase order receipts added to lots on hand
     off those lots. Their receipt entries booked them on the lots' inventory accounts, and the
@@ -2633,35 +4022,75 @@ async def create_for_receipt_undone(
     books outside the lots' accounts took them off when the bill netted its receipts, so it
     moves nothing here. Accounts payable is untouched: the bill still owes for them.
 
-    ``lots`` holds (the lot's inventory account, the bill line, the cost taken off the lot) per
-    receipt undone. No more moves off an account than the receipt entries left booked on it,
-    so receipts no entry booked move nothing and an undo already accounted for posts nothing.
+    ``lots`` holds (the lot, its inventory account, the bill line's index and the line, the cost
+    taken off the lot) per receipt undone. The value comes off the account the lot stands on
+    today: a move of the lot to another inventory account took the receipt's value along, so
+    what the receipt entries booked is read over every account the lot stood on since the
+    document first added to it (left_since_added). No more moves than those entries left
+    booked there, so receipts no entry booked move nothing and an undo already accounted for
+    posts nothing. Each move copies the fund the line posted with (rule V, _posted_line_funds)
+    and comes off what that fund still holds on those accounts. A line's role goes on the
+    account the bill's standing entry booked that role on (rule V), whatever the role maps to
+    today; a role that entry never booked (its receipts covered the line whole) takes the
+    account it maps to now.
+
+    Refused whole (docs.undo_receipt_books_unclear) where the books cannot say which account
+    to use: the bill's standing entry holds a line's role on several accounts, or the receipt
+    entries hold the goods' value on an account the lot never stood on.
     """
     settings = await current_settings(session, company_id)
-    booked: dict[str, _Dec] = {}
-    for (code, roles, _fund), amount in (await _doc_receipt_booked(session, company_id, doc_id, settings)).items():
+    booked: dict[tuple[str, str | None], _Dec] = {}
+    for (code, roles, fund), amount in (await _doc_receipt_booked(session, company_id, doc_id, settings)).items():
         if set(roles) <= set(_LOT_ROLES):
-            booked[code] = booked.get(code, _Dec(0)) + amount
+            booked[code, fund] = money_total((booked.get((code, fund), _Dec(0)), amount))
+    line_fund = await _posted_line_funds(session, company_id, doc_id)
     currency = await company_currency(session, company_id)
-    credits: dict[str, _Dec] = {}
+    standing = [row for row in await _doc_bill_recognition_jes(session, company_id, doc_id)
+                if (row.state or {}).get("status") == "posted"]
+    credits: dict[tuple[str, str | None], _Dec] = {}
     debits: dict = {}
-    for code, li, cost in lots:
+    acc: dict = {}
+    left = await left_since_added(session, company_id, doc_id, [lot for lot, *_ in lots])
+    # Per fund: what a receipt's cost was not found for, the first such lot, and every account looked on.
+    short: dict[str | None, _Dec] = {}
+    unclear: dict[str | None, str] = {}
+    looked: set[str] = set()
+    for lot, code, index, li, cost in lots:
         target = await _bill_line_target(session, company_id, li)
-        account = (await resolve(session, company_id, target) if isinstance(target, AccountRole)
-                   else target[0] if isinstance(target, tuple) else target)
+        if isinstance(target, AccountRole) and target not in acc:
+            booked_on = await booked_role_weights(session, company_id, entry_lines(standing), target)
+            if len(booked_on) > 1:
+                raise await _undo_books_unclear(session, company_id, lot)
+            acc[target] = next(iter(booked_on)) if booked_on else await resolve(session, company_id, target)
+        account = acc[target] if isinstance(target, AccountRole) else target[0] if isinstance(target, tuple) else target
         # Only a line the bill books as lot value left the goods on the lot's account.
-        line = _bill_debit_line({target: account} if isinstance(target, AccountRole) else {}, target, 0.0)
-        if _net_group(_net_key(settings, line)[1]) != _LOT_ROLES:
+        line = _bill_debit_line(acc, target, 0.0)
+        looked.add(account)
+        if _net_group(_net_key(settings, line)[1]) != _LOT_ROLES or account == code:
             continue
-        amount = min(round_money(cost, currency), max(booked.get(code, _Dec(0)), _Dec(0)))
-        if amount <= 0 or account == code:
+        fund = line_fund.get(index + 1)
+        stood = dict.fromkeys([*left.get(lot, ()), code])
+        looked.update(stood)
+        want = round_money(cost, currency)
+        amount = min(want, max(money_total(booked.get((a, fund), _Dec(0)) for a in stood), _Dec(0)))
+        if amount < want:
+            short[fund] = money_total((short.get(fund, _Dec(0)), want, amount.copy_negate()))
+            unclear.setdefault(fund, lot)
+        if amount <= 0:
             continue
-        booked[code] -= amount
-        credits[code] = credits.get(code, _Dec(0)) + amount
-        debits[target] = debits.get(target, _Dec(0)) + amount
+        # The entry credits the account of today, so the next receipt reads what this one left.
+        booked[code, fund] = money_total((booked.get((code, fund), _Dec(0)), amount.copy_negate()))
+        credits[code, fund] = money_total((credits.get((code, fund), _Dec(0)), amount))
+        debits[target, fund] = money_total((debits.get((target, fund), _Dec(0)), amount))
+    # A cent a line apart is rounding between the lots' cost and the entries; more of a receipt's
+    # cost missing while the entries hold that much on an account no lot stood on is not.
+    cents = _Dec(1).scaleb(-currency_dp(currency)) * len(lots)
+    for fund, gap in short.items():
+        elsewhere = money_total(max(v, _Dec(0)) for (a, f), v in booked.items() if f == fund and a not in looked)
+        if min(gap, elsewhere) > cents:
+            raise await _undo_books_unclear(session, company_id, unclear[fund])
     if not credits:
         return
-    acc = await resolve_many(session, company_id, [t for t in debits if isinstance(t, AccountRole)])
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -2671,17 +4100,47 @@ async def create_for_receipt_undone(
         idem_posted=je_idempotency_key(doc_id, f"receipt.undone:{undo_key}", "p"),
         memo=f"Auto JE for {doc_id} goods received undone",
         ts=await entry_day(session, company_id),
-        entries=[*(_bill_debit_line(acc, t, to_stored_float(a)) for t, a in debits.items()),
-                 *(_lot_line(settings, c, credit=to_stored_float(a)) for c, a in credits.items())],
+        entries=fund_legs([*(_bill_debit_line(acc, t, to_stored_float(a)) for (t, _), a in debits.items()),
+                           *(_lot_line(settings, c, credit=a) for (c, _), a in credits.items())],
+                          [Funded(f, {}) for _, f in [*debits, *credits]], {}, None, currency),
         metadata_={"trigger": "doc.receive_undone", "doc_id": doc_id},
     )
+
+
+async def void_po_receipts(session, *, company_id, user_id, doc_id: str, undo_key: str) -> None:
+    """Undoing a purchase order's receipts voids the entries they posted: the order books
+    nothing of its own, so the goods and what is owed for them leave the books with them."""
+    for row in await _doc_receipt_jes(session, company_id, doc_id):
+        await _void_je_if_posted(
+            session, company_id=company_id, user_id=user_id, doc_id=doc_id, je_id=row.entity_id,
+            idem_key=je_idempotency_key(doc_id, f"receipt.undone:{undo_key}:{row.entity_id}", "v"),
+            reason="Goods received undone", trigger="doc.receive_undone")
+
+
+def _tax_by_line(doc: dict, keep) -> tuple[dict[int, _Dec], _Dec]:
+    """The tax a document computed on the snapshots ``keep`` picks (self_assessed,
+    withheld_on_document), in the document's currency: by line number the tax on each line above
+    zero (the weights a fund split takes), and the net of it over every line, the shipping and the
+    document taxes, a line that takes money off included."""
+    currency = doc.get("currency", "USD")
+
+    def due(taxes) -> _Dec:
+        return money_total((t.get("amount") or 0 for t in tax_entries(taxes) if keep(t)), currency)
+
+    lines = [due(li.get("taxes")) if isinstance(li, dict) else _Dec(0) for li in doc.get("line_items") or []]
+    whole = money_total(lines) + due(doc.get("shipping_taxes")) + due(doc.get("doc_taxes"))
+    return {n: d for n, d in enumerate(lines, 1) if d > 0}, whole
 
 
 async def _bill_entries(session, company_id, doc_id: str, doc: dict,
                         base_currency: str) -> tuple[list[dict], list[int | None], list[_Dec]] | None:
     """What a bill books, before any netting: its debit lines and then the AP line, the
     line index each debit comes from (None for tax and shipping), and each debit in base
-    currency. None for a bill with nothing to book.
+    currency. None for a bill with nothing to book. Self-assessed tax (self_assessed) is
+    booked both ways just before the AP line, input debited and output credited (debits holds
+    it as a positive and a negative amount), and never in the AP. Tax withheld on the document
+    (``withheld``) is credited to the withheld tax payable just before the AP line (debits holds
+    it as a negative amount), and the AP is what is owed, the total less it (amount_due).
 
     A line's own account_code takes priority; otherwise the line posts to the role
     for what it brings in: inventory for stock, general expense for anything else."""
@@ -2695,7 +4154,7 @@ async def _bill_entries(session, company_id, doc_id: str, doc: dict,
     lines: list[tuple[str | AccountRole | tuple[str, AccountRole], _Dec]] = [
         (await _bill_line_target(session, company_id, line_items[part]) if isinstance(part, int) else part, amount)
         for part, amount in parts]
-    if total_d <= 0:
+    if not books_entry(doc):
         return None
     # A bill total below its lines, tax and shipping is a discount on those lines: each line's
     # cost is reduced by its share (bill_line_charges), so the debits sum to what the bill says
@@ -2705,7 +4164,7 @@ async def _bill_entries(session, company_id, doc_id: str, doc: dict,
         parts = [(R.GENERAL_EXPENSE, total_d)]
     # The line index each debit comes from (None for tax, shipping and a bill with no lines).
     sources: list[int | None] = [part if isinstance(part, int) else None for part, _ in parts]
-    if sum((a for _, a in lines), _Dec(0)) != total_d:
+    if money_total(a for _, a in lines) != total_d:
         raise UnbalancedJournalEntry("error.bill_lines_mismatch", doc_id=doc_id, total=str(total_d),
                                      currency=currency)
 
@@ -2721,23 +4180,49 @@ async def _bill_entries(session, company_id, doc_id: str, doc: dict,
         return min(held, key=lambda c: (-held[c], c)), target
 
     lines = [(drawn_home(target), a) for target, a in lines]
-    acc = await resolve_many(session, company_id, [*(t for t, _ in lines if isinstance(t, AccountRole)), R.PAYABLE])
+    assessed = role_amount(doc, "self_assessed")
+    kept = _ledger_withheld(doc, base_currency)
+    pending = {t.role for t, _ in lines if isinstance(t, Pending)}
+    acc = await resolve_many(session, company_id, [*(t for t, _ in lines if isinstance(t, AccountRole)),
+                                                   *([*pending, R.TAX_INPUT] if pending else []),
+                                                   *([R.TAX_INPUT, R.TAX_OUTPUT] if assessed else []),
+                                                   *([R.TAX_WITHHELD_PAYABLE] if kept else [])])
     base_total = to_base(to_stored_float(total_d), rate, base_currency)
-    debits = _base_debits(parts, base_total, rate, base_currency)
+    debits = _base_debits(doc, parts, base_total, rate, base_currency)
     entries = [_bill_debit_line(acc, target, to_stored_float(d)) for (target, _), d in zip(lines, debits)]
-    entries.append(_line(acc[R.PAYABLE], R.PAYABLE, credit=base_total))
+    if assessed:
+        both = to_decimal(to_base(to_stored_float(assessed), rate, base_currency))
+        entries += [_line(acc[R.TAX_INPUT], R.TAX_INPUT, debit=to_stored_float(both)),
+                    _line(acc[R.TAX_OUTPUT], R.TAX_OUTPUT, credit=to_stored_float(both))]
+        sources += [None, None]
+        debits = [*debits, both, -both]
+    if kept:
+        entries.append(_line(acc[R.TAX_WITHHELD_PAYABLE], R.TAX_WITHHELD_PAYABLE, credit=to_stored_float(kept)))
+        sources.append(None)
+        debits = [*debits, -kept]
+    entries.append(await _payable_line(session, company_id, doc_id, settings, credit=to_decimal(base_total) - kept))
     return entries, sources, debits
 
 
 def _bill_bases(doc: dict, built) -> list:
     """The document lines behind each line _bill_entries books: a debit its own line, tax the
-    lines that incurred it, shipping every goods line, and the payable each fund's balance."""
+    lines that incurred it, shipping every goods line, the self-assessed pair and the withheld
+    tax the lines that computed them, and the payable each fund's balance."""
     entries, sources, debits = built
     goods = {index + 1: d for index, d in zip(sources, debits) if index is not None}
-    return [*({index + 1: d} if index is not None
-              else _line_tax_basis(doc) if R.TAX_INPUT.value in (e.get("account_roles") or [])
+    behind = {role.kind: _tax_by_line(doc, role.picks)[0] or HEADER for role in tax_roles(doc)}
+    assessed_lines, withheld_lines = behind.get("self_assessed", HEADER), behind.get("withheld", HEADER)
+    pair = 2 if "self_assessed" in behind else 0
+    kept = 1 if any(R.TAX_WITHHELD_PAYABLE.value in (e.get("account_roles") or []) for e in entries) else 0
+    charged_lines = len(debits) - pair - kept
+    # The part each charged line books (_bill_debit_parts; a bill with no lines books one expense).
+    parts = [part for part, _ in _bill_debit_parts(doc)] or [R.GENERAL_EXPENSE]
+    return [*({part + 1: d} if isinstance(part, int)
+              else _line_tax_basis(doc, None if part == R.TAX_INPUT else part)
+              if part == R.TAX_INPUT or not isinstance(part, AccountRole)
               else goods or HEADER
-              for index, e, d in zip(sources, entries, debits)), CONTROL]
+              for part, d in zip(parts, debits[:charged_lines], strict=True)),
+            *[assessed_lines] * pair, *[withheld_lines] * kept, CONTROL]
 
 
 async def create_for_bill_conversion(
@@ -2779,32 +4264,35 @@ async def create_for_bill_conversion(
     booked = await _doc_receipt_booked(session, company_id, doc_id, settings)
     for e in await imported_carriage(session, company_id, doc_id):
         key = _net_key(settings, e)
-        booked[key] = booked.get(key, _Dec(0)) + to_decimal(e["debit"]) - to_decimal(e["credit"])
+        booked[key] = money_total((booked.get(key, _Dec(0)), money_net(e["debit"], e["credit"])))
     if booked:
+        # A pending tax line nets as its own line for each code and account it holds tax for
+        # (held_for); no receipt books one.
+        booked = {(*key, (None, None)): amount for key, amount in booked.items()}
         unfilled = dict(booked)
         net: dict[tuple, _Dec] = {}
         source_lines: dict[tuple, set[int]] = {}
         for e in entries:
-            key = _net_key(settings, e)
+            key = (*_net_key(settings, e), held_for(e))
             source_lines.setdefault(key, set()).update(e.get("source_lines") or [])
-            left = to_decimal(e["debit"]) - to_decimal(e["credit"])
+            left = money_net(e["debit"], e["credit"])
             slots = sorted((k for k in unfilled if k[1] and _net_group(k[1]) == _net_group(key[1]) and k[2] == key[2]),
                            key=lambda k: (k != key, -abs(unfilled[k]), k[0]))
             for slot in slots:
                 if left and unfilled[slot] and (unfilled[slot] > 0) == (left > 0):
                     take = min(abs(left), abs(unfilled[slot])) * (1 if left > 0 else -1)
-                    net[slot] = net.get(slot, _Dec(0)) + take
-                    unfilled[slot] -= take
-                    left -= take
+                    net[slot] = money_total((net.get(slot, _Dec(0)), take))
+                    unfilled[slot] = money_total((unfilled[slot], to_decimal(take).copy_negate()))
+                    left = money_total((left, to_decimal(take).copy_negate()))
             if left:
-                net[key] = net.get(key, _Dec(0)) + left
+                net[key] = money_total((net.get(key, _Dec(0)), left))
         for key, amount in booked.items():
-            net[key] = net.get(key, _Dec(0)) - amount
+            net[key] = money_total((net.get(key, _Dec(0)), to_decimal(amount).copy_negate()))
         entries = [{"account": acct, "account_roles": list(roles),
-                    "debit": to_stored_float(max(v, _Dec(0))), "credit": to_stored_float(max(-v, _Dec(0))),
+                    "debit": max(v, _Dec(0)), "credit": max(-v, _Dec(0)),
                     **({"source_lines": sorted(source_lines[key])} if key in source_lines else {}),
-                    **({"fund_id": fund} if fund else {})}
-                   for key, v in net.items() if v for acct, roles, fund in [key]]
+                    **({"fund_id": fund} if fund else {}), **due_tags(held)}
+                   for key, v in net.items() if v for acct, roles, fund, held in [key]]
         if not entries:
             return by_line
 
@@ -2961,18 +4449,18 @@ async def _bill_carriage_parts(session, company_id, doc_id: str, snapshot: dict)
 
     if snapshot.get("doc_type") == "bill":
         held: list[tuple[dict, int | None, object]] = []
-        in_stock = _Dec(0)
+        in_stock: list = []  # each stock line's received amount
         for e, s, d, basis in zip(entries, sources, debits, bases):
             stock = s is not None and bill_line_kind(lines[s]) == "stock"
             amount = round_money(d * received_fraction(s), base_currency) if stock else _Dec(0)
             if amount:
-                in_stock += amount
-                e = {**e, "debit": to_stored_float(d - amount)}
-            if to_decimal(e["debit"]):
+                in_stock.append(amount)
+                e = {**e, "debit": d - amount}
+            if to_decimal(e["debit"]) or to_decimal(e["credit"]):
                 held.append((e, s, basis))
-        if in_stock:
+        if moved := money_total(in_stock):
             held.append((_line(await resolve(session, company_id, R.RETAINED_EARNINGS), R.RETAINED_EARNINGS,
-                               debit=to_stored_float(in_stock)), None, None))
+                               debit=moved), None, None))
         return [*held, (entries[-1], None, CONTROL)]
     carried = []
     for e, s, d, basis in zip(entries, sources, debits, bases):
@@ -2980,11 +4468,11 @@ async def _bill_carriage_parts(session, company_id, doc_id: str, snapshot: dict)
             continue
         amount = round_money(d * received_fraction(s), base_currency)
         if amount:
-            carried.append(({**e, "debit": to_stored_float(amount)}, s, basis))
+            carried.append(({**e, "debit": amount}, s, basis))
     if not carried:
         return []
-    total = sum((to_decimal(e["debit"]) for e, _, _ in carried), _Dec(0))
-    return [*carried, ({**entries[-1], "credit": to_stored_float(total)}, None, CONTROL)]
+    total = money_total(e["debit"] for e, _, _ in carried)
+    return [*carried, ({**entries[-1], "credit": total}, None, CONTROL)]
 
 
 @dataclass(frozen=True)
@@ -3007,21 +4495,35 @@ class OpeningHeld:
     goods_by_account: dict[str, _Dec]
 
 
-async def opening_held_documents(session, company_id) -> list[OpeningHeld]:
-    """Every document imported with the treatment "opening_balances", from its import
-    snapshot. Later payments and voids do not change it: at cutover the opening held it."""
+async def _opening_held(session, company_id) -> list:
+    """The creation rows of the documents imported issued with the treatment "opening_balances"
+    (the import keeps a treatment only for an issued document), whether or not their entry books anything."""
     from celerp.models.ledger import LedgerEntry
 
-    base = await company_currency(session, company_id)
     created = (await session.execute(_select(LedgerEntry).where(
         LedgerEntry.company_id == company_id, LedgerEntry.event_type == "doc.created",
         LedgerEntry.metadata_[IMPORT_TREATMENT].as_string() == "opening_balances",
     ).order_by(LedgerEntry.id))).scalars().all()
+    return [row for row in created if (row.metadata_ or {}).get(IMPORTED_SNAPSHOT)]
+
+
+async def opening_held_ids(session, company_id) -> set[str]:
+    """The ids of the documents the opening balances hold (_opening_held): issued before these
+    books, so their tax is never booked or reported here."""
+    return {row.entity_id for row in await _opening_held(session, company_id)}
+
+
+async def opening_held_documents(session, company_id) -> list[OpeningHeld]:
+    """Every document imported with the treatment "opening_balances", from its import
+    snapshot (_opening_held) whose entry books something. Later payments and voids do not change it:
+    at cutover the opening held it."""
+    base = await company_currency(session, company_id)
     out: list[OpeningHeld] = []
-    for row in created:
+    for row in await _opening_held(session, company_id):
         snapshot = row.data or {}
-        kind = imported_issue_kind(snapshot)
-        if not (row.metadata_ or {}).get(IMPORTED_SNAPSHOT) or kind is None:
+        # One held as a draft for the tax authority (issued_in) was issued before its import.
+        kind = imported_issue_kind(snapshot) or (snapshot.get("issued_in") and str(snapshot.get("doc_type")))
+        if not kind:
             continue
         currency = str(snapshot.get("currency") or base).upper()
         rate = require_doc_rate(snapshot, base)
@@ -3039,7 +4541,7 @@ async def opening_held_documents(session, company_id) -> list[OpeningHeld]:
             lines = snapshot.get("line_items") or []
             for e, s, _ in await _bill_carriage_parts(session, company_id, row.entity_id, snapshot):
                 if s is not None and bill_line_kind(lines[s]) == "stock":
-                    goods[e["account"]] = goods.get(e["account"], _Dec(0)) + to_decimal(e["debit"])
+                    goods[e["account"]] = money_total((goods.get(e["account"], _Dec(0)), to_decimal(e["debit"])))
         out.append(OpeningHeld(
             doc_id=row.entity_id, doc_type=kind, doc_number=str(snapshot.get("doc_number") or ""),
             date=str(snapshot.get("issue_date") or snapshot.get("date") or "")[:10], currency=currency,
@@ -3079,7 +4581,7 @@ async def reverse_imported_carriage(session, *, company_id, user_id, doc_id: str
         idem_posted=je_idempotency_key(doc_id, f"{_IMPORTED_REVERSAL}:{n}", "p"),
         memo=f"Reversed: {doc_id} as held in the opening balances",
         ts=await entry_day(session, company_id),
-        entries=[{**e, "debit": e["credit"], "credit": e["debit"]} for e in carriage],
+        entries=[swapped(e) for e in carriage],
         metadata_={"trigger": trigger, "doc_id": doc_id, **(metadata_ or {})},
     )
 
@@ -3130,6 +4632,7 @@ async def correct_earlier_import(session, *, company_id, doc_id: str, doc: dict)
             idempotency_key=f"{_CORRECTION}:void:{je_id}:{latest.get(je_id)}",
             metadata_={"trigger": _CORRECTION_TRIGGER, "doc_id": doc_id, **marker},
         )
+        await withdraw_schedule_credits(session, company_id, None, doc_id, je_id, _CORRECTION_TRIGGER)
 
     for je_id in imported.posted_origins:
         await void(je_id)
@@ -3187,37 +4690,56 @@ async def _void_je_if_posted(session, *, company_id, user_id, doc_id: str, je_id
         idempotency_key=idem_key,
         metadata_={"trigger": trigger, "doc_id": doc_id},
     )
+    await withdraw_schedule_credits(session, company_id, user_id, doc_id, je_id, trigger)
     return True
 
 
 async def void_supplier_return(session, *, company_id, user_id, doc_id: str, return_key: str,
-                               note_id: str) -> None:
+                               note_id: str) -> str:
     """Reverse the entries one return to the supplier posted on a document (the goods, their
     corrected cost and their landed cost), when the supplier credit note it raised is voided,
     each at the entry standing for it (current_entry). An entry already void is skipped, so a
-    retry reverses nothing twice."""
+    retry reverses nothing twice. Returns the day the goods entry comes off: its own day, or the
+    day a locked period sends the reversal to (void_reversal), so what the return moved with it
+    goes back in the same period."""
+    undone_on = None
     for kind in ("rtn", "rtn-value", "landed-rtn"):
         je_id = await current_entry(session, company_id, f"je:auto:{doc_id}:{kind}:{return_key}")
+        if kind == "rtn":
+            goods = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
+            sent_back_on = (goods.state or {}).get("ts") if goods is not None else None
+            undone_on = (await correction_day(session, company_id, sent_back_on)
+                         or await entry_day(session, company_id, sent_back_on))
         await _void_je_if_posted(
             session, company_id=company_id, user_id=user_id, doc_id=doc_id, je_id=je_id,
             idem_key=f"{je_id}:void:{note_id}", reason=f"Reversed: supplier credit note {note_id} voided",
             trigger="doc.supplier_return_undone")
+    return undone_on
 
 
 # The JE families that carry a doc's recognized economics: finalize (fin, and
 # fin:{cycle} after reverts), bill conversion, the one-time COGS backfill, the
 # fulfillment COGS adjustment (cogs-adj:{cycle_tag}), and the COGS an invoice
 # booked at fulfillment before COGS moved into the finalize JE (fulfill,
-# fulfill-{cycle}), which no flow posts or reverses any more. These are what a
+# fulfill-{cycle}), which no flow posts or reverses any more, and the withholding
+# correction of an upgraded bill (wht-fix:{n}), and the moves of cash-basis tax
+# from pending to due (cashbasis:{n}, cashcutoff:{n}). These are what a
 # doc void or revert to draft reverses and an unvoid restores. Settlement and
 # stock-movement JEs (payments, credit-note applications, receiving, landed
 # cost, returns) are not recognition: they reverse through their own flows.
-_RECOGNITION_FAMILIES = ("fin", "bill", "cogs-backfill", "cogs-adj")
+_RECOGNITION_FAMILIES = ("fin", "bill", "cogs-backfill", "cogs-adj", WITHHOLDING_FIX, "cashbasis", "cashcutoff")
 _FULFILLMENT_COGS = re.compile(r"fulfill(?:-\d+)?")
 # The entries of a bill's own receipts and returns to the supplier: the goods, the landed
-# cost the receipts capitalised and the returns expensed, and the returns' tax reversed when
-# the bill went back to its order (reverse_return_charges).
-_GOODS_MOVEMENTS = ("rcv", "rtn", "landed-cap", "landed-rtn", "rtn-bill")
+# cost the receipts capitalised and the returns expensed, that expense put back when the bill
+# went back to its order (landed-left) and the returns' tax reversed then
+# (reverse_return_charges). One family: an entry and what settled it are replaced together.
+_GOODS_MOVEMENTS = ("rcv", "rtn", "landed-cap", "landed-rtn", "landed-left", "rtn-bill")
+
+
+def _without_restores(je_id: str) -> str:
+    """``je_id`` (a whole id or a suffix) with its unvoid-restore generations stripped:
+    fin:2:unvoid:1 -> fin:2, je:auto:doc:B:bill:unvoid:2 -> je:auto:doc:B:bill."""
+    return re.sub(r"(?::unvoid(?::\d+)?)+$", "", je_id)
 
 
 def _recognition_root(suffix: str, goods_movements: bool = False) -> str | None:
@@ -3230,7 +4752,7 @@ def _recognition_root(suffix: str, goods_movements: bool = False) -> str | None:
     own receipts and returns to the supplier (rcv:0, rtn:0 and their restores) root to
     themselves. Otherwise a payment (pay:0) or receipt (rcv:0) suffix returns None.
     """
-    root = re.sub(r"(?::unvoid(?::\d+)?)+$", "", suffix)
+    root = _without_restores(suffix)
     if _FULFILLMENT_COGS.fullmatch(root):
         return root
     if goods_movements and root.split(":")[0] in _GOODS_MOVEMENTS:
@@ -3252,29 +4774,107 @@ async def _doc_recognition_jes(session, company_id, doc_id: str,
                                goods_movements: bool = False) -> dict[str, Projection]:
     """suffix -> JE projection for every recognition-family auto-JE of the doc, with its
     receipt and return entries when ``goods_movements`` (_recognition_root)."""
-    prefix = f"je:auto:{doc_id}:"
-    rows = (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id,
-        Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(prefix, autoescape=True),
-    ))).scalars().all()
+    prefix = _doc_je_prefix(doc_id)
     jes: dict[str, Projection] = {}
-    for row in rows:
+    for row in await _doc_auto_jes(session, company_id, doc_id):
         suffix = row.entity_id[len(prefix):]
         if _recognition_root(suffix, goods_movements) is not None:
             jes[suffix] = row
     return jes
 
 
+# The families of a document's own recognition entries: its finalize entries (fin, fin:2, and the
+# credit note rate true-up fin:rate that restates them) and a bill's entry.
+_ISSUE_FAMILIES = ("fin", "bill")
+# The roots of a document's issue entries proper, one per issue cycle: a finalize cycle
+# (_finalize_cycle: fin, fin:2) and a bill's entry. An entry restating one of them (fin:rate)
+# carries none of the document's base.
+_ISSUE_CYCLE = re.compile(r"fin(?::\d+)?|bill")
+
+
+def issue_entry(doc_id: str, je_id: str) -> bool:
+    """Whether ``je_id`` is one of document ``doc_id``'s own issue entries: its finalize or bill
+    entry, a later finalize cycle and an unvoid restore of either, never an entry that restates
+    one of them (_ISSUE_CYCLE)."""
+    prefix = _doc_je_prefix(doc_id)
+    root = _recognition_root(je_id[len(prefix):]) if je_id.startswith(prefix) else None
+    return root is not None and _ISSUE_CYCLE.fullmatch(root) is not None
+
+
+def _issue_weights(doc_id: str, row) -> list[tuple[str, int]] | None:
+    """The days automatic entry ``row`` lists document ``doc_id`` on when it is one of its own
+    issue entries (issue_entry): the day it posts, +1, and the day its reversal posts (an entry
+    voided out of a locked period), -1, as the ledger reads them (entry_rows); none for one voided
+    in place, and None for an entry that is not an issue entry."""
+    from celerp.services.ledger_rows import REVERSAL_SUFFIX, entry_rows
+    if not issue_entry(doc_id, row.entity_id):
+        return None
+    return [(day, -1 if entry.endswith(REVERSAL_SUFFIX) else 1) for entry, _, day in entry_rows(row.entity_id, row.state)]
+
+
+async def issue_postings(session, company_id) -> dict[str, list[tuple[str, int]]]:
+    """By document, the days its own issue entries post on and their reversals post on, each
+    with its weight (_issue_weights). A document whose issue entries were all voided in place has
+    none listed; one with no issue entry is absent."""
+    out: dict[str, list[tuple[str, int]]] = {}
+    for row in sorted(await _doc_auto_jes(session, company_id, None), key=lambda r: r.entity_id):
+        doc_id = str((row.state or {}).get("record_id") or "")
+        if (weights := _issue_weights(doc_id, row)) is not None:
+            out.setdefault(doc_id, []).extend(weights)
+    return out
+
+
+@dataclass(frozen=True)
+class Restatement:
+    """The legacy settlement's re-rate of a credit note: ``day``, the day its rate true-up entry
+    ``entry`` is dated on; ``rate``, the rate it replaced; ``carried``, the weights (_issue_weights)
+    of the note's issue entries posted before that day, at the replaced rate."""
+    day: str
+    rate: object
+    entry: str
+    carried: tuple[tuple[str, int], ...]
+
+
+async def rate_restatements(session, company_id) -> dict[str, Restatement]:
+    """By document, the re-rate the legacy settlement made when it brought the credit note to its
+    invoice's rate (its first doc.updated with takes_invoice_rate, the one change a finalized
+    document's rate takes), with its rate true-up entry (fin:rate, true_up_credit_note_rate)
+    posted or voided since. A document re-rated with nothing posted at the old rate has no
+    true-up entry and is absent."""
+    from celerp.models.ledger import LedgerEntry
+    rows = (await session.execute(
+        _select(LedgerEntry).where(LedgerEntry.company_id == company_id, LedgerEntry.event_type == "doc.updated",
+                                   LedgerEntry.data["takes_invoice_rate"].as_string().isnot(None))
+        .order_by(LedgerEntry.id))).scalars().all()
+    replaced: dict[str, object] = {}
+    for row in rows:
+        change = ((row.data or {}).get("fields_changed") or {}).get("conversion_rate")
+        if (row.data or {}).get("takes_invoice_rate") and change:
+            replaced.setdefault(row.entity_id, change.get("old"))
+    out: dict[str, Restatement] = {}
+    for doc_id, old in replaced.items():
+        entry_id = f"{_doc_je_prefix(doc_id)}fin:rate"
+        entry = await session.get(Projection, {"company_id": company_id, "entity_id": entry_id})
+        day = str(((entry.state or {}).get("ts") if entry else None) or "")[:10]
+        if not day:
+            continue
+        issues = [_issue_weights(doc_id, row) for row in await _doc_auto_jes(session, company_id, doc_id)]
+        out[doc_id] = Restatement(day, old, entry_id, tuple(w for weights in issues if weights and weights[0][0] < day
+                                                            for w in weights))
+    return out
+
+
+async def _doc_bill_recognition_jes(session, company_id, doc_id: str) -> list[Projection]:
+    """The document's own recognition entries (its finalize and bill entries), posted or not."""
+    return [row for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
+            if suffix.split(":")[0] in _ISSUE_FAMILIES]
+
+
 async def _doc_goods_movement_jes(session, company_id, doc_id: str) -> list[str]:
-    """JE id suffixes of the doc's receipt (rcv) and supplier-return (rtn) entries."""
-    prefix = f"je:auto:{doc_id}:"
-    rows = (await session.execute(_select(Projection.entity_id).where(
-        Projection.company_id == company_id,
-        Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(prefix, autoescape=True),
-    ))).scalars().all()
-    return [eid[len(prefix):] for eid in rows if eid[len(prefix):].split(":")[0] in _GOODS_MOVEMENTS]
+    """JE id suffixes of the doc's receipt and supplier-return entries (_GOODS_MOVEMENTS)."""
+    prefix = _doc_je_prefix(doc_id)
+    suffixes = [row.entity_id[len(prefix):] for row in await _doc_auto_jes(session, company_id, doc_id)]
+    return [suffix for suffix in suffixes if suffix.split(":")[0] in _GOODS_MOVEMENTS]
 
 
 async def _doc_void_events(session, company_id, doc_id: str) -> list:
@@ -3378,6 +4978,7 @@ async def void_record_postings(session, *, company_id, user_id, doc_id: str, tri
             idempotency_key=je_idempotency_key(doc_id, f"voided:{batch}:{suffix}", "void"),
             metadata_={"trigger": trigger, "doc_id": doc_id, "void_batch": batch},
         )
+        await withdraw_schedule_credits(session, company_id, user_id, doc_id, row.entity_id, trigger)
     return batch
 
 
@@ -3407,55 +5008,179 @@ async def void_for_doc_voided(session, *, company_id, user_id, doc_id: str,
     await _notify_asset_lines(session, company_id, user_id, doc_id, "void")
 
 
-def _cogs_lines(settings: dict, cogs_code: str, by_account: dict[str, float], currency: str) -> list[dict]:
+def _cogs_lines(settings: dict, cogs: Mapping[str, _Dec], by_account: dict[str, float], currency: str) -> list[dict]:
     """Cost of goods sold against the inventory accounts the goods are valued in.
 
     ``by_account`` is a signed amount per inventory account: positive takes goods off
     that account into COGS, negative puts them back. Each amount is rounded once and
-    the COGS line is their sum, so the entry balances once rounded."""
+    the COGS side is their sum, on the cost of sales accounts ``cogs`` (booked_role_weights)
+    split by weight, so the entry balances once rounded."""
     amounts = {code: round_money(v, currency) for code, v in sorted(by_account.items())}
     amounts = {code: a for code, a in amounts.items() if a != 0}
-    total = sum(amounts.values(), _Dec(0))
-    lines = []
-    if total != 0:
-        lines.append(_line(cogs_code, R.COGS, debit=to_stored_float(max(total, _Dec(0))),
-                           credit=to_stored_float(max(-total, _Dec(0)))))
+    lines = [_line(code, R.COGS, debit=max(a, _Dec(0)), credit=max(-a, _Dec(0)))
+             for code, a in split_on_weights(cogs, money_total(amounts.values()), currency) if a]
     for code, a in amounts.items():
-        lines.append(_lot_line(settings, code, debit=to_stored_float(max(-a, _Dec(0))),
-                               credit=to_stored_float(max(a, _Dec(0)))))
+        lines.append(_lot_line(settings, code, debit=max(-a, _Dec(0)), credit=max(a, _Dec(0))))
     return lines
 
 
-async def _cogs_entries(session, company_id, by_account: dict[str, float], *, expense: bool = True) -> list[dict]:
+def entry_lines(rows) -> list[dict]:
+    """Every line of the entries ``rows``."""
+    return [e for row in rows for e in (row.state or {}).get("entries") or []]
+
+
+def _standing_on(settings: dict, lines, role: AccountRole, *, credit: bool = False) -> dict[str, _Dec]:
+    """What ``lines`` leave standing for ``role`` per account (debit less credit, where that is
+    above nothing; credit less debit for a role booked on the ``credit`` side); once they stand
+    at nothing, what they booked there (their debits, or credits), so a later amount still finds
+    the accounts they used. Empty when they never booked the role."""
+    net: dict[str, _Dec] = {}
+    gross: dict[str, _Dec] = {}
+    sign = -1 if credit else 1
+    for e in lines:
+        code, roles, _ = _net_key(settings, e)
+        if str(role) in roles:
+            net[code] = money_total((net.get(code, _Dec(0)), sign * money_net(e.get("debit"), e.get("credit"))))
+            gross[code] = money_total((gross.get(code, _Dec(0)), to_decimal(e.get("credit" if credit else "debit") or 0)))
+    return ({code: v for code, v in sorted(net.items()) if v > 0}
+            or {code: v for code, v in sorted(gross.items()) if v > 0})
+
+
+async def booked_role_weights(session, company_id, lines, role: AccountRole, *,
+                              credit: bool = False) -> dict[str, _Dec]:
+    """Rule V: the accounts the posted ``lines`` booked ``role`` on, each weighted by what stands
+    there now (_standing_on: what they booked less what was taken back since), so an amount that
+    trues up or takes back what they booked goes where they put it, never where the role maps to
+    now, and take backs in any pieces empty each account exactly. Only when none of them booked
+    the role (nothing posted to copy) is it today's mapping."""
+    standing = _standing_on(await current_settings(session, company_id), lines, role, credit=credit)
+    return standing or {await resolve(session, company_id, role): _Dec(1)}
+
+
+async def _notes_on(session, company_id, doc_id: str, doc_type: str) -> list[str]:
+    """The ids of the notes of ``doc_type`` (credit_note, debit_note) issued on document ``doc_id``."""
+    return sorted((await session.execute(_select(Projection.entity_id).where(
+        Projection.company_id == company_id, Projection.entity_type == "doc",
+        Projection.state["doc_type"].as_string() == doc_type,
+        Projection.state["original_doc_id"].as_string() == doc_id))).scalars().all())
+
+
+async def held_legs(session, company_id, doc_id: str, note_type: str, but: str = "") -> list[dict]:
+    """Every posted line of document ``doc_id``'s automatic entries and of those of the notes of
+    ``note_type`` issued on it (other than the note ``but``): what the document booked with
+    what was taken back of it since, for booked_role_weights to weigh a further take back of
+    its tax or of a line's account."""
+    rows = await _doc_auto_jes(session, company_id, doc_id, posted=True)
+    for note in await _notes_on(session, company_id, doc_id, note_type):
+        if note != but:
+            rows += await _doc_auto_jes(session, company_id, note, posted=True)
+    return entry_lines(rows)
+
+
+def split_on_weights(weights: Mapping[str, _Dec], amount, currency: str, taken=0) -> list[tuple[str, _Dec]]:
+    """``amount`` over the accounts of ``weights`` (booked_role_weights) in their proportions, through
+    booked_shares; a negative amount (a take back) the same way with its sign. Weights that are
+    what was booked rather than what stands name what earlier pieces ``taken`` of them in all, so
+    pieces in any number land where one take of their total would."""
+    amount = round_money(amount, currency)
+    if not amount:
+        return []
+    sign = -1 if amount < 0 else 1
+    given = (booked_shares([Booked(v, v) for v in weights.values()], taken, currency) if to_decimal(taken)
+             else [_Dec(0)] * len(weights))
+    shares = booked_shares([Booked(v, v, g) for v, g in zip(weights.values(), given)], abs(amount), currency)
+    return [(code, sign * share) for code, share in zip(weights, shares)]
+
+
+_COGS_TAKEN = "cogs_taken"  # entry metadata: what it moved on other documents' cost of sales, {doc: {account: debit}}
+
+
+async def cogs_legs(session, company_id, doc_ids) -> list[dict]:
+    """The posted lines that carry the cost of sales of the documents ``doc_ids``, wherever they
+    were posted (the ownership _standing_cogs reads for the inventory side): each document's own
+    entries, without the credit side of a cost move posted under it (that side is the other
+    invoice's cost leaving it, create_for_cost_moves); the credit side of the cost moves that
+    took cost from it, posted under the invoice that shipped; what its credit notes' received
+    returns took back, posted under the note (create_for_return_received); and what another
+    document's entry recorded as moved on its cost of sales (_COGS_TAKEN: a purchase's landed
+    cost taken back, void_landed_capitalisation)."""
+    from celerp.models.ledger import LedgerEntry
+
+    legs: list[dict] = []
+    for doc_id in sorted(set(doc_ids)):
+        prefix = _doc_je_prefix(doc_id)
+        for row in await _doc_auto_jes(session, company_id, doc_id, posted=True):
+            moved = row.entity_id[len(prefix):].startswith("cost-move:")
+            legs += [e for e in entry_lines([row]) if not moved or to_decimal(e.get("debit") or 0)]
+        taken_from = (await session.execute(_select(Projection).where(
+            Projection.company_id == company_id, Projection.entity_id.like(_COST_MOVE_IDS),
+            Projection.entity_id.endswith(f":{doc_id}", autoescape=True)))).scalars().all()
+        legs += [e for e in entry_lines(row for row in taken_from if (row.state or {}).get("status") == "posted"
+                                        and not row.entity_id.startswith(prefix))
+                 if to_decimal(e.get("credit") or 0)]
+        for note in await _notes_on(session, company_id, doc_id, "credit_note"):
+            legs += entry_lines(await _doc_auto_jes(session, company_id, note, "return:", posted=True))
+        recorded = dict((await session.execute(_select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
+            LedgerEntry.company_id == company_id,
+            LedgerEntry.metadata_[_COGS_TAKEN][doc_id].isnot(None)).order_by(LedgerEntry.id))).all())
+        standing = await _load_rows(session, company_id, set(recorded))
+        for je_id, metadata_ in recorded.items():
+            if je_id in standing and (standing[je_id].state or {}).get("status") == "posted":
+                legs += [_line(code, R.COGS, debit=max(to_decimal(v), _Dec(0)), credit=max(-to_decimal(v), _Dec(0)))
+                         for code, v in metadata_[_COGS_TAKEN][doc_id].items()]
+    return legs
+
+
+async def _cogs_entries(session, company_id, by_account: dict[str, float], *, docs, expense: bool = True) -> list[dict]:
     """Cost of goods sold against the inventory accounts the goods are valued in:
     ``expense`` moves each account's amount out of stock into COGS, otherwise back
-    from COGS into stock."""
-    cogs_code = await resolve(session, company_id, R.COGS)
+    from COGS into stock. The COGS side goes on the accounts the documents ``docs`` (whose
+    cost of sales this trues up or takes back) hold their cost of sales on (cogs_legs)."""
+    cogs = await booked_role_weights(session, company_id, await cogs_legs(session, company_id, docs), R.COGS)
     settings = await current_settings(session, company_id)
     sign = 1 if expense else -1
-    return _cogs_lines(settings, cogs_code, {code: sign * v for code, v in by_account.items()},
+    return _cogs_lines(settings, cogs, {code: sign * v for code, v in by_account.items()},
                        await company_currency(session, company_id))
 
 
-async def lots_by_account(session, company_id, amounts: dict[str, float]) -> dict[str, float]:
-    """{lot entity id: amount} summed onto the account each lot is costed against
-    (sold_lot_key)."""
-    out: dict[str, float] = {}
+async def lots_by_account(session, company_id, amounts: Mapping) -> dict[str, _Dec]:
+    """{lot entity id: amount} onto the account each lot is costed against (sold_lot_key),
+    each lot's amount rounded to the currency before it is added, as an account carries
+    every lot (lot_origin.booked_value): a total of raw values rounded once would move a
+    different amount than the lots hold."""
+    currency = await company_currency(session, company_id)
+    out: dict[str, _Dec] = {}
     for lot_id, amount in amounts.items():
         if not amount:
             continue
         row = await session.get(Projection, {"company_id": company_id, "entity_id": lot_id})
         code = await sold_lot_key(session, company_id, lot_id, (row.state or {}) if row is not None else {})
-        out[code] = out.get(code, 0.0) + amount
+        out[code] = money_total((out.get(code, _Dec(0)), round_money(amount, currency)))
     return out
+
+
+async def stock_gain_lines(session, company_id, by_account: Mapping, *, gain: bool = True) -> list[dict]:
+    """Goods that come into stock with no cost of sales to take back (units a count finds,
+    goods a customer returns that no sale sent out): each inventory account's amount onto
+    it and off stock gains, or with ``gain`` False back again."""
+    currency = await company_currency(session, company_id)
+    gained = {code: round_money(v, currency) for code, v in sorted(by_account.items())}
+    total = money_total(gained.values())
+    if total <= 0:
+        return []
+    settings = await current_settings(session, company_id)
+    side = (lambda a: {"debit": a}) if gain else (lambda a: {"credit": a})
+    other = (lambda a: {"credit": a}) if gain else (lambda a: {"debit": a})
+    return [*(_lot_line(settings, code, **side(a)) for code, a in gained.items() if a),
+            _line(await resolve(session, company_id, R.STOCK_GAIN), R.STOCK_GAIN, **other(total))]
 
 
 async def stock_relief_lines(session, company_id, by_account: dict[str, float]) -> list[dict]:
     """The inventory credits that take goods off the books, each on the account the
     goods are valued in."""
     settings = await current_settings(session, company_id)
-    return [_lot_line(settings, code, credit=float(amount))
-            for code, amount in sorted(by_account.items()) if amount]
+    return [_lot_line(settings, code, credit=to_decimal(amount))
+            for code, amount in sorted(by_account.items()) if to_decimal(amount)]
 
 
 async def create_for_doc_cogs_backfill(session, *, company_id, user_id, doc_id: str, by_account: dict[str, float], ts: str | None) -> None:
@@ -3475,7 +5200,7 @@ async def create_for_doc_cogs_backfill(session, *, company_id, user_id, doc_id: 
         idem_posted=je_idempotency_key(doc_id, "invoice.cogs_backfill", "p"),
         memo=f"Auto JE for {doc_id} COGS backfill",
         ts=ts,
-        entries=await _cogs_entries(session, company_id, by_account),
+        entries=await _cogs_entries(session, company_id, by_account, docs=[doc_id]),
         metadata_={"trigger": "doc.cogs_backfill", "doc_id": doc_id},
     )
 
@@ -3580,6 +5305,7 @@ async def _recognitions(session, company_id, doc_ids, legacy: dict[str, dict] | 
             live[doc_id] = (je_id, created_at)
     created = await _created_metadata(session, company_id, {je_id for je_id, _at in live.values()})
     moved = await _cost_moves(session, company_id, from_jes={je_id for je_id, _at in live.values()})
+    currency = await company_currency(session, company_id) if live else None
     out: dict[str, RecognizedCogs] = {}
     for doc_id, (je_id, _at) in live.items():
         seq, metadata_ = created.get(je_id, (0, {}))
@@ -3589,9 +5315,24 @@ async def _recognitions(session, company_id, doc_ids, legacy: dict[str, dict] | 
         if allocations:
             out[doc_id] = RecognizedCogs(
                 cycle=_finalize_root(doc_id, je_id), je_id=je_id, seq=seq,
-                allocations=_less_moved(allocations, [m for e in moved if e["from_je"] == je_id
-                                                      for m in e["moves"]]))
+                allocations=await _snapshot_held(session, company_id, metadata_, allocations, [
+                    m for e in moved if e["from_je"] == je_id for m in e["moves"]], currency))
     return out
+
+
+async def _snapshot_held(session, company_id, metadata_: dict, allocations: dict, moves: list[dict],
+                         currency: str) -> dict:
+    """A finalize entry's allocation snapshot as its identity (_identified), less the goods
+    cost moves took from it (_less_moved), each move resolved to the allocated lot its goods
+    came from (_allocated_origin)."""
+    allocations = _identified(allocations, currency, whole_line=metadata_.get("trigger") == "doc.imported")
+    origins: dict[tuple[str, str], str | None] = {}
+    for move in moves:
+        alloc = allocations.get(str(move["line"]))
+        if alloc is not None and not move.get("from_lot"):
+            origins[(str(move["line"]), move["lot_id"])] = await _allocated_origin(
+                session, company_id, move["lot_id"], {lot["lot_entity_id"] for lot in alloc["lots"]})
+    return _less_moved(allocations, moves, origins, currency)
 
 
 async def recognized_cogs(session, company_id, doc_id: str) -> RecognizedCogs | None:
@@ -3613,45 +5354,55 @@ async def recognized_cogs_of(session, company_id, doc_ids) -> dict[str, Recogniz
     return await _recognitions(session, company_id, doc_ids)
 
 
-def _less_moved(allocations: dict, moves: list[dict]) -> dict:
-    """An allocation snapshot less the goods cost moves took from it: each moved
-    quantity leaves its lot and becomes provisional (costed when the line ships), and
-    the line's amount gives up the cost that moved."""
+def _less_moved(allocations: dict, moves: list[dict], origins: dict, currency: str) -> dict:
+    """An allocation identity (_identified) less the goods cost moves took from it: each
+    moved quantity leaves the allocated lot it came from (``from_lot``, else the lot the move
+    names or the one it was split off, ``origins``), or, for a move whose lot the line no
+    longer names (an older release's), the line's lots from the last allocated, and is owed by
+    the line (``moved_qty``, released after its lots), costed when the line ships. Only a lot
+    that gives units gives value: the move's amount's running share of those units
+    (booked_shares), never more than the lot holds, so no money crosses to a lot the move
+    took nothing from."""
     if not moves:
         return allocations
-    out = {idx: {**alloc, "lots": [dict(lot) for lot in alloc.get("lots") or []]}
-           for idx, alloc in allocations.items()}
+    out = _copy_identity(allocations)
     for move in moves:
         alloc = out.get(str(move["line"]))
         if alloc is None:
             continue
-        left = float(move["qty"])
-        for lot in alloc["lots"]:
-            if lot.get("lot_entity_id") == move["lot_id"] and left > 1e-9:
-                take = min(float(lot.get("qty") or 0), left)
-                lot["qty"] = float(lot.get("qty") or 0) - take
-                left -= take
-        alloc["lots"] = [lot for lot in alloc["lots"] if float(lot.get("qty") or 0) > 1e-9]
-        alloc["provisional_qty"] = float(alloc.get("provisional_qty") or 0) + float(move["qty"]) - left
-        alloc["amount"] = max(0.0, float(alloc.get("amount") or 0) - float(move["amount"]))
+        origin = move.get("from_lot") or origins.get((str(move["line"]), move["lot_id"]))
+        named = [lot for lot in alloc["lots"] if lot["lot_entity_id"] == origin]
+        units, amount = to_decimal(move["qty"]), to_decimal(move["amount"])
+        had_qty = given = _Dec(0)
+        for lot in named or list(reversed(alloc["lots"])):
+            taken = min(units - had_qty, to_decimal(lot.get("qty")))
+            if taken <= 0:
+                continue
+            share = booked_shares([Booked(amount, units, given, had_qty)], [taken], currency)[0]
+            lot["qty"] = float(to_decimal(lot.get("qty")) - taken)
+            lot["booked"] = money_net(lot["booked"], min(share, lot["booked"]))
+            had_qty, given = had_qty + taken, given + share
+        alloc["moved_qty"] += float(had_qty)
+        _settle(alloc)
     return out
 
 
-def lot_cost_of_sale(state: dict) -> float:
-    """What a lot costs when it leaves on a sale: its cost_total, or its unit
+def lot_cost_of_sale(state: dict) -> _Dec:
+    """What a lot costs when it leaves on a sale, exact: its cost_total, or its unit
     cost_price times its quantity when it carries no total."""
     cost_total = state.get("cost_total")
     if cost_total is not None:
-        return float(cost_total)
-    return float(state.get("cost_price") or 0) * float(state.get("quantity") or 0)
+        return to_decimal(cost_total)
+    return to_decimal(state.get("cost_price")) * to_decimal(state.get("quantity"))
 
 
 @dataclass(frozen=True)
 class MergeReclassification:
     """Where a merged lot is valued and the carrying value that moves there.
 
-    ``moves`` is the amount leaving each other inventory account, rounded once per
-    account; empty when every source already sits in ``destination``."""
+    ``moves`` is the amount leaving each other inventory account: what that account
+    carries for its sources, each lot to the cent as the books carry it (booked_value);
+    empty when every source already sits in ``destination``."""
 
     destination: str | None
     moves: dict[str, _Dec]
@@ -3678,14 +5429,16 @@ def merge_reclassification(survivor: dict, sources: list[dict], currency: str) -
         # merged lot records the survivor's own account, unknown included, as any lot
         # carved from it would.
         return MergeReclassification(survivor.get(LOT_ACCOUNT_FIELD), {}, currency)
+    from celerp.services.lot_origin import recorded_value
+
     destination = lot_account(survivor)
-    by_account: dict[str, _Dec] = {}
+    by_account: dict[str, list[_Dec]] = {}
     for state in sources:
         code = lot_account(state)
         if code != destination:
-            by_account[code] = by_account.get(code, _Dec(0)) + to_decimal(lot_cost_of_sale(state))
-    rounded = {code: round_money(v, currency) for code, v in sorted(by_account.items())}
-    moves = {code: amount for code, amount in rounded.items() if amount != 0}
+            by_account.setdefault(code, []).append(round_money(recorded_value(state), currency))
+    totals = {code: money_total(booked) for code, booked in sorted(by_account.items())}
+    moves = {code: amount for code, amount in totals.items() if amount != 0}
     return MergeReclassification(destination, moves, currency)
 
 
@@ -3702,13 +5455,13 @@ async def create_for_merge_reclassification(
     if not reclass.moves:
         return
     settings = await current_settings(session, company_id)
-    total = sum(reclass.moves.values(), _Dec(0))
+    total = money_total(reclass.moves.values())
     lines = []
     if total != 0:
-        lines.append(_lot_line(settings, reclass.destination, debit=to_stored_float(max(total, _Dec(0))),
-                               credit=to_stored_float(max(-total, _Dec(0)))))
+        lines.append(_lot_line(settings, reclass.destination, debit=max(total, _Dec(0)),
+                               credit=max(-total, _Dec(0))))
     for code, a in reclass.moves.items():
-        lines.append(_lot_line(settings, code, debit=to_stored_float(max(-a, _Dec(0))), credit=to_stored_float(max(a, _Dec(0)))))
+        lines.append(_lot_line(settings, code, debit=max(-a, _Dec(0)), credit=max(a, _Dec(0))))
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id, je_id=merge_reclass_je_id(merged_id), record_id=None,
         idem_create=je_idempotency_key(merged_id, "item.merged.reclass", "c"),
@@ -3720,13 +5473,21 @@ async def create_for_merge_reclassification(
     )
 
 
+def merge_residual_je_id(merged_id: str) -> str:
+    return f"je:auto:{merged_id}:merge-residual"
+
+
 async def void_for_merge_reclassification(session, *, company_id, user_id, merged_id: str) -> bool:
-    """Reverse a merge's reclassification exactly, on its own date."""
-    return await _void_je_if_posted(
-        session, company_id=company_id, user_id=user_id, doc_id=merged_id, je_id=merge_reclass_je_id(merged_id),
-        idem_key=je_idempotency_key(merged_id, "item.merged.reclass", "void"),
-        reason="Merge undone", trigger="item.merge_undone",
-    )
+    """Reverse a merge's entries exactly, each on its own date: its reclassification and the
+    rounding residual it booked (lot_origin.book_resulting_value)."""
+    voided = False
+    for je_id, part in ((merge_reclass_je_id(merged_id), "reclass"), (merge_residual_je_id(merged_id), "residual")):
+        voided |= await _void_je_if_posted(
+            session, company_id=company_id, user_id=user_id, doc_id=merged_id, je_id=je_id,
+            idem_key=je_idempotency_key(merged_id, f"item.merged.{part}", "void"),
+            reason="Merge undone", trigger="item.merge_undone",
+        )
+    return voided
 
 
 def recorded_line_index(event) -> int | None:
@@ -3834,6 +5595,7 @@ async def allocations_naming_lot(session, company_id, lot_id: str) -> dict[tuple
         )
     )).all()
     moved = await _cost_moves(session, company_id, from_jes={je_id for je_id, _m in rows})
+    currency = await company_currency(session, company_id)
     found: dict[tuple[str, str, int], float] = {}
     for je_id, metadata_ in rows:
         doc_id = (metadata_ or {}).get("doc_id")
@@ -3847,7 +5609,8 @@ async def allocations_naming_lot(session, company_id, lot_id: str) -> dict[tuple
         revert_count = int((doc.state or {}).get("revert_count") or 0)
         if cycle != (f"fin:{revert_count}" if revert_count else "fin"):
             continue
-        allocations = _less_moved(allocations, [m for e in moved if e["from_je"] == je_id for m in e["moves"]])
+        allocations = await _snapshot_held(session, company_id, metadata_ or {}, allocations, [
+            m for e in moved if e["from_je"] == je_id for m in e["moves"]], currency)
         for idx, alloc in allocations.items():
             qty = sum(float(lot.get("qty") or 0) for lot in alloc.get("lots", [])
                       if lot.get("lot_entity_id") == lot_id)
@@ -3856,25 +5619,44 @@ async def allocations_naming_lot(session, company_id, lot_id: str) -> dict[tuple
     return found
 
 
-async def _repricings(session, company_id) -> dict[tuple[str, str], dict[int, float]]:
-    """(doc id, finalize cycle) -> line index -> total cost correction recorded against
-    that cycle."""
+async def _repricings(session, company_id) -> dict[tuple[str, str], dict[int, dict[str, _Dec]]]:
+    """(doc id, finalize cycle) -> line index -> lot id -> total cost correction recorded
+    against that cycle's allocation of the lot (the item event the correction rides on)."""
     from sqlalchemy import Text, cast
 
     from celerp.models.ledger import LedgerEntry
 
     rows = (await session.execute(
-        _select(LedgerEntry.metadata_).where(
+        _select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
             LedgerEntry.company_id == company_id,
             LedgerEntry.entity_type == "item",
             cast(LedgerEntry.metadata_, Text).contains("cogs_repriced", autoescape=True),
         )
-    )).scalars().all()
-    out: dict[tuple[str, str], dict[int, float]] = {}
-    for metadata_ in rows:
+    )).all()
+    out: dict[tuple[str, str], dict[int, dict[str, _Dec]]] = {}
+    for lot_id, metadata_ in rows:
         for rec in (metadata_ or {}).get("cogs_repriced") or []:
-            by_line = out.setdefault((rec.get("doc_id"), rec.get("cycle")), {})
-            by_line[int(rec["line"])] = by_line.get(int(rec["line"]), 0.0) + float(rec["amount"])
+            by_lot = out.setdefault((rec.get("doc_id"), rec.get("cycle")), {}).setdefault(int(rec["line"]), {})
+            by_lot[lot_id] = money_total((by_lot.get(lot_id, _Dec(0)), rec["amount"]))
+    return out
+
+
+def _repriced(allocations: dict, by_line: dict[int, dict[str, _Dec]], currency: str) -> dict:
+    """An allocation identity with the cost corrections recorded against it since
+    (_repricings): each allocated lot holds its corrections, added exactly and rounded once,
+    and what it holds then is what its units are allocated at. A correction to a lot the
+    line no longer holds corrects nothing it holds."""
+    if not by_line:
+        return allocations
+    out = _copy_identity(allocations)
+    for idx, by_lot in by_line.items():
+        alloc = out.get(str(idx))
+        for lot in (alloc or {}).get("lots", []):
+            if lot["lot_entity_id"] in by_lot:
+                lot["booked"] = max(_Dec(0), money_total((lot["booked"], by_lot[lot["lot_entity_id"]]), currency))
+                lot["whole"], lot["value"] = lot["qty"], lot["booked"]
+        if alloc is not None:
+            _settle(alloc)
     return out
 
 
@@ -3890,9 +5672,12 @@ class _Shipments:
     belongs to the earlier issue, whose costs the revert voided and whose lines may since
     have changed. A lot the doc still holds out (sent_out_by) keeps its earlier history,
     though: the revert is refused while a lot is out, so such a lot means a guard was
-    bypassed, and it must still reach the line refusal rather than drop out of the books."""
+    bypassed, and it must still reach the line refusal rather than drop out of the books.
+    ``shipped`` lists every lot the doc ever shipped, in any issue, for an invoice no longer
+    standing (_legacy_cogs_truth)."""
 
     out: dict[str, list[Projection]] = field(default_factory=dict)
+    shipped: dict[str, list[Projection]] = field(default_factory=dict)
     back: dict[str, list[tuple[Projection, float]]] = field(default_factory=dict)
     recorded: dict[tuple[str, str], tuple[str | None, int | None]] = field(default_factory=dict)
 
@@ -3917,7 +5702,7 @@ async def _shipments(session, company_id, doc_ids) -> _Shipments:
                 LedgerEntry.metadata_).where(
             LedgerEntry.company_id == company_id,
             LedgerEntry.entity_type == "item",
-            LedgerEntry.event_type.in_(("item.fulfilled", "item.fulfillment_reversed")),
+            LedgerEntry.event_type.in_(SHIPMENT_EVENTS),
             LedgerEntry.data["source_doc_id"].as_string().in_(sorted(doc_ids)),
         ).order_by(LedgerEntry.id)
     )).all()
@@ -3937,6 +5722,8 @@ async def _shipments(session, company_id, doc_ids) -> _Shipments:
     lots = await _load_rows(session, company_id, {lot_id for _doc, lot_id in last})
     for (doc_id, lot_id), (event_type, data, earlier) in sorted(last.items()):
         row = lots.get(lot_id)
+        if row is not None:
+            result.shipped.setdefault(doc_id, []).append(row)
         if row is None or (earlier and not sent_out_by(row.state or {}, doc_id)):
             continue
         if event_type == "item.fulfilled":
@@ -3954,7 +5741,8 @@ the allocation nor the entry that took it says which account it left (_read_book
 
 @dataclass
 class _Books:
-    """What reading many invoices' recognized cost needs, read once (_read_books).
+    """What reading many invoices' recognized cost needs, read once (_read_books): each
+    invoice's allocation identity with every cost correction, cost move and credit since.
 
     ``relieved`` names, per invoice whose allocation leaves a lot's account out (one an
     older release finalized), the one inventory account its finalize entry took the cost
@@ -3963,7 +5751,6 @@ class _Books:
 
     recognized: dict[str, RecognizedCogs]
     shipments: _Shipments
-    repriced: dict[tuple[str, str], dict[int, float]]
     payable_codes: frozenset
     relieved: dict[str, str] = field(default_factory=dict)
     pending: bool = False
@@ -4007,38 +5794,17 @@ async def credited_quantities(session, company_id, doc_ids) -> dict[str, dict[in
     return {doc_id: per for doc_id, per in out.items() if per}
 
 
-def _less_credited(allocations: dict, credited: dict[int, float]) -> dict:
-    """An allocation snapshot less the goods credit notes credited (credited_quantities):
-    a credited line holds that many fewer, its uncosted (provisional) quantity first, then
-    its lots from the last allocated, and its amount gives up the credited lots' share."""
+def _less_credited(allocations: dict, credited: dict[int, float], currency: str) -> dict:
+    """An allocation identity (_identified) less the goods credit notes credited
+    (credited_quantities): a credited line holds that many fewer, its provisional quantity
+    first, then its lots from the last allocated, each giving up what it holds for the
+    units cancelled (_release)."""
     if not credited:
         return allocations
-    out = dict(allocations)
+    out = _copy_identity(allocations)
     for idx, qty in credited.items():
-        alloc = allocations.get(str(idx))
-        if alloc is None:
-            continue
-        lots = [dict(lot) for lot in alloc.get("lots") or []]
-        provisional = float(alloc.get("provisional_qty") or 0)
-        cut = min(provisional, qty)
-        provisional, left = provisional - cut, qty - cut
-
-        def weight(lot: dict, q: float) -> float:
-            return q * float(lot.get("unit_cost") or 0)
-
-        total = sum(weight(lot, float(lot.get("qty") or 0)) for lot in lots)
-        cut_weight = 0.0
-        for lot in reversed(lots):
-            take = min(float(lot.get("qty") or 0), left)
-            if take <= 1e-9:
-                continue
-            lot["qty"] = float(lot.get("qty") or 0) - take
-            left -= take
-            cut_weight += weight(lot, take)
-        amount = float(alloc.get("amount") or 0)
-        out[str(idx)] = {**alloc, "lots": [lot for lot in lots if float(lot.get("qty") or 0) > 1e-9],
-                         "provisional_qty": provisional,
-                         "amount": max(0.0, amount - amount * cut_weight / total) if total > 0 else amount}
+        if str(idx) in out:
+            _release(out[str(idx)], qty, currency)
     return out
 
 
@@ -4060,10 +5826,13 @@ async def _read_books(session, company_id, doc_ids, legacy: dict[str, dict] | No
     credit notes credited on them, with every lot they name loaded into the session, in a
     fixed number of queries. ``legacy`` as for _recognitions, ``pending`` as for _Books."""
     recognized = await _recognitions(session, company_id, doc_ids, legacy)
-    for doc_id, per in (await credited_quantities(session, company_id, recognized)).items():
-        recognized[doc_id] = RecognizedCogs(
-            cycle=recognized[doc_id].cycle, je_id=recognized[doc_id].je_id, seq=recognized[doc_id].seq,
-            allocations=_less_credited(recognized[doc_id].allocations, per))
+    repriced = await _repricings(session, company_id)
+    credited = await credited_quantities(session, company_id, recognized)
+    currency = await company_currency(session, company_id)
+    for doc_id, r in recognized.items():
+        recognized[doc_id] = RecognizedCogs(cycle=r.cycle, je_id=r.je_id, seq=r.seq, allocations=_less_credited(
+            _repriced(r.allocations, repriced.get((doc_id, r.cycle), {}), currency),
+            credited.get(doc_id, {}), currency))
     shipments = await _shipments(session, company_id, set(recognized))
     await _load_rows(session, company_id, {lot["lot_entity_id"] for r in recognized.values()
                                            for alloc in r.allocations.values() for lot in alloc.get("lots") or []})
@@ -4073,7 +5842,7 @@ async def _read_books(session, company_id, doc_ids, legacy: dict[str, dict] | No
     entries = await _load_rows(session, company_id, {r.je_id for r in bare.values()})
     relieved = {doc_id: code for doc_id, r in bare.items()
                 if (code := _relieved_account(settings, entries.get(r.je_id), r)) is not None}
-    return _Books(recognized=recognized, shipments=shipments, repriced=await _repricings(session, company_id),
+    return _Books(recognized=recognized, shipments=shipments,
                   payable_codes=frozenset(scope_codes(settings, R.CONSIGNOR_PAYABLE)),
                   relieved=relieved, pending=pending)
 
@@ -4133,20 +5902,23 @@ async def _cogs_line_unknown_key(session, company_id, doc_id: str, doc_state: di
 
 async def _recognized_by_account(
     session, company_id, doc_id: str, doc_state: dict, books: _Books,
-) -> tuple[dict[str, float], dict[int, dict[str, float]], dict[int, float]]:
+) -> tuple[dict[str, _Dec], dict[int, dict[str, _Dec]], dict[int, float], dict[int, list[dict]]]:
     """What an invoice recognizes today, per inventory account, in two parts: the actual
-    cost of the lots it shipped, and, per line, its allocation's share (with every cost
-    correction since) for the goods it has not shipped, with the quantity not shipped.
-    Raises Refused when a lot shipped or returned in this issue cannot be matched to one
-    of the invoice's lines."""
-    recognized = books.recognized[doc_id]
-    shipped: dict[str, float] = {}
-    held: dict[int, dict[str, float]] = {}
-    unshipped_qty: dict[int, float] = {}
+    cost of the lots it shipped, each to the cent, and, per line, what its allocation still
+    holds for the goods it has not shipped (with every cost correction since), with the
+    quantity not shipped and the allocated lots still holding them (_identified).
 
-    def _add(into: dict[str, float], by_account: dict[str, float]) -> None:
-        for code, amount in by_account.items():
-            into[code] = into.get(code, 0.0) + amount
+    Goods shipped or taken back leave the allocated lot they came from (the lot, or the one
+    it was split off), giving up what that lot holds for them (_take), so a line of a $10
+    unit and a $90 unit that ships the $90 one still holds $10. Goods the allocation names
+    no lot for leave its provisional quantity first, then its lots from the last allocated.
+    Raises Refused when a lot shipped or returned in this issue cannot be matched to one of
+    the invoice's lines."""
+    recognized = books.recognized[doc_id]
+    shipped: dict[str, _Dec] = {}
+    held: dict[int, dict[str, _Dec]] = {}
+    unshipped_qty: dict[int, float] = {}
+    remaining: dict[int, list[dict]] = {}
 
     # Every lot shipped or returned must be on exactly one line; the refusal names them all.
     out, back = _placed(books.shipments, doc_id, doc_state)
@@ -4155,33 +5927,46 @@ async def _recognized_by_account(
     if unknown:
         raise Refused(await _cogs_line_unknown_key(session, company_id, doc_id, doc_state, bool(unknown_out)),
                       **_unplaced_params(doc_id, doc_state, unknown))
-    shipped_qty: dict[int, float] = {}
-    back_qty: dict[int, float] = {}
+    currency = await company_currency(session, company_id)
+    gone: dict[int, list[tuple[str, float]]] = {}
+    # Each lot shipped takes what the books carry it at, to the cent (as booked_value): a
+    # total of raw costs rounded once would leave a cent on the account with no lot.
     for lot, idx in out:
-        cost = lot_cost_of_sale(lot.state or {})
+        cost = round_money(lot_cost_of_sale(lot.state or {}), currency)
         if cost:
-            _add(shipped, {await _sold_key(session, company_id, lot.entity_id, lot.state or {}, books): cost})
-        shipped_qty[idx] = shipped_qty.get(idx, 0.0) + float((lot.state or {}).get("quantity") or 0)
-    for _lot, qty, idx in back:
-        back_qty[idx] = back_qty.get(idx, 0.0) + qty
-    repriced = books.repriced.get((doc_id, recognized.cycle), {})
-    for idx, alloc in recognized.allocations.items():
-        amount = float(alloc.get("amount") or 0)
-        allocated = sum(float(lot.get("qty") or 0) for lot in alloc.get("lots", [])) + float(
-            alloc.get("provisional_qty") or 0)
-        if int(idx) not in shipped_qty and int(idx) not in back_qty:
-            _add(held.setdefault(int(idx), {}), await _allocation_by_account(
-                session, company_id, alloc, amount + repriced.get(int(idx), 0.0), books, doc_id))
-            unshipped_qty[int(idx)] = allocated
+            key = await _sold_key(session, company_id, lot.entity_id, lot.state or {}, books)
+            shipped[key] = money_total((shipped.get(key, _Dec(0)), cost))
+        gone.setdefault(idx, []).append((lot.entity_id, float((lot.state or {}).get("quantity") or 0)))
+    for lot, qty, idx in back:
+        gone.setdefault(idx, []).append((lot.entity_id, qty))
+    for idx, alloc in _copy_identity(recognized.allocations).items():
+        allocated = list(alloc["lots"])
+        for lot_id, qty in gone.get(int(idx), []):
+            origin = await _allocated_origin(session, company_id, lot_id, {lot["lot_entity_id"] for lot in alloc["lots"]})
+            lot = next((lot for lot in alloc["lots"] if lot["lot_entity_id"] == origin), None)
+            taken = min(to_decimal(qty), to_decimal(lot.get("qty"))) if lot is not None else _Dec(0)
+            if taken > 0:
+                _take(lot, taken, currency)
+            _release(alloc, to_decimal(qty) - taken, currency)
+        _settle(alloc)
+        units = sum(float(lot.get("qty") or 0) for lot in alloc["lots"]) + alloc["provisional_qty"]
+        if units <= 1e-9:
             continue
-        if int(idx) not in shipped_qty:
-            amount += repriced.get(int(idx), 0.0)
-        unshipped = allocated - shipped_qty.get(int(idx), 0.0) - back_qty.get(int(idx), 0.0)
-        if allocated > 0 and unshipped > 1e-9:
-            _add(held.setdefault(int(idx), {}), await _allocation_by_account(
-                session, company_id, alloc, amount * unshipped / allocated, books, doc_id))
-            unshipped_qty[int(idx)] = unshipped
-    return shipped, held, unshipped_qty
+        by_key = held.setdefault(int(idx), {})
+        for lot in alloc["lots"]:
+            if lot["booked"]:
+                key = await _allocated_lot_key(session, company_id, lot, books, doc_id)
+                by_key[key] = money_total((by_key.get(key, _Dec(0)), lot["booked"]))
+        # Value on the quantity no lot names (an imported line's undelivered goods) sits on
+        # the accounts the line's goods were allocated from, by their allocated value.
+        if alloc["provisional"]["booked"] and allocated:
+            keys = [await _allocated_lot_key(session, company_id, lot, books, doc_id) for lot in allocated]
+            for key, share in zip(keys, booked_shares([Booked(None, to_decimal(lot["value"])) for lot in allocated],
+                                                      alloc["provisional"]["booked"], currency)):
+                by_key[key] = money_total((by_key.get(key, _Dec(0)), share))
+        unshipped_qty[int(idx)] = units
+        remaining[int(idx)] = alloc["lots"]
+    return shipped, held, unshipped_qty, remaining
 
 
 @dataclass(frozen=True)
@@ -4190,7 +5975,9 @@ class UnshippedClaim:
     lot ``lot_id`` on line ``line``, ``amount`` of the invoice's recognized cost on
     ``key``, and the value the lot holds now (``on_hand``). A claim read for its quantity
     only (unshipped_claims, not costed) has no key and no amount. A claim moving to another
-    invoice (moved_costs) has ``left``: the units of the lot its invoice still holds after."""
+    invoice (moved_costs) has ``left``: the units of the lot its invoice still holds after.
+    ``allocated`` is the lot of the invoice's allocation the goods were set aside from, which
+    ``lot_id`` holds now (the lot itself, a part split off it, or the lot it merged into)."""
 
     doc_id: str
     line: int
@@ -4198,8 +5985,9 @@ class UnshippedClaim:
     qty: float
     key: str | None
     amount: float
-    on_hand: float
+    on_hand: _Dec
     left: float = 0.0
+    allocated: str | None = None
 
 
 class LotTaken(str, Enum):
@@ -4222,14 +6010,15 @@ def taken_entry(*, sku, name, takes, lot_id, doc_id, doc_number) -> dict:
     return {k: None if v is None or v == "" else str(v) for k, v in leaves.items()}
 
 
-def _on_hand_value(row: Projection) -> _Dec | None:
-    """The value goods a lot holds in stock carry, or None when it holds none: owned
-    stock at its value on the books (held_value), consigned goods of a stock type at
-    their recorded cost, owed to the consignor."""
-    value = held_value(row)
-    if value is None and is_consigned(row.state or {}) and in_stock(row.state) and is_stock_type(row.state):
-        value = recorded_value(row.state or {})
-    return value
+def _on_hand_value(row: Projection, currency: str) -> _Dec | None:
+    """The value goods a lot holds in stock carry, to the cent as the books carry each lot,
+    or None when it holds none: owned stock at its booked value (booked_value), consigned
+    goods of a stock type at their recorded cost, owed to the consignor."""
+    if held_value(row) is not None:
+        return booked_value(row, currency)
+    if is_consigned(row.state or {}) and in_stock(row.state) and is_stock_type(row.state):
+        return round_money(recorded_value(row.state or {}), currency)
+    return None
 
 
 async def _held_where(session, company_id, lot_ids: set[str]) -> dict[str, list[Projection]]:
@@ -4357,13 +6146,13 @@ async def unshipped_claims(session, company_id, *, exclude: str | None = None,
     allocated and the lots their goods went to, whatever SKU any of them or the line names.
 
     Only invoices that are final and not shipped in full count: not drafts, not voided.
-    A line's unshipped quantity is taken from its allocated lots in allocation order, up
-    to what was allocated from each. The goods of an allocated lot are wherever they went
+    A line's unshipped goods are what each of its allocated lots still holds. The goods of an allocated lot are wherever they went
     while still in stock: the lot itself, the parts split off it, and the lot it was
     merged into (_held_where), each up to what it still holds less what earlier claims
-    took from it, a part reserved for the invoice first (_hold_order). The line's recognized
-    cost for its unshipped goods is shared over those lots by their allocated cost. Goods
-    no longer in stock claim nothing: they left stock some other way."""
+    took from it, a part reserved for the invoice first (_hold_order). Each claims what its
+    allocated lot holds for those units (_recognized_by_account, _take), so the claims on
+    an allocated lot add up to what it holds when all its goods are found. Goods no longer
+    in stock claim nothing: they left stock some other way."""
     open_docs = await _open_invoices(session, company_id, exclude=exclude, lots=lots)
     books = await _read_books(session, company_id, open_docs, legacy=None if costed else open_docs,
                               pending=unplaced or not costed)
@@ -4377,36 +6166,40 @@ async def unshipped_claims(session, company_id, *, exclude: str | None = None,
     # may be a part split off the lot it was allocated from.
     used: dict[str, float] = {}
     for doc_id, recognized in sorted(books.recognized.items(), key=lambda d: (d[1].seq, d[0])):
-        _shipped, held, unshipped = await _recognized_by_account(session, company_id, doc_id, open_docs[doc_id], books)
-        for idx, by_key in sorted(held.items()):
-            left = unshipped.get(idx, 0.0)
-            taken: list[tuple[str, float, str, float, float]] = []  # lot, qty, key, weight, on hand
-            for lot in recognized.allocations[str(idx)].get("lots") or []:
-                want = min(float(lot.get("qty") or 0), left)
-                key = None
+        *_, remaining = await _recognized_by_account(session, company_id, doc_id, open_docs[doc_id], books)
+        for idx, lots_left in sorted(remaining.items()):
+            for lot in lots_left:
+                # The goods of each allocated lot claim what it holds for them (_take, by
+                # units): a lot set aside at no cost still holds its claim, and goods no longer
+                # in stock claim nothing. Where they are spread over parts split off it (or the
+                # lot it merged into), each part takes of that the share the value it carries
+                # for those units gives it (booked_shares): a split records how the lot's value
+                # was divided, so the part that ships carries the claim its value moves.
+                piece = {**lot, "whole": lot["qty"], "value": lot["booked"]}
+                key = await _allocated_lot_key(session, company_id, lot, books, doc_id) if costed else None
                 members = [SimpleNamespace(entity_id=m.entity_id, state=states[m.entity_id],
                                            consignment_flag=m.consignment_flag)
                            if states and m.entity_id in states else m
                            for m in held_where.get(lot["lot_entity_id"], [])]
+                found: list[tuple[object, float, _Dec]] = []
+                left = float(piece["qty"])
                 for member in sorted(members, key=lambda m: _hold_order(m.state, doc_id)):
-                    value = _on_hand_value(member)
-                    qty = min(want, float((member.state or {}).get("quantity") or 0) - used.get(member.entity_id, 0.0))
+                    value = _on_hand_value(member, currency)
+                    has = float((member.state or {}).get("quantity") or 0)
+                    qty = min(left, has - used.get(member.entity_id, 0.0))
                     if value is None or qty <= 1e-9:
                         continue
-                    want -= qty
-                    left -= qty
                     used[member.entity_id] = used.get(member.entity_id, 0.0) + qty
-                    if costed:
-                        key = key or await _allocated_lot_key(session, company_id, lot, books, doc_id)
-                    taken.append((member.entity_id, qty, key, qty * float(lot.get("unit_cost") or 0), float(value)))
-            # A lot set aside at no cost still holds its claim: the goods move with it
-            # when another invoice ships them, at a cost of nothing.
-            for key in dict.fromkeys(t[2] for t in taken):
-                mine = [t for t in taken if t[2] == key]
-                shares = _shares({t[0]: t[3] for t in mine}, by_key.get(key, 0.0), currency)
-                claims += [UnshippedClaim(doc_id=doc_id, line=idx, lot_id=lot_id, qty=qty, key=key,
-                                          amount=shares.get(lot_id, 0.0), on_hand=on_hand)
-                           for lot_id, qty, _key, _weight, on_hand in mine]
+                    left -= qty
+                    found.append((member, qty, value))
+                taken = _take(piece, sum(qty for _m, qty, _v in found), currency)
+                carried = [Booked(value * to_decimal(qty) / to_decimal(member.state["quantity"]), to_decimal(qty))
+                           for member, qty, value in found]
+                shares = booked_shares(carried, taken, currency) if found else []
+                for (member, qty, value), amount in zip(found, shares):
+                    claims.append(UnshippedClaim(doc_id=doc_id, line=idx, lot_id=member.entity_id, qty=qty, key=key,
+                                                 amount=to_stored_float(amount) if costed else 0.0, on_hand=value,
+                                                 allocated=lot["lot_entity_id"]))
     return claims
 
 
@@ -4549,7 +6342,7 @@ async def held_short(session, company_id, doc_id: str, doc_state: dict) -> set[s
     books = await _read_books(session, company_id, [doc_id])
     if doc_id not in books.recognized:
         return set()
-    _shipped, _held, unshipped = await _recognized_by_account(session, company_id, doc_id, doc_state, books)
+    _shipped, _held, unshipped, _lots = await _recognized_by_account(session, company_id, doc_id, doc_state, books)
     lots = {lot["lot_entity_id"] for alloc in books.recognized[doc_id].allocations.values()
             for lot in alloc.get("lots") or []}
     claimed: dict[int, float] = {}
@@ -4577,7 +6370,7 @@ async def taken_back_by_consignor(session, company_id, doc_id: str, doc_state: d
                   if any(r.get("item_id") in members for r in (c.state or {}).get("returned_items") or []))
 
 
-async def recognized_unshipped(session, company_id) -> dict[str, float]:
+async def recognized_unshipped(session, company_id) -> dict[str, _Dec]:
     """Per inventory account, the cost finalized invoices have recognized for goods they
     have not shipped: relieved from the books at finalize while the lots are still on hand.
     The books check and the stock oracles count it as stock the books already gave up.
@@ -4590,14 +6383,14 @@ async def recognized_unshipped(session, company_id) -> dict[str, float]:
     Goods an older release left with no account are read as unshipped_claims reads them
     with ``unplaced``, so placing that stock (lot_origin._place) and the books check can
     count them before the stock is placed."""
-    left: dict[str, float] = {}
-    total: dict[str, float] = {}
+    left: dict[str, _Dec] = {}
+    total: dict[str, _Dec] = {}
     for claim in await unshipped_claims(session, company_id, unplaced=True):
         room = left.setdefault(claim.lot_id, claim.on_hand)
-        take = max(0.0, min(claim.amount, room))
-        left[claim.lot_id] = room - take
+        take = max(_Dec(0), min(to_decimal(claim.amount), room))
+        left[claim.lot_id] = money_total((room, take.copy_negate()))
         code = split_party_key(claim.key)[0]
-        total[code] = total.get(code, 0.0) + take
+        total[code] = money_total((total.get(code, 0), take))
     return total
 
 
@@ -4635,49 +6428,57 @@ async def moved_costs(session, company_id, *, doc_id: str, cycle_tag: str,
     if not taken:
         return {}
     rows = await _load_rows(session, company_id, set(taken))
+    currency = await company_currency(session, company_id)
     claims = [c for c in await unshipped_claims(session, company_id, exclude=doc_id, lots=set(taken))
               if c.lot_id in taken]
     moving: dict[str, list[UnshippedClaim]] = {}
     for lot_id, take in taken.items():
         row = rows.get(lot_id)
         on = [c for c in claims if c.lot_id == lot_id]
-        remaining = float((row.state or {}).get("quantity") or 0) - take if row is not None else 0.0
-        over = min(take, sum(c.qty for c in on) - max(remaining, 0.0))
-        moved: list[tuple[UnshippedClaim, float]] = []
+        # Quantities exact (Decimal), so a claim moving whole takes exactly its amount.
+        remaining = to_decimal((row.state or {}).get("quantity") or 0) - to_decimal(take) if row is not None else _Dec(0)
+        over = min(to_decimal(take), sum((to_decimal(c.qty) for c in on), _Dec(0)) - max(remaining, _Dec(0)))
+        moved: list[tuple[UnshippedClaim, _Dec]] = []
         for claim in reversed(on):
-            if over <= 1e-9:
+            if over <= 0:
                 break
-            qty = min(claim.qty, over)
+            qty = min(to_decimal(claim.qty), over)
             over -= qty
             moved.append((claim, qty))
         # What each invoice still holds of the lot once its moving units are gone.
-        left = {c.doc_id: 0.0 for c, _ in moved}
+        units_left = {c.doc_id: _Dec(0) for c, _ in moved}
         for c in on:
-            if c.doc_id in left:
-                left[c.doc_id] += c.qty
+            if c.doc_id in units_left:
+                units_left[c.doc_id] += to_decimal(c.qty)
         for c, qty in moved:
-            left[c.doc_id] -= qty
+            units_left[c.doc_id] -= qty
         for claim, qty in moved:
             moving.setdefault(claim.doc_id, []).append(
-                UnshippedClaim(doc_id=claim.doc_id, line=claim.line, lot_id=lot_id, qty=qty, key=claim.key,
-                               amount=claim.amount * qty / claim.qty if claim.qty else 0.0, on_hand=claim.on_hand,
-                               left=max(left[claim.doc_id], 0.0)))
+                UnshippedClaim(doc_id=claim.doc_id, line=claim.line, lot_id=lot_id, qty=to_float(qty), key=claim.key,
+                               amount=to_stored_float(booked_shares(
+                                   [Booked(to_decimal(claim.amount), to_decimal(claim.qty))], [qty], currency)[0]),
+                               on_hand=claim.on_hand, left=to_float(max(units_left[claim.doc_id], _Dec(0))),
+                               allocated=claim.allocated))
     return moving
 
 
 async def create_for_cost_moves(session, *, company_id, user_id, doc_id: str, doc_number: str, cycle_tag: str,
-                                moving: dict[str, list[UnshippedClaim]], ts: str | None) -> list[dict]:
+                                moving: dict[str, list[UnshippedClaim]], ts: str | None,
+                                post: bool = True) -> list[dict]:
     """Move the cost of goods invoice ``doc_id`` ships from the open invoices that had set
     them aside (moved_costs): one entry per invoice, Dr cost of goods sold for the shipper,
     Cr cost of goods sold for the other, at the cost that invoice set them aside at.
     Inventory is not touched: it gave the goods up once, when they were set aside. The
     other invoice holds that many fewer units (recognized_cogs) and is costed for them
     when it ships. Returns the invoices the goods were taken from, for the notice: a
-    taken_entry for each lot, ``takes`` all the invoice held of it or part."""
+    taken_entry for each lot, ``takes`` all the invoice held of it or part. Without ``post``
+    (a preview) it posts nothing and returns the same notice."""
     if not moving:
         return []
-    cogs_code = await resolve(session, company_id, R.COGS)
     currency = await company_currency(session, company_id)
+    # Rule V: each side on the accounts that invoice's posted entries booked its cost of sales on.
+    cogs_of = {d: await booked_role_weights(session, company_id, await cogs_legs(session, company_id, [d]), R.COGS)
+               for d in {doc_id, *moving}} if post else {}
     sources = await _recognitions(session, company_id, list(moving))
     rows = await _load_rows(session, company_id, set(moving) | {c.lot_id for cs in moving.values() for c in cs})
     notice: list[dict] = []
@@ -4687,21 +6488,23 @@ async def create_for_cost_moves(session, *, company_id, user_id, doc_id: str, do
             continue
         from_state = (rows[from_doc].state or {}) if from_doc in rows else {}
         from_number = from_state.get("doc_number") or from_state.get("ref_id") or from_doc
-        amount = to_stored_float(round_money(sum(c.amount for c in claims), currency))
+        amount = money_total((c.amount for c in claims), currency)
         skus = sorted({str((rows[c.lot_id].state or {}).get("sku") or "") for c in claims if c.lot_id in rows})
-        await _emit_auto_posted_je(
-            session, company_id=company_id, user_id=user_id,
-            je_id=f"je:auto:{doc_id}:cost-move:{cycle_tag}:{from_doc}", record_id=doc_id,
-            idem_create=je_idempotency_key(doc_id, f"cost_move:{cycle_tag}:{from_doc}", "c"),
-            idem_posted=je_idempotency_key(doc_id, f"cost_move:{cycle_tag}:{from_doc}", "p"),
-            memo=f"Cost of {', '.join(skus)} moved from {from_number} to {doc_number}, which shipped them",
-            ts=ts, currency=currency,
-            entries=[_line(cogs_code, R.COGS, debit=amount), _line(cogs_code, R.COGS, credit=amount)],
-            metadata_={"trigger": "doc.cost_moved", "doc_id": doc_id, "from_doc_id": from_doc,
-                       "from_je": source.je_id,
-                       "moves": [{"line": c.line, "lot_id": c.lot_id, "qty": c.qty, "key": c.key,
-                                  "amount": c.amount} for c in claims]},
-        )
+        if post:
+            await _emit_auto_posted_je(
+                session, company_id=company_id, user_id=user_id,
+                je_id=f"je:auto:{doc_id}:cost-move:{cycle_tag}:{from_doc}", record_id=doc_id,
+                idem_create=je_idempotency_key(doc_id, f"cost_move:{cycle_tag}:{from_doc}", "c"),
+                idem_posted=je_idempotency_key(doc_id, f"cost_move:{cycle_tag}:{from_doc}", "p"),
+                memo=f"Cost of {', '.join(skus)} moved from {from_number} to {doc_number}, which shipped them",
+                ts=ts, currency=currency,
+                entries=[*(_line(code, R.COGS, debit=a) for code, a in split_on_weights(cogs_of[doc_id], amount, currency)),
+                         *(_line(code, R.COGS, credit=a) for code, a in split_on_weights(cogs_of[from_doc], amount, currency))],
+                metadata_={"trigger": "doc.cost_moved", "doc_id": doc_id, "from_doc_id": from_doc,
+                           "from_je": source.je_id,
+                           "moves": [{"line": c.line, "lot_id": c.lot_id, "from_lot": c.allocated, "qty": c.qty,
+                                      "key": c.key, "amount": c.amount} for c in claims]},
+            )
         for lot_id in dict.fromkeys(c.lot_id for c in claims):
             lot = (rows[lot_id].state or {}) if lot_id in rows else {}
             takes = LotTaken.PART if any(c.left > 1e-9 for c in claims if c.lot_id == lot_id) else LotTaken.ALL
@@ -4742,9 +6545,10 @@ async def reconcile_doc_cogs(
     account's truth is rounded to the currency, for the whole invoice, and posted
     through create_for_doc_cogs_adjustment.
 
-    An invoice void or back in draft recognizes nothing: once its own entries are
-    reversed, any cost it still carries through moves is settled on a cost-settle entry,
-    which no void or restore touches. An invoice with no recognized allocation on record
+    An invoice void or back in draft recognizes nothing but the cost of placed goods it
+    returned to stock, on the account the placement put them on (_legacy_cogs_truth): once
+    its own entries are reversed, that and any cost it still carries through moves is
+    settled on a cost-settle entry, which no void or restore touches. An invoice with no recognized allocation on record
     posts nothing. Raises Refused when a shipped lot cannot be matched to one of the
     invoice's lines, and CogsShareUnknown when an older invoice's share of goods taken
     back cannot be worked out.
@@ -4752,26 +6556,63 @@ async def reconcile_doc_cogs(
     settings = await current_settings(session, company_id)
     doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
     doc_state = (doc.state or {}) if doc is not None else {}
-    prefix = f"je:auto:{doc_id}:"
-    jes = (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id, Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(prefix, autoescape=True)))).scalars().all()
-    live = [r for r in jes if (r.state or {}).get("status") == "posted"]
+    live = await _doc_auto_jes(session, company_id, doc_id, posted=True)
     standing = any(_finalize_root(doc_id, r.entity_id) for r in live)
-    truth: dict[str, float] = {}
+    truth: dict[str, _Dec] = {}
     if standing:
         books = await _read_books(session, company_id, [doc_id])
         if doc_id in books.recognized:
             truth = await _recognized_total(session, company_id, doc_id, doc_state, books)
+            # Issued again after its entries were reversed, it still owes what that reversal
+            # settled for the goods placed on another account.
+            for code, amount in (await _legacy_cogs_truth(
+                    session, company_id, doc_id, doc_state, settings, standing=False) or {}).items():
+                truth[code] = money_total((truth.get(code, _Dec(0)), amount))
         else:
             legacy = await _legacy_cogs_truth(session, company_id, doc_id, doc_state, settings)
             if legacy is None:
                 return
             truth = legacy
-    # Booked lines name the consignor they were posted for; one merged since is owed as
-    # the contact that survives it, which is who the truth names.
-    survivors = await merge_survivors(session, company_id)
-    booked: dict[str, float] = {}
+    else:
+        truth = await _legacy_cogs_truth(session, company_id, doc_id, doc_state, settings, standing=False) or {}
+    booked = await _standing_cogs(session, company_id, doc_id, live, settings, await merge_survivors(session, company_id))
+    # Booked amounts are already money, so the truth is compared once it is money too:
+    # half a cent of cost recognized at finalize is not given back at fulfillment.
+    currency = await company_currency(session, company_id)
+    truth = {code: round_money(amount, currency) for code, amount in truth.items()}
+    await create_for_doc_cogs_adjustment(
+        session, company_id=company_id, user_id=user_id, doc_id=doc_id,
+        delta={code: truth.get(code, _Dec(0)) - booked.get(code, _Dec(0)) for code in truth.keys() | booked.keys()},
+        cycle_tag=cycle_tag, doc_number=doc_state.get("doc_number") or doc_state.get("ref_id") or doc_id,
+        ts=ts, trigger=trigger, memo=memo, context=context, family="cogs-adj" if standing else "cost-settle",
+    )
+
+
+async def _doc_auto_jes(session, company_id, doc_id: str | None, under: str = "", *,
+                        posted: bool = False) -> list[Projection]:
+    """The automatic entries of document ``doc_id`` (of every document when None) whose id
+    continues its prefix with ``under`` (every one by default), only the posted ones when
+    ``posted``: the one read of a document's automatic entries."""
+    prefix = recognition.PREFIX if doc_id is None else f"{_doc_je_prefix(doc_id)}{under}"
+    rows = (await session.execute(_select(Projection).where(
+        Projection.company_id == company_id, Projection.entity_type == "journal_entry",
+        Projection.entity_id.startswith(prefix, autoescape=True)))).scalars().all()
+    return [row for row in rows if not posted or (row.state or {}).get("status") == "posted"]
+
+
+def _doc_je_prefix(doc_id: str) -> str:
+    """The id prefix every automatic entry of document ``doc_id`` carries."""
+    return f"{recognition.PREFIX}{doc_id}:"
+
+
+async def _standing_cogs(session, company_id, doc_id: str, live, settings: dict, survivors) -> dict[str, _Dec]:
+    """The cost of sales invoice ``doc_id``'s standing entries book, per inventory account and
+    per consignor payable: the net relief of those accounts by its live recognition and
+    cost-settle entries ``live``, plus the cost it took over from other invoices less the cost
+    they took over from it (cost moves). Booked lines name the consignor they were posted for;
+    one merged since is owed as the contact that survives it (``survivors``)."""
+    prefix = _doc_je_prefix(doc_id)
+    booked: dict[str, _Dec] = {}
     for row in live:
         suffix = row.entity_id[len(prefix):]
         if _recognition_root(suffix) is None and not suffix.startswith("cost-settle:"):
@@ -4782,47 +6623,76 @@ async def reconcile_doc_cogs(
                 # The consignor payable is owed per consignor, so each is trued up apart.
                 key = surviving_key(party_key(e["account"], e.get("contact")), survivors) if line_has_role(
                     settings, e, R.CONSIGNOR_PAYABLE) else e["account"]
-                booked[key] = booked.get(key, 0.0) + float(e.get("credit") or 0) - float(e.get("debit") or 0)
+                booked[key] = money_total((booked.get(key, _Dec(0)), money_net(e.get("credit"), e.get("debit"))))
     for move in await _cost_moves(session, company_id, doc_id=doc_id):
-        sign = 1.0 if move.get("doc_id") == doc_id else -1.0
+        sign = 1 if move.get("doc_id") == doc_id else -1
         for m in move.get("moves") or []:
             key = surviving_key(m["key"], survivors)
-            booked[key] = booked.get(key, 0.0) + sign * float(m["amount"])
-    # Booked amounts are already money, so the truth is compared once it is money too:
-    # half a cent of cost recognized at finalize is not given back at fulfillment.
+            booked[key] = money_total((booked.get(key, _Dec(0)), sign * to_decimal(m["amount"])))
+    return booked
+
+
+async def sale_relief(session, company_id, doc_id: str) -> dict[str, _Dec] | None:
+    """What invoice ``doc_id``'s standing entries relieved for each lot it shipped, or None
+    when the invoice is gone. The cost of sales its entries book on each account or
+    consignor payable (_standing_cogs), less what it still holds there for goods it has not
+    shipped (_recognized_by_account), is what its shipped lots on that account took; within
+    that one scope each lot takes what the books carry it at (booked_shares, so a lot gets
+    exactly its own cost when the entries agree with it, and a share within the scope only
+    where they booked the lots summed, as an older release did). An invoice whose entries
+    relieved nothing relieved nothing for any lot: goods it shipped come back as goods only.
+    The answer covers every lot the invoice shipped, whichever lots a caller asks about."""
+    doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+    if doc is None:
+        return None
+    doc_state = doc.state or {}
+    settings = await current_settings(session, company_id)
+    survivors = await merge_survivors(session, company_id)
+    live = await _doc_auto_jes(session, company_id, doc_id, posted=True)
+    standing = await _standing_cogs(session, company_id, doc_id, live, settings, survivors)
+    books = await _read_books(session, company_id, [doc_id], pending=True)
+    held: dict[str, _Dec] = {}
+    if doc_id in books.recognized:
+        try:
+            _shipped, by_line, *_ = await _recognized_by_account(session, company_id, doc_id, doc_state, books)
+        except Refused:
+            by_line = {}  # goods on no line: the books check names them; nothing is held apart
+        for by_key in by_line.values():
+            for key, amount in by_key.items():
+                key = surviving_key(key, survivors)
+                held[key] = money_total((held.get(key, _Dec(0)), amount))
+    shipments = books.shipments if doc_id in books.recognized else await _shipments(session, company_id, {doc_id})
     currency = await company_currency(session, company_id)
-    truth = {code: to_stored_float(round_money(amount, currency)) for code, amount in truth.items()}
-    await create_for_doc_cogs_adjustment(
-        session, company_id=company_id, user_id=user_id, doc_id=doc_id,
-        delta={code: truth.get(code, 0.0) - booked.get(code, 0.0) for code in truth.keys() | booked.keys()},
-        cycle_tag=cycle_tag, doc_number=doc_state.get("doc_number") or doc_state.get("ref_id") or doc_id,
-        ts=ts, trigger=trigger, memo=memo, context=context, family="cogs-adj" if standing else "cost-settle",
-    )
+    lots = sorted(shipments.out.get(doc_id, []), key=lambda r: r.entity_id)
+    parts = [Booked(round_money(lot_cost_of_sale(lot.state or {}), currency), to_decimal((lot.state or {}).get("quantity")),
+                    scope=surviving_key(await sold_lot_key(session, company_id, lot.entity_id, lot.state or {}), survivors))
+             for lot in lots]
+    take = {p.scope: max(money_net(standing.get(p.scope), held.get(p.scope)), _Dec(0)) for p in parts}
+    return dict(zip((lot.entity_id for lot in lots), booked_shares(parts, take, currency)))
 
 
 async def _recognized_total(session, company_id, doc_id: str, doc_state: dict, books: _Books) -> dict[str, float]:
     """What the invoice recognizes per inventory account (_recognized_by_account): the
     actual cost of the lots it shipped plus each line's share for the goods it has not."""
-    truth, held, _unshipped = await _recognized_by_account(session, company_id, doc_id, doc_state, books)
+    truth, held, *_ = await _recognized_by_account(session, company_id, doc_id, doc_state, books)
     for by_account in held.values():
         for code, amount in by_account.items():
-            truth[code] = truth.get(code, 0.0) + amount
+            truth[code] = money_total((truth.get(code, 0), amount))
     return truth
 
 
-def _inventory_relief(settings: dict, rows) -> dict[str, float]:
-    """Net credit to each inventory account over the given posted JE projections."""
-    relief: dict[str, float] = {}
+def _inventory_relief(settings: dict, rows) -> dict[str, _Dec]:
+    """Net credit to each inventory account over the given posted JE projections, exact."""
+    relief: dict[str, _Dec] = {}
     for row in rows:
         for e in (row.state or {}).get("entries", []):
             if any(line_has_role(settings, e, r) for r in (R.INVENTORY_PURCHASED, R.INVENTORY_OPENING)):
-                relief[e["account"]] = relief.get(e["account"], 0.0) + float(e.get("credit") or 0) - float(
-                    e.get("debit") or 0)
+                relief[e["account"]] = money_total((relief.get(e["account"], 0), money_net(e.get("credit"), e.get("debit"))))
     return relief
 
 
 async def _legacy_cogs_truth(
-    session, company_id, doc_id: str, doc_state: dict, settings: dict,
+    session, company_id, doc_id: str, doc_state: dict, settings: dict, standing: bool = True,
 ) -> dict[str, float] | None:
     """What an invoice issued before invoices kept their allocation recognizes, or None
     when there is nothing to true up: no goods taken back, no take-back booked yet and no
@@ -4837,56 +6707,150 @@ async def _legacy_cogs_truth(
     it, each at its cost of sale; those lots are what it covers, and the invoice
     recognizes the ones still out. Either way the basis must
     reproduce what was posted, per account to the cent, or the share of a lot taken back
-    is unknown and CogsShareUnknown is raised. Lots shipped after a fulfilment entry were
+    is unknown and CogsShareUnknown is raised. A lot an older-stock placement recorded
+    since (lot_origin.placed_automatically), on either root, had no account when the entry relieved it
+    (_placed_relief):
+    the entry's relief beyond the other lots, on whichever accounts it fell, must equal
+    those lots' cost to the cent, stays recognized there, and a placed lot taken back
+    gives its cost back to the account the placement put it on, which the placement's
+    transfer left holding its value. Lots shipped after a fulfilment entry were
     never booked by it and are left as they are.
+
+    Not ``standing`` (void or back in draft), its entries are reversed and every lot is back
+    in stock, so the invoice recognizes nothing except where a placed lot lies: the reversed
+    fulfilment entry gave its cost back to the account it relieved, while the lot sits on
+    the account the placement put it on, so that cost moves across. The entries are read as
+    they stood, one generation of each (restores repost the same lines), and an invoice
+    with no placed lot returns None. An invoice issued again since kept its allocation from
+    then on: those entries give each lot's cost back to the account it is recorded on, so
+    only what was booked before them is read.
     """
     jes = await _doc_recognition_jes(session, company_id, doc_id)
+    if standing:
+        posted = {s: row for s, row in jes.items() if (row.state or {}).get("status") == "posted"}
+    else:
+        posted = {s: row for s, row in jes.items() if s == _recognition_root(s)}
+    # Issued again since, the invoice kept its allocation: that finalize and every entry after
+    # it recognize through the allocation, and reversing them gives each lot's cost back to the
+    # account it is recorded on, so only the entries booked before it are read here.
+    created = await _created_metadata(session, company_id, [row.entity_id for row in posted.values()])
+    allocated_at = min((seq for seq, meta in created.values() if meta.get("cogs_allocations")), default=None)
+    if allocated_at is not None:
+        posted = {s: row for s, row in posted.items() if created[row.entity_id][0] < allocated_at}
+    roots = {s: _recognition_root(s) or "" for s in posted}
+    backfills = {s for s, r in roots.items() if r == "cogs-backfill"}
+    backfilled = bool(backfills)
+    fulfilment = [s for s, r in roots.items() if _FULFILLMENT_COGS.fullmatch(r)]
+    if not backfilled and not fulfilment:
+        return None
+    takebacks = {s for s, r in roots.items() if r.startswith("cogs-adj:") and not r.startswith("cogs-adj:restate-")}
     shipments = await _shipments(session, company_id, {doc_id})
     out, back = shipments.out.get(doc_id, []), shipments.back.get(doc_id, [])
-    posted = {s: row for s, row in jes.items() if (row.state or {}).get("status") == "posted"}
-    roots = {s: _recognition_root(s) or "" for s in posted}
-    takebacks = {s for s, r in roots.items() if r.startswith("cogs-adj:") and not r.startswith("cogs-adj:restate-")}
-    backfilled = any(r == "cogs-backfill" for r in roots.values())
-    fulfilment = [s for s, r in roots.items() if _FULFILLMENT_COGS.fullmatch(r)]
+    if not standing:
+        # Every lot is back in stock; what it shipped before a revert to draft counts too.
+        out, back = [], [(lot, 0.0) for lot in shipments.shipped.get(doc_id, [])]
     credited = (await credited_quantities(session, company_id, [doc_id])).get(doc_id, {})
     if not back and not takebacks and not credited:
-        return None
-    if not backfilled and not fulfilment:
         return None
     if backfilled and fulfilment:
         raise CogsShareUnknown()
     currency = await company_currency(session, company_id)
-
-    def _money(by_account: dict[str, float]) -> dict[str, _Dec]:
-        rounded = {code: round_money(v, currency) for code, v in by_account.items()}
-        return {code: v for code, v in rounded.items() if v != 0}
-
-    basis = _money(_inventory_relief(settings, [row for s, row in posted.items() if s not in takebacks]))
+    basis = _inventory_relief(settings, [row for s, row in posted.items() if s not in takebacks])
     if backfilled:
-        cogs = await compute_doc_cogs(session, company_id, doc_state)
-        # The backfill refused a line its bound lot could not cost, so a line that spans
-        # its lot now does so because goods left the lot since; the amounts still have to
-        # reproduce what was posted.
-        if _money(cogs.by_account) != basis:
-            raise CogsShareUnknown()
-        allocations = _less_credited(cogs.allocations, credited)
+        # Each lot as the backfill and its corrections booked it, never as it stands now (a
+        # lot taken back and repriced since); a part split off a lot since carries the lot's
+        # cost as booked. The backfill refused a line its bound lot could not cost; the
+        # amounts still have to reproduce what was posted.
+        chains: dict[str, list[str]] = {}
+        for li in doc_state.get("line_items", []):
+            lot = li.get("item_id") or li.get("entity_id")
+            chain = chains.setdefault(str(lot), [str(lot)]) if lot else []
+            while chain and (row := await session.get(Projection, {"company_id": company_id, "entity_id": chain[-1]})) \
+                    and (parent := (row.state or {}).get("split_from")) and parent not in chain:
+                chain.append(str(parent))
+        booked, placed = await _states_when_booked(
+            session, company_id, doc_id, sorted({a for chain in chains.values() for a in chain}),
+            [roots[s] for s in posted if s in backfills or roots[s].startswith("cogs-adj:restate-")])
+        source = {lot: a for lot, chain in chains.items() if (a := next((a for a in chain if booked.get(a)), None))}
+        if not standing and not any(a in placed for a in source.values()):
+            return None
+        cogs = await compute_doc_cogs(session, company_id, doc_state,
+                                      booked={lot: booked[a] for lot, a in source.items()})
+        # The backfill prices each line at its bound lot alone, so a line's amount is its lot's.
+        on_placed: dict[str, _Dec] = {}
+        for alloc in cogs.allocations.values():
+            for lot in alloc["lots"]:
+                if source.get(lot["lot_entity_id"]) in placed:
+                    on_placed[lot["account"]] = money_total(
+                        (on_placed.get(lot["account"], _Dec(0)), round_money(alloc["amount"], currency)))
+        kept = {code: round_money(v, currency) - on_placed.get(code, _Dec(0)) for code, v in cogs.by_account.items()}
+        moved = _placed_relief(basis, kept, on_placed, currency)
+        if not standing:
+            return moved
+        allocations = _less_credited(_identified(cogs.allocations, currency), credited, currency)
         books = _Books(recognized={doc_id: RecognizedCogs(cycle="", allocations=allocations)},
-                       shipments=shipments, repriced={},
+                       shipments=shipments,
                        payable_codes=frozenset(scope_codes(settings, R.CONSIGNOR_PAYABLE)))
-        return await _recognized_total(session, company_id, doc_id, doc_state, books)
-    covered = await _lots_booked_at_fulfilment(
-        session, company_id, doc_id, [posted[s].entity_id for s in fulfilment], [*out, *(lot for lot, _ in back)])
-    booked_lots: dict[str, float] = {}
-    truth: dict[str, float] = {}
-    out_ids = {lot.entity_id for lot in out}
-    for lot in covered:
-        code, cost = lot_account(lot.state or {}), lot_cost_of_sale(lot.state or {})
-        booked_lots[code] = booked_lots.get(code, 0.0) + cost
-        if lot.entity_id in out_ids:
-            truth[code] = truth.get(code, 0.0) + cost
-    if _money(booked_lots) != basis:
-        raise CogsShareUnknown()
+        truth = {code: round_money(v, currency)
+                 for code, v in (await _recognized_total(session, company_id, doc_id, doc_state, books)).items()}
+    else:
+        covered = await _lots_booked_at_fulfilment(
+            session, company_id, doc_id, [posted[s].entity_id for s in fulfilment], [*out, *(lot for lot, _ in back)])
+        booked, placed = await _states_when_booked(
+            session, company_id, doc_id, [lot.entity_id for lot in covered],
+            [roots[s] for s in posted if s not in takebacks])
+        if not placed and not standing:
+            return None
+        kept, on_placed, truth = {}, {}, {}
+        out_ids = {lot.entity_id for lot in out}
+        # Each lot's cost as money. The fulfilment entry relieved the lots' raw cost summed and
+        # rounded once (2 x 1.005 relieved 2.01, not 1.01 + 1.01), so the lots placed since share
+        # what the relief leaves beyond the other lots (allocate_pro_rata) when that is their raw
+        # cost to within the rounding; the cent it falls short sits on the placed account (the
+        # placement moved it there), so a placed lot still out is recognized at its own cost.
+        # Relief that is not the lots' cost (a lot repriced since) is left to _placed_relief to refuse.
+        cost = {lot.entity_id: round_money(lot_cost_of_sale(booked.get(lot.entity_id, {})), currency)
+                for lot in covered}
+        movers = [lot.entity_id for lot in covered if lot.entity_id in placed]
+        raw = [to_decimal(lot_cost_of_sale(booked.get(i, {}))) for i in movers]
+        rest = money_net(money_total(round_money(v, currency) for v in basis.values()),
+                         money_total(v for i, v in cost.items() if i not in placed))
+        rounding = _Dec(10) ** -currency_dp(currency) / 2 * (len(basis) + len(covered))
+        share = {**cost, **dict(zip(movers, allocate_pro_rata(rest, raw, currency)))} \
+            if any(raw) and abs(money_net(rest, money_total(raw))) <= rounding else cost
+        for lot in covered:
+            code = lot_account(booked.get(lot.entity_id, {}))
+            into = on_placed if lot.entity_id in placed else kept
+            into[code] = money_total((into.get(code, _Dec(0)), share[lot.entity_id]))
+            if lot.entity_id in out_ids:
+                truth[code] = money_total((truth.get(code, _Dec(0)), cost[lot.entity_id]))
+        moved = _placed_relief(basis, kept, on_placed, currency)
+    for code, amount in moved.items():
+        truth[code] = money_total((truth.get(code, _Dec(0)), amount))
     return truth
+
+
+def _placed_relief(relief: dict[str, _Dec], kept: dict[str, _Dec], placed: dict[str, _Dec],
+                   currency: str) -> dict[str, _Dec]:
+    """What a legacy invoice's entries relieved for lots an older-stock placement recorded
+    since, moved to where those lots' cost now returns. ``relief`` is what the entries
+    relieved per inventory account, ``kept`` the booked cost of the other lots on the
+    account each is recorded on, ``placed`` the placed lots' booked cost on the account the
+    placement put them on; both are sums of costs each rounded to money first, so every
+    amount compared and moved is money. The placed lots had no account when the entries relieved them,
+    so the relief beyond the other lots, on whichever accounts it fell, must be their cost
+    to the cent (none when no lot is placed), or the share of a lot is unknown and
+    CogsShareUnknown is raised. That relief stays recognized where it fell, and the
+    placement's account gives the placed cost back: a placed lot still out nets to its
+    relief, one back in stock returns its cost to the account its value now sits on."""
+    booked = {code: round_money(v, currency) for code, v in relief.items()}
+    beyond = {code: booked.get(code, _Dec(0)) - kept.get(code, _Dec(0)) for code in booked.keys() | kept.keys()}
+    if any(v < 0 for v in beyond.values()) or money_total(beyond.values()) != money_total(placed.values()):
+        raise CogsShareUnknown()
+    moved = {code: v for code, v in beyond.items() if v}
+    for code, amount in placed.items():
+        moved[code] = money_net(moved.get(code, _Dec(0)), amount)
+    return moved
 
 
 async def _lots_booked_at_fulfilment(
@@ -4911,20 +6875,66 @@ async def _lots_booked_at_fulfilment(
     return [lot for lot in lots if lot.entity_id in shipped]
 
 
-async def _allocation_by_account(session, company_id, alloc: dict, amount: float, books: _Books,
-                                 doc_id: str) -> dict[str, float]:
-    """``amount`` of a line's finalize allocation, split over the accounts its lots are
-    costed against (sold_lot_key), by each lot's share of the allocated cost. A lot
-    allocated while on consignment and bought since is costed against the inventory it
-    became."""
-    lots = alloc.get("lots") or []
-    if not amount or not lots:
-        return {}
-    parts: dict[str, float] = {}
-    for lot in lots:
-        code = await _allocated_lot_key(session, company_id, lot, books, doc_id)
-        parts[code] = parts.get(code, 0.0) + float(lot.get("qty") or 0) * float(lot.get("unit_cost") or 0)
-    return _shares(parts, amount, await company_currency(session, company_id))
+async def _states_when_booked(session, company_id, doc_id: str, lot_ids: list[str],
+                              roots: list[str]) -> tuple[dict[str, dict], dict[str, str]]:
+    """Each of ``lot_ids`` at the cost and account the doc's entries of recognition ``roots``
+    (whose restores repost them as they were, so each counts from its first booking)
+    booked for it, replayed from the lot's own events through the last entry that booked THAT
+    lot: the first entry booked after the lot last shipped on the doc, or a later cost
+    correction naming it (its ``item_id``, or a lot its restatement re-costed). Never a later
+    event no entry booked for the lot (a cost edit or a move once taken back), even when
+    another lot's correction was booked after it. A lot no entry booked after it shipped (the
+    backfill costed goods still on hand) counts from the first entry.
+
+    Each state names the account the lot's cost returns to: the one it recorded, or for a
+    lot from a release that stored none, the one recorded since. Returned with them are the
+    lots an older-stock placement recorded since (placed_automatically), each with the
+    placement's account: they had no account when the entry relieved them, so what it
+    relieved for them is read from the entry (_placed_relief)."""
+    from celerp.events.types import EventType
+    from celerp.models.ledger import LedgerEntry
+    from celerp.projections.engine import ProjectionEngine
+
+    je_ids = [f"{recognition.PREFIX}{doc_id}:{root}" for root in roots]
+    created = dict((await session.execute(_select(LedgerEntry.entity_id, func.min(LedgerEntry.id)).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(je_ids),
+        LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED).group_by(LedgerEntry.entity_id))).all())
+    metadata = await _created_metadata(session, company_id, list(created))
+    corrections = {je: metadata[je][1] for je in created if (metadata[je][1] or {}).get("restatement")}
+    bookings = sorted(seq for je, seq in created.items() if je not in corrections)
+    through = dict.fromkeys(lot_ids, bookings[0] if bookings else 0)
+    for lot_id, shipped in (await session.execute(_select(LedgerEntry.entity_id, LedgerEntry.id).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_type == "item",
+            LedgerEntry.entity_id.in_(lot_ids), LedgerEntry.event_type == "item.fulfilled",
+            LedgerEntry.data["source_doc_id"].as_string() == doc_id).order_by(LedgerEntry.id))).all():
+        booking = next((seq for seq in bookings if seq > shipped), None)
+        if booking is not None:
+            through[lot_id] = booking
+    recosted = {f"cost-restate:{meta['restatement']}:{lot_id}": je for je, meta in corrections.items()
+                for lot_id in lot_ids}
+    named = {(lot_id, recosted[key]) for lot_id, key in (await session.execute(
+        _select(LedgerEntry.entity_id, LedgerEntry.idempotency_key).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.idempotency_key.in_(list(recosted))))).all()}
+    named |= {(meta.get("item_id"), je) for je, meta in corrections.items()}
+    for lot_id, je in named:
+        if lot_id in through:
+            through[lot_id] = max(through[lot_id], created[je])
+    states: dict[str, dict] = {}
+    for e in (await session.execute(_select(LedgerEntry).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_type == "item",
+            LedgerEntry.entity_id.in_(lot_ids), LedgerEntry.id < max(through.values(), default=0))
+            .order_by(LedgerEntry.id))).scalars():
+        if e.id < through[e.entity_id]:
+            states[e.entity_id] = ProjectionEngine.replay(states.get(e.entity_id, {}), e)
+    # A release that stored no account on its lots relieved the one the lot was recorded on
+    # later (an upgrade's normalization); a placed lot's cost returns to the placement's account.
+    placed = await placed_automatically(session, company_id, list(states))
+    for lot_id, code in (await recorded_not_placed(session, company_id, list(states))).items():
+        if not states[lot_id].get(LOT_ACCOUNT_FIELD):
+            states[lot_id] = {**states[lot_id], LOT_ACCOUNT_FIELD: code}
+    for lot_id, code in placed.items():
+        states[lot_id] = {**states[lot_id], LOT_ACCOUNT_FIELD: code}
+    return states, placed
 
 
 async def _allocated_lot_key(session, company_id, lot: dict, books: _Books, doc_id: str) -> str:
@@ -4964,7 +6974,8 @@ async def create_for_doc_cogs_adjustment(
     rounded = {code: v for code, v in rounded.items() if v != 0}
     if not rounded:
         return
-    entries = await _cogs_entries(session, company_id, {code: to_stored_float(v) for code, v in rounded.items()})
+    entries = await _cogs_entries(session, company_id, {code: to_stored_float(v) for code, v in rounded.items()},
+                                  docs=[doc_id])
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -4976,68 +6987,80 @@ async def create_for_doc_cogs_adjustment(
         ts=ts,
         entries=entries,
         metadata_={
-            "trigger": trigger, "doc_id": doc_id, "cogs_delta": to_stored_float(sum(rounded.values(), _Dec(0))),
+            "trigger": trigger, "doc_id": doc_id, "cogs_delta": money_text(money_total(rounded.values()), currency),
             **(context or {}),
         },
     )
 
 
-async def _free_goods_only(session, company_id, doc_id: str, allocations: dict) -> dict:
+async def _free_goods_only(session, company_id, doc_id: str, allocations: dict, *, whole_line: bool = False) -> dict:
     """A restored invoice's finalize allocation, holding only goods still on hand that no
     other open invoice has set aside (unshipped_claims), lines in document order. What it
-    can no longer hold becomes provisional, costed when the invoice ships, and the line's
-    amount keeps only the cost of what it still holds; the reconcile after the restore
-    brings the books to it."""
+    can no longer hold becomes provisional, costed when the invoice ships, and gives up what
+    its lot held for it (_take), so the line keeps exactly what its lots still hold; the
+    reconcile after the restore brings the books to it. ``whole_line`` as for _identified."""
     claimed: dict[str, float] = {}
     for claim in await unshipped_claims(session, company_id, exclude=doc_id, costed=False):
         claimed[claim.lot_id] = claimed.get(claim.lot_id, 0.0) + claim.qty
-    out: dict = {}
-    for idx in sorted(allocations, key=int):
-        alloc = allocations[idx]
-        lots, cut, cost, kept_cost = [], 0.0, 0.0, 0.0
-        for lot in alloc.get("lots") or []:
+    currency = await company_currency(session, company_id)
+    identity = _identified(allocations, currency, whole_line=whole_line)
+    for idx in sorted(identity, key=int):
+        alloc = identity[idx]
+        for lot in alloc["lots"]:
             row = await session.get(Projection, {"company_id": company_id, "entity_id": lot["lot_entity_id"]})
             free = 0.0
-            if row is not None and _on_hand_value(row) is not None:
+            if row is not None and _on_hand_value(row, currency) is not None:
                 free = max(0.0, float((row.state or {}).get("quantity") or 0) - claimed.get(lot["lot_entity_id"], 0.0))
-            qty = float(lot.get("qty") or 0)
-            keep = min(qty, free)
-            claimed[lot["lot_entity_id"]] = claimed.get(lot["lot_entity_id"], 0.0) + keep
-            cost += qty * float(lot.get("unit_cost") or 0)
-            kept_cost += keep * float(lot.get("unit_cost") or 0)
-            cut += qty - keep
-            if keep > 1e-9:
-                lots.append({**lot, "qty": keep})
-        amount = float(alloc.get("amount") or 0)
-        out[idx] = {**alloc, "lots": lots, "provisional_qty": float(alloc.get("provisional_qty") or 0) + cut,
-                    "amount": amount * kept_cost / cost if cut > 1e-9 and cost else (amount if not cut else 0.0)}
-    return out
+            keep_units = min(float(lot.get("qty") or 0), free)
+            claimed[lot["lot_entity_id"]] = claimed.get(lot["lot_entity_id"], 0.0) + keep_units
+            cut_qty = to_decimal(lot.get("qty")) - to_decimal(keep_units)
+            if cut_qty > 0:
+                _take(lot, cut_qty, currency)
+                alloc["provisional"]["qty"] += float(cut_qty)
+        _settle(alloc)
+    return _stored(identity)
 
 
 async def current_entry(session, company_id, je_id: str) -> str:
-    """The live entry standing for ``je_id``: the entry itself, unless Change fund voided it
-    and posted it again (``replaced_by``), when the copy it was replaced by, followed to the
-    latest one."""
+    """The live entry standing for ``je_id``: the entry itself, unless it was voided and
+    posted again, when the copy standing in its place: the one Change fund named
+    (``replaced_by``), followed to the latest, or, for a document's entry voided with the
+    document and restored by its unvoid, the posted restore of the same entry
+    (_without_restores of its id equals the entry's own)."""
     seen = {je_id}
     while True:
         row = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
         state = (row.state or {}) if row is not None else {}
-        nxt = state.get("replaced_by") if state.get("status") == "void" else None
+        if state.get("status") != "void":
+            return je_id
+        nxt = state.get("replaced_by") or await _posted_restore(session, company_id, je_id)
         if not nxt or nxt in seen:
             return je_id
         seen.add(nxt)
         je_id = nxt
 
 
+async def _posted_restore(session, company_id, je_id: str) -> str | None:
+    """The posted generation of entry ``je_id``: the entry it restores or one of its
+    unvoid restores (_restore_id), the latest when more than one stands."""
+    base = _without_restores(je_id)
+    posted = (await session.execute(_select(Projection.entity_id).where(
+        Projection.company_id == company_id,
+        or_(Projection.entity_id == base, Projection.entity_id.startswith(f"{base}:unvoid", autoescape=True)),
+        Projection.state["status"].as_string() == "posted"))).scalars().all()
+    standing = [eid for eid in posted if _without_restores(eid) == base]
+    return max(standing, key=lambda eid: [int(n) if n.isdigit() else 0 for n in eid[len(base):].split(":")],
+               default=None)
+
+
 async def live_entries(session, company_id, ids) -> dict[str, str]:
-    """Each of ``ids`` -> the entry standing for it now (current_entry): itself, or, where
-    Change fund voided it and posted it again, the copy."""
+    """Each of ``ids`` -> the entry standing for it now (current_entry): itself, or, where it
+    was voided and posted again, the copy."""
     ids = list(dict.fromkeys(ids))
-    replaced = set((await session.execute(_select(Projection.entity_id).where(
+    voided = set((await session.execute(_select(Projection.entity_id).where(
         Projection.company_id == company_id, Projection.entity_id.in_(ids),
-        Projection.state["status"].as_string() == "void",
-        Projection.state["replaced_by"].as_string().is_not(None)))).scalars().all()) if ids else set()
-    return {je_id: await current_entry(session, company_id, je_id) if je_id in replaced else je_id for je_id in ids}
+        Projection.state["status"].as_string() == "void"))).scalars().all()) if ids else set()
+    return {je_id: await current_entry(session, company_id, je_id) if je_id in voided else je_id for je_id in ids}
 
 
 def _restore_id(doc_id: str, root: str, family) -> str:
@@ -5074,6 +7097,22 @@ async def create_for_doc_unvoided(session, *, company_id, user_id, doc_id: str,
     await _notify_asset_lines(session, company_id, user_id, doc_id, "unvoid")
 
 
+async def _credit_note_restored(session, company_id, doc_id: str, ts) -> tuple[list[dict], dict | None, dict, dict] | None:
+    """A restored credit note's lines, line allocations, schedule credits and revenue record,
+    posted on day ``ts`` through its invoice's revenue budget and revenue schedules as the
+    notes standing now and the runs posted since leave them (_credit_note_lines), so the
+    restore lands where reverting it to draft and issuing it again lands: it never takes an
+    account past the revenue the invoice booked there, nor deferred revenue past what its
+    schedule still plans (the void, or the restore for a note an earlier release voided, gave
+    the note's earlier credit back, withdraw_schedule_credits). None for any other document."""
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+    if row is None or (row.state or {}).get("doc_type") != "credit_note":
+        return None
+    day = date.fromisoformat(str(ts)[:10]) if ts else None
+    return await _credit_note_lines(session, company_id, row.state or {}, await company_currency(session, company_id),
+                                    day=day, doc_id=doc_id)
+
+
 async def repost_record_postings(session, *, company_id, user_id, doc_id: str, batch: int | None,
                                  relabel: Callable[[list[dict]], list[dict]] | None, trigger: str,
                                  goods_movements: bool = False) -> dict[str, str]:
@@ -5082,7 +7121,11 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
 
     Each copy writes the voided entry's memo and lines again verbatim, funds included
     (peer_lines.copy_posted_lines), never recomputing: costs may have moved since the void,
-    and the copy must put back the numbers the void took out, not today's. It lives at the
+    and the copy must put back the numbers the void took out, not today's. A credit note's
+    revenue is the one exception: its invoice's other notes may have taken from the same
+    budget since the void, and the runs posted since may have recognized what a revenue
+    schedule planned, so it posts through both as they stand (_credit_note_restored) and
+    credits each schedule again. It lives at the
     family's restore id (_restore_id), so every cycle keeps each generation distinct, and a
     family that already holds a posted entry is skipped (the restore already happened). One
     copy mechanism covers every doc type and family: invoice finalize, bill conversion, COGS
@@ -5149,16 +7192,38 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
         # what the restored JE recognizes.
         allocations = ((created.metadata_ or {}) if created else {}).get("cogs_allocations")
         if allocations:
-            allocations = await _free_goods_only(session, company_id, doc_id, allocations)
+            allocations = await _free_goods_only(session, company_id, doc_id, allocations,
+                                                 whole_line=(created.metadata_ or {}).get("trigger") == "doc.imported")
         metadata_ = {
             **_recognition_metadata(trigger, doc_id, allocations),
             "restores": voided_je_id,
         }
-        if line_allocations := ((created.metadata_ or {}) if created else {}).get("line_allocations"):
-            metadata_["line_allocations"] = line_allocations
+        # So do the line allocations and a credit note's record of the revenue it credited and
+        # linked, so the copy holds the voided entry's place in its invoice's budget.
+        recorded = (created.metadata_ or {}) if created else {}
+        if recorded.get("line_allocations"):
+            metadata_["line_allocations"] = recorded["line_allocations"]
+        metadata_.update({key: recorded[key] for key in _REVENUE_RECORD if key in recorded})
         je_id = _restore_id(doc_id, root, family)
         generation = je_id.rsplit(":", 1)[1]
         lines = copy_posted_lines(voided_je_id, entries, reverse=False)
+        ts = state.get("ts") if relabel is not None else await correction_day(session, company_id, state.get("ts")) or state.get("ts")
+        # A release that voided a credit note kept its credit on the schedules: that goes back first,
+        # so the note takes what they plan without it. A void made since left nothing to give back.
+        await withdraw_schedule_credits(session, company_id, user_id, doc_id, voided_je_id, trigger)
+        budgeted = await _credit_note_restored(session, company_id, doc_id, ts)
+        credits = {}
+        # A note recorded before notes kept their spread is copied as posted, unless it credits a
+        # revenue schedule: what the schedule still plans decides what it takes off deferred revenue.
+        if budgeted and (_REVENUE_SPREAD in recorded or budgeted[2]):
+            # Posted afresh on the funds the note carries now, so Change fund lays it out no further.
+            lines, line_allocations, credits, record = budgeted
+            relabel_copy = None
+            for key in ("line_allocations", _REVENUE_FUNDED):
+                metadata_.pop(key, None)
+            metadata_.update({"line_allocations": line_allocations} if line_allocations else {}, **record)
+        else:
+            relabel_copy = relabel
         await _emit_auto_posted_je(
             session,
             company_id=company_id,
@@ -5167,23 +7232,25 @@ async def repost_record_postings(session, *, company_id, user_id, doc_id: str, b
             idem_create=je_idempotency_key(doc_id, f"unvoid:{root}:{generation}", "c"),
             idem_posted=je_idempotency_key(doc_id, f"unvoid:{root}:{generation}", "p"),
             memo=state.get("memo") or f"Auto JE for {doc_id} unvoided",
-            ts=state.get("ts") if relabel is not None
-            else await correction_day(session, company_id, state.get("ts")) or state.get("ts"),
-            entries=relabel(lines) if relabel is not None else lines,
+            ts=ts,
+            entries=relabel_copy(lines) if relabel_copy is not None else lines,
             metadata_=metadata_,
         )
+        if credits:
+            await _record_schedule_credits(session, company_id, user_id, doc_id, credits,
+                                           date.fromisoformat(str(ts)[:10]), je_id[len(prefix):], trigger)
         copies[voided_je_id] = je_id
     return copies
 
 
-async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str, lot_costs: dict[str, float], cycle: int = 0, ts: str | None = None) -> None:
+async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str, lot_costs: dict[str, _Dec], cycle: int = 0, ts: str | None = None) -> None:
     """Create COGS JE when a doc is fulfilled: Debit COGS / Credit Inventory.
 
     lot_costs is the cost each shipped lot takes off the books, relieved on the
     inventory account that lot is valued in. cycle must be incremented each time a doc is re-fulfilled (e.g. use doc revert_count so that
     fulfill → revert → re-fulfill produces distinct JE idempotency keys and entity IDs).
     """
-    if sum(lot_costs.values()) <= 0:
+    if money_total(lot_costs.values()) <= 0:
         return
     cycle_tag = f"fulfill-{cycle}" if cycle else "fulfill"
     # Use cycle-scoped deterministic idempotency keys so retries are safe (same key → no-op)
@@ -5198,33 +7265,52 @@ async def create_for_doc_fulfilled(session, *, company_id, user_id, doc_id: str,
         idem_posted=f"je:auto:{doc_id}:{cycle_tag}:posted",
         memo=f"Auto JE for {doc_id} fulfilled (COGS)",
         ts=ts,
-        entries=await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs)),
+        entries=await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs),
+                                    docs=[doc_id]),
         metadata_={"trigger": "doc.fulfilled", "doc_id": doc_id},
     )
 
 
-async def create_for_return_received(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, float], je_suffix: str,
-                                     received_at: str) -> None:
+async def _credited_invoices(session, company_id, cn_ids) -> list[str]:
+    """The invoices the credit notes ``cn_ids`` credit (original_doc_id), whose cost of sales a
+    return takes back."""
+    rows = await _load_rows(session, company_id, set(cn_ids))
+    return sorted({str(row.state["original_doc_id"]) for row in rows.values()
+                   if (row.state or {}).get("original_doc_id")})
+
+
+def _return_je_id(cn_id: str, suffix: str) -> str:
+    """The entry of a credit note's receipt of returned goods (suffix: the receipt's key) or of
+    its undo (suffix: undo:{key})."""
+    return f"je:auto:{cn_id}:return:{suffix}"
+
+
+async def create_for_return_received(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, _Dec],
+                                     found_costs: dict[str, _Dec], je_suffix: str, received_at: str) -> None:
     """Reversing COGS JE when goods are returned via credit note: Debit Inventory / Credit COGS.
 
     lot_costs is each returned lot's cost, put back on the inventory account that lot is valued in.
+    found_costs is each returned lot no sale sent out at the value it came in at: Debit
+    Inventory / Credit stock gains (stock_gain_lines), as units a count finds.
 
     je_suffix names the receive-return call, so each return received on the credit note has its own entry.
     received_at is when the return recorded the goods received; the entry is dated its business day.
     """
-    if sum(lot_costs.values()) <= 0:
+    entries = [*await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs),
+                                    docs=await _credited_invoices(session, company_id, [cn_id]), expense=False),
+               *await stock_gain_lines(session, company_id, await lots_by_account(session, company_id, found_costs))]
+    if not entries:
         return
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
         user_id=user_id,
-        je_id=f"je:auto:{cn_id}:return:{je_suffix}", record_id=cn_id,
+        je_id=_return_je_id(cn_id, je_suffix), record_id=cn_id,
         idem_create=je_idempotency_key(cn_id, f"return:{je_suffix}", "c"),
         idem_posted=je_idempotency_key(cn_id, f"return:{je_suffix}", "p"),
         memo=f"Auto JE for {cn_id} return received (COGS reversal)",
         ts=await entry_day(session, company_id, received_at),
-        entries=await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs),
-                                    expense=False),
+        entries=entries,
         metadata_={"trigger": "doc.return_received", "cn_id": cn_id},
     )
 
@@ -5242,8 +7328,15 @@ async def create_for_consigned_return_bought(
     (``value``), so that cost goes onto ``account`` and the payable the return recognized
     is cleared against cost of goods sold. Returned goods that went back to the consignor
     are not held, so they add nothing to ``value``. Keyed by the bill and the returned
-    lot, so it posts once."""
-    entries = await _cogs_entries(session, company_id, {account: -value, payable: owed})
+    lot, so it posts once. The cost of goods sold side goes where the sale the return took
+    back booked it: the invoice the returning credit note credits."""
+    from celerp.models.ledger import LedgerEntry
+
+    made = (await session.execute(_select(LedgerEntry.metadata_).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.entity_id == lot_id,
+        LedgerEntry.event_type == "item.created"))).scalars().first() or {}
+    entries = await _cogs_entries(session, company_id, {account: -value, payable: owed}, docs=await _credited_invoices(
+        session, company_id, [made["source_return_cn"]] if made.get("source_return_cn") else []))
     if not entries:
         return
     await _emit_auto_posted_je(
@@ -5260,54 +7353,134 @@ async def create_for_consigned_return_bought(
     )
 
 
-async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, lot_costs: dict[str, float], unique_suffix: str,
-                                   undone_at: str) -> None:
-    """Reverse the COGS reversal JE when a receive-return is undone: Debit COGS / Credit Inventory.
+async def return_receipt_booked(session, company_id, cn_id: str, key: str | None = None) -> dict[str | None, _Dec]:
+    """The cost of goods sold credit note ``cn_id``'s receipt of returned goods under ``key``
+    took back, per inventory account and consignor payable it put the goods back on, as its
+    standing entry (live_entries) posted it; empty when it posted none or its entry no longer
+    stands. With no ``key``, the same per scope summed over every standing return entry of the
+    note, its undos included: an undo reads negative, by what it put back on cost of sales.
+    Every release posts what it booked here (an older one summed its lots per account before
+    rounding, and an undo of one swapped what that release chose), so this, never a value
+    worked out from a lot's cost, is what the receipts reversed. An entry posts the reversal on
+    its COGS lines and then the accounts the goods went back to, before any stock gain
+    (create_for_return_received; an undo the same lines swapped), so those accounts are read in
+    order up to the COGS lines' amount, wherever the COGS lines sit; an entry whose accounts
+    cannot cover that amount keeps only its total, under None."""
+    if key is None:
+        rows = await _doc_auto_jes(session, company_id, cn_id, "return:", posted=True)
+    else:
+        je_id = (await live_entries(session, company_id, [_return_je_id(cn_id, key)]))[_return_je_id(cn_id, key)]
+        row = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
+        rows = [row] if row is not None and (row.state or {}).get("status") == "posted" else []
+    settings = await current_settings(session, company_id)
+    survivors = await merge_survivors(session, company_id)
+    out: dict[str | None, _Dec] = {}
+    for row in rows:
+        for scope, amount in _return_entry_booked(row.state.get("entries") or [], settings, survivors).items():
+            out[scope] = money_total((out.get(scope, _Dec(0)), amount))
+    return out
 
-    lot_costs is each returned lot's cost, taken off the inventory account that lot is valued in.
+
+def _return_entry_booked(entries: list[dict], settings: dict, survivors) -> dict[str | None, _Dec]:
+    """return_receipt_booked of one entry's lines, signed by its COGS lines' net credit."""
+    total = money_total(money_net(e.get("credit"), e.get("debit")) for e in entries if line_has_role(settings, e, R.COGS))
+    if not total:
+        return {}
+    sign = 1 if total > 0 else -1
+    out: dict[str | None, _Dec] = {}
+    left = sign * total
+    for e in entries:
+        if line_has_role(settings, e, R.COGS):
+            continue
+        if left <= 0:
+            break
+        payable = line_has_role(settings, e, R.CONSIGNOR_PAYABLE)
+        if not payable and not any(line_has_role(settings, e, r) for r in (R.INVENTORY_PURCHASED, R.INVENTORY_OPENING)):
+            break
+        scope = surviving_key(party_key(e["account"], e.get("contact")), survivors) if payable else e["account"]
+        amount = min(sign * money_net(e.get("debit"), e.get("credit")), left)
+        out[scope] = money_total((out.get(scope, _Dec(0)), sign * amount))
+        left = money_net(left, amount)
+    return out if left == 0 else {None: total}
+
+
+async def return_receipt_standing(session, company_id, cn_id: str) -> tuple[dict[str, dict], list[str]]:
+    """What a credit note's undo takes back, read before the undo is recorded: the lots its
+    receipts of returned goods created since its last undo (lot id -> the data it was created
+    with, ledger_sources.lots_created_by) and the ids of the entries to reverse, found by what
+    each entry records (ledger_sources), never by its id: those receipts' postings and every
+    later posting on those lots (a value change or cost restatement, the bill that bought
+    consigned goods back). The note's stored goods received never widen either."""
+    from celerp.services.ledger_sources import last_event_id, lot_entry_ids, lots_created_by, record_entry_ids
+
+    last_undo = await last_event_id(session, company_id, cn_id, "doc.return_undone")
+    lots = await lots_created_by(session, company_id, cn_id, "source_return_cn", after=last_undo)
+    return lots, sorted({*await record_entry_ids(session, company_id, cn_id, trigger="doc.return_received", after=last_undo),
+                         *await lot_entry_ids(session, company_id, lots, after=last_undo)})
+
+
+async def create_for_return_undone(session, *, company_id, user_id, cn_id: str, entry_ids: list[str],
+                                   unique_suffix: str, undone_at: str) -> None:
+    """Undo of a credit note's receipts: post every line they booked back, swapped.
+
+    Reversed are the entries ``entry_ids`` names (return_receipt_standing), each followed
+    through live_entries to a void's restored copy: the receipts and every later posting on
+    the lots they wrote. The books return to what they were before the receipts, whatever the
+    lots carry today.
 
     unique_suffix must be unique per call (e.g. a UUID) so repeated undo attempts each get their own JE.
     undone_at is when the undo was recorded; the entry is dated its business day.
     """
-    if sum(lot_costs.values()) <= 0:
+    standing = [je for je in (await live_entries(session, company_id, entry_ids)).values() if je]
+    rows = (await session.execute(_select(Projection).where(
+        Projection.company_id == company_id, Projection.entity_type == "journal_entry",
+        Projection.entity_id.in_(standing),
+        Projection.state["status"].as_string() == "posted",
+    ).order_by(Projection.entity_id))).scalars().all() if standing else []
+    entries = [swapped(e) for row in rows for e in row.state.get("entries") or []]
+    if not entries:
         return
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
         user_id=user_id,
-        je_id=f"je:auto:{cn_id}:return:undo:{unique_suffix}", record_id=cn_id,
+        je_id=_return_je_id(cn_id, f"undo:{unique_suffix}"), record_id=cn_id,
         idem_create=je_idempotency_key(cn_id, f"return.undo.{unique_suffix}", "c"),
         idem_posted=je_idempotency_key(cn_id, f"return.undo.{unique_suffix}", "p"),
-        memo=f"Auto JE for {cn_id} return undone (COGS re-reversal)",
+        memo=f"Auto JE for {cn_id} return undone (receipt postings reversed)",
         ts=await entry_day(session, company_id, undone_at),
-        entries=await _cogs_entries(session, company_id, await lots_by_account(session, company_id, lot_costs)),
-        metadata_={"trigger": "doc.return_undone", "cn_id": cn_id},
+        entries=entries,
+        metadata_={"trigger": "doc.return_undone", "cn_id": cn_id, "reverses": [row.entity_id for row in rows]},
     )
 
 
 async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: str, undo_key: str,
-                                     held_by_account: dict[str, float], trigger: str, reason: str,
+                                     held_by_lot: dict[str, dict[str, float]], lots: list[tuple[dict[str, _Dec], _Dec]],
+                                     trigger: str, reason: str,
                                      sent_back: float | None) -> None:
     """Void the entries that capitalised a bill's landed cost when its receipt is undone or
     the bill goes back to its purchase order (``trigger``, with the void's ``reason``), so
-    the cost goes back to the clearing accounts it came from. ``held_by_account`` is what the
-    lots still hold of it on each inventory account, which is what leaves them. Where that
+    the cost goes back to the clearing accounts it came from. ``held_by_lot`` is what each
+    lot still holds of it on its inventory account, which is what leaves them. Where that
     differs from what was capitalised there, the difference is what the lots let go of since:
-    the part that went back to the supplier with returned goods (``sent_back``) comes back off
+    the part that went back to the supplier with returned goods (``sent_back``, never more than
+    the returns it still answers for booked there, _landed_returns) comes back off
     stock shrinkage, where the return expensed it, and the rest off cost of goods sold, where
     the sales expensed it. With ``sent_back`` None (an undone receipt) all of it is stock
     shrinkage, so the undo never takes back more than the lots still hold and the books follow
-    the lots."""
-    rows = [row for row in (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id,
-        Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(f"je:auto:{doc_id}:landed-cap:", autoescape=True),
-    ))).scalars().all() if row.state.get("status") == "posted"]
+    the lots. Each part comes back off the accounts it was booked on (rule V, booked_role_weights):
+    the shrinkage where the bill's landed-return entries put it, the cost of goods sold where the
+    invoices that shipped the bill's goods booked theirs. ``lots`` is, per lot the bill put landed
+    cost on, the lots its goods went to, each with the landed cost of the bill it carries, and the
+    landed cost those in stock no longer hold between them (what the units that left took along):
+    each sale's weight is what the lots it shipped carry."""
+    rows = await _posted_landed_caps(session, company_id, doc_id)
+    settings = await current_settings(session, company_id)
+    holds = await _landed_on_lots(session, company_id, doc_id, settings, cell=_landed_cell)
     on_lots: dict[str, _Dec] = {}
-    lot_roles = {R.INVENTORY_PURCHASED.value, R.INVENTORY_OPENING.value}
     for row in rows:
         for e in row.state.get("entries") or []:
-            if lot_roles & set(e.get("account_roles") or ()):
+            if _on_lot(settings, e):
                 on_lots[e["account"]] = (on_lots.get(e["account"], _Dec(0)) + to_decimal(e.get("debit") or 0)
                                          - to_decimal(e.get("credit") or 0))
         await _void_je_if_posted(
@@ -5315,23 +7488,116 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
             idem_key=f"{row.entity_id}:void:{undo_key}", reason=reason, trigger=trigger,
         )
     currency = await company_currency(session, company_id)
-    left = {code: round_money(on_lots.get(code, _Dec(0)) - to_decimal(held_by_account.get(code, 0.0)), currency)
+    held_by_account: dict[str, _Dec] = {}
+    for by_account in held_by_lot.values():
+        for code, amount in by_account.items():
+            held_by_account[code] = money_total((held_by_account.get(code, _Dec(0)), amount))
+    left = {code: round_money(on_lots.get(code, _Dec(0)) - held_by_account.get(code, _Dec(0)), currency)
             for code in sorted({*on_lots, *held_by_account})}
     left = {code: v for code, v in left.items() if v}
-    if not left:
+    went_back = entry_lines(await _landed_returns(session, company_id, doc_id))
+    put = _held_by_fund(entry_lines(rows), lambda e: _on_lot(settings, e),
+                        cell=lambda e: (_landed_cell(e)[0], e["account"]))
+    # (role, account) -> the cell as booked (_landed_cell) -> amount: onto a stock account
+    # (role None; negative: off it), off an expense account.
+    cells: dict[tuple, dict[tuple, _Dec]] = {}
+
+    def cell_takes(at: tuple, cell: tuple, part: _Dec) -> None:
+        cells.setdefault(at, {})[cell] = money_total((cells.get(at, {}).get(cell, _Dec(0)), part))
+
+    # A lot that stands on another stock account than the one its landed cost was capitalised
+    # on (moved there since) gives it up where it stands, cell by cell as the books hold it
+    # for that lot (_landed_cell) and never more than they hold, and the account it was
+    # capitalised on takes the same cells back; what the lot holds beyond its record holds no fund.
+    for lot, by_account in sorted(held_by_lot.items()):
+        came = {stock: v for (of, stock), v in put.items() if of == lot}
+        own = {cell: v for cell, v in holds.items() if cell[0] == lot}
+        for code, amount in sorted(by_account.items()):
+            if came and code not in came and any(fund for _, _, fund, _ in own):
+                recorded = min(round_money(to_decimal(amount), currency), money_total(own.values()))
+                for cell, part in split_on_weights(own, recorded, currency):
+                    for stock, piece in ((code, -part), *split_on_weights(came, part, currency)):
+                        cell_takes((None, stock), cell, piece)
+    if not left and not cells:
         return
-    settings = await current_settings(session, company_id)
-    total = sum(left.values(), _Dec(0))
+    total = money_total(left.values())
     shrinkage = total
+    # What the returns this capitalisation still answers for expensed, cell by cell (_landed_cell).
+    returned = _held_by_fund(went_back, lambda e: R.STOCK_SHRINKAGE.value in line_roles(settings, e),
+                             cell=lambda e: (e["account"], *_landed_cell(e)))
     if sent_back is not None and total > 0:
         shrinkage = min(total, max(round_money(to_decimal(sent_back), currency), _Dec(0)))
-    entries = [*(_lot_line(settings, code, debit=to_stored_float(max(v, _Dec(0))),
-                           credit=to_stored_float(max(-v, _Dec(0)))) for code, v in left.items())]
-    for role, amount in ((R.STOCK_SHRINKAGE, shrinkage), (R.COGS, total - shrinkage)):
-        if amount:
-            entries.append(_line(await resolve(session, company_id, role), role,
-                                 debit=to_stored_float(max(-amount, _Dec(0))),
-                                 credit=to_stored_float(max(amount, _Dec(0)))))
+        # Never more than those returns booked there: goods gone before the bill were expensed
+        # by the capitalisation voided above, so what their lots record came off no stock. A
+        # return an earlier release booked no entry for leaves ``sent_back`` as it is.
+        if returned:
+            shrinkage = min(shrinkage, money_total(returned.values()))
+    entries = [*(_lot_line(settings, code, debit=max(v, _Dec(0)),
+                           credit=max(-v, _Dec(0))) for code, v in left.items())]
+    sold = total - shrinkage
+    # What the sales expensed comes back off each sale by the landed cost of this document the
+    # lots it shipped took along, which each of them carries still (``lots``): each family's
+    # part over the sales that have lots of it out, on the accounts each sale holds its cost of
+    # sales on. Units a sale still holds in stock are in no shipped lot, so they took none, and
+    # nothing else an invoice sold weighs in.
+    carried: dict[str, _Dec] = {}
+    for family, let_go in (lots if sold else ()):
+        sellers: set[str] = set()
+        for lot in sorted(family):
+            sellers |= {seller for seller, _cycle, _index in await allocations_naming_lot(session, company_id, lot)}
+        out = (await _shipments(session, company_id, sellers)).out
+        took = {seller: money_total(family[row.entity_id] for row in out.get(seller, ()) if row.entity_id in family)
+                for seller in sorted(sellers)}
+        took = {seller: amount for seller, amount in took.items() if amount > 0}
+        if let_go > 0 and took:
+            for seller, part in zip(took, allocate_pro_rata(let_go, list(took.values()), currency)):
+                carried[seller] = money_total((carried.get(seller, _Dec(0)), part))
+    held_on = {seller: _standing_on(settings, await cogs_legs(session, company_id, [seller]), R.COGS)
+               for seller in sorted(carried) if carried[seller] > 0}
+    held_on = {seller: on for seller, on in held_on.items() if on}
+    taken: dict[str, dict[str, str]] = {}
+    parts = [(R.STOCK_SHRINKAGE, code, a) for code, a in split_on_weights(await booked_role_weights(
+        session, company_id, went_back, R.STOCK_SHRINKAGE), shrinkage, currency)]
+    for seller, share in zip(held_on, allocate_pro_rata(sold, [carried[d] for d in held_on], currency) if held_on else ()):
+        for code, a in split_on_weights(held_on[seller], share, currency):
+            parts.append((R.COGS, code, a))
+            if a:
+                taken.setdefault(seller, {})[code] = str(-a)
+    if sold and not held_on:
+        parts += [(R.COGS, code, a) for code, a in split_on_weights(
+            await booked_role_weights(session, company_id, [], R.COGS), sold, currency)]
+    expensed = {role: [_line(code, role, debit=max(-amount, _Dec(0)), credit=max(amount, _Dec(0)))
+                       for part, code, amount in parts if part is role and amount]
+                for role in (R.STOCK_SHRINKAGE, R.COGS)}
+    # The shrinkage comes back cell by cell as the returns booked it (_landed_cell): off the
+    # account, in the fund and for the lines that paid each return expensed it on, and onto the
+    # stock account the capitalisation put that lot's landed cost on, in the same fund and for
+    # the same lines; what the sales expensed carries no fund, as the sales booked it.
+    spent = dict(split_on_weights(returned, shrinkage, currency))
+    funded = shrinkage > 0 and any(fund for _, _, _, fund, _ in spent)
+    for (code, *cell), amount in spent.items() if funded else ():
+        cell_takes((R.STOCK_SHRINKAGE, code), tuple(cell), amount)
+        for stock, part in split_on_weights({stock: v for (of, stock), v in put.items() if of == cell[0]}
+                                            or {stock: v for stock, v in left.items() if v > 0}, amount, currency):
+            cell_takes((None, stock), tuple(cell), part)
+    if cells:
+        funds = await _posted_line_funds(session, company_id, doc_id)
+
+        def booked(at: tuple) -> list[dict]:
+            role, code = at
+            return [leg for cell, part in sorted(cells[at].items()) if part
+                    for side in (("credit" if (role is None) == (part < 0) else "debit"),)
+                    for leg in _side_by_funds(
+                        [_line(code, role, **{side: abs(part)}) if role else _lot_line(settings, code, **{side: abs(part)})],
+                        [_as_booked(cell, abs(part))], funds, currency)]
+        entries = []
+        for code in sorted({*left, *(code for role, code in cells if role is None)}):
+            rest = left.get(code, _Dec(0)) - money_total(cells.get((None, code), {}).values())
+            entries += [*(booked((None, code)) if (None, code) in cells else ()),
+                        *([_lot_line(settings, code, debit=max(rest, _Dec(0)), credit=max(-rest, _Dec(0)))] if rest else [])]
+        if funded:
+            expensed[R.STOCK_SHRINKAGE] = [line for at in sorted(at for at in cells if at[0]) for line in booked(at)]
+    entries += [*expensed[R.STOCK_SHRINKAGE], *expensed[R.COGS]]
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -5342,7 +7608,7 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
         memo=f"Auto JE for {doc_id} landed cost the lots no longer hold when its capitalisation was reversed",
         ts=await entry_day(session, company_id),
         entries=entries,
-        metadata_={"trigger": trigger, "doc_id": doc_id},
+        metadata_={"trigger": trigger, "doc_id": doc_id, **({_COGS_TAKEN: taken} if taken else {})},
     )
 
 
@@ -5472,21 +7738,16 @@ async def create_for_audit_adjustment(
     currency = await company_currency(session, company_id)
     lost = {code: round_money(v, currency) for code, v in sorted(shrinkage.items())}
     gained = {code: round_money(v, currency) for code, v in sorted(overage.items())}
-    shrink_d, over_d = sum(lost.values(), _Dec(0)), sum(gained.values(), _Dec(0))
+    shrink_d, over_d = money_total(lost.values()), money_total(gained.values())
     if not (shrink_d > 0 or over_d > 0):
         return
-    acc = await resolve_many(session, company_id, [
-        *([R.STOCK_SHRINKAGE] if shrink_d > 0 else []), *([R.STOCK_GAIN] if over_d > 0 else [])])
-    settings = await current_settings(session, company_id)
     entries: list[dict] = []
     if shrink_d > 0:
-        entries.append(_line(acc[R.STOCK_SHRINKAGE], R.STOCK_SHRINKAGE, debit=to_stored_float(shrink_d)))
-        entries += [_lot_line(settings, code, credit=to_stored_float(a))
+        settings = await current_settings(session, company_id)
+        entries.append(_line(await resolve(session, company_id, R.STOCK_SHRINKAGE), R.STOCK_SHRINKAGE, debit=shrink_d))
+        entries += [_lot_line(settings, code, credit=a)
                     for code, a in lost.items() if a]
-    if over_d > 0:
-        entries += [_lot_line(settings, code, debit=to_stored_float(a))
-                    for code, a in gained.items() if a]
-        entries.append(_line(acc[R.STOCK_GAIN], R.STOCK_GAIN, credit=to_stored_float(over_d)))
+    entries += await stock_gain_lines(session, company_id, gained)
     await create_for_line_adjustment(
         session, company_id=company_id, user_id=user_id, list_id=list_id,
         kind="audit", entries=entries, cycle=cycle, recorded=recorded,
@@ -5607,7 +7868,7 @@ async def book_opening_inventory(
     current: dict[str, _Dec] = {}
     if ob_proj and ob_proj.state.get("status") == "posted":
         for entry in ob_proj.state.get("entries", []):
-            if float(entry.get("debit") or 0) and line_has_role(settings, entry, R.INVENTORY_OPENING):
+            if to_float(entry.get("debit") or 0) and line_has_role(settings, entry, R.INVENTORY_OPENING):
                 current[entry["account"]] = round_money(entry["debit"], base_currency)
 
     needed_d = round_money(gap, base_currency)
@@ -5675,7 +7936,7 @@ async def book_opening_inventory(
         idem_posted=f"opening-inv:{company_id}:p:{version}",
         memo="Opening inventory balance (pre-system stock)",
         entries=[
-            *(_line(code, R.INVENTORY_OPENING, debit=to_stored_float(v)) for code, v in sorted(split.items())),
+            *(_line(code, R.INVENTORY_OPENING, debit=v) for code, v in sorted(split.items())),
             _line(acc[R.RETAINED_EARNINGS], R.RETAINED_EARNINGS, credit=needed),
         ],
         metadata_={"trigger": "opening_inventory.auto"},

@@ -13,6 +13,8 @@ import uuid
 
 import pytest
 
+from celerp.services.money import to_decimal
+
 from celerp_inventory.projections import apply_item_event
 from test_cost_restatement import _cogs, _cogs_adjustments, _item, _merge, _sell, _set_cost, _state
 from ui.i18n import refusal_text
@@ -135,7 +137,7 @@ async def test_audit_shortfall_moves_its_cost_to_shrinkage_and_undo_restores_it(
 ):
     item_id, loc = await _located_item(client, session, auth, 10, 100.0)
     audit, result = await _audit_count(client, auth, item_id, loc, counted)
-    assert result["shrinkage_value"] == shrinkage
+    assert to_decimal(result["shrinkage_value"]) == to_decimal(shrinkage)
     state = await _state(session, auth, item_id)
     assert state["quantity"] == counted
     assert state.get("cost_total") == left

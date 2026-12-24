@@ -11,6 +11,7 @@ The "payments enabled" gate is the gateway feature flag delivered on the handsha
 from __future__ import annotations
 
 import datetime
+import uuid
 
 import pytest
 from httpx import AsyncClient
@@ -130,6 +131,23 @@ def test_a_stripe_amount_that_does_not_convert_exactly_is_refused(api, currency)
         from_stripe_amount(api, currency)
 
 
+@pytest.mark.parametrize("api,currency,amount", [
+    (0, "USD", "0.00"), (0, "JPY", "0"), (0, "KWD", "0.000"),
+    (-5000, "USD", "-50.00"), (5000, "USD", "50.00"), (-500, "JPY", "-500"), (-5120, "KWD", "-5.120"),
+])
+def test_a_signed_stripe_amount_reads_as_an_amount_of_its_currency_with_zero_and_a_debit(api, currency, amount):
+    from celerp.services.payments import signed_stripe_amount
+    assert str(signed_stripe_amount(api, currency)) == amount
+
+
+@pytest.mark.parametrize("api,currency", [(a, c) for a, c in _NOT_RECORDABLE if a > 0])
+def test_a_signed_stripe_amount_refuses_a_size_that_does_not_convert_exactly_either_way(api, currency):
+    from celerp.services.payments import signed_stripe_amount
+    for sign in (1, -1):
+        with pytest.raises(ValueError):
+            signed_stripe_amount(sign * api, currency)
+
+
 async def _invoice(client: AsyncClient, tok: str, total: float = 100000.0,
                        currency: str = "IDR") -> tuple[str, str]:
     """A finalized, shared invoice for *total* in a company that keeps its books in *currency*."""
@@ -223,13 +241,17 @@ async def test_a_stripe_amount_the_books_cannot_hold_is_kept_among_the_unmatched
     assert await _pay_je_entities(session, _company_id(tok), eid) == []
     r = await client.get("/payments/unmatched", headers=_h(tok))
     assert [(p["reference"], p["amount"], p["currency"]) for p in r.json()["items"]] == [
-        ("pi_ugx_frac", 100000.5, "UGX")]
+        ("pi_ugx_frac", "100000.50", "UGX")]
 
 
 @pytest.mark.asyncio
-async def test_an_invoice_stripe_cannot_charge_exactly_does_not_open_a_payment(client, payments_on, monkeypatch):
-    """A balance of 1,000.50 CLP: Stripe charges CLP in whole pesos, so the payment page
-    is refused with a reason rather than charging a rounded amount."""
+async def test_an_invoice_stripe_cannot_charge_exactly_does_not_open_a_payment(client, session, payments_on, monkeypatch):
+    """A balance of 1,000.50 CLP, as an older release could store it (a peso amount finer than
+    the peso is refused on every write now): Stripe charges CLP in whole pesos, so the payment
+    page is refused with a reason rather than charging a rounded amount."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from celerp.models.projections import Projection
     opened = []
 
     async def _mk(**kw):
@@ -241,11 +263,14 @@ async def test_an_invoice_stripe_cannot_charge_exactly_does_not_open_a_payment(c
                                headers=_h(tok))).status_code == 200
     r = await client.post("/docs", json={
         "doc_type": "invoice", "contact_name": "Buyer",
-        "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 1000.5}],
-        "subtotal": 1000.5, "tax": 0.0, "total": 1000.5, "currency": "CLP",
+        "line_items": [{"description": "Widget", "quantity": 1, "unit_price": 1000}], "currency": "CLP",
     }, headers=_h(tok))
     eid = r.json()["id"]
     assert (await client.post(f"/docs/{eid}/finalize", headers=_h(tok))).status_code == 200
+    row = await session.get(Projection, (_company_id(tok), eid))
+    row.state = {**row.state, "subtotal": 1000.5, "total": 1000.5, "amount_outstanding": 1000.5}
+    flag_modified(row, "state")
+    await session.commit()
     token = (await client.post(f"/docs/{eid}/share", headers=_h(tok))).json()["token"]
 
     r = await client.get(f"/pay/{token}", follow_redirects=False)
@@ -418,11 +443,11 @@ async def test_a_payment_clears_to_the_deposit_account_its_page_opened_with(clie
 
 # ── where online payments are deposited ──────────────────────────────────────
 
-async def _bank(client: AsyncClient, tok: str, *, active: bool = True) -> str:
-    """A bank account's chart code; deactivated when not *active*."""
+async def _bank(client: AsyncClient, tok: str, *, active: bool = True, currency: str = "USD") -> str:
+    """A bank account's chart code, kept in *currency*; deactivated when not *active*."""
     r = await client.post("/accounting/bank-accounts", json={
         "bank_name": "Harbor Bank", "account_number": "0001", "bank_type": "checking",
-        "currency": "USD"}, headers=_h(tok))
+        "currency": currency}, headers=_h(tok))
     assert r.status_code == 200, r.text
     bank = r.json()
     if not active:
@@ -527,6 +552,27 @@ async def test_a_payment_whose_deposit_account_is_not_cash_or_an_active_bank_is_
     assert await _pay_je_entities(session, _company_id(tok), eid) == []
     r = await client.get("/payments/unmatched", headers=_h(tok))
     assert [p["reference"] for p in r.json()["items"]] == ["pi_dep"]
+
+
+@pytest.mark.asyncio
+async def test_a_payment_to_a_bank_kept_in_a_third_currency_is_kept_among_the_unmatched(client, session, payments_on):
+    """A USD invoice paid online into a EUR bank on USD books: the bank line could carry no
+    amount in the bank's own currency, so the invoice refuses it and the paid payment is kept
+    whole among the unmatched for a person to record, never lost."""
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    code = await _bank(client, tok, currency="EUR")
+    delivery = {"company_id": _company_id(tok), "entity_id": eid, "reference": "pi_eur",
+                "amount_minor": 107000, "currency": "usd", "paid_at": PAID.isoformat(),
+                "context": {**BOOKS, "deposit_account": code}, "managed": True}
+
+    assert await receive_payment(delivery) is True
+
+    doc = await _doc_state(client, tok, eid)
+    assert not doc.get("payments") and doc["status"] != "paid"
+    r = await client.get("/payments/unmatched", headers=_h(tok))
+    assert [p["reference"] for p in r.json()["items"]] == ["pi_eur"]
 
 
 @pytest.mark.asyncio
@@ -778,6 +824,51 @@ async def test_stale_repeated_delivery_is_noop(client, session, payments_on):
     assert await _pay_je_entities(session, cid, eid) == [f"je:auto:{eid}:pay:0"]
 
 
+async def _assert_conserved(session, cid, received: dict[str, tuple[int, str]]) -> None:
+    """Every online payment the company holds is one payment, counted once: what its invoices
+    hold of it plus what is kept unmatched equals what was received, exactly, in its currency."""
+    from decimal import Decimal
+    from sqlalchemy import select
+    from celerp.models.payment_closure import UnmatchedPayment
+    from celerp.models.projections import Projection
+    from celerp.services.payments import from_stripe_amount, unmatched_amount
+    session.expire_all()
+    held = {reference: Decimal(0) for reference in received}
+    docs = (await session.scalars(select(Projection).where(
+        Projection.company_id == uuid.UUID(str(cid)), Projection.entity_id.like("doc:%")))).all()
+    for doc in docs:
+        for payment in (doc.state or {}).get("payments") or []:
+            if payment.get("reference") in held:
+                held[payment["reference"]] += Decimal(str(payment["amount"]))
+    for kept in (await session.scalars(select(UnmatchedPayment).where(
+            UnmatchedPayment.reference.in_(list(received)),
+            UnmatchedPayment.recorded_company.is_(None)))).all():
+        held[kept.reference] += unmatched_amount(kept)
+    assert held == {reference: from_stripe_amount(minor, currency)
+                    for reference, (minor, currency) in received.items()}
+
+
+@pytest.mark.asyncio
+async def test_every_online_payment_is_held_once_whole(client, session, payments_on):
+    """One payment the invoice takes is held on it; one more than an invoice owes is held whole
+    among the unmatched, never split between them; delivering either again counts nothing twice."""
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    cid = _company_id(tok)
+    first, _ = await _payable_invoice(client, tok)
+    second, _ = await _payable_invoice(client, tok)
+    received = {"pi_whole": (107000, "usd"), "pi_over": (150000, "usd")}
+    deliveries = [{"company_id": cid, "entity_id": eid, "reference": ref, "amount_minor": received[ref][0],
+                   "currency": received[ref][1], "paid_at": PAID.isoformat(), "context": dict(BOOKS),
+                   "managed": True} for eid, ref in ((first, "pi_whole"), (second, "pi_over"))]
+    for delivery in deliveries + deliveries:
+        assert await receive_payment(delivery) is True
+        await _assert_conserved(session, cid, {delivery["reference"]: received[delivery["reference"]]})
+    await _assert_conserved(session, cid, received)
+    assert (await _doc_state(client, tok, first))["status"] == "paid"
+    assert not (await _doc_state(client, tok, second)).get("payments")
+
+
 # ── customer-facing surfaces gate on the flag ────────────────────────────────
 
 @pytest.mark.asyncio
@@ -942,10 +1033,12 @@ async def test_unmatched_payments_are_listed_newest_first(client, session):
 
     assert r.status_code == 200
     assert r.json() == {"items": [
-        {"reference": "pi_new", "amount": 5000, "currency": "JPY", "company_id": "c-new", "company_name": None,
-         "document_id": "doc:2", "document_ref": None, "received_on": "2026-09-29", "paid_on": None},
-        {"reference": "pi_old", "amount": 1070.0, "currency": "USD", "company_id": "c-old", "company_name": None,
-         "document_id": "doc:1", "document_ref": None, "received_on": "2026-09-28", "paid_on": "2026-09-25"},
+        {"reference": "pi_new", "amount": "5000", "currency": "JPY", "company_id": "c-new", "company_name": None,
+         "document_id": "doc:2", "document_ref": None, "received_on": "2026-09-29", "paid_on": None,
+         "paid_on_set_by_person": False, "disputes": {}, "action": "set_paid_date"},
+        {"reference": "pi_old", "amount": "1070.00", "currency": "USD", "company_id": "c-old", "company_name": None,
+         "document_id": "doc:1", "document_ref": None, "received_on": "2026-09-28", "paid_on": "2026-09-25",
+         "paid_on_set_by_person": False, "disputes": {}, "action": None},
     ], "refunds": []}
 
 
@@ -1077,7 +1170,10 @@ def test_the_unmatched_table_shows_names_and_marks_what_was_deleted():
            "currency": "USD", "company_id": "0b9c2e7a-1111-4c1e-9f00-aaaaaaaaaaaa", "company_name": "Acme Ltd",
            "document_id": "6f1d2c3b-2222-4d2e-8e11-bbbbbbbbbbbb", "document_ref": None}
 
-    html = to_xml(_unmatched({"items": [row], "refunds": [{**row, "transition": "applied", "refunded_on": None}]}))
+    html = to_xml(_unmatched({"items": [row], "refunds": [{**row, "transition": "applied", "refunded_on": None,
+                                                           "refund_id": "re_1", "cycle": 1,
+                                                           "applied_document_id": None,
+                                                           "applied_document_ref": None}]}))
 
     assert row["company_id"] not in html and row["document_id"] not in html
     assert html.count("<td>Acme Ltd</td>") == 2
@@ -1135,6 +1231,48 @@ async def test_a_stripe_payment_cannot_be_refunded_voided_or_deleted_here(client
     assert r.json()["detail"]["message"] == STRIPE_OWNED
     assert await _doc_state(client, tok, eid) == before
     assert await _ledger(session, cid, eid) == events
+
+
+STRIPE_HELD_DOCUMENT = ("This document holds a payment received through Stripe, and only a refund in Stripe "
+                        "takes it off. Refund it in Stripe and void any other payments first.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["void", "revert-to-draft"])
+async def test_a_document_paid_through_stripe_names_the_refund_in_stripe_as_the_way_to_void_it(
+        client, session, payments_on, change):
+    # Voiding the payment here is refused (Stripe holds its money), so "void the payments
+    # first" would be a dead end: the refusal names the refund in Stripe instead.
+    from celerp.services.payments import receive_payment
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    cid = _company_id(tok)
+    assert await receive_payment({"company_id": cid, "entity_id": eid, "reference": "pi_card",
+                                  "amount_minor": 50000, "currency": "usd", "paid_at": PAID.isoformat(),
+                                  "context": BOOKS, "managed": True}) is True
+    before = await _doc_state(client, tok, eid)
+
+    r = await client.post(f"/docs/{eid}/{change}", headers=_h(tok), json={})
+
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["message"] == STRIPE_HELD_DOCUMENT
+    assert await _doc_state(client, tok, eid) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["void", "revert-to-draft"])
+async def test_a_document_paid_by_hand_still_says_to_void_its_payments(client, change):
+    tok = await _register(client)
+    eid, _ = await _payable_invoice(client, tok)
+    r = await client.post(f"/docs/{eid}/payment", headers=_h(tok), json={
+        "amount": 500.0, "payment_date": "2026-07-13", "bank_account": "1111", "method": "stripe",
+        "reference": "pi_card"})
+    assert r.status_code == 200, r.text
+
+    r = await client.post(f"/docs/{eid}/{change}", headers=_h(tok), json={})
+
+    assert r.status_code == 409, r.text
+    assert "void the payments first" in str(r.json()["detail"]).lower()
 
 
 @pytest.mark.asyncio
@@ -1332,9 +1470,9 @@ async def test_online_fee_contract_rejects_inconsistent_fees(
     ):
         assert await receive_fees({**event, **changes}) is False
     # A currency the payment's books cannot take is acknowledged with a notice, never posted.
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
     assert await receive_fees({**event, "fees": {**fees, "currency": "eur"}}) is True
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
     assert await receive_fees(event) is True
 
 
@@ -1417,9 +1555,9 @@ async def test_provider_base_currency_fees_are_not_converted_twice(client, sessi
     credit = sum(Decimal(str(e.get("credit") or 0)) for e in entries)
     assert debit == credit == Decimal("3.2")
     # A third currency is never converted: acknowledged with a notice, nothing posted.
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
     assert await receive_fees({**report, "fees": {**fees, "currency": "gbp", "transaction_id": "txn_gbp"}}) is True
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
 
 
 async def _fee_notices(session, cid: str, key: str) -> list:
@@ -1534,12 +1672,22 @@ async def test_fee_notice_and_failure_notice(client, session, payments_on):
     assert await receive_fees({**event, "fees": later}) is True
 
 
-async def _ledger_count(session, cid: str) -> int:
+async def _ledger_head(session, cid: str) -> int:
     import uuid
     from sqlalchemy import func, select
     from celerp.models.ledger import LedgerEntry
-    return await session.scalar(select(func.count()).select_from(LedgerEntry).where(
+    return await session.scalar(select(func.coalesce(func.max(LedgerEntry.id), 0)).where(
         LedgerEntry.company_id == uuid.UUID(cid)))
+
+
+async def _told_only(session, cid: str, head: int) -> bool:
+    """Whether the company's ledger since *head* holds only the record that a fee was told
+    to be recorded by hand, once: no entry posted."""
+    import uuid
+    from sqlalchemy import select
+    from celerp.models.ledger import LedgerEntry
+    return list((await session.execute(select(LedgerEntry.event_type).where(
+        LedgerEntry.company_id == uuid.UUID(cid), LedgerEntry.id > head))).scalars()) == ["sys.online_fee.noticed"]
 
 
 @pytest.mark.asyncio
@@ -1560,7 +1708,7 @@ async def test_fee_for_a_deleted_document_is_acknowledged_with_one_notice(client
     await session.execute(delete(Projection).where(
         Projection.company_id == uuid.UUID(cid), Projection.entity_id == eid))
     await session.commit()
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
 
     assert await receive_fees({**event, "delivery_id": "d1"}) is True
     assert await receive_fees({**event, "delivery_id": "d1"}) is True
@@ -1569,7 +1717,7 @@ async def test_fee_for_a_deleted_document_is_acknowledged_with_one_notice(client
     assert failed[0].priority == "high" and failed[0].action_url is None
     assert failed[0].i18n["params"]["reason"]["message_key"] == "notice.online_fee_failed.deleted"
     assert "5.20 USD" in failed[0].body and eid in failed[0].body
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
 
 
 @pytest.mark.asyncio
@@ -1595,7 +1743,7 @@ async def test_fee_for_a_deleted_payment_is_acknowledged_with_one_notice(client,
             p["status"] = "deleted"
     flag_modified(row, "state")
     await session.commit()
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
 
     assert await receive_fees(event) is True
     assert await receive_fees(event) is True
@@ -1604,7 +1752,7 @@ async def test_fee_for_a_deleted_payment_is_acknowledged_with_one_notice(client,
     assert failed[0].action_url == f"/docs/{eid}"
     assert failed[0].i18n["params"]["reason"]["message_key"] == "notice.online_fee_failed.deleted"
     assert "5.20 USD" in failed[0].body
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
 
 
 @pytest.mark.asyncio
@@ -1628,7 +1776,7 @@ async def test_fee_for_a_payment_kept_among_the_unmatched_is_acknowledged_with_o
                                   "context": dict(BOOKS), "managed": True}) is True
     items = (await client.get("/payments/unmatched", headers=_h(tok))).json()["items"]
     assert [p["reference"] for p in items] == ["pi_parked"]
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
     fees = {"version": 1, "currency": "usd", "transaction_id": "txn_parked",
             "total_minor": 520, "processor_minor": 270, "platform_minor": 250, "other_minor": 0}
     event = {"company_id": cid, "entity_id": eid, "reference": "pi_parked", "fees": fees,
@@ -1641,7 +1789,7 @@ async def test_fee_for_a_payment_kept_among_the_unmatched_is_acknowledged_with_o
     assert reason["message_key"] == "notice.online_fee_failed.unmatched"
     assert reason["params"] == {"reference": "pi_parked"}
     assert "5.20 USD" in failed[0].body and "pi_parked" in failed[0].body
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
 
 
 @pytest.mark.asyncio
@@ -1663,13 +1811,13 @@ async def test_fee_for_a_payment_recorded_without_books_is_acknowledged_with_one
         Projection.company_id == uuid.UUID(cid), Projection.entity_id == eid))
     row.state = {**row.state, "payments": [{**p, "bank_account": None} for p in row.state["payments"]]}
     await session.commit()
-    before = await _ledger_count(session, cid)
+    head = await _ledger_head(session, cid)
 
     assert [await receive_fees(event) for _ in range(2)] == [True, True]
     failed = await _fee_notices(session, cid, "notice.online_fee_failed")
     assert len(failed) == 1
     assert failed[0].i18n["params"]["reason"]["message_key"] == "notice.online_fee_failed.books"
-    assert await _ledger_count(session, cid) == before
+    assert await _told_only(session, cid, head)
 
 
 @pytest.mark.asyncio
@@ -1710,3 +1858,70 @@ async def test_fee_for_a_company_that_no_longer_exists_is_acknowledged_silently(
         LedgerEntry.company_id == uuid.UUID(gone))) == 0
     assert await session.scalar(select(func.count()).select_from(Notification).where(
         Notification.company_id == uuid.UUID(gone))) == 0
+
+
+async def _notices(session, cid: str, key: str) -> list:
+    import uuid
+    from sqlalchemy import select
+    from celerp.models.notification import Notification
+    rows = (await session.scalars(select(Notification).where(
+        Notification.company_id == uuid.UUID(cid)).execution_options(populate_existing=True))).all()
+    return [n for n in rows if (n.i18n or {}).get("title") == key]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stripe_in", ["other", "none", "own", "closed_other"])
+async def test_opening_a_payment_page_tells_the_company_whose_sync_it_parks_once(
+        client, session, payments_on, monkeypatch, stripe_in):
+    """A payment page on the installation's one Connect account parks Stripe sync in any other
+    company syncing that account (relay_token.account_shared): the company whose customer opened
+    the page is told once which company's sync stopped; nobody is told when no other active
+    company syncs the account."""
+    import uuid
+    from celerp.models.company import Company
+    from celerp.models.connector_config import ConnectorConfig
+
+    async def _mk(**kw):
+        return {"url": "https://stripe.test/cs_parked"}
+    monkeypatch.setattr("celerp.services.payments.create_checkout", _mk)
+    tok = await _register(client)
+    cid = _company_id(tok)
+    other = uuid.uuid4()
+    session.add(Company(id=other, name="Syncing Shop", slug=f"sync-{other.hex[:8]}", settings={},
+                        is_active=stripe_in != "closed_other"))
+    if stripe_in in ("other", "closed_other"):
+        session.add(ConnectorConfig(company_id=str(other), connector="stripe"))
+    if stripe_in == "own":
+        session.add(ConnectorConfig(company_id=cid, connector="stripe"))
+    await session.commit()
+    _, token = await _payable_invoice(client, tok)
+
+    for _ in range(2):
+        assert (await client.get(f"/pay/{token}", follow_redirects=False)).status_code == 303
+
+    told = await _notices(session, cid, "notice.stripe_sync_parked.title")
+    if stripe_in != "other":
+        assert told == []
+        return
+    assert len(told) == 1 and told[0].priority == "high"
+    assert told[0].title == "Stripe sync in Syncing Shop is paused"
+    assert "Stripe sync in Syncing Shop is paused to keep this company's money out of its books" in told[0].body
+    assert await _notices(session, str(other), "notice.stripe_sync_parked.title") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("generation", [0, 2**31, True, "3"])
+async def test_a_restore_generation_no_column_can_hold_leaves_the_restore_unconfirmed(session, monkeypatch, generation):
+    from celerp.models.payment_closure import PaymentRecovery
+    from celerp.services import payments
+    recovery = PaymentRecovery(recovery_id=uuid.uuid4(), company_ids=[])
+    session.add(recovery)
+    await session.commit()
+
+    async def answer(path, payload):
+        return 200, {"generation": generation, "recovery_id": payload["recovery_id"]}
+    monkeypatch.setattr(payments, "_cloud_answer", answer)
+
+    assert await payments.report_recoveries(session) is None
+    await session.refresh(recovery)
+    assert recovery.generation is None

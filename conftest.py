@@ -332,12 +332,13 @@ if _wh_available:
 
 # Slots the harness reads from the modules' own manifests rather than listing below.
 _MANIFEST_SLOTS = ("nav", "periodic_operation", "on_company_restored", "on_company_module_enabled",
-                   "doc_status_guard", "doc_detail_badges", "doc_posting_dependents", "record_names")
+                   "doc_status_guard", "doc_detail_badges", "doc_posting_dependents", "record_names",
+                   "statutory_outcome", "projection_handler")
 
 
 def _manifest_slot_contributions() -> list[dict]:
-    """Nav entries and periodic operations read from the modules' own manifests, as the
-    loader reads them.
+    """Nav entries, periodic operations, projection handlers and the other slots above, read
+    from the modules' own manifests as the loader reads them.
 
     They used to be hand-copied into this file, which put a second copy of every
     manifest in the test harness and left it free to drift: a nav entry added to a
@@ -395,79 +396,6 @@ def _restore_catalogs() -> None:
 
 
 _SLOT_CONTRIBUTIONS = _manifest_slot_contributions() + [
-    # --- projection_handler slots ---
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "doc.",
-            "handler": "celerp_docs.doc_projections:apply_documents_event",
-            "permission": "view_documents",
-            "_module": "celerp-docs",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "list.",
-            "handler": "celerp_docs.doc_projections:apply_documents_event",
-            "permission": "view_documents",
-            "_module": "celerp-docs",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "received_doc.",
-            "handler": "celerp_docs.received:apply_received_event",
-            "permission": "view_documents",
-            "_module": "celerp-docs",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "item.",
-            "handler": "celerp_inventory.projections:apply_item_event",
-            "permission": "view_inventory",
-            "_module": "celerp-inventory",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "crm.contact.",
-            "handler": "celerp_contacts.projections:apply_contact_event",
-            "permission": "view_contacts",
-            "_module": "celerp-contacts",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "acc.",
-            "handler": "celerp_accounting.projections:apply_accounting_event",
-            "permission": "view_financial_reports",
-            "_module": "celerp-accounting",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "fund.",
-            "handler": "celerp_accounting.projections:apply_accounting_event",
-            "permission": "view_financial_reports",
-            "_module": "celerp-accounting",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "rev_schedule.",
-            "handler": "celerp_accounting.projections:apply_accounting_event",
-            "permission": "view_financial_reports",
-            "_module": "celerp-accounting",
-        },
-    },
     {
         "slot": "on_company_created",
         "contrib": {
@@ -484,37 +412,17 @@ _SLOT_CONTRIBUTIONS = _manifest_slot_contributions() + [
         },
     },
     {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "mfg.",
-            "handler": "celerp_manufacturing.projection_handler:apply_manufacturing_event",
-            "permission": "manage_manufacturing",
-            "_module": "celerp-manufacturing",
-        },
-    },
-    {
         "slot": "item_lineage_guard",
         "contrib": {
             "handler": "celerp_manufacturing.movements:guard_output_lineage",
             "_module": "celerp-manufacturing",
         },
     },
-    # The retired bom.* prefix is intentionally not registered — historical bom.* events fall
-    # through to the projection engine's default merge handler on replay.
     {
         "slot": "doc_finalize_hook",
         "contrib": {
             "handler": "celerp_manufacturing.routes:auto_create_work_orders_on_finalize",
             "_module": "celerp-manufacturing",
-        },
-    },
-    {
-        "slot": "projection_handler",
-        "contrib": {
-            "prefix": "fa.",
-            "handler": "celerp_fixed_assets.projections:apply_fixed_asset_event",
-            "permission": "view_fixed_assets",
-            "_module": "celerp-fixed-assets",
         },
     },
     {
@@ -571,7 +479,7 @@ def _ensure_slots() -> None:
         # Keyed by module as well as target: accounting and reports both offer
         # /reports, and collapsing them here would hide which one the nav kept.
         def _key(c: dict) -> tuple:
-            return (c.get("_module"), c.get("prefix") or c.get("href") or c.get("handler"))
+            return (c.get("_module"), c.get("prefix") or c.get("href") or c.get("handler") or c.get("render"))
 
         if _key(contrib) not in {_key(c) for c in registered}:
             register(slot, contrib)
@@ -738,6 +646,10 @@ def _reset_gateway_state():
     # commercial context leaks them into later tests on the same worker. The
     # setter for commercial context rejects a non-newer version, so restore its
     # global directly rather than through set_commercial_context.
+    # The UI's request mirror re-reads the store whenever the file changed since it
+    # last looked, replacing whatever context a test set in memory; bring it up to
+    # the store first, so that only a store change the test itself makes reaches it.
+    _gw.mirror_stored_commercial_context()
     _flags, _ctx = _gw.get_feature_flags(), _gw.get_commercial_context()
     _sub = _gw.get_subscription_state()
     yield
@@ -765,6 +677,20 @@ _CLOUD_SETTINGS_FIELDS = (
     "celerp_public_url", "backup_encryption_key", "backup_enabled",
     "cookie_secure", "cloud_disconnected",
 )
+
+
+@pytest.fixture(autouse=True)
+def _search_budget_off_the_clock(monkeypatch):
+    """Lift the global search's wall-clock provider budgets for tests that read results.
+
+    The aggregator degrades a provider that runs past 1.25 s. A provider that takes a
+    millisecond here can stall past that on a loaded CI runner; the cancelled query then
+    comes back as an empty bucket and invalidates the test's shared connection. Tests of
+    the budget itself set these values in their own body, which overrides this default.
+    """
+    from celerp.routers import search as _search_router
+    monkeypatch.setattr(_search_router, "_PROVIDER_TIMEOUT_SECONDS", 30.0)
+    monkeypatch.setattr(_search_router, "_AGGREGATE_DEADLINE_SECONDS", 45.0)
 
 
 @pytest.fixture(autouse=True)
@@ -1428,6 +1354,7 @@ async def client(session: AsyncSession):
          patch("celerp.middleware.get_session_ctx", _block_session), \
          patch("celerp.modules.boundary.get_session_ctx", _block_session), \
          patch("celerp.db.LifecycleSessionLocal", block), \
+         patch("celerp.compliance.scheduler.get_session_ctx", _block_session), \
          patch("celerp.ai.jobs.SessionLocal", job_factory), \
          patch.object(app, "middleware_stack", _request_scoped):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
@@ -1615,6 +1542,51 @@ _sys.path.append(str(Path(__file__).parent / "tests"))
 _spec = _importlib_util.spec_from_file_location("lock_rank", Path(__file__).parent / "tests" / "lock_rank.py")
 _lock_rank = _sys.modules["lock_rank"] = _importlib_util.module_from_spec(_spec)
 _spec.loader.exec_module(_lock_rank)
+
+
+# ── Statements on the test's shared connection run to their end ────────────────
+# Production gives each request, block and AI job session a connection of its own, so a
+# task cancelled mid-statement (a question that ends cancels its promoter mid-write) loses
+# only that connection. On the test's one shared connection the cut-off statement would
+# leave it unusable for every request and session after it. So a statement or transaction
+# end on a shared connection runs to its end; a cancellation that arrives meanwhile reaches
+# the task at its next wait instead. Installed beneath the lock rank recorder, so the
+# recorder still sees each statement from the task that sent it.
+def _uncut_on_shared_connection(real, connection_of):
+    async def run(self, *args):
+        if id(connection_of(self)) not in _lock_rank.RECORDER.shared:
+            return await real(self, *args)
+        work = asyncio.ensure_future(real(self, *args))
+        cancels = 0
+        while True:
+            try:
+                result = await asyncio.shield(work)
+                break
+            except asyncio.CancelledError:
+                if work.done():
+                    raise
+                cancels += 1
+        if cancels:
+            task = asyncio.current_task()
+            for _ in range(cancels):
+                task.uncancel()
+            task.cancel()
+        return result
+    return run
+
+
+def _install_uncut_statements():
+    from sqlalchemy.dialects.postgresql import asyncpg as pg_asyncpg
+
+    cursor_cls = pg_asyncpg.AsyncAdapt_asyncpg_cursor
+    conn_cls = pg_asyncpg.AsyncAdapt_asyncpg_connection
+    for name in ("_prepare_and_execute", "_executemany"):
+        setattr(cursor_cls, name, _uncut_on_shared_connection(
+            getattr(cursor_cls, name), lambda cursor: cursor._adapt_connection))
+    conn_cls._call_and_discard = _uncut_on_shared_connection(conn_cls._call_and_discard, lambda conn: conn)
+
+
+_install_uncut_statements()
 _lock_rank.install()
 
 

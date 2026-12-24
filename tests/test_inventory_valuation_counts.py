@@ -144,5 +144,5 @@ async def test_money_totals_keep_to_owned_stocked_goods(client, session):
     ]
     for params, retail in cases:
         v = await _valuation(client, h, params)
-        assert v["retail_total"] == retail, (params, v)
-        assert v["price_totals"]["Retail"] == retail, (params, v)
+        assert v["retail_total"] == f"{retail}.00", (params, v)
+        assert v["price_totals"]["Retail"] == f"{retail}.00", (params, v)

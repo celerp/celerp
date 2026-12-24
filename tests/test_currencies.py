@@ -104,8 +104,7 @@ async def test_a_company_keeps_its_books_in_birr_and_posts_an_invoice_in_it(clie
     assert r.status_code == 200, r.text
     r = await client.post("/docs", headers=h, json={
         "doc_type": "invoice", "contact_id": "contact:1", "currency": "ETB",
-        "line_items": [{"name": "Paper", "quantity": 3, "unit_price": 411.525, "line_total": 1234.575}],
-        "subtotal": 1234.575, "tax": 0.0, "total": 1234.575})
+        "line_items": [{"name": "Paper", "quantity": 3, "unit_price": 411.525}]})
     assert r.status_code == 200, r.text
     doc_id = r.json()["id"]
     r = await client.post(f"/docs/{doc_id}/finalize", headers=h)
@@ -114,7 +113,7 @@ async def test_a_company_keeps_its_books_in_birr_and_posts_an_invoice_in_it(clie
         LedgerEntry.entity_id.like(f"je:auto:{doc_id}:fin%"),
         LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().all()
     receivable = [e for row in rows for e in row.data["entries"] if e.get("debit")]
-    # Kept at the birr's two places: 1,234.575 is 1,234.58.
+    # The total worked out from the line is kept at the birr's two places: 3 x 411.525 is 1,234.58.
     assert [round(float(e["debit"]), 3) for e in receivable] == [1234.58]
 
 
@@ -155,7 +154,9 @@ async def test_books_kept_in_a_withdrawn_currency_keep_it_and_none_move_to_one(c
 
 
 @pytest.mark.asyncio
-async def test_a_contact_kept_in_a_withdrawn_currency_keeps_it_and_none_moves_to_one(client, session):
+async def test_a_contact_may_carry_a_withdrawn_currency_and_an_unknown_one_is_refused(client, session):
+    """A contact holds a withdrawn code (the kuna) as a document does: Celerp recognises it.
+    Only the pickers keep it off new choices. A code it does not recognise is refused."""
     from celerp.models.projections import Projection
 
     h = _auth(await _register(client))
@@ -168,38 +169,13 @@ async def test_a_contact_kept_in_a_withdrawn_currency_keeps_it_and_none_moves_to
     old.state = {**old.state, "currency": "HRK"}
     await session.commit()
 
-    async def change(cid: str, before: str) -> int:
+    async def change(cid: str, before: str, after: str) -> int:
         return (await client.patch(f"/crm/contacts/{cid}", headers=h, json={
-            "fields_changed": {"currency": {"old": before, "new": "HRK"}}})).status_code
+            "fields_changed": {"currency": {"old": before, "new": after}}})).status_code
 
-    assert await change(ids[0], "HRK") == 200
-    assert await change(ids[1], "EUR") == 422
-
-
-@pytest.mark.asyncio
-async def test_a_withdrawn_currency_is_checked_against_the_contact_as_it_now_stands(client, session):
-    """A copy read before another change moved the contact to the euro cannot put it back on the
-    kuna: the change is checked against the contact as saved."""
-    from sqlalchemy import update
-
-    from celerp.models.projections import Projection
-
-    h = _auth(await _register(client))
-    r = await client.post("/crm/contacts", headers=h, json={"name": "Old Supplier", "currency": "EUR"})
-    assert r.status_code == 200, r.text
-    cid = r.json()["id"]
-    row = (await session.execute(select(Projection).where(Projection.entity_id == cid))).scalar_one()
-    row.state = {**row.state, "currency": "HRK"}
-    await session.commit()
-    # Another writer moves it to the euro; the copy this session holds still reads the kuna.
-    await session.execute(update(Projection).where(Projection.company_id == row.company_id,
-                                                   Projection.entity_id == cid)
-                          .values(state={**row.state, "currency": "EUR"})
-                          .execution_options(synchronize_session=False))
-    assert row.state["currency"] == "HRK"
-    r = await client.patch(f"/crm/contacts/{cid}", headers=h,
-                           json={"fields_changed": {"currency": {"old": "HRK", "new": "HRK"}}})
-    assert r.status_code == 422, r.text
+    assert await change(ids[0], "HRK", "HRK") == 200
+    assert await change(ids[1], "EUR", "HRK") == 200
+    assert await change(ids[1], "HRK", "ZZZ") == 422
 
 
 # ── The pickers ──────────────────────────────────────────────────────────────

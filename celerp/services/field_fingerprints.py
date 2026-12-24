@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 from decimal import Decimal, InvalidOperation
+from celerp.services.money import to_decimal
 
 # Item fields a store link carries, by their item state key.
 PRODUCT_FIELDS = ("sku", "name", "description", "sale_price")
@@ -24,7 +25,7 @@ def _normal(value):
         return ""
     if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
         try:
-            return str(Decimal(str(value)).normalize())
+            return str(to_decimal(value).normalize())
         except InvalidOperation:
             return str(value)
     if isinstance(value, str):
@@ -45,7 +46,7 @@ def changed_since(link: dict, field: str, value) -> bool:
 
 
 def _amount_text(value) -> str:
-    return "" if value is None else _normal(Decimal(str(value)))
+    return "" if value is None else _normal(to_decimal(value))
 
 
 def statement_line_ident(line_date: str, amount, text: str, reference, balance) -> tuple:

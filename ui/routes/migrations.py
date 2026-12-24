@@ -27,7 +27,7 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -36,6 +36,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 from celerp.accounting_roles import account_label
+from celerp.services.app_paths import is_app_local_path
 from celerp.importers.adapters.base import COMPANY_QUESTION
 from celerp.importers.schema import HISTORY_CHECK, shown_count
 from celerp.services.migration_scan_store import LONGEST_TTL_SECONDS
@@ -51,17 +52,17 @@ from ui.components.table import EMPTY, display_enum, fmt_money, format_value, se
 from ui.config import (
     clear_session_cookies,
     cookie_domain,
-    get_role,
     get_token,
     session_cookie_secure,
 )
 from ui.i18n import date_text, doc_type_label, get_lang, refusal_text, role_label, t
 from ui.routes.account import account_panel
-from ui.security import company_owner
+from ui.security import company_owner, hx_redirect, upload_sender
 from ui.routes.auth import auth_header, finish_sign_in
 from ui.routes.setup import browser_timezone_field, company_choice_script, setup_timezone
 from ui.streaming import ClosingStreamingResponse
-from ui.components.encode import html_response, safe_url
+from ui.components.encode import EVENT, call, html_response, safe_url
+from celerp.services.money import to_decimal
 
 SCAN_COOKIE = "celerp_migration_scan"
 SOURCE_REQUEST_URL = "https://celerp.com/migrate/request"
@@ -127,9 +128,14 @@ PREPARED_BY_COOKIE = "celerp_migration_prepared_by"
 EMAIL_COOKIE = "celerp_migration_email"
 
 
+def wizard_cookie(resp, request: Request, name: str, value: str, max_age: int, path: str) -> None:
+    """A cookie a setup or wizard page sets for its own pages (under *path*) only."""
+    resp.set_cookie(name, value, max_age=max_age, path=path, httponly=True, samesite="strict",
+                    secure=session_cookie_secure(request), domain=cookie_domain(request))
+
+
 def _set_cookie(resp, name: str, value: str, mode: WizardMode, request: Request) -> None:
-    resp.set_cookie(name, value, max_age=LONGEST_TTL_SECONDS, path=mode.base, httponly=True,
-                    samesite="strict", secure=session_cookie_secure(request), domain=cookie_domain(request))
+    wizard_cookie(resp, request, name, value, LONGEST_TTL_SECONDS, mode.base)
 
 
 def _set_scan_cookies(resp, token: str, prepared_by: str, mode: WizardMode, request: Request,
@@ -259,17 +265,19 @@ async def gate(request: Request, mode: WizardMode):
             from ui.routes.auth import _api_error_page
             return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
         if bootstrapped:
-            return RedirectResponse("/login", status_code=302)
-        return None
-    if not get_token(request):
-        return RedirectResponse("/login", status_code=302)
-    from celerp.services.permissions import role_has_permission
-    if not role_has_permission({}, get_role(request), "manage_company_lifecycle"):
+            from ui.routes.help import LOGIN
+            return RedirectResponse(LOGIN, status_code=302)
+        return await setup_code_step(request, mode.base)
+    # The role is the API's, never the cookie's: the cookie is unsigned, and an upload
+    # page runs this before its archive is read (ui.security.upload_sender).
+    from ui.routes.settings import _check_permission
+
+    async def owner_only() -> Response:
         owner = await company_owner(get_token(request))
         return wizard_page(request, auth_header(t(mode.title)), flash(t(mode.owner_only, owner=owner)),
                            back_link(mode.back),
                            status_code=403, title=mode.title)
-    return None
+    return await _check_permission(request, "manage_company_lifecycle", denied=owner_only)
 
 
 def api_token(request: Request, mode: WizardMode) -> str | None:
@@ -323,10 +331,6 @@ async def _sources() -> tuple[list[dict], str | None]:
         return [], str(e.detail)
 
 
-async def setup_code_required(mode: WizardMode) -> bool:
-    return mode.bootstrap and await api.setup_code_required()
-
-
 def _source_request_form() -> FT:
     return Form(
         Label(t("migration.source_request"), For="source-request", cls="form-label"),
@@ -357,6 +361,74 @@ def setup_code_field() -> FT:
     )
 
 
+# Before anyone is set up, a first-run upload page asks for the setup code first and the
+# browser keeps it for the setup pages; each step hands it to the API (X-Setup-Code).
+SETUP_CODE_COOKIE = "celerp_setup_code"
+SETUP_CODE_SECONDS = 3600  # how long the browser keeps it
+SETUP_CODE_STEP = "/setup/setup-code"
+
+
+def setup_code(request: Request) -> str | None:
+    """The setup code the browser holds from the setup-code step, or None."""
+    return request.cookies.get(SETUP_CODE_COOKIE) or None
+
+
+def _setup_code_page(request: Request, page: str, error: str | None = None) -> Response:
+    """The step asking for the setup code, which then goes on to *page*."""
+    return html_response(wizard_page(
+        request,
+        auth_header(t("label.setup_code"), t("setup.code_first")),
+        flash(error) if error else "",
+        Form(setup_code_field(), Input(type="hidden", name="next", value=page),
+             Button(t("btn.continue"), type="submit", cls="btn btn--primary btn--full"),
+             method="post", action=SETUP_CODE_STEP, cls="auth-form",
+             onkeydown=call("celerpGoOnEscape", EVENT, "/setup")),
+        back_link("/setup"),
+        title="label.setup_code",
+    ))
+
+
+async def setup_code_step(request: Request, page: str, *, check: bool = False) -> Response | None:
+    """None when the first-run page *page* may go on: the install asks for no setup code, or
+    the browser holds one; else the step asking for it. With *check*, run before an upload's
+    body is read, the API checks the code held (a wrong one is dropped and asked again); an
+    in-page check (HTMX) goes to *page*, which asks for the code."""
+    code = setup_code(request)
+    if not check:
+        return None if code or not await api.setup_code_required() else _setup_code_page(request, page)
+    try:
+        await api.check_setup_code(code)
+    except APIError as e:
+        resp = (hx_redirect(page) if request.headers.get("hx-request")
+                else _setup_code_page(request, page, refusal_text(e.detail)))
+        if e.status == 403:
+            resp.delete_cookie(SETUP_CODE_COOKIE, path="/setup", domain=cookie_domain(request))
+        return resp
+    return None
+
+
+def setup_code_first(check, page: str):
+    """The upload sender of the first-run page *page*: *check*, then the setup code."""
+    async def sender(request: Request) -> Response | None:
+        refused = await check(request)
+        return refused if refused is not None else await setup_code_step(request, page, check=True)
+    return sender
+
+
+async def _setup_code_submit(request: Request):
+    form = await request.form()
+    code, page = str(form.get("setup_code", "")).strip(), str(form.get("next", ""))
+    page = page if is_app_local_path(page) and page.startswith("/setup" + "/") else "/setup"
+    try:
+        await api.check_setup_code(code or None)
+    except APIError as e:
+        return _setup_code_page(request, page, refusal_text(e.detail))
+    resp = RedirectResponse(page, status_code=303)
+    if code:
+        wizard_cookie(resp, request, SETUP_CODE_COOKIE, code, SETUP_CODE_SECONDS, "/setup")
+    return resp
+
+
 # Where each source's file comes from, in the words of that system's own menus, or what to
 # know before exporting it.
 _EXPORT_HELP = {"manager_io": "migration.export_help.manager_io", "quickbooks_online": "migration.export_warning_qbo"}
@@ -375,7 +447,6 @@ async def _source_page(request: Request, mode: WizardMode, *, selected: str = ""
                        error: str | None = None, back: str | None = None, email: str = "",
                        notice: str | None = None):
     sources, sources_error = await _sources()
-    code_required = await setup_code_required(mode)
     artifacts = [a for s in sources if not s.get("fetched") for a in s.get("artifacts", [])]
     accepted = ", ".join(f"{a['label']} ({', '.join(a.get('extensions', []))})" for a in artifacts)
     # How to export from each system; once a system is chosen only its own steps show. A
@@ -412,14 +483,12 @@ async def _source_page(request: Request, mode: WizardMode, *, selected: str = ""
             P(t("migration.prepared_by_hint"), cls="form-hint"),
             cls="form-group",
         ),
-        setup_code_field() if code_required else "",
         *(sign_in_fields(email) if mode.start_company else []),
         P(t("migration.retention"), cls="form-hint"),
         Button(t("migration.analyze"), type="submit", cls="btn btn--primary btn--full"),
         method="post", action=safe_url(f"{mode.base}/scan"), enctype="multipart/form-data", cls="auth-form",
     )
     sample = Form(
-        setup_code_field() if code_required else "",
         *(sign_in_fields(email) if mode.start_company else []),
         Button(t("migration.try_sample"), type="submit", cls="btn btn--secondary btn--full"),
         method="post", action=safe_url(f"{mode.base}/sample"), cls="auth-form mt-sm",
@@ -510,13 +579,13 @@ def _with_cleared_scan(resp, request: Request, mode: WizardMode):
 
 
 async def _scan_and_continue(request: Request, mode: WizardMode, files: list, source: str | None,
-                             prepared_by: str, setup_code: str | None, credentials: tuple[str, str] | None):
+                             prepared_by: str, credentials: tuple[str, str] | None):
     email = credentials[0] if credentials else ""
     page = {"selected": source or "", "prepared_by": prepared_by, "email": email}
     if mode.start_company and credentials is None:
         return await _source_page(request, mode, **page, error=t("auth.email_password_required"))
     try:
-        result = await api.migration_scan(api_token(request, mode), files, source, setup_code=setup_code,
+        result = await api.migration_scan(api_token(request, mode), files, source, setup_code=setup_code(request),
                                           group=mode.api_group, credentials=credentials)
     except APIError as e:
         error = t("migration.scan_rate_limited") if e.status == 429 else str(e.detail)
@@ -532,14 +601,13 @@ async def _upload(request: Request, mode: WizardMode):
     form = await request.form()
     source = str(form.get("source", "")).strip() or None
     prepared_by = str(form.get("prepared_by", "")).strip()
-    setup_code = str(form.get("setup_code", "")).strip() or None
     credentials = _credentials(form) if mode.start_company else None
     uploads = [f for f in form.getlist("files") if getattr(f, "filename", "")]
     if not uploads:
         return await _source_page(request, mode, selected=source or "", prepared_by=prepared_by,
                                   email=str(form.get("email", "")).strip(), error=t("migration.choose_file"))
     files = [(f.filename, f.file) for f in uploads]
-    return await _scan_and_continue(request, mode, files, source, prepared_by, setup_code, credentials)
+    return await _scan_and_continue(request, mode, files, source, prepared_by, credentials)
 
 
 # ---------------------------------------------------------------------------
@@ -599,7 +667,7 @@ def _files_cell(row: dict) -> FT:
 def _requests_table(mode: WizardMode, rows: list[dict], names: dict[str, str]) -> FT:
     """The requests sent, newest first, each with the files that arrived."""
     if not rows:
-        return P(t("migration.export_requests_empty"), cls="form-hint")
+        return P(t("migration.export_requests_empty"), cls="empty-state")
     rows = sorted(rows, key=lambda r: str(r.get("created_at") or ""), reverse=True)
     return Div(
         H4(t("migration.export_requests_waiting")),
@@ -662,7 +730,7 @@ async def _requests_panel(request: Request, mode: WizardMode, *, values: dict | 
         Button(t("migration.export_request_send"), type="submit", cls="btn btn--secondary btn--full"),
         id="export-request-form", hx_post=f"{mode.base}/requests", hx_target="#export-requests",
         hx_swap="outerHTML", method="post", action=safe_url(f"{mode.base}/requests"), cls="auth-form",
-    ) if sources else P(sources_error or t("migration.export_requests_no_source"), cls="form-hint")
+    ) if sources else P(sources_error or t("migration.export_requests_no_source"), cls="empty-state")
     return html_response(Div(
         H3(t("migration.export_requests_title")),
         P(t("migration.export_requests_hint"), cls="form-hint"),
@@ -740,7 +808,7 @@ _MOVE_OPEN = ("uploading", "received", "in_progress")
 def _moves_table(mode: WizardMode, rows: list[dict], names: dict[str, str]) -> FT:
     """The move requests sent, newest first, each with its status and the team's note."""
     if not rows:
-        return P(t("migration.move_requests_empty"), cls="form-hint")
+        return P(t("migration.move_requests_empty"), cls="empty-state")
     rows = sorted(rows, key=lambda r: str(r.get("created_at") or ""), reverse=True)
 
     def withdraw(row: dict) -> FT:
@@ -873,7 +941,7 @@ _FILE_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
 def _several_table(mode: WizardMode, rows: list[dict]) -> FT:
     """Each file uploaded, newest first, with its step and what to do next."""
     if not rows:
-        return P(t("migration.several_empty"), cls="form-hint")
+        return P(t("migration.several_empty"), cls="empty-state")
     rows = sorted(rows, key=lambda r: str(r.get("uploaded_at") or ""), reverse=True)
 
     def step(row: dict) -> FT:
@@ -1021,7 +1089,6 @@ async def _sample(request: Request, mode: WizardMode):
     if (denied := await gate(request, mode)) is not None:
         return denied
     form = await request.form()
-    setup_code = str(form.get("setup_code", "")).strip() or None
     credentials = _credentials(form) if mode.start_company else None
     try:
         from celerp.importers.sample import SAMPLE_ARTIFACT
@@ -1031,7 +1098,7 @@ async def _sample(request: Request, mode: WizardMode):
         artifact = Path(SAMPLE_ARTIFACT)
         with artifact.open("rb") as fh:
             return await _scan_and_continue(request, mode, [(artifact.name, fh)], None, "",
-                                            setup_code, credentials)
+                                            credentials)
     except OSError:
         return await _source_page(request, mode, error=t("migration.sample_unavailable"))
 
@@ -1071,7 +1138,7 @@ def _summary(scan: dict) -> FT:
 def _coverage_table(scan: dict) -> FT:
     rows = scan.get("coverage") or []
     if not rows:
-        return P(t("migration.no_records"), cls="form-hint")
+        return P(t("migration.no_records"), cls="empty-state")
     return wizard_table(
         Thead(Tr(Th(t("migration.record_type")), Th(t("migration.count"), cls="cell--number"),
                  Th(t("migration.outcome")), Th(t("migration.note")))),
@@ -1238,10 +1305,9 @@ async def _save_decisions(request: Request, mode: WizardMode):
     scan = entry["scan"]
     saved = _decisions(scan)
     step = "mapping" if form.get("step") == "mapping" else "coverage"
-    mappings = saved.get("mappings") or {
-        q["key"]: q.get("suggested") for q in scan.get("questions") or [] if q.get("suggested")
-    }
-    mappings = {**mappings, **{
+    # Only answers the person submitted count: the mapping page preselects a suggestion, the coverage
+    # step answers nothing.
+    mappings = {**(saved.get("mappings") or {}), **{
         key[len("mapping__"):]: str(value) for key, value in form.multi_items() if key.startswith("mapping__")
     }}
     decisions = {
@@ -1265,6 +1331,12 @@ async def _save_decisions(request: Request, mode: WizardMode):
         return render(request, mode, entry, error=str(e.detail))
     if step == "coverage" and new_scan.get("questions"):
         return RedirectResponse(f"{mode.base}/mapping", status_code=303)
+    # An answer the others depend on (the books' currency, the company) can open new questions:
+    # they are asked here, before the review.
+    answered = _decisions(new_scan).get("mappings") or {}
+    if missing := {q["key"]: t("migration.err_answer_missing", question=q.get("label", ""))
+                   for q in new_scan.get("questions") or [] if q["key"] not in answered}:
+        return _mapping_page(request, mode, {**entry, "scan": new_scan}, errors=missing)
     return RedirectResponse(f"{mode.base}/review", status_code=303)
 
 
@@ -1329,7 +1401,6 @@ async def _review_page(request: Request, mode: WizardMode, entry: dict, *, value
             *(account_fields(values) if mode.bootstrap else []),
             *(sign_in_fields(values.get("email") or request.cookies.get(EMAIL_COOKIE, ""))
               if mode.start_company else []),
-            setup_code_field() if await setup_code_required(mode) else "",
             browser_timezone_field(),
             Button(t("migration.create_and_migrate"), type="submit", cls="btn btn--primary btn--full"),
             method="post", action=safe_url(f"{mode.base}/start"), cls="auth-form",
@@ -1375,7 +1446,6 @@ async def _start(request: Request, mode: WizardMode):
     values = {k: str(form.get(k, "")).strip() for k in ("company_name", "name", "email")}
     values["password"] = str(form.get("password", ""))
     values["confirm_password"] = str(form.get("confirm_password", ""))
-    setup_code = str(form.get("setup_code", "")).strip() or None
     timezone = setup_timezone(str(form.get("timezone", "")))
 
     async def review(**feedback):
@@ -1390,11 +1460,9 @@ async def _start(request: Request, mode: WizardMode):
         if mode.bootstrap:
             if (problem := account_error(values)) is not None:
                 return await review(error=problem)
-            if await setup_code_required(mode) and not setup_code:
-                return await review(error=t("auth.setup_code_required"))
             started = await api.migration_bootstrap_start(
                 token, values["company_name"], timezone, values["name"], values["email"], values["password"],
-                setup_code=setup_code)
+                setup_code=setup_code(request))
         elif mode.start_company:
             if not (values["email"] and values["password"]):
                 return await review(error=t("auth.email_password_required"))
@@ -1563,6 +1631,7 @@ def migrations_routes(app) -> None:
 
     for mode in (BOOTSTRAP, COMPANY, START_COMPANY):
         _register_wizard(app, mode)
+    app.post(SETUP_CODE_STEP)(_setup_code_submit)
 
     @app.get("/migrations/open-banner")
     async def migration_open_banner(request: Request):
@@ -1722,6 +1791,11 @@ def _register_wizard(app, mode: WizardMode) -> None:
                   ("post", "/xero/{fetch_id}/stop", _xero_snapshot_stop))
     for method, suffix, handler in steps:
         getattr(app, method)(f"{mode.base}{suffix}")(bind(handler, mode, "migrate"))
+    sender = bind(gate, mode, "migrate")
+    for suffix in ("/scan", "/check"):
+        upload_sender(f"{mode.base}{suffix}", setup_code_first(sender, mode.base) if mode.bootstrap else sender)
+    if mode is COMPANY:
+        upload_sender(f"{mode.base}/several", sender)
 
 
 def bind(handler, mode: WizardMode, prefix: str):
@@ -1775,7 +1849,7 @@ def _figure(row: dict, column: str) -> str:
     from celerp.importers.schema import COUNTED_MEASURES
 
     try:
-        value = Decimal(str(row.get(column)))
+        value = to_decimal(row.get(column))
     except (InvalidOperation, ValueError):
         return EMPTY
     if not value.is_finite():

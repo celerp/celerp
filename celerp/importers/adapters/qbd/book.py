@@ -25,7 +25,7 @@ import openqbw
 
 from celerp.importers import tabular
 from celerp.importers.adapters.base import Artifact, ScanError
-from celerp.importers.adapters.exports.book import ZERO, Account, Book, Contact, GLJournal, GLLine, Item
+from celerp.importers.adapters.exports.book import Account, Book, Contact, GLJournal, GLLine, Item
 from celerp.importers.adapters.exports.files import money
 from celerp.importers.adapters.exports.ledger import GENERAL_JOURNAL
 from celerp.importers.adapters.qbd import qbb
@@ -337,7 +337,8 @@ class _Reader:
                                                          source, GENERAL_JOURNAL, "", "", "", book.base, [])
             contact = (self.customers.get(r.get("customer_id")) if code in receivable
                        else self.vendors.get(r.get("vendor_id")) if code in payable else None)
-            j.lines.append(GLLine(code, -amount, None, r.get("memo") or "", contact=contact))
+            j.lines.append(GLLine(code, -amount, None, r.get("memo") or "", contact=contact,
+                                  currency=book.base))
         book.skipped[NON_POSTING] += len(non_posting - journals.keys())
         if not book.skipped[NON_POSTING]:
             del book.skipped[NON_POSTING]

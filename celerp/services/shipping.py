@@ -10,7 +10,9 @@ declared here so no surface can drift.
 """
 from __future__ import annotations
 
+from celerp.services.line_measures import in_lot_unit
 from celerp.services.list_behavior import DRAFT
+from celerp.services.money import to_float
 
 SHIPPING_LIST_TYPE = "shipping_doc"
 
@@ -47,16 +49,18 @@ SHIPMENT_HEADER_FIELDS: tuple[str, ...] = (
 def line_gross_weight(line: dict, item_state: dict, qty_is_weight: bool) -> tuple[float | None, str]:
     """A line's gross (packaged) weight: the item's catalog gross_weight x quantity.
 
-    Only defined for piece-quantity lines - when the quantity IS a weight, the
-    per-unit multiplication would be meaningless, so we return None and the
-    paper prints blank (never a fabricated figure).
+    Only defined for piece-quantity lines counted in the item's own sell unit
+    (line_measures.in_lot_unit) - when the quantity IS a weight, or is counted in
+    another unit, the per-unit multiplication would be meaningless, so we return
+    None and the paper prints blank (never a fabricated figure).
     """
     per_unit = item_state.get("gross_weight")
-    if not per_unit or qty_is_weight:
+    if not per_unit or qty_is_weight or not in_lot_unit(line, item_state):
         return None, ""
     try:
         qty = float(line.get("quantity") or 0)
-        return (float(per_unit) * qty) or None, str(item_state.get("gross_weight_unit") or "")
+        unit_weight = float(per_unit)
+        return (unit_weight * qty) or None, str(item_state.get("gross_weight_unit") or "")
     except (TypeError, ValueError):
         return None, ""
 
@@ -108,9 +112,9 @@ def customs_backfill(line: dict, item_state: dict) -> None:
 
 
 def backfill_item_customs(line: dict, item_state: dict, state: dict) -> None:
-    """customs_backfill on a line of a shipping list *state* that reads its items' customs codes
-    (reads_item_customs). The one rule its page, printout and share view show them by."""
-    if state.get("list_type") == SHIPPING_LIST_TYPE and reads_item_customs(state):
+    """customs_backfill on a line of a document or list *state* that reads its items' customs
+    codes (reads_item_customs). The one rule its page, printout and share view show them by."""
+    if reads_item_customs(state):
         customs_backfill(line, item_state)
 
 

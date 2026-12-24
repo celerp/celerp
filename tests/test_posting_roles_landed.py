@@ -143,3 +143,25 @@ async def test_a_bill_received_before_it_is_finalized_books_its_charge_where_the
     await _finalize(client, auth, bill)
     assert await _books(session, auth, "1130-P", "1130-FRT", "1130-FR2", "2110") == {
         "1130-P": 40.0, "1130-FRT": 0.0, "1130-FR2": 0.0, "2110": -40.0}
+
+
+@pytest.mark.asyncio
+async def test_landed_cost_a_return_expensed_comes_back_off_that_shrinkage_account_after_a_remap(
+        session, client, auth):
+    """Taking an order's bill back after a return reverses the shrinkage the return booked on the
+    account it booked it on, whatever stock shrinkage maps to by then."""
+    from test_landed_cost_pools import _b, _post
+    from test_landed_cost_structural import _counted_lot
+
+    lot, doc, _ = await _counted_lot(client, session, auth)
+    r = await _return(client, auth, doc, lot, 2)
+    assert r.status_code == 200, r.text
+    assert (await _b(session, auth, "6970"))["6970"] == 1.0
+    r = await client.post("/accounting/accounts", headers=auth["headers"], json={
+        "code": "6971", "name": "Shrinkage 2", "account_type": "expense", "parent_code": "6900"})
+    assert r.status_code == 200, r.text
+    await set_role(session, auth["company_id"], "stock_shrinkage", "6971")
+    await session.commit()
+    r = await _post(client, auth, doc, "revert-to-draft")
+    assert r.status_code == 200, r.text
+    assert await _b(session, auth, "6970", "6971", "1130-FRT") == {"6970": 0.0, "6971": 0.0, "1130-FRT": 0.0}

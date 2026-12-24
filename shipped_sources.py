@@ -21,10 +21,10 @@ SHIPPED_ROOTS = (CORE_ROOT, MODULE_ROOT)
 APP_ROOTS = (CORE_ROOT, UI_ROOT, MODULE_ROOT)
 
 
-def shipped_sources() -> list[tuple[str, pathlib.Path]]:
-    """(path relative to the repo, path) for every Python file under SHIPPED_ROOTS, sorted, tests
-    left out."""
-    return [(rel.as_posix(), path) for root in SHIPPED_ROOTS for path in sorted((REPO / root).rglob("*.py"))
+def shipped_sources(roots: tuple[str, ...] = SHIPPED_ROOTS) -> list[tuple[str, pathlib.Path]]:
+    """(path relative to the repo, path) for every Python file under ``roots`` (SHIPPED_ROOTS
+    unless named), sorted, tests left out."""
+    return [(rel.as_posix(), path) for root in roots for path in sorted((REPO / root).rglob("*.py"))
             for rel in [path.relative_to(REPO)]
             if not any(p in {"tests", "__pycache__"} or p.startswith("test_") for p in rel.parts)]
 

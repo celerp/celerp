@@ -11,6 +11,7 @@ History is read from GET /donors/{contact}/history and statements through /donor
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 from datetime import timedelta
 
@@ -263,10 +264,10 @@ async def _note(client, auth, donor: str, item: str, amount: float, invoice: str
                          **({"original_doc_id": invoice} if invoice else {}), **money)
 
 
-async def _ledger_kept(client, auth, donor: str, account: str = GIFT_ACCOUNT) -> float:
+async def _ledger_kept(client, auth, donor: str, account: str = GIFT_ACCOUNT) -> Decimal:
     r = await client.get(f"/accounting/ledger/{account}", headers=auth["headers"], params={"contact_id": donor})
     assert r.status_code == 200, r.text
-    return round(sum(line["credit"] - line["debit"] for line in r.json()["lines"]), 2)
+    return sum(Decimal(line["credit"]) - Decimal(line["debit"]) for line in r.json()["lines"])
 
 
 async def _scenario(client, auth, items: dict, rng, n: int) -> tuple[str, str]:
@@ -357,12 +358,12 @@ async def test_donor_history_equals_gift_income_the_books_keep(client, auth, gif
     wrong = []
     for n in range(16):
         donor, story = await _scenario(client, auth, items, rng, n)
-        history = float((await _history(client, auth, donor))["total"])
-        listed = next((float(row["total"]) for row in (await client.get(
-            "/donors", headers=auth["headers"], params=PERIOD)).json()["items"] if row["contact_id"] == donor), 0.0)
-        stated = next((float(row["total"]) for row in (await client.get(
+        history = Decimal((await _history(client, auth, donor))["total"])
+        listed = next((Decimal(row["total"]) for row in (await client.get(
+            "/donors", headers=auth["headers"], params=PERIOD)).json()["items"] if row["contact_id"] == donor), Decimal(0))
+        stated = next((Decimal(row["total"]) for row in (await client.get(
             "/donors/statements/preview", headers=auth["headers"], params=PERIOD)).json()["donors"]
-            if row["contact_id"] == donor), 0.0)
+            if row["contact_id"] == donor), Decimal(0))
         kept = await _ledger_kept(client, auth, donor, account)
         if not history == listed == stated == kept:
             wrong.append(f"{story}: history {history}, Donors page {listed}, statement {stated}, books {kept}")

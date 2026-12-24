@@ -13,6 +13,7 @@ is never sent at all: the document carries it.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -29,11 +30,12 @@ from celerp.importers.results import keyed_reason, message_text
 from celerp.models.company import Company
 from celerp.models.company_peer import CompanyPeerDelivery, CompanyPeerIdentity
 from celerp.models.projections import Projection
-from celerp.schemas.numbers import FiniteFloat
+from celerp.schemas.numbers import LineFigure
 from celerp.services import journal_reversals, peer_access, peer_accounts, peer_attention
 from celerp.services.business_time import business_date_of
 from celerp.services.company_lock import lock_company, locked_company
 from celerp.services.je_keys import je_void_data
+from celerp.services.money import books_currency, line_sides, money_display, money_text, money_total, to_decimal
 from celerp.services.peer_lines import copied_header, copy_posted_lines
 from celerp.services.posting_readiness import account_names
 from ui.i18n import available_langs, date_text, t
@@ -71,23 +73,26 @@ def _day(value) -> date | None:
         return None
 
 
-def _amount(line: dict) -> tuple[str, Decimal]:
-    debit = Decimal(str(line.get("debit") or 0))
-    return ("Dr", debit) if debit else ("Cr", Decimal(str(line.get("credit") or 0)))
+def _amounts(line: dict) -> list[tuple[str, Decimal]]:
+    """The side and amount of each figure the line moves (line_sides), a line moving nothing
+    read as Cr 0."""
+    return [(side, amount) for leg in line_sides(line)
+            for side, key in (("Dr", "debit"), ("Cr", "credit")) if (amount := to_decimal(leg.get(key) or 0))
+            ] or [("Cr", Decimal(0))]
 
 
 async def _names(session: AsyncSession, company_id: uuid.UUID, entries: list[dict]) -> dict[str, str]:
     return await account_names(session, company_id, {line.get("account") for line in entries})
 
 
-def _lines_text(entries: list[dict], names: dict[str, str]) -> str:
-    """Each line as its account, with its name from ``names``, then side and amount:
-    "6500 Audit fees Dr 125.00; 6200 Accruals Cr 125.00"."""
+def _lines_text(entries: list[dict], names: dict[str, str], currency: str) -> str:
+    """Each line as its account, with its name from ``names``, then side and amount in the books
+    ``currency``'s precision (money_display): "6500 Audit fees Dr 125.00; 6200 Accruals Cr 125.00"."""
     out = []
     for line in entries:
-        code, (side, amount) = line.get("account"), _amount(line)
+        code = line.get("account")
         account = code if names[code] == code else f"{code} {names[code]}"
-        out.append(f"{account} {side} {amount.quantize(Decimal('0.01'))}")
+        out += [f"{account} {side} {money_display(amount, currency)}" for side, amount in _amounts(line)]
     return "; ".join(out)
 
 
@@ -241,13 +246,17 @@ async def lock_feed(session: AsyncSession, ctx) -> dict:
 class _Line(BaseModel):
     model_config = ConfigDict(extra="forbid")
     account: str = Field(min_length=1, max_length=64)
-    debit: FiniteFloat = Field(ge=0)
-    credit: FiniteFloat = Field(ge=0)
+    # A line's figures are judged where it is posted (numbers.LineFigure): a new line at the
+    # journal boundary (_client_lines), a reversal against the posting it reverses here; a
+    # revision of a journal already taken is read by its mapping, whatever an older release's
+    # batch import let its amounts be (money.line_sides).
+    debit: LineFigure
+    credit: LineFigure
     contact: str | None = Field(default=None, max_length=512)
-    fx_debit: FiniteFloat | None = None
-    fx_credit: FiniteFloat | None = None
+    fx_debit: LineFigure | None = None
+    fx_credit: LineFigure | None = None
     fx_currency: str | None = Field(default=None, max_length=3)
-    fx_rate: FiniteFloat | None = None
+    fx_rate: LineFigure | None = None
 
 
 # The line keys a journal carries between the firm and the client, either way; the fund a
@@ -334,8 +343,8 @@ async def _client_lines(session: AsyncSession, grant, journal: _Journal) -> list
             if mapped is None:
                 raise HTTPException(409, "A line names a contact that has not been sent yet.")
             stored["contact"] = mapped
-        debits += Decimal(str(line.debit))
-        credits += Decimal(str(line.credit))
+        debits = money_total((debits, to_decimal(line.debit)))
+        credits = money_total((credits, to_decimal(line.credit)))
         entries.append(stored)
     if debits != credits or debits == 0:
         raise HTTPException(422, "The journal entry does not balance.")
@@ -347,7 +356,7 @@ async def _client_lines(session: AsyncSession, grant, journal: _Journal) -> list
         firm=True)
     for stored in entries:
         stored["account"] = placed[stored["account"]]
-    await require_destinations(session, company_id, {e["account"] for e in entries})
+    await require_destinations(session, company_id, {e["account"] for e in entries}, foreign_amounts=True)
     return entries
 
 
@@ -434,8 +443,8 @@ async def receive_journal(session: AsyncSession, *, grant, source_entity_id: str
         # whatever the client's accounts and roles are now.
         reversed_state = origin or await _firm_journal(session, company_id, reverses) or {}
         entries = copy_posted_lines(reverses, reversed_state.get("entries"), reverse=True)
-        if sorted(_amount(e) for e in entries) != sorted(
-                _amount(line.model_dump()) for line in journal.entries):
+        if sorted(leg for e in entries for leg in _amounts(e)) != sorted(
+                leg for line in journal.entries for leg in _amounts(line.model_dump())):
             raise HTTPException(409, "The reversal does not match the journal it reverses.")
     else:
         entries = await _client_lines(session, grant, journal)
@@ -564,7 +573,7 @@ async def _place_firm_journal(session: AsyncSession, company: Company, firm: str
             record=f"the journal {item.get('memo') or 'entry'}", firm=False)
         for line in entries:
             line["account"] = placed[line.get("account")]
-        await require_destinations(session, company.id, {line.get("account") for line in entries})
+        await require_destinations(session, company.id, {line.get("account") for line in entries}, foreign_amounts=True)
     except HTTPException as exc:
         return _Placed(entries, keyed_reason(exc), getattr(exc, "fix", None))
     return _Placed(entries)
@@ -684,7 +693,7 @@ async def apply_firm_journal(company_id: uuid.UUID, grant_id: uuid.UUID, firm: s
             await session.commit()
             return Fetched("skipped", None if told else _answer_record(item, text), text, placed.locked)
         await peer_attention.clear(session, **hold)
-        lines = _lines_text(entries, await _names(session, company_id, entries))
+        lines = _lines_text(entries, await _names(session, company_id, entries), books_currency(company.settings or {}))
         await _notify(session, company_id, "notice.peer_journal_posted", memo=memo,
                       date=str(item["ts"])[:10], lines=lines, firm=firm)
         if held is None or not held.refused:
@@ -860,6 +869,7 @@ async def from_accountant(session: AsyncSession, company_id: uuid.UUID) -> list[
     closes today) and its reversal, if any."""
     company = await session.get(Company, company_id)
     settings = company.settings or {}
+    books = books_currency(settings)
     rows = (await session.execute(select(Projection.entity_id, Projection.state).where(
         Projection.company_id == company_id, Projection.entity_type == "journal_entry",
         Projection.state["peer_origin"].as_string().is_not(None)))).all()
@@ -882,8 +892,8 @@ async def from_accountant(session: AsyncSession, company_id: uuid.UUID) -> list[
             "id": str(eid), "memo": state.get("memo") or "", "ts": str(state.get("ts") or "")[:10],
             "status": state.get("status"), "firm": (state.get("peer_origin") or {}).get("firm"),
             "entries": state.get("entries") or [],
-            "lines": _lines_text(state.get("entries") or [], names),
-            "total": float(sum(Decimal(str(l.get("debit") or 0)) for l in state.get("entries") or [])),
+            "lines": _lines_text(state.get("entries") or [], names, books),
+            "total": money_text(money_total(l.get("debit") for l in state.get("entries") or []), books),
             "reverse_on": day, "locked_through": lock,
             "reversal": ({"id": rid, "ts": str(reversal.get("ts"))[:10],
                           "undo_on": reverse_day(settings, reversal.get("ts"))[0]} if live else None),
@@ -966,9 +976,20 @@ async def prefill(session: AsyncSession, company_id: uuid.UUID, je_id: str) -> d
         day = lock + timedelta(days=1)
     return {"memo": state.get("memo") or "", "ts": day.isoformat(),
             "source_ts": str(state.get("ts") or "")[:10],
-            "entries": [{"account": l.get("account"), "debit": l.get("debit") or 0,
-                         "credit": l.get("credit") or 0, "contact": l.get("contact")}
-                        for l in state.get("entries") or []]}
+            "entries": [_typed_line(leg) for line in state.get("entries") or []
+                        for leg in line_sides(line)]}
+
+
+def _typed_line(line: Mapping) -> dict:
+    """A posted journal line as the journal form takes it: a line kept in another currency as
+    that currency, its rate and its amounts in it (the form converts them as it posted them),
+    any other as its amounts in the books' currency."""
+    currency = (line.get("fx_currency") or "").upper()
+    foreign = currency and (line.get("fx_debit") or line.get("fx_credit"))
+    prefix = "fx_" if foreign else ""
+    return {"account": line.get("account"), "debit": line.get(prefix + "debit") or 0,
+            "credit": line.get(prefix + "credit") or 0, "contact": line.get("contact"),
+            **({"currency": currency, "rate": line.get("fx_rate")} if foreign else {})}
 
 
 async def synced_source(session: AsyncSession, company_id: uuid.UUID, entity_type: str,

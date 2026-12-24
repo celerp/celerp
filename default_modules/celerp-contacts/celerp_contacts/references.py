@@ -10,13 +10,16 @@ that a concurrent merge or delete has already tombstoned.
 """
 from __future__ import annotations
 
+from datetime import date
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from celerp.localization.identity import printed_identity
 from celerp.models.projections import Projection
 from celerp.services.company_lock import lock_projections
-from celerp_contacts.projections import _compose_address
+from celerp_contacts.projections import compose_address
 
 # The fields a contact's name is read from, first one set wins (contact_snapshot, party_name_sql).
 CONTACT_NAME_FIELDS = ("name", "display_name")
@@ -69,8 +72,9 @@ def contact_accepts(state: dict, contact_type: str) -> bool:
     return (state.get("contact_type") or "customer") in CONTACT_TYPE_FILTER[contact_type]
 
 
-def contact_snapshot(state: dict) -> dict:
-    """Header fields a Document or List copies from its selected contact.
+def contact_snapshot(state: dict, settings: dict, day: date) -> dict:
+    """Header fields a Document or List copies from its selected contact, its tax number the
+    one in force on ``day`` (the document date) under the company's ``settings``.
 
     Address precedence (billing and shipping alike): the default address of that type,
     else the first address of that type, else the contact's top-level address field.
@@ -85,7 +89,7 @@ def contact_snapshot(state: dict) -> dict:
     def _text(addr_type: str) -> str:
         a = _pick(addr_type)
         if a:
-            return a.get("full_address") or a.get("address") or _compose_address(a) or a.get("label") or ""
+            return a.get("full_address") or a.get("address") or compose_address(a) or a.get("label") or ""
         return state.get(f"{addr_type}_address") or ""
 
     shipping = _pick("shipping")
@@ -94,7 +98,7 @@ def contact_snapshot(state: dict) -> dict:
         "contact_company_name": state.get("company_name") or "",
         "contact_email": state.get("email") or "",
         "contact_phone": state.get("phone") or "",
-        "contact_tax_id": state.get("tax_id") or "",
+        "contact_tax_id": printed_identity(state.get("tax_ids"), settings, day),
         "contact_billing_address": _text("billing"),
         "contact_shipping_address": _text("shipping"),
         "shipping_attn": (shipping.get("attn") or "") if shipping else "",

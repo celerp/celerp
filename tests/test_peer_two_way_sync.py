@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from migration_support import auth, maker, real_client, real_engine  # noqa: F401
 from peer_attention_support import attention_keys
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_handoff_identity_restore import _link_verified  # noqa: F401
 from test_firm_view import _locked_invoice, _today
 from test_peer_sync_end_to_end import FIRM, _company_of, _paired, _route_to_app

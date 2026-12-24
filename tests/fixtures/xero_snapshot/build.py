@@ -452,6 +452,7 @@ PAGED = ("Contacts", "Invoices", "CreditNotes", "Payments", "BankTransactions", 
 RESOURCES = ("Organisation", "Accounts", "TaxRates", "Contacts", "Items", "Invoices", "CreditNotes", "Payments",
              "BankTransactions", "ManualJournals", "Overpayments", "Prepayments", "Reports/TrialBalance")
 BANKS = {code for code, _, kind, _ in CHART if kind == "Bank"}
+FOREIGN_BANKS = {"091": "USD"}  # each bank account kept in a currency other than the books'
 ACCOUNT_TYPES = {"Bank": "BANK", "Revenue": "REVENUE", "Direct Costs": "DIRECTCOSTS", "Overhead": "OVERHEADS",
                  "Depreciation": "DEPRECIATN", "Accounts Receivable": "CURRENT", "Current Asset": "CURRENT",
                  "Fixed Asset": "FIXED", "Accounts Payable": "CURRLIAB", "VAT": "CURRLIAB",
@@ -499,8 +500,8 @@ def _accounts() -> list[dict]:
                "TaxType": TAX_TYPES[tax][0], "Status": "ACTIVE"}
         if code in SYSTEM_ACCOUNTS:
             row["SystemAccount"] = SYSTEM_ACCOUNTS[code]
-        if code == "091":
-            row["CurrencyCode"] = "USD"
+        if code in FOREIGN_BANKS:
+            row["CurrencyCode"] = FOREIGN_BANKS[code]
         out.append(row)
     return out
 

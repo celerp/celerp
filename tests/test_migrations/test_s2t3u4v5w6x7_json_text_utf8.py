@@ -222,6 +222,7 @@ _DIGEST = "hashed or compared, never stored as JSON in the database"
 _FILE = "written to a file and read back with json.loads"
 _WIRE = "sent over HTTP, a stream or a log line, never stored in the database"
 _PAGE = "written into a page the browser reads, never stored in the database"
+_ROUNDTRIP = "read straight back with json.loads, so only the parsed value is kept, never the text"
 # Every json.dumps in the app's sources (shipped_sources) that may write \u escapes, by (file, function), and why that is
 # safe: none of them puts JSON into the database, where dump_json is the one writer.
 _ASCII_DUMPS = {
@@ -230,6 +231,10 @@ _ASCII_DUMPS = {
     ("celerp/ai/llm.py", "_relay_request"): _WIRE,
     ("celerp/ai/llm.py", "operations_status"): _WIRE,
     ("celerp/ai/llm.py", "complete"): _WIRE,
+    ("celerp/compliance/gate.py", "main"): _WIRE,
+    ("celerp/compliance/gate.py", "output_digest"): _DIGEST,
+    ("celerp/compliance/operations.py", "default_hash_input"): _DIGEST,
+    ("celerp/compliance/returns.py", "_compute"): _DIGEST,
     ("celerp/config_store.py", "merge_packaged_config"): _FILE,
     ("celerp/connectors/first_sync.py", "_version"): _DIGEST,
     ("celerp/events/engine.py", "connector_upsert"): _DIGEST,
@@ -237,6 +242,7 @@ _ASCII_DUMPS = {
     ("celerp/gateway/client.py", "_send"): _WIRE,
     ("celerp/gateway/state.py", "_persist_commercial_context"): _FILE,
     ("celerp/help/checks.py", "<module>"): _WIRE,
+    ("celerp/help/checks.py", "capture_marker"): _DIGEST,
     ("celerp/middleware.py", "log_unhandled_exception"): _WIRE,
     ("celerp/migrations/compatibility.py", "to_json"): _WIRE,
     ("celerp/migrations/versions/k5e6f7a8b9c0_connector_entity_directions.py", "upgrade"):
@@ -279,7 +285,10 @@ _ASCII_DUMPS = {
     ("default_modules/celerp-ai/celerp_ai/ui_routes.py", "_resend"): _PAGE,
     ("default_modules/celerp-ai/celerp_ai/ui_routes.py", "_showcase_view"): _PAGE,
     ("default_modules/celerp-backup/celerp_backup/routes.py", "_confirm_without_safety"): _PAGE,
+    ("default_modules/celerp-contacts/celerp_contacts/routes.py", "_row"): _WIRE,
     ("default_modules/celerp-docs/celerp_docs/doc_service.py", "_woocommerce_commercial_fingerprint"): _DIGEST,
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "held"): _DIGEST,
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "stripe_invoice_fingerprint"): _DIGEST,
     ("default_modules/celerp-docs/celerp_docs/doc_service.py", "woocommerce_reconciliation_signature"): _DIGEST,
     ("default_modules/celerp-docs/celerp_docs/import_service.py", "_upsert_doc"): _DIGEST,
     ("default_modules/celerp-docs/celerp_docs/received.py", "document_digest"): _DIGEST,
@@ -304,7 +313,7 @@ _ASCII_DUMPS = {
     ("default_modules/celerp-inventory/celerp_inventory/services.py", "import_preview_hash"): _DIGEST,
     ("default_modules/celerp-inventory/celerp_inventory/services.py", "write_import_batch"): _DIGEST,
     ("default_modules/celerp-labels/celerp_labels/ui_routes.py", "_build_field_options_js"): _PAGE,
-    ("default_modules/celerp-manufacturing/celerp_manufacturing/movements.py", "_fingerprint"): _DIGEST,
+    ("default_modules/celerp-subscriptions/celerp_subscriptions/takeover.py", "_approved"): _ROUNDTRIP,
 }
 
 

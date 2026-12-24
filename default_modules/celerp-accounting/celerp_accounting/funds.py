@@ -22,14 +22,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.accounting_roles import ADDED_WHEN_TURNED_ON, AccountRole, catalog_refusal, chart_from_elsewhere
+from celerp.accounting_roles import AccountRole, catalog_refusal
 from celerp.db import get_session
 from celerp.events.engine import (
     emit_event, find_event_by_idempotency, keyed_event, refuse_other_request, request_fingerprint,
 )
 from celerp.models.company import Company
 from celerp.models.projections import Projection
-from celerp.services.account_roles import role_map, set_role
+from celerp.services.account_roles import map_added_role, role_map
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import lock_fund_ledger, locked_company
 from celerp.services.company_settings import record_change
@@ -41,10 +41,10 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.journal_reversals import standing_reversal_ids
 from celerp.services.ledger_rows import journal_rows
-from celerp.services.money import round_money, to_decimal, to_stored_float
+from celerp.services.money import money_text, money_total, money_value, round_money, to_decimal, to_float, to_stored_float
 from celerp.services.peer_lines import (
-    CONNECTION_DEFAULTS, UNRESTRICTED, ChangeFundIn, change_posted_fund, checked, default_active, default_key,
-    outside_waiting, records_carrying,
+    CONNECTION_DEFAULTS, UNRESTRICTED, ChangeFundIn, change_posted_fund, checked, copy_posted_lines, default_active,
+    default_key, outside_waiting, records_carrying,
 )
 from celerp.services.permissions import read_authority, require_permission
 from celerp.services.visible_text import visible_text
@@ -149,23 +149,6 @@ async def _fund(session: AsyncSession, company_id, fund_id: str) -> dict:
     return state
 
 
-async def _map_restricted_net_assets(session: AsyncSession, company_id, settings: dict, user) -> None:
-    """Point the restricted net assets role at an account the first time funds go on, only
-    at the account Celerp adds for it now (ADDED_WHEN_TURNED_ON). An account the chart
-    already holds at that number is the company's own, and a chart from elsewhere predates
-    the role, so neither is guessed from a number: turning funds on is refused until the
-    role has its account in Posting accounts."""
-    role = AccountRole.RESTRICTED_NET_ASSETS
-    if role_map(settings).get(role.value):
-        return
-    code, name, parent = ADDED_WHEN_TURNED_ON[role]
-    if chart_from_elsewhere(settings) or code in (await lock_accounts(session, company_id, {code}) or {}):
-        raise HTTPException(status_code=422, detail=catalog_refusal("fund.turn_on_role_unmapped", role=role.value))
-    from celerp_accounting.import_service import add_posting_account
-    await add_posting_account(session, company_id, code=code, name=name, account_type="equity", parent_code=parent)
-    await set_role(session, company_id, role.value, code, user.id)
-
-
 @router.get("/funds", openapi_extra={"x-celerp-agent": True}, summary="List every fund, archived ones included, with whether it is restricted and its balance.")
 async def list_funds(
     company_id: uuid.UUID = Depends(get_current_company_id),
@@ -211,7 +194,8 @@ async def set_funds_setting(
             if carried := await records_carrying(session, company_id, ("fund_choice", "fund_id")):
                 raise HTTPException(status_code=422, detail=catalog_refusal(
                     "fund.turn_on_outside_keys", count=len(carried), records=", ".join(carried)))
-            await _map_restricted_net_assets(session, company_id, company.settings or {}, user)
+            await map_added_role(session, company_id, company.settings or {}, AccountRole.RESTRICTED_NET_ASSETS,
+                                 user.id, "fund.turn_on_role_unmapped")
             company = await locked_company(session, company_id)
         else:
             await _refuse_held(session, company_id)
@@ -506,7 +490,7 @@ async def _leg_lines(session: AsyncSession, company_id, settings: dict, legs) ->
 
     lines = []
     for giver, receiver, account, amount in legs:
-        amount = round_money(to_decimal(amount), currency)
+        amount = money_value(amount, currency)
         if (accounts.get(account) or {}).get("account_type") in ("liability", "equity"):
             amount = -amount
         lines += [line(giver, net_assets(giver), amount), line(giver, account, -amount),
@@ -544,8 +528,7 @@ async def post_fund_movement(session: AsyncSession, company_id, *, ts: date, rea
         if original_kind not in ({kind} if kind else FUND_MOVEMENT_TYPES) or state.get("status") != "posted":
             raise HTTPException(status_code=404, detail=catalog_refusal("fund.movement_not_found"))
         kind = original_kind
-        entries = [{"account": e["account"], "debit": e.get("credit") or 0, "credit": e.get("debit") or 0,
-                    **({"fund_id": e["fund_id"]} if e.get("fund_id") else {})} for e in state.get("entries") or ()]
+        entries = copy_posted_lines(reverses, state.get("entries"), reverse=True)
     elif entries is None:
         entries = await _leg_lines(session, company_id, company.settings or {}, legs)
     data = {"memo": reason, "ts": ts.isoformat(), "entries": entries, "je_type": kind, "status": "posted",
@@ -554,7 +537,8 @@ async def post_fund_movement(session: AsyncSession, company_id, *, ts: date, rea
         await emit_event(session, company_id=company_id, entity_id=je_id, entity_type="journal_entry",
                          event_type="acc.journal_entry.created", data=data, actor_id=actor, location_id=None,
                          source="api", idempotency_key=je_idempotency_key(je_id, kind, "c"),
-                         metadata_={"request": request_fingerprint(request)} if request_key is not None else {})
+                         metadata_={"request": request_fingerprint(request)} if request_key is not None else {},
+                         keep_gifts=reverses is not None)
     return {"je_id": je_id}
 
 
@@ -601,6 +585,8 @@ async def list_release_spending(
     """List the spending a release from restriction can pay for, newest first: each posted
     expense line on no fund that has not been reversed, with how much of it is still left to
     release. Post the purpose spending with no fund first; it then appears here."""
+    from celerp_accounting.routes import _base_currency  # routes imports this module
+    base = await _base_currency(session, company_id)
     rows = await journal_rows(session, company_id)
     nodes = {entity_id: state for entity_id, state, _ in rows}
     reversed_ = {state["reverses"] for state in nodes.values() if state.get("reverses")}
@@ -618,7 +604,7 @@ async def list_release_spending(
             if left > 0:
                 items.append({"je_id": entity_id, "line_index": index, "date": day, "memo": state.get("memo"),
                               "account": line["account"], "description": line.get("description"),
-                              "left": to_stored_float(left)})
+                              "left": money_text(left, base)})
     items.sort(key=lambda i: (i["date"], i["je_id"], -i["line_index"]), reverse=True)
     return {"items": items}
 
@@ -640,7 +626,7 @@ async def release_from_restriction(
         funds = await funds_by_id(session, company_id, {payload.fund})
         raise RestrictedFundMovement("posting.fund.release_backing_missing", fund=fund_name(funds, payload.fund))
     account = await _account(session, company_id, payload.account)
-    amount = sum((to_decimal(b.amount) for b in payload.backing), Decimal(0))
+    amount = money_total(b.amount for b in payload.backing)
     return await _posted(session, post_fund_movement(
         session, company_id, request_key=payload.request_key, request=payload.model_dump(mode="json"),
         ts=payload.date, reason=payload.reason, actor=user.id,
@@ -723,7 +709,7 @@ async def journal_funds(
     return {"je_id": entity_id, "version": row.version, "ts": str(state.get("ts") or "")[:10],
             "memo": state.get("memo") or "", "lines": [
                 {"n": n, "account": line.get("account"), "name": names.get(line.get("account"), line.get("account")),
-                 "debit": float(line.get("debit") or 0), "credit": float(line.get("credit") or 0),
+                 "debit": to_float(line.get("debit") or 0), "credit": to_float(line.get("credit") or 0),
                  "fund": line.get("fund_id") or UNRESTRICTED} for n, line in enumerate(entries, 1)]}
 
 

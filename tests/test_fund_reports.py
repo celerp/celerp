@@ -9,6 +9,7 @@ board-designated funds U1 and U2 and the restricted net assets account
 """
 from __future__ import annotations
 
+from decimal import Decimal
 import re
 import uuid
 
@@ -63,13 +64,13 @@ async def test_fund_balance_sheet_by_fund(client, session, auth):
     await _bill(session, auth, f["R"], 30, ts="2026-03-01")
     sheet = await _get(client, auth, "balance-sheet")
     bank = next(a for a in sheet["accounts"] if a["code"] == "1111")
-    assert bank["amounts"] == {f["R"]: 70.0, UNRESTRICTED: 50.0} and bank["total"] == 120.0
+    assert bank["amounts"] == {f["R"]: "70.00", UNRESTRICTED: "50.00"} and Decimal(bank["total"]) == Decimal("120.0")
     assert {a["account_type"] for a in sheet["accounts"]} <= {"asset", "liability"}
-    assert _row(sheet, f["R"])["net_assets"] == 70.0 and _row(sheet, None)["net_assets"] == 50.0
+    assert Decimal(_row(sheet, f["R"])["net_assets"]) == Decimal("70.0") and Decimal(_row(sheet, None)["net_assets"]) == Decimal("50.0")
     assert _row(sheet, f["R"])["restricted"] is True
-    assert sheet["restricted_net_assets"] == 70.0 and sheet["available_net_assets"] == 50.0
+    assert Decimal(sheet["restricted_net_assets"]) == Decimal("70.0") and Decimal(sheet["available_net_assets"]) == Decimal("50.0")
     earlier = await _get(client, auth, "balance-sheet", as_of="2026-02-28")
-    assert _row(earlier, f["R"])["net_assets"] == 100.0
+    assert Decimal(_row(earlier, f["R"])["net_assets"]) == Decimal("100.0")
 
 
 async def test_fund_activity_by_fund_lists_movements_and_reversal(client, session, auth):
@@ -90,9 +91,9 @@ async def test_fund_activity_by_fund_lists_movements_and_reversal(client, sessio
     transfer = r.json()["je_id"]
     activity = await _get(client, auth, "activity", date_from="2026-03-01", date_to="2026-03-31")
     columns = ("opening", "received", "spent", "released", "transferred", "closing")
-    assert {c: _row(activity, f["R"])[c] for c in columns} == dict(zip(columns, (100.0, 5.0, 30.0, -20.0, 0.0, 55.0)))
-    assert {c: _row(activity, None)[c] for c in columns} == dict(zip(columns, (50.0, 0.0, 20.0, 20.0, -10.0, 40.0)))
-    assert {c: _row(activity, f["U1"])[c] for c in columns} == dict(zip(columns, (0.0, 0.0, 0.0, 0.0, 10.0, 10.0)))
+    assert {c: _row(activity, f["R"])[c] for c in columns} == dict(zip(columns, ("100.00", "5.00", "30.00", "-20.00", "0.00", "55.00")))
+    assert {c: _row(activity, None)[c] for c in columns} == dict(zip(columns, ("50.00", "0.00", "20.00", "20.00", "-10.00", "40.00")))
+    assert {c: _row(activity, f["U1"])[c] for c in columns} == dict(zip(columns, ("0.00", "0.00", "0.00", "0.00", "10.00", "10.00")))
     assert sorted(m["je_type"] for m in activity["movements"]) == ["fund_release", "fund_transfer"]
     assert {m["reason"] for m in activity["movements"]} == {"Board minute 12"}
     r = await client.post(f"/accounting/funds/movements/{transfer}/reverse", headers=auth["headers"],
@@ -102,8 +103,8 @@ async def test_fund_activity_by_fund_lists_movements_and_reversal(client, sessio
     activity = await _get(client, auth, "activity", date_from="2026-03-01", date_to="2026-03-31")
     moved = {m["entity_id"]: m for m in activity["movements"]}
     assert moved[transfer]["reversed_by"] == reversal and moved[reversal]["reverses"] == transfer
-    assert _row(activity, f["U1"])["closing"] == 0.0 and _row(activity, None)["transferred"] == 0.0
-    assert moved[transfer]["amounts"] == {f["U1"]: 10.0, UNRESTRICTED: -10.0}
+    assert Decimal(_row(activity, f["U1"])["closing"]) == Decimal("0.0") and Decimal(_row(activity, None)["transferred"]) == Decimal("0.0")
+    assert moved[transfer]["amounts"] == {f["U1"]: "10.00", UNRESTRICTED: "-10.00"}
 
 
 async def test_fund_activity_leaves_year_close_out(client, session, auth):
@@ -115,7 +116,7 @@ async def test_fund_activity_leaves_year_close_out(client, session, auth):
     r = await _close(client, auth)
     assert r.status_code == 200, r.text
     row = _row(await _get(client, auth, "activity", date_from="2026-01-01", date_to="2026-12-31"), f["R"])
-    assert (row["received"], row["spent"], row["closing"]) == (100.0, 30.0, 70.0)
+    assert (row["received"], row["spent"], row["closing"]) == ("100.00", "30.00", "70.00")
 
 
 async def test_fund_activity_lists_fund_changes(client, session, auth):
@@ -145,8 +146,8 @@ async def test_fund_reconciliation_balances_and_lists_overdrawn(client, session,
     await _bill(session, auth, f["R"], 130, ts="2026-03-01")
     recon = await _get(client, auth, "reconciliation")
     assert recon["balanced"] is True
-    assert [(o["fund_id"], o["account"], o["balance"]) for o in recon["overdrawn"]] == [(f["R"], "1111", -30.0)]
-    assert [(n["fund_id"], n["net_assets"]) for n in recon["negative_net_assets"]] == [(f["R"], -30.0)]
+    assert [(o["fund_id"], o["account"], o["balance"]) for o in recon["overdrawn"]] == [(f["R"], "1111", "-30.00")]
+    assert [(n["fund_id"], n["net_assets"]) for n in recon["negative_net_assets"]] == [(f["R"], "-30.00")]
     before = await _get(client, auth, "reconciliation", as_of="2026-02-28")
     assert before["overdrawn"] == []
 

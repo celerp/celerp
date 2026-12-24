@@ -17,32 +17,26 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
-from celerp.services.money import document_line_amount
+from celerp.services.money import document_line_amount, to_decimal, to_stored_float
 from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
-from ui.components.table import EMPTY, breadcrumbs, display_enum, fmt_money, format_value, searchable_select
+from ui.components.table import EMPTY, breadcrumbs, display_enum, doc_href, fmt_money, format_value, searchable_select
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
+    finite_float,
     CsvImportSpec,
+    cell_number,
     discard_import_csv,
     resolve_import_csv,
-    _rows_to_csv,
-    stash_import_csv,
-    apply_column_mapping,
-    apply_fixes_to_rows,
-    column_mapping_form,
     error_report_response,
     import_result_panel,
     import_numbered,
-    import_back_link,
+    import_upload_page,
+    serve_mapped_import_steps,
     translated_labels,
-    stage_tabular_upload,
-    upload_form,
     validate_cell,
-    validate_column_mapping,
-    validation_result,
 )
-from ui.i18n import t, get_lang
+from ui.i18n import get_lang, refusal_text, t
 from celerp.services.auto_je import IMPORTED_ISSUE_STATUSES
 from ui.components.encode import safe_url
 from ui.components.funds import fund_options
@@ -56,8 +50,8 @@ _DOC_IMPORT_SPEC = CsvImportSpec(
         "line_weight_ct", "line_qty", "line_unit_price", "line_total_price", "line_cost_basis",
     ],
     required={"doc_type", "doc_number"},
-    type_map={"total": float, "amount_outstanding": float, "line_total_price": float,
-               "line_unit_price": float, "line_weight_ct": float, "line_qty": float},
+    type_map={"total": finite_float, "amount_outstanding": finite_float, "line_total_price": finite_float,
+               "line_unit_price": finite_float, "line_weight_ct": finite_float, "line_qty": finite_float},
 )
 # The translated name of each document import target.
 _DOC_IMPORT_LABEL_KEYS = {
@@ -70,16 +64,6 @@ _DOC_IMPORT_LABEL_KEYS = {
 }
 
 
-def _number(row: dict, key: str) -> float | None:
-    raw = str(row.get(key, "")).strip()
-    if not raw:
-        return None
-    try:
-        return float(raw)
-    except ValueError:
-        return None
-
-
 def _group_documents(rows: list[dict]) -> OrderedDict:
     """The documents in the spreadsheet, keyed by (doc_type, doc_number): one row per line
     item, the document's own fields taken from its first row."""
@@ -90,45 +74,55 @@ def _group_documents(rows: list[dict]) -> OrderedDict:
         if not doc_type or not doc_number:
             continue
         key = (doc_type, doc_number)
-        if key not in doc_map:
-            doc_map[key] = {
-                "doc_type": doc_type,
-                "doc_number": doc_number,
-                "issue_date": str(r.get("date", "")).strip() or None,
-                "due_date": str(r.get("due_date", "")).strip() or None,
-                "contact_name": str(r.get("contact_name", "")).strip() or None,
-                "total": _number(r, "total") or 0.0,
-                "status": str(r.get("status", "")).strip().lower() or "draft",
-                "line_items": [],
-            }
-            outstanding = _number(r, "amount_outstanding")
-            if outstanding is not None:
-                doc_map[key]["amount_outstanding"] = outstanding
-        line_sku = str(r.get("line_sku", "")).strip()
-        line_total = _number(r, "line_total_price")
-        if line_sku or line_total:
-            line: dict = {}
-            if line_sku:
-                line["sku"] = line_sku
-            if str(r.get("line_barcode", "")).strip():
-                line["barcode"] = str(r.get("line_barcode", "")).strip()
-            if str(r.get("line_stone_type", "")).strip():
-                line["description"] = str(r.get("line_stone_type", "")).strip()
-            wt = _number(r, "line_weight_ct")
-            if wt:
-                line["weight"] = wt
-            qty = _number(r, "line_qty")
-            line["quantity"] = qty if qty is not None else 1.0
-            up = _number(r, "line_unit_price")
-            if up:
-                line["unit_price"] = up
-            if line_total:
-                line["line_total"] = line_total
-            cost = _number(r, "line_cost_basis")
-            if cost:
-                line["cost_basis"] = cost
-            doc_map[key]["line_items"].append(line)
+        try:
+            _group_row(doc_map, key, r)
+        except APIError as e:  # a figure the books cannot keep as typed: the document is refused
+            doc_map.setdefault(key, {"doc_type": doc_type, "doc_number": doc_number, "line_items": []})
+            doc_map[key]["refusal"] = t("import.record_refused", entity_id=doc_number, refusal=api.error_message(e))
     return doc_map
+
+
+def _group_row(doc_map: OrderedDict, key: tuple, r: dict) -> None:
+    """Add one spreadsheet row to its document in ``doc_map``."""
+    doc_type, doc_number = key
+    if key not in doc_map:
+        doc_map[key] = {
+            "doc_type": doc_type,
+            "doc_number": doc_number,
+            "issue_date": str(r.get("date", "")).strip() or None,
+            "due_date": str(r.get("due_date", "")).strip() or None,
+            "contact_name": str(r.get("contact_name", "")).strip() or None,
+            "total": cell_number(r, "total") or 0.0,
+            "status": str(r.get("status", "")).strip().lower() or "draft",
+            "line_items": [],
+        }
+        outstanding = cell_number(r, "amount_outstanding")
+        if outstanding is not None:
+            doc_map[key]["amount_outstanding"] = outstanding
+    line_sku = str(r.get("line_sku", "")).strip()
+    line_total = cell_number(r, "line_total_price")
+    if line_sku or line_total:
+        line: dict = {}
+        if line_sku:
+            line["sku"] = line_sku
+        if str(r.get("line_barcode", "")).strip():
+            line["barcode"] = str(r.get("line_barcode", "")).strip()
+        if str(r.get("line_stone_type", "")).strip():
+            line["description"] = str(r.get("line_stone_type", "")).strip()
+        wt = cell_number(r, "line_weight_ct")
+        if wt:
+            line["weight"] = wt
+        qty = cell_number(r, "line_qty")
+        line["quantity"] = qty if qty is not None else 1.0
+        up = cell_number(r, "line_unit_price")
+        if up:
+            line["unit_price"] = up
+        if line_total:
+            line["line_total"] = line_total
+        cost = cell_number(r, "line_cost_basis")
+        if cost:
+            line["cost_basis"] = cost
+        doc_map[key]["line_items"].append(line)
 
 
 # Document types whose money the import books (receivable or payable), and the statuses a
@@ -167,19 +161,23 @@ def _status_refusal(data: dict, treatment: str) -> str | None:
                  allowed=", ".join(sorted(allowed)))
     if imported_issue_kind(data) is None:
         return None
-    total = Decimal(str(data["total"]))
+    total = to_decimal(data["total"])
     given = data.get("amount_outstanding")
-    outstanding = Decimal(str(given)) if given is not None else (Decimal(0) if status == "paid" else total)
-    agrees = (outstanding == 0 if status == "paid"
-              else 0 < outstanding < total if status == "partial"
-              else outstanding == total)
+    outstanding = to_decimal(given) if given is not None else (Decimal(0) if status == "paid" else total)
+    agrees = total.is_finite() and outstanding.is_finite() and (  # a NaN never compares
+        outstanding == 0 if status == "paid"
+        else 0 < outstanding < total if status == "partial"
+        else outstanding == total)
     if not agrees:
         return t("doc_import.status_figures_disagree", number=number, status=status,
                  outstanding=given if given is not None else "--", total=data["total"])
     if status in ("paid", "partial") and (treatment or ("" if doc_type == "bill" else "record_now")) == "record_now":
         return t("doc_import.settled_record_now", number=number, status=status)
-    data["amount_outstanding"] = float(outstanding)
-    data["amount_paid"] = float(total - outstanding)
+    try:  # the paid figure is worked out, so it is stored only as it is (money.to_stored_float)
+        data["amount_paid"] = to_stored_float(total - outstanding, what="label.paid")
+    except HTTPException as e:
+        return t("import.record_refused", entity_id=number, refusal=refusal_text(e.detail))
+    data["amount_outstanding"] = to_stored_float(outstanding)
     return None
 
 
@@ -328,7 +326,7 @@ async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:
         company = await api.get_company(token)
     except APIError:
         company = {}
-    docs = list(_group_documents(rows).values())
+    docs = [d for d in _group_documents(rows).values() if "refusal" not in d]
     submitted = form or {}
     parts = [part for part in (_treatment_choice(docs, _iso_date(company.get("opening_balance_date")), submitted),
                                await _fund_choice(token, docs, company, submitted)) if part]
@@ -388,7 +386,8 @@ def shared_import_panel(*, error: str | None = None, link: str = "") -> FT:
         Form(
             Div(
                 Label(t("docs_import.celerp_file_label"), For="celerp-file", cls="form-label"),
-                Input(type="file", id="celerp-file", name="bundle", accept=".celerp,application/json", required=True),
+                Input(type="file", id="celerp-file", name="bundle", accept=".celerp,application/json,.xml,application/xml,text/xml",
+                      required=True),
                 cls="form-group",
             ),
             Button(t("btn.import"), cls="btn btn--secondary", type="submit"),
@@ -447,12 +446,6 @@ def received_table(items: list[dict]) -> FT:
     return Div(Table(Thead(head), body, cls="data-table sticky-head", id="received-table"), cls="table-scroll-wrap")
 
 
-def _booked_href(kind: str | None, entity_id: str) -> str:
-    """Where a draft booked from a received document is opened: lists and
-    documents have their own pages."""
-    return f"/lists/{entity_id}" if kind == "list" else f"/docs/{entity_id}"
-
-
 def _received_actions(r: dict) -> FT:
     """What can be done with a received document in its current state."""
     state = r.get("revision_state")
@@ -474,7 +467,7 @@ def _received_actions(r: dict) -> FT:
         parts.append(Form(Button(t("received.mark_reconciled"), cls="btn btn--secondary", type="submit"),
                           method="post", action=f"/docs/received/{rid}/mark-reconciled"))
     if r.get("booked_id"):
-        parts.append(P(A(t("received.open_booked"), href=safe_url(_booked_href(r.get("booked_kind"), r["booked_id"])), cls="table-link")))
+        parts.append(P(A(t("received.open_booked"), href=safe_url(doc_href(r["booked_id"], r.get("booked_kind"))), cls="table-link")))
     return Div(*parts, cls="received-actions", style="margin: 16px 0;")
 
 
@@ -522,6 +515,8 @@ def received_detail(r: dict, *, error: str | None = None, error_link: FT | None 
         (t("received.th_issue_date"), format_value(r.get("issue_date"), "date")),
         (t("received.th_due_date"), format_value(r.get("due_date"), "date")),
         (t("received.th_total"), format_value(r.get("total"), "money", r.get("currency"))),
+        *([(t("received.th_stated_paid"), format_value(r["stated_paid"], "money", r.get("currency")))]
+          if r.get("stated_paid") else []),
         (t("received.th_state"), _state_badge(r.get("revision_state") or "")),
         (t("received.th_first_received"), format_value(r.get("first_received_at"), "date")),
         (t("received.th_original"), _external_link(r.get("source_link"))),
@@ -539,28 +534,9 @@ def received_detail(r: dict, *, error: str | None = None, error_link: FT | None 
 
 def setup_routes(app):
 
-    def _upload_header(request: Request):
-        """The upload page's header, the same before and after a failed upload."""
-        return page_header(
-            t("docs_import.import_documents"),
-            import_back_link("/docs"),
-            A(t("btn.download_template"), href="/docs/import/template", cls="btn btn--secondary"),
-        )
-
     async def _import_page(request: Request, *, shared_error: str | None = None, link: str = ""):
-        return await base_shell(
-            _upload_header(request),
-            upload_form(
-                cols=_DOC_IMPORT_SPEC.cols,
-                template_href="/docs/import/template",
-                preview_action="/docs/import/preview",
-                has_mapping=True,
-            ),
-            shared_import_panel(error=shared_error, link=link),
-            title=page_title("docs_import.import_documents"),
-            nav_active="docs",
-            request=request,
-        )
+        return await import_upload_page(request, "docs_import.import_documents", "/docs", _DOC_IMPORT_SPEC, "docs",
+                                        shared_import_panel(error=shared_error, link=link))
 
     @app.get("/docs/import")
     async def docs_import_page(request: Request, link: str = ""):
@@ -636,7 +612,7 @@ def setup_routes(app):
                            cls="btn btn--secondary btn--sm")
                     if isinstance(e.data, dict) and e.data.get("code") == "received_list_total" else None)
             return await _received_page(request, token, rid, error=str(e.detail), error_link=link)
-        return RedirectResponse(_booked_href(result.get("kind"), result["id"]), status_code=303)
+        return RedirectResponse(doc_href(result["id"], result.get("kind")), status_code=303)
 
     @app.post("/docs/received/{rid}/book")
     async def received_book(request: Request, rid: str):
@@ -671,7 +647,7 @@ def setup_routes(app):
 
     @app.post("/docs/import/shared-file")
     async def docs_import_shared_file(request: Request):
-        """Import a document from a downloaded .celerp file."""
+        """Import a document from a downloaded .celerp file, or a supplier's e-invoice (.xml)."""
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
@@ -679,9 +655,13 @@ def setup_routes(app):
         if not getattr(upload, "size", None):
             return await _import_page(request, shared_error=t("docs_import.no_celerp_file"))
         try:
-            # Streamed on to the API, which enforces the bundle size limit.
-            doc_path = await api.import_doc_bundle(token, upload.filename or "shared.celerp", upload.file)
+            # Streamed on to the API, which enforces the size limit.
+            if (upload.filename or "").lower().endswith(".xml"):
+                doc_path = await api.import_einvoice(token, upload.filename, upload.file)
+            else:
+                doc_path = await api.import_doc_bundle(token, upload.filename or "shared.celerp", upload.file)
         except APIError as e:
+            api.raise_if_signed_out(e)
             return await _import_page(request, shared_error=str(e.detail))
         return RedirectResponse(doc_path, status_code=303)
 
@@ -718,151 +698,10 @@ def setup_routes(app):
             headers={"Content-Disposition": "attachment; filename=documents_template.csv"},
         )
 
-    @app.post("/docs/import/preview")
-    async def docs_import_preview(request: Request):
-        """Step 1: Upload CSV -> show column mapping form."""
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        rows, csv_ref, err = await stage_tabular_upload(token, form)
-        if err:
-            return await base_shell(
-                _upload_header(request),
-                upload_form(
-                    cols=_DOC_IMPORT_SPEC.cols,
-                    template_href="/docs/import/template",
-                    preview_action="/docs/import/preview",
-                    has_mapping=True,
-                    error=err,
-                ),
-                title=page_title("docs_import.import_documents"),
-                nav_active="docs",
-                request=request,
-            )
-        cols = list(rows[0].keys()) if rows else []
-        return await base_shell(
-            page_header(t("docs_import.import_documents")),
-            column_mapping_form(
-                csv_cols=cols,
-                target_cols=_DOC_IMPORT_SPEC.cols,
-                csv_ref=csv_ref,
-                sample_rows=rows,
-                confirm_action="/docs/import/mapped",
-                back_href="/docs/import",
-                required_targets=_DOC_IMPORT_SPEC.required,
-                col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS),
-            ),
-            title=page_title("docs_import.import_documents"),
-            nav_active="docs",
-            request=request,
-        )
-
-    @app.post("/docs/import/mapped")
-    async def docs_import_mapped(request: Request):
-        """Step 2: Apply column mapping -> validate -> show preview."""
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        csv_text = await resolve_import_csv(token, form)
-        if not csv_text:
-            return await base_shell(
-                _upload_header(request),
-                upload_form(
-                    cols=_DOC_IMPORT_SPEC.cols,
-                    template_href="/docs/import/template",
-                    preview_action="/docs/import/preview",
-                    has_mapping=True,
-                    error=t("import.csv_expired"),
-                ),
-                title=page_title("docs_import.import_documents"),
-                nav_active="docs",
-                request=request,
-            )
-
-        original_cols = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
-        mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(_DOC_IMPORT_SPEC.cols), required_targets=_DOC_IMPORT_SPEC.required)
-        if mapping_errors:
-            csv_ref = await stash_import_csv(token, csv_text)
-            rows = list(csv.DictReader(io.StringIO(csv_text)))
-            return await base_shell(
-                page_header(t("docs_import.import_documents")),
-                column_mapping_form(
-                    csv_cols=original_cols,
-                    target_cols=_DOC_IMPORT_SPEC.cols,
-                    csv_ref=csv_ref,
-                    sample_rows=rows,
-                    confirm_action="/docs/import/mapped",
-                    back_href="/docs/import",
-                    required_targets=_DOC_IMPORT_SPEC.required,
-                    col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS),
-                    errors=mapping_errors,
-                    form_values=dict(form),
-                ),
-                title=page_title("docs_import.import_documents"),
-                nav_active="docs",
-                request=request,
-            )
-
-        remapped_csv, remapped_cols = apply_column_mapping(form, csv_text)
-        csv_ref = await stash_import_csv(token, remapped_csv)
-        rows = list(csv.DictReader(io.StringIO(remapped_csv)))
-        cols = remapped_cols or (list(rows[0].keys()) if rows else _DOC_IMPORT_SPEC.cols)
-
-        return await base_shell(
-            page_header(t("docs_import.import_documents")),
-            validation_result(
-                col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS),
-                csv_ref=csv_ref,
-                rows=rows,
-                cols=cols,
-                validate=lambda c, v, r: validate_cell(_DOC_IMPORT_SPEC, c, v),
-                confirm_action="/docs/import/confirm",
-                error_report_action="/docs/import/errors",
-                back_href="/docs/import",
-                revalidate_action="/docs/import/revalidate",
-                has_mapping=True,
-                upsert_label=t("docs_import.upsert_label"),
-                form_fields=await _review_fields(token, rows),
-            ),
-            title=page_title("docs_import.import_documents"),
-            nav_active="docs",
-            request=request,
-        )
-
-    @app.post("/docs/import/revalidate")
-    async def docs_import_revalidate(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        csv_data = await resolve_import_csv(token, form)
-        if not csv_data:
-            return upload_form(
-                cols=_DOC_IMPORT_SPEC.cols,
-                template_href="/docs/import/template",
-                preview_action="/docs/import/preview",
-                has_mapping=True,
-                error=t("import.csv_expired"),
-            )
-        rows = list(csv.DictReader(io.StringIO(csv_data)))
-        cols = list(rows[0].keys()) if rows else _DOC_IMPORT_SPEC.cols
-        rows = apply_fixes_to_rows(form, rows, cols)
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols))
-        return validation_result(
-            col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS),
-            csv_ref=csv_ref,
-            rows=rows, cols=cols,
-            validate=lambda c, v, r: validate_cell(_DOC_IMPORT_SPEC, c, v),
-            confirm_action="/docs/import/confirm",
-            error_report_action="/docs/import/errors",
-            back_href="/docs/import",
-            revalidate_action="/docs/import/revalidate",
-            has_mapping=True,
-            upsert_label=t("docs_import.upsert_label"),
-            form_fields=await _review_fields(token, rows, form),
-        )
+    serve_mapped_import_steps(app, home="/docs", title_key="docs_import.import_documents", spec=_DOC_IMPORT_SPEC,
+                              nav_active="docs", upsert_key="docs_import.upsert_label",
+                              upload_extra=lambda: (shared_import_panel(),),
+                              col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS), review_fields=_review_fields)
 
     @app.post("/docs/import/errors")
     async def docs_import_errors(request: Request):
@@ -889,7 +728,7 @@ def setup_routes(app):
         refused: list[str] = []
         for (doc_type, doc_number), data in _group_documents(rows).items():
             chosen = str(form.get(_TREATMENT_FIELD.format(doc_type=doc_type, doc_number=doc_number)) or "")
-            refusal = _status_refusal(data, chosen)
+            refusal = data.get("refusal") or _status_refusal(data, chosen)
             if refusal:
                 refused.append(refusal)
                 continue

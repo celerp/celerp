@@ -15,18 +15,20 @@ record's kind, number and where it came from.
 """
 from __future__ import annotations
 
+from datetime import date
+
 from celerp.services.business_time import business_date_of
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
 from celerp.services.peer_lines import copied_header
 from celerp_contacts.references import contact_snapshot
-from celerp_docs.doc_money import CONVERSION_KEYS
+from celerp_docs.doc_money import CONVERSION_KEYS, DOC_TOTAL_FIELDS, figures_from_lines
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 
 # The line editor sends an item as entity_id and the line keeps it as item_id (LineItem).
 LINE_KEYS: frozenset[str] = frozenset(LineItem.model_fields) | frozenset(WriteoffLineBody.model_fields)
 # The contact and its snapshot, the currency and rate the line prices are given in, and the payment
 # term the copy's due date follows.
-RECORD_KEYS: frozenset[str] = frozenset({"contact_id", *contact_snapshot({}), "currency", "conversion_rate", "payment_terms"})
+RECORD_KEYS: frozenset[str] = frozenset({"contact_id", *contact_snapshot({}, {}, date.min), "currency", "conversion_rate", "payment_terms"})
 
 
 def copied_line(line: dict) -> dict:
@@ -50,8 +52,12 @@ def copy_of(state: dict, settings: dict) -> dict:
 
 def conversion_of(state: dict, settings: dict, *, tax_rate_key: str = "tax_rate") -> dict:
     """A copy of ``state`` (copy_of) that keeps its CONVERSION_KEYS too. A List holds its header tax
-    rate as ``tax`` (beside ``tax_amount``), so its door passes ``tax_rate_key="tax"``."""
+    rate as ``tax`` (beside ``tax_amount``), so its door passes ``tax_rate_key="tax"``. A document
+    with no lines has nothing to work its money out from, so it keeps the figures it holds
+    (DOC_TOTAL_FIELDS); a List's figures are always its lines' (list_money)."""
     kept = {k: state[k] for k in CONVERSION_KEYS - {"tax_rate", tax_rate_key} if k in state}
     if state.get(tax_rate_key) is not None:
         kept["tax_rate"] = state[tax_rate_key]
+    if tax_rate_key == "tax_rate" and not figures_from_lines(state.get("line_items")):
+        kept.update({k: state[k] for k in DOC_TOTAL_FIELDS if k in state})
     return {**copy_of(state, settings), **kept}

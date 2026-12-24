@@ -18,6 +18,8 @@ in ``celerp/config.py``. Both are exempt below.
 from __future__ import annotations
 
 import ast
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -28,6 +30,43 @@ from shipped_sources import SHIPPED_ROOTS
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _SHIPPED_ROOTS = [_REPO_ROOT / root for root in SHIPPED_ROOTS]
 _EXEMPT = {_REPO_ROOT / "celerp" / "compat.py"}
+
+
+_FLOOR = "3.10"  # pyproject requires-python
+
+
+def _floor_python() -> str:
+    """The oldest interpreter requires-python allows: python3.10 on PATH, else uv's
+    (installed on demand; CI and the dev setup both carry uv)."""
+    found = shutil.which(f"python{_FLOOR}")
+    if found:
+        return found
+    uv = shutil.which("uv")
+    assert uv, f"no python{_FLOOR} and no uv to install it: the floor cannot be checked"
+    subprocess.run([uv, "python", "install", _FLOOR], check=True, capture_output=True)
+    return subprocess.run([uv, "python", "find", _FLOOR], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+_COMPILE_ALL = """
+import sys
+for path in sys.stdin.read().splitlines():
+    try:
+        compile(open(path, encoding="utf-8").read(), path, "exec", dont_inherit=True)
+    except SyntaxError as exc:
+        print(f"{path}:{exc.lineno}: {exc.msg}")
+"""
+
+
+def test_every_tracked_module_compiles_on_the_declared_floor():
+    """Every tracked .py (product, scripts and tests) is valid syntax on the oldest
+    Python pyproject declares, so syntax newer than the floor (PEP 701 f-strings,
+    say) never ships to a user who installed on it."""
+    tracked = subprocess.run(["git", "ls-files", "*.py"], cwd=_REPO_ROOT, check=True,
+                             capture_output=True, text=True).stdout
+    out = subprocess.run([_floor_python(), "-I", "-c", _COMPILE_ALL], cwd=_REPO_ROOT, input=tracked,
+                         check=True, capture_output=True, text=True).stdout
+    assert not out, f"does not compile on Python {_FLOOR}:\n{out}"
 
 
 def _shipped_py_files() -> list[Path]:

@@ -82,8 +82,6 @@ _ENTRY_ID_TEXT_ALLOWED = {
     ("celerp/services/ledger_sources.py", "<module>"): "the 2.8.0 cost-correction shape, read back in source_meta",
     ("celerp/services/ledger_sources.py", "linked_events"): "a superset of candidates; names_record decides",
     ("celerp/services/auto_je.py", "list_adjustment_scope"): "the scope of an entry already selected by the rule",
-    ("celerp/services/auto_je.py", "landed_clearing"): "a Document's landed-cost entries",
-    ("celerp/services/auto_je.py", "void_landed_capitalisation"): "a Document's landed-cost entries",
     ("celerp/services/auto_je.py", "reverse_return_charges"): "a Document's return entries",
     ("celerp/services/auto_je.py", "restore_return_charges"): "a Document's return entries",
     ("celerp/services/auto_je.py", "_finalize_doc"): "a Document's finalize entries",
@@ -94,11 +92,14 @@ _ENTRY_ID_TEXT_ALLOWED = {
     ("default_modules/celerp-docs/celerp_docs/legacy_credit_notes.py", "_posted_entry"): "a credit note's entries",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "unvoid_doc"): "a Document's entries",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "_posted_journal_entries"): "a Document's entries",
-    ("default_modules/celerp-docs/celerp_docs/routes.py", "delete_doc_payment"): "a Document's payment entries",
+    ("default_modules/celerp-docs/celerp_docs/routes.py", "remove_doc_payment"): "a Document's payment entries",
+    ("celerp/services/payments.py", "unfollowed_payments"): "a Document's online-fee entries, by the payment named",
     ("default_modules/celerp-fixed-assets/celerp_fixed_assets/sales.py", "_cleared"): "a Document's entries",
     ("default_modules/celerp-inventory/celerp_inventory/routes.py", "undo_import_batch"): "an opening-stock batch's entries",
     ("ui/components/activity.py", "entity_url"): "a display link, moves no money",
     ("celerp/services/lot_origin.py", "lot_of_entry"): "names the item on a ledger line, moves no money",
+    ("default_modules/celerp-accounting/celerp_accounting/recognition.py", "roll_forward"):
+        "a recognition run's own entries (je:auto:rev:), in a report, posting nothing",
 }
 _ENTRY_ID_MARKERS = ("je:auto:", ":cost:", ":writeoff")
 _TEXT_MATCHES = {"startswith", "endswith", "like", "ilike", "notlike", "removeprefix", "removesuffix", "split",
@@ -106,27 +107,37 @@ _TEXT_MATCHES = {"startswith", "endswith", "like", "ilike", "notlike", "removepr
                  "compile", "sub"}
 
 
+def _prefix_names(tree) -> set[str]:
+    """The local names a module binds to the entry-id prefix constant (recognition.PREFIX, "je:auto:"),
+    so a match spelled with the constant is seen as one spelled with the text."""
+    return {a.asname or a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
+            and n.module == "celerp.services.recognition" for a in n.names if a.name == "PREFIX"}
+
+
 def entry_id_text_matches() -> set[tuple[str, str]]:
     """(file, function) for every text match whose call carries an entry-id marker."""
     found = set()
 
-    def visit(node, rel, function):
+    def marker(n, prefixes) -> bool:
+        return ((isinstance(n, ast.Constant) and isinstance(n.value, str) and any(m in n.value for m in _ENTRY_ID_MARKERS))
+                or (isinstance(n, ast.Name) and n.id in prefixes))
+
+    def visit(node, rel, function, prefixes):
         for child in ast.iter_child_nodes(node):
             inner = child.name if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else function
             if (isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)
-                    and child.func.attr in _TEXT_MATCHES
-                    and any(isinstance(n, ast.Constant) and isinstance(n.value, str)
-                            and any(m in n.value for m in _ENTRY_ID_MARKERS) for n in ast.walk(child))):
+                    and child.func.attr in _TEXT_MATCHES and any(marker(n, prefixes) for n in ast.walk(child))):
                 found.add((rel, inner))
-            visit(child, rel, inner)
+            visit(child, rel, inner, prefixes)
 
     for root in (*_ROOTS, "ui"):
         for path in sorted((REPO / root).rglob("*.py")):
             if "/tests/" in str(path) or "/migrations/" in str(path):
                 continue
             text = path.read_text()
-            if any(m in text for m in _ENTRY_ID_MARKERS):
-                visit(ast.parse(text), str(path.relative_to(REPO)), "<module>")
+            if any(m in text for m in (*_ENTRY_ID_MARKERS, "PREFIX")):
+                tree = ast.parse(text)
+                visit(tree, str(path.relative_to(REPO)), "<module>", _prefix_names(tree))
     return found
 
 
@@ -207,7 +218,7 @@ async def test_a_write_off_shows_the_cost_correction_it_posted(client, session):
     gl = await _gl(client, h, wo)
     assert len(gl["entries"]) == 2, [e["je_id"] for e in gl["entries"]]
     expense = sorted(l["debit"] for e in gl["entries"] for l in e["lines"] if l["account"] == "6950")
-    assert correction in expense, expense
+    assert f"{correction:.2f}" in expense, expense
     assert all(wo not in e["memo"] for e in gl["entries"]), [e["memo"] for e in gl["entries"]]
     assert await _unresolved_sources(session, auth["company_id"]) == []
 
@@ -215,7 +226,7 @@ async def test_a_write_off_shows_the_cost_correction_it_posted(client, session):
     assert (await client.post(f"/lists/{wo}/undo-write-off", headers=h)).status_code == 200
     gl = await _gl(client, h, wo)
     assert [e["status"] for e in gl["entries"]] == ["void", "void"]
-    assert gl["total_debit"] == gl["total_credit"] == 0
+    assert gl["total_debit"] == gl["total_credit"] == "0.00"
     assert await _unresolved_sources(session, auth["company_id"]) == []
 
 
@@ -243,7 +254,7 @@ async def test_a_cost_correction_recorded_by_2_8_0_shows_on_its_write_off(client
     assert len(gl["entries"]) == 2, [e["je_id"] for e in gl["entries"]]
     assert {e["je_id"] for e in gl["entries"]} >= {r.entity_id for r in rows}
     expense = [l["debit"] for e in gl["entries"] for l in e["lines"] if l["account"] == "6950"]
-    assert correction in expense, expense
+    assert f"{correction:.2f}" in expense, expense
 
     # Its own List's undo takes the 2.8.0 correction back with the write-off.
     assert (await client.post(f"/lists/{wo}/undo-write-off", headers=h)).status_code == 200
@@ -296,7 +307,7 @@ async def test_a_list_numbered_like_a_2_8_0_scope_keeps_its_own_postings(client,
     assert r.status_code == 200 and r.json()["id"] == "list:WO", r.text
     gl = await _gl(client, h, wo)
     assert len(gl["entries"]) == 2, [e["je_id"] for e in gl["entries"]]
-    assert correction in [l["debit"] for e in gl["entries"] for l in e["lines"] if l["account"] == "6950"]
+    assert f"{correction:.2f}" in [l["debit"] for e in gl["entries"] for l in e["lines"] if l["account"] == "6950"]
     assert (await _gl(client, h, "list:WO"))["entries"] == []
 
 
@@ -319,14 +330,14 @@ async def test_a_list_whose_number_holds_cost_keeps_its_own_postings(client, ses
     gl = await _gl(client, h, wo)
     assert len(gl["entries"]) == 2, [e["je_id"] for e in gl["entries"]]
     expense = [l["debit"] for e in gl["entries"] for l in e["lines"] if l["account"] == "6950"]
-    assert correction in expense, expense
+    assert f"{correction:.2f}" in expense, expense
     assert (await _gl(client, h, "list:WO"))["entries"] == []
 
     ledger = await client.get("/accounting/ledger/6950", headers=h, params={"contact_id": customer})
     assert ledger.status_code == 200, ledger.text
     assert ledger.json()["lines"] == [], ledger.json()["lines"]
     unattributed = await client.get("/accounting/ledger/6950", headers=h, params={"contact_id": ""})
-    assert correction in [l["debit"] for l in unattributed.json()["lines"]], unattributed.json()["lines"]
+    assert f"{correction:.2f}" in [l["debit"] for l in unattributed.json()["lines"]], unattributed.json()["lines"]
 
 
 async def test_a_purchase_order_received_in_parts_names_the_items_of_each_receipt(client, session):
@@ -351,8 +362,8 @@ async def test_a_purchase_order_received_in_parts_names_the_items_of_each_receip
     receipts = sorted(([(l["item"], l["quantity"], l["debit"]) for l in e["lines"] if l.get("item")], e["items_status"])
                       for e in gl["entries"])
     assert receipts == [
-        ([("PO-A", 1, 25.0)], "expanded"),
-        ([("PO-A", 3, 75.0), ("PO-B", 2, 20.0)], "expanded"),
+        ([("PO-A", 1, "25.00")], "expanded"),
+        ([("PO-A", 3, "75.00"), ("PO-B", 2, "20.00")], "expanded"),
     ], receipts
 
 

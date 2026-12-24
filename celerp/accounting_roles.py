@@ -20,9 +20,13 @@ may share one control. It is not collapsed into AccountRole.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import date
 from decimal import Decimal
+
+from celerp import compliance
+from fastapi import HTTPException
 
 from celerp.compat import StrEnum
 
@@ -74,6 +78,9 @@ ACCOUNTING_SETTINGS_PATH = "/settings/accounting"
 POSTING_ACCOUNTS_PATH = f"{ACCOUNTING_SETTINGS_PATH}?tab=posting-accounts"
 # Where a user moves the lock date.
 PERIOD_LOCK_PATH = f"{ACCOUNTING_SETTINGS_PATH}?tab=period-lock"
+# Where a user posts the withholding corrections of bills from before tax codes (the API
+# serves them under the same path).
+WITHHOLDING_CORRECTIONS_PATH = "/settings/taxes/withholding-corrections"
 
 
 class AccountRole(StrEnum):
@@ -90,6 +97,10 @@ class AccountRole(StrEnum):
     LANDED_IMPORT_VAT = "landed_import_vat"
     TAX_INPUT = "tax_input"
     TAX_OUTPUT = "tax_output"
+    TAX_WITHHELD_PAYABLE = "tax_withheld_payable"
+    TAX_WITHHELD_CREDIT = "tax_withheld_credit"
+    TAX_INPUT_PENDING = "tax_input_pending"
+    TAX_OUTPUT_PENDING = "tax_output_pending"
     FIXED_ASSETS = "fixed_assets"
     INTANGIBLE_ASSETS = "intangible_assets"
     RETAINED_EARNINGS = "retained_earnings"
@@ -134,6 +145,10 @@ ROLE_LABELS: dict[AccountRole, str] = {
     R.LANDED_IMPORT_VAT: "Non-recoverable import VAT clearing",
     R.TAX_INPUT: "Input tax",
     R.TAX_OUTPUT: "Output tax",
+    R.TAX_WITHHELD_PAYABLE: "Withheld tax payable",
+    R.TAX_WITHHELD_CREDIT: "Withheld tax credit",
+    R.TAX_INPUT_PENDING: "Input tax pending",
+    R.TAX_OUTPUT_PENDING: "Output tax pending",
     R.FIXED_ASSETS: "Fixed assets",
     R.INTANGIBLE_ASSETS: "Intangible assets",
     R.RETAINED_EARNINGS: "Retained earnings",
@@ -180,6 +195,10 @@ ROLE_TYPES: dict[AccountRole, frozenset[str]] = {
     R.LANDED_IMPORT_VAT: _ASSET,
     R.TAX_INPUT: _ASSET,
     R.TAX_OUTPUT: frozenset({"liability"}),
+    R.TAX_WITHHELD_PAYABLE: frozenset({"liability"}),
+    R.TAX_WITHHELD_CREDIT: _ASSET,
+    R.TAX_INPUT_PENDING: _ASSET,
+    R.TAX_OUTPUT_PENDING: frozenset({"liability"}),
     R.FIXED_ASSETS: _ASSET,
     R.INTANGIBLE_ASSETS: _ASSET,
     R.RETAINED_EARNINGS: frozenset({"equity"}),
@@ -231,6 +250,7 @@ SEEDED_TARGETS: dict[AccountRole, str] = {
     R.LANDED_IMPORT_VAT: "1130-IVT",
     R.TAX_INPUT: "1150",
     R.TAX_OUTPUT: "2120",
+    R.TAX_WITHHELD_PAYABLE: "2130",
     R.FIXED_ASSETS: "1210",
     R.INTANGIBLE_ASSETS: "1230",
     R.RETAINED_EARNINGS: "3200",
@@ -257,11 +277,15 @@ SEEDED_TARGETS: dict[AccountRole, str] = {
     R.PAYMENT_DISPUTE_LOSSES: "6945",
 }
 
-# Roles a seeded chart holds no account for: Celerp adds this account (code, name, parent)
-# and maps the role to it when the feature posting there is first turned on, never before.
-ADDED_WHEN_TURNED_ON: dict[AccountRole, tuple[str, str, str]] = {
-    R.RESTRICTED_NET_ASSETS: ("3500", "Restricted Net Assets", "3000"),
-    R.SUSPENSE: ("1190", "Suspense", "1100"),
+# Roles a seeded chart holds no account for: Celerp adds this account (code, name, account
+# type, parent) and maps the role to it when the feature posting there is first used
+# (account_roles.map_added_role), never before.
+ADDED_WHEN_TURNED_ON: dict[AccountRole, tuple[str, str, str, str]] = {
+    R.RESTRICTED_NET_ASSETS: ("3500", "Restricted Net Assets", "equity", "3000"),
+    R.SUSPENSE: ("1190", "Suspense", "asset", "1100"),
+    R.TAX_WITHHELD_CREDIT: ("1180", "Withheld Tax Credit", "asset", "1100"),
+    R.TAX_INPUT_PENDING: ("1155", "Input Tax Pending", "asset", "1100"),
+    R.TAX_OUTPUT_PENDING: ("2125", "Output Tax Pending", "liability", "2100"),
 }
 
 # The default code of every role: the seeded account, or the one added when turned on.
@@ -301,6 +325,9 @@ ROLE_GROUPS: dict[str, tuple[AccountRole, ...]] = {
     "core": (R.RECEIVABLE, R.PAYABLE, R.SALES_REVENUE, R.GENERAL_EXPENSE, R.DEFAULT_DEPOSIT,
              R.RETAINED_EARNINGS, R.CASH_AND_EQUIVALENTS),
     "tax": (R.TAX_INPUT, R.TAX_OUTPUT),
+    "withholding": (R.TAX_WITHHELD_PAYABLE,),
+    "sales_withholding": (R.TAX_WITHHELD_CREDIT,),
+    "cash_basis": (R.TAX_INPUT_PENDING, R.TAX_OUTPUT_PENDING),
     "inventory": (R.INVENTORY, R.INVENTORY_PURCHASED, R.INVENTORY_OPENING, R.COGS,
                   R.STOCK_GAIN, R.STOCK_SHRINKAGE),
     "landed_cost": (R.LANDED_FREIGHT, R.LANDED_INSURANCE, R.LANDED_DUTY, R.LANDED_IMPORT_VAT),
@@ -372,6 +399,7 @@ def account_label(account: Mapping | None) -> str:
     return code or name or ""
 
 
+_OPEN_DOCUMENT = ("/docs/{doc_id}", "compliance.open_document", "edit_documents")
 # A refusal resolved on one page: its key -> (that page, formatted with the refusal's params;
 # the catalog key naming the page; the permission the page needs to take the step).
 REFUSAL_FIXES = {
@@ -381,7 +409,26 @@ REFUSAL_FIXES = {
                                "manage_accounting"),
     "error.recon_period_changed": ("/accounting/reconcile/bank/{bank_id}?view=posted", "recon.view_completed",
                                    "manage_accounting"),
+    "tax.withholding_correction_first": (WITHHOLDING_CORRECTIONS_PATH, "page.withholding_corrections",
+                                         "manage_accounting"),
     "reconciliation.no_client_user": ("/settings/general?tab=users", "settings.tab_users", "manage_company_settings"),
+    **{f"exchange.err_{reason}": _OPEN_DOCUMENT
+       for reason in ("out_of_scope_mixed", "line_taxes", "shipping_taxes", "line_rate", "shipping_rate",
+                      "group_tax_rounding", "unexportable", "no_customer", "no_number", "no_issue_date")},
+    "exchange.err_no_seller": ("/settings/general?tab=company", "settings.tab_company", "manage_company_settings"),
+    "localization.err_calendar_unknown": ("/settings/sales?tab=numbering", "settings_sales.tab_numbering",
+                                          "manage_company_settings"),
+    **{f"compliance.issue_{reason}": fix for reasons, fix in (
+        (("obligation", "serializer", "not_checked", "transport"), ("/modules", "nav.modules", "manage_company_settings")),
+        (("permit", "startup_check", "branch_missing"),
+         (compliance.SETTINGS_PATH, "page.tax_compliance", "manage_company_settings")),
+        (("not_approved", "approved_version", "approved_package", "authorization"),
+         (compliance.APPROVAL_PATH, "page.tax_compliance_approval", "manage_company_settings")),
+        (("credential",), (compliance.CREDENTIALS_PATH, "page.tax_compliance_credentials", "manage_company_settings")),
+        (("snapshot", "legal_fields"), _OPEN_DOCUMENT),
+    ) for reason in reasons},
+    "item.attribute_not_in_category": ("/settings/inventory?tab=categories", "settings.tab_categories",
+                                       "manage_company_settings"),
 }
 # The settings of the company the current request acts in (get_auth_context): who holds a
 # fix page's permission there. Outside a request the registry's default grants answer.
@@ -426,6 +473,12 @@ def catalog_refusal(key: str, /, **params) -> dict:
     return refusal(key, message, **params)
 
 
+def refused(status: int, key: str, /, **params) -> HTTPException:
+    """The refusal ``key`` of the catalog with the way on: ``href`` and ``action`` (the link's
+    label key), or ``links`` (each {"label", "href"}), which the page shows beside the message."""
+    return HTTPException(status_code=status, detail=catalog_refusal(key, **params))
+
+
 def period_locked_refusal(lock_date: str | date) -> dict:
     """A date at or before the lock date refused, naming who can move the lock and where."""
     return catalog_refusal("error.period_locked", date=lock_date,
@@ -468,6 +521,33 @@ def refusal_detail(exc: Exception):
     return exc.args[0] if len(exc.args) == 1 and isinstance(exc.args[0], Text) else str(exc)
 
 
+def named_refusal(exc: Exception) -> dict | None:
+    """The keyed refusal with a way out (``fix``) that ``exc`` carries, else None: a condition
+    the person can clear (a period lock over the date, an account to set up). A place that
+    answers refusals with its own code passes this one through, so the person reads the real
+    reason and its way out; only an unnamed refusal falls back to that place's own code."""
+    detail = refusal_detail(exc)
+    return detail if isinstance(detail, dict) and detail.get("message_key") and detail.get("fix") else None
+
+
+@contextmanager
+def refusals_as(listed: type[KeyedRefusal]):
+    """A refusal raised inside becomes ``listed`` with its key (an unkeyed one under the
+    generic key, as written), so a sync lists it as a line each reader reads in their own
+    language instead of failing."""
+    from fastapi import HTTPException
+
+    from celerp.error_body import as_refusal, as_written
+
+    try:
+        yield
+    except (HTTPException, Refused) as exc:
+        detail = as_refusal(refusal_detail(exc))
+        if not (isinstance(detail, dict) and detail.get("message_key")):
+            detail = as_written(detail)
+        raise listed.of(detail) from exc
+
+
 def field_refusal(field: str, text) -> dict:
     """The refusal of one form ``field``: ``text`` (a t() text or a ``refusal``) as the
     refusal it reads as, plain text under the generic key, naming the field. A form refused
@@ -502,7 +582,10 @@ def target_problem(role: str, role_map: dict[str, str], account: dict | None) ->
     when it can.
 
     ``account`` is the chart row as {"code", "account_type", "is_active",
-    "has_children"}, or None when the company has no such account."""
+    "has_children", "foreign_bank"}, or None when the company has no such account. A role
+    other than the cash roles never takes a bank account kept in another currency than the
+    books' (``foreign_bank``): its automatic postings carry books-currency amounts only, so
+    the journal boundary would refuse each one with nothing the writer's form could change."""
     code = role_map.get(str(role))
     role = AccountRole(role)
     label = ROLE_LABELS[role]
@@ -520,6 +603,10 @@ def target_problem(role: str, role_map: dict[str, str], account: dict | None) ->
                        f"{label} is set to account {code}, of type {account.get('account_type')}; "
                        f"it must be of type {type_list(types)}.",
                        role=role.value, code=code, type=account.get("account_type"), types=sorted(types))
+    if account.get("foreign_bank") and role not in (R.CASH_AND_EQUIVALENTS, R.DEFAULT_DEPOSIT):
+        from celerp.services.journal_accounts import destination_refusal
+
+        return destination_refusal("foreign_bank", code, account, role=role.value)
     if role in POSTABLE_ROLES and account.get("has_children"):
         return refusal("posting.problem.header",
                        f"{label} is set to account {code}, a header account; choose an account under it.",

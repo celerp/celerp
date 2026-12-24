@@ -168,6 +168,21 @@ async def test_three_accounts_post_one_credit_per_account_for_the_exact_total(se
 
 
 @pytest.mark.asyncio
+async def test_half_cent_lots_move_the_value_their_account_carries(session, client, auth):
+    """Each lot is booked to its account at its rounded cost, so a merge moves the sum of
+    those rounded costs. Red before: the raw costs were summed and rounded once, so two
+    0.335 lots moved 0.67 of the 0.68 their account carries and left 0.01 behind."""
+    from gl_support import gl_totals
+    a = await _lot(client, auth, 600.0, sku="A")
+    await _remap(session, client, auth, "1131")
+    b1, b2 = await _lot(client, auth, 0.335, sku="B1"), await _lot(client, auth, 0.335, sku="B2")
+    carried = (await gl_totals(session, auth["company_id"]))["1131"]
+    out = await _merged(client, auth, [a, b1, b2])
+    assert out["inventory_reclassification"]["moves"][0]["amount"] == carried == 0.68
+    assert "1131" not in await gl_totals(session, auth["company_id"])
+
+
+@pytest.mark.asyncio
 async def test_a_partly_sold_lot_moves_only_the_value_it_still_carries(session, client, auth):
     a = await _lot(client, auth, 600.0, sku="A")
     await _remap(session, client, auth, "1131")

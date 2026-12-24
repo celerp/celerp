@@ -19,6 +19,7 @@ from celerp.importers.adapters.base import (
     Artifact,
     ArtifactSet,
     ArtifactSpec,
+    CURRENCY_QUESTION,
     DetectionResult,
     MappingQuestion,
     MigrationDecisions,
@@ -38,15 +39,12 @@ from celerp.importers.schema import (
     CoverageClass,
     ReconciliationExpectations,
 )
-from celerp.services import currencies
 from celerp.services.periods import FISCAL_YEAR_START_LABELS, FISCAL_YEAR_STARTS
 from ui.i18n import t
 
-FULL = MigrationDecisions(mode=CIFMode.FULL_HISTORY)
 DAMAGED = "migration.err_export_damaged"
 SOURCE_CURRENCY = "migration.err_source_currency"
 SOURCE_PRECISION = "migration.err_source_precision"
-CURRENCY_QUESTION = "currency"
 T = TypeVar("T")
 
 
@@ -93,6 +91,10 @@ class BookSourceAdapter:
         """What the user must decide about the set before it is imported; most sources ask nothing."""
         return ()
 
+    def _decided(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> tuple[Book, Ledger]:
+        """The set read with every decision an import needs made; most sources need none."""
+        return self._read(artifacts, decisions)
+
     def _read(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> tuple[Book, Ledger]:
         def read() -> tuple[Book, Ledger]:
             book = self._book(artifacts, decisions)
@@ -105,8 +107,9 @@ class BookSourceAdapter:
     def detect(self, artifacts: ArtifactSet) -> DetectionResult:
         return DetectionResult(self._guarded(lambda: self.matches(artifacts)))
 
-    def inspect(self, artifacts: ArtifactSet, company: str | None = None) -> SourceScan:
-        book, ledger = self._read(artifacts, FULL)
+    def inspect(self, artifacts: ArtifactSet, answers: dict[str, str] | None = None) -> SourceScan:
+        # A source that asks a question reads the file under the answers given so far.
+        book, ledger = self._read(artifacts, MigrationDecisions(CIFMode.FULL_HISTORY, mappings=dict(answers or {})))
         dated = sorted(j.date for j in book.journals)
         features = [name for name, present in (
             ("foreign_currency", any(book.is_foreign(c) for c in book.currencies)),
@@ -121,7 +124,7 @@ class BookSourceAdapter:
         )
 
     def build_manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> CIFImportManifest:
-        book, ledger = self._read(artifacts, decisions)
+        book, ledger = self._decided(artifacts, decisions)
         return self._guarded(lambda: self._manifest(artifacts, decisions, book, ledger))
 
     def _manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions, book: Book,
@@ -140,7 +143,7 @@ class BookSourceAdapter:
         )
 
     def source_expectations(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> ReconciliationExpectations:
-        book, ledger = self._read(artifacts, decisions)
+        book, ledger = self._decided(artifacts, decisions)
         return self._guarded(lambda: expectations_from(book, ledger))
 
     def read_attachment(self, artifacts: ArtifactSet, decisions: MigrationDecisions, key: str) -> bytes:
@@ -150,34 +153,30 @@ class BookSourceAdapter:
 
 class ChosenCurrencyAdapter(BookSourceAdapter):
     """A source whose file names no currency Celerp can rely on: the scan asks which currency the
-    books are kept in, nothing is built until it is answered, and every amount is checked against it."""
+    books are kept in, and the currency of each bank account the file leaves open; nothing is built
+    until every one is answered, and every amount is checked against its currency."""
     read_in: Callable[[Artifact, str | None], Book]  # the file's books in a currency, "" or None before one is chosen
     currency_refusal = SOURCE_CURRENCY
     precision_refusal = "migration.err_export_precision"  # the way out is choosing the currency the books are kept in
 
     def _book(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> Book:
+        """The books in the currency chosen for them, each open bank in the one chosen for it; before
+        the books' currency is chosen, in the one the file suggests, whose places decide nothing."""
         currency = decisions.mappings.get(CURRENCY_QUESTION)
         book = self.read_in(artifacts[0], currency)
+        steps.decide_banks(book, decisions.mappings)
         if currency:
             steps.check_precision(book, self.currency_refusal, self.precision_refusal)
         return book
 
     def _questions(self, book: Book) -> tuple[MappingQuestion, ...]:
-        return (MappingQuestion(CURRENCY_QUESTION, t("migration.sage50_currency_source"), "",
-                                t("migration.sage50_currency_question"), currencies.CURRENCIES, book.base or None),)
+        return (steps.currency_question(book.base or None), *steps.bank_questions(book))
 
-    @staticmethod
-    def _chosen(decisions: MigrationDecisions) -> None:
-        if not decisions.mappings.get(CURRENCY_QUESTION):
-            raise ScanError(t("migration.err_answer_missing", question=t("migration.sage50_currency_question")))
-
-    def build_manifest(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> CIFImportManifest:
-        self._chosen(decisions)
-        return super().build_manifest(artifacts, decisions)
-
-    def source_expectations(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> ReconciliationExpectations:
-        self._chosen(decisions)
-        return super().source_expectations(artifacts, decisions)
+    def _decided(self, artifacts: ArtifactSet, decisions: MigrationDecisions) -> tuple[Book, Ledger]:
+        steps.chosen_currency(decisions)
+        book, ledger = self._read(artifacts, decisions)
+        steps.require_decided_banks(book)
+        return book, ledger
 
 
 class XeroAdapter(BookSourceAdapter):
@@ -227,10 +226,14 @@ class XeroAdapter(BookSourceAdapter):
         return sorted(rows, key=lambda r: r.source_type)
 
 
-class QuickBooksOnlineAdapter(BookSourceAdapter):
+class QuickBooksOnlineAdapter(ChosenCurrencyAdapter):
     key = qbo.SOURCE_SYSTEM
     display_name = qbo.SOURCE_NAME
     accepts_key = "migration.qbo_accepts"
-    read = staticmethod(qbo.read_qbo)
+    currency_refusal = BookSourceAdapter.currency_refusal  # a code in an export: export it again, or ask
     matches = staticmethod(qbo.matches)
     artifact_specs = (ArtifactSpec("export_zip", "QuickBooks Online export", (".zip",), files.LIMITS.file_bytes),)
+
+    @staticmethod
+    def read_in(artifact: Artifact, currency: str | None) -> Book:
+        return qbo.read_qbo([artifact], currency)

@@ -31,7 +31,7 @@ import mimetypes
 import uuid
 from collections.abc import Iterable
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 import httpx
 from fastapi import HTTPException
@@ -62,7 +62,7 @@ from celerp.services.attachments import FILE_ATTACHED_EVENTS, attach_file, store
 from celerp.services.company_handoff_sender import cloud_json
 from celerp.services.company_lock import hold_company, lock_company
 from celerp.services.migration_core_sink import stage_file_cleanup
-from celerp.services.money import round_money
+from celerp.services.money import round_money, to_decimal
 from celerp.services.migrations import _close_at_relay_again, _try_xact_lock, run_cleanup_task
 from ui.i18n import refusal_text, t
 
@@ -562,10 +562,8 @@ def _xero_date(doc: dict) -> str | None:
 
 
 def _total(value, currency: str) -> Decimal | None:
-    try:
-        return round_money(Decimal(str(value)), currency) if value is not None and currency else None
-    except (InvalidOperation, ValueError):
-        return None
+    amount = to_decimal(value, tolerant=True) if currency else None
+    return None if amount is None else round_money(amount, currency)
 
 
 def differences(doc: dict, imported: dict) -> list[str]:

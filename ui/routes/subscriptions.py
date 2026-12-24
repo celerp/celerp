@@ -16,6 +16,7 @@ import logging
 from collections.abc import Callable
 import math
 import unicodedata
+import uuid
 from urllib.parse import urlencode, urlsplit
 
 from fasthtml.common import *
@@ -28,16 +29,20 @@ from celerp.output.document_context import prepare_document_output
 from celerp.services.record_quantities import template_label
 from celerp.accounting_roles import RECOGNIZE_FIELD
 from celerp.services.business_time import business_today
-from celerp_subscriptions.billing import ENDED, amendments_of, bills, doc_kind, lines_on, send_written
+from celerp.tax_regimes import tax_day
+from celerp_subscriptions.billing import (CELERP, ENDED, MOVING, OWNERS, REFUSED, amendments_of, bills, decision_shown, doc_kind,
+                                         lines_on, ownership, send_written)
 from celerp_subscriptions.periods import BILLED, COLLECT_MODE, UNRESOLVED, shown
 from celerp_subscriptions.summary import NEEDS_YOU, SUMMARY_WINDOW
 from ui.components.activity import change_text, format_timestamp, register_fields
 from ui.components.icons import import_icon
+from ui.components.preview_confirm import FORM_ATTRS, PREVIEW_ATTRS, binding_input, confirmed_binding, BINDING
 from ui.components.operation_key import FIELD, operation_key_vals, operation_key_input, required_operation_key, submitted_operation_key
 from ui.api_client import APIError, error_message
-from ui.components.shell import base_shell, module_active, page_header, toast_header
+from ui.components.list_page import filter_field, filter_panel, list_page_header
+from ui.components.shell import base_shell, module_active, page_header, refusal_fix, toast_header
 from ui.components.table import (EMPTY, breadcrumbs, display_enum, select_all_th, empty_state_cta, fmt_money, pagination, per_page_value,
-                                 search_bar, searchable_select, status_cards)
+                                 NUM, search_bar, searchable_select, search_results, status_cards)
 from ui.config import get_token as _token, get_role as _get_role
 from ui.routes.action_answers import _done, _redrawn, _refused, _refused_redrawn
 from ui.routes.documents import _action_error, persist_then_post
@@ -48,6 +53,9 @@ from ui.components.module_off import can_open
 from celerp.services.permissions import role_has_permission
 from ui.i18n import refusal_text, sentence, t
 from ui.components.encode import as_js, html_response, safe_url, to_markup
+from celerp.services.money import CURRENCY
+from celerp.services.payments import STRIPE
+from ui.routes.help import LOGIN
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +64,9 @@ _PER_PAGE = 50
 
 # How a send from the page reads after it, by billing.send_status: the toast it answers with.
 _SEND_TOAST = {"sent": "success", "failed": "error"}
+# A billing-owner confirm refused for what changed since its preview: the page shows the new
+# preview to confirm again (under a new request key).
+_REPREVIEW = frozenset({"subscriptions.err_takeover_preview_differs", "subscriptions.err_stripe_change_not_applied"})
 
 
 def _send_button(url: str, send: str | None, again: bool, attempt: int, **vals) -> FT:
@@ -80,12 +91,13 @@ _STATUS_CSS = {
 
 # Billing actions carry the operation key as the request key, so a repeated click bills once.
 _BILLING_ACTIONS = ("generate-due", "bill-early")
-# The schedule fields the detail page edits, each with how its submitted text is read.
-_SCHEDULE_EDITS = {"frequency": str, "anchor_date": str, "trial_end": str, "custom_interval_days": int, "billing_timing": str,
+# The schedule fields the detail page edits, each with how its submitted text is read (a count of
+# days or periods as a whole count, api.typed_count).
+_SCHEDULE_EDITS = {"frequency": str, "anchor_date": str, "trial_end": str, "custom_interval_days": api.typed_count, "billing_timing": str,
                    "term_start": str, "term_end": str, "cancel_at_period_end": lambda v: v == "true",
-                   "generation_mode": str, "auto_send": lambda v: v == "true", "catchup_periods": int,
+                   "generation_mode": str, "auto_send": lambda v: v == "true", "catchup_periods": api.typed_count,
                    RECOGNIZE_FIELD: lambda v: v == "true", "kind": str, "beneficiary_contact_id": str,
-                   "grace_days": int}
+                   "grace_days": api.typed_count}
 # What a schedule value that does not read as its type is told.
 _FIELD_ERRORS = {"custom_interval_days": "subscriptions.err_custom_days",
                  "catchup_periods": "subscriptions.err_catchup_window",
@@ -235,6 +247,26 @@ def _amendments_change(c: dict) -> str | None:
                      for a in c.get("new") or [] if isinstance(a, dict) and a not in old) or None
 
 
+def _owner_until(record: dict) -> str | None:
+    """The day Celerp bills from under a settled billing_owner record, or the one it billed from
+    before a move back to Stripe; None when Stripe billed."""
+    if record.get("owner") == CELERP or (record.get("owner") == MOVING and record.get("to") == STRIPE):
+        return record.get("until")
+    return None
+
+
+def _billing_owner_line(change: dict) -> str:
+    """The history line of a change of who bills (billing.ownership): asked of Stripe, Stripe left
+    it as it was, or the day Stripe bills until, set or dropped."""
+    old, new = change.get("old") or {}, change.get("new") or {}
+    if new.get("owner") == MOVING:
+        return t("subscriptions.billing_change_started")
+    if old.get("owner") == MOVING and new.get("owner") != old.get("to"):
+        return t("subscriptions.billing_change_unchanged")
+    after = new.get("until") if new.get("owner") == CELERP else None
+    return change_text(t("subscriptions.stripe_bills_until"), _owner_until(old), after)
+
+
 register_fields({
     **{f: (_FIELD_TEXT[f][0], _term_change(f)) for f in _FIELD_TEXT},
     "amendments": ("subscriptions.quantities_heading", _amendments_change),
@@ -244,6 +276,11 @@ register_fields({
     "billing_failure": ("subscriptions.notice_billing_failed_title", _billing_failure_change),
     "history_review": _counted("subscriptions.history_heading"),
     "history_set_aside": _counted("subscriptions.history_set_aside"),
+    # Stripe billed past that day and then stopped: the day it stopped, recorded once by the sync.
+    "stripe_ended": ("subscriptions.stripe_billed_until",
+                     lambda c: change_text(t("subscriptions.stripe_billed_until"), c.get("old"), c.get("new"))),
+    # Who bills: a change asked of Stripe, Stripe leaving it as it was, or the day Stripe bills until.
+    "billing_owner": ("subscriptions.billing_change", _billing_owner_line),
     "resume_restarts": None,
     "released_bills": None,
 })
@@ -412,7 +449,7 @@ def _schedule_section(entity_id: str, sub: dict) -> FT:
     which refuses one that would move a period already billed or skipped; the answer draws
     every element showing the schedule again (_schedule_views)."""
     base = f"/subscriptions/{entity_id}/schedule"
-    attrs = {**_SCHEDULE_CONTROL, "cls": "form-input form-input--inline"}
+    attrs = {**_SCHEDULE_CONTROL, "cls": "form-input form-input--sm"}
     freq = shown("frequency", sub.get("frequency"))
     interval = str(sub.get("custom_interval_days") or "")
     timing = shown("billing_timing", sub.get("billing_timing"))
@@ -435,7 +472,7 @@ def _schedule_section(entity_id: str, sub: dict) -> FT:
                          **{**attrs, "hx_trigger": "change[this.value!=='custom' || this.dataset.days]"})),
             Label(_label("custom_interval_days"),
                   Input(type="number", name="value", value=interval, min="1", hx_patch=f"{base}/custom_interval_days",
-                        style="width:80px", **attrs),
+                        **{**attrs, "cls": attrs["cls"] + " form-input--width-xs"}),
                   id="sub-custom-days", style="" if freq == "custom" else "display:none"),
             _date("anchor_date"),
             _date("trial_end"),
@@ -472,7 +509,7 @@ def _kind_row(base: str, sub: dict, attrs: dict) -> FT:
                                 hx_patch=f"{base}/beneficiary_contact_id", **_SCHEDULE_CONTROL)),
         Label(_label("grace_days"),
               Input(type="number", name="value", value=str(shown("grace_days", sub.get("grace_days"))), min="0",
-                    hx_patch=f"{base}/grace_days", style="width:80px", **attrs)),
+                    hx_patch=f"{base}/grace_days", **{**attrs, "cls": attrs["cls"] + " form-input--width-xs"})),
         style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center", cls="mt-sm",
     )
 
@@ -652,8 +689,8 @@ def _period_actions(entity_id: str, row: dict) -> FT:
     if state == "unresolved":
         return A(t("subscriptions.review_open"), href=f"/subscriptions/{entity_id}#history-review")
     return Form(
-        Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--inline",
-              style="width:160px", required=True),
+        Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--sm form-input--width-md",
+              required=True),
         Button(t("btn.skip"), type="submit", cls="btn btn--secondary btn--sm"),
         hx_post=f"{base}/skip", hx_swap="none", style="display:flex;gap:.25rem",
     )
@@ -722,7 +759,7 @@ def _list_banners(catch_up: list[dict], summary: dict) -> list:
 
 
 def _sub_amount(sub: dict) -> FT:
-    return Td(fmt_money(float(sub.get("total") or 0), sub.get("currency")), cls="cell--number")
+    return Td(fmt_money(sub.get("total") or 0, sub.get("currency")), cls="cell--number")
 
 
 def _period_text(p: dict) -> str:
@@ -886,8 +923,7 @@ def _catch_up_card(items: list[dict], subs: dict[str, dict], results: list[dict]
                   Tbody(*rows)),
             Div(Button(t("subscriptions.catchup_bill"), type="submit", cls="btn btn--primary btn--sm",
                        hx_post="/subscriptions/catch-up/run"),
-                Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--inline",
-                      style="width:200px"),
+                Input(type="text", name="reason", placeholder=t("label.reason"), cls="form-input form-input--sm form-input--width-lg"),
                 Button(t("subscriptions.catchup_skip"), type="submit", cls="btn btn--secondary btn--sm",
                        hx_post="/subscriptions/catch-up/skip"),
                 cls="form-actions"),
@@ -905,7 +941,7 @@ def _summary_table(rows: list[dict], subs: dict[str, dict]) -> FT:
     """What ran unattended, newest first, each row linked to its agreement and document;
     an email not sent offers Send, Retry or Send again beside what happened to it, and a failed
     bill Generate due, so the action is in view without scrolling. A failure the email settings
-    fix links to that page."""
+    fix links to that page, and a refusal with a way out (a period lock) to the page that clears it."""
     def _row(r: dict) -> FT:
         eid = r["entity_id"]
         doc = A(r.get("ref_id") or r["doc_id"], href=f"/docs/{r['doc_id']}") if r.get("doc_id") else "--"
@@ -915,8 +951,10 @@ def _summary_table(rows: list[dict], subs: dict[str, dict]) -> FT:
             fields = {"period_index": r["period_index"]} if r.get("period_index") is not None else {}
             retry = Button(t("btn.generate_due"), cls="btn btn--secondary btn--sm", hx_swap="none",
                            hx_post=f"/subscriptions/{eid}/generate-due", hx_vals=operation_key_vals(**fields))
+        way_out = refusal_fix(r.get("refusal"))
         fix = (A(t("doc.send_relay_error_link"), href="/settings/cloud")
-               if r.get("error_key") in _FIXED_IN_WEB_ACCESS else "")
+               if r.get("error_key") in _FIXED_IN_WEB_ACCESS else
+               A(way_out["label"], href=safe_url(way_out["href"])) if way_out else "")
         return Tr(Td(format_timestamp(r.get("at") or "") or "--"),
                   Td(A(template_label(subs.get(eid) or {}, eid), href=f"/subscriptions/{eid}")),
                   _sentence_cell(r.get("message") or "", " " if fix else "", fix,
@@ -955,7 +993,7 @@ def _billing_section(entity_id: str, sub: dict, defers: bool) -> FT:
     automatic mode names when it was authorized, or in its place that it does not run because
     the authorization lapsed and how to authorize it again; setting it back to manual undoes it."""
     base = f"/subscriptions/{entity_id}/schedule"
-    attrs = {**_SCHEDULE_CONTROL, "cls": "form-input form-input--inline"}
+    attrs = {**_SCHEDULE_CONTROL, "cls": "form-input form-input--sm"}
     mode = shown("generation_mode", sub.get("generation_mode"))
     consents = sub.get("consents") or {}
     automation = sub["automation"]
@@ -964,6 +1002,7 @@ def _billing_section(entity_id: str, sub: dict, defers: bool) -> FT:
     modes = (*_MODES, COLLECT_MODE) if offered or mode == COLLECT_MODE else _MODES
     return Div(
         H3(t("subscriptions.billing_heading")),
+        _owner_section(entity_id, sub),
         Div(
             Label(_label("generation_mode"),
                   Select(*[Option(_value_text("generation_mode", m), value=m, selected=(m == mode)) for m in modes],
@@ -971,7 +1010,7 @@ def _billing_section(entity_id: str, sub: dict, defers: bool) -> FT:
             _yes_no_control(base, "auto_send", bool(sub.get("auto_send")), attrs),
             Label(_label("catchup_periods"),
                   Input(type="number", name="value", min="0", max="12", value=str(shown("catchup_periods", sub.get("catchup_periods"))),
-                        hx_patch=f"{base}/catchup_periods", style="width:80px", **attrs),
+                        hx_patch=f"{base}/catchup_periods", **{**attrs, "cls": attrs["cls"] + " form-input--width-xs"}),
                   title=t("subscriptions.catchup_window_title")),
             _yes_no_control(base, RECOGNIZE_FIELD, bool(sub.get(RECOGNIZE_FIELD)), attrs) if defers else "",
             style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center",
@@ -981,6 +1020,116 @@ def _billing_section(entity_id: str, sub: dict, defers: bool) -> FT:
           for c in _CONSENTS if (consents.get(c) or {}).get("at")],
         _collection_card(entity_id, sub["collection_view"]) if offered else "",
         id="sub-billing", cls="mt-lg",
+    )
+
+
+def _owner_section(entity_id: str, sub: dict) -> FT | str:
+    """Who bills an agreement imported from Stripe: Stripe, with Bill from Celerp instead, or
+    Stripe until the day Celerp takes over, with Keep billing in Stripe. Each opens the
+    preview of the change in #sub-billing-owner; the server refuses a hand back after that day.
+    While a change of who bills is being settled with Stripe, that (_moving_section)."""
+    owned = ownership(sub)
+    if owned.owner is None:
+        return ""
+    if owned.owner == MOVING:
+        return _moving_section(entity_id, owned.move)
+    if owned.owner == CELERP:
+        said = sentence("subscriptions.billed_by_stripe_until", date=owned.until.isoformat())
+        owner, label = STRIPE, "subscriptions.btn_keep_billing_in_stripe"
+    else:
+        said, owner, label = t("subscriptions.billed_by_stripe"), CELERP, "subscriptions.btn_bill_from_celerp"
+    return Div(
+        Div(P(said), Button(t(label), type="button", cls="btn btn--secondary btn--sm",
+                            hx_get=f"/subscriptions/{entity_id}/billing-owner/panel?{urlencode({'owner': owner})}",
+                            hx_target="#sub-billing-owner", hx_swap="innerHTML"),
+            style="display:flex;gap:1rem;align-items:center"),
+        Div(id="sub-billing-owner"),
+    )
+
+
+def _moving_section(entity_id: str, move: dict) -> FT:
+    """A change of who bills still being confirmed with Stripe, with Check with Stripe again; once
+    Stripe refused to be asked, that refusal and its way out, and Stripe bills it / Celerp bills
+    it, each opening its confirm (_decide_panel) in #sub-billing-owner."""
+    base = f"/subscriptions/{entity_id}/billing-owner"
+    refused = move.get(REFUSED)
+    said = sentence("subscriptions.billing_owner_refused", reason=sentence(refused["key"], **refused["params"])) \
+        if refused else t("subscriptions.billing_owner_moving")
+    buttons = [Button(t("subscriptions.btn_check_with_stripe"), type="button", cls="btn btn--secondary btn--sm",
+                      hx_post=f"{base}/settle", hx_target="#sub-billing-owner", hx_swap="innerHTML")]
+    if refused:
+        buttons += [Button(t(f"subscriptions.btn_{owner}_bills_it"), type="button", cls="btn btn--secondary btn--sm",
+                           hx_get=f"{base}/decide?{urlencode({'owner': owner, 'date': move['until'], 'shown': decision_shown(move)})}",
+                           hx_target="#sub-billing-owner", hx_swap="innerHTML")
+                    for owner in OWNERS]
+    return Div(Div(P(said), *buttons, style="display:flex;gap:1rem;align-items:center;flex-wrap:wrap"),
+               Div(id="sub-billing-owner"))
+
+
+def _decide_panel(entity_id: str, owner: str, day: str, shown: str) -> FT:
+    """Stripe bills it / Celerp bills it, confirmed: what to check in Stripe first, then Confirm
+    or Back. The confirm carries the change it was ``shown`` for (billing.decision_shown)."""
+    return Form(
+        Input(type="hidden", name="decided", value=owner),
+        Input(type="hidden", name="shown", value=shown),
+        P(sentence(f"subscriptions.billing_owner_decide_{owner}", date=day)),
+        Div(Button(t("btn.confirm"), type="submit", cls="btn btn--primary btn--sm"),
+            Button(t("btn.back"), type="button", cls="btn btn--ghost btn--sm",
+                   onclick="document.getElementById('sub-billing-owner').replaceChildren()"),
+            cls="form-actions"),
+        hx_post=f"/subscriptions/{entity_id}/billing-owner/settle", hx_target="#sub-billing-owner",
+        hx_swap="innerHTML", cls="settings-card", **FORM_ATTRS,
+    )
+
+
+def _owner_preview(preview: dict) -> list:
+    """What confirming the change writes: handing back (keeping a cancellation Stripe held), the
+    end Stripe already holds when Celerp makes no bill, or the day Celerp bills from with the
+    period, lines with their prices and amounts, tax and total of the first bill it makes; then
+    the preview's binding."""
+    if preview["owner"] == STRIPE:
+        shown = [P(t("subscriptions.hand_back_preview_cancelled") if preview["stripe_cancel"]
+                   else t("subscriptions.hand_back_preview"))]
+    elif preview["first_period"] is None:
+        shown = [P(sentence("subscriptions.takeover_preview_ends", date=preview["terms"]["ends"]))]
+    else:
+        first, currency = preview["first_period"], preview[CURRENCY]
+
+        def money(value) -> str:
+            return fmt_money(value, currency) if value is not None else EMPTY
+
+        shown = [P(sentence("subscriptions.takeover_preview", date=preview["stop_date"])),
+                 P(sentence("subscriptions.takeover_first_period", start=first["start"], end=first["end"])),
+                 _data_table(Thead(Tr(Th(t("th.description")), Th(t("th.quantity"), cls=NUM),
+                                      Th(t("th.unit_price"), cls=NUM), Th(t("th.total"), cls=NUM))),
+                             Tbody(*[Tr(_sentence_cell(li.get("description") or EMPTY), Td(_quantity_text(li.get("quantity")), cls=NUM),
+                                        Td(money(li.get("unit_price")), cls=NUM), Td(money(li.get("amount")), cls=NUM))
+                                     for li in preview["lines"]])),
+                 P(sentence("subscriptions.takeover_tax", tax=money(preview.get("tax")))),
+                 P(sentence("subscriptions.takeover_total", total=money(preview.get("total"))))]
+    return [*shown, *binding_input(preview)]
+
+
+def _owner_panel(entity_id: str, preview: dict) -> FT:
+    """The change of who bills, previewed: the mode Celerp bills in when taking over, the
+    preview (asked again on any change), and Confirm, enabled by a preview of what is chosen."""
+    base = f"/subscriptions/{entity_id}/billing-owner"
+    owner, mode = preview["owner"], preview.get("mode")
+    return Form(
+        Input(type="hidden", name="owner", value=owner),
+        Label(_label("generation_mode"),
+              Select(*[Option(_value_text("generation_mode", m), value=m, selected=(m == mode)) for m in _MODES],
+                     name="mode", cls="form-input form-input--sm")) if owner == CELERP else "",
+        Div(*_owner_preview(preview), id="sub-owner-preview", hx_get=f"{base}/preview",
+            hx_include="closest form", hx_trigger="change from:closest form", **PREVIEW_ATTRS),
+        operation_key_input(),
+        Div(Button(t("btn.confirm"), type="submit", cls="btn btn--primary btn--sm"),
+            Button(t("btn.back"), type="button", cls="btn btn--ghost btn--sm",
+                   onclick="document.getElementById('sub-billing-owner').replaceChildren()"),
+            cls="form-actions"),
+        hx_post=base, hx_target="#sub-billing-owner", hx_swap="innerHTML", cls="settings-card",
+        # The preview inside swaps its own answer in; the form's target and swap are Confirm's alone.
+        hx_disinherit="hx-swap hx-target", **FORM_ATTRS,
     )
 
 
@@ -1054,7 +1203,7 @@ def _quantities_section(entity_id: str, sub: dict, today, doc_refs: dict[str, st
         qty = _quantity_text(li.get("quantity"))
         return Tr(Td(li.get("description") or EMPTY), Td(qty, cls="cell--number"),
                   Td(Input(type="number", value=qty, min="0", step="any", data_line=li["line_id"],
-                           cls="form-input form-input--inline amend-qty", style="width:90px"), cls="cell--number"))
+                           cls="form-input form-input--sm form-input--width-sm amend-qty"), cls="cell--number"))
 
     def _change_row(a: dict) -> FT:
         shown_lines = ", ".join(f"{by_id.get(li.get('line_id'), li.get('description') or EMPTY)}: "
@@ -1074,7 +1223,7 @@ def _quantities_section(entity_id: str, sub: dict, today, doc_refs: dict[str, st
                         Tbody(*[_line_row(li) for li in lines])),
             Div(Label(t("subscriptions.amend_effective"),
                       Input(type="date", name="effective", value=today.isoformat(), required=True,
-                            cls="form-input form-input--inline")),
+                            cls="form-input form-input--sm")),
                 Button(t("btn.change_quantities"), type="submit", cls="btn btn--primary btn--sm"),
                 cls="form-actions"),
             Script(_QUANTITIES_JS),
@@ -1249,7 +1398,7 @@ def _subscriber_form(plans: list[dict], state: dict) -> FT:
                 "plan_id", [(p.get("id") or p.get("entity_id", ""), p.get("name") or p.get("sku") or "") for p in plans],
                 aria_label=t("subscriptions.plan"))),
             label("subscriptions.seats", Input(type="number", name="seats", value="1", min="1", step="1",
-                                               cls="form-input", style="width:80px")),
+                                               cls="form-input form-input--width-xs")),
             label("subscriptions.trial_end", Input(type="date", name="trial_end", cls="form-input")),
             Button(t("page.new_subscriber"), type="submit", cls="btn btn--primary"),
             style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-end",
@@ -1410,7 +1559,7 @@ def _not_converted(data: dict) -> list[FT]:
 
 def _definitions() -> FT:
     return Div(H3(t("subscriptions.definitions_heading")),
-               *[P(t(f"subscriptions.{k}"), cls="text-muted") for k in _DEFINITIONS])
+               *[P(t(f"subscriptions.{k}"), cls="text-muted") for k in _DEFINITIONS], id="sub-definitions")
 
 
 def _revenue_body(data: dict, *, filtered: bool) -> list[FT]:
@@ -1480,7 +1629,7 @@ def setup_routes(app) -> None:
         if not token:
             return ""
         try:
-            sub = await api.get_subscription(token, entity_id)
+            sub = await api.get_doc(token, entity_id)
             doc = await api.get_doc(token, doc_id)
             k = (sub.get("released_bills") or {}).get(doc_id)
             entry = ((sub.get("periods") or {}).get(str(k)) or {}) if k is not None else {}
@@ -1575,9 +1724,8 @@ def setup_routes(app) -> None:
         content = Div(
             page_header(title,
                         Button(t("subscriptions.summary_ack"), hx_post="/subscriptions/summary/ack", hx_swap="none",
-                               hx_vals={"keys": json.dumps([r["key"] for r in rows if r.get("key")])},
-                               cls="btn btn--primary") if rows and not all else "",
-                        toggle),
+                                   hx_vals={"keys": json.dumps([r["key"] for r in rows if r.get("key")])},
+                                   cls="btn btn--primary") if rows and not all else "", toggle),
             P(t("subscriptions.summary_counts", generated=counts.get("generated", 0), sent=counts.get("sent", 0),
                 failed=_to_check(counts)), " ", t("subscriptions.summary_window", days=SUMMARY_WINDOW.days),
               cls="text-muted"),
@@ -1643,13 +1791,18 @@ def setup_routes(app) -> None:
         can_import = await _check_permission(request, "import_export_data") is None
         catch_up, summary, banner_errors = await _held_and_unread(token)
         search_url = "/subscriptions/search?" + urlencode({k: v for k, v in {
-            "direction": direction, "status": status, "review": "1" if review else "", "kind": kind}.items() if v})
+            "direction": direction, "status": status, "review": "1" if review else "", "kind": kind, "per_page": request.query_params.get("per_page")}.items() if v})
 
+        reset_params = {"direction": direction}
+        if status:
+            reset_params["status"] = status
+        if review:
+            reset_params["review"] = "1"
+        search = search_bar(placeholder=t("subscriptions.search_placeholder"), target="#sub-table",
+                            url=search_url, value=q)
         content = Div(
-            page_header(
+            list_page_header(
                 title,
-                search_bar(placeholder=t("subscriptions.search_placeholder"), target="#sub-table",
-                           url=search_url, label=t(f"subscriptions.search_{side}")),
                 _new_button(state, "btn btn--primary"),
                 Button(t("btn.generate_all_due"), hx_get=f"/subscriptions/due?direction={direction}",
                        hx_target="#sub-due-panel", hx_swap="innerHTML", cls="btn btn--secondary"),
@@ -1658,6 +1811,10 @@ def setup_routes(app) -> None:
                 (A(t("settings_sales.tab_numbering"), href=safe_url(f"{path}?tab=numbering&direction={side}"),
                    cls="btn btn--secondary") if can_number else ""),
             ),
+            filter_panel(path, filter_field(t(f"subscriptions.search_{side}"), search,
+                                            field_id="search-input", wide=True),
+                         reset_href=f"{path}?{urlencode(reset_params)}",
+                         panel_id="subscription-filters"),
             *_list_banners(catch_up, summary),
             *[Div(error, cls="flash flash--warning") for error in banner_errors],
             _review_banner(all_items, state),
@@ -1667,7 +1824,7 @@ def setup_routes(app) -> None:
             cards,
             table,
             pagination(page, total, per_page, path, extra),
-            cls="page-content",
+            cls="page-content list-page",
         )
         return await base_shell(content, title=title, request=request, nav_active=nav_key)
 
@@ -1747,8 +1904,8 @@ def setup_routes(app) -> None:
         title = t("nav.members")
         content = Div(
             page_header(title, Button(t("page.new_membership"),
-                                      hx_post="/subscriptions/new?direction=sales&kind=membership",
-                                      hx_swap="none", cls="btn btn--primary")),
+                                          hx_post="/subscriptions/new?direction=sales&kind=membership",
+                                          hx_swap="none", cls="btn btn--primary")),
             P(t("subscriptions.members_intro"), cls="text-muted"),
             _members_table(rows),
             cls="page-content",
@@ -1768,7 +1925,9 @@ def setup_routes(app) -> None:
         except APIError as exc:
             api.raise_if_signed_out(exc)
             return Div(error_message(exc), id="sub-table", cls="flash flash--warning")
-        return _sub_table(_listed(items, state), state, bool(items))
+        _, table, _ = _list_views(items, state)
+        params = {k: v for k, v in request.query_params.items() if k != "kind"}
+        return search_results(table, _LIST_PATHS[state["kind"]] + "?" + urlencode(params))
 
     # --- Create blank draft → redirect to detail ---
 
@@ -1787,7 +1946,7 @@ def setup_routes(app) -> None:
                 draft = await _subscriber_draft(token, await request.form())
                 if isinstance(draft, str):
                     return _action_error(draft)
-            result = await api.create_subscription(token, {"doc_type": doc_type, "frequency": "monthly",
+            result = await api.create_doc(token, {"doc_type": doc_type, "frequency": "monthly",
                                                            **({"kind": kind} if kind else {}), **draft})
         except APIError as e:
             return _refused(e)
@@ -1804,7 +1963,7 @@ def setup_routes(app) -> None:
             return RedirectResponse("/login", status_code=302)
 
         try:
-            doc = await api.get_subscription(token, entity_id)
+            doc = await api.get_doc(token, entity_id)
         except APIError as exc:
             if exc.status == 404:
                 return RedirectResponse("/subscriptions", status_code=302)
@@ -1835,14 +1994,14 @@ def setup_routes(app) -> None:
         except Exception:
             pass
 
+        co = await _get_company(token)
+        tz = co.get("timezone") or "UTC"
         company_taxes: list = []
         try:
-            company_taxes = await api.get_document_taxes(token, doc_type)
+            company_taxes = await api.get_document_taxes(token, doc_type, tax_day(None, tz))
         except Exception:
             pass
 
-        co = await _get_company(token)
-        tz = co.get("timezone") or "UTC"
         company_currency = co.get("currency") or "USD"
         co_settings: dict = co.get("settings") or {}
         co_connectors: set[str] = set()
@@ -1965,6 +2124,86 @@ def setup_routes(app) -> None:
         return await _redrawn(draw, lambda: Div(H4(t("subscriptions.collection_heading")), _setup_link_text(link),
                                                 id="sub-collection", cls="mt-md"), said=said)
 
+    async def _owner_dry_run(token: str, entity_id: str, params) -> dict:
+        owner = str(params.get("owner") or CELERP)
+        body = {"owner": owner, "mode": str(params.get("mode") or _MODES[0]) if owner == CELERP else None,
+                "request_key": str(uuid.uuid4()), "dry_run": True}
+        return await api.subscription_billing_owner(token, entity_id, body)
+
+    @app.get("/subscriptions/{entity_id}/billing-owner/panel")
+    async def subscription_owner_panel(request: Request, entity_id: str):
+        token = _token(request)
+        if not token:
+            return Response(status_code=401, headers={"HX-Redirect": LOGIN})
+        try:
+            return _owner_panel(entity_id, await _owner_dry_run(token, entity_id, request.query_params))
+        except APIError as e:
+            return _refused(e)
+
+    @app.get("/subscriptions/{entity_id}/billing-owner/preview")
+    async def subscription_owner_preview(request: Request, entity_id: str):
+        token = _token(request)
+        if not token:
+            return Response(status_code=401, headers={"HX-Redirect": LOGIN})
+        try:
+            return tuple(_owner_preview(await _owner_dry_run(token, entity_id, request.query_params)))
+        except APIError as e:
+            return _refused(e)
+
+    @app.get("/subscriptions/{entity_id}/billing-owner/decide")
+    async def subscription_owner_decide(request: Request, entity_id: str):
+        if not _token(request):
+            return Response(status_code=401, headers={"HX-Redirect": LOGIN})
+        owner = request.query_params.get("owner")
+        if owner not in OWNERS:
+            return Response(status_code=404)
+        return _decide_panel(entity_id, owner, request.query_params.get("date") or EMPTY,
+                             request.query_params.get("shown") or "")
+
+    @app.post("/subscriptions/{entity_id}/billing-owner/settle")
+    async def subscription_owner_settle(request: Request, entity_id: str):
+        token = _token(request)
+        if not token:
+            return Response(status_code=401, headers={"HX-Redirect": LOGIN})
+        form = await request.form()
+        try:
+            done = await api.subscription_billing_owner_settle(
+                token, entity_id, {"decided": str(form.get("decided") or "") or None,
+                                   "shown": str(form.get("shown") or "") or None})
+        except APIError as e:
+            return _refused(e)
+        if done["owner"] == CELERP:
+            return _done(f"/subscriptions/{entity_id}", sentence("subscriptions.takeover_done", date=done["stripe_until"]))
+        return _done(f"/subscriptions/{entity_id}", t("subscriptions.hand_back_done"))
+
+    @app.post("/subscriptions/{entity_id}/billing-owner")
+    async def subscription_owner_confirm(request: Request, entity_id: str):
+        token = _token(request)
+        if not token:
+            return Response(status_code=401, headers={"HX-Redirect": LOGIN})
+        form = await request.form()
+        owner = str(form.get("owner") or "")
+        try:
+            binding = confirmed_binding(form, t("subscriptions.err_takeover_preview_missing"))
+        except ValueError as e:
+            return _action_error(str(e))
+        body = {"owner": owner, "mode": str(form.get("mode") or "") or None, BINDING: binding,
+                "request_key": required_operation_key(form)}
+        try:
+            done = await api.subscription_billing_owner(token, entity_id, body)
+        except APIError as e:
+            if e.status != 409 or (e.data if isinstance(e.data, dict) else {}).get("message_key") not in _REPREVIEW:
+                return _refused(e)
+
+            async def moved():
+                # What Stripe and the agreement hold now: the new preview, to confirm again.
+                return Div(_owner_panel(entity_id, await _owner_dry_run(token, entity_id, form)),
+                           id="sub-billing-owner", hx_swap_oob="true")
+            return await _refused_redrawn(e, moved)
+        if done["owner"] == CELERP:
+            return _done(f"/subscriptions/{entity_id}", sentence("subscriptions.takeover_done", date=done["stripe_until"]))
+        return _done(f"/subscriptions/{entity_id}", t("subscriptions.hand_back_done"))
+
     @app.post("/subscriptions/{entity_id}/{action}")
     async def subscription_action_ui(request: Request, entity_id: str, action: str):
         if action not in api.SUBSCRIPTION_ACTIONS:
@@ -2047,7 +2286,7 @@ def setup_routes(app) -> None:
 
         async def read() -> tuple[dict, str]:
             """The agreement as stored and every view of its schedule drawn from it."""
-            sub = await _with_collection(token, entity_id, await _with_member(token, await api.get_subscription(token, entity_id)))
+            sub = await _with_collection(token, entity_id, await _with_member(token, await api.get_doc(token, entity_id)))
             settings = (await api.get_company(token)).get("settings") or {}
             return sub, _stored_schedule_views(entity_id, sub, await api.get_subscription_periods(token, entity_id),
                                                _defers(settings, sub))

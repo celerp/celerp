@@ -10,7 +10,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 from celerp.schemas.numbers import FiniteFloat
-from celerp_docs.taxes import TaxApplication
+from celerp.localization.taxcodes import LineTaxEntry
 
 
 class LineItem(BaseModel):
@@ -31,7 +31,8 @@ class LineItem(BaseModel):
     discount_pct: FiniteFloat | None = None
     tax_rate: FiniteFloat | None = None  # deprecated: kept for backward compat; prefer taxes list
     # None: the line's tax is still for the user to set (set_new_line_taxes); it charges nothing.
-    taxes: list[TaxApplication] | None = Field(default_factory=list)
+    # A tax sent as its code_id alone is built from the code on a draft (build_line_taxes).
+    taxes: list[LineTaxEntry] | None = Field(default_factory=list)
     sell_by: str | None = None
     line_total: FiniteFloat | None = None
     # Purchasing: whether the line's goods are received into stock, as an expense or as an asset.
@@ -43,7 +44,7 @@ class LineItem(BaseModel):
     weight: FiniteFloat | None = None
     # Purchasing: what the received lot records about the goods.
     attributes: dict | None = None
-    # Purchasing: the chart account the line posts to; checked when the bill is finalized.
+    # Purchasing: the chart account the line posts to; checked when the document is saved.
     account_code: str | None = None
     # Selling a fixed asset: the asset the line sells (an invoice) or credits (a credit note).
     asset_id: str | None = None

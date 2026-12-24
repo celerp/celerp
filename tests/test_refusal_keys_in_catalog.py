@@ -73,8 +73,10 @@ def _branches(node: ast.expr, constants: dict[str, list[ast.expr]] | None = None
     return [node]
 
 
+@functools.cache
 def _constants(tree: ast.Module) -> dict[str, list[ast.expr]]:
-    """A module's string constants by name, and its dicts of strings as ``name[]``."""
+    """A module's string constants by name, and its dicts of strings as ``name[]``: a value
+    may name a string constant defined above it, and ``**other`` spreads a dict above it."""
     found = {}
     for stmt in tree.body:
         target = stmt.targets[0] if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 else (
@@ -84,10 +86,20 @@ def _constants(tree: ast.Module) -> dict[str, list[ast.expr]]:
             continue
         if isinstance(value, ast.Constant) and isinstance(value.value, str):
             found[target.id] = [value]
-        elif isinstance(value, ast.Dict) and value.values and all(
-                isinstance(v, ast.Constant) and isinstance(v.value, str) for v in value.values):
-            found[f"{target.id}[]"] = list(value.values)
+        elif isinstance(value, ast.Dict) and value.values:
+            values = [_dict_values(k, v, found) for k, v in zip(value.keys, value.values)]
+            if all(v is not None for v in values):
+                found[f"{target.id}[]"] = [s for v in values for s in v]
     return found
+
+
+def _dict_values(key: ast.expr | None, value: ast.expr, found: dict[str, list[ast.expr]]) -> list[ast.expr] | None:
+    """The string keys one entry of a module dict holds, or None when it holds another kind."""
+    if isinstance(value, ast.Constant) and isinstance(value.value, str):
+        return [value]
+    if isinstance(value, ast.Name):
+        return found.get(f"{value.id}[]" if key is None else value.id)
+    return None
 
 
 def _module(path: Path) -> str:
@@ -179,6 +191,17 @@ def _makers(trees) -> dict[str, dict[str, int]]:
     return makers
 
 
+def _visible_constants(tree: ast.Module, trees: dict) -> dict[str, list[ast.expr]]:
+    """The string constants a module reads by name: its own, and those it imports by name from
+    another production module, so a key defined once and imported is read where it is used."""
+    found = {}
+    for node in _imports(tree):
+        if node.module in trees and not node.level:
+            theirs = _constants(trees[node.module][1])
+            found |= {a.asname or a.name: theirs[a.name] for a in node.names if a.name in theirs}
+    return found | _constants(tree)
+
+
 @functools.cache
 def _refusal_calls() -> tuple:
     """Every refusal call site in production code, as (file:line, key_or_prefix, kind): a
@@ -188,7 +211,7 @@ def _refusal_calls() -> tuple:
     calls = []
     for module, (path, tree) in trees.items():
         seen = _visible(module, tree, makers)
-        constants = _constants(tree)
+        constants = _visible_constants(tree, trees)
         modules = {a.asname or a.name: f"{n.module}.{a.name}" for n in _imports(tree)
                    if n.module and not n.level for a in n.names}
         wrapped = {id(n) for f in tree.body if isinstance(f, (ast.FunctionDef, ast.ClassDef))
@@ -215,7 +238,7 @@ def test_every_kind_of_maker_is_found():
     makers = _makers(_trees())
     assert makers["celerp.ai.tools"]["keyed_error"] == 1 and makers["celerp.ai.tools"]["_agent_error"] == 1
     assert makers["celerp.accounting_roles"]["Refused"] == 0
-    assert makers["celerp_fixed_assets.setup"]["refuse"] == 0 and makers["celerp_fixed_assets.setup"]["refused"] == 1
+    assert makers["celerp_fixed_assets.setup"]["refuse"] == 0 and makers["celerp.accounting_roles"]["refused"] == 1
     assert "refuse" not in makers["celerp_manufacturing.movements"]  # it prefixes "mfg." to the key
     assert any(site.startswith("default_modules/celerp-inventory/celerp_inventory/services.py:")
                and key == "inventory.err_restate_lineage_missing" for site, key, _kind in _refusal_calls())
@@ -252,8 +275,8 @@ def _schedule_error_keys() -> list[str]:
 
 
 def _peer_lines_keys() -> list[str]:
-    """The key of every peer_lines._refused call, and of every peer_lines.checked call in any
-    file importing it (checked passes its key on to _refused). A key passed through by name is
+    """The key of every refused call in peer_lines, and of every peer_lines.checked call in any
+    file importing it (checked passes its key on to refused). A key passed through by name is
     allowed only inside checked itself; one built from anything else fails here."""
     keys = []
     for root in _ROOTS:
@@ -268,7 +291,7 @@ def _peer_lines_keys() -> list[str]:
                        for c in ast.walk(f)}
             for node in ast.walk(tree):
                 name = getattr(node.func, "id", None) if isinstance(node, ast.Call) else None
-                at = {"checked": 2, **({"_refused": 1} if own else {})}.get(name)
+                at = {"checked": 2, **({"refused": 1} if own else {})}.get(name)
                 if at is None or id(node) in passing:
                     continue
                 key = node.args[at]
@@ -281,6 +304,12 @@ def _peer_lines_keys() -> list[str]:
 
 
 _DYNAMIC_KEY_SITES = {
+    # celerp/localization/identity.py: _refuse(key, row, ...) wraps refusal(key, row=...) for
+    # the tax number row rule
+    "celerp/localization/identity.py": [
+        "tax_id.err_row_date", "tax_id.err_row_scheme", "tax_id.err_row_label",
+        "tax_id.err_row_number", "tax_id.err_row_duplicate",
+    ],
     # statement_reader.py: _too_long names each over-long field by its label key from _LINE_LIMITS
     # and _HEADER_LIMITS
     "default_modules/celerp-accounting/celerp_accounting/statement_reader.py": [
@@ -305,6 +334,11 @@ _DYNAMIC_KEY_SITES = {
         "module_journal.moves_more_than_recognized", "module_journal.not_found",
         "module_journal.source", "module_journal.unbalanced", "module_journal.unknown_operation",
         "posting.destination.not_in_chart",
+    ],
+    # celerp/services/account_roles.py: map_added_role(..., refusal_key) refuses a turn-on under
+    # the key its caller passes; every caller passes one of these literals
+    "celerp/services/account_roles.py": [
+        "tax.turn_on_role_unmapped", "acct.err_suspense_unmapped", "fund.turn_on_role_unmapped",
     ],
     # celerp/error_body.py: as_refusal answers a t() text as its own key's refusal; t()
     # read that key from the catalog, so there is no key here to check
@@ -370,7 +404,7 @@ _DYNAMIC_KEY_SITES = {
     # celerp_subscriptions/billing.py: schedule_refusal(status, exc) for the key of each
     # ScheduleError the module raises
     "default_modules/celerp-subscriptions/celerp_subscriptions/billing.py": _schedule_error_keys(),
-    # celerp/services/peer_lines.py: _refused(status, key, **params) wraps catalog_refusal(key, ...)
+    # celerp/services/peer_lines.py: checked(..., key) passes its key on to accounting_roles.refused
     # for the fund choice, arrival and Change fund refusals
     "celerp/services/peer_lines.py": _peer_lines_keys(),
     # celerp/services/company_handoff_sender.py: cloud_json(unconfirmed=, account_needed=) raises
@@ -391,6 +425,14 @@ _DYNAMIC_KEY_SITES = {
     # celerp_fixed_assets/operations.py: disposition() refuses with the keys of its _DISPOSITIONS row
     "default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py": [
         key for no_reason, wrong_line, _kinds in _DISPOSITIONS.values() for key in (no_reason, wrong_line)],
+    # celerp/services/money.py: unstorable_refusal() names a computed figure by the label key its
+    # caller passes to to_stored_float (what=)
+    "celerp/services/money.py": [
+        "label.amount", "label.subtotal", "label.discount", "label.tax", "label.total",
+        "received.th_line_total", "documents.memo_still_on_memo", "opening_tie_out.col_base_amount"],
+    # celerp/ai/service.py: _parse_call passes on money.typed_float's refusal of a figure the
+    # model wrote (unstorable_refusal of a typed figure)
+    "celerp/ai/service.py": ["money.err_amount_too_large", "money.err_amount_unstorable"],
     # celerp_labels/service.py: label_number() names the field by its LABEL_NUMBERS label key
     "default_modules/celerp-labels/celerp_labels/service.py": [what for what, _lo, _hi in LABEL_NUMBERS.values()],
 }

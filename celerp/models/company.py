@@ -33,7 +33,8 @@ class Location(Base):
     __table_args__ = (
         UniqueConstraint("company_id", "name", name="uq_location_company_name"),
         # At most one default location per company; make_default_location moves it.
-        sa.Index("uq_location_one_default", "company_id", unique=True, postgresql_where=sa.text("is_default")),
+        sa.Index("uq_location_one_default", "company_id", unique=True,
+                 postgresql_where=sa.text("is_default"), sqlite_where=sa.text("is_default")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -59,7 +60,7 @@ class WorkCenter(Base):
     __table_args__ = (
         UniqueConstraint("company_id", "name", name="uq_work_center_company_name"),
         sa.Index("uq_work_center_one_default", "company_id",
-                 unique=True, postgresql_where=sa.text("is_default")),
+                 unique=True, postgresql_where=sa.text("is_default"), sqlite_where=sa.text("is_default")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)

@@ -11,13 +11,14 @@ on and adds a restricted fund before the sync runs."""
 
 from __future__ import annotations
 
+from decimal import Decimal
 import uuid
 
 import pytest
 from sqlalchemy import select
 
 from migration_support import auth, maker, real_client, real_engine  # noqa: F401
-from test_company_backup_lifecycle import _data_dir  # noqa: F401
+from company_backup_support import _data_dir  # noqa: F401
 from test_company_handoff_identity_restore import _link_verified  # noqa: F401
 from test_peer_sync_end_to_end import _company_of, _route_to_app
 from test_peer_two_way_sync import _attention, _from_firm, _journals, _notices, _pair_journals, _two_way
@@ -167,10 +168,10 @@ async def test_held_lines_carry_balance_per_fund(real_client, real_engine, monke
     [item] = await _held(real_client, tok)
     bank, expense = item["fund_lines"]
     assert bank["account"] == BANK and expense["account"] == EXPENSE
-    assert bank["balances"][fund] == 60.0
+    assert bank["balances"][fund] == "60.00"
     async with AsyncSession(real_engine) as session:
         held = await fund_account_balances(session, uuid.UUID(str(client_company)))
-    assert bank["balances"].get("unrestricted", 0.0) == float(held.get(None, {}).get(BANK, 0))
+    assert Decimal(bank["balances"].get("unrestricted", 0)) == held.get(None, {}).get(BANK, 0)
     assert fund not in expense["balances"]
     # A record held for an account, not a fund, carries no fund lines.
     assert all("fund_lines" not in i for i in (await real_client.get(
@@ -894,7 +895,9 @@ async def test_fund_id_never_crosses_companies(real_client, real_engine, monkeyp
         return
     assert copy is None and await _held(real_client, firm_tok, "doc_funds") == []
     [entry] = results["documents_out"].attention
-    assert "Line 1" in entry["reason"] and "fund_id" in entry["reason"], entry
+    # Kept as its keyed refusal, so the card reads it in the reader's language.
+    assert entry["reason"]["message_key"] == "posting.fund.inbound_line_key", entry
+    assert entry["reason"]["params"] == {"field": "fund_id", "line": 1}, entry
 
 
 async def _version_of(engine, company_id: str, entity_id: str) -> int:

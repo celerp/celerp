@@ -70,12 +70,17 @@ RANKS: dict[str, int] = {
     # Connector guard (R0, R1), the run lock and the outbound identity lock (taken with no
     # transaction open in the task, on its own connection).
     "adv:connector-runtime": 20, "adv:connector-owner": 21, "adv:sync-run": 22, "adv:outbound": 23, "adv:periodic": 24,
+    # One change of who bills an agreement at a time, held across its relay call: the route's on a
+    # connection of its own (takeover._owner_turn) while its session takes the module settings and
+    # the company; the sync's at session level on its one connection (takeover._sync_turn), before
+    # the fence of each of its transactions. Taken holding nothing on its connection.
+    "adv:billing-owner": 25,
     # Execution lease (fence, KEY SHARE) and its heartbeat. Every FOR UPDATE on either table runs
     # in a transaction that holds nothing else, and acquire/takeover use NOWAIT.
-    "row:connector_execution_leases": 25, "row:connector_execution_heartbeats": 26,
+    "row:connector_execution_leases": 26, "row:connector_execution_heartbeats": 27,
     # A company's module settings (registry.share_company_modules): judged before a write's
     # company row, after the fence; a turn-off takes it after the module state.
-    "adv:module-use": 27,
+    "adv:module-use": 28,
     # The company (R3) and what is read under it.
     "row:companies": 30, "row:user_companies": 32,
     "row:company_peer_identities": 33, "row:locations": 34, "row:sync_runs": 35,
@@ -90,6 +95,9 @@ RANKS: dict[str, int] = {
     # Peer links between companies, after the company's own identity rows.
     "row:company_peer_grants": 45, "row:company_peer_accounts": 46, "row:company_peer_deliveries": 47,
     "row:company_peer_attention": 48,
+    # An online payment's allocation order (payments._admit_allocation): the first row a payment
+    # delivery takes under its company, before the chart and its unmatched payments.
+    "row:receipt_allocations": 49,
     # Chart and posting (R3a).
     "row:accounts": 51, "row:bank_accounts": 52, "row:reconciliation_sessions": 53,
     "row:bank_statement_lines": 54, "row:unmatched_payments": 55, "row:reconciliation_rules": 56,
@@ -116,6 +124,13 @@ RANKS: dict[str, int] = {
     # A relay close owed is forgotten in a transaction of its own once the relay confirms it
     # (migration_xero_attachments close_owed); its insert waits on no row (HELD_KEYED).
     "row:migration_relay_closes": 94,
+    # A compliance credential is written under its company's lock (celerp/routers/tax_compliance.py).
+    "row:compliance_credentials": 93,
+    # A compliance record is added under its company's lock (celerp/routers/tax_compliance.py).
+    "row:compliance_records": 94,
+    # A statutory operation's state is added under its company's lock, after the document
+    # events it records (celerp/compliance/operations.py).
+    "row:statutory_operations": 94.5,
     # Notices, written as their transaction's last statements (celerp/notifications/service.py
     # _defer): after every other lock and parent key, their own key with their row.
     "adv:notices": 95, "row:notifications": 96, "row:notification_reads": 97,
@@ -1344,7 +1359,7 @@ INSTALLATION_TABLES = frozenset({
     "migration_attachment_fetches", "migration_batch_files", "migration_relay_closes", "migration_templates",
     "password_reset_notices", "password_resets",
     "payment_closures", "payment_recoveries", "supporter_badges", "system_runtime_state",
-    "unmatched_payments", "unmatched_refunds", "user_auth_state", "users"})
+    "unmatched_payments", "unmatched_refunds", "receipt_allocations", "user_auth_state", "users"})
 
 
 @functools.lru_cache(maxsize=None)
@@ -1439,7 +1454,7 @@ def _insert_waits_on_no_key(table: str) -> bool:
 # never makes an insert of one company wait on another's. tests/test_lock_rank_checker.py
 # proves each table's writers do.
 SECRET_KEYED = {"doc_share_tokens": "token", "company_peer_grants": "token_hash",
-                "connector_media_tokens": "token_hash"}
+                "connector_media_tokens": "token_hash", "compliance_credentials": "handle"}
 
 
 def _company_param(table: str, where, qualifier: str | None = None) -> tuple[int, ...] | None:

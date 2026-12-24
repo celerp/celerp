@@ -15,6 +15,9 @@ from typing import Literal
 from pydantic import BaseModel
 
 OutcomeStatus = Literal["created", "updated", "skipped", "rejected", "failed"]
+FAILED = "failed"
+# The outcomes of a record the import refused, whose message is an error.
+REFUSED_STATUSES = frozenset({"rejected", FAILED})
 
 # The number of error messages a batch route returns, as every batch route always has.
 ROUTE_ERROR_LIMIT = 10
@@ -68,7 +71,7 @@ class ImportOutcome:
         """
         errors: list[str | dict] = []
         for r in self.records:
-            if r.status not in ("rejected", "failed") or r.message is None:
+            if r.status not in REFUSED_STATUSES or r.message is None:
                 continue
             if len(errors) < ROUTE_ERROR_LIMIT or (r.status == "rejected" and not cap_rejections):
                 errors.append(r.message)
@@ -106,6 +109,18 @@ def session_broken(exc: BaseException) -> bool:
     return False
 
 
+def _raised_refusal(exc: BaseException):
+    """The refusal a raised error carries: a schema's field errors as validation_refusal
+    reads them, else its detail as as_refusal reads it."""
+    from pydantic import ValidationError
+
+    from celerp.error_body import as_refusal, validation_refusal
+
+    if isinstance(exc, ValidationError):
+        return validation_refusal(exc.errors())
+    return as_refusal(getattr(exc, "detail", None))
+
+
 def row_refusal(entity_id: str | dict, why: BaseException | dict) -> str | dict:
     """A refused record's reason naming it (``entity_id``, its id or a refusal such as
     ``import.row_n``): a keyed refusal, given or raised by the write, stays keyed inside
@@ -113,11 +128,11 @@ def row_refusal(entity_id: str | dict, why: BaseException | dict) -> str | dict:
     An error that left the session unusable is never one record's refusal: it is raised again,
     so the whole step rolls back and reports that error, not a later one from the dead session."""
     from celerp.accounting_roles import catalog_refusal
-    from celerp.error_body import as_refusal, keyed
+    from celerp.error_body import keyed
 
     if isinstance(why, BaseException) and session_broken(why):
         raise why
-    detail = why if isinstance(why, dict) else as_refusal(getattr(why, "detail", None))
+    detail = why if isinstance(why, dict) else _raised_refusal(why)
     if isinstance(detail, dict) and keyed(detail):
         return catalog_refusal("import.record_refused", entity_id=entity_id, refusal=detail)
     return f"{message_text(entity_id)}: {failure_reason(why)}"
@@ -126,9 +141,9 @@ def row_refusal(entity_id: str | dict, why: BaseException | dict) -> str | dict:
 def keyed_reason(why: BaseException | str | dict) -> dict:
     """A reason as a keyed refusal: the keyed refusal given or raised, else its text as written."""
     from celerp.accounting_roles import catalog_refusal
-    from celerp.error_body import as_refusal, keyed
+    from celerp.error_body import keyed
 
-    detail = as_refusal(getattr(why, "detail", None)) if isinstance(why, BaseException) else why
+    detail = _raised_refusal(why) if isinstance(why, BaseException) else why
     if isinstance(detail, dict) and keyed(detail):
         return detail
     text = failure_reason(why) if isinstance(why, BaseException) else message_text(why)

@@ -40,7 +40,7 @@ from celerp.services import peer_attention
 from celerp.services.account_roles import role_map
 from celerp.services.company_lock import locked_company
 from celerp.services.journal_accounts import chart_access
-from celerp.services.money import books_currency
+from celerp.services.money import books_currency, own_currency
 from ui.i18n import t
 
 # Where a company sees the accounts sync held, added, or is waiting for it to review.
@@ -91,10 +91,6 @@ def parse(value) -> dict[str, dict]:
 
 def label(account: dict) -> str:
     return f"{account['code']} {account['name']}"
-
-
-def _currency(account: dict, books: str) -> str:
-    return str(account.get("currency") or books).upper()
 
 
 def _same_name(a: str, b: str) -> bool:
@@ -185,7 +181,7 @@ async def outgoing(session: AsyncSession, company_id: uuid.UUID, peer_company: u
             continue
         a = rows[code]
         out[code] = {"id": a["id"], "code": code, "name": a["name"], "account_type": a["account_type"],
-                     "parent_code": a["parent_code"], "currency": _currency(a, books),
+                     "parent_code": a["parent_code"], "currency": own_currency(a, books),
                      "cash_flow_category": a["cash_flow_category"], "roles": sorted(roles.get(code, [])),
                      "yours": yours.get(a["id"])}
         if a["parent_code"] in rows:
@@ -346,10 +342,10 @@ async def place(session: AsyncSession, *, company_id: uuid.UUID, source_company_
                 raise AccountHold(
                     reason,
                     _fix("collision", other, local=same, suggested=suggested, parent=parent))
-            elif _currency(other, books) != books:
+            elif own_currency(other, books) != books:
                 raise AccountHold(
                     t("peer.err_account_currency_no_account", sender=sender, account=label(other),
-                      currency=_currency(other, books), chart=names.chart, currency2=_currency(other, books)),
+                      currency=own_currency(other, books), chart=names.chart, currency2=own_currency(other, books)),
                     _fix("currency", other, add=False))
             else:
                 plan.adds.append(other)
@@ -369,11 +365,11 @@ async def place(session: AsyncSession, *, company_id: uuid.UUID, source_company_
 
 
 def _kind(account: dict, books: str) -> tuple[str, str]:
-    return account["account_type"], _currency(account, books)
+    return account["account_type"], own_currency(account, books)
 
 
 def _kind_text(account: dict, books: str) -> str:
-    return t("peer.kind_text", type_a=_article(account["account_type"]), currency=_currency(account, books))
+    return t("peer.kind_text", type_a=_article(account["account_type"]), currency=own_currency(account, books))
 
 
 def _differs(names: _Names, other: dict, target: dict, books: str, where: str, suggested: str,
@@ -386,11 +382,11 @@ def _differs(names: _Names, other: dict, target: dict, books: str, where: str, s
               type_a=_article(other["account_type"]), where=where, target_type_a=_article(target["account_type"]),
               type=other["account_type"], suggested=suggested),
             _fix("type", other, local=target, suggested=suggested, parent=parent))
-    if _currency(target, books) != _currency(other, books):
+    if own_currency(target, books) != own_currency(other, books):
         raise AccountHold(
             t("peer.err_sender_account_currency_differs", sender=names.sender, account=label(other),
-              currency=_currency(other, books), where=where, target_currency=_currency(target, books),
-              currency2=_currency(other, books)),
+              currency=own_currency(other, books), where=where, target_currency=own_currency(target, books),
+              currency2=own_currency(other, books)),
             _fix("currency", other, local=target, add=False))
 
 
@@ -487,8 +483,8 @@ def use_problem(other: dict, target: dict | None, code: str, books: str) -> str 
         return t("posting.destination.header", code=code)
     if target["account_type"] != other["account_type"]:
         return t("peer.err_account_type_differs", label=label(other), type=other["account_type"])
-    if _currency(target, books) != _currency(other, books):
-        return t("peer.err_account_currency_differs", label=label(other), currency=_currency(other, books))
+    if own_currency(target, books) != own_currency(other, books):
+        return t("peer.err_account_currency_differs", label=label(other), currency=own_currency(other, books))
     return None
 
 
@@ -535,7 +531,7 @@ async def add_account(session: AsyncSession, company_id: uuid.UUID, source_compa
     if chart_access() is None:
         raise HTTPException(409, t("peer.err_accounting_not_running"))
     company = await session.get(Company, company_id)
-    if _currency(other, books_currency(company.settings or {})) != books_currency(company.settings or {}):
+    if own_currency(other, books_currency(company.settings or {})) != books_currency(company.settings or {}):
         raise HTTPException(422, t("peer.err_label_kept_currency_add_bank_account", label=label(other), currency=other['currency'], currency2=other['currency']))
     made, _ = await create(session, company_id, other, code, parent)
     await link(session, company_id=company_id, source_company_id=source_company_id,
@@ -662,7 +658,7 @@ async def review(session: AsyncSession, company_id: uuid.UUID) -> list[dict]:
                 why = "Only in the client's chart"
             elif same["account_type"] != other["account_type"]:
                 why = "Another type here"
-            elif _currency(same, books) != _currency(other, books):
+            elif own_currency(same, books) != own_currency(other, books):
                 why = "Another currency here"
             else:
                 why = f"Named {same['name']} here"

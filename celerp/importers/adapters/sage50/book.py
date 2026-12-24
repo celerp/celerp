@@ -241,7 +241,8 @@ class _Reader:
         sales = ex in (SALES, RECEIPTS)
         contact = self.people[sales][h["CustVendId"]] if h["CustVendId"] else ""
         posted = [GLLine(self.codes[r["GLAcntNumber"]], r["Amount"], None, r["RowDescription"],
-                         contact=contact if r["RowType"] in (PARTY, RETAINAGE_ROW) and contact else None)
+                         contact=contact if r["RowType"] in (PARTY, RETAINAGE_ROW) and contact else None,
+                         currency=book.base)
                   for r in rows]
         if difference := sum((ln.amount for ln in posted), ZERO):
             raise ScanError(t("migration.err_ptb_unbalanced", reference=h["Reference"],

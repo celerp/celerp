@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from .conftest import run_migration_ops
 
 CREATED = "c7v8w9x0y1z2_migration_attachment_fetches"
-JOB = "d5e2f8a3b0c4_attachment_fetch_job"
+JOB = "w4r8d2f6h0j3_attachment_fetch_job"
 RELAY_CLOSES = "e7f4a9b1c2d5_relay_closes"
 OWNER_KEYS = "f8a5b2c6d3e7_fetch_owner_keys"
 

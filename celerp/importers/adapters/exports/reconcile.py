@@ -24,7 +24,7 @@ from celerp.importers.schema import (
     ReconciliationExpectations,
     ReconciliationMeasure as M,
 )
-from celerp.services.money import round_money
+from celerp.services.money import round_money, money_total
 
 CONTROL_MEASURES = {"receivable": M.AR_CONTROL, "payable": M.AP_CONTROL, "tax": M.TAX_CONTROL}
 # Sign of a document's amount due in the open balance of its side.
@@ -40,9 +40,16 @@ def _status(doc: Document) -> str:
 def _total(balances) -> Decimal | None:
     """The sum of trial balance figures, or None when the source does not state one of them."""
     balances = list(balances)
-    return None if None in balances else sum(balances, ZERO)
+    return None if None in balances else money_total(balances)
 
 
+def _native_balance(ledger: Ledger, code: str, currency: str) -> Decimal | None:
+    """A foreign bank's balance in its own currency, from the amounts the source's ledger states on it:
+    unknown (None) when any posting on it states none in that currency."""
+    postings = [p for p in ledger.postings if p.account == code]
+    if any(p.currency != currency for p in postings):
+        return None
+    return money_total(p.native for p in postings)
 def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
     """Every figure the source's reports state about the books after the migration."""
     exact = CIFTolerance(kind="exact")
@@ -70,6 +77,9 @@ def expectations_from(book: Book, ledger: Ledger) -> ReconciliationExpectations:
             add(CONTROL_MEASURES[account.control], code, base, balance, account.label, credit)
         if account.control == "bank":
             add(M.BANK_CASH, code, base, balance, account.label, credit)
+            currency = account.currency or base
+            add(M.BANK_NATIVE, code, currency,
+                _native_balance(ledger, code, currency) if book.is_foreign(currency) else balance, account.label)
     for on, balances in sorted(stated.items()):
         if ledger.cutover is not None and on < ledger.cutover:
             continue

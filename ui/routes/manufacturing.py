@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import logging
-from decimal import Decimal
 
 from ui.components.icons import icon
 from fasthtml.common import *
@@ -14,23 +13,25 @@ from starlette.responses import RedirectResponse
 import ui.api_client as api
 from ui.api_client import APIError, error_message
 import uuid
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from ui.components.operation_key import (
     kept_operation_key, operation_key_attrs, operation_key_vals, required_operation_key,
 )
 from ui.components.deleted_items import deleted_items, deleted_label
 from ui.components.posting_accounts import account_picker, distinct_name
+from ui.components.list_page import DATE_KEYS, filter_field, filter_panel, list_page_header
 from ui.components.shell import base_shell, page_header, page_title, toast_header
-from ui.components.table import (EMPTY, select_all_th, empty_mark, status_cards, empty_state_cta, format_value, search_bar,
+from ui.components.table import (EMPTY, select_all_th, empty_mark, status_cards, empty_state_cta, format_value, search_bar, search_results,
                                  bulk_toolbar, filter_th, display_enum, breadcrumbs, COLUMN_FILTER_JS, doc_href)
 from ui.config import get_token as _token
 from ui.i18n import reconcile_reason, refusal_text, t
 from ui.routes.reports import _company_today, _get_company
 from celerp.services.business_time import business_today
 from celerp.services.ledger_display import run_reference
-from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES
+from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, output_skus
 from ui.components.encode import call, EVENT, html_response, safe_url, THIS
+from celerp.services.money import to_decimal, to_float
 
 logger = logging.getLogger(__name__)
 
@@ -163,7 +164,7 @@ def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
 
 def _qty(value, unit: str | None) -> str:
     """Format a quantity with the product's sell unit, e.g. '2 Pieces'."""
-    n = f"{float(value or 0):g}"
+    n = f"{to_float(value or 0):g}"
     return f"{n} {unit}" if unit else n
 
 
@@ -185,10 +186,6 @@ def _status_badge(coverage: str) -> FT:
                 **({"title": t(help_key)} if help_key else {}))
 
 
-
-
-def _doc_href(doc_id: str, doc_type: str) -> str:
-    return f"/lists/{doc_id}" if doc_type == "list" else f"/docs/{doc_id}"
 
 
 def _demand_lines(rows: list[dict]) -> list[dict]:
@@ -217,7 +214,7 @@ def _demand_row(l: dict) -> FT:
     unit = l.get("unit")
     doc_type = l.get("doc_type") or ""
     doc_no = l.get("doc_number") or EMPTY
-    doc_cell = (A(doc_no, href=safe_url(_doc_href(l.get("doc_id"), doc_type)), cls="table-link")
+    doc_cell = (A(doc_no, href=safe_url(doc_href(l.get("doc_id"), doc_type)), cls="table-link")
                 if l.get("doc_id") else Span(doc_no))
     return Tr(
         # value carries the demand line (product + its document) so each makes a 1:1-linked work order.
@@ -238,7 +235,7 @@ def _demand_row(l: dict) -> FT:
 def _demand_table(lines: list[dict], kept_key: str = "") -> FT:
     if not lines:
         return Div(
-            P(t("manufacturing.demand_empty"), cls="hint"),
+            P(t("manufacturing.demand_empty"), cls="empty-state"),
             id="mfg-table",
         )
     return Table(
@@ -323,7 +320,7 @@ def _wc_cell(wc_id: str, field: str, value, *, align: str = "left") -> FT:
 
 
 def _num(value) -> str | None:
-    return f"{float(value):g}" if value not in (None, "") else None
+    return f"{to_float(value):g}" if value not in (None, "") else None
 
 
 def _wc_row(wc: dict, loc_names: dict) -> FT:
@@ -417,7 +414,7 @@ def _reconcile_panel(run_id: str, needs: dict, accounts: list[dict], *, key: str
         account_picker("account", accounts, value=account, aria_label=t("manufacturing.reconcile_account")),
         P(t("manufacturing.reconcile_account_hint"), cls="hint"),
         *[P(t("manufacturing.reconcile_room", account=code, room=room), cls="hint")
-          for code, room in (needs.get("rooms") or {}).items() if Decimal(room)],
+          for code, room in (needs.get("rooms") or {}).items() if to_decimal(room)],
         cls="form-field",
     ) if accounts else ""
     return Div(
@@ -512,14 +509,19 @@ def setup_routes(app):
             Div(_demand_table(lines), cls="table-scroll-wrap"),
             Script(COLUMN_FILTER_JS),
         )
+        path = "/manufacturing"
+        search = search_bar(placeholder=t("manufacturing.search_demand_placeholder"), target="#mfg-table",
+                            url=f"{path}/to-make-search?{urlencode({'type': dtype})}", value=request.query_params.get("q", ""))
         return await base_shell(
-            page_header(
-                t("manufacturing.demand_planning"),
-                search_bar(placeholder=t("manufacturing.search_demand_placeholder"), target="#mfg-table",
-                           url=f"/manufacturing/to-make-search?type={dtype}",
-                           label=t("manufacturing.search_demand_label")),
+            Div(
+                list_page_header(t("manufacturing.demand_planning")),
+                filter_panel(path, filter_field(t("manufacturing.search_demand_label"), search,
+                                                field_id="search-input", wide=True),
+                             reset_href=f"{path}?type={quote(dtype)}" if dtype != "all" else path,
+                             panel_id="manufacturing-filters"),
+                *body,
+                cls="list-page",
             ),
-            *body,
             title=page_title("manufacturing.demand_planning"),
             nav_active="manufacturing",
             request=request,
@@ -532,28 +534,23 @@ def setup_routes(app):
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
-        q = (request.query_params.get("q") or "").strip().lower()
+        company = await _get_company(token)
+        date_params, *_ = _order_params(request, company)
+        q = date_params.pop("q", "")
         try:
-            orders_all = (await api.list_mfg_orders(token, {})).get("items", [])
+            orders_all = (await api.list_mfg_orders(token, date_params)).get("items", [])
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             orders_all = []
         active = (request.query_params.get("status") or "active").lower()
-        # "all" is no longer a view (completed/cancelled and active runs are never shown together);
-        # legacy ?status=all links fall back to the default Active queue.
-        if active in ("active", "incomplete", "all"):
+        if active in ("incomplete", "all"):
             active = "active"
-            shown = [o for o in orders_all if str(o.get("status") or "").lower() in INCOMPLETE_RUN_STATUSES]
-        else:
-            shown = [o for o in orders_all if str(o.get("status") or "").lower() == active]
-        if q:
-            shown = [o for o in shown
-                     if q in " ".join(str(x.get("sku", "")) for x in o.get("expected_outputs", [])).lower()
-                     or q in str(o.get("description", "")).lower()]
+        shown = _searched_runs(orders_all, active, q)
+        path = "/manufacturing/production"
         body = (
             _intro("factory", t("manufacturing.wip_intro")),
-            _mfg_status_cards(orders_all, active, "/manufacturing/production"),
+            _mfg_status_cards(orders_all, active, path),
             bulk_toolbar("mfg-table", [
                 {"value": "start", "label": t("btn.start"), "method": "post",
                  "url": f"/manufacturing/runs/bulk/start?status={active}"},
@@ -577,14 +574,20 @@ def setup_routes(app):
             Div(_order_table(shown, await _deleted_outputs(token, shown), today=await _company_today(token)), cls="table-scroll-wrap"),
             Script(COLUMN_FILTER_JS),
         )
+        search_params = {k: v for k, v in request.query_params.items() if k in DATE_KEYS}
+        search_params["status"] = active
+        search = search_bar(placeholder=t("manufacturing.search_wip_placeholder"), target="#mfg-table",
+                            url="/manufacturing/search?" + urlencode(search_params), value=q)
         return await base_shell(
-            page_header(
-                t("manufacturing.work_in_progress"),
-                search_bar(placeholder=t("manufacturing.search_wip_placeholder"), target="#mfg-table",
-                           url="/manufacturing/search",
-                           label=t("manufacturing.search_wip_label")),
+            Div(
+                list_page_header(t("manufacturing.work_in_progress")),
+                filter_panel(path, filter_field(t("manufacturing.search_wip_label"), search,
+                                                field_id="search-input", wide=True),
+                             reset_href=f"{path}?status={quote(active)}" if active != "active" else path,
+                             panel_id="production-filters"),
+                *body,
+                cls="list-page",
             ),
-            *body,
             title=page_title("manufacturing.work_in_progress"),
             nav_active="manufacturing",
             request=request,
@@ -674,7 +677,7 @@ def setup_routes(app):
         head = (P(t("manufacturing.make_list", items=", ".join(
             f"{p.get('sku') or p.get('item_id')} ({_qty(p.get('quantity', 0), p.get('unit'))})"
             for p in products)), cls="hint") if products
-            else P(t("manufacturing.no_shortfall_selection"), cls="hint"))
+            else P(t("manufacturing.no_shortfall_selection"), cls="empty-state"))
         return await base_shell(
             page_header(
                 t("manufacturing.component_requirements"),
@@ -718,7 +721,7 @@ def setup_routes(app):
         except APIError:
             rows = []
         lines = _dp_search(_demand_filter(_demand_lines(rows), dtype), q)
-        return _demand_table(lines)
+        return search_results(_demand_table(lines), "/manufacturing?" + urlencode(request.query_params))
 
     @app.get("/manufacturing/search")
     async def manufacturing_search(request: Request):
@@ -728,12 +731,22 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         company = await _get_company(token)
         params, _f, _t, _p = _order_params(request, company)
+        q = params.pop("q", "")
         try:
             orders = (await api.list_mfg_orders(token, params)).get("items", [])
         except APIError:
             orders = []
         today = business_today(company.get("timezone")).isoformat()
-        return _order_table(orders, await _deleted_outputs(token, orders), today=today)
+        shown = _searched_runs(orders, request.query_params.get("status", "active").lower(), q)
+        table = _order_table(shown, await _deleted_outputs(token, shown), today=today)
+        return search_results(table, "/manufacturing/production?" + urlencode(request.query_params))
+
+    def _searched_runs(orders, status, query):
+        shown = _runs_for_status(orders, status)
+        q = query.strip().lower()
+        return [o for o in shown if not q or q in str(o.get("description", "")).lower()
+                or q in " ".join(output_skus(o)).lower()]
+
 
     def _runs_for_status(orders: list[dict], status: str) -> list[dict]:
         if status in ("active", "incomplete", "all"):
@@ -850,13 +863,15 @@ def setup_routes(app):
         entered = dict(zip(form.getlist("item_id"), (str(v).strip() for v in form.getlist("value"))))
         account = str(form.get("account") or "")
         key = str(form.get("idempotency_key") or "")
-        components = []
-        for item_id, raw in entered.items():
-            try:
-                components.append({"item_id": item_id, "value": float(raw)})
-            except ValueError:
-                pass  # left out, so the refusal names it as having no value
         try:
+            components = []
+            for item_id, raw in entered.items():
+                try:
+                    components.append({"item_id": item_id, "value": api.typed_amount(raw)})
+                except APIError:
+                    raise  # a figure the books cannot keep: refused below naming it
+                except ValueError:
+                    pass  # left out, so the refusal names it as having no value
             await api.reconcile_mfg_order(token, run_id, {"components": components, "account": account or None},
                                           idempotency_key=required_operation_key(form))
             return _reconcile_panel(run_id, {}, [], key=key, flash=t("manufacturing.reconcile_done"),
@@ -1030,20 +1045,23 @@ def setup_routes(app):
             return P(t("error.session_expired"), cls="cell-error")
         form = await request.form()
         raw = str(form.get("value", "")).strip()
-        if field in ("labor_rate", "capacity", "hours_per_day"):
-            try:
-                value = float(raw) if raw else None
-            except ValueError:
-                value = None
-            # A working day of zero or less is not a day: store it unset so the
-            # board falls back to its default rather than estimating on nonsense.
-            if field == "hours_per_day" and value is not None and value <= 0:
-                value = None
-        else:
-            value = raw or None
-        if field == "name" and not value:
-            return await _wc_table_response(token)  # ignore a blank rename
         try:
+            if field in ("labor_rate", "capacity", "hours_per_day"):
+                try:  # every figure is read as typed (api.typed_amount); no number is refused, nothing sent
+                    value = api.typed_amount(raw) if raw else None
+                except APIError:
+                    raise  # a figure the books cannot keep: refused below naming it
+                except ValueError:
+                    return await _wc_error_response(
+                        token, t("migration.err_export_number", where=t(f"field.{field}"), value=raw))
+                # A working day of zero or less is not a day: store it unset so the
+                # board falls back to its default rather than estimating on nonsense.
+                if field == "hours_per_day" and value is not None and value <= 0:
+                    value = None
+            else:
+                value = raw or None
+            if field == "name" and not value:
+                return await _wc_table_response(token)  # ignore a blank rename
             await api.patch_work_center(token, wc_id, {field: value})
         except APIError as e:
             if e.status == 401:
@@ -1052,7 +1070,7 @@ def setup_routes(app):
             # caller without manage rights) must say why rather than silently
             # reverting the cell with no explanation.
             return await _wc_error_response(
-                token, str(e.detail) or t("manufacturing.err_wc_save"))
+                token, error_message(e) or t("manufacturing.err_wc_save"))
         return await _wc_table_response(token)
 
     @app.patch("/manufacturing/work-centers/{wc_id}/is_default")

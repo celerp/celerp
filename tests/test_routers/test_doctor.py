@@ -5,12 +5,15 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from ui.i18n import refusal_text
 from celerp.accounting_roles import period_locked_refusal
 
 import uuid
 
 import pytest
+
+from test_helpers import TAX_LIST_PATHS, save_taxes
 
 from connector_test_support import connector_routes, connector_session, record_first_sync  # noqa: F401
 
@@ -250,7 +253,7 @@ async def test_import_paid_invoice_creates_jes(client, session):
     # Trial balance should show data
     r = await client.get("/accounting/trial-balance", headers=_h(token))
     tb = r.json()
-    assert tb["total_debit"] > 0
+    assert Decimal(tb["total_debit"]) > 0
     assert tb["balanced"]
 
 
@@ -636,7 +639,7 @@ async def test_doctor_fix_duplicate_jes(client, session):
 # --- Doctor fix: zero-amount JEs ---
 
 @pytest.mark.asyncio
-async def test_doctor_fix_zero_amount_je(client, session):
+async def test_doctor_fix_zero_amount_je(client, session, monkeypatch):
     """Create a zero-amount JE; doctor should detect and fix it."""
     import uuid as _uuid
     from celerp.events.engine import emit_event as _emit
@@ -647,7 +650,13 @@ async def test_doctor_fix_zero_amount_je(client, session):
 
     je_id = f"je:auto:doc:zero-{_uuid.uuid4().hex[:8]}:fin"
 
-    # Use the test session directly (same DB as the HTTP client)
+    # An entry an older version stored, before the journal boundary refused a line that moves
+    # nothing: written past the boundary on the test session (same DB as the HTTP client).
+    async def _written_before_the_boundary(*args, **kwargs) -> None:
+        return None
+
+    monkeypatch.setattr("celerp.services.journal_accounts.prepare_journal_entry", _written_before_the_boundary)
+    monkeypatch.setattr("celerp.services.journal_accounts.normalize_journal_entry", _written_before_the_boundary)
     await _emit(
         session, company_id=company_id,
         entity_id=je_id,
@@ -661,6 +670,7 @@ async def test_doctor_fix_zero_amount_je(client, session):
         metadata_={},
     )
     await session.commit()
+    monkeypatch.undo()
 
     # Detect
     r = await client.post("/admin/doctor?checks=zero_amount_jes", headers=_h(token))
@@ -1139,8 +1149,8 @@ async def _drop_document_entries(session, company_id, doc_id: str) -> None:
 
 async def _service_tax(client, token, tax_type: str) -> None:
     taxes = [{"name": "Service tax", "rate": 5.0, "tax_type": tax_type, "is_default": False}]
-    for path in ("/companies/me/taxes", "/companies/me/purchasing-taxes"):
-        assert (await client.patch(path, headers=_h(token), json={"taxes": taxes})).status_code == 200
+    for side in TAX_LIST_PATHS:
+        assert (await save_taxes(client, _h(token), taxes, side)).status_code == 200
 
 
 async def _finalized_invoice(client, token, *, taxed: bool = False, issue_date: str | None = None) -> str:

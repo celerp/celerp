@@ -174,10 +174,11 @@ def _variants(opened: str, rng) -> list[str]:
 
 
 def _expected(typed: str, qty: float, landed: float, per_unit: bool):
-    from celerp.services.money import round_basis
+    from celerp.services.money import round_basis, to_decimal
     total = round_basis(Decimal(typed.strip().lstrip("$")) * Decimal(repr(float(qty))) if per_unit
                         else Decimal(typed.strip().lstrip("$")))
-    return None if total < round_basis(landed) else {"cost_total": {"new": round_basis(total - round_basis(landed))}}
+    return None if total < round_basis(landed) else {
+        "cost_total": {"new": round_basis(to_decimal(total) - to_decimal(round_basis(landed)))}}
 
 
 def test_a_cost_written_back_is_read_against_the_text_its_door_opened_with():
@@ -250,10 +251,12 @@ def test_placeholders_unknown_costs_empty_lots_and_stale_editors_at_every_door(d
 
 _PARSED = [("12.30", Decimal("12.30")), (" 12.30 ", Decimal("12.30")), ("$1,234.56", Decimal("1234.56")),
            ("1,234,567.5", Decimal("1234567.5")), ("\u0e3f 99", Decimal("99")), ("\u20ac12.5", Decimal("12.5")),
-           (".5", Decimal(".5")), ("\u0661\u0662", Decimal("12")), ("7.", Decimal("7")), ("0", Decimal("0")),
-           ("", None), ("   ", None), ("--", None)]
+           (".5", Decimal(".5")), ("7.", Decimal("7")), ("0", Decimal("0")),
+           ("1 000", Decimal("1000")), ("1\u00a0234.5", Decimal("1234.5")), ("", None), ("   ", None), ("--", None)]
 _REFUSED = ["12,35", "1,23", "1,2345.6", "1e3", "1E-2", "nan", "NaN", "inf", "-inf", "-5", "- 5", "12.3.4",
-            "abc", "$", "1 000", "0x10", "12..3"]
+            "abc", "$", "12 50", "1 2345", "0x10", "12..3",
+            # Digits are ASCII only, as money_number reads them: an Arabic-Indic or full-width digit is no cost
+            "\u0661\u0662", "\uff15"]
 
 
 @pytest.mark.parametrize("text,value", _PARSED)

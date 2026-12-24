@@ -111,15 +111,15 @@ async def test_connectors_tab_empty_category_degrades_honestly():
     and not another category's cards."""
     from ui.routes.settings_connectors import connectors_tab_content
 
-    catalog = [{"id": "shopify", "name": "Shopify", "category": "website"}]
+    catalog = [{"id": "quickbooks", "name": "QuickBooks", "category": "accounting"}]
     with patch("ui.routes.settings_connectors._fetch_catalog",
                AsyncMock(return_value=(catalog, None, False))):
-        panel = await connectors_tab_content("en", token="tok", category="accounting", company_id="co-test")
+        panel = await connectors_tab_content("en", token="tok", category="website", company_id="co-test")
 
     from fasthtml.common import to_xml
     html = to_xml(panel)
     assert "No connectors available here yet." in html
-    assert "Shopify" not in html
+    assert "QuickBooks" not in html
 
 
 @pytest.mark.asyncio
@@ -315,7 +315,7 @@ async def test_connector_refusals_show_the_reason_without_the_status_code():
     from ui.app import app as ui_app
 
     token = make_test_token(role="owner")
-    refused = AsyncMock(side_effect=APIError(401, "No active Celerp Connect session."))
+    refused = AsyncMock(side_effect=APIError(401, "No active Celerp Connect session.", {"message_key": "error.connect_account_first"}))
     with _ui_owner_patches(), patch("ui.api_client.delete_connector_credentials", refused), \
             patch("ui.api_client.start_connector_sync", refused):
         async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as client:
@@ -340,7 +340,7 @@ async def test_accountant_pairing_refused_without_connect_offers_connect():
     from ui.app import app as ui_app
 
     token = make_test_token(role="owner")
-    refused = AsyncMock(side_effect=APIError(401, "No active Celerp Connect session."))
+    refused = AsyncMock(side_effect=APIError(401, "No active Celerp Connect session.", {"message_key": "error.connect_account_first"}))
     with _ui_owner_patches(), patch("ui.api_client.store_connector_credentials", refused), \
             patch("celerp.services.peer_access.parse_pairing_link",
                   return_value=("https://firm.example", "key")):
@@ -355,14 +355,19 @@ async def test_accountant_pairing_refused_without_connect_offers_connect():
 
 
 def _card_html(catalog: list[dict], config=None, awaiting=None, category="accounting"):
-    from fasthtml.common import to_xml
+    from fasthtml.common import Span, to_xml
     from ui.routes.settings_connectors import connectors_tab_content
+
+    async def config_of(_company_id, platform):
+        # A company's config is its own connector's (config.connector), never every platform's.
+        return config if config is not None and getattr(config, "connector", platform) == platform else None
 
     async def _render():
         with patch("ui.routes.settings_connectors._fetch_catalog",
                    AsyncMock(return_value=(catalog, None, False))), \
              patch("ui.routes.settings_connectors._get_last_runs", AsyncMock(return_value={})), \
-             patch("ui.routes.settings_connectors._get_connector_config", AsyncMock(return_value=config)), \
+             patch("ui.routes.settings_connectors._get_connector_config", config_of), \
+             patch("ui.routes.settings_connectors._stripe_views", AsyncMock(return_value={"stripe_account": (Span(), False)})), \
              patch("ui.routes.settings_connectors._awaiting_reconnect", AsyncMock(return_value=awaiting or [])):
             return to_xml(await connectors_tab_content("en", token="tok", category=category, company_id="co-test"))
     return _render()
@@ -438,6 +443,30 @@ async def test_failed_reset_changes_nothing_and_offers_to_reset_anyway():
     assert reset.await_args_list[0].kwargs == {"force": False}
     assert reset.await_args_list[1].kwargs == {"force": True}
     assert "Disconnect anyway" not in forced.content.decode()
+
+
+@pytest.mark.asyncio
+async def test_a_reset_the_api_refuses_says_why_and_changes_nothing():
+    """A reset the API refuses (an error answer, not a failed result) is shown with the API's
+    reason in the card, nothing disconnected, never a server error."""
+    from httpx import ASGITransport, AsyncClient
+    from test_helpers import make_test_token
+    from ui.api_client import APIError
+    from ui.app import app as ui_app
+
+    reason = "Only the installation owner can reset this connector."
+    with patch(
+        "ui.api_client.get_company",
+        AsyncMock(return_value={"id": "00000000-0000-0000-0000-000000000002", "settings": {},
+                                "current_role": "owner"}),
+    ), patch("ui.api_client.reset_unassigned_connector", AsyncMock(side_effect=APIError(403, reason))):
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as client:
+            client.cookies.update({"celerp_token": make_test_token(role="owner")})
+            r = await client.delete("/settings/connectors/woocommerce/reset")
+
+    html = r.content.decode()
+    assert r.status_code == 200 and reason in html, html
+    assert "Nothing was disconnected or changed." in html
 
 
 @pytest.mark.asyncio
@@ -572,9 +601,38 @@ def reconcile_ui():
     with patch("ui.api_client.get_company", AsyncMock(return_value={
                 "id": "00000000-0000-0000-0000-000000000002", "settings": {}, "current_role": "owner",
             })), \
-         patch("ui.api_client.set_woocommerce_order_reconciled", setter):
+         patch("ui.api_client.set_order_reconciled", setter):
         yield AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui"), \
             {"celerp_token": make_test_token(role="owner")}, setter
+
+
+@pytest.mark.asyncio
+async def test_a_stripe_mark_that_leaves_the_open_moves_at_net_zero_answers_with_the_totals():
+    """Marking one Stripe balance move reconciled while the moves still open cancel each other
+    answers with the marked row and a totals line of 0."""
+    from httpx import ASGITransport, AsyncClient
+    from test_helpers import make_test_token
+    from ui.app import app as ui_app
+    from ui.routes import settings_connectors as routes
+
+    def move(tid: str, net: int, **more) -> dict:
+        return {"id": tid, "label": f"topup {tid}", "reason": "Record it", "signature": tid,
+                "move": {"id": tid, "currency": "usd", "net": net, "type": "topup"}, **more}
+
+    marked = move("txn_a", 900, reconciled=True)
+    token = make_test_token(role="owner")
+    with patch("ui.api_client.get_company", AsyncMock(return_value={
+                "id": "00000000-0000-0000-0000-000000000002", "settings": {}, "current_role": "owner"})), \
+         patch("ui.api_client.set_stripe_balance_move_reconciled", AsyncMock(return_value={"entry": marked})), \
+         patch.object(routes, "_attention", AsyncMock(return_value=[
+             marked, move("txn_hold", -5000), move("txn_release", 5000)])):
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as client:
+            client.cookies.update({"celerp_token": token})
+            r = await client.post("/settings/connectors/stripe/attention/txn_a/reconciled",
+                                  data={"signature": "txn_a"})
+    assert r.status_code == 200
+    assert 'hx-delete="/settings/connectors/stripe/attention/txn_a/reconciled"' in r.text
+    assert "not in the books yet: 2, totalling 0.00 USD" in r.text
 
 
 @pytest.mark.asyncio
@@ -585,7 +643,7 @@ async def test_mark_reconciled_route_sends_the_reviewed_signature(reconcile_ui):
         r = await client.post("/settings/connectors/woocommerce/attention/7/reconciled",
                               data={"signature": "sig-7"})
     assert r.status_code == 200
-    setter.assert_awaited_once_with(cookies["celerp_token"], "7", "sig-7")
+    setter.assert_awaited_once_with(cookies["celerp_token"], "woocommerce", "7", "sig-7")
     assert 'id="connector-attention-woocommerce-7"' in r.text
     assert 'hx-delete="/settings/connectors/woocommerce/attention/7/reconciled"' in r.text
 
@@ -601,7 +659,7 @@ async def test_undo_reconciled_route_withdraws_the_mark(reconcile_ui):
         client.cookies.update(cookies)
         r = await client.delete("/settings/connectors/woocommerce/attention/7/reconciled")
     assert r.status_code == 200
-    setter.assert_awaited_once_with(cookies["celerp_token"], "7", None)
+    setter.assert_awaited_once_with(cookies["celerp_token"], "woocommerce", "7", None)
     assert 'hx-post="/settings/connectors/woocommerce/attention/7/reconciled"' in r.text
 
 
@@ -689,6 +747,24 @@ def test_held_number_line_stored_with_a_holder_kind_still_renders():
     assert "attention/9/import-next" in html
 
 
+
+@pytest.mark.parametrize("fields, linked", [
+    ({"sell_by": {"celerp": "carat", "remote": "piece"}}, True),
+    ({"name": {"celerp": "Ruby", "remote": "Red ruby"}}, False),
+])
+def test_a_sell_unit_conflict_opens_the_item_to_change_the_unit_with_its_quantity(fields, linked):
+    """Taking the store's sell unit needs the quantity in that unit, which the resolve choice
+    does not take (it is refused naming the quantity): the entry links to the item, whose edit
+    changes both. A conflict on other fields has no such link."""
+    from fasthtml.common import to_xml
+    from ui.routes.settings_connectors import _attention_item
+
+    entry = {"id": "9001", "label": "Ruby", "kind": "conflict", "entity_id": "item:woocommerce:9001",
+             "fields": fields, "reason": "Changed in both"}
+    html = to_xml(_attention_item("woocommerce", entry, "en"))
+    assert ('href="/inventory/item:woocommerce:9001"' in html) is linked
+    assert ("Change the Sell Unit on the item, with its quantity in the new unit" in html) is linked
+
 @pytest.mark.asyncio
 async def test_attention_read_failure_shows_no_list():
     from ui.routes import settings_connectors as sc
@@ -698,15 +774,15 @@ async def test_attention_read_failure_shows_no_list():
 
 
 @pytest.mark.asyncio
-async def test_mark_reconciled_route_is_woocommerce_only(reconcile_ui):
+async def test_mark_reconciled_route_serves_every_platform(reconcile_ui):
     client, cookies, setter = reconcile_ui
     async with client:
         client.cookies.update(cookies)
         r = await client.post("/settings/connectors/shopify/attention/7/reconciled",
                               data={"signature": "sig-7"})
     assert r.status_code == 200
-    assert "flash--warning" in r.text
-    setter.assert_not_awaited()
+    assert 'hx-delete="/settings/connectors/shopify/attention/7/reconciled"' in r.text, r.text
+    setter.assert_awaited_once_with(cookies["celerp_token"], "shopify", "7", "sig-7")
 
 
 @pytest.mark.asyncio

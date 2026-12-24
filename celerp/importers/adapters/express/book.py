@@ -207,7 +207,7 @@ class _Reader:
             book.tracking.update(tracking)
             amount = r["AMOUNT"] or ZERO
             lines[r["VOUCHER"]].append(GLLine(r["ACCNUM"], amount if r["TRNTYP"] == mapping.DEBIT else -amount,
-                                              None, r["DESCRP"], tracking))
+                                              None, r["DESCRP"], tracking, currency=book.base))
         out = {}
         for r in self.rows("GLJNL"):
             if r["VOUCHER"] in out:

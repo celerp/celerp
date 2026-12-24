@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from celerp.models.projections import Projection
+from celerp.services.money import money_total, to_float
 from stock_books import assert_settled
 from test_cost_restatement import _set_cost, _state
 from test_lot_value_boundary import GAIN, RETAINED, SHRINKAGE, _role
@@ -22,13 +23,13 @@ from ui.i18n import t, refusal_text
 async def _aged(client, auth) -> float:
     r = await client.get("/reports/ap-aging", headers=auth["headers"])
     assert r.status_code == 200, r.text
-    return sum(line["total"] for line in r.json()["lines"])
+    return to_float(money_total(line["total"] for line in r.json()["lines"]))
 
 
-async def _received_bill(client, session, auth, *, finalize_first: bool) -> tuple[str, str]:
+async def _received_bill(client, session, auth, *, finalize_first: bool, unit_price: float = 14.0) -> tuple[str, str]:
     doc_type = "bill" if finalize_first else "purchase_order"
     doc = await _doc(client, auth, doc_type, [
-        {"sku": f"RTN-{uuid.uuid4().hex[:6]}", "name": "Beads", "quantity": 10, "unit_price": 14.0}])
+        {"sku": f"RTN-{uuid.uuid4().hex[:6]}", "name": "Beads", "quantity": 10, "unit_price": unit_price}])
     if finalize_first:
         await _finalize(client, auth, doc)
     sku = (await _state(session, auth, doc))["line_items"][0]["sku"]
@@ -36,6 +37,23 @@ async def _received_bill(client, session, auth, *, finalize_first: bool) -> tupl
     assert r.status_code == 200, r.text
     [parcel_id] = (await _state(session, auth, doc))["received_item_ids"]
     return doc, parcel_id
+
+
+@pytest.mark.parametrize("finalize_first", [True, False])
+@pytest.mark.asyncio
+async def test_goods_sent_back_on_a_bill_that_charged_nothing_take_nothing_off_payables(client, session, auth, finalize_first):
+    """A bill whose total is 0 owes nothing, so there is no share of it for a return to take."""
+    doc, parcel_id = await _received_bill(client, session, auth, finalize_first=finalize_first, unit_price=0.0)
+    r = await _return(client, auth, doc, parcel_id, 4)
+    assert r.status_code == 200, r.text
+    if not finalize_first:
+        await _finalize(client, auth, doc)
+
+    assert await _account_net(session, auth["company_id"], "2110") == 0.0
+    bill = await _state(session, auth, doc)
+    assert bill["total"] == 0.0
+    assert bill.get("returned_credit") in (None, 0, 0.0)
+    assert await _aged(client, auth) == 0.0
 
 
 @pytest.mark.parametrize("finalize_first", [True, False])

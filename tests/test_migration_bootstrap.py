@@ -138,8 +138,7 @@ async def test_bootstrap_migration_start_is_atomic_and_race_safe(real_engine, mi
 
     bootstrap = ("bootstrap", None)
     scan = await store.create_scan(upload_parts(("books.fake", fake_bytes())), owner=bootstrap)
-    store.save_decisions(scan.token, owner=bootstrap,
-                         decisions=migrations.validate_decisions(scan, {"mode": "full_history"}))
+    store.save_decisions(*migrations.decide(scan, {"mode": "full_history"}))
     payload = BootstrapStartIn(**_start_body(scan.token))
 
     async def empty_install():

@@ -176,13 +176,13 @@ def sentence(key: str, lang: str | None = None, **params) -> str:
     return t(key, lang, **{k: _day_param(v) for k, v in params.items()})
 
 
-def list_text(items, lang: str | None = None) -> str:
-    """Names listed in running text with the locale's own separator and conjunction
-    ("A, B and C"), never a hardcoded English word."""
+def list_text(items, lang: str | None = None, *, conjunction: str = "and") -> str:
+    """Names listed in running text with the locale's own separator and *conjunction*
+    (``"and"``: "A, B and C"; ``"or"``: "A, B or C"), never a hardcoded English word."""
     items = list(items)
     if len(items) < 2:
         return "".join(items)
-    return t("list.and", lang, items=t("list.separator", lang).join(items[:-1]), last=items[-1])
+    return t(f"list.{conjunction}", lang, items=t("list.separator", lang).join(items[:-1]), last=items[-1])
 
 
 _JS_SPECIAL = re.compile(r"[.*+?^${}()|[\]\\/]")
@@ -322,10 +322,11 @@ def read_kept(value, lang: str | None = None) -> str:
         return text
 
 
-def t_or(key: str, fallback: str, /, **kwargs) -> str:
-    """Translate *key* when a catalog has it, else return *fallback* (text the server
-    already wrote in English). A translation missing one of *kwargs* falls back too."""
-    lang = _current_lang.get()
+def t_or(key: str, fallback: str, /, lang: str | None = None, **kwargs) -> str:
+    """Translate *key* (in *lang*, else the context language) when a catalog has it, else
+    return *fallback* (text the server already wrote in English). A translation missing one
+    of *kwargs* falls back too."""
+    lang = lang or _current_lang.get()
     text = _cached_load(lang).get(key) or _cached_load("en").get(key)
     if text is None:
         return fallback
@@ -363,11 +364,25 @@ _DOC_TYPE_LABEL_KEYS = {
 }
 
 
-def doc_type_label(dt: str) -> str:
-    """Human label for a doc_type, in the request language; unknown types fall
-    back to a title-cased form of the raw value."""
+def doc_type_label(dt: str, lang: str | None = None) -> str:
+    """Human label for a doc_type, in ``lang`` (the request language when None); unknown
+    types fall back to a title-cased form of the raw value."""
     key = _DOC_TYPE_LABEL_KEYS.get(dt)
-    return t(key) if key else dt.replace("_", " ").title()
+    return t(key, lang=lang) if key else dt.replace("_", " ").title()
+
+
+def doc_ref_label(doc: dict | None, doc_id: str | None = None) -> str:
+    """What a document is called to a reader: its number, or, while it has none, its type and
+    whether it is a draft ("Invoice (Draft)"); never its internal id while it exists. A document
+    that cannot be found (``doc`` None) has no state to show, so it reads as its id ``doc_id``,
+    or plainly as a document."""
+    if doc is None:
+        return str(doc_id) if doc_id else t("contacts.doc_ref_fallback")
+    if number := doc.get("doc_number") or doc.get("ref_id"):
+        return str(number)
+    kind = doc_type_label(doc["doc_type"]) if doc.get("doc_type") else t("contacts.doc_ref_fallback")
+    state = t("status.draft") if (doc.get("status") or "draft") == "draft" else t("documents.unnumbered")
+    return f"{kind} ({state})"
 
 
 # Why a run needs reconciling, as the server records it, in the user's language.
@@ -459,13 +474,15 @@ def _refusal_param(name: str, value):
     """A refusal param as the user reads it: a nested refusal (a sidebar item's ``nav.``
     label without its icon), or a list of them (``steps`` and ``reasons`` joined by
     semicolons unless every one is a whole sentence, ``reasons`` closed by a full stop, others
-    as sentences), in the user's language; a
+    as sentences), in the user's language; ``lines`` (names, each a string or a nested refusal)
+    joined by commas; a
     ``role`` as its label and ``roles`` as their labels; ``type``/``types`` as account types;
     ``status`` as an item status, ``lot_status`` as one read mid-sentence and
     ``doc_status`` as a document status, each only when the value is an enum slug (a
     file type such as ".pdf" or a name reads as written); ``reason``
     as why a production run waits for reconciling; ``doc_type`` as its label; ``countries``
-    (a list of codes) as their names; any ISO day
+    (a list of codes) as their names; ``currencies`` (a list of codes) as one choice, each
+    once; any ISO day
     as a date (date_text)."""
     from ui.components.table import display_enum
 
@@ -473,6 +490,8 @@ def _refusal_param(name: str, value):
         text = refusal_text(value)
         # A sidebar item named in a sentence reads as its label, without its icon.
         return _ICON.sub("", text) if str(value.get("message_key") or "").startswith("nav.") else text
+    if name == "lines" and isinstance(value, list):
+        return ", ".join(refusal_text(v) if isinstance(v, dict) else str(v) for v in value)
     if isinstance(value, list) and value and all(isinstance(v, dict) for v in value):
         texts = [refusal_text(v) for v in value]
         if name not in ("steps", "reasons") or all(t.endswith(_SENTENCE_END) for t in texts):
@@ -487,6 +506,8 @@ def _refusal_param(name: str, value):
         return ", ".join(role_label(str(r), str(r).replace("_", " ")) for r in value)
     if name == "reason":
         return reconcile_reason(str(value))
+    if name == "currencies" and isinstance(value, list):
+        return list_text(dict.fromkeys(str(v).upper() for v in value), conjunction="or")
     if name == "countries" and isinstance(value, list):
         from celerp.tax_regimes import country_names
         return country_names(value)
@@ -568,13 +589,18 @@ def set_lang(lang: str) -> None:
 
 
 @contextmanager
-def english():
-    """Read text in English inside the block, whatever the request's language."""
-    token = _current_lang.set("en")
+def language(lang: str | None):
+    """Read text in ``lang`` inside the block (the context language when None)."""
+    token = _current_lang.set(lang or _current_lang.get())
     try:
         yield
     finally:
         _current_lang.reset(token)
+
+
+def english():
+    """Read text in English inside the block, whatever the request's language."""
+    return language("en")
 
 
 def current_lang() -> str:
@@ -598,6 +624,11 @@ def lang_label(code: str) -> str:
     """The language's name in itself, or the uppercased code for a language with no entry
     here (e.g. one contributed by a module)."""
     return _LANG_NATIVE_LABELS.get(code, code.upper())
+
+
+def language_options() -> list[tuple[str, str]]:
+    """Every available language as (code, its name in itself), for a language picker."""
+    return [(code, lang_label(code)) for code in available_langs()]
 
 
 class I18nMiddleware:

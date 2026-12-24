@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl, urlencode
 from ui.components.icons import icon
 from fasthtml.common import *
 from starlette.requests import Request
-from starlette.responses import RedirectResponse
+from starlette.responses import PlainTextResponse, RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
@@ -19,10 +19,13 @@ from ui.components.shell import base_shell, no_access_banner, page_header, page_
 from ui.components.table import EMPTY, empty_state_cta, fmt_money
 from ui.config import PAYMENT_TERMS_URL, get_token as _token, get_role as _get_role
 from ui.i18n import t, get_lang, category_label
+from celerp.compliance import RETURNS_PATH
 from celerp.services.business_time import business_today
 from celerp.services.periods import fiscal_year_bounds, fiscal_year_start_month
 from celerp.services.permissions import role_has_permission
 from ui.components.encode import safe_url
+from ui.components.list_page import filter_field, filter_panel
+from celerp.services.money import to_decimal, to_float
 
 
 def _show_margin(request, settings: dict | None) -> bool:
@@ -180,14 +183,18 @@ def setup_routes(app):
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
-        days = int(request.query_params.get("days", 30))
+        try:
+            days = api.typed_count(request.query_params.get("days") or "30")
+        except ValueError:
+            return PlainTextResponse(t("error.days_must_be_number"), status_code=400)
         try:
             data = await api.get_expiring(token, days)
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             if e.status == 403:
-                header = page_header(t("page.expiring_items"), A(t("label.back"), href="/reports", cls="btn btn--secondary"))
+                header = page_header(t("page.expiring_items"),
+                                     A(t("label.back"), href="/reports", cls="btn btn--secondary"))
                 return await _page_or_fragment(request, header, Div(t("perm.page_no_access"), cls="error-banner"),
                                                title=page_title("page.expiring_items"), nav_active="reports")
             data = {"count": 0, "days_threshold": days, "lines": []}
@@ -313,15 +320,18 @@ def _date_filter_bar(base_url: str, date_from: str, date_to: str, active_preset:
     return Div(*parts, cls="date-filter-bar")
 
 
-# Operational report cards contributed to the /reports index. The index itself is
+# Report cards other than the financial reports on the /reports index: the
+# operational reports of this module and core's tax returns. The index itself is
 # owned by the accounting module, which also ships the financial reports, so the
-# section still has a landing page when this module is not installed.
+# section still has a landing page when this module is not installed; it lists a
+# card only when its route is registered.
 OPERATIONAL_REPORTS: list[tuple[str, str, str]] = [
     ("/reports/ar-aging", "page.ar_aging", "rpt.ar_aging_desc"),
     ("/reports/ap-aging", "page.ap_aging", "rpt.ap_aging_desc"),
     ("/reports/sales?group_by=customer", "page.sales_report", "rpt.sales_desc"),
     ("/reports/purchases?group_by=supplier", "page.purchases_report", "rpt.purchases_desc"),
     ("/reports/expiring?days=30", "page.expiring_items", "rpt.expiring_desc"),
+    (RETURNS_PATH, "page.tax_returns", "rpt.tax_returns_desc"),
 ]
 
 
@@ -330,7 +340,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
     buckets = data.get("buckets", {})
 
     def _is_meaningful(l: dict) -> bool:
-        total = float(l.get("total", 0) or l.get("outstanding", 0) or 0)
+        total = to_float(l.get("total", 0) or l.get("outstanding", 0) or 0)
         if total != 0:
             return True
         for k in ("customer_name", "contact_name", "customer_id", "contact_id", "supplier_name", "supplier_id"):
@@ -344,7 +354,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
         return empty_state_cta(t("reports.no_data_period"))
 
     def _get_outstanding(l: dict) -> float:
-        return float(l.get("total", 0) or l.get("outstanding", 0) or 0)
+        return to_float(l.get("total", 0) or l.get("outstanding", 0) or 0)
 
     def _get_contact(l: dict) -> str:
         return str(l.get("customer_name", "") or l.get("supplier_name", "") or l.get("contact_name", "") or
@@ -356,11 +366,11 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
     sort_keys = {
         "contact": lambda l: _get_contact(l).lower(),
         "outstanding": lambda l: _get_outstanding(l),
-        "current": lambda l: float(l.get("current", 0) or 0),
-        "d30": lambda l: float(l.get("d30", 0) or 0),
-        "d60": lambda l: float(l.get("d60", 0) or 0),
-        "d90": lambda l: float(l.get("d90", 0) or 0),
-        "d90plus": lambda l: float(l.get("d90plus", 0) or 0),
+        "current": lambda l: to_float(l.get("current", 0) or 0),
+        "d30": lambda l: to_float(l.get("d30", 0) or 0),
+        "d60": lambda l: to_float(l.get("d60", 0) or 0),
+        "d90": lambda l: to_float(l.get("d90", 0) or 0),
+        "d90plus": lambda l: to_float(l.get("d90plus", 0) or 0),
     }
     lines = sorted(lines, key=sort_keys.get(sort, sort_keys["outstanding"]), reverse=(sort_dir == "desc"))
 
@@ -381,9 +391,9 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
         status_param = "status_in=final,partial"
 
         def _bucket_link(amount, due_from_val: str | None, due_to_val: str | None) -> FT:
-            if not float(amount or 0):
+            if not to_float(amount or 0):
                 return Td(fmt_money(amount, currency), cls="cell--number")
-            if float(amount) < 0:
+            if to_float(amount) < 0:
                 # A credit: the party's statement shows the credit note and what it settled.
                 cell = A(fmt_money(amount, currency), href=f"/reports/statement?account=c:{cid}", cls="drilldown-link") if linked \
                     else fmt_money(amount, currency)
@@ -412,7 +422,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
 
     bucket_totals = Div(
         *[
-            Span(f"{t('reports.aging_current') if k == 'current' else k}: {fmt_money(float(v), currency)}", cls=f"val-chip {'val-chip--alert' if k not in ('current',) else ''}")
+            Span(f"{t('reports.aging_current') if k == 'current' else k}: {fmt_money(v, currency)}", cls=f"val-chip {'val-chip--alert' if k not in ('current',) else ''}")
             for k, v in (buckets.items() if isinstance(buckets, dict) else [])
         ],
         cls="valuation-bar",
@@ -505,10 +515,10 @@ def _kpi(label: str, value: str, cls_suffix: str = "") -> FT:
 
 def _summary_bar(data: dict, currency: str | None, group_by: str, show_margin: bool = True) -> FT:
     """Render the KPI summary bar for sales/purchases reports."""
-    total_rev = float(data.get("total_revenue") or data.get("total_spend") or data.get("total", 0))
-    total_cost = float(data.get("total_cost", 0) or 0)
-    gross_profit = float(data.get("gross_profit", 0) or 0)
-    is_purchases = bool(data.get("total_spend") and not data.get("total_revenue"))
+    total_rev = to_decimal(data.get("total_revenue") or data.get("total_spend") or data.get("total", 0))
+    total_cost = to_decimal(data.get("total_cost", 0) or 0)
+    gross_profit = to_decimal(data.get("gross_profit", 0) or 0)
+    is_purchases = bool(to_decimal(data.get("total_spend") or 0) and not to_decimal(data.get("total_revenue") or 0))
 
     kpis = []
     if is_purchases:
@@ -600,10 +610,10 @@ def _sales_view(data: dict, carried: dict, sort: str = "amount", sort_dir: str =
     """The report table; its sort links keep the ``carried`` filters (dates, grouping, period)."""
     raw_lines = data.get("lines", [])
     group_by = data.get("group_by", "")
-    is_purchases = bool(data.get("total_spend") and not data.get("total_revenue"))
+    is_purchases = bool(to_decimal(data.get("total_spend") or 0) and not to_decimal(data.get("total_revenue") or 0))
 
     def _is_meaningful(l: dict) -> bool:
-        if float(l.get("total", 0) or 0) != 0:
+        if to_float(l.get("total", 0) or 0) != 0:
             return True
         if int(l.get("count", 0) or 0) != 0:
             return True
@@ -620,7 +630,7 @@ def _sales_view(data: dict, carried: dict, sort: str = "amount", sort_dir: str =
     sort_key_map = {
         "group": lambda l: str(l.get("label", "") or ""),
         "count": lambda l: float(l.get("count", 0) or 0),
-        "amount": lambda l: float(l.get("total", 0) or 0),
+        "amount": lambda l: to_float(l.get("total", 0) or 0),
     }
     lines = sorted(lines, key=sort_key_map.get(sort, sort_key_map["amount"]), reverse=(sort_dir == "desc"))
 
@@ -636,9 +646,9 @@ def _sales_view(data: dict, carried: dict, sort: str = "amount", sort_dir: str =
         if key in ("total", "total_cost", "gross_profit", "avg_price", "avg_unit_cost", "unit_price"):
             return Td(fmt_money(val, currency), cls=css)
         if key == "margin_pct":
-            v = float(val or 0)
-            color_cls = " report-kpi__value--positive" if v >= 0 else " report-kpi__value--negative"
-            return Td(Span(f"{v:.1f}%", cls=f"report-kpi__value{color_cls}"), cls=css)
+            margin = to_float(val or 0)
+            color_cls = " report-kpi__value--positive" if margin >= 0 else " report-kpi__value--negative"
+            return Td(Span(f"{margin:.1f}%", cls=f"report-kpi__value{color_cls}"), cls=css)
         link = l.get("_link", "")
         if key == "label" and link:
             return Td(A(str(val) or EMPTY, href=safe_url(link), cls="link"), cls=css)
@@ -672,12 +682,17 @@ def _expiring_view(data: dict, days: int = 30, category_names: dict | None = Non
         hx_target="#main-content",
         hx_swap="outerHTML",
         hx_include="this",
-        cls="filter-select",
+        cls="form-input form-input--sm filter-select",
+    )
+    filters = filter_panel(
+        "/reports/expiring",
+        filter_field(t("filter.period"), days_select, field_id="expiring-days"),
+        reset_href="/reports/expiring", panel_id="expiring-filters",
     )
 
     if not items:
         return Div(
-            Div(days_select, cls="filter-bar"),
+            filters,
             empty_state_cta(t("reports.no_expiring")),
         )
 
@@ -703,10 +718,9 @@ def _expiring_view(data: dict, days: int = 30, category_names: dict | None = Non
     return Div(
         Div(
             Span(t("reports.expiring_summary", count=count, days=threshold), cls="val-chip val-chip--alert"),
-            days_select,
             cls="valuation-bar",
-            style="gap:12px",
         ),
+        filters,
         Table(
             Thead(Tr(Th(t("th.sku")), Th(t("th.name")), Th(t("th.category")), Th(t("th.expiry")), Th(t("th.days_left")), Th(t("th.status")))),
             Tbody(*[_row(i) for i in items]),

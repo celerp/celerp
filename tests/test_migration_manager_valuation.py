@@ -133,7 +133,7 @@ async def test_each_delivery_of_an_invoice_line_is_its_own_sold_lot(real_engine,
     async with maker(real_engine)() as s:
         recognized = await auto_je.recognized_cogs(s, books.run.company_id, books.id("SalesInvoice", "INVB"))
     line = recognized.allocations["0"]
-    assert (line["amount"], line["provisional_qty"]) == (16.33, 0.0)
+    assert (line["amount"], line["provisional_qty"]) == (D("16.33"), 0.0)
     assert sorted((lot["lot_entity_id"], lot["qty"], lot["unit_cost"]) for lot in line["lots"]) == sorted(
         [(first, 1.0, 5.44), (second, 2.0, 5.445)])
 

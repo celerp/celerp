@@ -191,3 +191,28 @@ async def test_the_shared_session_never_ends_its_savepoint_around_another_tasks_
     await committing
 
     assert await session.scalar(text("SELECT 1")) == 1
+
+
+async def test_a_job_task_cancelled_mid_statement_leaves_the_test_connection_usable(client, session):
+    """An AI job task cancelled while its statement runs (a question ending cancels its
+    promoter mid-write) loses only its own connection in production. On the test's one
+    shared connection the statement runs to its end and the job task is still cancelled,
+    so the requests and sessions after it can use the connection."""
+    import asyncio
+
+    from celerp.ai import jobs
+
+    async def _long_statement():
+        async with jobs.SessionLocal() as own:
+            await own.execute(text("SELECT pg_sleep(0.3)"))
+            await asyncio.sleep(5)
+
+    job = asyncio.create_task(_long_statement())
+    await asyncio.sleep(0.05)
+    job.cancel()
+    await asyncio.gather(job, return_exceptions=True)
+
+    assert job.cancelled()
+    assert await session.scalar(text("SELECT 1")) == 1
+    r = await client.get("/auth/bootstrap-status")
+    assert r.status_code == 200, r.text

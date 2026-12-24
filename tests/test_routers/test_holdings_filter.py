@@ -67,8 +67,8 @@ async def test_items_consigned_from_lists_held_at_cost(client, session):
 
     resp = (await client.get("/items", headers=_h(token), params={"consigned_from": supplier})).json()
     assert {i["id"] for i in resp["items"]} == {item_id}
-    assert resp["items"][0]["holding_value"] == 250.0
-    assert resp["value_total"] == 250.0
+    assert resp["items"][0]["holding_value"] == "250.00"
+    assert resp["value_total"] == "250.00"
 
 
 @pytest.mark.asyncio
@@ -105,7 +105,7 @@ async def test_items_consigned_from_excludes_returned(client, session):
 
     resp = (await client.get("/items", headers=_h(token), params={"consigned_from": supplier})).json()
     assert resp["items"] == []
-    assert resp["value_total"] == 0.0
+    assert resp["value_total"] == "0.00"
 
 
 @pytest.mark.asyncio
@@ -123,7 +123,7 @@ async def test_items_consigned_from_excludes_owned_and_other_supplier(client, se
 
     resp = (await client.get("/items", headers=_h(token), params={"consigned_from": sup_a})).json()
     assert {i["id"] for i in resp["items"]} == {item_a}
-    assert resp["value_total"] == 100.0
+    assert resp["value_total"] == "100.00"
 
 
 @pytest.mark.asyncio
@@ -142,7 +142,7 @@ async def test_items_consigned_from_partial_return_keeps_item_in_scope(client, s
     doc_id, item_id = await _consign_in_received(client, token, location_id, supplier,
                                                  "CIN-PART-1", qty=2, cost_price=125.0)
     before = (await client.get("/items", headers=_h(token), params={"consigned_from": supplier})).json()
-    assert before["value_total"] == 250.0
+    assert before["value_total"] == "250.00"
 
     rr = await client.post("/docs/{}/return-items".format(doc_id), headers=_h(token),
                            json={"items": [{"item_id": item_id, "quantity_returned": 1}]})
@@ -156,7 +156,7 @@ async def test_items_consigned_from_partial_return_keeps_item_in_scope(client, s
     # Card and list still agree, whatever the basis.
     assert after["value_total"] == item["holding_value"]
     # 1 of 2 units returned, so half the lot cost went back with them.
-    assert after["value_total"] == 125.0
+    assert after["value_total"] == "125.00"
     # The quantity left on the lot is the record of how much was kept, and per-unit cost
     # is unchanged by the return: a lot is homogeneous, so scaling the lot cost with the
     # quantity is what a split would have produced anyway.

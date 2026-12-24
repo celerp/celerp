@@ -71,7 +71,7 @@ async def test_recognized_opening_stock_can_be_left_unresolved_and_booked_again(
     assert after["corrections"][0]["journal"] == f"je:auto:older-stock-placed:{placement['pid']}:correction:1"
     assert await _net(session, auth, "1130-OB") == (20.0,)
     assert await _off_books(session, auth) == [{"kind": "unresolved_difference", "account": "1130-OB",
-                                                "amount": -10.0}]
+                                                "amount": "-10.00"}]
     events = await _events(session, auth)
     assert (await _correct(client, auth, "unresolve", placement["pid"])).status_code == 200
     assert await _events(session, auth) == events  # nothing left to take off: nothing written
@@ -110,7 +110,7 @@ async def test_a_surplus_stays_open_until_written_off_and_the_write_off_can_be_u
     assert await _corrections(session, auth, pid) == []
     assert await _net(session, auth, "1130-P") == (40.0,)
     assert await _off_books(session, auth) == [{"kind": "unresolved_difference", "account": "1130-P",
-                                                "amount": 10.0}]
+                                                "amount": "10.00"}]
     assert await _rooms(session, auth) == {"1130-P": 0, "1130-OB": 0}
     assert view["retained"]["code"] == "3200"  # the account a write-off posts to, named before it is chosen
 
@@ -137,7 +137,7 @@ async def test_a_surplus_stays_open_until_written_off_and_the_write_off_can_be_u
     assert [c["kind"] for c in undone["corrections"]] == ["write_off", "write_off_undone"]
     assert await _net(session, auth, "1130-P") == (40.0,)
     assert await _off_books(session, auth) == [{"kind": "unresolved_difference", "account": "1130-P",
-                                                "amount": 10.0}]
+                                                "amount": "10.00"}]
     assert await _rooms(session, auth) == {"1130-P": 0, "1130-OB": 0}
     assert [_lines(je) for je in await _corrections(session, auth, pid)] == [
         {"3200": (10.0, 0.0), "1130-P": (0.0, 10.0)}, {"1130-P": (10.0, 0.0), "3200": (0.0, 10.0)}]

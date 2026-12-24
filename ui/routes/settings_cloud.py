@@ -116,43 +116,48 @@ async def _commercial_state(request: Request) -> dict:
     return state
 
 
-def _cloud_tabs(active: str, has_team_features: bool = False, lang: str = "en") -> FT:
-    tabs = [("status", t("settings.team_url", lang))]
-    if has_team_features:
-        tabs.append(("infrastructure", t("cloud.tab_infrastructure", lang)))
-    # One tab per connector category, labelled by what the sync does for the
-    # customer (same keys as the old in-tab section headings).
-    tabs.append(("website", t("connectors.group_website", lang)))
-    tabs.append(("accounting", t("connectors.group_accounting", lang)))
-    # Payments lives with Web Access: it only works cloud-connected, and a
-    # not-yet-connected visitor lands amid the plans/features pitch instead of
-    # a dead Connect button. Links to its own page (needs live status).
-    tabs.append(("payments", t("nav.payments", lang)))
+def _is_owner_admin(request: Request) -> bool:
+    return _get_role(request) in ("owner", "admin")
+
+
+def _can_claim_partner(request: Request, token_bound: bool) -> bool:
+    """Every unmanaged install with a cloud identity can adopt a partner, with Web Access on or
+    off; a partner-managed install already has one."""
+    from celerp.gateway.state import get_commercial_mode
+    return (_is_owner_admin(request)
+            and get_commercial_mode() != "partner_managed" and token_bound)
+
+
+async def _partner_tab_shown(request: Request, token) -> bool:
+    """Whether the Web Access tab row carries the partner tab, for a page of the row that does
+    not read the relay state itself."""
+    return _can_claim_partner(request, (await _relay_state(token))[4])
+
+
+def _cloud_tabs(active: str, has_team_features: bool = False, can_claim: bool = False,
+                lang: str = "en", connected: bool = True) -> FT:
+    """The Web Access tab row, the same on every page of the row. While Web Access is off
+    (``connected`` False) the row is the page itself and the partner tab."""
+    tabs = [("status", t("settings.team_url" if connected else "settings_cloud.web_access", lang))]
+    if connected:
+        if has_team_features:
+            tabs.append(("infrastructure", t("cloud.tab_infrastructure", lang)))
+        # One tab per connector category, labelled by what the sync does for the
+        # customer (same keys as the old in-tab section headings).
+        tabs.append(("website", t("connectors.group_website", lang)))
+        tabs.append(("accounting", t("connectors.group_accounting", lang)))
+        # Payments lives with Web Access: it only works cloud-connected, and a
+        # not-yet-connected visitor lands amid the plans/features pitch instead of
+        # a dead Connect button. Links to its own page (needs live status).
+        tabs.append(("payments", t("nav.payments", lang)))
+    if can_claim:
+        tabs.append(("partner", t("settings_cloud.partner_tab", lang)))
     return Div(
         *[
             A(label,
               href="/settings/payments" if key == "payments" else f"/settings/cloud?tab={key}",
               cls=f"tab {'tab--active' if key == active else ''}")
             for key, label in tabs
-        ],
-        cls="settings-tabs",
-    )
-
-
-def _unconnected_cloud_tabs(active: str, lang: str = "en") -> FT:
-    """Web Access tabs shown only while partner adoption is available."""
-    tabs = [
-        ("status", t("settings_cloud.web_access", lang), "/settings/cloud"),
-        (
-            "partner",
-            t("settings_cloud.partner_tab", lang),
-            "/settings/cloud?tab=partner",
-        ),
-    ]
-    return Div(
-        *[
-            A(label, href=safe_url(href), cls=f"tab {'tab--active' if key == active else ''}")
-            for key, label, href in tabs
         ],
         cls="settings-tabs",
     )
@@ -189,7 +194,7 @@ def _value_prop_page(iid: str, lang: str = "en",
             P(t("cloud.hero_desc1", lang)),
             P(
                 t("cloud.hero_desc2", lang),
-                style="font-weight:600;margin-top:8px;",
+                cls="settings-cloud-ready",
             ),
             cls="cloud-hero",
         ),
@@ -449,12 +454,11 @@ def _infra_db_section(packaged=_UNSET) -> FT:
     return Div(
         H3(t("page.database")),
         P(t("settings.current"),
-            Code(masked_url, style="font-size:12px;"),
+            Code(masked_url, cls="settings-small-text"),
             cls="settings-hint",
         ),
         P(t("settings._changing_the_database_requires_a_restart_and_data"),
-            cls="flash flash--warning",
-            style="margin-bottom:12px;",
+            cls="flash flash--warning settings-section-copy",
         ),
         Form(
             Div(
@@ -507,9 +511,9 @@ def _infra_db_section(packaged=_UNSET) -> FT:
                     hx_swap="innerHTML",
                     **{"hx-disabled-elt": "this"},
                 ),
-                Button(t("btn.save_restart"), type="submit", cls="btn btn--primary btn--sm", style="margin-left:8px;",
+                Button(t("btn.save_restart"), type="submit", cls="btn btn--primary btn--sm",
                        hx_confirm=t("settings_cloud.restart_server_confirm")),
-                style="display:flex;align-items:center;margin-top:4px;",
+                cls="settings-action-group mt-xs",
             ),
             Div(id="db-test-result", cls="infra-test-result"),
             hx_post="/settings/cloud/save-infra",
@@ -531,7 +535,7 @@ def _infra_db_section(packaged=_UNSET) -> FT:
                 **{"hx-disabled-elt": "this"},
             ),
             Div(id="restore-db-result", cls="infra-test-result"),
-            style="margin-top:8px;",
+            cls="mt-sm",
         ) if prev_url else "",
         cls="infra-section",
     )
@@ -611,9 +615,9 @@ def _infra_storage_section(packaged=_UNSET) -> FT:
                     hx_swap="innerHTML",
                     **{"hx-disabled-elt": "this"},
                 ),
-                Button(t("btn.save_restart"), type="submit", cls="btn btn--primary btn--sm", style="margin-left:8px;",
+                Button(t("btn.save_restart"), type="submit", cls="btn btn--primary btn--sm",
                        hx_confirm=t("settings_cloud.restart_server_confirm")),
-                style="display:flex;align-items:center;margin-top:4px;",
+                cls="settings-action-group mt-xs",
             ),
             Div(id="storage-test-result", cls="infra-test-result"),
             hx_post="/settings/cloud/save-infra",
@@ -693,7 +697,7 @@ def _grace_notice(state: dict, lang: str = "en") -> FT | None:
             P(t(key("external_owned", "owned"), lang), cls="settings-hint"),
         ]
         _append_renewal(children, lang)
-        return Div(*children, cls="flash flash--warning", style="margin-bottom:12px;")
+        return Div(*children, cls="flash flash--warning settings-section-copy")
 
     children = [
         P(t(key("local_now", "local_now"), lang)),
@@ -701,7 +705,7 @@ def _grace_notice(state: dict, lang: str = "en") -> FT | None:
         P(t(key("divergence_warning", "divergence_warning"), lang), cls="settings-hint"),
     ]
     _append_renewal(children, lang)
-    return Div(*children, cls="flash flash--warning", style="margin-bottom:12px;")
+    return Div(*children, cls="flash flash--warning settings-section-copy")
 
 
 def _infrastructure_tab(grace_notice: FT | None = None, owner: bool = False) -> FT:
@@ -760,7 +764,7 @@ def _backup_summary_card(gw_ok: bool = False, backup_data: dict | None = None) -
             H4(t("page.cloud_backups"), style="margin:0;"),
             A(t("system_recovery.title"), href="/settings/system-recovery",
               cls="settings-hint", style="font-size:0.82rem;"),
-            style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;",
+            cls="settings-infra-heading",
         ),
         Table(
             Tr(Td(t("settings.last_db_backup"), cls="detail-label"), Td(_last_run(backup_data["db"]))),
@@ -771,6 +775,7 @@ def _backup_summary_card(gw_ok: bool = False, backup_data: dict | None = None) -
 
     return Div(
         cloud_section,
+        id="cloud-backup-card",
         cls="settings-card",
     )
 
@@ -820,13 +825,13 @@ def _partner_claim_card(lang: str = "en", error: str | None = None) -> FT:
         # role="alert" announces the failed lookup to assistive tech, matching
         # the app's established error/flash semantics rather than a
         # visual-only paragraph.
-        children.append(P(error, cls="text-error", role="alert", style="margin:8px 0;"))
+        children.append(P(error, cls="text-error settings-form-notice", role="alert"))
     children.append(
         Form(
             Label(t("settings_cloud.partner_claim_label", lang), For="claim_token"),
             Input(name="claim_token", id="claim_token", type="text", autocomplete="off",
                   placeholder=t("settings_cloud.partner_claim_token_placeholder", lang),
-                  cls="input", style="max-width:360px;", onkeydown=_ESC_BLUR),
+                  cls="input settings-cloud-address", onkeydown=_ESC_BLUR),
             Button(t("settings_cloud.partner_claim_review", lang),
                    type="submit", cls="btn btn--primary"),
             Span(cls="spinner htmx-indicator", id="partner-claim-spinner"),
@@ -834,7 +839,7 @@ def _partner_claim_card(lang: str = "en", error: str | None = None) -> FT:
             hx_target="#partner-claim-card",
             hx_swap="outerHTML",
             hx_indicator="#partner-claim-spinner",
-            style="display:flex;align-items:center;gap:8px;margin-top:8px;",
+            cls="settings-cloud-domain-form",
             # Disable the Review submit button (not the <form>) for the request,
             # single-flighting a rapid second claim lookup.
             **{"hx-disabled-elt": "find button[type='submit']"},
@@ -871,18 +876,17 @@ def _partner_claim_preview(identity: dict, claim_token: str, lang: str = "en") -
     support_children: list = []
     if support_email:
         support_children.append(A(support_email, href=safe_url(f"mailto:{support_email}"),
-                                   cls="settings-value", style="margin:4px 0;"))
+                                   cls="settings-value settings-value-line"))
     if support_url:
         support_children.append(A(
             t("cloud.partner_support", lang),
             href=safe_url(support_url), target="_blank", rel="noopener noreferrer",
-            cls="btn btn--outline btn--sm", style="margin-top:4px;"))
+            cls="btn btn--outline btn--sm mt-xs"))
     return Div(
         H3(t("settings_cloud.partner_claim_title", lang), cls="settings-section-title"),
         P(t("settings_cloud.partner_claim_managed_by", lang), cls="settings-hint"),
-        Div(identity.get("display_name") or "--", cls="settings-value",
-            style="font-weight:600;margin:6px 0;"),
-        *([Div(*support_children, style="margin:8px 0;")] if support_children else []),
+        Div(identity.get("display_name") or "--", cls="settings-value settings-managed-name"),
+        *([Div(*support_children, cls="settings-form-notice")] if support_children else []),
         Div(
             Button(t("btn.accept", lang),
                    cls="btn btn--primary",
@@ -893,12 +897,12 @@ def _partner_claim_preview(identity: dict, claim_token: str, lang: str = "en") -
                    hx_indicator="#partner-claim-spinner",
                    **{"hx-disabled-elt": "this"}),
             Button(t("btn.decline", lang),
-                   cls="btn btn--outline", style="margin-left:8px;",
+                   cls="btn btn--outline",
                    hx_post="/settings/partner-claim/decline",
                    hx_target="#partner-claim-card",
                    hx_swap="outerHTML"),
             Span(cls="spinner htmx-indicator", id="partner-claim-spinner"),
-            style="margin-top:12px;",
+            cls="settings-action-group settings-section-offset",
         ),
         id="partner-claim-card", cls="settings-card",
     )
@@ -934,7 +938,7 @@ def setup_routes(app):
 
         import ui.api_client as _api
         lang = get_lang(request)
-        is_owner_admin = _get_role(request) in ("owner", "admin")
+        is_owner_admin = _is_owner_admin(request)
         relay_status, public_url, tier, disconnected, token_bound, entitlement_known, entitled = await _relay_state(token)
         # Credential presence alone is not proof that the relay accepted it.
         # Non-inactive transport states keep their dedicated status/recovery
@@ -944,16 +948,9 @@ def setup_routes(app):
             relay_status in ("active", "tos_required", "connecting", "error")
             or (token_bound and entitlement_known)))
 
-        # Partner adoption is a pre-connection onboarding/recovery action. It
-        # never shares the normal subscription/Connect surface after connection.
         from celerp.gateway.state import get_commercial_mode
         commercial_mode = get_commercial_mode()
-        can_claim = (
-            is_owner_admin
-            and commercial_mode != "partner_managed"
-            and disconnected
-            and token_bound
-        )
+        can_claim = _can_claim_partner(request, token_bound)
         catalog: dict = {}
         if commercial_mode == "celerp_direct":
             try:
@@ -976,7 +973,7 @@ def setup_routes(app):
                 _section_breadcrumb(t("settings_cloud.web_access", lang)),
                 page_header(t("settings_cloud.web_access", lang)),
                 *notice_flash,
-                *([_unconnected_cloud_tabs(tab, lang=lang)] if can_claim else []),
+                *([_cloud_tabs(tab, can_claim=True, lang=lang, connected=False)] if can_claim else []),
                 content,
                 title=page_title("settings_cloud.web_access"),
                 nav_active="web-access",
@@ -989,7 +986,9 @@ def setup_routes(app):
         from celerp.gateway.state import get_local_infra_state
         grace_notice = _grace_notice(get_local_infra_state(), lang=lang)
 
-        if tab == "infrastructure" and has_team:
+        if tab == "partner" and can_claim:
+            content = _partner_claim_card(lang=lang)
+        elif tab == "infrastructure" and has_team:
             content = _infrastructure_tab(grace_notice=grace_notice,
                                           owner=await _api.installation_owner(token))
         elif tab in ("website", "accounting"):
@@ -1037,7 +1036,7 @@ def setup_routes(app):
             _section_breadcrumb(t("settings_cloud.web_access", lang)),
             page_header(t("settings_cloud.web_access", lang)),
             *notice_flash,
-            _cloud_tabs(tab, has_team_features=has_team, lang=lang),
+            _cloud_tabs(tab, has_team_features=has_team, can_claim=can_claim, lang=lang),
             content,
             title=page_title("settings_cloud.web_access"),
             nav_active="web-access",
@@ -1050,7 +1049,7 @@ def setup_routes(app):
         """HTMX: proxy to the API to preview the partner behind a claim code.
         Owner/admin only; binds nothing."""
         lang = get_lang(request)
-        if _get_role(request) not in ("owner", "admin"):
+        if not _is_owner_admin(request):
             return _partner_claim_card(lang=lang)
         import ui.api_client as _api
         token = _token(request)
@@ -1072,7 +1071,7 @@ def setup_routes(app):
         if refused := await owner_refusal(request):
             return refused
         lang = get_lang(request)
-        if _get_role(request) not in ("owner", "admin"):
+        if not _is_owner_admin(request):
             return _partner_claim_card(lang=lang)
         import ui.api_client as _api
         token = _token(request)
@@ -1208,7 +1207,7 @@ def setup_routes(app):
         except Exception as exc:
             # _try_s3_connect already maps every outcome to a safe translated
             # RuntimeError message; str(exc) here is never a raw driver error.
-            return Span(f"✗ {exc}", cls="infra-test-result--err")
+            return Span(icon("x"), " ", str(exc), cls="infra-test-result--err")
 
     @app.post("/settings/cloud/save-infra")
     async def cloud_save_infra(request: Request):

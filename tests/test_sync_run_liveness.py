@@ -208,14 +208,16 @@ def test_the_guard_flags_a_second_ending_writer(tmp_path):
 
 
 def test_a_refused_execution_says_the_refusal_not_the_generic_stop():
-    """A refusal reads as its own reason, or the text it carries; any other stop of the
-    execution reads as the generic one."""
+    """A refusal is kept as its own keyed reason, or the keyed refusal it carries; any other
+    stop of the execution reads as the generic one."""
     from types import SimpleNamespace
 
+    from celerp.accounting_roles import catalog_refusal
     from celerp.connectors.execution import ExecutionError, ExecutionRefused
     from celerp.connectors.sync_runner import stop_reason
 
-    shop_ = SimpleNamespace(display_name="Shop")
-    assert stop_reason(shop_, ExecutionRefused("not_connected")) == t("error.connector_not_connected", service="Shop")
-    assert stop_reason(shop_, ExecutionRefused("store_changed", "Another store")) == "Another store"
+    shop_ = SimpleNamespace(display_name="Shop", name="shopify")
+    assert json.loads(stop_reason(shop_, ExecutionRefused("not_connected")))["message_key"] == "connectors.fail_not_connected"
+    carried = catalog_refusal("connectors.fail_store_changed", service="Shop")
+    assert json.loads(stop_reason(shop_, ExecutionRefused("store_changed", carried))) == carried
     assert stop_reason(shop_, ExecutionError("boom")) == t("connectors.sync_stopped", service="Shop", detail="boom")

@@ -41,7 +41,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(p) for p in (HERE, HERE.parents[2], HERE.parent, HERE.parents[1] / "celerp-docs")]
 
-from owned_fields_census import PACKAGE, ROOT, _callee, _event_types, _kw, _Package, _sources  # noqa: E402
+from owned_fields_census import PACKAGE, ROOT, _callee, _constants, _event_types, _kw, _Package, _sources  # noqa: E402
 
 # Where the multi-agreement sources come from.
 SOURCES = {"agreements", "search_subscription_templates"}
@@ -128,9 +128,7 @@ def doc_doors() -> list[tuple[str, str, str]]:
     """[(file:line, function, event types)] for every call that can write a document."""
     found = []
     for path, tree in _sources():
-        constants = {n.targets[0].id: n.value.value for n in tree.body
-                     if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
-                     and isinstance(n.value, ast.Constant)}
+        constants = _constants(tree)
         for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
             inner = {id(c) for g in ast.walk(fn) if g is not fn and isinstance(g, (ast.FunctionDef, ast.AsyncFunctionDef))
                      for c in ast.walk(g)}

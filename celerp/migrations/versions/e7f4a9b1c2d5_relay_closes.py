@@ -4,7 +4,7 @@
 """A Xero access close the relay did not confirm is retried
 
 Revision ID: e7f4a9b1c2d5
-Revises: d5e2f8a3b0c4
+Revises: w4r8d2f6h0j3
 Create Date: 2026-12-03
 
 migration_relay_closes names each Xero fetch at the relay whose close was not confirmed; the
@@ -19,7 +19,7 @@ from alembic import op
 from celerp.migrations._locks import lock_tables
 
 revision = "e7f4a9b1c2d5"
-down_revision = "d5e2f8a3b0c4"
+down_revision = "w4r8d2f6h0j3"
 branch_labels = None
 depends_on = None
 

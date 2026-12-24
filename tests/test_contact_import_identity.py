@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from test_helpers import refusal_keys, refused_records
+from migration_support import real_client, real_engine  # noqa: F401
 from ui.i18n import t
 
 pytestmark = pytest.mark.asyncio
@@ -62,7 +63,7 @@ async def test_reimport_under_a_new_key_updates_the_contact_with_that_email(clie
 
 @pytest.mark.parametrize("first, again", [
     ({"name": "Phone Only", "phone": "+66 81 000 0000"}, {"name": "Phone Only Ltd", "phone": "+66 81 000 0000"}),
-    ({"name": "Name Only"}, {"name": "NAME ONLY", "tax_id": "TX-1"}),
+    ({"name": "Name Only"}, {"name": "NAME ONLY", "company_name": "Name Only Ltd"}),
 ])
 async def test_without_an_email_the_phone_then_the_name_is_the_contact(client, first, again):
     h = await _reg(client)
@@ -274,7 +275,7 @@ async def test_an_import_cannot_blank_an_existing_contact_name(client, session):
     assert [c["name"] for c in await _contacts(session, client, h)] == ["Named"]
 
 
-async def test_a_store_customer_breaking_the_contact_rules_is_refused_before_any_write(monkeypatch):
+async def test_a_store_customer_breaking_the_contact_rules_is_refused_before_any_write(session, monkeypatch):
     from celerp.events import engine
     from celerp_contacts import services
 
@@ -284,3 +285,28 @@ async def test_a_store_customer_breaking_the_contact_rules_is_refused_before_any
     monkeypatch.setattr(engine, "connector_upsert", never)
     with pytest.raises(ValueError):
         await services.upsert_contact_from_shopify(str(uuid.uuid4()), {"id": 7, "first_name": "Ann", "email": "nope"})
+
+
+async def test_a_shop_customer_merged_into_another_contact_updates_the_contact_kept(real_client, real_engine):
+    """A person merged the contact a shop customer created into another one: the customer's
+    next change lands on the contact they kept, and the connector is told it was updated."""
+    from celerp_contacts.services import upsert_contact_from_shopify
+    from migration_support import maker
+
+    client = real_client
+    h = await _reg(client)
+    me = await _me(client, h)
+    async with maker(real_engine)() as session:
+        company_id = str((await session.execute(select(Projection.company_id).where(
+            Projection.entity_id == me["id"]))).scalar_one())
+    customer = {"id": 41, "first_name": "Ann", "email": "ann-41@t.test"}
+    assert await upsert_contact_from_shopify(company_id, customer) == "created"
+    assert (await _batch(client, h, _row({"name": "Kept Ann"})))["created"] == 1
+    ids = {c["name"]: c["id"] for c in await _contacts(None, client, h)}
+    r = await client.post("/crm/contacts/merge", headers=h,
+                          json={"target_contact_id": ids["Kept Ann"], "source_contact_ids": [ids["Ann"]]})
+    assert r.status_code == 200, r.text
+
+    assert await upsert_contact_from_shopify(company_id, {**customer, "phone": "+66812345678"}) == "updated"
+    contact = (await client.get(f"/crm/contacts/{ids['Kept Ann']}", headers=h)).json()
+    assert contact["phone"] == "+66812345678", contact

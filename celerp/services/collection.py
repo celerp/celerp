@@ -49,6 +49,14 @@ IN_FLIGHT = frozenset({"pending", "submitted", "processing", "requires_action", 
 # The app's own reasons an invoice's collection "stopped"; any other reason is Cloud's refusal key.
 STOP_REASONS = frozenset({"invoice_settled", "mode_manual", "no_card_on_file", "authorizer_lapsed", "collection_off",
                           "nothing_to_charge", "no_books", "owes_again", "charged_once", "attempts_used"})
+
+
+def stopped_why(reason: str) -> tuple[str, dict]:
+    """Why collection stopped, as a catalog key and its params: the app's own reason, else the
+    Cloud refusal it names."""
+    return (f"collection.stopped_{reason}", {}) if reason in STOP_REASONS else ("collection.stopped_cloud", {"reason": reason})
+
+
 # Cloud takes this many attempts per invoice, the first and its retries, cancelled ones included
 # (it refuses another as retry_limit): the app never asks one more.
 MAX_ATTEMPTS = 4
@@ -294,34 +302,36 @@ async def kept_unresolved(session, reference: str) -> bool:
     """Whether the online payment ``reference`` is still among the unmatched payments and not
     refunded in full: money taken that no invoice shows yet."""
     from sqlalchemy import case, func, select
-    from celerp.models.payment_closure import UnmatchedPayment, UnmatchedRefund
+    from celerp.models.payment_closure import REFUND_OPEN, UnmatchedPayment, UnmatchedRefund
     amount = await session.scalar(select(UnmatchedPayment.amount_minor).where(
         UnmatchedPayment.reference == reference, UnmatchedPayment.recorded_company.is_(None)))
     if amount is None:
         return False
     refunded = await session.scalar(select(func.coalesce(func.sum(case(
         (UnmatchedRefund.transition == "reversed", -UnmatchedRefund.amount_minor),
-        else_=UnmatchedRefund.amount_minor)), 0)).where(UnmatchedRefund.reference == reference))
+        else_=UnmatchedRefund.amount_minor)), 0)).where(
+        UnmatchedRefund.reference == reference, UnmatchedRefund.applied_document.is_(None), REFUND_OPEN))
     return refunded < amount
 
 
 async def stop_for_hand(session, company_id, doc_row, reason: str) -> dict:
-    """Automatic collection on the invoice ends for ``reason`` (a STOP_REASONS key) while it still
-    owes: the company is told once to collect the rest by hand, and collection stops with the
+    """Automatic collection on the invoice ends for ``reason`` (a STOP_REASONS key, or the Cloud
+    refusal that ended it) while it still owes: the company is told once to collect the rest by hand, and collection stops with the
     reason. The caller holds the document's row lock and commits."""
     from celerp.notifications.service import notify_once
     from celerp.services.payments import dispute_amount
     from ui.i18n import t
     owed = outstanding_minor(doc_row.state)
-    why_key = f"collection.stopped_{reason}"
+    why_key, why_params = stopped_why(reason)
     params = {"document": doc_row.state.get("ref_id") or doc_row.entity_id,
               "amount": dispute_amount(owed or 0, doc_row.state.get("currency") or "")}
-    english = {**params, "why": t(why_key, "en")}
+    english = {**params, "why": t(why_key, "en", **why_params)}
     title, body = "collection.by_hand_title", "collection.by_hand_body"
     await notify_once(session, company_id, "accounting", t(title, "en", **english), t(body, "en", **english),
                       action_url=f"/docs/{doc_row.entity_id}",
                       i18n={"title": title, "body": body,
-                            "params": {**params, "why": {"message": english["why"], "message_key": why_key}}})
+                            "params": {**params, "why": {"message": english["why"], "message_key": why_key,
+                                                         "params": why_params}}})
     return await set_attempt(session, company_id, doc_row, {"state": "stopped", "reason": reason},
                              drop=("cancel", "charged", "replace", "waits"))
 

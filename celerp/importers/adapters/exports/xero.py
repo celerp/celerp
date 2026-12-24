@@ -38,7 +38,7 @@ from celerp.importers.adapters.exports.book import (
 )
 from celerp.importers.adapters.exports.files import LIMITS, money
 from celerp.importers.tabular import MAX_HELD, Holding
-from celerp.services.money import round_money
+from celerp.services.money import money_total, round_money
 from celerp.services.periods import fiscal_year_start_month
 from ui.i18n import t
 
@@ -509,7 +509,7 @@ def _documents(book: Book, snapshot: dict, contacts: dict[str, str],
                                  ln.amount("DiscountRate", optional=True) or None, net, one_tax(tax_code, tax),
                                  ln.text("AccountCode"), tracking))
         total = row.amount("Total")
-        if sum((ln.net + ln.tax for ln in lines), ZERO) != total:
+        if money_total(ln.net + ln.tax for ln in lines) != total:
             raise ScanError(t(TOTAL, resource=resource, number=number))
         if resource == "CreditNotes":
             due = row.amount("RemainingCredit", optional=status != "posted")
@@ -614,12 +614,13 @@ def _document_journals(book: Book, docs: dict[str, tuple[Document, _Row]]) -> di
         lines = []
         for ln in doc.lines:
             lines.append(GLLine(ln.account, -sign * row.base(ln.net, doc.currency, book.base), None, ln.description,
-                                ln.tracking))
+                                ln.tracking, currency=doc.currency))
             lines += [GLLine(book.tax_account_for(tax.code) or "", -sign * row.base(tax.amount, doc.currency, book.base),
-                             None, ln.description, ln.tracking) for tax in ln.taxes if tax.amount]
+                             None, ln.description, ln.tracking, currency=doc.currency) for tax in ln.taxes if tax.amount]
         foreign = sign * doc.total if book.is_foreign(doc.currency) else None
         posted[doc.key] = -sign * sum((ln.amount for ln in lines), ZERO)
-        lines.append(GLLine(book.party_account(doc.doc_type), sign * posted[doc.key], foreign, doc.number))
+        lines.append(GLLine(book.party_account(doc.doc_type), sign * posted[doc.key], foreign, doc.number,
+                            currency=doc.currency))
         journal = _journal(book, f"J:{doc.file}:{row.id('CreditNoteID' if doc.file == 'CreditNotes' else 'InvoiceID')}",
                            doc.date, DOCUMENT_SOURCES[doc.source_type], lines, reference=doc.reference,
                            invoice=doc.number, contact=doc.contact, currency=doc.currency)
@@ -685,7 +686,8 @@ def _clears(book: Book, settling: dict[tuple[str, tuple], Decimal], key: str | N
 def _with_gain(book: Book, lines: list[GLLine]) -> list[GLLine]:
     """The lines with what they leave unbalanced as a realised currency gain or loss."""
     gain = -sum((ln.amount for ln in lines), ZERO)
-    return lines + [GLLine(book.fx_account or "REALISEDCURRENCYGAIN", gain, None, "Currency gain")] if gain else lines
+    return lines + [GLLine(book.fx_account or "REALISEDCURRENCYGAIN", gain, None, "Currency gain",
+                            currency=book.base)] if gain else lines
 
 
 def _allocation_journals(book: Book, allocations: list[_Allocation],
@@ -703,9 +705,9 @@ def _allocation_journals(book: Book, allocations: list[_Allocation],
         foreign = sign * a.amount if book.is_foreign(doc.currency) else None
         lines = _with_gain(book, [
             GLLine(party, sign * _clears(book, settling, a.note, a.part, a.credit, a.amount, doc.currency),
-                   foreign, a.reference),
+                   foreign, a.reference, currency=doc.currency),
             GLLine(party, -sign * _clears(book, settling, doc.key, a.part, a.record, a.amount, doc.currency),
-                   foreign and -foreign, doc.number)])
+                   foreign and -foreign, doc.number, currency=doc.currency)])
         if a.note is None or len(lines) == 3:
             journal = _journal(book, f"J:Allocations:{':'.join(map(str, a.part))}", a.on,
                                f"{'Receivable' if doc.sales else 'Payable'} Allocation", lines,
@@ -783,9 +785,10 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str], docs
         foreign = book.is_foreign(currency)
         same = bank in book.accounts and book.accounts[bank].currency == currency
         clears = _clears(book, settling, doc and doc.key, ("Payments", row.index), record, amount, currency)
+        # A bank account in another currency than the payment's moves by its base amount.
         lines = [GLLine(bank, sign * row.base(amount, currency, book.base), sign * amount if foreign and same else None,
-                        number),
-                 GLLine(party, -sign * clears, -sign * amount if foreign else None, number)]
+                        number, currency=currency if same else book.base),
+                 GLLine(party, -sign * clears, -sign * amount if foreign else None, number, currency=currency)]
         journal = _journal(book, f"J:Payments:{row.id('PaymentID')}", row.date("Date"),
                            f"{'Receivable' if sales else 'Payable'} {kind}", _with_gain(book, lines),
                            reference=row.text("Reference"),
@@ -860,17 +863,19 @@ def _bank_journals(book: Book, snapshot: dict, accounts: dict[str, str], taxes: 
                         if tr.text("Name") and tr.text("Option")}
             book.tracking |= set(tracking)
             lines.append(GLLine(code, -sign * row.base(net, currency, book.base),
-                                -sign * net if foreign and code in parties else None, ln.text("Description"), tracking))
+                                -sign * net if foreign and code in parties else None, ln.text("Description"), tracking,
+                                currency=currency))
             if tax:
                 tax_type = ln.text("TaxType")
                 lines.append(GLLine(book.tax_account_for(taxes.get(tax_type, tax_type)) or "",
-                                    -sign * row.base(tax, currency, book.base), None, ln.text("Description"), tracking))
+                                    -sign * row.base(tax, currency, book.base), None, ln.text("Description"), tracking,
+                                    currency=currency))
         total, reference = row.amount("Total"), row.text("Reference")
         if stated != total:
             raise ScanError(t(TOTAL, resource="BankTransactions", number=reference or row.id("BankTransactionID")))
         same = bank in book.accounts and book.accounts[bank].currency == currency
-        lines.append(GLLine(bank, -sum((ln.amount for ln in lines), ZERO), sign * total if foreign and same else None,
-                            reference))
+        lines.append(GLLine(bank, -money_total(ln.amount for ln in lines), sign * total if foreign and same else None,
+                            reference, currency=currency if same else book.base))
         _journal(book, f"J:BankTransactions:{row.id('BankTransactionID')}", row.date("Date"), BANK_SOURCES[kind],
                  lines, reference=reference, contact=_contact(book, contacts, row) if row.get("Contact") else "",
                  currency=currency)
@@ -887,7 +892,7 @@ def _manual_journals(book: Book, snapshot: dict, accounts: dict[str, str]) -> No
                         if tr.text("Name") and tr.text("Option")}
             book.tracking |= set(tracking)
             lines.append(GLLine(ln.text("AccountCode") or _code(accounts, ln), ln.amount("LineAmount"), None,
-                                ln.text("Description"), tracking))
+                                ln.text("Description"), tracking, currency=book.base))
         if sum((ln.amount for ln in lines), ZERO):
             raise row.fail("JournalLines")
         _journal(book, f"J:ManualJournals:{row.id('ManualJournalID')}", row.date("Date"), "Manual Journal", lines,
@@ -1046,7 +1051,7 @@ def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, str, 
             _, party, bank, amount = left.pop(0)
             explained[party] += amount
             explained[bank] -= amount
-        lines = [GLLine(code, stated[code] - running[code] - held[code], None, ADJUSTMENT)
+        lines = [GLLine(code, stated[code] - running[code] - held[code], None, ADJUSTMENT, currency=book.base)
                  for code in sorted(stated) if stated[code] - running[code] != held[code]]
         if not lines:
             continue
@@ -1118,7 +1123,8 @@ def _check_controls(book: Book, on: date, stated: dict[str, Decimal], running: d
         revalued += carries
         if moved[account] != carries:
             unexplained[account] = moved[account] - carries
-    return unexplained, [GLLine(account, amount, None, ADJUSTMENT) for account, amount in sorted(carried.items())
+    return unexplained, [GLLine(account, amount, None, ADJUSTMENT, currency=book.base)
+                         for account, amount in sorted(carried.items())
                          if amount]
 
 

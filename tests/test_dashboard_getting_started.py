@@ -52,8 +52,8 @@ class _Dash:
     """The API as the dashboard sees it for one company."""
 
     def __init__(self, *, settings=None, vertical="retail", items=None, contacts=None, docs=None,
-                 company_id="c1"):
-        self.company = {"id": company_id, "name": "Acme Trading", "vertical": vertical,
+                 company_id="c1", role="owner"):
+        self.company = {"id": company_id, "name": "Acme Trading", "vertical": vertical, "current_role": role,
                         "currency": "EUR", "settings": dict(settings or {})}
         if vertical:
             self.company["settings"].setdefault("vertical", vertical)
@@ -86,7 +86,7 @@ class _Dash:
 
 
 async def _dashboard(ui, role="owner", **kw) -> str:
-    with _Dash(**kw):
+    with _Dash(role=role, **kw):
         ui.cookies.update(authed_cookies(role=role))
         r = await ui.get("/dashboard")
     assert r.status_code == 200, r.status_code

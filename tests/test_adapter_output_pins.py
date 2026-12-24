@@ -49,7 +49,8 @@ def _qbo(tmp_path, monkeypatch):
     with zipfile.ZipFile(archive, "w") as z:
         for name, data in build.renumbered("CN-0006", "INV-0001").items():
             z.writestr(name, data)
-    return _write(tmp_path, "export.zip", archive.getvalue()), FULL
+    return _write(tmp_path, "export.zip", archive.getvalue()), MigrationDecisions(
+        mode=CIFMode.FULL_HISTORY, mappings=build.MAPPINGS)
 
 
 def _sage50(tmp_path, monkeypatch):

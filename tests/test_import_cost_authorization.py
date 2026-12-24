@@ -133,7 +133,9 @@ async def test_an_importer_who_cannot_see_costs_cannot_read_or_change_an_existin
               for pair in refused.values()}
     assert len(shapes) == 1, "\n".join(shapes)
     [shape] = shapes
-    assert "view_inventory_costs" in shape and "130" not in shape and "430" not in shape, shape
+    # The row's own SKU is the caller's input; only what is left can leak a protected cost.
+    leak = shape.replace(sku, "")
+    assert "view_inventory_costs" in shape and "130" not in leak and "430" not in leak, shape
     assert all(commit.status_code in (200, 422) for _p, commit in refused.values())
     # The same cells against two different protected costs: the whole responses, byte for byte.
     for proposed in (p for p in _PROPOSED if p not in ("equal", "")):

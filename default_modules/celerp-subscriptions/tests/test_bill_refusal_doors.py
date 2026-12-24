@@ -31,8 +31,9 @@ from agreement_kit import (  # noqa: E402
 from consent_census import billable_routes, route_doors  # noqa: E402
 
 from celerp.services.email import EmailResult  # noqa: E402
-from celerp_subscriptions import billing, routes  # noqa: E402
+from celerp_subscriptions import billing, routes, takeover  # noqa: E402
 from celerp_subscriptions.billing import write_agreement  # noqa: E402
+from test_helpers import save_taxes  # noqa: E402
 from ui.i18n import t  # noqa: E402
 from ui.routes.documents import persist_then_post  # noqa: E402
 
@@ -47,7 +48,7 @@ MAKERS = {
     "tax unset": ("subscription_invoice", {"line_items": UNTAXED}, "documents.err_line_tax_unset"),
     "unpriced": ("subscription_po", {"line_items": [{"description": "Hosting", "quantity": 1, "taxes": []}]},
                  "docs.unpriced_line"),
-    "purchase tax": ("subscription_invoice", {"line_items": [{**LINE, "taxes": [{"code": "WHT", "rate": -3}]}]},
+    "purchase tax": ("subscription_invoice", {"line_items": [{**LINE, "taxes": [{"code": "WHT", "rate": 3}]}]},
                      "documents.err_tax_purchase_only"),
     "no account": ("subscription_po", {"line_items": [{**LINE, "taxes": [], "account_code": "9999"}]},
                    "posting.destination.not_in_chart"),
@@ -102,15 +103,26 @@ def _calls(fn, name: str) -> bool:
 
 
 def test_every_door_that_makes_an_agreement_bill_asks_the_bill_path():
-    """Activate, Resume and Bill automatically, and any route added later that activates an
-    agreement or chooses how it bills, ask bill_refusal; bill_refusal runs _bill itself."""
+    """Activate, Resume, Bill automatically and Bill from Celerp instead, and any route added later
+    that activates an agreement or chooses how it bills, ask bill_refusal; bill_refusal runs _bill itself."""
     doors = set(billable_routes()) | {name for name, (_, sets, _) in route_doors().items() if "generation_mode" in sets}
-    assert doors == {"activate_subscription", "resume_subscription", "change_schedule"}
+    assert doors == {"activate_subscription", "resume_subscription", "change_schedule", "billing_owner",
+                     "billing_owner_settle"}
     source = inspect.getsource(routes._build_router)  # the routes are closures of _build_router
     # A door asks in its own body or through a routes helper that does (activate_agreement,
     # shared with the demo data that activates agreements the same way).
     asking = {name for name, fn in vars(routes).items()
               if inspect.isfunction(fn) and fn.__module__ == routes.__name__ and _calls(fn, "bill_refusal")}
+    # The takeover asks before Stripe is asked, in takeover._refuse, under the company lock
+    # (takeover._admitted), and again after each answer.
+    if (_calls(takeover._refuse, "bill_refusal") and _calls(takeover._admitted, "_refuse")
+            and _calls(takeover.change_billing_owner, "_admitted")):
+        asking.add("takeover.change_billing_owner")
+    # Celerp bills it, said while Stripe cannot be asked, asks in takeover._write_decided, which
+    # the settle of the move (takeover._settle_move) runs for takeover.settle_now.
+    if (_calls(takeover._write_decided, "bill_refusal") and _calls(takeover._settle_move, "_write_decided")
+            and _calls(takeover.settle_now, "_settle_move")):
+        asking.add("takeover.settle_now")
     for door in doors:
         body = source.split(f"async def {door}(", 1)[1].split("\n    @router.", 1)[0]
         assert "billing.bill_refusal(" in body or any(f"{name}(" in body for name in asking), door
@@ -134,6 +146,8 @@ async def test_every_refusal_of_the_bill_names_cancel_and_new_at_every_door(clie
     freeze_day(monkeypatch, DAY)
     hd = owner_ui.api.headers
     doc_type, fields, reason = MAKERS[maker]
+    # The company's purchase-only code the "purchase tax" agreement names.
+    assert (await save_taxes(client, hd, [{"name": "WHT", "rate": 3.0, "tax_type": "purchase"}])).status_code == 200
     eid = await agreement(client, hd, start=DAY, doc_type=doc_type)
     await _stored(session, client, hd, eid, **fields)
     ref = (await template(client, hd, eid))["ref_id"]
@@ -287,7 +301,7 @@ async def _sending(client, monkeypatch):
     freeze_day(monkeypatch, "2026-07-01")
     hd = await register(client)
     tax = {"name": "Dues VAT", "rate": 7.0, "tax_type": "both"}
-    assert (await client.patch("/companies/me/taxes", headers=hd, json={"taxes": [tax]})).status_code == 200
+    assert (await save_taxes(client, hd, [tax])).status_code == 200
     line = {"description": "Dues", "quantity": 1, "unit_price": 100, "taxes": [{"code": tax["name"], "rate": tax["rate"]}]}
     eid = await agreement(client, hd, start="2026-07-01", line_items=[line],
                           contact_id=await contact(client, hd, "member@example.test"))
@@ -295,7 +309,8 @@ async def _sending(client, monkeypatch):
     assert r.status_code == 200, r.text
 
     async def purchase_only():
-        r = await client.patch("/companies/me/taxes", headers=hd, json={"taxes": [{**tax, "tax_type": "purchase"}]})
+        [stored] = (await client.get("/companies/me/taxes", headers=hd)).json()
+        r = await save_taxes(client, hd, [{**stored, "tax_type": "purchase"}])
         assert r.status_code == 200, r.text
     return hd, await company_id(client, hd), eid, purchase_only
 

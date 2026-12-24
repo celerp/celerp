@@ -229,6 +229,7 @@ async def test_older_revision_arriving_late_is_history_only(client):
 
 MAPPING = [
     ("invoice", "doc", "bill"),
+    ("credit_note", "doc", "debit_note"),
     ("proforma", "doc", "purchase_order"),
     ("quotation", "doc", "purchase_order"),
     ("purchase_order", "list", "quotation"),
@@ -241,7 +242,7 @@ MAPPING = [
 @pytest.mark.parametrize("sender_type,kind,local_type", MAPPING)
 async def test_booking_needs_the_sales_price_permission_only_for_a_sales_target(client, session, sender_type, kind, local_type):
     """A role that may edit documents but not set sales prices can book what it
-    buys (bill, purchase order, consignment in) at the sender's prices, and keep
+    buys (bill, debit note, purchase order, consignment in) at the sender's prices, and keep
     the draft up to date. A sales target (a quotation, a memo) still needs
     set_sales_doc_prices, since its prices become ours."""
     from test_helpers import grant_permission, perm_setup
@@ -253,7 +254,7 @@ async def test_booking_needs_the_sales_price_permission_only_for_a_sales_target(
     rid = await _import(client, admin, _bundle(_doc(doc_type=sender_type, number="S-9", price=100.0), revision=1))
 
     r = await client.post(f"/docs/received/{rid}/book", headers=_h(operator))
-    if local_type in {"bill", "purchase_order", "consignment_in"}:
+    if local_type in {"bill", "debit_note", "purchase_order", "consignment_in"}:
         assert r.status_code == 200, r.text
         await _import(client, admin, _bundle(_doc(doc_type=sender_type, number="S-9", price=150.0), revision=2))
         assert (await _update(client, operator, rid)).status_code == 200
@@ -303,7 +304,7 @@ async def test_book_and_update_each_mapping(client, sender_type, kind, local_typ
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("doc_type", ["bill", "credit_note"])
+@pytest.mark.parametrize("doc_type", ["bill"])
 async def test_unsupported_types_cannot_be_booked(client, doc_type):
     tok = await _token(client)
     rid = await _import(client, tok, _bundle(_doc(doc_type=doc_type)))
@@ -1399,7 +1400,6 @@ async def test_mark_reconciled_needs_a_booked_draft(client):
     pytest.param(lambda d: d.update(doc_taxes=[{"code": "VAT", "rate": 7, "order": "NaN"}]), id="tax-order-nan"),
     pytest.param(lambda d: d["line_items"][0].update(taxes=[{"code": "VAT", "rate": 7, "order": "NaN"}]),
                  id="line-tax-order-nan"),
-    pytest.param(lambda d: d.update(discount=float("-inf")), id="discount-neg-inf"),
 ])
 async def test_non_finite_number_is_rejected(client, patch_doc):
     tok = await _token(client)
@@ -1409,6 +1409,20 @@ async def test_non_finite_number_is_rejected(client, patch_doc):
                           headers={**_h(tok), "Content-Type": "application/json"}, follow_redirects=False)
     assert r.status_code == 422
     assert refusal_text(r.json()["detail"]) == t("documents.err_share_bad_number", "en")
+
+
+@pytest.mark.asyncio
+async def test_a_non_finite_json_token_in_a_bundle_is_refused_naming_its_field(client):
+    """A JSON -Infinity token (not text) is refused by the request body reader before the route,
+    naming the field, as every request's is."""
+    tok = await _token(client)
+    doc = _doc()
+    doc["discount"] = float("-inf")
+    r = await client.post("/docs/import-bundle", content=json.dumps(_bundle(doc)),
+                          headers={**_h(tok), "Content-Type": "application/json"}, follow_redirects=False)
+    assert r.status_code == 422
+    assert r.json()["detail"]["message_key"] == "acct.err_not_a_number"
+    assert r.json()["detail"]["params"]["where"].endswith("discount"), r.text
 
 
 @pytest.mark.asyncio
@@ -1561,3 +1575,35 @@ async def test_a_received_order_a_quotation_cannot_total_is_refused_naming_both_
     assert detail["message_key"] == "documents.err_received_list_total"
     assert detail["params"] == {"total": "205.00", "list_total": "200.00"}
     assert detail["code"] == "received_list_total"
+
+
+@pytest.mark.asyncio
+async def test_an_import_moved_at_startup_tells_the_company_where_it_went(client, session):
+    """An earlier import the user saw in Documents and the startup move takes to Shared Documents
+    is told to its company once, with a link to Shared Documents (UX rule 2d)."""
+    from sqlalchemy import select
+
+    from celerp.migrations._data_reconcile import set_meta
+    from celerp.models.notification import Notification
+    from celerp_docs.received_legacy import LEGACY_RECEIVED_KEY, move_legacy_imports
+
+    tok = await _token(client)
+    company_id = uuid.UUID((await client.get("/companies/me", headers=_h(tok))).json()["id"])
+    for n in (1, 2):
+        await _legacy_import(session, company_id, f"doc:rcv:told0000{n}", {
+            "doc_type": "invoice", "ref_id": f"OLD-T{n}", "company_name": "Old Sender", "total": 50.0,
+            "line_items": []})
+    await session.commit()
+    assert (await client.get("/docs/doc:rcv:told00001", headers=_h(tok))).status_code == 200
+
+    conn = await session.connection()
+    await conn.run_sync(lambda c: set_meta(c, LEGACY_RECEIVED_KEY, ""))
+    assert (await move_legacy_imports(session))["moved"] == 2
+    await session.commit()
+
+    assert (await client.get("/docs/doc:rcv:told00001", headers=_h(tok))).status_code == 404
+    told = (await session.execute(select(Notification).where(
+        Notification.company_id == company_id, Notification.action_url == "/docs/received"))).scalars().all()
+    assert len(told) == 1
+    assert told[0].i18n["params"] == {"count": 2}
+    assert told[0].body == t("notice.received_legacy.body_many", "en", count=2)

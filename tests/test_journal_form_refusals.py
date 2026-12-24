@@ -13,6 +13,7 @@ import uuid
 
 import pytest
 
+from celerp.services.money import MONEY_DIGITS
 from ui.i18n import t
 
 pytestmark = pytest.mark.asyncio
@@ -95,3 +96,13 @@ async def test_with_funds_on_each_journal_line_names_its_fund(owner_ui):
 async def test_without_funds_the_journal_form_has_no_fund_column(owner_ui):
     page = (await owner_ui.get("/accounting/journal/new")).text
     assert 'name="fund_0"' not in page and not re.search(r"<th[^>]*>Fund</th>", page)
+
+
+async def test_a_figure_no_float_keeps_is_refused_naming_it_as_typed(owner_ui):
+    """The form reads its figures as typed (api.typed_amount): 99999999999999.99 is refused
+    naming it as entered, never posted as 99999999999999.98."""
+    bank = await _bank(owner_ui.api)
+    page = await owner_ui.post("/accounting/journal/new", data=_form(
+        "2026-10-05", bank["chart_account_code"], "99999999999999.99", uuid.uuid4().hex))
+    body = html.unescape(page.text)
+    assert t("money.err_amount_unstorable", amount="99999999999999.99", digits=MONEY_DIGITS) in body, body

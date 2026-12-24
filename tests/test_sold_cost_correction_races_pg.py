@@ -11,6 +11,8 @@ from __future__ import annotations
 import uuid
 
 import pytest
+
+from celerp.services.money import money_text, to_decimal
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from test_cost_restatement import _doc_cogs, _fulfil, _invoice, _item, _state
@@ -55,7 +57,7 @@ async def test_two_corrections_at_once_book_the_last_cost_once(committed_engine,
         )
         assert first.status_code == 200, first.text
         assert second.status_code == 200, second.text
-        assert second.json()["cost_correction"]["cogs_adjusted"][0]["amount"] == round(second_cost - first_cost, 2)
+        assert second.json()["cost_correction"]["cogs_adjusted"][0]["amount"] == money_text(to_decimal(second_cost) - to_decimal(first_cost), "USD")
         async with factory() as s:
             assert (await _state(s, auth, item))["cost_total"] == second_cost
             assert await _doc_cogs(s, auth, doc) == second_cost

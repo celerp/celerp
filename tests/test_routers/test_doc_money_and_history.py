@@ -64,44 +64,156 @@ class TestListTotalsRound:
 
 @pytest.mark.asyncio
 async def test_patch_doc_rounds_money_in_ledger_and_projection(client, session):
-    """A discount save sends raw JS floats; the patch endpoint must round them so neither the
-    immutable event record nor the projection carries a float tail."""
+    """A discount save sends the inputs (the discount editor never sends totals); the figures
+    worked out from them carry no float tail in the immutable event record or the projection,
+    and a typed figure finer than the currency is refused by name, never rounded."""
     token = await _register(client)
     eid = (await client.post("/docs", headers=_h(token), json={
         "doc_type": "invoice",
         "contact_id": "contact:1",
-        "line_items": [{"name": "A", "quantity": 1, "unit_price": 5000, "line_total": 5000}],
-        "subtotal": 5000, "tax": 350, "total": 5350,
+        "line_items": [{"name": "A", "quantity": 3, "unit_price": 1666.67, "line_total": 5000.01}],
+        "doc_taxes": [{"code": "VAT", "rate": 7.0, "order": 1, "is_compound": False, "label": "VAT"}],
         "currency": "USD",
     })).json()["id"]
 
-    # Simulate the browser: unrounded tax/total floats and a $500 header discount.
-    fields_changed = {
-        "discount": {"old": 0, "new": 500},
-        "discount_type": {"old": "flat", "new": "flat"},
-        "discount_amount": {"old": 0.0, "new": 500.0},
-        "subtotal": {"old": 5000.0, "new": 5000.0},
-        "tax": {"old": 350.0, "new": 315.00000000000006},
-        "total": {"old": 5350.0, "new": 4815.00000000000006},
-    }
-    r = await client.patch(f"/docs/{eid}", headers=_h(token), json={"fields_changed": fields_changed})
-    assert r.status_code == 200
+    tail = {"tax": {"old": 350.0, "new": 315.00000000000006}}
+    r = await client.patch(f"/docs/{eid}", headers=_h(token), json={"fields_changed": tail})
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "acct.err_amount_minor_unit", r.text
 
-    # Projection: stored values are clean.
+    fields_changed = {"discount": {"old": 0, "new": 500.01}, "discount_type": {"old": "flat", "new": "flat"}}
+    r = await client.patch(f"/docs/{eid}", headers=_h(token), json={"fields_changed": fields_changed})
+    assert r.status_code == 200, r.text
+
+    # Projection: 4500.00 after the discount, 7% VAT 315.00, total 4815.00, with no tail.
     doc = (await client.get(f"/docs/{eid}", headers=_h(token))).json()
-    assert doc["tax"] == 315.0, doc
-    assert doc["total"] == 4815.0, doc
+    assert (doc["subtotal"], doc["tax"], doc["total"]) == (5000.01, 315.0, 4815.0), doc
     assert "0000000" not in repr(doc["tax"]) and "0000000" not in repr(doc["total"])
 
     # Event record: the immutable ledger entry is clean too (auditors never see the tail).
     rows = (await session.execute(
         select(LedgerEntry).where(LedgerEntry.entity_id == eid, LedgerEntry.event_type == "doc.updated")
     )).scalars().all()
-    assert rows, "expected a doc.updated ledger entry"
+    assert len(rows) == 1, "the refused edit records nothing"
     fc = rows[-1].data["fields_changed"]
     assert fc["tax"]["new"] == 315.0
     assert fc["total"]["new"] == 4815.0
     assert "0000000" not in repr(fc["tax"]["new"])
+
+
+@pytest.mark.asyncio
+async def test_a_draft_with_no_lines_keeps_the_total_typed(client):
+    """A draft created with a total and no lines keeps the total an edit types, never one
+    worked out from lines it does not have; a total finer than its currency is refused."""
+    token = await _register(client)
+    eid = (await client.post("/docs", headers=_h(token), json={
+        "doc_type": "bill", "contact_id": "contact:1", "total": 250, "currency": "USD",
+    })).json()["id"]
+    r = await client.patch(f"/docs/{eid}", headers=_h(token),
+                           json={"fields_changed": {"total": {"old": 250, "new": 300}}})
+    assert r.status_code == 200, r.text
+    assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 300.0
+    r = await client.patch(f"/docs/{eid}", headers=_h(token),
+                           json={"fields_changed": {"total": {"old": 300, "new": 300.005}}})
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "acct.err_amount_minor_unit", r.text
+    assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 300.0
+
+
+@pytest.mark.asyncio
+async def test_a_draft_with_no_lines_keeps_its_total_through_convert_and_reprice(client):
+    """A quotation with a total and no lines converts to an invoice charging that total, and
+    repricing a draft with no lines leaves its total as it is: no lines means nothing to work
+    a total out from."""
+    token = await _register(client)
+    quote = (await client.post("/docs", headers=_h(token), json={
+        "doc_type": "quotation", "contact_id": "contact:1", "total": 250, "currency": "USD",
+    })).json()["id"]
+    r = await client.post(f"/docs/{quote}/convert", headers=_h(token), json={})
+    assert r.status_code == 200, r.text
+    invoice = (await client.get(f"/docs/{r.json()['target_doc_id']}", headers=_h(token))).json()
+    assert invoice["total"] == 250.0
+    for kind in ("invoice", "purchase_order"):
+        eid = (await client.post("/docs", headers=_h(token), json={
+            "doc_type": kind, "contact_id": "contact:1", "total": 250, "currency": "USD",
+        })).json()["id"]
+        version = (await client.get(f"/docs/{eid}", headers=_h(token))).json()["version"]
+        r = await client.post(f"/docs/{eid}/reprice", headers=_h(token),
+                              json={"price_list": "Retail", "expected_version": version})
+        assert r.status_code == 200, r.text
+        assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 250.0, kind
+
+
+async def _bare_draft(client, token, kind="bill", **extra) -> str:
+    r = await client.post("/docs", headers=_h(token), json={
+        "doc_type": kind, "total": 250, "subtotal": 250, "currency": "USD", **extra})
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+async def _patch(client, token, eid: str, **changes):
+    version = (await client.get(f"/docs/{eid}", headers=_h(token))).json()["version"]
+    return await client.patch(f"/docs/{eid}", headers=_h(token), json={
+        "expected_version": version, "fields_changed": {k: {"new": v} for k, v in changes.items()}})
+
+
+@pytest.mark.asyncio
+async def test_a_draft_with_no_lines_keeps_its_typed_total_when_an_edit_names_an_empty_line_list(client):
+    """The line section always sends its lines, here none, beside a discount or a document tax: a
+    draft that has no lines keeps the total typed into it, and a total typed in the same edit is
+    the one stored."""
+    token = await _register(client)
+    eid = await _bare_draft(client, token)
+    r = await _patch(client, token, eid, total=300, line_items=[])
+    assert r.status_code == 200, r.text
+    assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 300.0
+    eid = await _bare_draft(client, token)
+    r = await _patch(client, token, eid, line_items=[])
+    assert r.status_code == 200, r.text
+    assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 250.0
+
+
+@pytest.mark.asyncio
+async def test_a_draft_that_gains_lines_then_loses_them_is_worth_its_lines(client):
+    """Figures worked out from lines follow the lines: a draft that gains a line is worth it, and
+    when that line goes again nothing is left to be worth, so it stands at zero, never at a total
+    no line supports."""
+    token = await _register(client)
+    eid = await _bare_draft(client, token, kind="invoice")
+    r = await _patch(client, token, eid, line_items=[
+        {"name": "A", "quantity": 2, "unit_price": 40, "sell_by": "piece"}])
+    assert r.status_code == 200, r.text
+    assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 80.0
+    r = await _patch(client, token, eid, line_items=[])
+    assert r.status_code == 200, r.text
+    doc = (await client.get(f"/docs/{eid}", headers=_h(token))).json()
+    assert (doc["total"], doc["subtotal"]) == (0.0, 0.0)
+
+
+@pytest.mark.asyncio
+async def test_choosing_a_contact_in_another_currency_keeps_a_lines_less_drafts_total(client):
+    """Choosing a contact who trades in another currency moves a draft to that currency. With lines
+    its money is worked out again; with none the typed total stays, and one the new currency cannot
+    hold is refused by name, never stored."""
+    token = await _register(client)
+    eur = (await client.post("/crm/contacts", headers=_h(token), json={
+        "name": "EUR Co", "contact_type": "customer", "currency": "EUR"})).json()["id"]
+    jpy = (await client.post("/crm/contacts", headers=_h(token), json={
+        "name": "JPY Co", "contact_type": "customer", "currency": "JPY"})).json()["id"]
+    eid = await _bare_draft(client, token, kind="invoice")
+    r = await _patch(client, token, eid, contact_id=eur)
+    assert r.status_code == 200, r.text
+    doc = (await client.get(f"/docs/{eid}", headers=_h(token))).json()
+    assert (doc["currency"], doc["total"]) == ("EUR", 250.0)
+    r = await client.post("/docs", headers=_h(token), json={
+        "doc_type": "invoice", "total": 250.5, "subtotal": 250.5, "currency": "USD"})
+    eid = r.json()["id"]
+    r = await _patch(client, token, eid, contact_id=jpy)
+    assert r.status_code == 422 and "minor_unit" in r.text, r.text
+    assert (await client.get(f"/docs/{eid}", headers=_h(token))).json()["total"] == 250.5
+    r = await _patch(client, token, eid, currency="JPY")
+    assert r.status_code == 422 and "minor_unit" in r.text, r.text
+    r = await client.post("/docs", headers=_h(token), json={
+        "doc_type": "invoice", "total": 250.5, "subtotal": 250.5, "contact_id": jpy})
+    assert r.status_code == 422 and "minor_unit" in r.text, r.text
 
 
 # ── Issue 2: semantic history for header-discount edits ───────────────────────

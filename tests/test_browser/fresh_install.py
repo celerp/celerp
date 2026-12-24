@@ -144,8 +144,14 @@ class FreshInstall:
     def ensure_new(self) -> None:
         """Empty the install again when an earlier test finished setup on it. That setup may
         have restarted the install (a business type's modules load on restart), so it is
-        asked only once it serves again. The restart can stop the API just after it answered
-        as started, so a refused connection means waiting for it to serve again, not a failure."""
+        asked only once it serves again. The restart may still be to come, the API serving
+        until it stops (schedule_restart): the sentinel stays until Supervised has started it
+        again, so that wait comes first. The restart can also stop the API just after it
+        answered as started, so a refused connection means waiting for it to serve again,
+        not a failure."""
+        deadline = time.monotonic() + 30
+        while self.restart_requested.exists() and time.monotonic() < deadline:
+            time.sleep(0.1)
         deadline = time.monotonic() + 60
         while True:
             wait_until_started(self.api)

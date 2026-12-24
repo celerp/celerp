@@ -14,6 +14,7 @@ import respx
 from sqlalchemy import text
 
 from celerp.connectors.base import ConnectorContext
+from celerp.connectors.woocommerce import WooCommerceConnector
 from company_backup_support import company, owner, token
 from connector_test_support import connected
 from migration_support import maker, real_client, real_engine  # noqa: F401 - fixtures
@@ -107,6 +108,16 @@ async def import_as(ui, signature: str, order: dict | None = _ORDER):
     while the store serves ``order``."""
     with serving(order):
         return await ui.api.post("/connectors/woocommerce/orders/61/import-next", json={"signature": signature})
+
+
+async def test_an_order_with_a_tax_below_zero_waits_and_is_never_stored(store):
+    """An order's tax is written under the rule every document write keeps: a tax below zero
+    is refused, so the order waits on the attention list with the reason and no document exists."""
+    order = {**_ORDER, "total": "4.00", "total_tax": "-1.00"}
+    entries = await store.sync(order)
+    assert [entry["id"] for entry in entries] == ["61"], entries
+    assert "below zero" in str(entries[0]["reason"]), entries
+    assert await store.created() == (0, None)
 
 
 @pytest.mark.parametrize("holder", sorted(_HOLDERS))
@@ -428,3 +439,29 @@ async def test_two_import_as_requests_at_once_book_the_order_once(store):
     assert store.imports.count("61") == 2, "the first sync found the held number; one more booked it"
     assert await store.attention() == []
 
+
+
+
+@pytest.mark.parametrize("module", WooCommerceConnector.sync_orders.needs_modules)
+async def test_import_as_with_a_module_the_order_sync_needs_off_refuses_before_saving_the_choice(store, module):
+    """Import as with a module the order import relies on turned off answers the module's
+    keyed refusal and keeps nothing: the choice is not saved and the order is not imported,
+    so turning the module back on leaves the person where they were."""
+    import uuid
+
+    from celerp.db import get_session_ctx
+    from celerp.modules.loader import loaded_modules
+    from celerp.modules.registry import set_enabled
+    from celerp.services.company_lock import locked_company
+
+    await store.hold("doc:WOO-1001", _HOLDERS["draft"])
+    [entry] = await store.sync()
+    async with get_session_ctx() as session:
+        held = await locked_company(session, uuid.UUID(store.cid))
+        held.settings = set_enabled(held.settings or {}, {m["name"] for m in loaded_modules()} - {module})
+        await session.commit()
+    async with ui_signed_in(store.tok) as ui:
+        r = await import_as(ui, entry["signature"])
+    assert r.status_code == 403 and r.json()["detail"]["message_key"] == "modules.off_for_company", r.text
+    assert [e.get("import_next") for e in await store.attention()] == [None]
+    assert store.imports == ["61"] and await store.created() == (0, None)

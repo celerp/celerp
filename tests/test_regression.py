@@ -98,7 +98,7 @@ class TestSetupCompanySave:
 
     @pytest.mark.asyncio
     async def test_setup_company_fields_routed_to_settings(self):
-        """REG-002a: tax_id, phone, address go into settings_patch, not direct_patch; the
+        """REG-002a: tax_ids, phone, address go into settings_patch, not direct_patch; the
         currency and fiscal year start go to the books route."""
         import ui.api_client as api_client
 
@@ -127,7 +127,7 @@ class TestSetupCompanySave:
 
         with patch.object(api_client, "_client", side_effect=mock_client_ctx):
             await api_client.patch_company("tok", {
-                "tax_id": "1234567890123",
+                "tax_ids": [{"scheme": "other", "number": "1234567890123", "label": "", "valid_from": None}],
                 "phone": "+66 2 123 4567",
                 "address": "123 Main St",
                 "currency": "THB",
@@ -135,11 +135,11 @@ class TestSetupCompanySave:
                 "fiscal_year_start": "01-01",
             })
 
-        # Must have at least one PATCH call with settings containing tax_id, phone, address
+        # Must have at least one PATCH call with settings containing tax_ids, phone, address
         settings_patches = [c for c in patched_calls if c["url"] == "/companies/me" and "settings" in (c.get("json") or {})]
         assert settings_patches, "No PATCH /companies/me with settings dict was sent"
         merged_settings = settings_patches[0]["json"]["settings"]
-        assert merged_settings.get("tax_id") == "1234567890123", "tax_id not in settings patch"
+        assert merged_settings.get("tax_ids")[0]["number"] == "1234567890123", "tax_ids not in settings patch"
         assert merged_settings.get("phone") == "+66 2 123 4567", "phone not in settings patch"
         assert merged_settings.get("address") == "123 Main St", "address not in settings patch"
         assert "currency" not in merged_settings, "currency is a books setting, not a company setting"
@@ -173,19 +173,19 @@ class TestSetupCompanySave:
 
         with patch.object(api_client, "_client", side_effect=mock_client_ctx):
             await api_client.patch_company("tok", {
-                "tax_id": "X",
+                "tax_ids": [{"scheme": "other", "number": "X", "label": "", "valid_from": None}],
                 "phone": "Y",
                 "address": "Z",
                 "currency": "USD",
             })
 
-        # There must be no PATCH call where json contains only tax_id/phone/address
+        # There must be no PATCH call where json contains only tax_ids/phone/address
         # without a 'settings' key (that would be the dropped direct_patch)
         bad_patches = [
             c for c in patched_calls
             if c["url"] == "/companies/me"
             and "settings" not in (c.get("json") or {})
-            and any(k in (c.get("json") or {}) for k in ("tax_id", "phone", "address"))
+            and any(k in (c.get("json") or {}) for k in ("tax_ids", "phone", "address"))
         ]
         assert not bad_patches, (
             f"Fields were sent as direct_patch (dropped by CompanyPatch): {bad_patches}"

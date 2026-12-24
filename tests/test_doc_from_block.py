@@ -74,7 +74,7 @@ async def test_website_edits_through_the_document_field_route(ui_client):
 
 def test_document_identity_carries_all_five_contact_values():
     out = prepare_document_output({}, company={"name": "Seller Co"}, self_contact={
-        "company_name": "Seller Co", "billing_address": "1 Road", "tax_id": "TX1",
+        "company_name": "Seller Co", "billing_address": "1 Road", "tax_ids": [{"scheme": "other", "number": "TX1", "label": "", "valid_from": None}],
         "phone": "+66 2 555 0100", "email": "sales@seller.example", "website": "https://seller.example",
     })
     assert (out["company_address"], out["company_tax_id"], out["company_phone"], out["company_email"], out["company_website"]) == (

@@ -70,7 +70,7 @@ async def test_production_order_excluded_from_revenue_ar_and_sales(client):
 
     # Sales report: no revenue, no lines.
     sales = (await client.get("/reports/sales", headers=_h(token), params={"group_by": "item"})).json()
-    assert sales["total_revenue"] == 0 and sales["lines"] == []
+    assert sales["total_revenue"] == "0.00" and sales["lines"] == []
 
     # AR aging: nothing outstanding.
     aging = (await client.get("/reports/ar-aging", headers=_h(token))).json()
@@ -78,7 +78,7 @@ async def test_production_order_excluded_from_revenue_ar_and_sales(client):
 
     # Dashboard: zero revenue and AR.
     kpis = (await client.get("/dashboard/kpis", headers=_h(token))).json()
-    assert kpis["sales"]["revenue_ytd"] == 0 and kpis["sales"]["ar_outstanding"] == 0
+    assert kpis["sales"]["revenue_ytd"] == "0.00" and kpis["sales"]["ar_outstanding"] == "0.00"
 
     # No auto journal entry was posted for the production order.
     ledger = (await client.get("/ledger?entity_type=journal_entry", headers=_h(token))).json()["items"]

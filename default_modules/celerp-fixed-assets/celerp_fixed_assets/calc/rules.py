@@ -13,16 +13,13 @@ while the company uses the module that registered it (``available``).
 """
 from __future__ import annotations
 
-import logging
-from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Protocol
 
+from celerp.modules.keyed_slot import KeyedSlot
 from celerp_fixed_assets.calc import conventions, methods
 from celerp_fixed_assets.calc.methods import MethodInputs
-
-_log = logging.getLogger(__name__)
 
 
 class DepreciationMethod(Protocol):
@@ -98,13 +95,6 @@ class RuleUnavailable(LookupError):
     """A rule no loaded module provides."""
 
 
-@dataclass(frozen=True)
-class Registry:
-    rules: dict      # kind -> {key: rule}
-    modules: dict    # (kind, key) -> (module name, display name), absent for core rules
-    problems: tuple  # {"module", "kind", "key", "reason"} per skipped entry
-
-
 def _problem(rule, kind: str) -> str | None:
     """Why ``rule`` cannot be a ``kind``, or None."""
     texts, values, calls = KINDS[kind]
@@ -134,62 +124,18 @@ def _problem(rule, kind: str) -> str | None:
     return None
 
 
-def _build(entries: tuple) -> Registry:
-    from celerp.modules.slots import resolve_handler
-
-    rules = {kind: {r.key: r for r in core} for kind, core in CORE.items()}
-    modules, problems = {}, []
-    for entry in entries:
-        module, kind, key = entry.get("_module"), entry.get("kind"), entry.get("key")
-
-        def skip(reason: str) -> None:
-            problems.append({"module": module, "kind": kind, "key": key, "reason": reason})
-            _log.warning("Fixed asset rule %s %r from %s skipped: %s", kind, key, module, reason)
-
-        if kind not in KINDS:
-            skip(f"{kind!r} is not a kind of fixed asset rule.")
-            continue
-        if key in {r.key for r in CORE[kind]}:
-            skip(f"{key} is a core {kind.replace('_', ' ')} and cannot be replaced.")
-            continue
-        if key in rules[kind]:
-            skip(f"{key} is already registered by {modules[(kind, key)][0]}.")
-            continue
-        try:
-            rule = resolve_handler(entry["handler"])()
-        except Exception as exc:  # a module's own code: skipped and named, never fatal
-            skip(f"It could not be created ({type(exc).__name__}).")
-            continue
-        reason = _problem(rule, kind)
-        if reason is None and rule.key != key:
-            reason = f"It calls itself {rule.key}, not {key}."
-        if reason:
-            skip(reason)
-            continue
-        rules[kind][key] = rule
-        modules[(kind, key)] = (module, _display_name(module))
-    return Registry(rules, modules, tuple(problems))
+def _entry_problem(rule, kind: str, key: str) -> str | None:
+    reason = _problem(rule, kind)
+    if reason is None and rule.key != key:
+        reason = f"It calls itself {rule.key}, not {key}."
+    return reason
 
 
-def _display_name(module: str) -> str:
-    from celerp.modules.loader import loaded_modules
-
-    manifest = next((m for m in loaded_modules() if m.get("name") == module), {})
-    return manifest.get("display_name") or module
-
-
-_memo: tuple = ((), None)
-
-
-def registry() -> Registry:
-    """Every rule, built once per set of slot entries."""
-    global _memo
-    from celerp.modules.slots import get
-
-    entries = tuple(get("fixed_asset_rules"))
-    if _memo[1] is None or _memo[0] != entries:
-        _memo = (entries, _build(entries))
-    return _memo[1]
+SLOT = KeyedSlot("fixed_asset_rules", KINDS, {kind: {r.key: r for r in core} for kind, core in CORE.items()},
+                 create=lambda handler: handler(), problem=_entry_problem, noun="fixed asset rule")
+registry = SLOT.registry
+module_of = SLOT.module_of
+is_available = SLOT.is_available
 
 
 def _rule(kind: str, key: str):
@@ -213,21 +159,6 @@ def regime(key: str) -> TaxRegime:
 
 def statutory_report(key: str) -> StatutoryReport:
     return _rule("statutory_report", key)
-
-
-def module_of(kind: str, key: str) -> tuple[str, str] | None:
-    """The (module, display name) that registered a rule; None for the module's own."""
-    return registry().modules.get((kind, key))
-
-
-def is_available(kind: str, key: str, settings: dict | None) -> bool:
-    """Whether the rule is registered and the company uses the module that registered it."""
-    from celerp.modules.registry import uses_module
-
-    if key not in registry().rules[kind]:
-        return False
-    owner = module_of(kind, key)
-    return owner is None or uses_module(settings or {}, owner[0])
 
 
 def available(kind: str, settings: dict | None) -> dict:

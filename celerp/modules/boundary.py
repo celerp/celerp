@@ -137,7 +137,7 @@ async def take_company_locks(session, *locks: Callable[[], Awaitable[Any]]) -> l
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _WAIT_UNDER_BOUNDARY_MS / 1000
     taken = []
-    with refused_past_lock_timeout(CompanyBusy()):
+    with refused_past_lock_timeout(CompanyBusy):
         for lock in locks:
             left = int((deadline - loop.time()) * 1000)
             if left < 1:
@@ -149,15 +149,16 @@ async def take_company_locks(session, *locks: Callable[[], Awaitable[Any]]) -> l
 
 
 @contextmanager
-def refused_past_lock_timeout(refused: HTTPException):
-    """Raise *refused* in place of a lock wait in the block that gave up at the request
-    lock timeout; any other database error goes on as it is."""
+def refused_past_lock_timeout(refused: Callable[[], HTTPException]):
+    """Raise the refusal *refused* builds in place of a lock wait in the block that gave up
+    at the request lock timeout; any other database error goes on as it is. It is built
+    only then, since a module's refusal names it from its manifest, read from disk."""
     try:
         yield
     except DBAPIError as exc:
         if sqlstate(exc) != LOCK_TIMEOUT:
             raise
-        raise refused from None
+        raise refused() from None
 
 
 def require_company_uses(settings: dict | None, *pkg_names: str) -> None:
@@ -232,10 +233,10 @@ async def _admit(cid: str, fresh: list[str], counted: list, *, first: bool, pkg_
     (into *counted*) before the gates are released, so a turn-off settles for it."""
     async with get_session_ctx() as session:
         for name in fresh:
-            with refused_past_lock_timeout(ModuleBusy(name)):
+            with refused_past_lock_timeout(lambda: ModuleBusy(name)):
                 await share_module_gate(session, cid, name)
         if first:
-            with refused_past_lock_timeout(ModuleBusy(fresh[0])):
+            with refused_past_lock_timeout(lambda: ModuleBusy(fresh[0])):
                 await share_module_state(session)
         require_on(await company_settings(cid, session), *pkg_names)
         for name in fresh:

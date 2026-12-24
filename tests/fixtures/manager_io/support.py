@@ -22,13 +22,13 @@ STOCK = HERE / "stock.manager"
 CHECKPOINTS = json.loads((HERE / "checkpoints.json").read_text())
 
 # Measures whose checkpoint values carry a currency: [currency, amount].
-_WITH_CURRENCY = {"bank_cash", "document_count", "document_total", "settlement_allocation"}
+_WITH_CURRENCY = {"bank_cash", "bank_native", "document_count", "document_total", "settlement_allocation"}
 # Measures that count or measure quantity rather than money: no currency.
 _NO_CURRENCY = {"document_status", "inventory_quantity"}
 _MEASURES = (
     "debits_equal_credits", "trial_balance", "ar_control", "ar_by_customer", "ap_control", "ap_by_supplier",
     "ar_document_residual", "ap_document_residual",
-    "bank_cash", "inventory_quantity", "inventory_value", "tax_control", "document_count", "document_total",
+    "bank_cash", "bank_native", "inventory_quantity", "inventory_value", "tax_control", "document_count", "document_total",
     "document_status", "settlement_allocation",
 )
 

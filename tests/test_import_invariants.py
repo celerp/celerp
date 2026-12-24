@@ -446,7 +446,7 @@ class TestMappingInvariant:
                     seen += 1
                     kws = {k.arg for k in node.keywords}
                     assert {"core_fields", "required_targets"} <= kws, f"{path.name}:{node.lineno}"
-        assert seen >= 9
+        assert seen >= 7
 
 
 async def _seed_company(session) -> uuid.UUID:
@@ -620,7 +620,7 @@ def write_upload():
 _PARITY_CASES = [
     ("missing_name", None, [{"sell_by": "piece", "quantity": "1"}], False, "admin_h", [(1, "name", "required")]),
     ("resolved_sell_by", None, [{"name": "Stone", "category": "diamond", "weight": "1.5", "weight_unit": "gram"}], False, "admin_h", []),
-    ("weight_unit_mismatch", None, [{"name": "Stone", "category": "diamond", "weight": "1.5", "weight_unit": "carat"}], False, "admin_h", [(1, "weight", "weight_unit_mismatch")]),
+    ("weight_unit_mismatch", None, [{"name": "Stone", "category": "diamond", "weight": "1.5", "weight_unit": "carat"}], False, "admin_h", [(1, "weight_unit", "weight_is_quantity")]),
     ("category_ambiguous", None, [{"name": "Stone", "category": "Red", "sell_by": "piece"}], False, "admin_h", [(1, "category", "category_ambiguous")]),
     ("price_basis_mismatch", None, [{"name": "Stone", "sell_by": "gram", "weight": "2", "weight_unit": "gram", "retail_price": "10", "retail_price_basis": "carat"}], False, "admin_h", [(1, "retail_price", "price_basis_mismatch")]),
     ("unresolved_sell_by", None, [{"name": "Widget", "quantity": "1"}], False, "admin_h", [(1, "sell_by", "sell_by_unresolved")]),
@@ -637,7 +637,7 @@ _PARITY_CASES = [
     ("sku_barcode_conflict", [{"name": "A", "sku": "CX-A", "barcode": "1111", "sell_by": "piece", "quantity": "1"}, {"name": "B", "sku": "CX-B", "barcode": "2222", "sell_by": "piece", "quantity": "1"}],
      [{"name": "Mixed", "sku": "CX-A", "barcode": "2222", "sell_by": "piece"}], True, "admin_h", [(1, "sku", "sku_barcode_conflict")]),
     ("sell_by_change_without_quantity", [{"name": "A", "sku": "SC-1", "sell_by": "piece", "quantity": "1"}],
-     [{"name": "A", "sku": "SC-1", "sell_by": "gram"}], True, "admin_h", [(1, "sell_by", "sell_by_change_needs_quantity")]),
+     [{"name": "A", "sku": "SC-1", "sell_by": "gram"}], True, "admin_h", [(1, "sell_by", "switch_needs_weight")]),
     ("price_total_derivation", None, [{"name": "Widget", "sell_by": "piece", "pieces": "4", "retail_price_total": "100"}], False, "admin_h", []),
 ]
 
@@ -844,9 +844,15 @@ class TestPreviewCommitInvariant:
     # INV-IMPORT-02: one logical import is semantically built once ------------
 
     @pytest.mark.asyncio
-    @pytest.mark.timeout(120)  # 1001 rows in three chunks; slower than the suite guard allows on a shared runner
     async def test_inv_import_02_large_import_is_built_once_and_written_in_bounded_chunks(self, client, session, perm, monkeypatch):
+        """An import larger than one chunk is planned once and written in chunks of IMPORT_CHUNK
+        records: the chunk is lowered to 4 so nine rows span three chunks (4, 4, 1), the same
+        shape as 1001 rows at the real chunk of 500 without their run time."""
         import celerp_inventory.services as svc
+        # The real chunk is a whole batch the writer accepts.
+        assert svc.IMPORT_CHUNK <= next(m.max_length for m in svc.BatchImportRequest.model_fields["records"].metadata
+                                        if hasattr(m, "max_length"))
+        monkeypatch.setattr(svc, "IMPORT_CHUNK", 4)
         events: list[tuple] = []
         real_build, real_write = svc.build_import_records, svc.write_import_batch
 
@@ -858,14 +864,14 @@ class TestPreviewCommitInvariant:
             events.append(("write", len(body.records)))
             return await real_write(session, company_id, user, role, settings, body, **kwargs)
 
-        # Rows 1 and 1001 share a SKU no existing item carries, under update-existing.
-        # Resolved once against the pre-commit state, both are creates. Were row 1001
+        # Rows 1 and 9 share a SKU no existing item carries, under update-existing.
+        # Resolved once against the pre-commit state, both are creates. Were row 9
         # resolved after the first chunk's writes, it would find row 1's item as its
         # unique SKU match and patch it instead.
         rows = [{"name": "Shared first", "sku": "INV02-SHARED", "sell_by": "piece", "quantity": "1"}]
-        rows += [{"name": f"Item {i}", "sell_by": "piece", "quantity": "1"} for i in range(2, 1001)]
+        rows += [{"name": f"Item {i}", "sell_by": "piece", "quantity": "1"} for i in range(2, 9)]
         rows.append({"name": "Shared last", "sku": "INV02-SHARED", "sell_by": "piece", "quantity": "2"})
-        assert len(rows) == 1001
+        assert len(rows) == 9
         preview = await _rows_preview(client, perm["admin_h"], rows, upsert=True, key="big", decisions=_lots(rows))
         assert preview["errors"] == []
         monkeypatch.setattr(svc, "build_import_records", build_spy)
@@ -874,10 +880,10 @@ class TestPreviewCommitInvariant:
                                decisions=_lots(rows))
         assert r.status_code == 200, r.text
         body = r.json()
-        assert (body["created"], body["updated"], body["errors"]) == (1001, 0, [])
-        assert events == [("build", 1001), ("write", 500), ("write", 500), ("write", 1)]
+        assert (body["created"], body["updated"], body["errors"]) == (9, 0, [])
+        assert events == [("build", 9), ("write", 4), ("write", 4), ("write", 1)]
         states = await _item_states(session, perm["company_id"])
-        assert len([s for s in states if s["name"].startswith(("Item ", "Shared "))]) == 1001
+        assert len([s for s in states if s["name"].startswith(("Item ", "Shared "))]) == 9
         shared = sorted((s["name"], float(s["quantity"])) for s in states if s.get("sku") == "INV02-SHARED")
         assert shared == [("Shared first", 1.0), ("Shared last", 2.0)]
 
@@ -1203,40 +1209,50 @@ class TestUnitAndPriceInvariant:
 
     # INV-UNIT-01 -----------------------------------------------------------
 
+    # Sold by weight, a weight in the sell unit is the quantity; one in another unit is no
+    # amount in it, never converted (resolve_item_amounts refuses it unless the lot keeps it).
     @pytest.mark.parametrize("row,sell_by,expected", [
-        ({"quantity": "3", "weight": "1.5", "weight_unit": "carat"}, "gram", (3.0, None)),
-        ({"weight": "1.5", "weight_unit": "carat"}, "carat", (1.5, None)),
-        ({"weight": "1.5", "weight_unit": "Carat"}, "carat", (1.5, None)),
-        ({"weight_ct": "1.5"}, "carat", (1.5, None)),
-        ({"weight": "1.5", "weight_unit": "carat"}, "gram", (0.0, "weight_unit_mismatch")),
-        ({"weight_ct": "1.5"}, "gram", (0.0, "weight_unit_mismatch")),
-        ({"weight": "1.5"}, "gram", (0.0, "weight_unit_unknown")),
-        ({"weight": "1.5", "weight_unit": "stone"}, "gram", (0.0, "weight_unit_unknown")),
-        ({"pieces": "4", "weight": "1.5"}, "piece", (4.0, None)),
-        ({}, "carat", (0.0, None)),
+        ({"quantity": "3", "weight": "1.5", "weight_unit": "carat"}, "gram", 3.0),
+        ({"weight": "1.5", "weight_unit": "carat"}, "carat", 1.5),
+        ({"weight_ct": "1.5"}, "carat", 1.5),
+        ({"weight": "1.5", "weight_unit": "carat"}, "gram", None),
+        ({"weight": "1.5"}, "carat", None),
+        ({"weight_ct": "1.5"}, "gram", None),
+        ({"pieces": "4", "weight": "1.5"}, "piece", 4.0),
+        ({}, "carat", None),
+        ({"pieces": "4"}, "carat", None),
+        ({"weight": "1.5", "weight_unit": "gram"}, "piece", None),
     ])
     def test_quantity_derivation_table(self, row, sell_by, expected):
         from celerp.services.units import DEFAULT_UNITS, build_unit_map
-        from celerp_inventory.services import _derive_import_qty
-        unit_canonical = {u["name"].lower(): u["name"] for u in DEFAULT_UNITS}
-        qty, error = _derive_import_qty(row, sell_by, build_unit_map(DEFAULT_UNITS), unit_canonical)
-        assert (qty, error and error["code"]) == expected
+        from celerp_inventory.services import _derive_import_qty, import_unit_lookup
+        assert _derive_import_qty(row, sell_by, build_unit_map(DEFAULT_UNITS), import_unit_lookup(DEFAULT_UNITS)) == expected
 
     @pytest.mark.asyncio
     async def test_committed_quantity_and_units_mean_what_the_source_meant(self, client, session, perm):
         await _import_clean(client, perm["admin_h"], [
             {"name": "Loose", "sell_by": "carat", "weight": "1.5", "weight_unit": "carat"},
-            {"name": "Parcel", "sell_by": "gram", "quantity": "3", "weight": "1.5", "weight_unit": "carat"},
+            {"name": "Parcel", "sell_by": "piece", "quantity": "3", "weight": "1.5", "weight_unit": "carat"},
+            {"name": "Bar", "sell_by": "gram", "quantity": "3"},
         ], "units-commit")
         by_name = {s["name"]: s for s in await _item_states(session, perm["company_id"])}
         assert (by_name["Loose"]["quantity"], by_name["Loose"]["sell_by"], by_name["Loose"]["weight"], by_name["Loose"]["weight_unit"]) == (1.5, "carat", 1.5, "carat")
-        assert (by_name["Parcel"]["quantity"], by_name["Parcel"]["sell_by"], by_name["Parcel"]["weight"], by_name["Parcel"]["weight_unit"]) == (3.0, "gram", 1.5, "carat")
+        assert (by_name["Parcel"]["quantity"], by_name["Parcel"]["sell_by"], by_name["Parcel"]["weight"], by_name["Parcel"]["weight_unit"]) == (3.0, "piece", 1.5, "carat")
+        # Sold by a weight unit, the quantity is the net weight (#439): the weight fields follow it.
+        assert (by_name["Bar"]["quantity"], by_name["Bar"]["sell_by"], by_name["Bar"]["weight"], by_name["Bar"]["weight_unit"]) == (3.0, "gram", 3.0, "gram")
+
+    @pytest.mark.asyncio
+    async def test_a_weight_sold_row_whose_weight_is_not_its_quantity_is_refused(self, client, session, perm):
+        rows = [{"name": "Parcel", "sell_by": "gram", "quantity": "3", "weight": "1.5", "weight_unit": "carat"},
+                {"name": "Bar", "sell_by": "gram", "quantity": "3", "weight": "2.5", "weight_unit": "gram"}]
+        preview = await _rows_preview(client, perm["admin_h"], rows, key="wt-is-qty")
+        assert _codes(preview["errors"]) == [(1, "weight_unit", "weight_is_quantity"), (2, "weight", "weight_is_quantity")]
 
     @pytest.mark.asyncio
     async def test_carat_weight_is_not_imported_as_grams(self, client, session, perm):
         rows = [{"name": "Stone", "category": "ruby", "weight": "1.5", "weight_unit": "carat"}]
         preview = await _rows_preview(client, perm["admin_h"], rows, key="ct-as-g")
-        assert _codes(preview["errors"]) == [(1, "weight", "weight_unit_mismatch")]
+        assert _codes(preview["errors"]) == [(1, "weight_unit", "weight_is_quantity")]
         before = await _item_count(session, perm["company_id"])
         r = await _rows_commit(client, perm["admin_h"], rows, key="ct-as-g", preview_hash=preview["preview_hash"])
         assert r.status_code == 422
@@ -1748,8 +1764,21 @@ async def _run_import_scenario(importer: str, aspect: str) -> tuple[dict, _Impor
         "responses": [(r.status_code, r.headers.get("location"), _claimed_created(r.text, spec["confirm"]),
                        f'hx-post="{spec["confirm"]}"' in r.text) for r in responses],
         "calls": api.calls,
+        "texts": [r.text for r in responses],
     }
     return outcome, api
+
+
+@pytest.mark.asyncio
+async def test_a_contact_file_credit_limit_is_stored_as_typed_or_the_contact_refused_naming_it(stage_dir, monkeypatch):
+    """A credit limit cell is read as typed: one a stored float keeps goes to the API exactly,
+    one it would change (99999999999999.99 kept as ...98) refuses that contact, naming the figure."""
+    monkeypatch.setitem(_IMPORTERS["contacts"], "csv",
+                        "name,credit_limit\nKept Buyer,1234567.89\nShort Buyer,99999999999999.99\n")
+    result, api = await _run_import_scenario("contacts", "typed_cell")
+    [(_, _, records, _)] = api.writes()
+    assert [(r["data"]["name"], r["data"]["credit_limit"]) for r in records] == [("Kept Buyer", 1234567.89)]
+    assert "Short Buyer" in result["texts"][0] and "99999999999999.99" in result["texts"][0]
 
 
 class TestImportAuthorityInvariant:

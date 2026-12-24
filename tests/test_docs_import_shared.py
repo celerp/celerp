@@ -69,6 +69,7 @@ async def _fake_base_shell(*content, title="", **kwargs):
 @pytest.fixture
 def ui_routes(monkeypatch):
     monkeypatch.setattr(di, "base_shell", _fake_base_shell)
+    monkeypatch.setattr("ui.components.shell.base_shell", _fake_base_shell)
     monkeypatch.setattr(di, "_token", lambda request: "tok")
     return _routes()
 
@@ -256,6 +257,20 @@ async def test_api_client_uploads_the_bundle(monkeypatch):
     assert seen[0].method == "POST" and seen[0].url.path == "/docs/import-bundle"
     assert b'name="bundle"' in seen[0].content
     assert b'{"doc": {"doc_type": "invoice"}}' in seen[0].content
+
+
+@pytest.mark.asyncio
+async def test_api_client_uploads_the_einvoice(monkeypatch):
+    def _handler(request):
+        return httpx.Response(302, headers={"location": "/docs/received/rcv:ubl"})
+
+    seen = _mock_api(monkeypatch, _handler)
+    path = await api.import_einvoice("tok", "INV-7.xml", io.BytesIO(b"<Invoice/>"))
+
+    assert path == "/docs/received/rcv:ubl"
+    assert seen[0].method == "POST" and seen[0].url.path == "/docs/import-einvoice"
+    assert b'name="file"' in seen[0].content and b"application/xml" in seen[0].content
+    assert b"<Invoice/>" in seen[0].content
 
 
 @pytest.mark.asyncio

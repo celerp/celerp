@@ -186,6 +186,21 @@ def make_test_token(
     return f"header.{payload_b64}.sig"
 
 
+@contextmanager
+def patch_item_reads(get_item):
+    """Patch the UI's item reads with one get_item-style mock: the per-item read and the bulk
+    read (api.get_items_metadata, which asks the mock for each id), so a test written for one
+    read keeps working when a route reads a selection in bulk."""
+    from unittest.mock import AsyncMock, patch
+
+    async def bulk(token, ids):
+        return {i: await get_item(token, i) for i in dict.fromkeys(ids)}
+
+    with patch("ui.api_client.get_item", new=get_item), \
+         patch("ui.api_client.get_items_metadata", new=AsyncMock(side_effect=bulk)):
+        yield get_item
+
+
 def assert_not_permitted_redirect(response) -> None:
     """A page the caller's role may not open redirects to the dashboard and hands
     it the one-shot "no access" notice (ui.security.not_permitted_redirect)."""
@@ -342,6 +357,53 @@ async def own_sessions_on(session):
     return block_sessions(async_sessionmaker(bind=await session.connection(), class_=AsyncSession,
                                              expire_on_commit=False, join_transaction_mode="create_savepoint"),
                           shared)
+
+
+TAX_LIST_PATHS = {"sales": "/companies/me/taxes", "purchase": "/companies/me/purchasing-taxes"}
+
+
+async def save_taxes(client, headers: dict, rows: list[dict], side: str = "sales"):
+    """PATCH ``rows`` as the whole ``side`` tax list, edited from the list stored now (its
+    fingerprint read first); a row given one bare ``rate`` is sent as one open version. Returns
+    the response, so a test can assert a refusal."""
+    path = TAX_LIST_PATHS[side]
+    current = (await client.get(path, headers=headers)).json()
+    return await client.patch(path, headers=headers, json=tax_list_body(current, rows))
+
+
+def new_rows(rows: list[dict]) -> list[dict]:
+    """``rows`` (pack rows, say) as taxes typed in by hand: without their ids, so the list writer
+    mints new ones instead of refusing an id the company's list does not hold."""
+    return [{k: v for k, v in row.items() if k != "id"} for row in rows]
+
+
+def tax_list_body(current: list[dict], rows: list[dict]) -> dict:
+    """The PATCH body saving ``rows`` (with_versions) over the stored list ``current``, carrying
+    ``current``'s fingerprint."""
+    from celerp.localization.taxcodes import list_fingerprint
+    return {"taxes": with_versions(rows), "fingerprint": list_fingerprint(current)}
+
+
+def with_versions(rows: list[dict]) -> list[dict]:
+    """``rows`` as a tax list holds them: a row given one bare ``rate`` becomes one open version."""
+    return [{**{k: v for k, v in row.items() if k != "rate"}, "versions": [{"rate": row["rate"]}]}
+            if "rate" in row and "versions" not in row else row for row in rows]
+
+
+def line_snapshot(code: str, rate: float, **fields) -> dict:
+    """The tax a line carries (line_tax) for a code with no report tags, not cash basis and
+    otherwise only ``fields`` (``code_id``, ``category``, ``order``...) set."""
+    from celerp.localization.taxcodes import LineTaxSnapshot
+    return LineTaxSnapshot(code=code, rate=rate, report_tags=[], cash_basis=False, **fields).model_dump(mode="json")
+
+
+def rate_today(row: dict) -> float:
+    """The rate of a stored tax list row in force today (the company's day is not needed: every
+    test row has one open version unless the test dates it itself)."""
+    import datetime as dt
+
+    from celerp.localization.taxcodes import TaxCode, rate_on
+    return rate_on(TaxCode.model_validate(row), dt.date.today())
 
 
 TZ = "Pacific/Kiritimati"  # the timezone of the company company_auth creates
@@ -597,10 +659,21 @@ async def create_item(client, headers: dict, location_id: str, sku: str = "SKU-P
     return r.json()["id"]
 
 
-async def perm_setup(client, session):
-    """Bootstrap: admin token, manager token, operator token, location_id, item_id."""
+async def set_books_currency(client, headers: dict, currency: str = "USD") -> None:
+    """Set the company's books currency as company setup does."""
+    r = await client.patch("/companies/me/books", headers=headers, json={"currency": currency})
+    assert r.status_code == 200, r.text
+
+
+async def perm_setup(client, session, *, currency: str | None = None):
+    """Bootstrap: admin token, manager token, operator token, location_id, item_id.
+
+    ``currency`` sets the books' currency as company setup does; the assistant refuses
+    every change but setting it until one is set."""
     admin_tok = await register_admin(client)
     admin_h = {"Authorization": f"Bearer {admin_tok}"}
+    if currency is not None:
+        await set_books_currency(client, admin_h, currency)
 
     loc_r = await client.post(
         "/companies/me/locations",

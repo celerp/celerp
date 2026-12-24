@@ -36,6 +36,7 @@ from celerp.importers.tabular import (
     ZipMemberRefused,
     zip_directory_fits,
 )
+from celerp.services.money import to_decimal
 from ui.i18n import t
 
 MANIFEST = "manifest.json"
@@ -137,8 +138,10 @@ def _number(value: str) -> bool:
     writes a numeric or a float."""
     if _PLAIN(value):
         return True
+    if not value:
+        return False
     try:
-        number = Decimal(value)
+        number = to_decimal(value)
     except ArithmeticError:
         return False
     return number.is_finite() and number.adjusted() < MAX_MAGNITUDE and number.as_tuple().exponent >= -MAX_SCALE
@@ -163,7 +166,7 @@ def _date(value: str) -> bool:
 def _json_number(text: str) -> Decimal:
     if not _number(text):
         raise ValueError("a number no database column holds")
-    return Decimal(text)
+    return to_decimal(text)
 
 
 def _no_constant(name: str) -> None:

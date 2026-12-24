@@ -152,8 +152,8 @@ async def test_a_lot_value_is_booked_to_the_cent(client, session, auth):
 
     async def book(key: str, delta: str, corrected: str) -> None:
         await book_lot_value(session, cid, None, code, Decimal(delta), corrected=Decimal(corrected),
-                             je_id=f"je:auto:{lot}:value-changed:{key}", idem=f"cent-{key}-{lot}",
-                             day=None, metadata={"item_id": lot})
+                             lot_id=lot, je_id=f"je:auto:{lot}:value-changed:{key}", idem=f"cent-{key}-{lot}",
+                             day=None, metadata={})
         await session.commit()
 
     async def lines(key: str) -> list[tuple] | None:

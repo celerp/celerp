@@ -811,7 +811,7 @@ async def test_bootstrap_restore_needs_no_safety_archive(rec, real_client, code_
     """Restoring into a fresh installation makes no safety archive."""
     archive = _archive(tmp_path / "boot.celerp-backup", {"attachments/new.pdf": b"NEW"})
     r = await real_client.post("/backup/import-bootstrap", files={"file": ("boot.celerp-backup", archive.read_bytes())},
-                               data={"setup_code": code_config})
+                               headers={"X-Setup-Code": code_config})
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["ok"] is True and "schema_warning" not in body
@@ -1625,7 +1625,7 @@ async def test_newer_backup_refused_on_a_fresh_installation(rec, real_client, co
     from celerp.services import backup_import
     archive = _archive(tmp_path / "boot.celerp-backup", {"attachments/new.pdf": b"NEW"}, version="3.0.0")
     r = await real_client.post("/backup/import-bootstrap", files={"file": ("boot.celerp-backup", archive.read_bytes())},
-                               data={"setup_code": code_config})
+                               headers={"X-Setup-Code": code_config})
     assert r.status_code != 200 or r.json()["ok"] is False, r.text
     assert "Update Celerp, then restore it." in r.text
     assert set(rec.names()) <= {"guard"} and rec.restored == []
@@ -2219,7 +2219,7 @@ def test_a_utf8_backup_with_legacy_escapes_restores_into_sql_ascii(tmp_path, mon
     from test_migrations.conftest import throwaway_db, upgrade_to
     from test_migrations.test_s2t3u4v5w6x7_json_text_utf8 import RELEASED_HEAD
     from test_migrations.test_u4v5w6x7y8z9_json_text_all_encodings import (
-        NOTES, _arrow, _company, _migrate, _note_rows, _stored)
+        NOTES, _arrow, _company, _kept, _migrate, _note_rows, _noted, _stored)
 
     def libpq(url: str) -> str:
         return url.replace("+psycopg2", "")
@@ -2240,8 +2240,8 @@ def test_a_utf8_backup_with_legacy_escapes_restores_into_sql_ascii(tmp_path, mon
             asyncio.run(backup_import._reconcile_schema())
 
             restored = _stored(dst_url)
-            assert {k: json.loads(v) for k, v in restored.items()} == NOTES, encoding
-            assert (restored["lone"], restored["nul"]) == (source["lone"], source["nul"]), encoding
+            assert _noted(restored) == NOTES, encoding
+            assert _kept(source) and _kept(restored), encoding
             assert {k: _arrow(dst_url)[k] for k in ("lone", "nul")} == {k: arrow[k] for k in ("lone", "nul")}
             assert _arrow(dst_url)["thai"] == ("ok", NOTES["thai"]["title"]), encoding
 
@@ -2984,3 +2984,16 @@ async def test_an_update_rollback_after_a_failed_restore_can_be_repeated(tmp_pat
         assert "zz_extra" not in await _tables(real_engine)
     finally:
         await _execute(real_engine, "DROP TABLE IF EXISTS zz_source, zz_extra")
+
+
+def test_an_archive_naming_a_bad_module_keeps_the_name_rule_keyed(tmp_path):
+    """The name rule a module in the archive breaks stays keyed inside the refusal, so the
+    person reads it in their own language, never as text written in another."""
+    from celerp.accounting_roles import Refused
+    from celerp.services import backup_import
+
+    with pytest.raises(Refused) as refused:
+        backup_import.validate_archive(_archive(tmp_path / "a.celerp-backup", modules=["bad/name"]))
+    detail = refused.value.detail
+    assert detail["message_key"] == "backup.err_meta_module_name_invalid"
+    assert detail["params"]["reason"]["message_key"].startswith("module_import.")

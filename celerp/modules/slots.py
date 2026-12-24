@@ -34,7 +34,10 @@ projection_handler Maps event-type prefixes to a handler function. Each event ty
                    core handles itself (KERNEL_PROJECTION_PREFIXES). Its optional
                    "permission" names the one its events are read with: every
                    ledger reader leaves them out for a role without it, and
-                   without one they are read by company admins only
+                   without one they are read by company admins only. Its optional
+                   "booked_fields" names the state fields that hold amounts the
+                   books carry: a rebuild under older projection rules keeps them
+                   as each record held them (ProjectionEngine.rebuild keep_booked)
 on_company_created Async callback(session, company_id) fired after a new company is persisted
 on_company_restored
                    First-party callback(session, company_id) after backup rows are restored,
@@ -48,6 +51,9 @@ on_books_currency_set
                    company's books currency is set or changed. Filled by Celerp's own
                    modules only (FIRST_PARTY_SLOTS)
 doc_finalize_hook  Async callback fired when a document is finalized, before commit
+statutory_outcome  Async callback(operation_id, session, company_id, actor_id) fired under the
+                   company lock when a statutory operation gets the tax authority's answer
+                   (or none in time), before commit; a failure rolls the answer back
 on_doc_payment     Async callback fired after a payment is recorded on a document
 inventory_in_production
                    {"handler": "module.path:function"} naming
@@ -112,6 +118,12 @@ fixed_asset_rules  {"kind", "key", "handler": "module.path:Name"}: a country rul
                    class or function returning the rule object, whose interface that
                    module documents (celerp_fixed_assets.calc.rules). A rule applies to
                    a company only while it uses the contributing module
+tax_compliance     {"kind", "key", "handler": "module.path:Name"}: a country's tax
+                   compliance (identity checks, legal fields, tax returns, e-invoice
+                   profiles), read through celerp.compliance.entries. The kinds and the
+                   interface each handler provides are the contract in
+                   celerp.compliance.contracts. An entry applies to a company only while
+                   it uses the contributing module
 label_source       {"entity_type", "handler", "permission", "label_key", "keys", "preset"}:
                    records other than items that celerp-labels can print a label for.
                    handler names `async def handler(*, session, company_id, ids) -> list[dict]`,
@@ -200,10 +212,10 @@ from typing import Callable
 SLOT_NAMES = frozenset({
     "nav", "bulk_action", "send_to_targets", "catalog_channel", "item_action",
     "pricing_action", "doc_detail_actions", "doc_detail_badges", "category_schema",
-    "projection_handler", "on_company_created", "on_company_restored", "on_company_module_enabled", "on_modules_ready", "on_books_currency_set", "doc_finalize_hook",
+    "projection_handler", "on_company_created", "on_company_restored", "on_company_module_enabled", "on_modules_ready", "on_books_currency_set", "doc_finalize_hook", "statutory_outcome",
     "on_doc_payment", "search_provider", "inventory_in_production", "item_lineage_guard",
     "doc_status_guard", "demo_records", "background_loop", "doc_asset_lines", "doc_posting_dependents",
-    "fixed_asset_rules", "label_source",
+    "fixed_asset_rules", "tax_compliance", "label_source",
     "import_target", "record_names", "turn_off_preflight", "periodic_operation",
 })
 
@@ -214,8 +226,8 @@ FIRST_PARTY_SLOTS = frozenset({"inventory_in_production", "demo_records", "backg
                                "periodic_operation", "on_company_restored", "on_company_module_enabled"})
 
 # projection_handler prefixes core handles itself: system events (registered at
-# startup, celerp.main) and the core-folded connectors' declared prefixes.
-KERNEL_PROJECTION_PREFIXES = frozenset({"sys.", "mp.", "shop.sync."})
+# startup, celerp.main), tax returns and the core-folded connectors' declared prefixes.
+KERNEL_PROJECTION_PREFIXES = frozenset({"sys.", "tax_return.", "mp.", "shop.sync."})
 
 
 def projection_prefixes_overlap(a: str, b: str) -> bool:
@@ -260,6 +272,9 @@ def check(slot: str, contribution: dict) -> None:
 
         if "permission" in contribution and not is_permission_key(contribution["permission"]):
             raise ValueError("Slot 'projection_handler' \"permission\" must be a permission key, or left out.")
+        booked = contribution.get("booked_fields", [])
+        if not isinstance(booked, list) or not all(isinstance(f, str) and f for f in booked):
+            raise ValueError("Slot 'projection_handler' \"booked_fields\" must be a list of state field names, or left out.")
     if slot in FIRST_PARTY_SLOTS and contribution.get("_first_party") is not True:
         raise ValueError(f"Slot {slot!r} is filled by Celerp's own modules only.")
 

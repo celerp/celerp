@@ -594,6 +594,10 @@ def _number_routes() -> dict[tuple[str, str], tuple[str, ...]]:
 
 
 _NUMBER_ROUTES = _number_routes()
+# A record's doc_number mirrors its ref_id: creation and renumber write both, so an edit that
+# names doc_number is refused (lifecycle-owned, as at creation and import) and the number it sent
+# is never stored; its ref_id goes through the edit as any number does.
+_CLOSED = {(door, "doc_number"): "err_fields_not_patchable" for door in ("patch doc", "patch list")}
 # A record an earlier version saved under its key as sent, through the event the import wrote.
 _EARLIER = "written before numbers were trimmed"
 
@@ -665,6 +669,10 @@ async def test_a_number_in_a_hostile_spelling_is_one_number_through_every_door(c
         key = sent if field == "key without colon" else f"{kind}:{sent}" if field == "key" else None
         eid, refused = await _give(client, h, contacts, door, None if key else sent, target=target, key=key,
                                    field="ref_id" if key else field)
+        if (door, field) in _CLOSED:
+            assert refused == _CLOSED[door, field], refused
+            assert (await client.get(f"/{kind}s/{eid}", headers=h)).json().get(field) != strip_number(sent)
+            return
         assert refused is None, refused
         if key:  # stored under the key with its number stripped
             assert (await client.get(f"/{kind}s/{strip_key(key)}", headers=h)).status_code == 200
@@ -919,6 +927,14 @@ _HANDED = {
     ("default_modules/celerp-docs/celerp_docs/migration_sink.py", "_doc_record"): (
         "default_modules/celerp-docs/celerp_docs/import_service.py", "create_imported_doc"),
 }
+# A writer that stores the number a helper of its own took from the boundary:
+# (file, function) -> (file, function) of that helper.
+_FROM_HELPER = {
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "upsert_invoice_from_stripe"): (
+        "default_modules/celerp-docs/celerp_docs/doc_service.py", "_stripe_number"),
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "upsert_credit_note_from_stripe"): (
+        "default_modules/celerp-docs/celerp_docs/doc_service.py", "_stripe_number"),
+}
 # A write of a number field that gives no Document or List a number, by reason.
 _NOT_A_RECORD_NUMBER = {
     "an item event or journal entry naming the document it came from": {
@@ -970,6 +986,7 @@ _NOT_A_RECORD_NUMBER = {
     },
     "a record keeping the number it already has": {
         ("celerp-docs/celerp_docs/routes.py", "finalize_document"),
+        ("celerp-docs/celerp_docs/routes.py", "complete_finalize"),
         ("celerp-docs/celerp_docs/routes.py", "change_list_type"),
     },
 }
@@ -1051,6 +1068,8 @@ def _disposition(rel: str, fn) -> str | None:
         return f"claimed by its caller {_CLAIMED_BY_CALLER[rel, fn.name]}"
     if (rel, fn.name) in _HANDED:
         return f"handed to {_HANDED[rel, fn.name][1]}"
+    if (rel, fn.name) in _FROM_HELPER:
+        return f"taken by {_FROM_HELPER[rel, fn.name][1]}"
     short = rel.removeprefix("default_modules/")
     return next((why for why, where in _NOT_A_RECORD_NUMBER.items() if (short, fn.name) in where), None)
 
@@ -1113,13 +1132,13 @@ async def test_every_write_of_a_number_field_takes_the_number_the_boundary_retur
     stray = [r[:4] for r in rows if r[4] is None]
     assert not stray, f"a number field is written without the boundary or a stated reason: {stray}"
     named = {(r[1], r[2]) for r in rows if r[4] not in (None, "boundary")}
-    mapped = {*_CLAIMED_BY_CALLER, *_HANDED, *(("default_modules/" + f, fn) for where in
+    mapped = {*_CLAIMED_BY_CALLER, *_HANDED, *_FROM_HELPER, *(("default_modules/" + f, fn) for where in
                                                 _NOT_A_RECORD_NUMBER.values() for f, fn in where)}
     assert mapped <= named, f"a census reason names a writer that writes no number field: {mapped - named}"
     checkers = {(rel, fn.name) for rel, fn in _app_functions(_FIELD_ROOTS)
                 if {_name(c.func) for c in _own_nodes(fn) if isinstance(c, ast.Call)} & _BOUNDARY}
-    unchecked = {k: w for k, w in _HANDED.items() if w not in checkers}
-    assert not unchecked, f"a record is handed to a writer that does not check its numbers: {unchecked}"
+    unchecked = {k: w for k, w in {**_HANDED, **_FROM_HELPER}.items() if w not in checkers}
+    assert not unchecked, f"a number or record comes from a function that does not check it: {unchecked}"
 
 
 def _checks_the_key(call: ast.Call) -> bool:
@@ -1163,6 +1182,12 @@ _REFUSAL_WAY_OUT = {
         "user", "the WOO- number the order's attention line settles: Mark reconciled or Import as WOO-<n>-<k>"),
     (f"{_DOCS}/doc_service.py", "_woocommerce_order_number"): (
         "system", "the WOO- number composed from a store order: held elsewhere, the order waits on a person"),
+    (f"{_DOCS}/sequences.py", "claim_number"): (
+        "user", "a governed series' next number another record holds: that record is renumbered, "
+                "since a series a tax authority governs never skips a number"),
+    (f"{_DOCS}/doc_service.py", "_stripe_number"): (
+        "user", "the number Stripe gave: held elsewhere, the attention line names the record holding it "
+        "to renumber before the next sync"),
     (f"{_DOCS}/routes.py", "revert_doc_to_draft"): (
         "system", "the order number a bill was converted from: held elsewhere, the bill stays a bill"),
 }

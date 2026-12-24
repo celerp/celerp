@@ -35,6 +35,10 @@ from celerp.importers.adapters.express import container, dbf, lzw, mapping  # no
 from celerp.importers.adapters.express.book import read_express, write_tables  # noqa: F401
 from ui.i18n import t
 
+# A compliance module reads its authority credential by handle, only inside the scope core
+# opens for one operation of that company and module (celerp/compliance/credentials.py).
+from celerp.compliance.credentials import CredentialUnavailable, credential  # noqa: F401
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
     from starlette.requests import Request

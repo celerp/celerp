@@ -80,7 +80,7 @@ async def test_suggest_then_accept_reconcile_both_book_entries(client):
     lines = await _lines(client, h, sid)
     assert (lines["Deposit"]["status"], lines["Deposit"]["matched_je_ids"]) == ("matched", [deposit])
     assert (lines["Rent"]["status"], lines["Rent"]["matched_je_ids"]) == ("matched", [rent])
-    assert (await _state(client, h, sid))["difference"] == 0
+    assert (await _state(client, h, sid))["difference"] == "0.00"
 
     assert (await B.complete(client, h, sid))["status"] == "completed"
     r = await client.post(f"/accounting/reconciliation/{sid}/match", headers=h, json={"je_ids": [deposit]})
@@ -98,7 +98,7 @@ async def test_matching_book_entries_by_hand_counts_each_once(client):
                               json={"je_ids": [deposit, rent]})
         assert r.status_code == 200, r.text
     assert sorted(r.json()["reconciled_je_ids"]) == sorted([deposit, rent])
-    assert (await _state(client, h, sid))["difference"] == 0
+    assert (await _state(client, h, sid))["difference"] == "0.00"
 
 
 @pytest.mark.asyncio

@@ -21,6 +21,8 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
+from celerp.services.company_lock import holds_work
+
 from migration_support import auth, maker
 from stock_books import assert_books_carry_stock
 from test_posting_roles_race_pg import _until_blocked
@@ -29,7 +31,8 @@ pytestmark = pytest.mark.asyncio
 
 
 class _HeldCommit:
-    """Holds the commit of the next request's session until released."""
+    """Holds the commit of the next request's session that carries its work (company_lock
+    holds_work; a commit that only ends its reads passes) until released."""
 
     def __init__(self):
         self.armed = False
@@ -43,6 +46,9 @@ class _HeldCommit:
         commit = session.commit
 
         async def held():
+            if not holds_work(session):
+                return await commit()
+            session.commit = commit
             self.reached.set()
             await self.release.wait()
             await commit()
