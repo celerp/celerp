@@ -25,7 +25,8 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("signed_in_to_cloud")
 PAGE = "/settings/connectors/shopify"
 SHOP = "review-store.myshopify.com"
 CODE = "K7PM-4QXD-9T"
-PERIOD_END = "2027-01-15"
+PERIOD_END = "2027-01-15T00:00:00+00:00"
+PERIOD_END_DISPLAY = "January 15, 2027"
 
 CONNECT = "Connect Shopify"
 LINK = "Link a Shopify store"
@@ -75,6 +76,7 @@ async def test_shopify_panel_link_single_submit(store_owner):
     redeemed: list[dict] = []
     answers = iter([
         httpx.Response(409, json={"detail": {"reason": "stripe_paid", "stripe_period_end": PERIOD_END,
+                                             "period_end_display": PERIOD_END_DISPLAY,
                                              "message": "stripe_paid"}}),
         httpx.Response(200, json={"linked": True}),
     ])
@@ -94,7 +96,7 @@ async def test_shopify_panel_link_single_submit(store_owner):
         r = await store_owner.ui.post(f"{PAGE}/link", data={"code": CODE})
         assert r.status_code == 200, r.text
         assert redeemed == [{"code": CODE, "move_billing": False}]
-        assert S2_NOTICE in r.text and PERIOD_END in r.text
+        assert S2_NOTICE in r.text and PERIOD_END_DISPLAY in r.text and PERIOD_END[:10] not in r.text
         assert MOVE_BUTTON in r.text and NOT_NOW in r.text
 
         # Moving the billing is the merchant's own second press: one more request.
