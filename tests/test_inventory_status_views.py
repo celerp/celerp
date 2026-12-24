@@ -60,3 +60,25 @@ def test_each_status_view_labels_its_search_alike(status):
     assert _STATUS_SEARCH_LABELS[status] == key
     expected = t(key) if t(key) != key else t("inventory.search_any")
     assert _search_label(status) == expected
+
+
+async def test_a_role_without_costs_sees_only_the_sold_count(client, session):
+    """INV-036: /items/valuation?status=sold sends cost_by_status only to a role holding
+    view_inventory_costs, so the Sold Total card shows a manager without it the count alone."""
+    from test_helpers import grant_permission, perm_setup, sell_item
+    ctx = await perm_setup(client, session, currency="USD")
+    await grant_permission(client, ctx["admin_h"], "view_inventory_costs", "admin")
+    await sell_item(client, ctx["admin_h"], ctx["item_id"])
+
+    def sold(headers):
+        return client.get("/items/valuation", params={"status": "sold"}, headers=headers)
+
+    owner, manager = (await sold(ctx["admin_h"])).json(), (await sold(ctx["manager_h"])).json()
+    assert owner["count_by_status"].get("sold") == manager["count_by_status"].get("sold") == 1
+    assert "sold" in owner["cost_by_status"]
+    assert "cost_by_status" not in manager and "cost_total" not in manager
+    soup = BeautifulSoup(to_xml(_inventory_status_cards(manager["count_by_status"], "sold", currency="USD",
+                                                        cost_by_status=manager.get("cost_by_status"))), "html.parser")
+    (card,) = soup.select("a.status-card")
+    assert card.select_one(".status-card-count").get_text(strip=True) == "1"
+    assert card.select_one(".status-card-total") is None
