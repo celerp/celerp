@@ -222,3 +222,17 @@ async def test_received_documents_fill_the_window_with_a_footer_count(client, ui
         box, footer = _fill_box(r.text)
         assert box.select_one("#received-table") is not None
         assert footer.get_text(" ", strip=True) == t("label.list_count", label=t("received.title"), count=0)
+
+
+def test_every_list_footer_is_built_by_list_footer():
+    """GEN-077: no page builds the footer by hand (totals, the selection line and the pager in a
+    Div of class list-footer); every one is list_footer() of the list kit, so they never drift."""
+    import pathlib
+    import re as _re
+    root = pathlib.Path(__file__).resolve().parents[1]
+    kit = root / "ui" / "components" / "list_page.py"
+    sources = [*root.glob("ui/**/*.py"), *root.glob("default_modules/*/celerp_*/**/*.py")]
+    hand_built = [f"{p.relative_to(root)}:{n}" for p in sources if p != kit
+                  for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+                  if _re.search(r"""cls=["']list-footer["']""", line)]
+    assert not hand_built, hand_built
