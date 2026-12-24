@@ -950,7 +950,7 @@ def test_qbd_asks_currency_before_building(tmp_path, monkeypatch):
     assert [q.key for q in adapter.inspect([upload]).questions] == ["currency"]
     with pytest.raises(ScanError) as refused:
         adapter.build_manifest([upload], MigrationDecisions(mode=CIFMode.FULL_HISTORY))
-    assert str(refused.value) == t("migration.err_answer_missing", question=t("migration.books_currency_question"))
+    assert str(refused.value) == t("migration.err_books_currency")
 
 
 @pytest.mark.asyncio

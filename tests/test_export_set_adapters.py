@@ -668,10 +668,10 @@ def test_a_value_an_export_set_reader_cannot_convert_refuses_the_set_as_damaged(
 
     adapter = _qbo_adapter()
 
-    def broken(artifacts):
+    def broken(artifact, currency):
         raise error
 
-    adapter.read = broken
+    adapter.read_in = broken
     files = _qbo_zip(tmp_path, _qbo())
     for step in (lambda: adapter.inspect(files), lambda: adapter.build_manifest(files, FULL),
                  lambda: adapter.source_expectations(files, FULL)):
@@ -1049,7 +1049,7 @@ def test_a_bank_is_asked_when_only_metadata_names_another_currency(evidence):
     from celerp.importers.adapters.exports import steps
     from celerp.importers.adapters.exports.book import Account, Book, Contact, GLJournal, GLLine
 
-    book = Book("quickbooks_online", base="GBP")
+    book = Book("quickbooks_online", base="GBP", unstated_balance=None)
     book.accounts["090"] = Account("090", "Bank", "Bank", control="bank")
     book.accounts["970"] = Account("970", "Funds", "Equity")
     if evidence == "account":
@@ -1070,7 +1070,15 @@ def _one_currency_set(tmp_path) -> list:
     books.post(date(2023, 1, 20), "Receive Money", [Posting("090", Decimal("25000.00"), "Capital"),
                                                      Posting("970", Decimal("-25000.00"), "Capital")],
                reference="Owner capital", contact="Owner A")
-    return _qbo_zip(tmp_path, _banks_unstated(qbo.files(books).items()))
+    files = dict(_banks_unstated(qbo.files(books).items()))
+    sheet = openpyxl.load_workbook(io.BytesIO(files["Customers.xlsx"]))
+    for row in sheet.active.iter_rows():
+        if row[5].value == "USD":
+            row[5].value = build.BASE
+    saved = io.BytesIO()
+    sheet.save(saved)
+    files["Customers.xlsx"] = saved.getvalue()
+    return _qbo_zip(tmp_path, list(files.items()))
 
 
 @pytest.mark.parametrize("chosen", ["EUR", "USD", "JPY", "GBP"])

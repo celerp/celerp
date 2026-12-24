@@ -147,7 +147,8 @@ DOCUMENT_SOURCES = {"ACCREC": "Receivable Invoice", "ACCRECCREDIT": "Receivable 
 BANK_SOURCES = {"RECEIVE": "Receive Money", "SPEND": "Spend Money", "RECEIVE-OVERPAYMENT": "Receivable Overpayment",
                 "SPEND-OVERPAYMENT": "Payable Overpayment", "RECEIVE-PREPAYMENT": "Receivable Prepayment",
                 "SPEND-PREPAYMENT": "Payable Prepayment"}
-# Each half of a transfer names only its own bank account, so the transfer is carried by the adjustment.
+# Each half of a transfer names only its own bank account, so the transfer is carried by the adjustment;
+# on a bank account kept in another currency the half gives that adjustment its amount there.
 TRANSFERS = frozenset({"RECEIVE-TRANSFER", "SPEND-TRANSFER"})
 TRANSFER = "Bank transfer"
 ADJUSTMENT = "Xero balance adjustment"
@@ -733,17 +734,19 @@ REFUND_SALES = {"AROVERPAYMENTPAYMENT": True, "ARPREPAYMENTPAYMENT": True,
                 "APOVERPAYMENTPAYMENT": False, "APPREPAYMENTPAYMENT": False}
 
 
-def _left_refund(book: Book, accounts: dict[str, str], row: _Row) -> tuple[date, str, str, Decimal]:
+def _left_refund(book: Book, accounts: dict[str, str], row: _Row) -> tuple[date, str, str, Decimal, Decimal]:
     """What a refund left to the trial balance moves, dated: the receivable or payable account,
     the bank account the payment names, and the payment's amount at the payment's own rate, which
-    the first moves by and the second by its opposite. The adjustment carries exactly this
-    (_check_controls); what the overpayment's or prepayment's own rate adds is a currency gain."""
+    the first moves by and the second by its opposite; last, what the bank account moves in the
+    payment's own currency, the one a bank account kept in another currency pays in. The adjustment
+    carries exactly this (_check_controls); what the overpayment's or prepayment's own rate adds is
+    a currency gain."""
     sign = -1 if REFUND_SALES[row.enum("PaymentType", REFUND_SALES)] else 1
-    amount = row.amount("Amount")
+    amount = own = row.amount("Amount")
     if row.get("CurrencyRate") is not None:
         amount = row.base(amount, "", book.base)
     party = book.party_account("invoice" if sign < 0 else "bill")
-    return row.date("Date"), party, _code(accounts, row.child("Account")), -sign * amount
+    return row.date("Date"), party, _code(accounts, row.child("Account")), -sign * amount, sign * own
 
 
 def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str], docs: dict[str, tuple[Document, _Row]],
@@ -756,7 +759,7 @@ def _payment_journals(book: Book, snapshot: dict, accounts: dict[str, str], docs
     was refunded of each credit note, by its key, and what the refunds left to the trial balance
     move there (_left_refund)."""
     refunds: dict[str, Decimal] = {}
-    left: list[tuple[date, str, str, Decimal]] = []
+    left: list[tuple[date, str, str, Decimal, Decimal]] = []
     for row in _Records(snapshot, "Payments"):
         if row.text("Status") == "DELETED":
             continue
@@ -837,19 +840,29 @@ def _check_contacts(book: Book, docs: dict[str, tuple[Document, _Row]], credits:
 
 
 def _bank_journals(book: Book, snapshot: dict, accounts: dict[str, str], taxes: dict[str, str],
-                   contacts: dict[str, str]) -> None:
+                   contacts: dict[str, str]) -> list[tuple[date, str, Decimal]]:
     """Money received and spent, overpayments and prepayments included: every line's net and
-    tax at the record's rate, the bank line their sum. A transfer half is counted, not posted."""
+    tax at the record's rate, the bank line their sum. A transfer half is counted, not posted.
+    Returns what the transfer halves move on each bank account kept in another currency than
+    the books', dated, in that currency: the adjustment that carries them states it (_adjust).
+    A half in a currency other than its bank account's is refused, since that amount is all the
+    adjustment would have."""
     parties = book.controlled("receivable", "payable")
+    moves: list[tuple[date, str, Decimal]] = []
     for row in _Records(snapshot, "BankTransactions"):
         kind = row.enum("Type", BANK_SOURCES.keys() | TRANSFERS)
         if row.text("Status") != "AUTHORISED":
             continue
-        if kind in TRANSFERS:
-            book.skipped[TRANSFER] += 1
-            continue
         bank = _code(accounts, row.child("BankAccount"))
         currency = row.text("CurrencyCode").upper() or book.base
+        if kind in TRANSFERS:
+            book.skipped[TRANSFER] += 1
+            kept = _kept_in(book, bank)
+            if kept and currency != kept:
+                raise row.fail("CurrencyCode")
+            if kept:
+                moves.append((row.date("Date"), bank, (1 if kind.startswith("RECEIVE") else -1) * row.amount("Total")))
+            continue
         foreign = book.is_foreign(currency)
         sign = 1 if kind.startswith("RECEIVE") else -1
         inclusive = row.text("LineAmountTypes") == "Inclusive"
@@ -879,6 +892,14 @@ def _bank_journals(book: Book, snapshot: dict, accounts: dict[str, str], taxes: 
         _journal(book, f"J:BankTransactions:{row.id('BankTransactionID')}", row.date("Date"), BANK_SOURCES[kind],
                  lines, reference=reference, contact=_contact(book, contacts, row) if row.get("Contact") else "",
                  currency=currency)
+    return moves
+
+
+def _kept_in(book: Book, code: str) -> str | None:
+    """The currency a bank account is kept in, when it is not the books'."""
+    account = book.accounts.get(code)
+    currency = account and account.control == "bank" and (account.currency or "").upper()
+    return currency if book.is_foreign(currency) else None
 
 
 def _manual_journals(book: Book, snapshot: dict, accounts: dict[str, str]) -> None:
@@ -1027,7 +1048,8 @@ def _trial_balances(book: Book, snapshot: dict, accounts: dict[str, str], organi
     steps.roll_up_trial_balances(book, list(years.values()))
 
 
-def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, str, Decimal]]) -> None:
+def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, str, Decimal, Decimal]],
+            moves: list[tuple[date, str, Decimal]]) -> None:
     """At each trial balance date, one journal brings every account of the rebuilt ledger to
     Xero's balance: a line per account that differs, never one plug. Both sides balance, so
     the journal does. Xero's report lists only the accounts with a balance, so one that leaves
@@ -1040,17 +1062,26 @@ def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, str, 
     suppliers' balances. Every other difference of that day is held for review: a trial balance
     is cumulative, so every later one still carries what is held, and each later day is judged
     and adjusted on what it adds to that, never on it again. *gains* are the currency gains
-    accounts and *left* what the refunds left to the trial balance move (_left_refund)."""
-    left = sorted(left)
+    accounts and *left* what the refunds left to the trial balance move (_left_refund). A line on
+    a bank account kept in another currency states what the transfer halves it carries (*moves*,
+    _bank_journals) and the refunds left there move it by in that currency: the rest of its amount
+    is the account's revaluation. What is not yet adjusted there stays for its next line."""
+    left, moves = sorted(left), sorted(moves)
     held: dict[str, Decimal] = defaultdict(lambda: ZERO)
+    unadjusted: dict[str, Decimal] = defaultdict(lambda: ZERO)
     for index, (on, stated, running) in enumerate(steps.held_trial_balances(book), 1):
         if on in book.unstated or on in book.unevidenced:
             continue
         explained: dict[str, Decimal] = defaultdict(lambda: ZERO)
         while left and left[0][0] <= on:
-            _, party, bank, amount = left.pop(0)
+            _, party, bank, amount, own = left.pop(0)
             explained[party] += amount
             explained[bank] -= amount
+            if _kept_in(book, bank):
+                unadjusted[bank] += own
+        while moves and moves[0][0] <= on:
+            _, bank, amount = moves.pop(0)
+            unadjusted[bank] += amount
         lines = [GLLine(code, stated[code] - running[code] - held[code], None, ADJUSTMENT, currency=book.base)
                  for code in sorted(stated) if stated[code] - running[code] != held[code]]
         if not lines:
@@ -1064,6 +1095,8 @@ def _adjust(book: Book, gains: frozenset[str], left: list[tuple[date, str, str, 
                 held[ln.account] += sign * ln.amount
         for ln in adjusted:
             running[ln.account] += ln.amount
+            if kept := _kept_in(book, ln.account):
+                ln.foreign, ln.currency = unadjusted.pop(ln.account, ZERO), kept
         if adjusted:
             _journal(book, f"J:adjust:{on.isoformat()}", on, ADJUSTMENT, adjusted, reference=ADJUSTMENT)
 
@@ -1188,13 +1221,13 @@ def read_xero(artifacts: ArtifactSet) -> Book:
     refunds, left = _payment_journals(book, snapshot, accounts, docs, credits, settling)
     _allocations(book, docs, refunds)
     _allocation_journals(book, allocations, settling)
-    _bank_journals(book, snapshot, accounts, taxes, contacts)
+    moves = _bank_journals(book, snapshot, accounts, taxes, contacts)
     _manual_journals(book, snapshot, accounts)
     _check_contacts(book, docs, credits)
     _check_accounts(book)
     _trial_balances(book, snapshot, accounts, organisation)
     _adjust(book, frozenset(accounts[row.id("AccountID")] for row in _Records(snapshot, "Accounts")
-                            if row.text("SystemAccount") in CURRENCY_GAINS), left)
+                            if row.text("SystemAccount") in CURRENCY_GAINS), left, moves)
     book.journals.sort(key=lambda j: j.date)
     for number, journal in enumerate(book.journals, 1):
         journal.number = str(number)

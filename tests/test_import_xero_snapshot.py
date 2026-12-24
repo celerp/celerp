@@ -1052,9 +1052,9 @@ async def _replace_by_restore(engine, co, boss) -> None:
         await lock_connector_maintenance(s)
         assert await lock_company_for_deletion(s, co)
         company = await s.get(Company, co)
-        closure, task_id, scans = await company_backup._reset_replaced(s, company, company.name, boss, "owner")
+        done = await company_backup._reset_replaced(s, company, company.name, boss, "owner")
         await s.commit()
-        await company_backup._settle_replaced(s, closure, task_id, scans)
+        await company_backup._settle_replaced(s, done.closure, done.task_id, done.scans)
 
 
 @pytest.mark.parametrize("ender", ["reset", "restore over the company"])

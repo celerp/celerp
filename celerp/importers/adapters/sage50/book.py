@@ -292,7 +292,7 @@ class _Reader:
             elif r["RowType"] == TAX:
                 agency = ln.description or "--"
                 taxes[agency] += -sign * ln.amount
-                book.tax_codes.setdefault(agency, TaxCode(agency, ZERO, ln.account))
+                book.tax_codes.setdefault(agency, TaxCode(agency, ZERO, ln.account, "Sales Tax Agency"))
                 if book.accounts[ln.account].control is None:
                     book.accounts[ln.account].control = "tax"
             else:
