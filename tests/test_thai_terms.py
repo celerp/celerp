@@ -15,6 +15,10 @@ _PINNED = {
     "th.type": "ประเภท",
     # The Number column.
     "th.number": "เลขที่",
+    # Inventory: the nav entry, its group, the page heading and title.
+    "nav.inventory": "สินค้าคงคลัง",
+    "nav.group.inventory": "สินค้าคงคลัง",
+    "page.inventory": "สินค้าคงคลัง",
     # Print stays Print.
     "btn.print": "พิมพ์",
 }
@@ -24,3 +28,9 @@ _PINNED = {
 def test_the_thai_term_is_pinned(key, thai):
     assert _TH[key] == thai
 
+
+def test_text_that_names_the_inventory_section_uses_its_thai_name():
+    """Messages that point the reader to Inventory name it as the nav does."""
+    for key in ("inventory.err_unit_unknown", "notice.starter_modules_on.title",
+                "notice.starter_modules_on.body"):
+        assert "รายการสิ่งของ" not in _TH[key] and "สินค้าคงคลัง" in _TH[key], key
