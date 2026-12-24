@@ -546,6 +546,7 @@ _PICKER_START_PAGES = 5
 # ---------------------------------------------------------------------------
 from celerp.services.list_behavior import (
     behavior as _list_behavior, status_key as _list_status_key, list_fact, SUPPLIER_DOC_TYPES, STOCK_LIST_TYPES,
+    stock_list_places,
     LIST_TYPES as _REG_LIST_TYPES, LIST_STATUSES as _LIST_STATUSES, DRAFT as _LD, FINALIZED as _LF, CLOSED as _LC,
     DEFAULT_LIST_TYPE as _QUOTATION,
 )
@@ -5770,7 +5771,8 @@ def setup_routes(app):
                         email_used=_ls_used, email_quota=_ls_quota, email_resets_on=_ls_resets_on, share_enabled=_list_share, share_active=_list_share_active,
                         chart_accounts=_chart_accounts,
                         line_identifier_mode=_ident_mode, relay_error=_ls_error,
-                        line_offset=_line_offset, line_total=_line_total, line_limit=_line_limit)
+                        line_offset=_line_offset, line_total=_line_total, line_limit=_line_limit,
+                        item_locations=[(_it or {}).get("location_id") for _it in (resp.get("item_meta") or {}).values()])
         _total_notice = await _list_total_notice(token, entity_id, lst)
         _type = lst.get("list_type") or ""
         _type_page = (t(_list_nav(_type)[0]), f"/lists?type={_type}") if _type in _LIST_NAV else (t("nav.lists"), "/lists")
@@ -8406,20 +8408,24 @@ def _header_actions(items: list, primary_fallback=None) -> list:
 
 
 def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: dict | None = None,
-                       price_list_name: str | None = None, locations: list | None = None) -> FT | str:
+                       price_list_name: str | None = None, locations: list | None = None, *,
+                       number=None, item_locations=(), line_count: int | None = None) -> FT | str:
     """The bordered strip of a document's key facts, the key amount last and bold. ``cell``
     renders a field as the page does (click to edit where the page allows it), and an empty
-    fact reads Not set."""
+    fact reads Not set. A stock list's strip carries its document number (``number``, the page's
+    own cell, else the bare number), where its goods are (from ``item_locations``, the location
+    ids of its items) and its item count (``line_count`` lines in all, the page's included)."""
     doc_type = doc.get("doc_type") or ""
     not_set = t("doc.not_set")
 
-    def fact(label: str, value, key: bool = False, mirror: str | None = None) -> FT:
-        """``mirror`` names the totals panel figure the fact repeats (doc-total, doc-outstanding):
-        the page redraws it with the panel (_celerpShowStoredMoney, celerpUpdateTotals)."""
+    def fact(label: str, value, key: bool = False, mirror: str | None = None, **value_attrs) -> FT:
+        """``mirror`` names the figure the fact repeats: a totals panel figure (doc-total,
+        doc-outstanding), or line-count for the lines the page shows plus ``data_off_page``. The page
+        redraws it with the panel and the lines (_celerpMirrorStrip)."""
         shown = value if (value not in (None, "") and not (isinstance(value, str) and not value.strip())) else Span(not_set, cls="text-muted")
         # Some labels are shared with forms, where they end with a colon; in the strip none does.
         return Div(Div(label.rstrip().rstrip(":：").rstrip(), cls="meta-label"),
-                   Div(shown, cls="meta-value", **({"data_mirror": mirror} if mirror else {})),
+                   Div(shown, cls="meta-value", **({"data_mirror": mirror} if mirror else {}), **value_attrs),
                    cls="doc-summary-fact" + (" doc-summary-fact--key" if key else ""))
 
     def money(v):
@@ -8433,10 +8439,8 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
         return out
 
     ref = edit("reference", doc.get("reference"))
-    # A vendor's document carries the vendor's reference, never "Customer reference"; nor does a
-    # transfer, which has no customer.
-    ref_label = (t("label.reference") if doc_type in ("bill", "consignment_in") or doc.get("list_type") == "transfer"
-                 else t("doc.reference"))
+    # A vendor's document carries the vendor's reference, never "Customer reference".
+    ref_label = t("label.reference") if doc_type in ("bill", "consignment_in") else t("doc.reference")
     issue = edit("issue_date", doc.get("issue_date") or doc.get("date"))
     due = edit("due_date", doc.get("due_date"))
     total = money(doc_value(doc, "total"))
@@ -8464,13 +8468,19 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
         facts = [fact(t("label.reference"), ref), fact(t("doc.order_date"), issue),
                  fact(t("doc.expected_date"), due), fact(t("doc.currency"), currency),
                  fact(t("th.total"), total, key=True, mirror="doc-total")]
-    elif doc_type == "list" and doc.get("list_type") == "transfer":
-        # A transfer moves its items, each from where it is, to one location: no money, no party.
-        moved_to = next((l.get("name") for l in (locations or [])
-                         if l.get("id") and l.get("id") == doc.get("moved_to_location_id")), None)
-        facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue),
-                 fact(t("field.to_location_id"), moved_to),
-                 fact(t("th.items"), str(len(doc.get("line_items") or [])), key=True)]
+    elif doc_type == "list" and doc.get("list_type") in STOCK_LIST_TYPES:
+        # A transfer, count or write-off (INV-034): no money and no party, but where the goods are,
+        # why, and how many lines; the status is the chip beside the title, never repeated here.
+        names = {loc.get("id"): loc.get("name") for loc in (locations or []) if loc.get("id")}
+        here, to = stock_list_places(doc, item_locations)
+        at = ", ".join(sorted(names[loc] for loc in here if loc in names))
+        places = ([fact(t("field.from"), at), fact(t("field.to"), names.get(to))]
+                  if doc.get("list_type") == "transfer" else [fact(t("th.location"), at)])
+        shown = len(doc.get("line_items") or [])
+        lines = line_count if line_count is not None else shown
+        facts = [fact(t("doc.doc"), number if number is not None else doc.get("ref_id")), fact(t("doc.issue_date"), issue),
+                 *places, fact(t("label.reason"), ref),
+                 fact(t("th.items"), str(lines), key=True, mirror="line-count", data_off_page=str(lines - shown))]
     else:
         return ""
     return Div(*facts, cls="doc-summary-strip")
@@ -8503,7 +8513,7 @@ def _void_callout(event: dict | None, tz: str) -> FT:
 def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = None, price_lists: list | None = None, tc_templates: list | None = None, tz: str = "UTC", company_taxes: list | None = None, bank_accounts: list | None = None, company_locations: list | None = None, role: str = "owner", settings: dict | None = None, item_categories: dict | None = None, notes: list | None = None, company_currency: str = "USD", suppress_doc_actions: bool = False, extra_left_actions: list | None = None, extra_right_actions: list | None = None, suppress_pdf: bool = False, free_send_offer: bool = False, email_used: int = 0, email_quota: int = 0, email_resets_on: str | None = None, share_enabled: bool = False, share_active: bool = False, payments_on: bool = False, item_status_map: dict | None = None, item_status_doc_map: dict | None = None, item_meta_map: dict | None = None, chart_accounts: list | None = None, contact_shipping_addresses: list | None = None, line_suggestions: dict | None = None, line_identifier_mode: str = "sku", relay_error: bool = False, line_offset: int = 0, line_total: int | None = None, line_limit: int = 100, column_prefs: dict | None = None,
                 connected_connectors: set[str] | None = None, note_targets: list | None = None, original: dict | None = None,
                 draw_targets: list | None = None, funds: list | None = None, fund_open: dict | None = None,
-                void_event: dict | None = None) -> FT:
+                void_event: dict | None = None, item_locations=()) -> FT:
     from celerp_docs.doc_projections import UNISSUED_STATUSES
     def _pick(*keys: str):
         for k in keys:
@@ -10825,12 +10835,18 @@ function celerpUpdateTotals() {
         const totEl = document.getElementById('doc-total');
         if (totEl) totEl.textContent = _fmt(_hd.taxable + _celerpStoredTax() + _CELERP_SHIPPING);
     }
-    _celerpMirrorMoney();
+    _celerpMirrorStrip();
 }
-/* The summary strip repeats figures of the totals panel (data-mirror names the panel figure):
-   each redraw of the panel redraws them. */
-function _celerpMirrorMoney() {
+/* The summary strip repeats figures of the totals panel (data-mirror names the panel figure) and
+   a stock list's line count (line-count: the rows the page shows plus the lines on other pages):
+   each redraw of the panel or the lines redraws them. */
+function _celerpMirrorStrip() {
     document.querySelectorAll('[data-mirror]').forEach(el => {
+        if (el.dataset.mirror === 'line-count') {
+            const rows = document.querySelectorAll('#' + _CELERP_CFG.lineBodyId + ' tr');
+            el.textContent = String(Number(el.dataset.offPage || 0) + Array.from(rows).filter(_celerpRowHasContent).length);
+            return;
+        }
         const src = document.getElementById(el.dataset.mirror);
         if (src) el.textContent = src.textContent;
     });
@@ -11186,7 +11202,7 @@ function _celerpShowStoredMoney(money) {
         const el = document.getElementById(id);
         if (el && money[key]) el.textContent = money[key];
     });
-    _celerpMirrorMoney();
+    _celerpMirrorStrip();
     const panel = _celerpTotalPanel();
     if (panel) panel.classList.remove('total-panel--pending');
     window._celerpStoredMoney = money;
@@ -12498,9 +12514,14 @@ async function celerpCsvImport(input, entityId) {
         _primary_fallback = A(t(_note["apply_title"]) if _note else t("btn.record_payment"),
                               href="#doc-payments", cls="btn btn--primary")
 
+    # Draft numbers are provisional (a new contiguous number is assigned on finalize), so they are
+    # read-only with an explanatory tooltip. Once finalized, the number is editable (manual override).
+    _number = (Div(format_value(ref, "text"), title=t("doc.ref_draft_tooltip"), cls="editable-cell editable-cell--locked")
+               if is_draft else _cell("ref_id", ref))
     _strip = _doc_summary_strip(doc, currency, _cell, outstanding_value, original,
                                 doc.get("price_list") or (DEFAULT_PRICE_LIST_NAME if is_list and list_type == "quotation" else None),
-                                locations)
+                                locations, number=_number, item_locations=item_locations,
+                                line_count=line_total)
     return Div(
         list_type_selector,
         Div(
@@ -12526,15 +12547,10 @@ async function celerpCsvImport(input, entityId) {
         # For subscription templates: show Frequency + Next Issue Date instead of Issue/Due date.
         # Where the summary strip above carries a fact (reference, original, dates) the bar leaves it
         # out, so no fact shows twice; the document number stays, its only place to be edited.
-        Div(
+        # A stock list's strip carries its number too (INV-034), so it has no bar.
+        "" if is_stock_list else Div(
             Div(Div(t("doc.doc"), cls="meta-label"),
-                # Draft numbers are provisional — a new contiguous number is
-                # assigned on finalize — so they are read-only with an
-                # explanatory tooltip. Once finalized, the number is editable
-                # (manual override), so keep the normal click-to-edit cell.
-                Div(format_value(ref, "text"), title=t("doc.ref_draft_tooltip"),
-                    cls="editable-cell editable-cell--locked") if is_draft
-                else _cell("ref_id", ref),
+                _number,
                 Div(t("documents.converted_from", ref=source_ref), cls="meta-value meta-value--muted")
                 if source_ref else None,
                 cls="meta-cell"),

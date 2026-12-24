@@ -74,26 +74,57 @@ def test_header_and_strip(page, ui_server, api, doc_type, state):
     assert "--" not in [facts.nth(i).locator(".meta-value").inner_text().strip() for i in range(facts.count())]
 
 
-@pytest.mark.parametrize("state", ["draft", "issued"])
-def test_a_transfer_has_the_strip_too(page, ui_server, api, state):
-    """INV-016: a transfer shows the same strip (reference, issue date, to location, items last
-    and key), and no fact shows twice with the meta bar under it."""
-    line = {"name": "A", "quantity": 1, "sku": f"T-{uuid.uuid4().hex[:6]}"}
-    r = api.post("/lists", json={"list_type": "transfer", "status": "draft", "line_items": [line]})
+def _stock_list(api, list_type: str, state: str, line: dict | None = None) -> str:
+    lines = [line] if line else []
+    r = api.post("/lists", json={"list_type": list_type, "status": "draft", "line_items": lines})
     assert r.status_code in {200, 201}, r.text
     list_id = r.json()["id"]
     if state == "issued":
         r = api.post(f"/lists/{list_id}/finalize", json={})
         assert r.status_code in {200, 201}, r.text
+    return list_id
+
+
+@pytest.mark.parametrize("state", ["draft", "issued"])
+@pytest.mark.parametrize("list_type", ["transfer", "audit", "writeoff"])
+def test_a_stock_list_has_the_shared_strip(page, ui_server, api, list_type, state):
+    """INV-016, INV-034: a transfer, a stock count and a write-off show one strip (document number,
+    issue date, From and To or Location, reason, items last and key); no fact shows twice, and the
+    status shows once, as the chip beside the title."""
+    line = {"name": "A", "quantity": 1, "sku": f"T-{uuid.uuid4().hex[:6]}"}
+    list_id = _stock_list(api, list_type, state, line)
     page.goto(f"{ui_server}/lists/{list_id}", wait_until="domcontentloaded")
     page.locator("h1.page-title").wait_for(timeout=10000)
     strip = page.locator(".doc-summary-strip")
     assert strip.count() == 1
     facts = strip.locator(".doc-summary-fact")
-    assert facts.count() == 4
-    assert "doc-summary-fact--key" in facts.nth(3).get_attribute("class")
-    assert facts.nth(3).locator(".meta-value").inner_text().strip() == "1"
-    assert "--" not in [facts.nth(i).locator(".meta-value").inner_text().strip() for i in range(4)]
+    n = facts.count()
+    assert n == (6 if list_type == "transfer" else 5)
+    assert "doc-summary-fact--key" in facts.nth(n - 1).get_attribute("class")
+    assert facts.nth(n - 1).locator(".meta-value").inner_text().strip() == "1"
+    assert "--" not in [facts.nth(i).locator(".meta-value").inner_text().strip() for i in range(n)]
     labels = page.locator(".doc-summary-strip .meta-label, .doc-meta-bar .meta-label").all_inner_texts()
     norm = [l.strip().rstrip(":").lower() for l in labels]
     assert len(norm) == len(set(norm)), norm
+    assert page.locator(".page-title .status-chip").count() == 1
+    assert page.locator(".doc-detail .status-chip").count() == 0
+
+
+@pytest.mark.parametrize("list_type", ["transfer", "audit"])
+def test_a_scanned_line_counts_in_the_strip_without_a_reload(page, ui_server, api, list_type):
+    """INV-034: the strip's item count follows the lines: a scan that adds a line redraws it."""
+    sku = f"SC-{uuid.uuid4().hex[:6].upper()}"
+    r = api.post("/items", json={"status": "available", "sku": sku, "name": sku, "sell_by": "piece", "quantity": 3})
+    assert r.status_code in {200, 201}, r.text
+    list_id = _stock_list(api, list_type, "draft")
+    page.goto(f"{ui_server}/lists/{list_id}", wait_until="domcontentloaded")
+    page.wait_for_selector("#scan-bar-input", timeout=8000)
+    count = page.locator('.doc-summary-strip [data-mirror="line-count"]')
+    assert count.inner_text().strip() == "0"
+    page.evaluate("window.__noReload = 1")
+    page.locator("#scan-bar-input").fill(sku)
+    page.locator("#scan-bar-add").click()
+    page.wait_for_selector(f'#line-body [data-name="sku"][value="{sku}"]', timeout=8000)
+    page.wait_for_function("() => document.querySelector('.doc-summary-strip [data-mirror=\"line-count\"]').textContent.trim() === '1'",
+                           timeout=8000)
+    assert page.evaluate("window.__noReload") == 1
