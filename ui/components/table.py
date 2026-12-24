@@ -192,20 +192,17 @@ def format_value(v, fmt: str = "text", currency: str | None = None, domain: str 
 # Threshold above which a select must become searchable (UI/UX rule i)
 _SEARCHABLE_THRESHOLD = 10
 
-# The most boxes a row of status cards or summary facts holds (GEN-115), widest screen first:
-# above 1280px, up to 1280px, 1100px, 768px and 480px (app.css switches between them).
-_EVEN_ROW_TIERS = (("wide", 8), ("1280", 7), ("1100", 6), ("768", 4), ("480", 2))
-
-
 def even_rows(count: int) -> dict:
     """The style that lays ``count`` boxes (status cards, a summary strip's facts) out in even
-    rows (GEN-115). For each width tier the boxes take as few rows as its most per row allows,
-    and every row the same number of boxes give or take one: 7 boxes go 4 + 3, never 6 + 1. At
-    two per row an odd last box spans the row (app.css)."""
+    rows (GEN-115). A row holds at most 8 boxes above 1280px, 7 up to 1280px, 6 up to 1100px, 4
+    up to 768px and 2 up to 480px (app.css switches between them); at each the boxes take as few
+    rows as that allows, every row the same number of boxes give or take one: 7 boxes go 4 + 3,
+    never 6 + 1. At two per row an odd last box spans the row (app.css)."""
     def cols(most: int) -> int:
         rows = -(-count // most)
         return -(-count // rows) if count else 1
-    return {"style": ";".join(f"--cols-{tier}:{cols(most)}" for tier, most in _EVEN_ROW_TIERS)}
+    return {"style": f"--cols-wide:{int(cols(8))};--cols-1280:{int(cols(7))};--cols-1100:{int(cols(6))};"
+                     f"--cols-768:{int(cols(4))};--cols-480:{int(cols(2))}"}
 
 
 # Colors supported by status_cards (maps to CSS modifier class)
