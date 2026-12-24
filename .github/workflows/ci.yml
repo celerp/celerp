@@ -570,7 +570,7 @@ jobs:
             *) base= ;;
           esac
           if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            git fetch --no-tags --depth=1 origin "$base" 2>/dev/null || { echo "The baseline '$base' is not available" >&2; exit 1; }
+            git fetch --no-tags --depth=1 origin -- "$base" 2>/dev/null || { echo "The baseline '$base' is not available" >&2; exit 1; }
           fi
           python scripts/check_stale_translations.py --base "$base"
 
