@@ -44112,5 +44112,9 @@
     "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[fractional-quantity]": 0.005059569957666099,
     "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[odd-satang-large-line]": 0.005062880110926926,
     "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[whole]": 0.005070996005088091,
-    "tests/test_import_express.py::test_express_line_with_no_discount_carries_none": 0.004698502947576344
+    "tests/test_import_express.py::test_express_line_with_no_discount_carries_none": 0.004698502947576344,
+    "tests/test_import_express.py::test_every_express_line_discount_is_carried_unless_no_percentage_gives_it_back": 0.09345215209759772,
+    "tests/test_import_express.py::test_express_line_given_away_at_the_amount_express_shows_is_carried[shown-rounded-up-from-half]": 0.0028255839133635163,
+    "tests/test_import_express.py::test_express_line_given_away_at_the_amount_express_shows_is_carried[shown-rounded-up]": 0.0025901328772306442,
+    "tests/test_import_express.py::test_express_line_given_away_at_the_amount_express_shows_is_carried[weighed]": 0.00277911894954741
 }
