@@ -41,7 +41,7 @@ from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, Fund
 from ui.components.pack_fields import add_pack_field_routes, pack_fields_card, pack_fields_state
 from ui.components.table import search_bar, search_results, EMPTY, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown
 from celerp.services.background import spawn_background
-from celerp.services.payments import STRIPE
+from celerp.services.payments import STRIPE, VOIDED
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
 from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
@@ -4321,7 +4321,7 @@ def setup_routes(app):
             if e.status == 401:
                 raise
             return _action_error(e)
-        return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{entity_id}"})
+        return _R("", status_code=204, headers={"HX-Redirect": _payment_return(request, entity_id)})
 
     # ---- Payment management routes ----
 
@@ -4340,7 +4340,7 @@ def setup_routes(app):
             if e.status == 401:
                 raise
             return _action_error(e)
-        return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{entity_id}"})
+        return _R("", status_code=204, headers={"HX-Redirect": _payment_return(request, entity_id)})
 
     @app.post("/docs/{entity_id}/delete-payment")
     async def delete_payment_route(request: Request, entity_id: str):
@@ -4356,7 +4356,7 @@ def setup_routes(app):
             if e.status == 401:
                 raise
             return _action_error(e)
-        return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{entity_id}"})
+        return _R("", status_code=204, headers={"HX-Redirect": _payment_return(request, entity_id)})
 
     async def _apply_note(request: Request, entity_id: str, apply):
         from starlette.responses import Response as _R
@@ -4522,8 +4522,11 @@ def setup_routes(app):
         company = await _get_company(token)
         date_from, date_to, preset = _parse_dates(request, company)
         currency = company.get("currency") or None
-        if not role_has_permission(company.get("settings") or {}, _get_role(request), "view_payments"):
+        settings = company.get("settings") or {}
+        if not role_has_permission(settings, _get_role(request), "view_payments"):
             return not_permitted_redirect(request)
+        can_pay = role_has_permission(settings, _get_role(request), "record_payments")
+        today = await _company_today(token)
 
         # Fetch all docs and extract payments
         try:
@@ -4560,6 +4563,8 @@ def setup_routes(app):
                     "status": p.get("status", "active"),
                     "currency": doc_currency,
                     "index": p.get("index", 0),
+                    "payment": p,
+                    "doc_void": d.get("status") == "void",
                 })
 
         # Apply filters
@@ -4568,7 +4573,7 @@ def setup_routes(app):
         elif tab == "sent":
             payments_list = [p for p in payments_list if p["doc_type"] in ("bill", "purchase_order")]
         elif tab == "voided":
-            payments_list = [p for p in payments_list if p["status"] == "voided"]
+            payments_list = [p for p in payments_list if p["status"] == VOIDED]
 
         if q:
             q_lower = q.lower()
@@ -4656,7 +4661,8 @@ def setup_routes(app):
 
         # Table
         def _pay_row(p: dict) -> FT:
-            voided = p["status"] == "voided"
+            voided = p["status"] == VOIDED
+            row_currency = p.get("currency")
             row_cls = "data-row" + (" payment-voided" if voided else "")
             return Tr(
                 Td(format_value(p["date"], "date")),
@@ -4664,17 +4670,19 @@ def setup_routes(app):
                 Td(p["contact_name"] or EMPTY),
                 Td(format_value(p["method"], "badge")),
                 Td(p["reference"] or EMPTY),
-                Td(fmt_money(p["amount"], p.get("currency")), cls="cell--number"),
+                Td(fmt_money(p["amount"], row_currency), cls="cell--number"),
                 Td(
                     Span(t("doc.voided"), cls="badge badge--void") if voided
                     else Span(t("th.active"), cls="badge badge--active"),
                 ),
+                Td() if voided or p["doc_void"]
+                else _payment_actions(p["doc_id"], p["payment"], row_currency, can_pay, today),
                 cls=row_cls,
             )
 
         payment_table = Div(Table(
-            Thead(Tr(Th(t("th.date")), Th(t("th.document")), Th(t("page.contact_detail")), Th(t("label.method")), Th(t("label.reference")), Th(t("label.amount"), cls="cell--number"), Th(t("th.status")))),
-            Tbody(*[_pay_row(p) for p in payments_list]) if payments_list else Tbody(Tr(Td(t("doc.no_payments_found"), colspan="7", cls="empty-state-msg"))),
+            Thead(Tr(Th(t("th.date")), Th(t("th.document")), Th(t("page.contact_detail")), Th(t("label.method")), Th(t("label.reference")), Th(t("label.amount"), cls="cell--number"), Th(t("th.status")), Th(t("th.actions")))),
+            Tbody(*[_pay_row(p) for p in payments_list]) if payments_list else Tbody(Tr(Td(t("doc.no_payments_found"), colspan="8", cls="empty-state-msg"))),
             cls="data-table sticky-head", id="payments-table",
         ), cls="table-scroll-wrap")
 
@@ -6762,6 +6770,79 @@ def _collection_status(collection: dict | None, tz: str | None) -> FT | str:
     return Div(text, cls="text-muted small", id="doc-collection")
 
 
+def _payment_return(request: Request, entity_id: str) -> str:
+    """Where a payment action sends the user: back to the Payments page (with its filters) when it
+    was taken there, otherwise to the document."""
+    from urllib.parse import urlsplit
+    page = urlsplit(request.headers.get("HX-Current-URL") or "")
+    if page.path == "/payments":
+        return page.path + (f"?{page.query}" if page.query else "")
+    return f"/docs/{entity_id}"
+
+
+def _payment_actions(entity_id: str, p: dict, currency: str, is_operator: bool, today: str) -> FT:
+    """One payment's action cell: the voided badge, or for an operator the void, refund and
+    return-to-unmatched forms. Shared by the document's Payments tab and the Payments page."""
+    from celerp_docs.doc_constants import CREDIT_APPLICATION_METHODS
+    p_amount = to_decimal(p.get("amount", 0))
+    p_method = p.get("method", "")
+    money_step = _money_step(currency)
+    if p.get("status") == VOIDED:
+        void_reason = p.get("void_reason") or ""
+        return Td(Span(t("doc.voided"), cls="badge badge--void", title=void_reason))
+    if p.get("unmatched") and is_operator:
+        # Recorded here from the unmatched payments: taking it off puts it back on that list.
+        return Td(Details(
+            Summary(icon("trash"), cls="btn btn--ghost btn--xs", title=t("documents.return_to_unmatched")),
+            Form(
+                Input(type="hidden", name="payment_index", value=str(p.get("index", 0))),
+                operation_key_input(),
+                Button(t("btn.confirm_return_to_unmatched"), type="submit", cls="btn btn--danger btn--xs"),
+                hx_post=f"/docs/{entity_id}/delete-payment", hx_swap="none",
+                cls="inline-form inline-form--compact",
+            ),
+            cls="void-inline",
+        ))
+    if p.get("held_by") == STRIPE:
+        return Td(Span(t("documents.refund_in_stripe"), cls="text-muted small"))
+    if is_operator:
+        refund_form = ""
+        p_left = round_money(p_amount, currency) - round_money(p.get("refunded") or 0, currency)
+        if p_method not in CREDIT_APPLICATION_METHODS and p_left > 0:
+            refund_form = Details(
+                Summary(t("btn.refund"), cls="btn btn--ghost btn--xs", title=t("documents.refund_this_payment")),
+                Form(
+                    Input(type="hidden", name="payment_index", value=str(p.get("index", 0))),
+                    operation_key_input(),
+                    Input(type="number", name="amount", value=input_money(p_left, currency), step=money_step,
+                          min=money_step, max=input_money(p_left, currency), cls="form-input form-input--sm"),
+                    Input(type="date", name="payment_date", value=today, cls="form-input form-input--sm"),
+                    Button(t("btn.refund"), type="submit", cls="btn btn--secondary btn--xs"),
+                    hx_post=f"/docs/{entity_id}/refund", hx_swap="none",
+                    cls="inline-form inline-form--compact",
+                ),
+                cls="void-inline",
+            )
+        return Td(
+            Span(t("documents.stripe_released"), cls="text-muted small") if p.get("stripe_released_at") else "",
+            refund_form,
+            Details(
+                Summary(icon("trash"), cls="btn btn--ghost btn--xs", title=t("documents.void_this_payment")),
+                Form(
+                    Input(type="hidden", name="payment_index", value=str(p.get("index", 0))),
+                    operation_key_input(),
+                    Input(type="text", name="void_reason", placeholder=t("documents.reason_placeholder"), cls="form-input form-input--sm"),
+                    Button(t("btn.confirm_void"), type="submit", cls="btn btn--danger btn--xs"),
+                    hx_post=f"/docs/{entity_id}/void-payment", hx_swap="none",
+                    cls="inline-form inline-form--compact",
+                ),
+                cls="void-inline",
+            ),
+            cls="payment-actions",
+        )
+    return Td()
+
+
 def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_operator: bool = True,
                      targets: list[dict] | None = None, tz: str | None = None,
                      chart_accounts: list[dict] | None = None, fund_open: dict | None = None) -> FT:
@@ -6774,7 +6855,6 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
     the bare code only for an account the chart no longer holds.
     Hidden for drafts, void docs, and non-payable doc types.
     """
-    from celerp_docs.doc_constants import CREDIT_APPLICATION_METHODS
     entity_id = doc.get("entity_id") or doc.get("id") or ""
     doc_type = doc.get("doc_type", "")
     status = doc.get("status", "draft")
@@ -6811,7 +6891,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
     account_names = {a.get("code"): account_label(a) for a in chart_accounts or [] if a.get("code")}
     history_rows = []
     for p in payments:
-        voided = p.get("status") == "voided"
+        voided = p.get("status") == VOIDED
         p_date = p.get("payment_date") or (p.get("recorded_at") or "")[:10]
         p_method = p.get("method", "")
         p_bank = p.get("bank_account", "")
@@ -6830,62 +6910,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
             link_col = Td(account_names.get(p_bank, p_bank) or EMPTY)
 
         row_cls = "data-row" + (" payment-voided" if voided else "")
-        void_cell = Td("")
-        if voided:
-            void_reason = p.get("void_reason") or ""
-            void_cell = Td(Span(t("doc.voided"), cls="badge badge--void", title=void_reason))
-        elif p.get("unmatched") and is_operator:
-            # Recorded here from the unmatched payments: taking it off puts it back on that list.
-            void_cell = Td(Details(
-                Summary(icon("trash"), cls="btn btn--ghost btn--xs", title=t("documents.return_to_unmatched")),
-                Form(
-                    Input(type="hidden", name="payment_index", value=str(p.get("index", 0))),
-                    operation_key_input(),
-                    Button(t("btn.confirm_return_to_unmatched"), type="submit", cls="btn btn--danger btn--xs"),
-                    hx_post=f"/docs/{entity_id}/delete-payment", hx_swap="none",
-                    cls="inline-form inline-form--compact",
-                ),
-                cls="void-inline",
-            ))
-        elif p.get("held_by") == STRIPE:
-            void_cell = Td(Span(t("documents.refund_in_stripe"), cls="text-muted small"))
-        elif not voided and is_operator:
-            refund_form = ""
-            p_left = round_money(p_amount, currency) - round_money(p.get("refunded") or 0, currency)
-            if p_method not in CREDIT_APPLICATION_METHODS and p_left > 0:
-                refund_form = Details(
-                    Summary(t("btn.refund"), cls="btn btn--ghost btn--xs", title=t("documents.refund_this_payment")),
-                    Form(
-                        Input(type="hidden", name="payment_index", value=str(p.get("index", 0))),
-                        operation_key_input(),
-                        Input(type="number", name="amount", value=input_money(p_left, currency), step=money_step,
-                              min=money_step, max=input_money(p_left, currency), cls="form-input form-input--sm"),
-                        Input(type="date", name="payment_date", value=today, cls="form-input form-input--sm"),
-                        Button(t("btn.refund"), type="submit", cls="btn btn--secondary btn--xs"),
-                        hx_post=f"/docs/{entity_id}/refund", hx_swap="none",
-                        cls="inline-form inline-form--compact",
-                    ),
-                    cls="void-inline",
-                )
-            void_cell = Td(
-                Span(t("documents.stripe_released"), cls="text-muted small") if p.get("stripe_released_at") else "",
-                refund_form,
-                Details(
-                    Summary(icon("trash"), cls="btn btn--ghost btn--xs", title=t("documents.void_this_payment")),
-                    Form(
-                        Input(type="hidden", name="payment_index", value=str(p.get("index", 0))),
-                        operation_key_input(),
-                        Input(type="text", name="void_reason", placeholder=t("documents.reason_placeholder"), cls="form-input form-input--sm"),
-                        Button(t("btn.confirm_void"), type="submit", cls="btn btn--danger btn--xs"),
-                        hx_post=f"/docs/{entity_id}/void-payment", hx_swap="none",
-                        cls="inline-form inline-form--compact",
-                    ),
-                    cls="void-inline",
-                ),
-                cls="payment-actions",
-            )
-        else:
-            void_cell = Td()
+        void_cell = _payment_actions(entity_id, p, currency, is_operator, today)
 
         history_rows.append(Tr(
             Td(format_value(p_date, "date")),
