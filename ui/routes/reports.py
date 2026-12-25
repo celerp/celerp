@@ -98,6 +98,7 @@ def setup_routes(app):
         date_from, date_to, preset = _parse_dates(request, company)
         sort = request.query_params.get("sort", "outstanding")
         sort_dir = request.query_params.get("dir", "desc")
+        order = {"sort": sort, "dir": sort_dir}
         header = page_header(t(title_key), A(t("label.back"), href="/reports", cls="btn btn--secondary"))
         try:
             data = await fetch(token, params={"date_from": date_from, "date_to": date_to} if date_from else None)
@@ -109,8 +110,10 @@ def setup_routes(app):
             data = {"lines": [], "buckets": {}}
         content = [
             header,
-            _date_filter_bar(path, date_from, date_to, preset, settings_link=PAYMENT_TERMS_URL, lang=get_lang(request)),
-            _aging_view(data, label, sort=sort, sort_dir=sort_dir, currency=currency),
+            _date_filter_bar(path, date_from, date_to, preset, settings_link=PAYMENT_TERMS_URL,
+                             extra_params="&" + urlencode(order), lang=get_lang(request)),
+            _aging_view(data, label, _carried_dates(date_from, date_to, preset),
+                        sort=sort, sort_dir=sort_dir, currency=currency),
         ]
         return await _page_or_fragment(request, *content, title=page_title(title_key), nav_active="reports")
 
@@ -144,7 +147,7 @@ def setup_routes(app):
         company = await _get_company(token)
         currency, settings = company.get("currency") or None, company.get("settings") or {}
         date_from, date_to, preset = _parse_dates(request, company)
-        dates = {"from": date_from, "to": date_to} if preset == "custom" else {"preset": preset}
+        dates = _carried_dates(date_from, date_to, preset)
         grouping = {"group_by": group_by}
         if group_by == "period":
             grouping["period"] = query.get("period") if query.get("period") in _PERIODS else "monthly"
@@ -269,6 +272,12 @@ def _parse_dates(request: Request, company: dict) -> tuple[str, str, str]:
     return dflt_from, dflt_to, "this_fy"
 
 
+def _carried_dates(date_from: str, date_to: str, preset: str) -> dict:
+    """The query parameters that bring a report back at the dates the user chose: the typed
+    range, or the preset (which resolves again on each load)."""
+    return {"from": date_from, "to": date_to} if preset == "custom" else {"preset": preset}
+
+
 def _date_filter_bar(base_url: str, date_from: str, date_to: str, active_preset: str,
                      settings_link: str = "", extra_params: str = "", lang: str | None = None) -> FT:
     preset_links = []
@@ -335,7 +344,9 @@ OPERATIONAL_REPORTS: list[tuple[str, str, str]] = [
 ]
 
 
-def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str = "desc", currency: str | None = None) -> FT:
+def _aging_view(data: dict, label: str, carried: dict | None = None, sort: str = "outstanding", sort_dir: str = "desc",
+                currency: str | None = None) -> FT:
+    """The aging table; its sort links keep the ``carried`` filters (the chosen dates)."""
     raw_lines = data.get("lines", [])
     buckets = data.get("buckets", {})
 
@@ -375,7 +386,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
     lines = sorted(lines, key=sort_keys.get(sort, sort_keys["outstanding"]), reverse=(sort_dir == "desc"))
 
     def _th(label_txt: str, key: str) -> FT:
-        return _sort_header(label_txt, key, sort, sort_dir, {})
+        return _sort_header(label_txt, key, sort, sort_dir, carried or {})
 
     def _row(l: dict) -> FT:
         cid = _get_contact_id(l)

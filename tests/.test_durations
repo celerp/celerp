@@ -44116,5 +44116,11 @@
     "tests/test_import_express.py::test_every_express_line_discount_is_carried_unless_no_percentage_gives_it_back": 0.09345215209759772,
     "tests/test_import_express.py::test_express_line_given_away_at_the_amount_express_shows_is_carried[shown-rounded-up-from-half]": 0.0028255839133635163,
     "tests/test_import_express.py::test_express_line_given_away_at_the_amount_express_shows_is_carried[shown-rounded-up]": 0.0025901328772306442,
-    "tests/test_import_express.py::test_express_line_given_away_at_the_amount_express_shows_is_carried[weighed]": 0.00277911894954741
+    "tests/test_import_express.py::test_express_line_given_away_at_the_amount_express_shows_is_carried[weighed]": 0.00277911894954741,
+    "tests/test_reports_aging_ui.py::test_aging_date_controls_keep_the_sort[/reports/ap-aging]": 0.09941041294950992,
+    "tests/test_reports_aging_ui.py::test_aging_date_controls_keep_the_sort[/reports/ar-aging]": 0.015046465792693198,
+    "tests/test_reports_aging_ui.py::test_aging_sort_links_keep_the_chosen_dates[custom-/reports/ap-aging]": 0.01401073404122144,
+    "tests/test_reports_aging_ui.py::test_aging_sort_links_keep_the_chosen_dates[custom-/reports/ar-aging]": 0.014263684977777302,
+    "tests/test_reports_aging_ui.py::test_aging_sort_links_keep_the_chosen_dates[preset-/reports/ap-aging]": 0.013407930033281446,
+    "tests/test_reports_aging_ui.py::test_aging_sort_links_keep_the_chosen_dates[preset-/reports/ar-aging]": 0.016809141030535102
 }
