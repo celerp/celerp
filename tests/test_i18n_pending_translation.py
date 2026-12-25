@@ -11,10 +11,14 @@ the strings still in English."""
 from __future__ import annotations
 
 import json
-import re
+import sys
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS.parent / "scripts"))
+
+from check_stale_translations import params  # noqa: E402
+
 LOCALES = TESTS.parent / "ui" / "locales"
 PENDING = json.loads((TESTS / "i18n_pending_translation.json").read_text(encoding="utf-8"))
 ALLOWLIST = json.loads((TESTS / "i18n_source_identical_allowlist.json").read_text(encoding="utf-8"))
@@ -33,7 +37,7 @@ def test_each_pending_string_states_its_english_and_parameters():
     en = _catalog("en")
     for key, entry in PENDING["keys"].items():
         assert entry["en"] == en[key], key
-        assert entry["params"] == sorted(set(re.findall(r"\{(\w+)\}", en[key]))), key
+        assert entry["params"] == params(en[key]), key
 
 
 def test_each_pending_string_is_still_english_in_every_other_locale_and_reviewed():
@@ -51,7 +55,7 @@ def test_each_pending_module_string_states_its_english_and_is_english_in_every_l
         en = _catalog("en", locales)
         for key, entry in keys.items():
             assert entry["en"] == en[key], (module, key)
-            assert entry["params"] == sorted(set(re.findall(r"\{(\w+)\}", en[key]))), (module, key)
+            assert entry["params"] == params(en[key]), (module, key)
         for code in PENDING["locales"]:
             catalog = _catalog(code, locales)
             assert [k for k in keys if catalog.get(k) != en[k]] == [], (module, code)

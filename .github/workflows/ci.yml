@@ -11,6 +11,10 @@ on:
         description: Also install the dependency graph into the Intel macOS bundled Python
         type: boolean
         default: false
+      translations_base:
+        description: Commit the translation freshness check compares with (empty is the commit before the one run)
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -561,20 +565,36 @@ jobs:
             exit 1
           fi
 
-  # An English string changed with every translation left as it was never reaches the
-  # translators: it must be translated or queued in tests/i18n_pending_translation.json.
+  # An English string changed with a translation left as it was never reaches the translators:
+  # each locale is translated, queued in tests/i18n_pending_translation.json, or reviewed unchanged.
   translations:
     name: No stale translations
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2  # the merge commit and the main it merges into
+          # A pull request: the merge commit and the main it merges into. A push or a manual run:
+          # the whole history, so every commit the push lands is compared, not only the last.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Compare with main
-        run: python scripts/check_stale_translations.py --base HEAD^1
+      - name: Compare with the commit before the change
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          DISPATCH_BASE: ${{ inputs.translations_base }}
+        run: |
+          case "$EVENT" in
+            pull_request) base=HEAD^1 ;;  # the checked-out merge commit's main parent
+            push) base=$BEFORE ;;  # the commit this push landed on
+            workflow_dispatch) base=${DISPATCH_BASE:-HEAD^1} ;;
+            *) base= ;;
+          esac
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin -- "$base" 2>/dev/null || { echo "The baseline '$base' is not available" >&2; exit 1; }
+          fi
+          python scripts/check_stale_translations.py --base "$base"
 
   # Country behaviour lives in country packs: every country with installs has a locked pack,
   # and no country code drives a condition in core or the documents module.

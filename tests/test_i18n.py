@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -21,6 +22,9 @@ import pytest
 # Force non-cached mode so lru_cache doesn't interfere across tests
 os.environ.pop("CELERP_DEBUG_I18N", None)
 from ui.i18n import t, _LOCALES_DIR
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+from check_stale_translations import wordless  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -394,19 +398,15 @@ def test_source_identical_allowlist_has_no_stale_entries():
 # ---------------------------------------------------------------------------
 # Bundled module catalogs: release-complete locales are keyset-exact
 #
-# celerp-labels and celerp-fixed-assets are first-party bundled modules. Every locale declared
+# Every module under default_modules is a first-party bundled module, so every one that ships
+# locales is covered, including one added later. Every locale declared
 # release-complete must ship the module's full keyset, exactly - no missing and
 # no extra keys - the same bar as the central catalogs. Partial module catalogs
 # are only acceptable for third-party modules explicitly allowed to be partial,
 # which the bundled modules are not.
 # ---------------------------------------------------------------------------
 
-_BUNDLED_MODULE_LOCALE_DIRS = [
-    Path(__file__).parent.parent
-    / "default_modules" / "celerp-labels" / "celerp_labels" / "locales",
-    Path(__file__).parent.parent
-    / "default_modules" / "celerp-fixed-assets" / "celerp_fixed_assets" / "locales",
-]
+_BUNDLED_MODULE_LOCALE_DIRS = sorted((Path(__file__).parent.parent / "default_modules").glob("*/*/locales"))
 
 
 def test_bundled_module_locales_keyset_exact_for_complete_locales():
@@ -843,7 +843,7 @@ def test_bundled_module_locales_no_untranslated_prose():
             loc = json.loads((locdir / f"{code}.json").read_text())
             identical = sorted(
                 k for k, v in loc.items()
-                if k in en and v == en[k] and re.search(r"[^\W\d_]", re.sub(r"\{\w+\}", "", en[k]))
+                if k in en and v == en[k] and not wordless(en[k])
                 and k not in pending
             )
             if identical:
