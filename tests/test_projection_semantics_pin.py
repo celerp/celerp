@@ -133,7 +133,7 @@ PINNED = {
     "celerp/importers/adapters/exports/xero.py": "62ebddfa2a8fa819",
     "celerp/importers/adapters/express/__init__.py": "5c04595997820c90",
     "celerp/importers/adapters/express/adapter.py": "170351e2ff2e9613",
-    "celerp/importers/adapters/express/book.py": "9e75445e79241eee",
+    "celerp/importers/adapters/express/book.py": "0ab29dceea61bc0a",
     "celerp/importers/adapters/express/container.py": "f01a8932a9609ae1",
     "celerp/importers/adapters/express/dbf.py": "5354666c84cbb2f9",
     "celerp/importers/adapters/express/lzw.py": "146e10d7eeeb39b4",

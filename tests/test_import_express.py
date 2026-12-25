@@ -912,6 +912,81 @@ def test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it
     assert Decimal(repr(to_stored_float(carried))) == carried
 
 
+@pytest.mark.parametrize("quantity, price, discount", [
+    ("1", "0.0565", "0.06"),
+    ("2.5", "12.33", "30.83"),
+    ("1", "0.0550", "0.06"),
+], ids=["shown-rounded-up", "weighed", "shown-rounded-up-from-half"])
+def test_express_line_given_away_at_the_amount_express_shows_is_carried(quantity, price, discount):
+    """Express keeps quantity and unit price to four places, so a line can be worth a fraction
+    of a satang less than the amount it shows. Given away, its discount is that shown amount:
+    100 percent gives it back, and the line nets nothing."""
+    from celerp.importers.adapters.express.book import _Reader, discount_percent
+
+    card = {"TRNQTY": Decimal(quantity), "UNITPR": Decimal(price), "DISCAMT": Decimal(discount),
+            "TRNVAL": Decimal("0.00"), "SEQNUM": "1", "STKCOD": "P1", "STKDES": "Pens"}
+    assert discount_percent("IV6902", card) == 100
+    assert _Reader.line(None, "IV6902", card, "4000").net == 0
+
+
+# Four-place quantities and unit prices (STCRD TRNQTY, UNITPR B8.4) whose products are worth
+# exactly, more than and less than the satang they show, and lines up to a trillion.
+_QUANTITIES = ("1", "2.5", "0.3333", "3.0001", "7.4999", "12.3456")
+_PRICES = ("0.0001", "0.0049", "0.005", "0.0549", "0.0550", "0.0565", "1.2345", "12.33", "99.9999")
+_LARGE = (("99999.9999", "99999.9999"), ("3", "333333333.3333"), ("1", "999999999.9999"),
+          ("0.3333", "2999999999.9999"))
+_SATANG = Decimal("0.01")
+
+
+def test_every_express_line_discount_is_carried_unless_no_percentage_gives_it_back():
+    """The whole class over a bounded domain: every discount amount from none to a satang past
+    the line's shown value (quantity x unit price to the satang) on small lines, and the edges
+    (none, a satang, the shown value less a satang, the shown value, a satang more) on large
+    ones. An amount up to the shown value is carried as a percentage from 0 to 100 that gives
+    it back, the line netting what Express states for it (TRNVAL, the shown value less the
+    discount) and writing the same amount back; an amount above it is refused, since no
+    percentage of the line comes to more than the line shows."""
+    from celerp.importers.adapters.express.book import _Reader, discount_amount, discount_percent
+    from celerp.services.money import round_money, to_stored_float
+
+    lines = [(Decimal(q), Decimal(p)) for q in _QUANTITIES for p in _PRICES]
+    lines += [(Decimal(q), Decimal(p)) for q, p in _LARGE]
+    rounded = {(q * p > round_money(q * p, "THB")) - (q * p < round_money(q * p, "THB")) for q, p in lines}
+    assert rounded == {-1, 0, 1}   # products shown rounded up, exact and rounded down are all in the domain
+    wrong, cases = [], 0   # cases counted to report the share wrong
+    for quantity, price in lines:
+        shown = round_money(quantity * price, "THB")
+        steps = int(shown / _SATANG) + 1
+        amounts = ([n * _SATANG for n in range(steps + 1)] if shown <= 20 else
+                   [Decimal(0), _SATANG, shown - _SATANG, shown, shown + _SATANG])
+        for amount in amounts:
+            cases += 1
+            card = {"TRNQTY": quantity, "UNITPR": price, "DISCAMT": amount, "TRNVAL": shown - amount,
+                    "SEQNUM": "1", "STKCOD": "P1", "STKDES": "Pens"}
+            case = (str(quantity), str(price), str(amount))
+            if amount > shown:
+                refusal = t("migration.err_express_line_discount", number="IV6902", line="1",
+                            discount=f"{amount.normalize():,f}", gross=f"{(quantity * price).normalize():,f}")
+                if _refused(_Reader.line, None, "IV6902", card, "4000") != refusal:
+                    wrong.append((case, "not refused as a discount more than the line"))
+                continue
+            try:
+                line = _Reader.line(None, "IV6902", card, "4000")
+            except ScanError as refused:
+                wrong.append((case, str(refused)))
+                continue
+            percent = discount_percent("IV6902", card)
+            if line.net != shown - amount or line.discount != percent:
+                wrong.append((case, f"net {line.net}, discount {line.discount}"))
+            elif percent is None:
+                if amount:
+                    wrong.append((case, "discount dropped"))
+            elif not (0 < percent <= 100 and discount_amount(line) == amount
+                      and Decimal(repr(to_stored_float(percent))) == percent):
+                wrong.append((case, f"percent {percent} gives back {discount_amount(line)}"))
+    assert not wrong, (len(wrong), cases, wrong[:10])
+
+
 def test_express_line_with_no_discount_carries_none():
     from celerp.importers.adapters.express.book import discount_percent
 

@@ -73,14 +73,16 @@ def discount_percent(number: str, card: dict) -> Decimal | None:
     """The percentage of quantity x unit price that a stock card line's discount amount
     (DISCAMT) takes off, which Celerp's line carries: at the fewest places (DISCOUNT_PLACES)
     that give back the same amount to the satang (discount_amount). Only an amount no
-    percentage states (off a line of no value, more than the line, or negative) is refused.
-    A line with no discount has none."""
+    percentage states (off a line of no value, more than the line shows, or negative) is
+    refused. A line worth a fraction of a satang less than it shows, given away, is 100
+    percent off. A line with no discount has none."""
     amount = card["DISCAMT"] or ZERO
     if not amount:
         return None
     gross = (card["TRNQTY"] or ZERO) * (card["UNITPR"] or ZERO)
     exact = amount * 100 / gross if gross else None
-    if exact is not None and 0 < exact <= 100:
+    if exact is not None and exact > 0:
+        exact = min(exact, Decimal(100))
         for places in DISCOUNT_PLACES:
             percent = exact.quantize(Decimal(1).scaleb(-places))
             if round_money(gross * percent / 100, BASE) == amount:
@@ -352,10 +354,12 @@ class _Reader:
         return max(posted, key=lambda ln: abs(ln.amount)).account if posted else ""
 
     def line(self, number: str, card: dict, account: str) -> DocLine:
-        """Line `card` of document `number`, on `account`, its discount as a percentage."""
+        """Line `card` of document `number`, on `account`, its discount as a percentage. Its
+        value (TRNVAL) is what the line shows, quantity x unit price to the satang, less the
+        discount."""
         quantity, price, value = card["TRNQTY"] or ZERO, card["UNITPR"] or ZERO, card["TRNVAL"] or ZERO
         discount = discount_percent(number, card)
-        computed = round_money(quantity * price - (card["DISCAMT"] or ZERO), BASE)
+        computed = money_net(round_money(quantity * price, BASE), card["DISCAMT"] or ZERO)
         if computed != value:
             raise ScanError(t("migration.err_express_line_value", number=number, line=card["SEQNUM"].strip(),
                               stated=_figure(value), computed=_figure(computed)))
