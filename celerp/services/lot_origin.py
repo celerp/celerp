@@ -68,6 +68,7 @@ from celerp.accounting_roles import (
     no_account_chosen,
     refusal,
 )
+from celerp.events.types import EventType
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.projections.engine import Transition
@@ -181,15 +182,6 @@ def recorded_value(state: dict) -> Decimal:
         return to_decimal(s["cost_total"])
     cost = s.get("cost_price") or s.get("cost price")
     return to_decimal(cost) * Decimal(str(s.get("quantity") or 0)) if cost is not None else Decimal("0")
-
-
-def _value_at_quantity(state: dict, quantity) -> Decimal:
-    """What a lot in ``state`` would record holding ``quantity`` at the cost it records per
-    unit: a cost total scales with the units, a unit cost is multiplied out."""
-    held = Decimal(str(state.get("quantity") or 0))
-    if to_decimal(state.get("cost_total")) and held:
-        return recorded_value(state) * Decimal(str(quantity or 0)) / held
-    return recorded_value({**state, "quantity": quantity})
 
 
 def value_moved(before: dict, after: dict | None, currency: str) -> Decimal:
@@ -1519,6 +1511,28 @@ def _refuse_unkept_value(before: dict | None, after: dict | None) -> None:
         round_basis(money_total([after["cost_base"], *(after.get("landed_costs") or {}).values()]))
 
 
+# The item events whose cost follows the units (the inventory projection's perpetual
+# costing): a count or a consumption moves the lot's cost total with its quantity, at the
+# cost it records per unit.
+_COST_FOLLOWS_UNITS = frozenset({EventType.ITEM_QUANTITY_ADJUSTED, EventType.ITEM_CONSUMED})
+
+
+def cost_corrected(before: dict, after: dict, event_type: str, currency: str) -> Decimal:
+    """The part of a lot's change from ``before`` to ``after`` that changes what its held stock
+    cost, each value rounded to the cent as the books carry it; the rest is what its quantity
+    change moves at the old cost. A count or a consumption moves only quantity: its cost
+    follows the units (_COST_FOLLOWS_UNITS). Any other writer sets quantity and cost as
+    fields, so the change splits at the lot's quantity: the before state holding the after
+    quantity records what the quantity change alone leaves (recorded_value: a cost total
+    stays whatever the lot holds, a unit cost is multiplied out), and the change from there
+    to ``after`` is the cost part. The same final state books the same totals whether the
+    edit is made at once or as a quantity change followed by a cost change."""
+    if event_type in _COST_FOLLOWS_UNITS:
+        return Decimal(0)
+    at_quantity = recorded_value({**before, "quantity": after.get("quantity")})
+    return round_money(recorded_value(after), currency) - round_money(at_quantity, currency)
+
+
 async def value_boundary(session: AsyncSession, entry: LedgerEntry, transition: Transition) -> ValueChange | None:
     """Whether an applied item event changed the value a lot on hand holds on the
     inventory account it recorded, read from the transition its row lock applied
@@ -1528,9 +1542,9 @@ async def value_boundary(session: AsyncSession, entry: LedgerEntry, transition: 
     (self_booked) are left to their own entries. While the lot holds booked stock,
     nothing may change whether it is the company's own (its inventory type, a
     consignment): that is refused, never booked. The change splits at the lot's
-    quantity: what the quantity change moves at the old cost, and what the cost change
-    moves at the new quantity (``corrected``), so a corrected cost never reaches the
-    profit and loss (book_lot_value). An older lot that records no account
+    quantity (cost_corrected): what the quantity change moves at the old cost, and what
+    the cost change moves at the new quantity (``corrected``), so a corrected cost never
+    reaches the profit and loss (book_lot_value). An older lot that records no account
     and stays the company's own stock is booked on the account it would have been
     booked to (opening_lot_account), which it records from then on. With Accounting
     off, nothing is booked."""
@@ -1564,8 +1578,7 @@ async def value_boundary(session: AsyncSession, entry: LedgerEntry, transition: 
     delta = -value_moved(before, after, currency)
     if not delta:
         return None
-    at_quantity = round_money(_value_at_quantity(before, after.get("quantity")), currency)
-    return ValueChange(delta=delta, corrected=round_money(recorded_value(after), currency) - at_quantity,
+    return ValueChange(delta=delta, corrected=cost_corrected(before, after, entry.event_type, currency),
                        code=code or await opening_lot_account(session, entry.company_id),
                        day=await entry_day(session, entry.company_id, (entry.data or {}).get("ts")),
                        record=not code)

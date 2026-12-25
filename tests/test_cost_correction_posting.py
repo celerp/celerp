@@ -102,9 +102,11 @@ async def test_quantity_change_still_books_stock_gain_and_shrinkage(client, sess
     await assert_settled(client, session, auth)
 
 
-async def test_price_and_quantity_in_one_change_split_between_accounts(client, session, auth):
-    """5 at 10.00 edited to 8 at 12.00 in one change: the 3 more units at the old cost are a
-    30.00 gain, the 2.00 more on each of the 8 units a 16.00 correction."""
+async def test_price_and_quantity_in_one_change_is_a_cost_correction(client, session, auth):
+    """5 at 10.00 edited to 8 at 12.00 in one change: the stocked lot records its cost as a
+    total, which a quantity edit alone leaves as it is, so the units typed in move no value
+    of their own and the whole 46.00 is a correction of what the stock cost, as it is when
+    the quantity and the cost are edited one after the other."""
     r = await client.post("/items", headers=auth["headers"], json={
         "sku": f"QP-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 5, "sell_by": "piece",
         "status": "available", "cost_price": 10.0})
@@ -117,8 +119,8 @@ async def test_price_and_quantity_in_one_change_split_between_accounts(client, s
 
     assert r.status_code == 200, r.text
     after = await _nets(session, auth, GAIN, SHRINKAGE, RETAINED)
-    assert after[GAIN] - before[GAIN] == -30.0
-    assert after[RETAINED] - before[RETAINED] == -16.0
+    assert after[RETAINED] - before[RETAINED] == -46.0
+    assert after[GAIN] == before[GAIN]
     assert after[SHRINKAGE] == before[SHRINKAGE]
     await assert_settled(client, session, auth)
 
