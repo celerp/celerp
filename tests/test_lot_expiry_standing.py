@@ -37,6 +37,8 @@ async def test_past_expiry_lots_are_counted_as_expired_everywhere(session, clien
     report = await _ok(client, auth, "GET", "/reports/expiring?days=30")
     assert {line["entity_id"]: line["expired"] for line in report["lines"]} == {past: True, marked: True, soon: False}
     assert (report["expired_count"], report["expiring_count"]) == (2, 1)
+    assert [line["entity_id"] for line in report["lines"]] == [marked, past, soon], \
+        "expired lots come first (an undated one before a dated one), then the soonest to expire"
 
     inventory = (await _ok(client, auth, "GET", "/dashboard/kpis"))["inventory"]
     assert (inventory["items_expired"], inventory["items_expiring_30d"]) == (2, 1)

@@ -60,3 +60,11 @@ async def test_a_standing_or_refunded_payment_is_not_marked_voided(client, sessi
         entry = entries[f"je:auto:{inv}:pay:{index}"]
         assert entry.get("reversed_by") is None
         assert "badge--void" not in await _entry_heading(entries, entry["je_id"])
+
+
+async def test_a_voided_entry_still_reads_voided_with_its_reason():
+    """The shared Voided mark keeps a voided entry's own reason on its heading."""
+    data = {"entries": [{"je_id": "je:x", "ts": "2026-01-05", "memo": "Rent", "status": "void",
+                         "void_reason": "Entered twice", "entries": []}]}
+    heading = await _entry_heading({"je:x": data["entries"][0]}, "je:x")
+    assert "badge--void" in heading and "Voided: Entered twice" in heading

@@ -115,3 +115,20 @@ async def test_part_of_an_expired_lot_arrives_expired_and_still_on_the_books(ses
     parent, part = await _state(session, auth, lot), await _state(session, auth, line["moved_entity_id"])
     assert (part["status"], part["location_id"]) == ("expired", there), "the part moved off an expired lot arrived Available"
     assert part.get(ON_BOOKS_FIELD) == parent.get(ON_BOOKS_FIELD) is True
+
+
+async def test_two_lines_on_one_lot_move_each_its_own_quantity(session, client, auth):
+    """The first line splits its part off; the second, for what the lot then holds, moves the lot itself."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 10, here)
+    tr = (await _ok(client, auth, "POST", "/lists", {"list_type": "transfer", "line_items": [
+        {"item_id": lot, "sku": "TR", "name": "Lot", "quantity": q} for q in (4, 6)]}))["id"]
+    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
+
+    assert (await _move(client, auth, tr, there)).status_code == 200
+    first, second = (await _state(session, auth, tr))["line_items"]
+    part = await _state(session, auth, first["moved_entity_id"])
+    assert first["moved_entity_id"] != lot and (part["quantity"], part["location_id"]) == (4, there)
+    assert second["moved_entity_id"] == lot
+    kept = await _state(session, auth, lot)
+    assert (kept["quantity"], kept["location_id"]) == (6, there)
