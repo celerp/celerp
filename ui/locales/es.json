@@ -4748,6 +4748,8 @@
   "documents.err_transfer_only": "Solo una lista de traslado puede mover stock entre ubicaciones.",
   "documents.err_transfer_destination": "Elija la ubicación a la que mover los artículos.",
   "documents.err_transfer_qty_over": "{name}: esta transferencia mueve {total}, pero solo hay {live} en stock. Reduzca la cantidad de la línea.",
+  "documents.err_transfer_part_held": "{name} está {lot_status}, así que no se puede mover una parte. Solo se puede separar y mover una parte de un lote disponible.",
+  "documents.err_transfer_split_failed": "No se pudo mover una parte de {name}: {error}",
   "documents.err_pay_link_unknown": "Este enlace de pago no funciona. Puede que haya caducado o se haya reemplazado. Pida un enlace nuevo a la empresa que lo envió.",
   "documents.err_pay_unavailable": "El pago en línea no está disponible ahora. Contacte con la empresa que envió esta factura para pagar de otra forma.",
   "documents.err_pay_not_payable": "Esta factura no se puede pagar en línea porque ya está pagada o se anuló. Contacte con la empresa que la envió si cree que es un error.",

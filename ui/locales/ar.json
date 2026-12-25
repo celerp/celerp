@@ -4748,6 +4748,8 @@
   "documents.err_transfer_only": "لا يمكن نقل المخزون بين المواقع إلا بقائمة تحويل.",
   "documents.err_transfer_destination": "اختر الموقع الذي ستُنقل إليه الأصناف.",
   "documents.err_transfer_qty_over": "{name}: هذا التحويل ينقل {total}، لكن المتوفر في المخزون {live} فقط. خفّض كمية السطر.",
+  "documents.err_transfer_part_held": "{name} في حالة {lot_status}، لذا لا يمكن نقل جزء منه. يمكن فصل جزء ونقله من دفعة متاحة فقط.",
+  "documents.err_transfer_split_failed": "تعذر نقل جزء من {name}: {error}",
   "documents.err_pay_link_unknown": "رابط الدفع هذا لا يعمل. ربما انتهت صلاحيته أو استُبدل. اطلب رابطًا جديدًا من الجهة التي أرسلته.",
   "documents.err_pay_unavailable": "الدفع عبر الإنترنت غير متاح الآن. يُرجى التواصل مع الجهة التي أرسلت هذه الفاتورة للدفع بطريقة أخرى.",
   "documents.err_pay_not_payable": "لا يمكن دفع هذه الفاتورة عبر الإنترنت لأنها مدفوعة أو أُلغيت. تواصل مع الجهة التي أرسلتها إن كنت تعتقد أن هذا خطأ.",

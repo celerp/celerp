@@ -69,3 +69,28 @@ def test_the_dashboard_card_says_how_many_already_expired(expired, sub, alert):
 
     values = _kpi_values({"inventory": {"items_expiring_30d": 0, "items_expired": expired}}, {}, {}, {}, {}, {}, "USD")
     assert (values["within_30d_sub"], values["expiring_positive"]) == (sub, alert)
+
+
+@pytest.mark.asyncio
+async def test_a_lot_past_its_date_is_listed_and_counted_under_expired(session, client, auth):
+    """Red statement: the inventory Expired tab showed 0 and counted the lot past its date under Available."""
+    today = await company_today(session, auth["company_id"])
+    past = await _lot(client, auth, today, -3, "Past")
+    later = await _lot(client, auth, today, 60, "Later")
+
+    async def listed(query: str) -> dict[str, str]:
+        return {r["id"]: r["status"] for r in (await _ok(client, auth, "GET", f"/items?{query}limit=500"))["items"]}
+
+    async def counted() -> int:
+        return (await _ok(client, auth, "GET", "/items/valuation?status=expired"))["count_by_status"].get("expired", 0)
+
+    before = await counted()
+    expired = await listed("status=expired&")
+    assert expired.get(past) == "expired", "the Expired tab did not list the lot past its date"
+    assert later not in expired
+    available = await listed("")
+    assert later in available and past not in available, "the lot past its date was listed as Available"
+    # The write-off starts from the Expired tab and takes the lot as it is.
+    await _write_off(client, auth, past, 5)
+    assert past not in await listed("status=expired&")
+    assert await counted() == before - 1, "the Expired card did not count the lot past its date"

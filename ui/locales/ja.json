@@ -4748,6 +4748,8 @@
   "documents.err_transfer_only": "場所間で在庫を移動できるのは移動リストだけです。",
   "documents.err_transfer_destination": "品目の移動先の場所を選んでください。",
   "documents.err_transfer_qty_over": "{name}: この移動は {total} を移しますが、在庫は {live} しかありません。明細の数量を減らしてください。",
+  "documents.err_transfer_part_held": "{name} は{lot_status}のため、一部を移動できません。一部を分割して移動できるのは、利用可能なロットのみです。",
+  "documents.err_transfer_split_failed": "{name} の一部を移動できませんでした: {error}",
   "documents.err_pay_link_unknown": "この支払いリンクは使えません。期限切れか、置き換えられた可能性があります。送信元の事業者に新しいリンクを依頼してください。",
   "documents.err_pay_unavailable": "現在オンライン支払いはご利用いただけません。別の方法で支払うには、この請求書の送信元にご連絡ください。",
   "documents.err_pay_not_payable": "この請求書は支払い済みか取り消されているため、オンラインで支払えません。誤りだと思われる場合は送信元にご連絡ください。",

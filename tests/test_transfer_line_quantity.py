@@ -132,3 +132,71 @@ async def test_two_lines_on_one_lot_move_each_its_own_quantity(session, client, 
     assert second["moved_entity_id"] == lot
     kept = await _state(session, auth, lot)
     assert (kept["quantity"], kept["location_id"]) == (6, there)
+
+
+async def _memo(client, auth, lot: str, qty: float) -> str:
+    memo = (await _ok(client, auth, "POST", "/docs", {"doc_type": "memo", "line_items": [
+        {"entity_id": lot, "name": "Lot", "quantity": qty, "unit_price": 15.0, "sell_by": "piece"}]}))["id"]
+    await _ok(client, auth, "POST", f"/docs/{memo}/finalize")
+    return memo
+
+
+async def _sold(session, client, auth, lot: str) -> None:
+    inv = (await _ok(client, auth, "POST", "/docs", {"doc_type": "invoice", "line_items": [
+        {"entity_id": lot, "name": "Lot", "quantity": 10, "unit_price": 15.0, "sell_by": "piece"}]}))["id"]
+    await _ok(client, auth, "POST", f"/docs/{inv}/finalize")
+    await _ok(client, auth, "POST", f"/docs/{inv}/fulfill-lines", {"line_entity_ids": [lot]})
+
+
+async def _on_memo(session, client, auth, lot: str) -> None:
+    memo = await _memo(client, auth, lot, 10)
+    await _ok(client, auth, "POST", f"/docs/{memo}/fulfill-lines", {"line_entity_ids": [lot]})
+
+
+async def _reserved(session, client, auth, lot: str) -> None:
+    memo = await _memo(client, auth, lot, 10)
+    [line] = (await _state(session, auth, memo))["line_items"]
+    await _ok(client, auth, "POST", f"/docs/{memo}/reserve-lines", {"line_ids": [line["line_id"]], "new_status": "reserved"})
+
+
+@pytest.mark.parametrize("hold,status", [(_sold, "sold"), (_on_memo, "memo_out"), (_reserved, "reserved")])
+async def test_part_of_a_lot_off_the_books_or_held_by_a_document_is_refused(session, client, auth, hold, status):
+    """Red statement: a line of 3 split an Available part off a lot that was sold, out on memo or reserved."""
+    from stock_books import assert_books_carry_stock
+
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 10, here)
+    await hold(session, client, auth, lot)
+    before = await _state(session, auth, lot)
+    assert before["status"] == status
+    tr = await _transfer(client, auth, lot, 3)
+
+    r = await _move(client, auth, tr, there)
+    assert r.status_code == 409, f"a line of 3 split a part off a {status} lot: {r.text}"
+    detail = r.json()["detail"]
+    assert (detail["message_key"], detail["params"]["lot_status"]) == ("documents.err_transfer_part_held", status)
+    await session.rollback()
+    kept = await _state(session, auth, lot)
+    assert (kept["status"], kept["quantity"], kept["location_id"]) == (status, 10, here)
+    [line] = (await _state(session, auth, tr))["line_items"]
+    assert not line.get("moved_entity_id")
+    await assert_books_carry_stock(session, auth["company_id"])
+
+
+async def test_a_part_whose_measures_do_not_fit_the_lot_is_refused_with_the_reason(session, client, auth):
+    """Red statement: a line weighing 4 for 3 of a lot sold by weight ended in a server error."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = (await _ok(client, auth, "POST", "/items", {
+        "sku": f"TR-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 10, "weight": 10, "sell_by": "kg",
+        "cost_total": 100.0, "location_id": here, "allow_splitting": True}))["id"]
+    await _ok(client, auth, "POST", "/items/bulk/make-available", {"entity_ids": [lot]})
+    tr = (await _ok(client, auth, "POST", "/lists", {"list_type": "transfer", "line_items": [
+        {"item_id": lot, "sku": "TR", "name": "Lot", "quantity": 3, "weight": 4}]}))["id"]
+    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
+
+    r = await _move(client, auth, tr, there)
+    assert r.status_code == 409, f"a line weighing 4 for 3 of a lot sold by weight ended in a server error: {r.text}"
+    assert r.json()["detail"]["message_key"] == "documents.err_transfer_split_failed"
+    await session.rollback()
+    kept = await _state(session, auth, lot)
+    assert (kept["quantity"], kept["location_id"]) == (10, here)

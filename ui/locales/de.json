@@ -4748,6 +4748,8 @@
   "documents.err_transfer_only": "Nur eine Umlagerungsliste kann Bestand zwischen Lagerorten verschieben.",
   "documents.err_transfer_destination": "Wählen Sie den Lagerort, an den die Artikel verschoben werden sollen.",
   "documents.err_transfer_qty_over": "{name}: Diese Umlagerung bewegt {total}, aber nur {live} sind auf Lager. Verringern Sie die Zeilenmenge.",
+  "documents.err_transfer_part_held": "{name} ist {lot_status}, daher kann kein Teil davon umgelagert werden. Nur von einer verfügbaren Charge kann ein Teil abgetrennt und umgelagert werden.",
+  "documents.err_transfer_split_failed": "Ein Teil von {name} konnte nicht umgelagert werden: {error}",
   "documents.err_pay_link_unknown": "Dieser Zahlungslink funktioniert nicht. Er ist möglicherweise abgelaufen oder wurde ersetzt. Bitten Sie das Unternehmen, das ihn gesendet hat, um einen neuen Link.",
   "documents.err_pay_unavailable": "Onlinezahlung ist gerade nicht verfügbar. Wenden Sie sich an das Unternehmen, das diese Rechnung gesendet hat, um anders zu bezahlen.",
   "documents.err_pay_not_payable": "Diese Rechnung kann nicht online bezahlt werden, weil sie bereits bezahlt oder storniert ist. Wenden Sie sich an das Unternehmen, das sie gesendet hat, wenn Sie das für falsch halten.",

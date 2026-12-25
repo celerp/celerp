@@ -4748,6 +4748,8 @@
   "documents.err_transfer_only": "Solo un elenco di trasferimento può spostare giacenza tra ubicazioni.",
   "documents.err_transfer_destination": "Scegli l'ubicazione in cui spostare gli articoli.",
   "documents.err_transfer_qty_over": "{name}: questo trasferimento sposta {total}, ma in magazzino ce ne sono solo {live}. Riduci la quantità della riga.",
+  "documents.err_transfer_part_held": "{name} è {lot_status}, quindi non se ne può spostare una parte. Solo una parte di un lotto disponibile può essere separata e spostata.",
+  "documents.err_transfer_split_failed": "Non è stato possibile spostare una parte di {name}: {error}",
   "documents.err_pay_link_unknown": "Questo link di pagamento non funziona. Potrebbe essere scaduto o sostituito. Chiedi un nuovo link all'azienda che lo ha inviato.",
   "documents.err_pay_unavailable": "Il pagamento online non è disponibile ora. Contatta l'azienda che ha inviato questa fattura per pagare in altro modo.",
   "documents.err_pay_not_payable": "Questa fattura non si può pagare online perché è già pagata o è stata annullata. Contatta l'azienda che l'ha inviata se pensi che sia un errore.",

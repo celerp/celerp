@@ -4748,6 +4748,8 @@
   "documents.err_transfer_only": "Hanya daftar transfer yang bisa memindahkan stok antar lokasi.",
   "documents.err_transfer_destination": "Pilih lokasi tujuan pemindahan barang.",
   "documents.err_transfer_qty_over": "{name}: transfer ini memindahkan {total}, tetapi stok hanya {live}. Kurangi jumlah baris.",
+  "documents.err_transfer_part_held": "{name} berstatus {lot_status}, jadi sebagiannya tidak dapat dipindahkan. Hanya sebagian dari lot yang tersedia yang dapat dipisahkan dan dipindahkan.",
+  "documents.err_transfer_split_failed": "Sebagian dari {name} tidak dapat dipindahkan: {error}",
   "documents.err_pay_link_unknown": "Tautan pembayaran ini tidak berfungsi. Mungkin sudah kedaluwarsa atau diganti. Minta tautan baru ke bisnis yang mengirimnya.",
   "documents.err_pay_unavailable": "Pembayaran online sedang tidak tersedia. Hubungi bisnis yang mengirim faktur ini untuk membayar dengan cara lain.",
   "documents.err_pay_not_payable": "Faktur ini tidak bisa dibayar online karena sudah lunas atau dibatalkan. Hubungi bisnis yang mengirimnya jika menurut Anda ini keliru.",

@@ -55,3 +55,27 @@ async def test_an_available_lot_written_off_and_undone_is_available_again(sessio
     wo = await _write_off(client, auth, lot, 2)
     await _ok(client, auth, "POST", f"/lists/{wo}/undo-write-off")
     assert (await _state(session, auth, lot))["status"] == "available"
+
+
+async def test_an_expired_lot_the_books_do_not_hold_is_not_written_off(session, client, auth):
+    """Red statement: a lot expired with no value left on the books was written off, crediting its account."""
+    import uuid
+
+    from celerp.events.engine import emit_event
+
+    lot = await _available(client, auth, 30.0, 3)
+    # A lot that went to Expired without the books keeping it (as one did before Expire kept it).
+    await emit_event(session, company_id=auth["company_id"], entity_id=lot, entity_type="item",
+                     event_type="item.status.set", data={"new_status": "expired"}, actor_id=None,
+                     location_id=None, source="test", idempotency_key=str(uuid.uuid4()), metadata_={})
+    await session.commit()
+    assert not in_stock(await _state(session, auth, lot))
+    wo = (await _ok(client, auth, "POST", "/lists/writeoff", {"entity_ids": [lot]}))["id"]
+    await _ok(client, auth, "POST", f"/lists/{wo}/writeoff-line", {"item_id": lot, "qty_out": 3, "account": "6950"})
+
+    r = await client.post(f"/lists/{wo}/write-off", headers=auth["headers"])
+    assert r.status_code == 422, f"a lot the books do not hold was written off: {r.text}"
+    assert r.json()["detail"]["message_key"] == "documents.err_writeoff_item_gone"
+    await session.rollback()
+    assert (await _state(session, auth, lot))["status"] == "expired"
+    assert await _writeoff_entries(session, auth, wo) == []

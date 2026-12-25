@@ -16051,7 +16051,10 @@ async def write_off_stock(
     for l in intended:
         name = l.get("name") or l.get("sku") or l.get("item_id") or "item"
         item = locked.get(l.get("item_id"))
-        if item is None or item.entity_type != "item" or (item.state.get("status") or "available") not in WRITE_OFF_FROM:
+        # A WRITE_OFF_FROM status the books no longer carry (an expired lot that gave its value
+        # up) has nothing to write off: crediting its account would take value the books never held.
+        if (item is None or item.entity_type != "item" or not in_stock(item.state)
+                or (item.state.get("status") or "available") not in WRITE_OFF_FROM):
             raise HTTPException(status_code=422, detail=t("documents.err_writeoff_item_gone", name=name))
         live_by_item[item.entity_id] = float(item.state.get("quantity") or 0)
         unit_cost_by_item.setdefault(item.entity_id, round_basis(auto_je.lot_unit_cost(item.state), refuse=False))
@@ -16330,7 +16333,7 @@ async def move_transfer(
     unit cost, and moves the part; lines asking for more than the lot holds are refused. The line
     records what it moved, so the transfer stays finalized and moving it again moves the same goods."""
     from celerp.services.lot_origin import RETIRED
-    from celerp_inventory.routes import _kept, split_off_child
+    from celerp_inventory.routes import _kept, document_held, split_off_child
 
     await lock_company(session, company_id)  # before the list row lock (lock order)
     row = await _get_list_for_update(session, company_id, entity_id)
@@ -16372,10 +16375,26 @@ async def move_transfer(
         if goods == lot and lot in remaining and not l.get("moved_entity_id"):
             qty = remaining[lot] if l.get("quantity") is None else float(l["quantity"])
             if remaining[lot] - qty > 1e-9:
-                goods, _sku = await split_off_child(
-                    session, company_id=company_id, user_id=user.id, parent_proj=locked[lot],
-                    child_qty=qty, child_weight=l.get("weight"), child_pieces=l.get("pieces"), action="transfer",
-                )
+                # A part starts Available, so it may come only off goods the company holds on
+                # its books and no document holds: one of a sold, memo or reserved lot would be
+                # stock nobody owns or goods taken from the document behind its back.
+                state, name = locked[lot].state, locked[lot].state.get("sku") or lot
+                if not in_stock(state) or document_held(state):
+                    await session.rollback()  # an earlier line's move goes back with it
+                    raise HTTPException(status_code=409, detail=t(
+                        "documents.err_transfer_part_held", name=name, lot_status=state.get("status") or ""))
+                try:
+                    goods, _sku = await split_off_child(
+                        session, company_id=company_id, user_id=user.id, parent_proj=locked[lot],
+                        child_qty=qty, child_weight=l.get("weight"), child_pieces=l.get("pieces"),
+                        action="transfer",
+                    )
+                except ValueError as exc:
+                    # Measures that do not fit the lot (a weight unlike the quantity of a lot sold
+                    # by weight, pieces above the lot's) refuse the whole move.
+                    await session.rollback()
+                    raise HTTPException(status_code=409, detail=t(
+                        "documents.err_transfer_split_failed", name=name, error=str(exc)))
                 # A part starts Available (split_off_child); moving it changes where the goods are,
                 # not what they are, so a part of an expired or archived lot keeps that status and
                 # stays on the books as its lot does.

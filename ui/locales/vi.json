@@ -4748,6 +4748,8 @@
   "documents.err_transfer_only": "Chỉ danh sách chuyển kho mới có thể chuyển hàng giữa các địa điểm.",
   "documents.err_transfer_destination": "Hãy chọn địa điểm để chuyển các mặt hàng đến.",
   "documents.err_transfer_qty_over": "{name}: phiếu chuyển này chuyển {total}, nhưng chỉ còn {live} trong kho. Hãy giảm số lượng của dòng.",
+  "documents.err_transfer_part_held": "{name} đang ở trạng thái {lot_status}, nên không thể chuyển một phần. Chỉ có thể tách và chuyển một phần của lô còn sẵn có.",
+  "documents.err_transfer_split_failed": "Không thể chuyển một phần của {name}: {error}",
   "documents.err_pay_link_unknown": "Liên kết thanh toán này không dùng được. Có thể nó đã hết hạn hoặc bị thay thế. Hãy xin liên kết mới từ doanh nghiệp đã gửi.",
   "documents.err_pay_unavailable": "Hiện không thể thanh toán trực tuyến. Hãy liên hệ doanh nghiệp đã gửi hóa đơn này để thanh toán cách khác.",
   "documents.err_pay_not_payable": "Không thể thanh toán trực tuyến hóa đơn này vì đã được thanh toán hoặc đã bị hủy. Hãy liên hệ doanh nghiệp đã gửi nếu bạn cho rằng có nhầm lẫn.",
