@@ -4,6 +4,7 @@
 dashboard, the Expiring Items report and the expiring-stock notice agree."""
 from __future__ import annotations
 
+import uuid
 from datetime import timedelta
 
 import pytest
@@ -94,3 +95,35 @@ async def test_a_lot_past_its_date_is_listed_and_counted_under_expired(session, 
     await _write_off(client, auth, past, 5)
     assert past not in await listed("status=expired&")
     assert await counted() == before - 1, "the Expired card did not count the lot past its date"
+
+
+async def _memo(client, auth, lot: str, contact: str) -> str:
+    memo = (await _ok(client, auth, "POST", "/docs", {"doc_type": "memo", "contact_id": contact, "line_items": [
+        {"entity_id": lot, "name": "Lot", "quantity": 5, "unit_price": 15.0, "sell_by": "piece"}]}))["id"]
+    await _ok(client, auth, "POST", f"/docs/{memo}/finalize")
+    return memo
+
+
+@pytest.mark.asyncio
+async def test_a_lot_past_its_date_that_a_document_holds_stays_under_its_document(session, client, auth):
+    """Red statement: a past-dated lot out on memo or reserved was listed only under Expired, so it
+    left the memo and reserved tabs and the customer's memo holdings."""
+    from test_cost_restatement import _state
+
+    today = await company_today(session, auth["company_id"])
+    customer = f"contact:{uuid.uuid4().hex[:8]}"
+    out = await _lot(client, auth, today, -3, "Out")
+    memo = await _memo(client, auth, out, customer)
+    await _ok(client, auth, "POST", f"/docs/{memo}/fulfill-lines", {"line_entity_ids": [out]})
+    kept = await _lot(client, auth, today, -3, "Kept")
+    hold = await _memo(client, auth, kept, customer)
+    [line] = (await _state(session, auth, hold))["line_items"]
+    await _ok(client, auth, "POST", f"/docs/{hold}/reserve-lines", {"line_ids": [line["line_id"]], "new_status": "reserved"})
+
+    async def listed(query: str) -> dict[str, str]:
+        return {r["id"]: r["status"] for r in (await _ok(client, auth, "GET", f"/items?{query}&limit=500"))["items"]}
+
+    assert (await listed("status=memo_out")).get(out) == "memo_out", "the past-dated lot out on memo left the memo tab"
+    assert out in await listed(f"on_memo_to={customer}"), "the past-dated lot left the customer's memo holdings"
+    assert (await listed("status=reserved")).get(kept) == "reserved", "the past-dated reserved lot left the reserved tab"
+    assert {out, kept}.isdisjoint(await listed("status=expired")), "a lot a document holds was listed under Expired"

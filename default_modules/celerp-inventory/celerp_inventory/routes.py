@@ -1275,11 +1275,14 @@ async def query_items(
     result = await flatten_item_rows(session, company_id, rows)
     # A lot past its date is listed, filtered and counted as Expired (lot_expiry), the way the
     # dashboard and the Expiring Items report count it, so the Expired tab finds it to write off.
+    # A lot a document holds (document_held) stays listed under that document's status, since
+    # only the document settles it.
     today = await company_today(session, company_id)
     states = {r.entity_id: r.state for r in rows}
     for r in result:
-        standing = lot_expiry(states.get(r.get("id")), today)
-        if standing is not None and standing.expired:
+        state = states.get(r.get("id"))
+        standing = lot_expiry(state, today)
+        if standing is not None and standing.expired and not document_held(state):
             r["status"] = "expired"
 
     # Status filtering: default excludes hidden statuses; "all" shows every status but deleted; "archived" expands
