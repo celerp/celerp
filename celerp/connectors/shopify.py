@@ -669,6 +669,8 @@ def _order_record(node: dict) -> dict:
         "id": int(node["legacyResourceId"]), "name": node.get("name"),
         "financial_status": (node.get("displayFinancialStatus") or "pending").lower(),
         "currency": node.get("currencyCode"), "total_price": _money_amount(node.get("totalPriceSet")),
+        "total_outstanding": _money_amount(node.get("totalOutstandingSet")),
+        "refunds": [{"id": int(r["legacyResourceId"])} for r in node.get("refunds") or []],
         "created_at": node.get("createdAt"),
         "line_items": [{"title": li.get("title", ""), "quantity": li.get("quantity"),
                         "price": _money_amount(li.get("originalUnitPriceSet"))}
@@ -730,7 +732,9 @@ _PRODUCTS = _Connection("products", 4, "id legacyResourceId title updatedAt", (
                                         "inventoryItem { id tracked }"),
 ))
 _ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialStatus currencyCode createdAt "
-                                   "totalPriceSet { shopMoney { amount currencyCode } }", (
+                                   "totalPriceSet { shopMoney { amount currencyCode } } "
+                                   "totalOutstandingSet { shopMoney { amount currencyCode } } "
+                                   "refunds { legacyResourceId }", (
     _Nested("Order", "lineItems", 50, "title quantity originalUnitPriceSet { shopMoney { amount currencyCode } }"),
 ))
 _CUSTOMERS = _Connection("customers", 50, "id legacyResourceId firstName lastName "

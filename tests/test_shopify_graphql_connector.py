@@ -72,6 +72,10 @@ REST_ORDERS = [
     {"id": 5002, "name": "#1002", "financial_status": "pending", "currency": "EUR", "total_price": "25.00",
      "created_at": "2026-11-06T09:00:00+00:00",
      "line_items": [{"title": "Gift card", "quantity": 1, "price": "25.00"}]},
+    {"id": 5003, "name": "#1003", "financial_status": "partially_refunded", "currency": "USD",
+     "total_price": "60.00", "total_outstanding": "20.00", "created_at": "2026-11-07T09:00:00+00:00",
+     "refunds": [{"id": 8801}, {"id": 8802}],
+     "line_items": [{"title": "Linen shirt", "quantity": 1, "price": "60.00"}]},
 ]
 
 REST_CUSTOMERS = [
@@ -115,6 +119,11 @@ GQL_ORDERS = [
     {"id": _gid("Order", 5002), "legacyResourceId": "5002", "name": "#1002", "displayFinancialStatus": "PENDING",
      "currencyCode": "EUR", "createdAt": "2026-11-06T09:00:00Z", "totalPriceSet": _money("25.00", "EUR"),
      "lineItems": _conn([{"title": "Gift card", "quantity": 1, "originalUnitPriceSet": _money("25.00", "EUR")}])},
+    {"id": _gid("Order", 5003), "legacyResourceId": "5003", "name": "#1003",
+     "displayFinancialStatus": "PARTIALLY_REFUNDED", "currencyCode": "USD", "createdAt": "2026-11-07T09:00:00Z",
+     "totalPriceSet": _money("60.00"), "totalOutstandingSet": _money("20.00"),
+     "refunds": [{"legacyResourceId": "8801"}, {"legacyResourceId": "8802"}],
+     "lineItems": _conn([{"title": "Linen shirt", "quantity": 1, "originalUnitPriceSet": _money("60.00")}])},
 ]
 
 GQL_CUSTOMERS = [
@@ -217,6 +226,8 @@ def _order_view(o: dict) -> dict:
     """The fields the invoice import reads from an order (celerp_docs upsert_order_from_shopify)."""
     return {"id": str(o["id"]), "name": o.get("name"), "financial_status": o.get("financial_status", "pending"),
             "currency": o.get("currency"), "total_price": str(o.get("total_price")),
+            "total_outstanding": o.get("total_outstanding"),
+            "refunds": [str(r.get("id")) for r in o.get("refunds") or []],
             "line_items": [{"title": li.get("title", ""), "quantity": li.get("quantity"),
                             "price": str(li.get("price"))} for li in o.get("line_items", [])]}
 
@@ -289,6 +300,8 @@ async def test_graphql_orders_contacts_parity(ctx, monkeypatch):
     assert [_order_view(o) for o in orders_seen] == [_order_view(o) for o in REST_ORDERS]
     assert [_customer_view(c) for c in customers_seen] == [_customer_view(c) for c in REST_CUSTOMERS]
     assert any("orders" in q for _, q, _ in calls) and any("customers" in q for _, q, _ in calls)
+    # What the import reads of a partly paid or refunded order is asked of the store.
+    assert all("totalOutstandingSet" in q and "refunds" in q for _, q, _ in calls if "orders(" in q), calls
 
 
 def _stock_row(n: int, quantity: int, *, variant: int | None = None, sku: str | None = None) -> dict:
