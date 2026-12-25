@@ -840,16 +840,20 @@ def artifact_changed(artifact: Artifact) -> bool:
 
 
 def verify_unchanged(token: str, *, owner: ScanOwner) -> ScanSession:
-    """The scan, after checking its files are the ones that were scanned; a changed file
-    discards the scan. A size change is caught before any hashing."""
+    """The scan, after checking its files are the ones that were scanned; a changed or missing
+    file discards the scan, a file the disk does not answer for keeps it. A size change is caught
+    before any hashing."""
     directory = _directory(token)
     with _token_lock(directory):
         session = _read(token, directory, owner)
         for artifact in session.artifacts:
             try:
                 changed = artifact_changed(artifact)
-            except OSError as exc:
-                raise ScanStoreError(500, t(STORE_FAILED)) from exc
+            except FileNotFoundError as exc:  # its file is gone: the scan cannot be used
+                _discard(directory)
+                raise ScanStoreError(410, t(EXPIRED)) from exc
+            except OSError as exc:  # the disk did not answer the read: the scan is kept
+                raise ScanStoreError(503, t(NOT_READ)) from exc
             if changed:
                 _discard(directory)
                 raise ScanStoreError(409, t("migration.err_uploaded_file_changed_after_was_scanned"))

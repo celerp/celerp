@@ -682,6 +682,18 @@ def test_qbd_interrupt_during_read_is_not_a_refusal(tmp_path, monkeypatch):
         _read(tmp_path, QBW, SYNTHETIC_QBW)
 
 
+def test_qbd_running_out_of_memory_is_not_called_a_damaged_file(tmp_path, monkeypatch):
+    """Running short of memory while openqbw reads says nothing about the file: it is never refused
+    as a damaged QuickBooks Desktop file (whose way out, Verify Data, would not help)."""
+    rows = _serve(monkeypatch)
+
+    def short_of_memory(*args, **kwargs):
+        raise MemoryError
+    monkeypatch.setattr(rows, "rows", short_of_memory)
+    with pytest.raises(MemoryError):
+        _read(tmp_path, QBW, SYNTHETIC_QBW)
+
+
 @pytest.mark.asyncio
 async def test_qbd_openqbw_error_leaves_no_scan(client, migration_env, monkeypatch):
     """The refusal reaches the person scanning, and no scan is kept."""

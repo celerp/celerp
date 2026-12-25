@@ -371,6 +371,32 @@ async def test_reserved_scan_part_refused_past_the_cap_by_its_own_chunks(migrati
     assert sorted(p.name for p in (store._scans_root() / token / store._PARTS).iterdir()) == ["a.json"]
 
 
+async def test_a_scanned_file_the_disk_does_not_answer_for_is_not_read_and_a_missing_one_expires(migration_env, monkeypatch):
+    """Checking a scan's files before a run starts: a file the disk does not answer for is refused
+    as not read (try again, the scan kept), never as a failed save; a file that is gone expires
+    the scan."""
+    from celerp.services import migration_scan_store as store
+
+    owner = store.company_owner(uuid.uuid4(), uuid.uuid4())
+    token = (await store.create_scan(upload_parts(("books.fake", fake_bytes())), owner=owner)).token
+    directory = store._scans_root() / token
+
+    def disk_fails(*args, **kwargs):
+        raise OSError(5, "Input/output error")
+    with monkeypatch.context() as mp:
+        mp.setattr(store, "file_sha256", disk_fails)
+        with pytest.raises(store.ScanStoreError) as exc:
+            store.verify_unchanged(token, owner=owner)
+    assert (exc.value.status_code, exc.value.detail) == (503, t(store.NOT_READ))
+    assert store.verify_unchanged(token, owner=owner).token == token
+
+    artifact = store.load_scan(token, owner=owner).artifacts[0].path
+    artifact.unlink()
+    with pytest.raises(store.ScanStoreError) as exc:
+        store.verify_unchanged(token, owner=owner)
+    assert (exc.value.status_code, exc.value.detail) == (410, t(store.EXPIRED)) and not directory.exists()
+
+
 async def test_a_scan_whose_record_cannot_be_read_for_a_moment_is_kept(migration_env, monkeypatch):
     """A recorded scan whose record cannot be read from disk for a moment is kept: opening it is
     refused as not read (never as expired), the startup purge leaves it, and once the disk answers

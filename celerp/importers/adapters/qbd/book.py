@@ -129,12 +129,14 @@ def read_qbd(artifact: Artifact, currency: str | None) -> QbdBook:
 @contextmanager
 def _refusing() -> Iterator[None]:
     """Every call into openqbw passes here: its own refusal is shown with its reason, and anything
-    else it raises, a Rust panic included (pyo3's PanicException, a BaseException matched by its
+    else it raises but running out of memory, a Rust panic included (pyo3's PanicException, a BaseException matched by its
     name), refuses the file as a damaged QuickBooks Desktop file."""
     try:
         yield
     except openqbw.OpenQBWError as exc:
         raise ScanError(str(exc)) from exc
+    except MemoryError:  # the server ran short of memory: nothing says the file is damaged
+        raise
     except Exception as exc:
         raise ScanError(t(DAMAGED, source=SOURCE_NAME)) from exc
     except BaseException as exc:
