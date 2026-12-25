@@ -9634,6 +9634,6 @@
   "connectors.shopify_plan_needed": "การซิงค์ร้าน Shopify มาพร้อมแพ็กเกจ Inventory Sync ใน Low Stock Reorder หรือกับ Connect + AI อนุมัติ Inventory Sync ใน Low Stock Reorder จากหน้าผู้ดูแล Shopify ของคุณ แล้วใช้ ซิงก์เดี๋ยวนี้",
   "connectors.shopify_scopes_needed": "การซิงค์ร้าน Shopify ต้องได้รับสิทธิ์เข้าถึงที่ Connect ขอ เปิด Low Stock Reorder ในหน้าผู้ดูแล Shopify ของคุณ และอนุญาตให้ Connect ซิงค์ร้านของคุณ แล้วใช้ ซิงก์เดี๋ยวนี้",
   "connectors.shopify_reinstall_needed": "Low Stock Reorder ถูกถอนการติดตั้งจากร้าน Shopify นี้แล้ว ติดตั้งอีกครั้งจาก Shopify App Store แล้วร้านจะเชื่อมกับ Celerp นี้อีกครั้ง จากนั้นใช้ ซิงก์เดี๋ยวนี้",
-  "connectors.shopify_plan_moved": "แพ็กเกจของร้านนี้ย้ายไปยัง Celerp ที่ลงชื่อเข้าใช้บัญชีของคุณแล้ว ซิงค์ร้านจาก Celerp นั้น หรือลงชื่อเข้าใช้บัญชีของคุณที่นี่",
+  "connectors.shopify_plan_moved": "แพ็กเกจย้ายไปยัง Celerp ที่ลงชื่อเข้าใช้บัญชีของคุณแล้ว ซิงค์ร้านจาก Celerp นั้น หรือลงชื่อเข้าใช้บัญชีของคุณที่นี่",
   "connectors.fail_store_sync_refused": "Celerp Connect ยังไม่ได้ซิงค์ {service} สำหรับการเชื่อมต่อนี้ เปิดแผง {service} ในส่วนตัวเชื่อมต่อของการตั้งค่า เพื่อดูว่ายังขาดอะไร"
 }

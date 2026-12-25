@@ -9634,6 +9634,6 @@
   "connectors.shopify_plan_needed": "Shopify store sync comes with the Inventory Sync plan in Low Stock Reorder, or with Connect + AI. Approve Inventory Sync in Low Stock Reorder in your Shopify admin, then use Sync now.",
   "connectors.shopify_scopes_needed": "Shopify store sync needs the access Connect asks for. Open Low Stock Reorder in your Shopify admin and allow Connect to sync your store, then use Sync now.",
   "connectors.shopify_reinstall_needed": "Low Stock Reorder was uninstalled from this Shopify store. Install it again from the Shopify App Store and the store links back to this Celerp, then use Sync now.",
-  "connectors.shopify_plan_moved": "This store's plan moved to the Celerp that signed in to your account. Sync the store from that Celerp, or sign in to your account here.",
+  "connectors.shopify_plan_moved": "The plan moved to the Celerp that signed in to your account. Sync the store from that Celerp, or sign in to your account here.",
   "connectors.fail_store_sync_refused": "Celerp Connect isn't syncing {service} for this connection yet. Open the {service} panel under Connectors in Settings to see what it needs."
 }

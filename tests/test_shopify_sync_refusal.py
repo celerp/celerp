@@ -26,7 +26,7 @@ PLAN = {"code": "plan_needed", "message": PLAN_WORDS}
 SCOPES = {"code": "scopes_needed", "message": SCOPES_WORDS}
 REINSTALL = {"code": "reinstall_needed",
              "message": "Install Low Stock Reorder again from the Shopify App Store to sync this store"}
-MOVED = {"code": "plan_moved", "message": ("This store's plan moved to the Celerp that signed in to your account. "
+MOVED = {"code": "plan_moved", "message": ("The plan moved to the Celerp that signed in to your account. "
                                           "Sync from that Celerp, or sign in to your account here")}
 NEWER_WORDS = "A reason this Celerp does not know yet"
 NEWER = {"code": "a_newer_reason", "message": NEWER_WORDS}
@@ -109,7 +109,8 @@ def test_plan_and_scopes_words_name_the_next_step():
     reinstall = t("connectors.shopify_reinstall_needed", "en")
     assert "Install it again from the Shopify App Store" in reinstall
     moved = t("connectors.shopify_plan_moved", "en")
-    assert "moved to the Celerp that signed in to your account" in moved and "sign in" in moved
+    assert moved.startswith("The plan moved to the Celerp that signed in to your account")
+    assert "sign in" in moved
 
 
 def _relay() -> str:

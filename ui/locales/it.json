@@ -9634,6 +9634,6 @@
   "connectors.shopify_plan_needed": "La sincronizzazione dei negozi Shopify è inclusa nel piano Inventory Sync di Low Stock Reorder o in Connect + AI. Approva Inventory Sync in Low Stock Reorder dall'admin di Shopify, poi usa Sincronizza ora.",
   "connectors.shopify_scopes_needed": "La sincronizzazione dei negozi Shopify richiede l'accesso chiesto da Connect. Apri Low Stock Reorder nell'admin di Shopify e consenti a Connect di sincronizzare il tuo negozio, poi usa Sincronizza ora.",
   "connectors.shopify_reinstall_needed": "Low Stock Reorder è stato disinstallato da questo negozio Shopify. Installalo di nuovo dallo Shopify App Store e il negozio torna collegato a questo Celerp, poi usa Sincronizza ora.",
-  "connectors.shopify_plan_moved": "Il piano di questo negozio è passato al Celerp che ha effettuato l'accesso al tuo account. Sincronizza il negozio da quel Celerp, oppure accedi qui al tuo account.",
+  "connectors.shopify_plan_moved": "Il piano è passato al Celerp che ha effettuato l'accesso al tuo account. Sincronizza il negozio da quel Celerp, oppure accedi qui al tuo account.",
   "connectors.fail_store_sync_refused": "Celerp Connect non sincronizza ancora {service} per questa connessione. Apri il pannello {service} tra i connettori nelle Impostazioni per vedere cosa manca."
 }

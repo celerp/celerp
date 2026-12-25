@@ -9634,6 +9634,6 @@
   "connectors.shopify_plan_needed": "Sinkronisasi toko Shopify tersedia dengan paket Inventory Sync di Low Stock Reorder, atau dengan Connect + AI. Setujui Inventory Sync di Low Stock Reorder dari admin Shopify Anda, lalu gunakan Sinkronkan sekarang.",
   "connectors.shopify_scopes_needed": "Sinkronisasi toko Shopify memerlukan akses yang diminta Connect. Buka Low Stock Reorder di admin Shopify Anda dan izinkan Connect menyinkronkan toko Anda, lalu gunakan Sinkronkan sekarang.",
   "connectors.shopify_reinstall_needed": "Low Stock Reorder telah dicopot dari toko Shopify ini. Pasang lagi dari Shopify App Store dan toko akan tertaut kembali ke Celerp ini, lalu gunakan Sinkronkan sekarang.",
-  "connectors.shopify_plan_moved": "Paket toko ini telah pindah ke Celerp yang masuk ke akun Anda. Sinkronkan toko dari Celerp tersebut, atau masuk ke akun Anda di sini.",
+  "connectors.shopify_plan_moved": "Paket telah pindah ke Celerp yang masuk ke akun Anda. Sinkronkan toko dari Celerp tersebut, atau masuk ke akun Anda di sini.",
   "connectors.fail_store_sync_refused": "Celerp Connect belum menyinkronkan {service} untuk koneksi ini. Buka panel {service} di bagian Konektor pada Pengaturan untuk melihat apa yang dibutuhkan."
 }
