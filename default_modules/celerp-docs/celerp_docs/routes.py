@@ -16329,7 +16329,8 @@ async def move_transfer(
     below it splits that part off with the shared split primitive, which keeps the lot's expiry and
     unit cost, and moves the part; lines asking for more than the lot holds are refused. The line
     records what it moved, so the transfer stays finalized and moving it again moves the same goods."""
-    from celerp_inventory.routes import split_off_child
+    from celerp.services.lot_origin import RETIRED
+    from celerp_inventory.routes import _kept, split_off_child
 
     await lock_company(session, company_id)  # before the list row lock (lock order)
     row = await _get_list_for_update(session, company_id, entity_id)
@@ -16375,6 +16376,16 @@ async def move_transfer(
                     session, company_id=company_id, user_id=user.id, parent_proj=locked[lot],
                     child_qty=qty, child_weight=l.get("weight"), child_pieces=l.get("pieces"), action="transfer",
                 )
+                # A part starts Available (split_off_child); moving it changes where the goods are,
+                # not what they are, so a part of an expired or archived lot keeps that status and
+                # stays on the books as its lot does.
+                if (status := locked[lot].state.get("status")) in RETIRED:
+                    await emit_event(
+                        session, company_id=company_id, entity_id=goods, entity_type="item",
+                        event_type="item.status.set", data={"new_status": status, **_kept(status)},
+                        actor_id=user.id, location_id=None, source="transfer",
+                        idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
+                    )
             remaining[lot] = round(remaining[lot] - qty, 10)
         await emit_event(
             session, company_id=company_id, entity_id=goods, entity_type="item",

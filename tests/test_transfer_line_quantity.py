@@ -99,3 +99,19 @@ async def test_a_line_for_the_whole_lot_moves_the_lot_itself(session, client, au
     assert (moved["quantity"], moved["location_id"]) == (5, there)
     [line] = (await _state(session, auth, tr))["line_items"]
     assert line["moved_entity_id"] == lot
+
+
+async def test_part_of_an_expired_lot_arrives_expired_and_still_on_the_books(session, client, auth):
+    """Red statement: the part moved off an expired lot arrived Available."""
+    from celerp.services.lot_origin import ON_BOOKS_FIELD
+
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 50, here)
+    await _ok(client, auth, "POST", f"/items/{lot}/expire")
+    tr = await _transfer(client, auth, lot, 1)
+
+    assert (await _move(client, auth, tr, there)).status_code == 200
+    [line] = (await _state(session, auth, tr))["line_items"]
+    parent, part = await _state(session, auth, lot), await _state(session, auth, line["moved_entity_id"])
+    assert (part["status"], part["location_id"]) == ("expired", there), "the part moved off an expired lot arrived Available"
+    assert part.get(ON_BOOKS_FIELD) == parent.get(ON_BOOKS_FIELD) is True
