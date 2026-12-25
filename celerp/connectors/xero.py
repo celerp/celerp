@@ -223,7 +223,7 @@ class XeroConnector(ConnectorBase):
 
     # -- Internal helpers ------------------------------------------------------
 
-    async def _paginate(
+    async def _read(
         self,
         ctx: ConnectorContext,
         path: str,
@@ -248,19 +248,19 @@ class XeroConnector(ConnectorBase):
         early on does not keep every later read from settling."""
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
             if not paginated:
-                return await self._pages(client, path, key, since, where, paginated=False)
+                return await self._paginate(client, path, key, since, where, paginated=False)
             id_field = RECORD_IDS[key]
             began: datetime | None = None
             held: set[str] | None = None
             for _ in range(_READS):
                 before, began = began, datetime.now(timezone.utc) - _CLOCK_MARGIN
-                rows = await self._pages(client, path, key, since, where)
+                rows = await self._paginate(client, path, key, since, where)
                 records = {row[id_field]: row for row in rows}
                 whole = len(rows) < _PAGE_SIZE or (held is not None and held <= records.keys())
                 held = set(records)
                 if not whole:
                     continue
-                closing = await self._pages(client, path, key, before or began, where)
+                closing = await self._paginate(client, path, key, before or began, where)
                 if len(closing) < _PAGE_SIZE and all(
                         records.setdefault(row[id_field], row) == row for row in closing):
                     return list(records.values())
@@ -268,7 +268,7 @@ class XeroConnector(ConnectorBase):
 
         raise XeroReadUnsettled(t("connectors.xero_read_unsettled"))
 
-    async def _pages(self, client, path: str, key: str, since: datetime | None, where: str | None,
+    async def _paginate(self, client, path: str, key: str, since: datetime | None, where: str | None,
                      paginated: bool = True) -> list[dict[str, Any]]:
         """Every page of one read of *path*, modified since *since* when given."""
         headers = _headers()
@@ -309,7 +309,7 @@ class XeroConnector(ConnectorBase):
         processed: set[str] = set()
 
         try:
-            items = await self._paginate(ctx, "/Items", "Items", since=since, paginated=False)
+            items = await self._read(ctx, "/Items", "Items", since=since, paginated=False)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"Xero API error: {exc}"]
             return result
@@ -377,7 +377,7 @@ class XeroConnector(ConnectorBase):
         processed: set[str] = set()
 
         try:
-            invoices = await self._paginate(ctx, "/Invoices", "Invoices", since=since,
+            invoices = await self._read(ctx, "/Invoices", "Invoices", since=since,
                                             where=_from_date(orders_from))
         except httpx.HTTPStatusError as exc:
             result.errors = [f"Xero API error: {exc}"]
@@ -416,7 +416,7 @@ class XeroConnector(ConnectorBase):
         return result
 
     async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct]:
-        items = await self._paginate(ctx, "/Items", "Items", paginated=False)
+        items = await self._read(ctx, "/Items", "Items", paginated=False)
         return [RemoteProduct(
             key=str(i["ItemID"]), product_id=str(i["ItemID"]), variation_id=None,
             sku=(i.get("Code") or "").strip(), name=i.get("Name") or "",
@@ -426,7 +426,7 @@ class XeroConnector(ConnectorBase):
         ) for i in items]
 
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
-        invoices = await self._paginate(ctx, "/Invoices", "Invoices", where=_from_date(orders_from))
+        invoices = await self._read(ctx, "/Invoices", "Invoices", where=_from_date(orders_from))
         return [RemoteOrder(
             id=str(inv["InvoiceID"]), number=str(inv.get("InvoiceNumber") or inv["InvoiceID"]),
             status=str(inv.get("Status") or "").lower(),
@@ -443,7 +443,7 @@ class XeroConnector(ConnectorBase):
         errors: list[str] = []
 
         try:
-            contacts = await self._paginate(ctx, "/Contacts", "Contacts", since=since)
+            contacts = await self._read(ctx, "/Contacts", "Contacts", since=since)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"Xero API error: {exc}"]
             return result

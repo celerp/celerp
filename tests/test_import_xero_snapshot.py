@@ -3929,7 +3929,7 @@ async def test_xero_items_imported_from_a_snapshot_are_the_product_syncs_own(
         assert (path, key) == ("/Items", "Items")
         return xero_items
 
-    monkeypatch.setattr(XeroConnector, "_paginate", items)
+    monkeypatch.setattr(XeroConnector, "_read", items)
     before = await skus()
     assert {i["Code"] for i in xero_items} <= set(before)
     result = await XeroConnector().sync_products(

@@ -475,6 +475,10 @@ class Backup:
         self.modules = frozenset(modules)
         self.longest = 0
 
+    def hold(self, size: int) -> None:
+        """Counts `size` bytes more held from this backup against the read's one budget."""
+        self.holding.hold(size)
+
     def decodable(self, text: str) -> str:
         """`text`, JSON, once decoding it (json_size) fits the budget (fits)."""
         self.holding.fits(json_size(text))
@@ -483,7 +487,7 @@ class Backup:
     def hold_text(self, *parts: str, sep: str = "") -> None:
         """Counts a string built per record from values the backup holds, `parts` joined by `sep`,
         before it is built, so building it never takes more than the budget allows."""
-        self.holding.hold(TEXT_COPIES * text_size(parts, sep))
+        self.hold(TEXT_COPIES * text_size(parts, sep))
 
     def held_text(self, *parts: str, sep: str = "") -> str:
         """`parts` joined by `sep`, a string built per record from values the backup holds,

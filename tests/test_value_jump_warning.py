@@ -311,7 +311,7 @@ def _accounting_sync(connector: str, ctx, product: dict, cost: float, attention=
             "UnitPrice": 50, "PurchaseCost": cost}]))
         sync = quickbooks.QuickBooksConnector().sync_products
     else:
-        read = mock.object(xero.XeroConnector, "_paginate", AsyncMock(return_value=[{
+        read = mock.object(xero.XeroConnector, "_read", AsyncMock(return_value=[{
             "ItemID": product["id"], "Code": product["sku"], "Name": product["name"],
             "SalesDetails": {"UnitPrice": 50}, "PurchaseDetails": {"UnitPrice": cost}}]))
         sync = xero.XeroConnector().sync_products

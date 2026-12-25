@@ -375,9 +375,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
     lines = sorted(lines, key=sort_keys.get(sort, sort_keys["outstanding"]), reverse=(sort_dir == "desc"))
 
     def _th(label_txt: str, key: str) -> FT:
-        nd = "asc" if (sort == key and sort_dir == "desc") else "desc"
-        marker = " ▲" if (sort == key and sort_dir == "asc") else (" ▼" if sort == key else "")
-        return Th(A(f"{label_txt}{marker}", href=f"?sort={key}&dir={nd}", cls="sort-link"))
+        return _sort_header(label_txt, key, sort, sort_dir, {})
 
     def _row(l: dict) -> FT:
         cid = _get_contact_id(l)
@@ -538,6 +536,14 @@ def _summary_bar(data: dict, currency: str | None, group_by: str, show_margin: b
     return Div(*kpis, cls="report-summary-bar")
 
 
+def _sort_header(label_txt: str, key: str, sort: str, sort_dir: str, carried: dict) -> FT:
+    """A report column header that sorts by ``key``, toggling the direction when it is the active
+    sort; its link keeps the ``carried`` filters."""
+    nd = "asc" if (sort == key and sort_dir == "desc") else "desc"
+    marker = " ▲" if (sort == key and sort_dir == "asc") else (" ▼" if sort == key else "")
+    return Th(A(f"{label_txt}{marker}", href="?" + urlencode({**carried, "sort": key, "dir": nd}), cls="sort-link"))
+
+
 def _sales_view_columns(group_by: str, is_purchases: bool = False, show_margin: bool = True) -> list[tuple[str, str, str]]:
     """Return list of (header, key, css_class) for the report table columns."""
     def _strip(cols: list) -> list:
@@ -635,9 +641,7 @@ def _sales_view(data: dict, carried: dict, sort: str = "amount", sort_dir: str =
     lines = sorted(lines, key=sort_key_map.get(sort, sort_key_map["amount"]), reverse=(sort_dir == "desc"))
 
     def _th(label_txt: str, key: str) -> FT:
-        nd = "asc" if (sort == key and sort_dir == "desc") else "desc"
-        marker = " ▲" if (sort == key and sort_dir == "asc") else (" ▼" if sort == key else "")
-        return Th(A(f"{label_txt}{marker}", href="?" + urlencode({**carried, "sort": key, "dir": nd}), cls="sort-link"))
+        return _sort_header(label_txt, key, sort, sort_dir, carried)
 
     def _cell(l: dict, key: str, css: str) -> FT:
         val = l.get(key)

@@ -432,7 +432,7 @@ _ORDER_DATE_FILTERS = {
                     lambda sql, args, kw: (kw["params"]["after"], kw["params"]["dates_are_gmt"])),
     "shopify": ("celerp.connectors.shopify.ShopifyConnector._paginate",
                 lambda sql, args, kw: kw["params"]["created_at_min"]),
-    "xero": ("celerp.connectors.xero.XeroConnector._paginate", lambda sql, args, kw: kw["where"]),
+    "xero": ("celerp.connectors.xero.XeroConnector._read", lambda sql, args, kw: kw["where"]),
     "quickbooks": ("celerp.connectors.quickbooks._query",
                    lambda sql, args, kw: re.search(r"TxnDate >= '[^']*'", sql).group()),
     # Stripe's invoice list (its other lists, credit notes and payments, read no preview).
@@ -535,7 +535,7 @@ async def test_a_xero_preview_whose_records_never_settle_names_why(store_owner, 
     async def busy(self, client, path, key, since, where, paginated=True):  # A saved before every request
         return [{"InvoiceID": "A", "UpdatedDateUTC": f"v{next(versions)}"}]
 
-    monkeypatch.setattr(XeroConnector, "_pages", busy)
+    monkeypatch.setattr(XeroConnector, "_paginate", busy)
     r = await store_owner.api.get("/connectors/xero/first-sync/preview",
                                   headers={"Authorization": f"Bearer {store_owner.tok}"})
     assert r.status_code == 502, (r.status_code, r.text[:300])
