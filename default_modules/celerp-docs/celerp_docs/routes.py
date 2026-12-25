@@ -16322,15 +16322,21 @@ class ListMoveBody(BaseModel):
     to_location_id: str
 
 
-@lists_router.post("/{entity_id}/move", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Move every item on a finalized transfer list to its destination location.")
+@lists_router.post("/{entity_id}/move", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Move the quantity on each line of a finalized transfer list to its destination location.")
 async def move_transfer(
     entity_id: str, payload: ListMoveBody,
     company_id=Depends(get_current_company_id), _: None = require_permission("edit_documents"), user=Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Transfer action: relocate every item on a finalized transfer to one location, by emitting the
-    inventory `item.transferred` event per line (stock is owned by inventory; docs only emits the
-    event). Repeatable — the transfer stays finalized so it can be moved again."""
+    """Transfer action: relocate what each line of a finalized transfer states to one location, by
+    emitting the inventory `item.transferred` event per line (stock is owned by inventory; docs only
+    emits the event). A line for the whole lot (or naming no quantity) moves the lot itself; a line
+    below it splits that part off with the shared split primitive, which keeps the lot's expiry and
+    unit cost, and moves the part; lines asking for more than the lot holds are refused. The line
+    records what it moved, so the transfer stays finalized and moving it again moves the same goods."""
+    from celerp_inventory.routes import split_off_child
+
+    await lock_company(session, company_id)  # before the list row lock (lock order)
     row = await _get_list_for_update(session, company_id, entity_id)
     if (row.state.get("list_type") or "") != "transfer":
         raise HTTPException(status_code=409, detail=t("documents.err_transfer_only"))
@@ -16338,20 +16344,53 @@ async def move_transfer(
         raise HTTPException(status_code=409, detail=t("documents.err_issue_transfer_before_moving_its_items"))
     if not payload.to_location_id:
         raise HTTPException(status_code=422, detail=t("documents.err_transfer_destination"))
-    moved = 0
-    for l in (row.state.get("line_items") or []):
+    lines = [dict(l) for l in (row.state.get("line_items") or [])]
+    # Lines not moved yet take their quantity from the lot, read locked (entity_id order, as the
+    # write-off does); their sum per lot is checked against what it holds before anything moves.
+    first = [l for l in lines if not l.get("moved_entity_id") and (l.get("item_id") or l.get("entity_id"))]
+    want = sorted({l.get("item_id") or l.get("entity_id") for l in first})
+    locked: dict[str, Projection] = {
+        p.entity_id: p for p in (await session.execute(
+            select(Projection).where(Projection.company_id == company_id, Projection.entity_id.in_(want))
+            .order_by(Projection.entity_id).with_for_update().execution_options(populate_existing=True)
+        )).scalars().all()
+    } if want else {}
+    remaining = {eid: float(p.state.get("quantity") or 0) for eid, p in locked.items()}
+    asked: dict[str, float] = {}
+    for l in first:
         item_id = l.get("item_id") or l.get("entity_id")
-        if not item_id:
+        if item_id in remaining:
+            qty = l.get("quantity")
+            asked[item_id] = round(asked.get(item_id, 0.0) + (remaining[item_id] if qty is None else float(qty)), 10)
+    for item_id, total in asked.items():
+        if total > remaining[item_id] + 1e-9:
+            name = locked[item_id].state.get("sku") or item_id
+            raise HTTPException(status_code=422, detail=t(
+                "documents.err_transfer_qty_over", name=name, total=f"{total:g}", live=f"{remaining[item_id]:g}"))
+    moved = 0
+    for l in lines:
+        lot = l.get("item_id") or l.get("entity_id")
+        goods = l.get("moved_entity_id") or lot
+        if not goods:
             continue
+        if goods == lot and lot in remaining and not l.get("moved_entity_id"):
+            qty = remaining[lot] if l.get("quantity") is None else float(l["quantity"])
+            if remaining[lot] - qty > 1e-9:
+                goods, _sku = await split_off_child(
+                    session, company_id=company_id, user_id=user.id, parent_proj=locked[lot],
+                    child_qty=qty, child_weight=l.get("weight"), child_pieces=l.get("pieces"), action="transfer",
+                )
+            remaining[lot] = round(remaining[lot] - qty, 10)
         await emit_event(
-            session, company_id=company_id, entity_id=item_id, entity_type="item",
+            session, company_id=company_id, entity_id=goods, entity_type="item",
             event_type="item.transferred", data={"to_location_id": str(payload.to_location_id)},
             actor_id=user.id, location_id=payload.to_location_id, source="transfer",
             idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
         )
+        l["moved_entity_id"] = goods
         moved += 1
     await _set_list_fields(session, company_id, entity_id, user,
-                           {"moved_to_location_id": payload.to_location_id,
+                           {"line_items": lines, "moved_to_location_id": payload.to_location_id,
                             "moved_at": datetime.now(timezone.utc).isoformat()})
     await session.commit()
     return {"moved": moved, "to_location_id": payload.to_location_id}

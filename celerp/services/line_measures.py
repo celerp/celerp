@@ -111,6 +111,7 @@ _SPLIT_ACTIONS = {
     "take_back": refusal("lots.split_action.take_back", "take back"),
     "write_off": refusal("lots.split_action.write_off", "write off"),
     "invoice": refusal("lots.split_action.invoice", "invoice"),
+    "transfer": refusal("lots.split_action.transfer", "move"),
 }
 
 
