@@ -1,4 +1,4 @@
-"""A test whose measured CI time is past two thirds of the suite's 30s per-test cap carries its
+"""A test whose measured CI time is past two thirds of the unit suite's per-test cap carries its
 own timeout mark. The runners swing by a third from run to run, so such a test would otherwise
 be killed mid-teardown on a slow runner and leave its worker's database to the next test."""
 import ast
@@ -7,7 +7,8 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SUITE_CAP_S = int(re.search(r"--timeout=(\d+)", (ROOT / ".github/workflows/ci.yml").read_text()).group(1))
+# The unit suite's cap is the one its pytest options set (the integration and browser jobs set their own).
+SUITE_CAP_S = int(re.search(r"^addopts = .*--timeout=(\d+)", (ROOT / "pyproject.toml").read_text(), re.M).group(1))
 
 
 def _has_timeout(nodes) -> bool:
@@ -35,6 +36,7 @@ def test_every_test_slower_than_two_thirds_of_the_cap_carries_its_own_timeout():
     unmarked = sorted({
         test_id.split("[")[0] for test_id, seconds in durations.items()
         if seconds > SUITE_CAP_S * 2 / 3 and (ROOT / test_id.split("::")[0]).is_file()
+        and not test_id.startswith("tests/test_browser/")  # the browser job sets its own cap
         and not _marked(ROOT / test_id.split("::")[0], test_id.split("[")[0].split("::")[1:])
     })
     assert unmarked == []

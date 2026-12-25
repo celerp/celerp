@@ -29,7 +29,6 @@ import sys
 import tempfile
 import threading
 import uuid
-import zipfile
 from datetime import date, datetime, timedelta, timezone
 from functools import cache
 from pathlib import Path
@@ -237,13 +236,11 @@ _SUBSCRIBED: dict[str, str | None] = {
 
 
 @cache
-def _sage50_set() -> Path:
-    from fixtures.sage50_export import build
+def _sage50_books() -> Path:
+    from fixtures.sage50_ptb import build
 
-    path = Path(tempfile.mkdtemp()) / "sage50.zip"
-    with zipfile.ZipFile(path, "w") as zf:
-        for name, data in build.files(build.simulate()).items():
-            zf.writestr(name, data)
+    path = Path(tempfile.mkdtemp()) / "Books.ptb"
+    path.write_bytes(build.ptb())
     return path
 
 
@@ -360,7 +357,7 @@ def _older_proposals():
 # A step whose state the capture company does not reach alone is taken inside its own seam:
 # - core.imports#5: the sample books leave nothing to decide, so they go from coverage straight
 #   to review; the question a file can leave open is taken with the sample swapped for a Sage 50
-#   export set, which asks the currency its books are kept in.
+#   backup (.ptb), which asks the currency its books are kept in.
 # - connect-store#4: a store's first sync preview reads the store, which is given a few products
 #   and orders through the seams tests/test_first_sync_preview_receipt.py uses.
 # - review-proposals#3 and #4: a change that can be tried again, and proposals past the first page.
@@ -372,7 +369,7 @@ def _catalog_answers():
 
 _STEP_STATE = {
     **{f"core.modules#{n}": _catalog_answers for n in (1, 2, 3)},
-    "core.imports#5": lambda: patch("celerp.importers.sample.SAMPLE_ARTIFACT", _sage50_set()),
+    "core.imports#5": lambda: patch("celerp.importers.sample.SAMPLE_ARTIFACT", _sage50_books()),
     "connectors.connect-store#4": _store_reads,
     "ai.review-proposals#3": _answer_never_came,
     "ai.review-proposals#4": _older_proposals,

@@ -17,12 +17,12 @@ receipts, and restated transforms that book their restatement.
 from __future__ import annotations
 
 import ast
-import pathlib
 import uuid
 from decimal import Decimal
 
 import pytest
 
+from shipped_sources import shipped_sources
 from stock_books import assert_settled
 from test_cost_restatement import _item, _state
 from test_landed_cost_pools import _b, _cost, _inv, _po_into, _post, _received, _sell
@@ -32,7 +32,6 @@ from test_receipt_accounting import _OPENING, _doc, _finalize, _receive, _return
 _VAT = {"doc_taxes": [{"code": "VAT", "rate": 7.0, "order": 1, "is_compound": False, "label": "VAT"}]}
 _ORDERS = pytest.mark.parametrize("from_order", [False, True], ids=["bill_first", "order_first"])
 LEGS = ("1130-OB", "1130-P", "1130-FRT", "1150", "2110", "4300", "5100", "6970")
-_ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 def _goods(price: float, qty: float) -> dict:
@@ -162,13 +161,13 @@ def _callers(*targets: str) -> dict[tuple[str, str], set[str]]:
     """Every production function calling one of ``targets``: (module path, function) -> the
     names it calls."""
     out = {}
-    for path in [*_ROOT.glob("celerp/**/*.py"), *_ROOT.glob("default_modules/*/celerp_*/**/*.py")]:
+    for rel, path in shipped_sources():
         tree = ast.parse(path.read_text())
         for fn in ast.walk(tree):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 called = _calls(fn)
                 if called & set(targets):
-                    out[(str(path.relative_to(_ROOT)), fn.name)] = called
+                    out[(rel, fn.name)] = called
     return out
 
 
@@ -179,14 +178,18 @@ _DOCS = "default_modules/celerp-docs/celerp_docs/routes.py"
 # value that leaves reaches the books. "value_moved": it posts value_moved itself.
 # "value_boundary": the quantity event is booked by lot_origin.value_boundary, which posts
 # value_moved. "lot_to_lot": the carve moves cost between lots on one account and posts
-# nothing; what each part carries is checked by its own callers below. "wip_to_lot": a run's
-# work in progress divides by quantity into a new lot, posted from work in progress to the lot's
-# account by the run's own entry (op.post).
+# nothing; what each part carries is checked by its own callers below. "reader": it only reads
+# the division carve_cost makes (to check a recorded split, or to divide a cost correction as
+# the split divided the cost) and carves nothing. "wip_to_lot": a run's work in progress
+# divides by quantity into a new lot, posted from work in progress to the lot's account by
+# the run's own entry (op.post).
 _CARVERS = {
     (f"{_INV}/services.py", "cost_kept"): "helper",
     (f"{_INV}/services.py", "adjust_item_quantity"): "value_boundary",
     (f"{_INV}/routes.py", "split_item"): "lot_to_lot",
     (f"{_INV}/routes.py", "split_off_child"): "lot_to_lot",
+    (f"{_INV}/services.py", "_split_parts"): "reader",
+    (f"{_INV}/services.py", "_restatement"): "reader",
     (_DOCS, "_freight_since_receipt"): "lot_to_lot",
     (_DOCS, "share"): "lot_to_lot",
     (_DOCS, "adjust_audit_record"): "value_moved",

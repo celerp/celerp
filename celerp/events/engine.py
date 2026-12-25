@@ -260,7 +260,7 @@ class ConnectorIdentityConflict(Exception):
     """A platform record resolves to two different Celerp records."""
 
 
-async def _connector_entity_id(
+async def connector_entity_id(
     session, company_id, entity_type: str, idem_key: str,
     external_identity: tuple[str, str] | None = None,
 ) -> tuple[str | None, bool]:
@@ -337,7 +337,7 @@ async def connector_upsert(
     import hashlib
     import json as _json
 
-    existing_id, external_only = await _connector_entity_id(
+    existing_id, external_only = await connector_entity_id(
         session, company_id, entity_type, idem_key, external_identity
     )
     if external_only:
@@ -685,6 +685,7 @@ async def _item_applied(session, entry: LedgerEntry, transition, held_lot_carve:
         book_draft_boundary,
         book_value_change,
         draft_boundary,
+        refuse_value_jump,
         units_leaving,
         value_boundary,
     )
@@ -700,6 +701,7 @@ async def _item_applied(session, entry: LedgerEntry, transition, held_lot_carve:
         await resolve_handler(handler)(session=session, entry=entry, transition=transition)
     await _refuse_out_of_category_attributes(session, entry, transition)
     await _refuse_held_lot_change(session, entry, transition, held_lot_carve)
+    refuse_value_jump(entry, transition)
     if units_leaving(transition.before, transition.after) > 1e-9:
         from celerp.services.auto_je import recognized_cogs, refuse_stranding_set_aside
 

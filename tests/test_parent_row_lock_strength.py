@@ -16,6 +16,8 @@ KEY_LOCKS = {
         "a commit's notice writes update or remove the notices it locks",
     "celerp/routers/companies.py delete_location locations":
         "removes the location, after an import placing items there commits",
+    "celerp/services/migrations.py discard companies":
+        "removes the staged company, after a Xero read being started for it is written",
     "celerp/services/migrations.py discard migration_runs":
         "removes the staged company's runs, this one included",
     "celerp/services/company_lock.py lock_company_for_deletion companies":

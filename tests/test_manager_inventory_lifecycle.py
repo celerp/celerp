@@ -349,6 +349,7 @@ async def test_manager_source_oracle_independent_of_manifest_decode(real_engine,
     widgets worth 45.00 the source lines give, and the run is refused at reconciliation."""
     from celerp.importers.adapters.manager_io import book as book_module
     from celerp.importers.adapters.manager_io import mappings
+    from celerp.services import migrations
     from test_migration_e2e import migrate
 
     dn1 = ref("DN1")
@@ -379,9 +380,10 @@ async def test_manager_source_oracle_independent_of_manifest_decode(real_engine,
 
     run, _ = await migrate(real_engine, INVENTORY.read_bytes(), "lifecycle.manager", {"mode": "full_history"},
                            monkeypatch, tmp_path)
-    # Exact source-to-target mismatches remain visible but require explicit review;
-    # no mismatched import is activated automatically.
-    assert run.status == "ready_to_finalize"
+    # A measured stock difference fails the run; it cannot be finished on review and the
+    # staged company is never activated.
+    assert run.status == "failed" and not migrations.reviewable_differences(run.reconciliation)
+    assert run.error_summary["message_key"] == "migration.err_differences_not_exact"
     from celerp.models.company import Company
     from migration_support import maker
     async with maker(real_engine)() as s:

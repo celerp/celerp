@@ -2839,12 +2839,12 @@ async def _post_po_receipt(session, *, company_id, user_id, po_id: str, receipt_
 
 
 # JE id suffix of an imported document's own entry.
-_IMPORTED_DOC_SUFFIX = {"invoice": "fin", "credit_note": "fin", "bill": "bill", "debit_note": "dn"}
+_IMPORTED_DOC_SUFFIX = {"invoice": "fin", "credit_note": "fin", "bill": "bill", "debit_note": "fin"}
 
 
 async def create_for_imported_document(
     session, *, company_id, user_id, doc_id: str, doc_type: str, contact_id: str | None,
-    party_account: str, entries: list[dict], ts: str | None, suffix: str | None = None,
+    party_account: str, entries: list[dict], ts: str | None,
     cogs_allocations: dict | None = None,
 ) -> None:
     """Post the entry an imported document carries in its source books.
@@ -2853,22 +2853,20 @@ async def create_for_imported_document(
     already in base currency; `party_account`, the customer or supplier control account
     the source kept the document's balance on, takes the balancing line, named for the
     contact. The entry takes the id and keys of the
-    document's normal recognition entry (`:fin` for the sales side, `:bill` for the
-    purchase side), so a document can carry exactly one of the two. No cost of sales
+    document's normal recognition entry (`:fin` for an invoice or a note, `:bill` for a
+    bill), so a document can carry exactly one of the two. No cost of sales
     is computed: the source's own postings are the whole effect, and
     `cogs_allocations`, the per-line snapshot of the cost of sales those postings
     book, lets later deliveries, returns and cost corrections true it up as on an
-    invoice finalized in Celerp. A debit note has
-    no Celerp document: it posts on the bill it notes, `doc_id`, under its own
-    `suffix`.
+    invoice finalized in Celerp.
     """
-    suffix = suffix or _IMPORTED_DOC_SUFFIX[doc_type]
+    suffix = _IMPORTED_DOC_SUFFIX[doc_type]
     gap = money_total(e.get("debit") for e in entries) - money_total(e.get("credit") for e in entries)
     party = {"account": party_account, "debit": max(-gap, _Dec(0)),
              "credit": max(gap, _Dec(0))}
     if contact_id:
         party["contact"] = contact_id
-    je_type = {"fin": "invoice.finalized", "bill": "po.converted_to_bill:0"}.get(suffix, f"imported.{suffix}")
+    je_type = {"fin": "invoice.finalized", "bill": "po.converted_to_bill:0"}[suffix]
     await _emit_auto_posted_je(
         session,
         company_id=company_id,
@@ -3508,18 +3506,27 @@ async def _sum_lines(session, company_id, prefix: str, settings: dict, sides: di
     return out
 
 
-async def lot_restatements(session, company_id, lot_id: str) -> tuple[dict[str, _Dec], dict[str, _Dec]]:
-    """What corrections to a lot's cost booked while it was on hand (lot_origin.book_value_change),
-    per account they were booked on: the increases, booked to stock gains, and the decreases,
-    booked to stock shrinkage."""
+# What a lot's value changes booked while it was on hand put on each role and account: an increase
+# credits stock gains, a decrease debits stock shrinkage, and a correction to what the stock cost
+# credits or debits retained earnings (lot_origin.book_value_change).
+_RESTATED_SIDES = ((R.STOCK_GAIN, "credit", True), (R.STOCK_SHRINKAGE, "debit", False),
+                   (R.RETAINED_EARNINGS, "credit", True), (R.RETAINED_EARNINGS, "debit", False))
+
+
+async def lot_restatements(session, company_id, lot_id: str) -> tuple[dict[tuple[AccountRole, str], _Dec],
+                                                                       dict[tuple[AccountRole, str], _Dec]]:
+    """What changes in a lot's value booked while it was on hand (_RESTATED_SIDES), per role and
+    account they were booked on: the increases and the decreases."""
     settings = await current_settings(session, company_id)
-    raised: dict[str, _Dec] = {}
-    lowered: dict[str, _Dec] = {}
+    raised: dict[tuple[AccountRole, str], _Dec] = {}
+    lowered: dict[tuple[AccountRole, str], _Dec] = {}
     for e in entry_lines(await _doc_auto_jes(session, company_id, lot_id, "value-changed:", posted=True)):
         code, roles, _ = _net_key(settings, e)
-        for role, amount, booked in ((R.STOCK_GAIN, e.get("credit"), raised), (R.STOCK_SHRINKAGE, e.get("debit"), lowered)):
-            if str(role) in roles and to_decimal(amount or 0):
-                booked[code] = money_total((booked.get(code, _Dec(0)), to_decimal(amount)))
+        for role, side, up in _RESTATED_SIDES:
+            amount = to_decimal(e.get(side) or 0)
+            if str(role) in roles and amount:
+                booked = raised if up else lowered
+                booked[role, code] = money_total((booked.get((role, code), _Dec(0)), amount))
     return dict(sorted(raised.items())), dict(sorted(lowered.items()))
 
 
@@ -3595,7 +3602,8 @@ def _return_difference_lines(settings: dict, acc: dict, held: dict[AccountRole, 
 
 async def create_for_supplier_return(
     session, *, company_id, user_id, doc_id: str, return_key: str, goods: dict[AccountRole | str, float],
-    billed: dict[AccountRole | str, float], charges: ReturnCharges, gain: dict[str, _Dec], loss: dict[str, _Dec],
+    billed: dict[AccountRole | str, float], charges: ReturnCharges,
+    gain: dict[tuple[AccountRole, str], _Dec], loss: dict[tuple[AccountRole, str], _Dec],
     landed_by_account: dict[str, _Dec],
     landed_lines: Mapping[tuple[int | None, str], Mapping[str, _Dec]],
     landed_counted: Collection[tuple[int | None, str]],
@@ -3616,8 +3624,9 @@ async def create_for_supplier_return(
     charged, in an entry of its own that a void or revert of the document leaves standing, as
     the goods it values are gone. A difference that comes from corrections to the lot's cost
     after the goods came in goes back through the accounts the corrections were booked to
-    (lot_origin.book_lot_value): ``gain`` off stock gains, ``loss`` back onto stock shrinkage,
-    each per account the correction was booked on (lot_restatements), with no fund, as it was booked.
+    (lot_origin.book_lot_value): ``gain`` off stock gains, ``loss`` back onto stock shrinkage, and
+    the parts of them that corrected what the stock cost back through retained earnings, each per
+    role and account the correction was booked on (lot_restatements), with no fund, as it was booked.
     Any other difference is classified (_return_difference_lines): a supplier credit beyond
     what the goods carried is a stock gain, goods carrying more than the credit a shrinkage
     loss; cost of sales already recognised never moves. Landed
@@ -3649,10 +3658,13 @@ async def create_for_supplier_return(
     revalued = {key: round_money(amount or 0, currency) - rounded[key] for key, amount in goods.items()}
     revalued = {key: change for key, change in revalued.items() if change}
     change = money_total(revalued.values())
-    back = {R.STOCK_GAIN: {code: round_money(v, currency) for code, v in sorted(gain.items())},
-            R.STOCK_SHRINKAGE: {code: -round_money(v, currency) for code, v in sorted(loss.items())}}
-    # Debits to stock gains and stock shrinkage that balance the goods leaving at what they carried:
-    # the corrections come back where they were booked, any other difference is new.
+    back: dict[AccountRole, dict[str, _Dec]] = {}
+    for booked, sign in ((gain, 1), (loss, -1)):
+        for (role, code), v in sorted(booked.items()):
+            by = back.setdefault(role, {})
+            by[code] = money_total((by.get(code, _Dec(0)), sign * round_money(v, currency)))
+    # Debits to stock gains, stock shrinkage and retained earnings that balance the goods leaving
+    # at what they carried: the corrections come back where they were booked, any other difference is new.
     held = _return_difference(_Dec(0), change - money_total(v for by in back.values() for v in by.values()))
     if revalued or any(held.values()) or any(v for by in back.values() for v in by.values()):
         acc = await resolve_many(session, company_id, [role for role, amt in held.items() if amt])
@@ -7642,7 +7654,8 @@ async def create_for_mfg_movement(
 
 # Memo prefix per list-adjustment kind; the full memo is "<prefix> <list_id>".
 _ADJUST_MEMO = {"audit": "Inventory audit adjustment", "writeoff": "Inventory write-off",
-                "writeoff_cost": "Inventory write-off cost correction"}
+                "writeoff_cost": "Inventory write-off cost correction",
+                "audit_cost": "Inventory audit cost correction"}
 
 
 def _list_adjustment_je_id(list_id: str, kind: str, cycle: int) -> str:
@@ -7759,7 +7772,8 @@ async def book_opening_inventory(
 
     Computes gap = catalog_cost_total (stocked, non-consignment, non-archived, plus
     ``in_production``: what older releases issued to runs still open while the inventory
-    accounts kept carrying it, lot_origin.in_production) minus the sum of all JE-backed balances on the inventory value accounts
+    accounts kept carrying it, lot_origin.in_production, less what finalized invoices
+    recognized for goods they have not shipped, recognized_unshipped) minus the sum of all JE-backed balances on the inventory value accounts
     (excluding the OB JE itself). The gap is rounded once to the company currency; a positive representable
     amount emits/updates je:auto:opening-inventory:{company_id}, while zero voids the OB JE.
 
@@ -7839,8 +7853,16 @@ async def book_opening_inventory(
                 code = entry.get("account")
                 backed_by_account[code] = backed_by_account.get(code, _Dec("0")) + net
 
-    gap = catalog_total - je_backed
     base_currency = settings.get("currency", "USD")
+    # Goods finalized invoices recognized and have not shipped are still held, but their
+    # cost already left the books at finalize: the opening entry books no gap for them.
+    for code, amount in (await recognized_unshipped(session, company_id)).items():
+        sold = round_money(amount, base_currency)
+        catalog_total = money_net(catalog_total, sold)
+        if code in by_lot_account:
+            by_lot_account[code] = money_net(by_lot_account[code], sold)
+
+    gap = catalog_total - je_backed
 
     # Current OB JE split (empty if not posted): its opening-inventory debits, per account
     current: dict[str, _Dec] = {}

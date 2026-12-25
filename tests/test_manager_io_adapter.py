@@ -159,6 +159,32 @@ def test_manager_decoder_resource_limits(tmp_path):
         adapter().build_manifest([art], FULL)
 
 
+def test_manager_read_charges_what_it_decodes_to_the_shared_budget(monkeypatch):
+    """Every object the read decodes is charged to the read's Holding as it is decoded: the file
+    is read when what it decodes to fits MAX_HELD and refused as too large one byte below it,
+    however small each object is."""
+    from celerp.importers import tabular
+    from celerp.importers.adapters.manager_io import book as manager_book
+
+    charged = []
+
+    class Spy(tabular.Holding):
+        def hold(self, size: int) -> None:
+            super().hold(size)
+            charged.append(self.held)
+
+    monkeypatch.setattr(manager_book, "Holding", Spy)
+    adapter().inspect([artifact(BASIC)])
+    held = max(charged)
+    assert held > 0
+    monkeypatch.setattr(tabular, "MAX_HELD", held)
+    adapter().inspect([artifact(BASIC)])
+    monkeypatch.setattr(tabular, "MAX_HELD", held - 1)
+    with pytest.raises(ScanError) as refused:
+        adapter().inspect([artifact(BASIC)])
+    assert str(refused.value) == t("migration.err_file_too_large")
+
+
 def test_every_attachment_type_the_manager_adapter_accepts_is_stored_by_celerp():
     """RED before the change: XLSX and CSV pass the Manager screen, then every attempt to
     store them fails, so the migration can never finish."""
@@ -610,23 +636,23 @@ def test_settlement_on_account_lines_are_a_contact_journal(tmp_path, kind, lines
 # ── Attachment targets ────────────────────────────────────────────────────────
 
 def test_attachments_move_only_to_records_that_hold_files(tmp_path):
-    # Celerp attaches files to contacts, documents and items. A file on a receipt, payment,
-    # transfer, journal or debit note has no destination: it is reported, never put in the
+    # Celerp attaches files to contacts, documents (a debit note among them) and items. A file on
+    # a receipt, payment, transfer or journal has no destination: it is reported, never put in the
     # manifest, and never stops the migration.
     art = artifact(specs.build_attachment_targets(tmp_path / "targets.manager"))
     manifest = adapter().build_manifest([art], FULL)
     moved = {(a.source_external_id, a.target_source_type, a.target_source_external_id)
              for a in manifest.bundle.attachments}
     assert moved == {(ref("ATT1"), "SalesInvoice", ref("INV1")), (ref("ACON"), "Customer", ref("CA")),
-                     (ref("AITEM"), "InventoryItem", ref("WID"))}
+                     (ref("AITEM"), "InventoryItem", ref("WID")), (ref("ADN"), "DebitNote", ref("DN1"))}
     coverage = _coverage(manifest)
-    assert coverage["Attachment"][:2] == (3, CoverageClass.MAPPED)
+    assert coverage["Attachment"][:2] == (4, CoverageClass.MAPPED)
     count, klass, note = coverage["Attachment (record cannot hold files)"]
-    assert (count, klass) == (5, CoverageClass.UNSUPPORTED_NONFINANCIAL)
+    assert (count, klass) == (4, CoverageClass.UNSUPPORTED_NONFINANCIAL)
     assert "not moved" in note
     assert "Attachment (rejected)" not in coverage
     rejected = {row["source_external_id"] for row in manifest.source_summary["attachments"]["rejected"]}
-    assert rejected == {ref(label) for label in ("AREC", "AFALL", "ATRF", "AJE", "ADN")}
+    assert rejected == {ref(label) for label in ("AREC", "AFALL", "ATRF", "AJE")}
     assert len(manifest.bundle.documents) == 8
 
 

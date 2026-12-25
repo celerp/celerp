@@ -97,6 +97,7 @@ _ENTRY_ID_TEXT_ALLOWED = {
     ("default_modules/celerp-fixed-assets/celerp_fixed_assets/sales.py", "_cleared"): "a Document's entries",
     ("default_modules/celerp-inventory/celerp_inventory/routes.py", "undo_import_batch"): "an opening-stock batch's entries",
     ("ui/components/activity.py", "entity_url"): "a display link, moves no money",
+    ("celerp/services/lot_origin.py", "lot_of_entry"): "names the item on a ledger line, moves no money",
     ("default_modules/celerp-accounting/celerp_accounting/recognition.py", "roll_forward"):
         "a recognition run's own entries (je:auto:rev:), in a report, posting nothing",
 }

@@ -13,7 +13,7 @@ from celerp.models.projections import Projection
 from celerp.services.money import money_total, to_float
 from stock_books import assert_settled
 from test_cost_restatement import _set_cost, _state
-from test_lot_value_boundary import GAIN, SHRINKAGE, _role
+from test_lot_value_boundary import GAIN, RETAINED, SHRINKAGE, _role
 from test_money_stock_and_contact_invariants import _account_net
 from test_receipt_accounting import _doc, _finalize, _receive, _return
 from test_receive_selected_lines import _stamp_line_ids
@@ -158,23 +158,25 @@ async def _owes(client, session, auth, doc: str, amount: float) -> None:
 
 @pytest.mark.parametrize("by", ["lot", "line"])
 @pytest.mark.parametrize("from_order", [False, True], ids=["bill", "order"])
-@pytest.mark.parametrize("cost, role", [(300.0, GAIN), (50.0, SHRINKAGE)], ids=["raised", "lowered"])
-async def test_returning_restated_goods_clears_the_bill_at_its_price(
-        client, session, auth, from_order, by, cost, role):
+@pytest.mark.parametrize("cost", [300.0, 50.0], ids=["raised", "lowered"])
+async def test_returning_restated_goods_clears_the_bill_at_its_price(client, session, auth, from_order, by, cost):
     """Goods whose cost was corrected after they came in go back off accounts payable at what
     the bill charged for them. The correction leaves with them through the account it was
-    booked to, so nothing stays owed, the stock accounts carry the stock, and the stock gain
-    or shrinkage the correction booked is undone."""
+    booked to, so nothing stays owed, the stock accounts carry the stock, and the retained
+    earnings the correction booked are undone; stock gains and shrinkage never move."""
+    retained = await _role(session, auth, RETAINED)
+    base = await _account_net(session, auth["company_id"], retained)
     doc, line_id, parcel = await _restated_bill(client, session, auth, from_order=from_order, cost=cost)
-    restated = await _account_net(session, auth["company_id"], await _role(session, auth, role))
-    assert restated != 0.0
+    assert await _account_net(session, auth["company_id"], retained) != base
 
     r = await _send_back(client, auth, doc, line_id, parcel, 10, by)
 
     assert r.status_code == 200, r.text
     assert (await _state(session, auth, doc))["status"] == "returned"
     await _owes(client, session, auth, doc, 0.0)
-    assert await _account_net(session, auth["company_id"], await _role(session, auth, role)) == 0.0
+    assert await _account_net(session, auth["company_id"], retained) == base
+    for role in (GAIN, SHRINKAGE):
+        assert await _account_net(session, auth["company_id"], await _role(session, auth, role)) == 0.0
     await assert_settled(client, session, auth)
 
 
@@ -182,14 +184,15 @@ async def test_returning_restated_goods_clears_the_bill_at_its_price(
 async def test_part_of_restated_goods_goes_back_at_the_bill_price(client, session, auth, from_order):
     """Each part sent back takes what the bill charged for it off what the bill owes, and
     undoes its own part of the correction: the goods still held keep the rest of it."""
+    retained = await _role(session, auth, RETAINED)
+    base = await _account_net(session, auth["company_id"], retained)
     doc, line_id, parcel = await _restated_bill(client, session, auth, from_order=from_order, cost=300.0)
-    gain = await _role(session, auth, GAIN)
 
     for qty, owed, kept in ((4, 72.0, -108.0), (3, 36.0, -54.0), (3, 0.0, 0.0)):
         r = await _return(client, auth, doc, parcel, qty)
         assert r.status_code == 200, r.text
         await _owes(client, session, auth, doc, owed)
-        assert await _account_net(session, auth["company_id"], gain) == kept
+        assert await _account_net(session, auth["company_id"], retained) == base + kept
         await assert_settled(client, session, auth)
 
 

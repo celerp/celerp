@@ -128,7 +128,7 @@ def test_corrupt_encrypted_copy_does_not_replace_destination(tmp_path, monkeypat
 
 def test_oversized_claim_refused_before_receiving_bytes(tmp_path, monkeypatch):
     hid, secret = uuid.uuid4(), bytes(range(32))
-    _run_with_remote(monkeypatch, hid, b"small", content_length=transfer.MAX_CIPHERTEXT + 1)
+    _run_with_remote(monkeypatch, hid, b"small", content_length=transfer.max_ciphertext() + 1)
     with pytest.raises(transfer.HandoffDownloadError, match="too large"):
         asyncio.run(transfer.download_company_handoff(handoff_page_link(hid, secret), tmp_path / "target"))
     assert not (tmp_path / "target").exists()

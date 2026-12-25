@@ -18,8 +18,12 @@ pytestmark = pytest.mark.browser
 
 @pytest.fixture(scope="module")
 def contact_search_page(ui_server, api):
-    """Seed two customers and a draft invoice; return the invoice URL."""
-    for name in ("SearchableAlpha", "SearchableBeta"):
+    """Seed customers and a draft invoice; return the invoice URL.
+
+    "Aardvark Static" never matches the searches below. Contacts are listed by name, so the
+    list shown before a search answers starts with a contact the search leaves out, as it does
+    in a shared database where other tests have added customers."""
+    for name in ("Aardvark Static", "SearchableAlpha", "SearchableBeta"):
         r = api.post("/crm/contacts", json={"name": name, "contact_type": "customer"})
         assert r.status_code in (200, 201), f"Create contact failed: {r.text}"
 
@@ -100,11 +104,18 @@ def test_contact_search_select_commits_value(page, contact_search_page):
     page.wait_for_selector(".combobox-wrap[data-search-url] .combobox-input", timeout=5000)
 
     inp = page.locator(".combobox-wrap[data-search-url] .combobox-input").first
-    inp.press_sequentially("Alpha", delay=20)
-    page.wait_for_selector(".combobox-list.open .combobox-option:not(.combobox-option--empty)", timeout=10000)
-
-    first_opt = page.locator(".combobox-list.open .combobox-option:not(.combobox-option--empty)").first
+    # The list opened on focus still shows the contacts loaded with the page until the debounced
+    # search answers. Wait for the answer to the whole query, so the pick is a search result and
+    # the click lands on the option that was read, not on one swapped in between.
+    with page.expect_response(
+        lambda r: "search-options" in r.url and "q=Alpha" in r.url, timeout=10000
+    ):
+        inp.press_sequentially("Alpha", delay=20)
+    first_opt = page.locator(
+        ".combobox-list.open .combobox-option:not(.combobox-option--empty)", has_text="Alpha"
+    ).first
     opt_label = first_opt.inner_text().strip()
+    assert "Alpha" in opt_label, f"picked {opt_label!r} from the list shown before the search answered"
     first_opt.click()
 
     # Selecting writes the hidden input and fires its change event, which commits the

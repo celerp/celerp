@@ -158,22 +158,60 @@ class MigrationCleanupTask(Base):
     )
 
 
-class MigrationAttachmentFetch(Base):
-    """The files of a Xero migration's documents, fetched from Xero after the import.
+class MigrationRelayClose(Base):
+    """A Xero access at the relay whose close the relay did not confirm, asked again every
+    fetch loop round and at startup until it does. It names no company: a snapshot fetch may have none, and the
+    close outlives the fetch and its company."""
+    __tablename__ = "migration_relay_closes"
 
+    cloud_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc)
+    )
+
+
+_COMPANYLESS_SNAPSHOT = "job = 'snapshot' AND started_in_company_id IS NULL"
+_COMPANY_SNAPSHOT = "job = 'snapshot' AND started_in_company_id IS NOT NULL"
+
+
+class MigrationAttachmentFetch(Base):
+    """A read of one Xero organisation through Celerp's read-only Xero app, as one of two jobs.
+
+    ``attachments``: the files of a Xero migration's documents, fetched after the import.
     One per run: fetching again starts it over under a new operation, and the files already
     attached are recognised by their Xero id, never attached twice. ``progress`` holds
     the listing cursor (``kind`` and ``page``), the files found and attached so far, and
     the ``unmatched`` rows: documents not imported and files that could not be attached,
-    each with its reason."""
+    each with its reason.
+
+    ``snapshot``: the organisation's books, read before any run exists, one at a time per
+    user in each company they start it from (``started_in_company_id``; none for a login
+    with no company). Each read is written into the reserved scan ``scan_token`` of ``scan_owner``;
+    ``progress`` holds the reads stored per resource and the cursor."""
     __tablename__ = "migration_attachment_fetches"
+    __table_args__ = (
+        sa.CheckConstraint("(job = 'attachments') = (migration_run_id IS NOT NULL)",
+                           name="ck_migration_attachment_fetches_job_run"),
+        sa.Index("uq_migration_attachment_fetches_snapshot_user", "started_by_user_id", unique=True,
+                 postgresql_where=sa.text(_COMPANYLESS_SNAPSHOT), sqlite_where=sa.text(_COMPANYLESS_SNAPSHOT)),
+        sa.Index("uq_migration_attachment_fetches_snapshot_company", "started_by_user_id", "started_in_company_id",
+                 unique=True, postgresql_where=sa.text(_COMPANY_SNAPSHOT), sqlite_where=sa.text(_COMPANY_SNAPSHOT)),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    migration_run_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid(as_uuid=True), ForeignKey("migration_runs.id", ondelete="CASCADE"), nullable=False, unique=True
+    job: Mapped[str] = mapped_column(String(16), nullable=False, default="attachments", server_default="attachments")
+    migration_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid(as_uuid=True), ForeignKey("migration_runs.id", ondelete="CASCADE"), nullable=True, unique=True
     )
+    scan_owner: Mapped[list | None] = mapped_column(sa.JSON, nullable=True)
+    scan_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
     started_by_user_id: Mapped[uuid.UUID] = mapped_column(
-        sa.Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
+        sa.Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    # The company a snapshot read was started from and belongs to: its notice and fiscal year.
+    # A company reset deletes it with the company.
+    started_in_company_id: Mapped[uuid.UUID | None] = mapped_column(
+        sa.Uuid(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=True
     )
     operation_id: Mapped[uuid.UUID] = mapped_column(sa.Uuid(as_uuid=True), nullable=False)
     cloud_id: Mapped[str | None] = mapped_column(String(64), nullable=True)

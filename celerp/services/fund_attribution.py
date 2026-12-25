@@ -110,6 +110,7 @@ FUND_ATTRIBUTION: dict[str, str] = {
     "celerp_docs.routes:remove_doc_payment": "X",
     "celerp_docs.routes:reverse_payment_refund": "V",
     "celerp_docs.routes:void_payment": "X",
+    "celerp_inventory.services:restate_item_cost": "U-stock",
 }
 
 # Emitters whose event type is a variable, each with where its value comes from. The journal
@@ -149,7 +150,6 @@ NON_JOURNAL_EMITTERS: dict[str, str] = {
     "celerp_fixed_assets.store:_emit": "callers pass only fa.* literals",
     "celerp_inventory.routes:patch_item": "event dict with event_type item.updated",
     "celerp_inventory.routes:set_item_price": "event dict with event_type item.pricing.set",
-    "celerp_inventory.services:restate_item_cost": "callers pass item.updated / item.cost_adjusted",
     "celerp_inventory.services:update_item_from_connector": "event dict of item.* types",
     "celerp_inventory.services:write_import_batch": "refuses every primary record whose event_type is not item.created; follow-ups are item.patched",
     "celerp_manufacturing.movements:_Op.emit": "manufacturing movement callers pass item.* literals",

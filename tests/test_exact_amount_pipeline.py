@@ -60,6 +60,7 @@ async def test_a_live_write_with_no_company_known_judges_by_every_minor_unit(mon
 
     async def _write(session, entry, projection):
         seen.append(money._stored_places())
+        return None, None
 
     class _NoCompany:
         async def get(self, model, key):

@@ -57,6 +57,7 @@ from ui.module_slots import (
     connected_connector_ids, module_contribution_visible, required_connectors, visible_slot_contributions,
 )
 from celerp.services.cost_visibility import COST_ITEM_KEYS
+from celerp.services.lot_origin import CONFIRM_VALUE_JUMP, VALUE_JUMP_REFUSAL
 from celerp.services.field_schema import AMOUNT_EDIT_GATED_KEYS, COST_SCHEMA_KEYS, SYSTEM_ITEM_KEYS, builtin_label_keys, cost_columns, out_of_category_keys, out_of_category_refusal
 from celerp.services.field_schema import union_category_attr_keys as _union_category_attr_keys
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, PRICE_LISTS_FALLBACK, is_cost_list_name, is_derived, is_price_item_key, price_key, price_lists_in, resolve_price
@@ -1790,6 +1791,7 @@ def setup_routes(app):
         draft = {**draft, "upsert": form.get("upsert") == "1", "decisions": {
             "exclude": form.getlist("exclude"),
             "import_summary": form.getlist("import_summary"),
+            CONFIRM_VALUE_JUMP: form.getlist(CONFIRM_VALUE_JUMP),
             "separate_lots": form.getlist("separate_lots"),
         }}
         try:
@@ -2696,6 +2698,17 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return "purchase_unit"
         return field if field in ("quantity", "weight", "gross_weight") else _PAIRED_FIELDS[field]
 
+    def _cell_restore_url(entity_id: str, field: str) -> str:
+        """Where a cell's editor goes back to its saved display (Esc, Cancel)."""
+        return f"/api/items/{entity_id}/field/{field}/{'paired-display' if field in _PAIRED_FIELDS else 'display'}"
+
+    def _jump_cell(cell, entity_id: str, field: str, form):
+        """A cell refused as a value jump, with Save anyway and Cancel under its reason."""
+        if cell.tag != "td":
+            return cell
+        return cell(*_value_jump_choice(f"/api/items/{entity_id}/field/{field}", form, method="patch",
+                                        restore_url=_cell_restore_url(entity_id, field)))
+
     async def _refused_cell(request: Request, entity_id: str, field: str, detail: str, typed: str | None):
         """A refused edit keeps the cell's editor open, holding what was typed (None: the value as
         it is now), with the reason under it, so the user can correct the value or press Esc, never
@@ -2733,13 +2746,28 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             change = _cost_written_back(old_item, typed, form.get("opened"), await _company_currency(_token(request)),
                                         per_unit=field == "cost_price")
             if change:
-                corrections.append(await _patch_cost(_token(request), entity_id, old_item, change, _opened_version(form)))
+                corrections.append(await _patch_cost(_token(request), entity_id, old_item, change, _opened_version(form),
+                                                     _cost_scope(form), _jump_confirmed(form)))
         except CostRefused as exc:
             return await _refused_cell(request, entity_id, field, refusal_text(exc.detail), typed)
         except APIError as e:
-            if not _is_version_stale(e):
+            if _is_version_stale(e):
+                return _stale(await _refused_cell(request, entity_id, field, error_message(e), None))
+            if e.status != 409 or not isinstance(e.data, dict) or "message_key" not in e.data:
                 raise
-            return _stale(await _refused_cell(request, entity_id, field, error_message(e), None))
+            cell = await _refused_cell(request, entity_id, field, refusal_text(e.data), typed)
+            if _is_value_jump(e):
+                return _jump_cell(cell, entity_id, field, form)
+            if (e.data.get("params") or {}).get("remaining") is True and cell.tag == "td":
+                # The API refused only the correction through the lot's history and reports
+                # stock it holds: offer to set the value of that stock alone, resending what
+                # the editor holds with the remaining-stock scope.
+                cell(Button(t("inventory.revalue_remaining"), type="button", cls="btn btn--secondary btn--sm",
+                            hx_patch=f"/api/items/{entity_id}/field/{field}", hx_include="closest td",
+                            hx_vals=json.dumps({**{k: v for k, v in form.items() if k != "value"},
+                                                "cost_scope": "remaining"}),
+                            hx_target="closest td", hx_swap="outerHTML"))
+            return cell
         return None
 
     @app.patch("/api/items/{entity_id}/field/{field}")
@@ -2889,11 +2917,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                         return _quantity_in_unit_cell(entity_id, new_unit, t("error.invalid_input"), raw_str)
                     cell_type = "number" if field == "quantity" else "money"
                     patch_url = f"/api/items/{entity_id}/field/{field}"
-                    restore_url = (
-                        f"/api/items/{entity_id}/field/{field}/paired-display"
-                        if field in _PAIRED_FIELDS
-                        else f"/api/items/{entity_id}/field/{field}/display"
-                    )
+                    restore_url = _cell_restore_url(entity_id, field)
                     from ui.components.table import editable_cell
                     edit_td = editable_cell(
                         entity_id=entity_id, field=field, value=raw_str,
@@ -2998,7 +3022,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     changes = {field: {"old": old_val, "new": value}}
                     if new_unit:
                         changes["sell_by"] = {"old": old_item.get("sell_by"), "new": new_unit}
-                    await api.patch_item(token, entity_id, changes)
+                    await api.patch_item(token, entity_id, changes, confirm_value_jump=_jump_confirmed(form))
             schema, item, cat_schemas, locs_data = await asyncio.gather(
                 api.get_item_schema(token),
                 api.get_item(token, entity_id),
@@ -3008,6 +3032,9 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         except APIError as e:
             if e.status == 401:
                 return P(t("error.session_expired"), cls="cell-error")
+            if _is_value_jump(e):
+                return _jump_cell(await _refused_cell(request, entity_id, field, refusal_text(e.data),
+                                                      str(form.get("value", ""))), entity_id, field, form)
             if field == "sell_by" and (e.data or {}).get("message_key") in _NEEDS_QUANTITY_IN_UNIT:
                 return _quantity_in_unit_cell(entity_id, str(value), e.detail)
             if new_unit:
@@ -4344,9 +4371,10 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return Response("", status_code=401, headers={"HX-Redirect": "/login"})
         form = await request.form()
         try:
-            await api.adjust_item(token, entity_id, api.typed_amount(str(form.get("new_qty") or "")))
+            await api.adjust_item(token, entity_id, api.typed_amount(str(form.get("new_qty") or "")),
+                                  confirm_value_jump=_jump_confirmed(form))
         except APIError as e:
-            return Div(Span(str(e.detail), cls="flash flash--error"), id="item-action-error")
+            return _item_action_refused(e, f"/api/items/{entity_id}/adjust", form)
         except ValueError:
             return Div(Span(t("inventory.invalid_numeric_input"), cls="flash flash--error"), id="item-action-error")
         return Response("", status_code=204, headers={"HX-Redirect": f"/inventory/{entity_id}"})
@@ -4438,12 +4466,17 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                         change = _cost_written_back(item_for_price, val, form.get("opened"), cur, per_unit)
                         if change:
                             corrections.append(await _patch_cost(token, entity_id, item_for_price, change,
-                                                                 _opened_version(form)))
+                                                                 _opened_version(form), confirmed=_jump_confirmed(form)))
                             cost_changed = True
                     except CostRefused as exc:
                         return Div(t("inventory.not_saved_detail", detail=refusal_text(exc.detail)), id="pricing-save-status",
                                    cls="recipe-save-status hint error", hx_swap_oob="true")
                     except APIError as e:
+                        if _is_value_jump(e):
+                            return Div(Span(refusal_text(e.data)),
+                                       *_value_jump_choice(f"/api/items/{entity_id}/price", form,
+                                                           target={"hx_swap": "none"}),
+                                       id="pricing-save-status", cls="recipe-save-status hint error", hx_swap_oob="true")
                         if not _is_version_stale(e):
                             raise
                         return _stale(_pricing_cost_stale(await api.get_item(token, entity_id), cur, error_message(e)))
@@ -4609,11 +4642,11 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             item = await api.get_item(token, entity_id)
             current_qty = float(item.get("quantity", 0) or 0)
             new_qty = max(0.0, current_qty - qty)
-            await api.adjust_item(token, entity_id, new_qty)
+            await api.adjust_item(token, entity_id, new_qty, confirm_value_jump=_jump_confirmed(form))
             # Log the return event on the item
             # Note: the source doc tracking for returns will be enhanced in future
         except APIError as e:
-            return Div(Span(str(e.detail), cls="flash flash--error"), id="item-action-error")
+            return _item_action_refused(e, f"/api/items/{entity_id}/return-to-vendor", form)
         return Response("", status_code=204, headers={"HX-Redirect": f"/inventory/{entity_id}"})
 
     @app.post("/api/items/{entity_id}/bring-back-in")
@@ -4633,11 +4666,11 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             item = await api.get_item(token, entity_id)
             current_qty = float(item.get("quantity", 0) or 0)
             new_qty = current_qty + qty
-            await api.adjust_item(token, entity_id, new_qty)
+            await api.adjust_item(token, entity_id, new_qty, confirm_value_jump=_jump_confirmed(form))
             # Update item status back to available
             await api.set_item_status(token, entity_id, "available")
         except APIError as e:
-            return Div(Span(str(e.detail), cls="flash flash--error"), id="item-action-error")
+            return _item_action_refused(e, f"/api/items/{entity_id}/bring-back-in", form)
         return Response("", status_code=204, headers={"HX-Redirect": f"/inventory/{entity_id}"})
 
     @app.post("/api/items/{entity_id}/split")
@@ -5755,11 +5788,57 @@ def _stale(content) -> Response:
     return html_response(content, status_code=409, headers={"X-Swap-Refusal": "1"})
 
 
-async def _patch_cost(token: str, entity_id: str, old_item: dict, change: dict, opened_version: int | None) -> dict:
+def _cost_scope(form) -> str | None:
+    """The correction scope a cost editor sent: "remaining" from its revaluation offer, else
+    None (the API's default, the correction carried through the lot's history)."""
+    return "remaining" if form.get("cost_scope") == "remaining" else None
+
+
+def _is_value_jump(e: APIError) -> bool:
+    """A change the API stopped because it moves the item's value 1,000 times (refuse_value_jump)."""
+    return e.status == 409 and (e.data or {}).get("message_key") == VALUE_JUMP_REFUSAL
+
+
+def _jump_confirmed(form) -> bool:
+    """The person confirmed, with Save anyway, a change stopped as a value jump."""
+    return form.get(CONFIRM_VALUE_JUMP) == "1"
+
+
+def _value_jump_choice(url: str, form, *, method: str = "post", restore_url: str | None = None,
+                       target: dict | None = None) -> tuple:
+    """Save anyway and Cancel beside the reason a change was stopped as moving the item's value
+    1,000 times. Save anyway resends what the person sent, confirmed: a cell (``restore_url``)
+    resends what its editor holds now, and Cancel puts the cell back as it is saved; elsewhere
+    Cancel clears the reason and nothing is saved. ``target`` is where the answer lands."""
+    vals = {k: v for k, v in form.items() if not (restore_url and k == "value")}
+    where = {"hx_target": "closest td", "hx_swap": "outerHTML"} if restore_url else (target or {})
+    save = Button(t("btn.save_anyway"), type="button", cls="btn btn--primary btn--sm",
+                  hx_vals=json.dumps({**vals, CONFIRM_VALUE_JUMP: "1"}),
+                  **({"hx_patch": url} if method == "patch" else {"hx_post": url}), **({"hx_include": "closest td"} if restore_url else {}), **where)
+    back = ({"hx_get": restore_url, **where} if restore_url
+            else {"onclick": "this.parentElement.replaceChildren()"})
+    return save, Button(t("btn.cancel"), type="button", cls="btn btn--secondary btn--sm", data_cancel="1", **back)
+
+
+def _item_action_refused(e: APIError, url: str, form) -> FT:
+    """An item action's refusal, in the detail page's action message; a value jump offers
+    Save anyway and Cancel."""
+    if not _is_value_jump(e):
+        return Div(Span(str(e.detail), cls="flash flash--error"), id="item-action-error")
+    return Div(Span(refusal_text(e.data), cls="flash flash--error"),
+               *_value_jump_choice(url, form, target={"hx_target": "#item-action-error", "hx_swap": "outerHTML"}),
+               id="item-action-error")
+
+
+async def _patch_cost(token: str, entity_id: str, old_item: dict, change: dict, opened_version: int | None,
+                      cost_scope: str | None = None, confirmed: bool = False) -> dict:
     """Write the goods-cost change cost_written_back returned, each key with its old value,
-    against the item version its editor opened on (refused with 409 once the item moved)."""
+    against the item version its editor opened on (refused with 409 once the item moved),
+    in ``cost_scope`` when the editor chose one, ``confirmed`` once the person chose to save
+    a value jump anyway."""
     return await api.patch_item(token, entity_id, {k: {"old": old_item.get(k), **v} for k, v in change.items()},
-                                expected_version=opened_version)
+                                expected_version=opened_version, confirm_value_jump=confirmed,
+                                **({"cost_scope": cost_scope} if cost_scope else {}))
 
 
 async def _units_by_name(token: str) -> dict:

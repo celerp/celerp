@@ -36,6 +36,7 @@ from celerp.inventory_codes import (
 )
 from celerp.models.projections import Projection
 from .services import (
+    CostScope,
     LEFT_THE_BOOKS,
     RESTORE_ONLY,
     HIDDEN_STATUSES,
@@ -75,8 +76,8 @@ from celerp.services.journal_accounts import require_income_account
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.item_erasure import depended_on, erase_items, holding_files, referrers, release_from_imports
 from celerp.services.lot_origin import (
-    DELETED, RECORDED, RETIRED, book_resulting_value, booked_value, ever_became_stock, in_stock, is_authoring_event, is_draft, is_stock_type,
-    recorded_value, refuse_draft,
+    CONFIRM_VALUE_JUMP, DELETED, RECORDED, RETIRED, book_resulting_value, booked_value, ever_became_stock, in_stock, is_authoring_event, is_draft, is_stock_type,
+    jump_confirmed, recorded_value, refuse_draft,
 )
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user, get_current_role, ROLE_LEVELS
@@ -370,12 +371,20 @@ class ItemPatch(BaseModel):
     # The item version (the read's _version) a cost editor opened on; a cost change made from
     # an older version is refused under the item's lock. A guard, never part of the event.
     expected_version: int | None = None
+    # How far a cost change reaches (CostScope): through the lot's history, or
+    # only the stock it holds. Never part of the event.
+    cost_scope: CostScope = "retrospective"
+    # Saves a change that moves the item's value 1,000 times or more, which is otherwise
+    # stopped (409 inventory.confirm_value_jump) for the person to confirm. Never part of the event.
+    confirm_value_jump: bool = False
 
     @model_validator(mode="after")
     def _version_guards_a_cost(self):
-        """expected_version is checked on cost changes only; sent with none it is refused (422)."""
-        if self.expected_version is not None and not set(self.fields_changed) & COST_ITEM_KEYS:
-            raise ValueError("expected_version is checked on cost changes only")
+        """expected_version and cost_scope apply to cost changes only; sent with none they are
+        refused (422)."""
+        if ({"expected_version", "cost_scope"} & self.model_fields_set
+                and not set(self.fields_changed) & COST_ITEM_KEYS):
+            raise ValueError("expected_version and cost_scope apply to cost changes only")
         return self
 
 
@@ -429,12 +438,22 @@ class TransformBody(BaseModel):
 class AdjustBody(BaseModel):
     new_qty: FiniteFloat
     idempotency_key: str | None = None
+    confirm_value_jump: bool = False   # as on ItemPatch
 
 
 class PriceBody(BaseModel):
     price_type: str
     new_price: FiniteFloat
     idempotency_key: str | None = None
+    cost_scope: CostScope = "retrospective"   # as on ItemPatch
+    confirm_value_jump: bool = False   # as on ItemPatch
+
+    @model_validator(mode="after")
+    def _scope_needs_a_cost(self):
+        """cost_scope applies to a cost only; sent with a sell price it is refused (422)."""
+        if "cost_scope" in self.model_fields_set and not is_cost_price_type(self.price_type):
+            raise ValueError("cost_scope applies to a cost only")
+        return self
 
 
 def _landed_cost_kind_refused() -> dict:
@@ -1883,9 +1902,11 @@ async def _write_import(session, company_id, user_id, role: str, settings: dict,
 
 class ImportDecisions(BaseModel):
     """The user's row decisions: 1-based rows to leave out, rows that read as a
-    total to import as items anyway, and SKUs whose rows are separate lots."""
+    total to import as items anyway, rows whose cost moves the item's value 1,000
+    times confirmed, and SKUs whose rows are separate lots."""
     exclude: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
     import_summary: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
+    confirm_value_jump: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
     separate_lots: list[str] = Field(default_factory=list, max_length=MAX_ROWS)
 
 
@@ -2620,13 +2641,15 @@ def draft_cost_carveout(is_draft: bool, role: str, settings: dict) -> bool:
 
 @router.patch("/{entity_id}", summary="Change an existing inventory item's fields, such as its name, quantity, prices, category or location.", openapi_extra={
     "x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key",
-    "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "revert_items_to_draft", "set_inventory_prices"]})
+    "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "revert_items_to_draft", "set_inventory_prices", "view_inventory_costs"]})
 async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_current_company_id), _: None = require_permission("edit_inventory"), user=Depends(get_current_user), role: str = Depends(get_current_role), settings: dict = Depends(get_current_company_settings), session: AsyncSession = Depends(get_session)) -> dict:
     """Change item fields (``fields_changed``: ``{field: {"old": ..., "new": ...}}``). A
     ``cost_total`` here is the item's goods cost, without the landed cost (freight, duty)
     it carries; the list's Cost Total column and the CSV export show goods plus landed
     cost. A new value of null clears the goods cost. The same change sent again answers as
     the first time, field messages included."""
+    # The cost change as it was asked for, before the fields below are filled in from the item.
+    request = payload.model_dump(exclude={"idempotency_key", CONFIRM_VALUE_JUMP})
     if payload.idempotency_key:
         replay = await find_event_by_idempotency(session, company_id, payload.idempotency_key)
         if replay is not None:
@@ -2634,9 +2657,11 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
                 raise HTTPException(status_code=409, detail=catalog_refusal("contacts.err_resubmitted"))
             messages = {"field_messages": _item_field_messages(payload.fields_changed, settings)}
             if set(payload.fields_changed) & COST_ITEM_KEYS:
-                from celerp_inventory.services import cost_correction_notice
-                return {"event_id": replay.id, **messages,
-                        "cost_correction": await cost_correction_notice(session, company_id, replay)}
+                from celerp_inventory.services import cost_correction_notice, cost_request_digest
+                if (replay.metadata_ or {}).get("request") != cost_request_digest(entity_id, "item.updated", request):
+                    raise HTTPException(status_code=409, detail=catalog_refusal("contacts.err_resubmitted"))
+                return {"event_id": replay.id, **messages, "cost_correction": await cost_correction_notice(
+                    session, company_id, replay, role_has_permission(settings, role, "view_inventory_costs"))}
             return {"event_id": replay.id, **messages}
 
     # Guard: restricted fields require a role at the schema-configured floor.
@@ -2822,7 +2847,7 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     event = dict(
         entity_id=entity_id,
         event_type="item.updated",
-        data={**payload.model_dump(exclude_none=True, exclude={"expected_version"}),
+        data={**payload.model_dump(exclude_none=True, exclude={"expected_version", "cost_scope", CONFIRM_VALUE_JUMP}),
               **(_kept((payload.fields_changed.get("status") or {}).get("new")) if "status" in changed_keys else {})},
         actor_id=user.id,
         source="api",
@@ -2830,9 +2855,12 @@ async def patch_item(entity_id: str, payload: ItemPatch, company_id=Depends(get_
     )
     messages = {"field_messages": _item_field_messages(payload.fields_changed, settings)}
     if changed_keys & COST_ITEM_KEYS:
-        return {**await _restate_cost_or_409(session, company_id, expected_version=payload.expected_version, **event),
-                **messages}
-    entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None, metadata_={}, **event)
+        return {**await _restate_cost_or_409(
+            session, company_id, role_has_permission(settings, role, "view_inventory_costs"),
+            expected_version=payload.expected_version, scope=payload.cost_scope, request=request,
+            confirmed=payload.confirm_value_jump, **event), **messages}
+    entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None,
+                             metadata_=jump_confirmed(payload.confirm_value_jump), **event)
     await session.commit()
     return {"event_id": entry.id, **messages}
 
@@ -2850,15 +2878,16 @@ def _item_field_messages(fields_changed: dict, settings: dict) -> dict[str, str]
     return out
 
 
-async def _restate_cost_or_409(session: AsyncSession, company_id, **event) -> dict:
+async def _restate_cost_or_409(session: AsyncSession, company_id, show_costs: bool, **event) -> dict:
     """Apply and commit a goods-cost change with its merge and COGS consequences (see
-    restate_item_cost); returns the event id and what the change posted."""
+    restate_item_cost); returns the event id and what the change posted (lot values only
+    with ``show_costs``)."""
     from celerp_inventory.services import CostRefused, CostRestatementConflict, cost_correction_notice, restate_item_cost
     try:
         entry = await restate_item_cost(session, company_id, **event)
     except (CostRestatementConflict, CostRefused) as exc:
         raise HTTPException(status_code=409, detail=exc.detail)
-    notice = await cost_correction_notice(session, company_id, entry)
+    notice = await cost_correction_notice(session, company_id, entry, show_costs)
     await session.commit()
     return {"event_id": entry.id, "cost_correction": notice}
 
@@ -4248,8 +4277,8 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         metadata_={},
     )
 
-    # A cost the user restates changes the value the stock holds, so the change is booked
-    # on the lot's inventory account against stock gains or shrinkage, as a cost edit is.
+    # A cost the user restates changes what the stock cost, so the change is booked on
+    # the lot's inventory account against retained earnings, as a cost edit is.
     if parent_account:
         from celerp.services.auto_je import entry_day
 
@@ -5062,14 +5091,15 @@ async def undo_merge(entity_id: str, company_id=Depends(get_current_company_id),
 @router.post("/{entity_id}/adjust", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory", "x-celerp-agent-key": "idempotency_key"}, summary="Adjust the quantity of an inventory item, such as after a count or damage.")
 async def adjust_item(entity_id: str, payload: AdjustBody, company_id=Depends(get_current_company_id), _: None = require_permission("adjust_inventory"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
     entry = await adjust_item_quantity(
-        session, company_id, user.id, entity_id, payload.model_dump(exclude_none=True),
+        session, company_id, user.id, entity_id, payload.model_dump(exclude_none=True, exclude={CONFIRM_VALUE_JUMP}),
         source="api", idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
+        confirmed=payload.confirm_value_jump,
     )
     await session.commit()
     return {"event_id": entry.id}
 
 
-@router.post("/{entity_id}/price", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-any-permission": ["set_inventory_prices", "edit_inventory"], "x-celerp-agent-result-permissions": ["edit_inventory", "set_inventory_prices"]}, summary="Set one price of an inventory item, such as its retail or cost price.")
+@router.post("/{entity_id}/price", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-any-permission": ["set_inventory_prices", "edit_inventory"], "x-celerp-agent-result-permissions": ["edit_inventory", "set_inventory_prices", "view_inventory_costs"]}, summary="Set one price of an inventory item, such as its retail or cost price.")
 async def set_item_price(entity_id: str, payload: PriceBody, company_id=Depends(get_current_company_id), user=Depends(get_current_user), role: str = Depends(get_current_role), settings: dict = Depends(get_current_company_settings), session: AsyncSession = Depends(get_session)) -> dict:
     _price_lists, _base_name, _ = await get_price_config(session, company_id)
     # Guard both the conventional key ("trade_price") and the raw list name ("Trade"):
@@ -5091,15 +5121,19 @@ async def set_item_price(entity_id: str, payload: PriceBody, company_id=Depends(
     event = dict(
         entity_id=entity_id,
         event_type="item.pricing.set",
-        data={**payload.model_dump(exclude_none=True),
+        data={**payload.model_dump(exclude_none=True, exclude={"cost_scope", CONFIRM_VALUE_JUMP}),
               "old_price": replaced_price(_proj.state or {}, payload.price_type)},
         actor_id=user.id,
         source="api",
         idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
     )
     if is_cost_price_type(payload.price_type):
-        return await _restate_cost_or_409(session, company_id, **event)
-    entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None, metadata_={}, **event)
+        return await _restate_cost_or_409(session, company_id, role_has_permission(settings, role, "view_inventory_costs"),
+                                          scope=payload.cost_scope, confirmed=payload.confirm_value_jump,
+                                          request=payload.model_dump(exclude={"idempotency_key", CONFIRM_VALUE_JUMP}),
+                                          **event)
+    entry = await emit_event(session, company_id=company_id, entity_type="item", location_id=None,
+                             metadata_=jump_confirmed(payload.confirm_value_jump), **event)
     await session.commit()
     return {"event_id": entry.id}
 

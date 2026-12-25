@@ -18,7 +18,8 @@ from celerp.services.migration_core_sink import _apply_tax_code
 from celerp.tax_regimes import purchasing_taxes, sales_taxes
 from fixtures.manager_io import specs
 from fixtures.manager_io.support import adapter as manager_adapter, artifact
-from test_export_set_adapters import FULL, _adapter, _qbo, _qbo_adapter, _set, _xero
+from fixtures.xero_snapshot import build as xero_snapshot
+from test_export_set_adapters import FULL, _qbo, _qbo_adapter, _qbo_zip, _set
 
 
 def _cif(name: str, rate, **fields) -> CIFTaxCode:
@@ -65,14 +66,17 @@ def test_importer_maps_tax_types_to_categories(tmp_path):
     (tmp_path / "x").mkdir()
     (tmp_path / "q").mkdir()
     assert tax_fields("xero", "Tourism Levy")["category"] is None
-    xero = _adapter().build_manifest(_set(tmp_path / "x", _xero()), FULL).bundle.tax_codes
+    from celerp.importers.adapters.exports.adapter import XeroAdapter
+
+    snapshot = _set(tmp_path / "x", [("xero-snapshot.json", xero_snapshot.snapshot_bytes())])
+    xero = XeroAdapter().build_manifest(snapshot, FULL).bundle.tax_codes
     assert _kinds(xero) == {"20% (VAT on Income)": "standard", "20% (VAT on Expenses)": "standard",
                             "20% (VAT on Capital Purchases)": "standard", "Zero Rated Income": "zero",
                             "No VAT": "out_of_scope"}
     sides = {code.name: code.tax_type for code in xero}
     assert sides["20% (VAT on Income)"] == "sales" and sides["20% (VAT on Expenses)"] == "purchase"
 
-    qbo = _qbo_adapter().build_manifest(_set(tmp_path / "q", _qbo()), FULL).bundle.tax_codes
+    qbo = _qbo_adapter().build_manifest(_qbo_zip(tmp_path / "q", _qbo()), FULL).bundle.tax_codes
     assert _kinds(qbo) == {"20.0% S": "standard", "0.0% Z": "zero", "No VAT": "out_of_scope"}
 
     rc = specs.obj("TaxCode", "RC", {1: "Reverse charge 10%", 5: specs.CUSTOM_RATE, 6: specs.SINGLE_RATE,

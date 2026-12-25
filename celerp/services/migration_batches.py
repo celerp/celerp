@@ -14,7 +14,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import Refused, catalog_refusal, field_refusal
-from celerp.importers.adapters.registry import get_adapter
 from celerp.models.company import Company
 from celerp.models.migration import MigrationBatchFile, MigrationRun
 from celerp.services import migration_scan_store as store
@@ -22,7 +21,6 @@ from celerp.services import migrations
 from ui.i18n import t
 
 GONE = "migration.several_gone"
-EXPORT_SET = "migration.several_export_set"
 
 
 def _owner(user_id: uuid.UUID) -> store.ScanOwner:
@@ -30,8 +28,7 @@ def _owner(user_id: uuid.UUID) -> store.ScanOwner:
 
 
 async def add(session: AsyncSession, user_id: uuid.UUID, parts: AsyncIterable[store.UploadPart]) -> None:
-    """Keep each file of an upload, readable or not, in the person's list. A file that is
-    one part of an export set is refused: that client is moved on its own, as a set."""
+    """Keep each file of an upload, readable or not, in the person's list."""
     upload = await store.create_several(parts, owner=_owner(user_id))
     try:
         prepared_by = migrations.validate_prepared_by(upload.prepared_by) or ""
@@ -46,10 +43,6 @@ async def add(session: AsyncSession, user_id: uuid.UUID, parts: AsyncIterable[st
                                  created_at=now + timedelta(microseconds=n))  # newest first is the upload order
         if isinstance(result, store.ScanStoreError):
             row.error = str(result.detail)
-        elif isinstance(result, store.DraftSession):
-            store.delete_scan(result.token)
-            row.source_system = result.adapter_key
-            row.error = t(EXPORT_SET, source=get_adapter(result.adapter_key).display_name)
         else:
             row.source_system = result.adapter_key
             row.scan_claim_sha256 = store.scan_claim(result.token)
@@ -58,13 +51,16 @@ async def add(session: AsyncSession, user_id: uuid.UUID, parts: AsyncIterable[st
 
 
 def _ready_token(row: MigrationBatchFile) -> str | None:
-    """The token of the file's scan while it is still kept, else None."""
+    """The token of the file's scan while it is still kept, else None; a scan the disk does not
+    answer for is refused as not read, never shown as gone."""
     token = store.find_scan_token(row.scan_claim_sha256)
     if token is None:
         return None
     try:
         store.load_scan(token, owner=_owner(row.user_id))
-    except store.ScanStoreError:
+    except store.ScanStoreError as exc:
+        if exc.status_code == 503:
+            raise
         return None
     return token
 

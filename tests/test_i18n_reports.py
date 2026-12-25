@@ -116,7 +116,7 @@ def test_expiring_empty_state_translates():
 
 def test_group_by_filter_options_translate():
     # Mechanism: dropdown option labels (raw value stays canonical in value=).
-    html = to_xml(_group_by_filter("customer", "/reports/purchases", first_option="supplier"))
+    html = to_xml(_group_by_filter("customer", "/reports/purchases", {}, first_option="supplier"))
     assert "XX_SUPPLIER" in html
     assert 'value="supplier"' in html  # raw value preserved (R3)
 

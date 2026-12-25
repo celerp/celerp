@@ -14,6 +14,7 @@ webhook secret on the same connector row.
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -21,6 +22,8 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 import respx
+
+from connector_test_support import connector_session  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
 
@@ -72,6 +75,42 @@ async def test_sync_plan_runs_the_shared_sync_runner(client, session, connect_se
     # The runner's execution reads the connection's own context and directions; the
     # route passes only why it runs.
     assert runner.await_args.kwargs == {"purpose": "manual_sync"}
+
+
+@pytest.mark.parametrize("failure", ["busy", "broken"])
+async def test_sync_plan_that_cannot_run_in_the_background_says_why_on_the_sync_history(
+        client, connector_session, connect_session, failure):
+    """The person was told the sync started; one the execution refuses, or one that
+    breaks, records its reason and next step on each entity's sync history instead of
+    only a log line."""
+    from sqlalchemy import select
+
+    from celerp import connectors
+    from celerp.connectors.execution import ExecutionBusy
+    from celerp.models.connector_config import ConnectorConfig
+    from celerp.models.sync_run import SyncRun
+    from celerp.services import background
+    from connector_test_support import record_first_sync
+    from ui.i18n import t
+
+    h, cid = await _register(client)
+    config = ConnectorConfig(company_id=cid, connector="woocommerce", entity_directions={"products": "inbound"})
+    connector_session.add(config)
+    await connector_session.flush()
+    await record_first_sync(connector_session, config, "completed")
+    await connector_session.commit()
+    exc = ExecutionBusy() if failure == "busy" else RuntimeError("store closed the connection")
+    before = set(background._BG_TASKS)
+    with patch("celerp.connectors.sync_runner.run_connector_sync", AsyncMock(side_effect=exc)):
+        r = await client.post("/connectors/woocommerce/sync-plan", headers=h)
+        assert r.json() == {"ok": True}
+        [task] = background._BG_TASKS - before
+        await asyncio.wait_for(task, 30)
+    runs = (await connector_session.execute(select(SyncRun).where(SyncRun.company_id == cid))).scalars().all()
+    expected = (t("connectors.fail_busy") if failure == "busy" else t(
+        "error.connector_sync_error", service=connectors.get("woocommerce").display_name, detail=exc))
+    assert [(run.entity, run.status, json.loads(run.errors_json)) for run in runs] == [
+        ("products", "failed", [expected])]
 
 
 async def test_sync_plan_refuses_a_channel_that_is_not_connected(client, connect_session):

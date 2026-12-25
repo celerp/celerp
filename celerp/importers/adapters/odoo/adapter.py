@@ -14,18 +14,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
-from functools import lru_cache
 from pathlib import Path
 
 from celerp.importers.adapters.base import (
     COMPANY_QUESTION,
-    Artifact,
     ArtifactSet,
     ArtifactSpec,
     DetectionResult,
     MappingQuestion,
     MigrationDecisions,
     ScanError,
+    single,
     SourceRevisionError,
     SourceScan,
 )
@@ -37,7 +36,7 @@ from celerp.importers.adapters.odoo.book import (
     DRAFT_ENTRY, LOT, NO_CONTACT, OFF_BALANCE_LINE, SOURCE_NAME, SOURCE_SYSTEM, UNSTOCKED_LOT, OdooBook,
     read_odoo,
 )
-from celerp.importers.adapters.odoo.dump import Backup, freed, too_large
+from celerp.importers.adapters.odoo.dump import NOT_BACKUP, Backup, freed, too_large
 from celerp.importers.schema import (
     CIFAttachment,
     CIFCoverageEntry,
@@ -49,6 +48,7 @@ from celerp.importers.schema import (
 )
 from ui.i18n import t
 
+
 MAX_FILE_BYTES = 2 * 1024 * 1024 * 1024
 SKIPPED = {DRAFT_ENTRY: CoverageClass.IGNORED_NON_BUSINESS, NO_CONTACT: CoverageClass.IGNORED_NON_BUSINESS,
            OFF_BALANCE_LINE: CoverageClass.UNSUPPORTED_NONFINANCIAL, UNSTOCKED_LOT: CoverageClass.IGNORED_NON_BUSINESS}
@@ -58,21 +58,41 @@ OTHER_COMPANY = "Entry of another company"
 OTHER_COMPANY_NOTE = "migration.odoo_other_company_note"
 
 
-def _single(artifacts: ArtifactSet) -> Artifact:
-    if len(artifacts) != 1:
-        raise ScanError(t("migration.err_odoo_not_backup"))
-    return artifacts[0]
-
 
 _READING = threading.Lock()
 
 
-@lru_cache(maxsize=1)
-def _books(path: Path, sha256: str, company: str | None) -> OdooBook:
+class _KeptBook:
     """The books of one company of a backup, read from the dump once for every step of a run
-    (the scan, the manifest, the expectations and each file the import fetches)."""
-    with Backup(path) as backup:
-        return read_odoo(backup, company)
+    (the scan, the manifest, the expectations and each file the import fetches). Each step opens
+    the backup once and reads through that one Backup, so the step holds one budget: the step that
+    reads the book charges it as it is read, and a later step charges the kept book's held total
+    before it reads anything more, as the book is held in memory throughout it."""
+
+    def __init__(self) -> None:
+        self.kept: tuple[tuple[Path, str, str | None], OdooBook] | None = None  # swapped whole, never in part
+
+    @property
+    def book(self) -> OdooBook | None:
+        return None if self.kept is None else self.kept[1]
+
+    def __call__(self, backup: Backup, key: tuple[Path, str, str | None]) -> OdooBook:
+        kept = self.kept
+        if kept is not None and kept[0] == key:
+            backup.holding.hold(kept[1].held)
+            return kept[1]
+        self.cache_clear()
+        before = backup.holding.held
+        book = read_odoo(backup, key[2])
+        book.held = backup.holding.held - before
+        self.kept = (key, book)
+        return book
+
+    def cache_clear(self) -> None:
+        self.kept = None
+
+
+_books = _KeptBook()
 
 
 @contextmanager
@@ -80,10 +100,10 @@ def _opened(artifacts: ArtifactSet, decisions: MigrationDecisions) -> Iterator[t
     """The book of the chosen company and its backup, open, for every step that reads them.
     Running out of memory anywhere while they are used, in the book or in what is built from
     it, refuses the backup as too large, as the reader does, and the refused book is not kept."""
-    artifact = _single(artifacts)
+    artifact = single(artifacts, NOT_BACKUP)
     try:
         with Backup(artifact.path) as backup:
-            yield _books(artifact.path, artifact.sha256, decisions.mappings.get(COMPANY_QUESTION)), backup
+            yield _books(backup, (artifact.path, artifact.sha256, decisions.mappings.get(COMPANY_QUESTION))), backup
     except MemoryError as exc:
         freed(exc)
     else:
@@ -157,7 +177,9 @@ def _coverage(odoo: OdooBook, ledger: Ledger, screened: attachments.Screened) ->
 class OdooAdapter:
     key = SOURCE_SYSTEM
     display_name = SOURCE_NAME
-    adapter_version = "1"
+    # Raised whenever what the adapter builds from the same file changes: an interrupted run
+    # resumes only under the version it started with (pinned in tests/test_adapter_output_pins.py).
+    adapter_version = "2"
     artifact_specs = (ArtifactSpec("backup", "Odoo backup", (".zip",), MAX_FILE_BYTES),)
 
     @property
@@ -166,7 +188,7 @@ class OdooAdapter:
 
     def detect(self, artifacts: ArtifactSet) -> DetectionResult:
         try:
-            with Backup(_single(artifacts).path):
+            with Backup(single(artifacts, NOT_BACKUP).path):
                 return DetectionResult(True)
         except ScanError as exc:
             return DetectionResult(False, str(exc))
@@ -207,7 +229,7 @@ class OdooAdapter:
                               item_image=a.item_image)
                 for a in screened.accepted.values()]
             return CIFImportManifest(
-                source=book.company_name or _single(artifacts).original_name,
+                source=book.company_name or single(artifacts, NOT_BACKUP).original_name,
                 source_system=self.key,
                 source_schema_version=str(odoo.version),
                 adapter_version=self.adapter_version,

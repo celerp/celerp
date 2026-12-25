@@ -50,12 +50,12 @@ def test_truncated_and_wrong_format_fail_closed(tmp_path):
 
 
 def test_rejected_oversized_source_does_not_replace_destination(tmp_path, monkeypatch):
-    import celerp.services.company_handoff_crypto as crypto
+    from celerp.services import migration_scan_store as store
 
     source, dest = tmp_path / "source", tmp_path / "cipher"
     source.write_bytes(b"A" * 17)
     dest.write_bytes(b"existing")
-    monkeypatch.setattr(crypto, "MAX_PLAINTEXT", 10)
+    monkeypatch.setattr(store, "MAX_AGGREGATE_BYTES", 10)
     with pytest.raises(ValueError):
         encrypt_file(source, dest, os.urandom(32))
     assert dest.read_bytes() == b"existing"

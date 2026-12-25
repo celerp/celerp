@@ -906,9 +906,13 @@ class _JournalFilter:
         """
         if not self.terms:
             return True
+        # An entry's own id keeps it, so a link to one entry opens that entry alone.
+        if (entry.get("je_id") or "").lower() in self.terms:
+            return True
         lines = entry.get("lines") or []
         haystack = [(entry.get("memo") or "").lower(),
-                    ((entry.get("source_doc") or {}).get("doc_ref") or "").lower()]
+                    ((entry.get("source_doc") or {}).get("doc_ref") or "").lower(),
+                    ((entry.get("source") or {}).get("label") or "").lower()]
         figures: list[Decimal] = []
         for l in lines:
             haystack += [(l.get("account") or "").lower(), (l.get("name") or "").lower()]
@@ -1036,6 +1040,88 @@ def _je_memo(memo: str, ref: dict | None) -> str:
     return memo
 
 
+async def _creation_events(session: AsyncSession, company_id: uuid.UUID, je_ids) -> dict:
+    """The creation event of each entry in ``je_ids`` and of every entry an unvoid among
+    them restores (metadata "restores"), followed to the end, by entry id."""
+    from celerp.models.ledger import LedgerEntry
+
+    created = {}
+    looked_up: set[str] = set()
+    pending = set(je_ids)
+    while pending:
+        looked_up |= pending
+        for chunk in _id_chunks(sorted(pending)):
+            for ev in (await session.execute(select(LedgerEntry).where(
+                LedgerEntry.company_id == company_id,
+                LedgerEntry.event_type == "acc.journal_entry.created",
+                LedgerEntry.entity_id.in_(chunk),
+            ))).scalars().all():
+                created[ev.entity_id] = ev
+        pending = {r for ev in created.values() if (r := (ev.metadata_ or {}).get("restores"))} - looked_up
+    return created
+
+
+def _lineage(created: dict, je_id: str) -> list[str]:
+    """``je_id`` and each entry it restores in turn (_creation_events), ending at the
+    entry first posted."""
+    ids = [je_id]
+    while (ev := created.get(ids[-1])) is not None and (r := (ev.metadata_ or {}).get("restores")) and r not in ids:
+        ids.append(r)
+    return ids
+
+
+async def _je_sources(session: AsyncSession, company_id: uuid.UUID, states: dict[str, dict],
+                      refs: dict[str, dict]) -> dict[str, dict]:
+    """Where each entry in ``states`` ({je_id: state}) came from, as {"kind", "id", "label"}:
+    its document (``refs``, _je_doc_refs: kind "doc"); else the module record it belongs to
+    (_module_source: kind "module", with its "href"); else the item whose value it booked
+    (kind "item", labelled by SKU and name), read from its creation event's ``item_id`` or,
+    for an entry booked before entries named their item, from its id (lot_of_entry); else
+    the entry itself (kind "entry", labelled by its memo or its id). A reversal row and an
+    unvoid resolve through the entry they undo or restore. Every ledger, statement and
+    journal reads this, so a line names the same source on each of them."""
+    from celerp.services.lot_origin import lot_of_entry
+
+    sources: dict[str, dict] = {}
+    open_ids: list[str] = []
+    for je_id, state in states.items():
+        ref, module = refs.get(je_id), _module_source(state)
+        if ref:
+            sources[je_id] = {"kind": "doc", "id": ref["doc_id"], "label": ref["doc_ref"]}
+        elif module:
+            sources[je_id] = {"kind": "module", "id": je_id, "label": module["label"], "href": module["href"]}
+        else:
+            open_ids.append(je_id)
+    if not open_ids:
+        return sources
+    origins = {je_id: je_id.removesuffix(REVERSAL_SUFFIX) for je_id in open_ids}
+    created = await _creation_events(session, company_id, set(origins.values()))
+
+    def _item_of(je_id: str) -> str | None:
+        for link in _lineage(created, je_id):
+            ev = created.get(link)
+            meta = (ev.metadata_ or {}) if ev is not None else {}
+            if item_id := meta.get("item_id") or meta.get("lot_id") or lot_of_entry(link):
+                return str(item_id)
+        return None
+
+    item_of = {je_id: _item_of(origin) for je_id, origin in origins.items()}
+    items: dict[str, dict] = {}
+    for chunk in _id_chunks(sorted({i for i in item_of.values() if i})):
+        items.update({row.entity_id: row.state or {} for row in (await session.execute(select(Projection).where(
+            Projection.company_id == company_id, Projection.entity_type == "item",
+            Projection.entity_id.in_(chunk)))).scalars().all()})
+    for je_id in open_ids:
+        item_id = item_of[je_id]
+        if item_id in items:
+            item = items[item_id]
+            label = " ".join(str(v) for v in (item.get("sku"), item.get("name")) if v) or item_id
+            sources[je_id] = {"kind": "item", "id": item_id, "label": label}
+        else:
+            sources[je_id] = {"kind": "entry", "id": je_id, "label": states[je_id].get("memo") or je_id}
+    return sources
+
+
 async def _je_doc_refs(session: AsyncSession, company_id: uuid.UUID, je_ids: list[str]) -> dict[str, dict]:
     """Source-doc display info per journal entry: {je_id: {"doc_id", "doc_ref", "fx"}}.
 
@@ -1056,50 +1142,17 @@ async def _je_doc_refs(session: AsyncSession, company_id: uuid.UUID, je_ids: lis
     event of its own; it is the same document's posting undone, so it resolves to
     the ref of the entry it reverses: same document, party and currency.
     """
-    from celerp.models.ledger import LedgerEntry
-
     if not je_ids:
         return {}
     reverses = {je_id: je_id.removesuffix(REVERSAL_SUFFIX) for je_id in je_ids}
-    ledger_events = []
-    for chunk in _id_chunks(sorted(set(reverses.values()))):
-        ledger_events.extend((
-            await session.execute(
-                select(LedgerEntry).where(
-                    LedgerEntry.company_id == company_id,
-                    LedgerEntry.event_type == "acc.journal_entry.created",
-                    LedgerEntry.entity_id.in_(chunk),
-                )
-            )
-        ).scalars().all())
-    # An unvoid re-posts the entry the void took out, under its own id; it is the
-    # same posting, so it is classified by the trigger of the entry it restores.
-    creation_trigger = {ev.entity_id: (ev.metadata_ or {}).get("trigger") for ev in ledger_events}
-    restores = {ev.entity_id: (ev.metadata_ or {})["restores"]
-                for ev in ledger_events if (ev.metadata_ or {}).get("restores")}
-    looked_up = set(creation_trigger)
-    pending = set(restores.values()) - looked_up
-    while pending:
-        looked_up |= pending
-        for chunk in _id_chunks(sorted(pending)):
-            for ev in (await session.execute(
-                select(LedgerEntry).where(
-                    LedgerEntry.company_id == company_id,
-                    LedgerEntry.event_type == "acc.journal_entry.created",
-                    LedgerEntry.entity_id.in_(chunk),
-                )
-            )).scalars().all():
-                creation_trigger[ev.entity_id] = (ev.metadata_ or {}).get("trigger")
-                if (ev.metadata_ or {}).get("restores"):
-                    restores[ev.entity_id] = ev.metadata_["restores"]
-        pending = set(restores.values()) - looked_up
+    created = await _creation_events(session, company_id, set(reverses.values()))
+    ledger_events = [created[je_id] for je_id in sorted(set(reverses.values())) if je_id in created]
 
     def _posting_trigger(je_id: str) -> str | None:
-        seen = set()
-        while je_id in restores and je_id not in seen:
-            seen.add(je_id)
-            je_id = restores[je_id]
-        return creation_trigger.get(je_id)
+        # An unvoid re-posts the entry the void took out, under its own id; it is the
+        # same posting, so it is classified by the trigger of the entry it restores.
+        origin = created.get(_lineage(created, je_id)[-1])
+        return (origin.metadata_ or {}).get("trigger") if origin is not None else None
 
     je_meta: dict[str, dict] = {}
     je_ts: dict[str, str] = {}
@@ -1345,6 +1398,7 @@ async def _journal_payload(
     ).scalars().all()
     account_names = {a.code: a.name for a in accounts}
     refs = await _je_doc_refs(session, company_id, [je_id for je_id, _, _ in rows])
+    sources = await _je_sources(session, company_id, {je_id: state for je_id, state, _ in rows}, refs)
     base = await _base_currency(session, company_id)
 
     total_debit = Decimal(0)
@@ -1408,6 +1462,7 @@ async def _journal_payload(
             "reversed_on": state.get("reversed_on"),
             "source_doc": {"doc_id": ref["doc_id"], "doc_ref": ref["doc_ref"]} if ref else None,
             "module_source": _module_source(state),
+            "source": sources[je_id],
             "lines": lines,
             "fx": entry_fx,
         }
@@ -2105,6 +2160,12 @@ async def account_ledger(
                 "debit": money_text(amounts[0], base),
                 "credit": money_text(amounts[1], base),
             })
+    shown = {line["je_id"] for line in lines}
+    sources = await _je_sources(session, company_id, {je_id: state for je_id, state, _ in posted if je_id in shown}, refs)
+    for line in lines:
+        line["source"] = sources[line["je_id"]]
+        # A line with no document reads by its source, as on the statement.
+        line["doc_ref"] = line["doc_ref"] or line["source"]["label"]
 
     # Sort chronologically for running balance
     lines.sort(key=lambda x: x["date"])
@@ -2245,7 +2306,7 @@ async def general_ledger(
     period_debit: dict[str, Decimal] = {}
     period_credit: dict[str, Decimal] = {}
     detail: dict[str, list] = {}
-    detail_jes: set[str] = set()
+    detail_jes: dict[str, dict] = {}
     for je_id, state, ts in posted:
         for entry in state.get("entries", []):
             code = entry.get("account")
@@ -2267,16 +2328,18 @@ async def general_ledger(
                     "date": ts, "je_id": je_id, "memo": state.get("memo", ""),
                     "debit": money_text(d, base), "credit": money_text(c, base),
                 })
-                detail_jes.add(je_id)
+                detail_jes[je_id] = state
 
     detail_refs: dict[str, dict] = {}
     if include_lines and detail_jes:
         detail_refs = await _je_doc_refs(session, company_id, sorted(detail_jes))
+        detail_sources = await _je_sources(session, company_id, detail_jes, detail_refs)
         for rows_for_code in detail.values():
             rows_for_code.sort(key=lambda l: l["date"])
             for line in rows_for_code:
                 ref = detail_refs.get(line["je_id"]) or {}
-                line["source_ref"] = ref.get("doc_ref")
+                line["source"] = detail_sources[line["je_id"]]
+                line["source_ref"] = line["source"]["label"]
                 line["memo"] = _je_memo(line["memo"], ref)
 
     rows_out = []
@@ -2622,7 +2685,7 @@ async def statement_of_account(
                 "date": ts,
                 "je_id": je_id,
                 "doc_id": ref.get("doc_id"),
-                "doc_ref": ref.get("doc_ref") or state.get("memo", ""),
+                "doc_ref": ref.get("doc_ref"),
                 "kind": _statement_kind(ref),
                 "debit": money_text(amounts[0], base),
                 "credit": money_text(amounts[1], base),
@@ -2645,9 +2708,14 @@ async def statement_of_account(
             continue
         in_range.append(line)
 
+    states = {je_id: state for je_id, state, _ in posted}
+    sources = await _je_sources(session, company_id, {line["je_id"]: states[line["je_id"]] for line in in_range}, refs)
     running = opening
     rows_out = []
     for line in in_range:
+        line["source"] = sources[line["je_id"]]
+        # A line with no document reads by its source, as on every ledger.
+        line["doc_ref"] = line["doc_ref"] or line["source"]["label"]
         running = money_total((running, line.pop("_net")))
         line["balance"] = money_text(running, base)
         rows_out.append(line)

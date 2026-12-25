@@ -254,7 +254,7 @@ async def test_a_company_reset_during_a_slow_upload_is_not_blocked(committed_eng
 
 def _scan_door(s, company_id, user, request):
     from celerp.routers import migrations
-    return migrations.scan(request, ctx=types.SimpleNamespace(user=user), session=s)
+    return migrations.scan(request, ctx=types.SimpleNamespace(user=user, company_id=company_id), session=s)
 
 
 def _several_door(s, company_id, user, request):

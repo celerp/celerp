@@ -245,7 +245,8 @@ def test_a_workbook_fraction_reads_as_its_digits_written_out():
     """A float cell is read as the figure it holds written out (0.00001), never the float's
     exponent form (1e-05), which money's reader refuses as typed text."""
     data = _xlsx_bytes({"Only": [["sku", "price"], ["A1", 0.00001], ["B2", 12.5]]})
-    lines = tabular.workbook_lines(data, tabular.Limits(rows=10, cells=100, file_bytes=10**6, uncompressed=10**7))
+    lines = tabular.workbook_lines(data, tabular.Limits(rows=10, cells=100, file_bytes=10**6, uncompressed=10**7),
+                                   tabular.Holding(len(data), AssertionError("held past MAX_HELD")))
     assert lines[1:] == [["A1", "0.00001"], ["B2", "12.5"]]
 
 

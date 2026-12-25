@@ -146,12 +146,22 @@ class FreshInstall:
         have restarted the install (a business type's modules load on restart), so it is
         asked only once it serves again. The restart may still be to come, the API serving
         until it stops (schedule_restart): the sentinel stays until Supervised has started it
-        again, so that wait comes first."""
+        again, so that wait comes first. The restart can also stop the API just after it
+        answered as started, so a refused connection means waiting for it to serve again,
+        not a failure."""
         deadline = time.monotonic() + 30
         while self.restart_requested.exists() and time.monotonic() < deadline:
             time.sleep(0.1)
-        wait_until_started(self.api)
-        if httpx.get(f"{self.api}/auth/bootstrap-status", timeout=10).json().get("bootstrapped"):
+        deadline = time.monotonic() + 60
+        while True:
+            wait_until_started(self.api)
+            try:
+                bootstrapped = httpx.get(f"{self.api}/auth/bootstrap-status", timeout=10).json().get("bootstrapped")
+                break
+            except httpx.TransportError:
+                if time.monotonic() > deadline:
+                    raise
+        if bootstrapped:
             self.reset()
 
     def company(self, ctx) -> dict:

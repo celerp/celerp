@@ -222,6 +222,7 @@ class OdooBook:
     lots: int = 0                               # lots and serial numbers with stock carried
     companies: tuple[str, ...] = ()             # every company with books, when there are several
     other_entries: int = 0                      # entries of the companies not imported
+    held: int = 0                               # what reading it charged to the backup's Holding
 
 
 def _day(value: str | None) -> date | None:
@@ -263,7 +264,9 @@ class _Reader:
         self.currency = lambda i: currencies.get(i or "", "")
         # Currency -> its smallest unit. Odoo writes floats, so a stored amount's scale is not the currency's.
         self.book = Book(SOURCE_SYSTEM, company_name=self.company["name"] or "",
-                         base=self.currency(self.company["currency_id"]))
+                         base=self.currency(self.company["currency_id"]),
+                         notes_applied_as_stated=True,  # reconciliations state every note's applications
+                         unstated_balance="migration.err_odoo_balance_unstated")
         self.out = OdooBook(self.book, backup.version, companies=companies, other_entries=sum(
             1 for r in self.rows.get("account_move", []) if r["company_id"] != self.company["id"]))
         self.accounts: dict[str, str] = {}          # account id -> code
@@ -632,7 +635,7 @@ class _Reader:
                     last.taxes.append(LineTax(code, difference))
         for x in (x for ln in lines for x in ln.taxes):
             if book.tax_account_for(x.code) is None:
-                raise ScanError(t("migration.err_export_tax_account", tax=x.code or ""))
+                raise ScanError(t("migration.err_odoo_tax_account", tax=x.code or ""))
         total, tax_total = to_decimal(move["amount_total"]), to_decimal(move["amount_tax"])
         withheld: dict[str, Decimal] = defaultdict(lambda: ZERO)
         if doc_type in ("invoice", "credit_note"):

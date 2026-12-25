@@ -21,6 +21,7 @@ from celerp.services.company_settings import BOOKS_KEYS, GENERAL
 from celerp.tax_regimes import doc_side, taxes_on
 from ui.i18n import current_lang, refusal_text, t
 from celerp.services.money import to_float
+from celerp.services.lot_origin import CONFIRM_VALUE_JUMP
 from ui.components.operation_key import FIELD
 
 logger = logging.getLogger(__name__)
@@ -977,6 +978,11 @@ async def refresh_access_token(refresh_token: str) -> tuple[str, str]:
         raise APIError(401, "Invalid refresh token")
     key = _token_key(refresh_token)
     return await _refresh_coordinator.run(key, lambda: _refresh_upstream(refresh_token))
+
+
+async def reset_preview(token: str) -> dict:
+    async with _api_client(token) as c:
+        return _raise(await c.get("/companies/me/reset")).json()
 
 
 async def my_companies(token: str) -> dict:
@@ -1941,13 +1947,16 @@ async def get_reorder_suggestion(token: str, entity_id: str) -> dict:
         return _raise(await c.get(f"/items/{entity_id}/reorder-suggestion")).json()
 
 
-async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_version: int | None = None) -> dict:
+async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_version: int | None = None,
+                     cost_scope: str | None = None, confirm_value_jump: bool = False) -> dict:
     """Patch item fields. Pass a flat {field: value} dict; wraps into {field: {old, new}} format.
 
     Numeric fields (quantity, *_price) are coerced to float so projection state
     never receives string values from inline edits. A cost change may carry the item
     version its editor opened on (``expected_version``): the API refuses it (409) once
-    the item has moved.
+    the item has moved, and the scope of its correction (``cost_scope``; None keeps the
+    API's default, "remaining" revalues only the stock the item holds). A change the API
+    stopped as moving the item's value 1,000 times is resent with ``confirm_value_jump``.
     """
     _NUMERIC = lambda k: k == "quantity" or k.endswith("_price")
     def _coerce(k, v):
@@ -1967,6 +1976,10 @@ async def patch_item(token: str, entity_id: str, fields_changed: dict, expected_
         body: dict = {"fields_changed": wrapped}
         if expected_version is not None:
             body["expected_version"] = expected_version
+        if cost_scope is not None:
+            body["cost_scope"] = cost_scope
+        if confirm_value_jump:
+            body[CONFIRM_VALUE_JUMP] = True
         return _raise(await c.patch(f"/items/{entity_id}", json=body)).json()
 
 
@@ -3386,9 +3399,12 @@ async def receive_po(token: str, entity_id: str, data: dict) -> dict:
 # T3: Item actions
 # ---------------------------------------------------------------------------
 
-async def adjust_item(token: str, entity_id: str, new_qty: float) -> dict:
+async def adjust_item(token: str, entity_id: str, new_qty: float, confirm_value_jump: bool = False) -> dict:
+    """Set an item's quantity; ``confirm_value_jump`` resends a change the API stopped as
+    moving the item's value 1,000 times."""
+    body: dict = {"new_qty": new_qty, **({CONFIRM_VALUE_JUMP: True} if confirm_value_jump else {})}
     async with _api_client(token) as c:
-        return _raise(await c.post(f"/items/{entity_id}/adjust", json={"new_qty": new_qty})).json()
+        return _raise(await c.post(f"/items/{entity_id}/adjust", json=body)).json()
 
 
 async def transfer_item(token: str, entity_id: str, location_id: str) -> dict:
@@ -4957,15 +4973,10 @@ def _migration_path(token: str | None, step: str, group: str) -> str:
 
 async def migration_scan(token: str | None, files: list[tuple[str, BinaryIO]], source: str | None,
                          setup_code: str | None = None, *, group: str = "bootstrap",
-                         credentials: tuple[str, str] | None = None, draft: str | None = None,
-                         remove: list[str] = (), check: bool = False) -> dict:
-    """Upload source files for analysis. Returns {"scan_token", "scan"}, or for an export
-    set still short of files {"draft_token", "checklist"}. ``draft`` adds the files to that
-    draft less its ``remove`` files; ``check`` only checks the set. A login with no company
-    signs the upload with its ``credentials`` (email, password)."""
-    # Every field travels as a multipart part, so a request with no new file stays multipart.
-    fields = [("source", source), ("draft", draft), *(("remove", name) for name in remove),
-              ("check", "1" if check else None)]
+                         credentials: tuple[str, str] | None = None) -> dict:
+    """Upload a source's one file for analysis. Returns {"scan_token", "scan"}. A login
+    with no company signs the upload with its ``credentials`` (email, password)."""
+    fields = [("source", source)]
     async with _local_error_mapping():
         async with _local_client(token, timeout=_MIGRATION_UPLOAD_TIMEOUT, bulk=True,
                                  headers=None if token else _setup_code_headers(setup_code)) as c:
@@ -5127,7 +5138,7 @@ async def company_backup_handoffs(token: str) -> dict:
 
 
 async def migration_export_requests(token: str) -> list[dict]:
-    """The export checklists emailed to clients from here, newest first, with the files that arrived."""
+    """The export requests emailed to clients from here, newest first, with the file that arrived."""
     async with _local_error_mapping():
         async with _local_client(token, timeout=40.0) as c:
             r = await c.get("/migrations/export-requests")
@@ -5135,20 +5146,18 @@ async def migration_export_requests(token: str) -> list[dict]:
 
 
 async def migration_send_export_request(token: str, values: dict) -> dict:
-    """Email a client a source's export checklist; a retry of the same operation_id sends nothing new."""
+    """Email a client how to export a source's one file; a retry of the same operation_id sends nothing new."""
     async with _local_error_mapping():
         async with _local_client(token, timeout=40.0) as c:
             r = await c.post("/migrations/export-requests", json=values)
     return _raise(r).json()
 
 
-async def migration_add_export_request(token: str, request_id: str, draft: str | None) -> dict:
-    """Add a request's files to the upload, or to the ``draft`` open: {"draft_token", "checklist"}
-    or {"scan_token", "scan"}, as for an upload."""
+async def migration_add_export_request(token: str, request_id: str) -> dict:
+    """Scan the file a request's client uploaded: {"scan_token", "scan"}, as for an upload."""
     async with _local_error_mapping():
         async with _local_client(token, timeout=_MIGRATION_UPLOAD_TIMEOUT, bulk=True) as c:
-            r = await c.post(f"/migrations/export-requests/{request_id}/add",
-                             json={"draft_token": draft} if draft else {})
+            r = await c.post(f"/migrations/export-requests/{request_id}/add")
     return _raise(r).json()
 
 
@@ -5211,7 +5220,7 @@ async def migration_move_requests(token: str) -> list[dict]:
 
 
 async def migration_send_move_request(token: str, values: dict) -> dict:
-    """Send the open export set (``values["draft_token"]``) to Celerp's team; a retry of the
+    """Send the open scan's file (``values["scan_token"]``) to Celerp's team; a retry of the
     same operation_id continues the same request."""
     async with _local_error_mapping():
         async with _local_client(token, timeout=_MIGRATION_UPLOAD_TIMEOUT, bulk=True) as c:
@@ -5226,13 +5235,38 @@ async def migration_withdraw_move_request(token: str, request_id: str) -> dict:
     return _raise(r).json()
 
 
-async def migration_xero_attachments(token: str, run_id: str, action: str = "") -> dict:
+# What a person may do to a Xero fetch under way, on the operation they saw.
+_FETCH_ACTS = ("confirm", "stop")
+
+
+async def migration_xero_attachments(token: str, run_id: str, action: str = "", operation: str = "") -> dict:
     """The Xero attachment fetch of a migration; ``action`` "start", "confirm" or "stop" acts
-    on it first. Starting and stopping reach the cloud, so they get the cloud's time to answer."""
-    path = f"/migrations/{run_id}/xero-attachments" + (f"/{action}" if action in ("confirm", "stop") else "")
+    on it first, confirm and stop on the ``operation`` the person saw. Starting and stopping
+    reach the cloud, so they get the cloud's time to answer."""
+    acts = action in _FETCH_ACTS
+    path = f"/migrations/{run_id}/xero-attachments" + (f"/{action}" if acts else "")
     async with _local_error_mapping():
         async with _local_client(token, timeout=40.0) as c:
-            r = await (c.post(path) if action else c.get(path))
+            r = await (c.post(path, json={"operation_id": operation} if acts else None) if action else c.get(path))
+    return _raise(r).json()
+
+
+async def migration_xero_snapshot(token: str | None, fetch_id: str = "", action: str = "", operation: str = "", *,
+                                  credentials: tuple[str, str] | None = None) -> dict:
+    """Reading the books from Xero by signing in. With no ``fetch_id`` it starts the read
+    (or returns the one under way); with one it shows it, or acts on it first when
+    ``action`` is "confirm" or "stop", on the ``operation`` the person saw. A login with no company signs every call with its
+    ``credentials`` (email, password); starting and stopping reach the cloud, so they get
+    the cloud's time to answer."""
+    acts = bool(fetch_id) and action in _FETCH_ACTS
+    path = "/migrations/xero-snapshot" if token else "/migrations/start-company/xero-snapshot"
+    if fetch_id:
+        path += f"/{fetch_id}" + (f"/{action}" if acts else "")
+    auth = httpx.BasicAuth(*credentials) if credentials else httpx.USE_CLIENT_DEFAULT
+    body = {"operation_id": operation} if acts else None
+    async with _local_error_mapping():
+        async with _local_client(token, timeout=40.0) as c:
+            r = await (c.get(path, auth=auth) if fetch_id and not action else c.post(path, auth=auth, json=body))
     return _raise(r).json()
 
 

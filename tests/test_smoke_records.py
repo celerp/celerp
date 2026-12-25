@@ -441,3 +441,27 @@ def test_every_smoke_script_limit_fits_its_routes_declared_bound():
             le = bounds[path]
             assert le is None or limit <= le, f"{script.name}: {path}?limit={limit} exceeds limit<={le}"
     assert checked, "no limit= the test could resolve against a live route bound"
+
+
+_REVIEW_PAGE = b"""<html><body>
+<form method="post" action="/inventory/import/errors"><input type="hidden" name="csv_ref" value="other"></form>
+<form hx-post="/inventory/import/review"><input type="hidden" name="csv_ref" value="imp_1">
+<input type="hidden" name="preview_hash" value="h1"><input type="text" name="cell" value="typed">
+<button type="button" hx-post="/inventory/import/confirm">Import</button></form>
+<form method="post" action="/inventory/import/mapped"><input type="hidden" name="map__sku" value="sku"></form>
+</body></html>"""
+
+
+@pytest.mark.parametrize("action, fields", [
+    # htmx sends the form that holds the button
+    ("/inventory/import/confirm", {"csv_ref": "imp_1", "preview_hash": "h1"}),
+    ("/inventory/import/mapped", {"map__sku": "sku"}),
+])
+def test_import_csv_submits_the_hidden_fields_of_the_form_that_posts(action, fields):
+    assert _smoke._form(_REVIEW_PAGE, action, "page") == fields
+
+
+def test_import_csv_stops_when_no_form_posts_where_it_must(capsys):
+    with pytest.raises(SystemExit):
+        _smoke._form(_REVIEW_PAGE, "/inventory/import/cancel", "the review")
+    assert "no form posting to /inventory/import/cancel" in capsys.readouterr().err

@@ -139,7 +139,8 @@ def _remote(number: str = "INV-1", contact: str = CONTACT, amount: float = 100.0
 
 class _Xero:
     """A stand-in Xero behind the relay. `put` and `get` are lists of responses
-    (or exceptions) consumed in order; every request is recorded."""
+    (or exceptions) consumed in order; every request is recorded. A read's closing
+    pass (If-Modified-Since) finds nothing saved while the read ran."""
 
     def __init__(self, put=(), get=()):
         self.put_plan = list(put)
@@ -160,7 +161,8 @@ class _Xero:
             side_effect=lambda r: (self.puts.append(r), self._next(self.put_plan, r))[1]
         )
         self.mock.get(f"{API}/Invoices").mock(
-            side_effect=lambda r: (self.gets.append(r), self._next(self.get_plan, r))[1]
+            side_effect=lambda r: httpx.Response(200, json={"Invoices": []}) if "If-Modified-Since" in r.headers
+            else (self.gets.append(r), self._next(self.get_plan, r))[1]
         )
         return self
 

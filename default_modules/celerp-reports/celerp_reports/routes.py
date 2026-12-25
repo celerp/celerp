@@ -59,6 +59,11 @@ def _doc_cogs(inv: dict) -> Decimal:
     )
 
 
+# Documents the purchases report counts: a purchase order, the bill it becomes when finalized
+# (the same document, counted once) and a bill entered directly.
+_PURCHASE_DOC_TYPES = ("purchase_order", "bill")
+
+
 def _profit(revenue: Decimal, cost: Decimal, books: str) -> dict:
     """A report row's revenue, cost and gross profit, each as the API answers a figure."""
     return {"total_revenue": money_text(revenue, books), "total_cost": money_text(cost, books),
@@ -71,12 +76,18 @@ def _margin_pct(revenue: Decimal, cost: Decimal) -> float:
     return float(round(margin_pct, 1))
 
 
-def _in_range(ts: str | None, date_from: str | None, date_to: str | None) -> bool:
-    if not ts:
-        return True
-    if date_from and ts < date_from:
+def _doc_day(state: dict) -> str:
+    """The day a document was issued, the day a dated report files it under."""
+    return str(doc_value(state, "issue_date") or "")[:10]
+
+
+def _in_range(day: str | None, date_from: str | None, date_to: str | None) -> bool:
+    """Whether ``day`` falls inside the range; with either bound set, an undated row is outside it."""
+    if not day:
+        return not (date_from or date_to)
+    if date_from and day < date_from:
         return False
-    if date_to and ts > date_to + "T23:59:59":
+    if date_to and day > date_to:
         return False
     return True
 
@@ -200,9 +211,9 @@ async def sales_report(
     # Only finalized (non-void, non-draft) invoices, each with the name its customer shows by
     invoices = [
         {**state, "_party_shown": shown} for state, shown in rows
-        if state.get("doc_type", state.get("type", "")) in ("invoice", "Invoice")
+        if canonical_doc_type(state.get("doc_type", state.get("type", ""))) == "invoice"
         and state.get("status", "") not in ("void", "draft")
-        and _in_range(state.get("date") or state.get("created_at"), date_from, date_to)
+        and _in_range(_doc_day(state), date_from, date_to)
     ]
 
     if group_by == "customer":
@@ -318,7 +329,7 @@ async def sales_report(
             "invoice_count": 0, "total_revenue": Decimal(0), "total_cost": Decimal(0),
         })
         for inv in invoices:
-            ts = inv.get("date") or inv.get("created_at") or ""
+            ts = _doc_day(inv)
             key = _period_key(ts, period)
             data[key]["invoice_count"] += 1
             data[key]["total_revenue"] = money_total((data[key]["total_revenue"], to_decimal(inv.get("total"), tolerant=True) or Decimal(0)))
@@ -367,9 +378,9 @@ async def purchases_report(
 
     pos = [
         {**state, "_party_shown": shown} for state, shown in rows
-        if state.get("doc_type", state.get("type", "")) in ("purchase_order", "PO")
+        if canonical_doc_type(state.get("doc_type", state.get("type", ""))) in _PURCHASE_DOC_TYPES
         and state.get("status", "") not in ("void", "draft")
-        and _in_range(state.get("date") or state.get("created_at"), date_from, date_to)
+        and _in_range(_doc_day(state), date_from, date_to)
     ]
 
     if group_by == "supplier":
@@ -471,7 +482,7 @@ async def purchases_report(
     else:  # period
         data = defaultdict(lambda: {"po_count": 0, "total_spend": Decimal(0)})
         for po in pos:
-            ts = po.get("date") or po.get("created_at") or ""
+            ts = _doc_day(po)
             key = _period_key(ts, period)
             data[key]["po_count"] += 1
             data[key]["total_spend"] = money_total((data[key]["total_spend"], to_decimal(po.get("total"), tolerant=True) or Decimal(0)))

@@ -20,7 +20,7 @@ from test_peer_sync_end_to_end import _paired, _route_to_app, _sync, seed_demo
 from ui import i18n
 from ui.i18n import date_text, refusal_text, t
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(120)]  # two companies each seed the demo
 
 
 async def _firm_view(client, tok: str, **params) -> dict:

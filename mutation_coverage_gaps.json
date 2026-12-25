@@ -180,22 +180,12 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
-  "route": "ui POST /api/items/{entity_id}/adjust",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
   "route": "ui DELETE /api/items/{entity_id}/attachments/{att_id}",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE."
  },
  {
   "route": "ui POST /api/items/{entity_id}/batch-split",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
-  "route": "ui POST /api/items/{entity_id}/bring-back-in",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
@@ -233,11 +223,6 @@
   "route": "ui POST /api/items/{entity_id}/restore-deleted",
   "class": "never requested",
   "reason": "No test requests this route; its source reaches api POST."
- },
- {
-  "route": "ui POST /api/items/{entity_id}/return-to-vendor",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
   "route": "ui POST /api/items/{entity_id}/split",
@@ -920,7 +905,7 @@
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
  {
-  "site": "celerp/services/migration_xero_attachments.py save execute",
+  "site": "celerp/services/migration_xero_attachments.py _update execute",
   "count": 1,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."

@@ -37,6 +37,10 @@ any release.
       not running; Celerp then restarts, as the setup page does, and is followed
       onto the port PORT_FILE names. After each type every module the company
       uses must be running, and at the end every company must keep its type.
+  python scripts/smoke_records.py import-csv http://127.0.0.1:API_PORT http://127.0.0.1:UI_PORT
+      Imports a 3-row spreadsheet with Windows line ends through the Inventory import
+      pages of the UI (upload, column mapping, review, confirm), which stage the file
+      on the UI server; the three items must then be in the API, each sold by piece.
   python scripts/smoke_records.py demo PORT_FILE FOLDER SAMPLE TEXT
       Moves the SAMPLE company in as Settings > Import does (as the first owner on
       fresh data, or the owner already there), following Celerp through the restart
@@ -56,8 +60,9 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlencode
 
 LEDGER_PAGE_LIMIT = 500  # celerp.routers.ledger MAX_PAGE; tests/test_smoke_records.py guards it
 EMAIL = "owner@example.com"
@@ -67,9 +72,10 @@ ATTACHMENT = "ใบแจ้งหนี้ فاتورة 发票.pdf"
 
 
 def transfer(method: str, url: str, token: str | None = None, data: bytes | None = None,
-             content_type: str = "application/json", timeout: float = 30) -> tuple[int, bytes, dict]:
+             content_type: str = "application/json", timeout: float = 30,
+             headers: dict | None = None) -> tuple[int, bytes, dict]:
     """One request; returns the status, the body as bytes and the headers."""
-    req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": content_type})
+    req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": content_type, **(headers or {})})
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     try:
@@ -89,12 +95,13 @@ def http(method: str, url: str, token: str | None = None, body: dict | None = No
         return status, {"raw": raw.decode(errors="replace")}
 
 
-def upload(url: str, token: str, name: str, content: bytes, mime: str, timeout: float = 600) -> tuple[int, bytes]:
-    """POST one file as the multipart field ``file``."""
+def upload(url: str, token: str | None, name: str, content: bytes, mime: str, timeout: float = 600,
+           field: str = "file", headers: dict | None = None) -> tuple[int, bytes]:
+    """POST one file as the multipart field ``field``."""
     boundary = uuid.uuid4().hex
-    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+    body = (f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\n'
             f"Content-Type: {mime}\r\n\r\n").encode() + content + f"\r\n--{boundary}--\r\n".encode()
-    status, raw, _ = transfer("POST", url, token, body, f"multipart/form-data; boundary={boundary}", timeout)
+    status, raw, _ = transfer("POST", url, token, body, f"multipart/form-data; boundary={boundary}", timeout, headers)
     return status, raw
 
 
@@ -531,6 +538,71 @@ def demo(port_file: str, folder: str, sample: str, text: str) -> None:
     print(f"company backup {backup_name} restored as {restored['company_name']!r}, with invoice {number} and {name}")
 
 
+class _HiddenFields(HTMLParser):
+    """The hidden inputs of the page's form that submits to ``action``, by its own action or
+    hx-post or a button inside it with that hx-post (htmx sends the enclosing form's fields):
+    what the browser sends on submit."""
+
+    def __init__(self, action: str):
+        super().__init__()
+        self.action, self.current, self.matched, self.fields = action, None, False, {}
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self.current, self.matched = {}, False
+        if self.current is None:
+            return
+        if self.action in (a.get("action"), a.get("hx-post")):
+            self.matched = True
+        if tag == "input" and a.get("type") == "hidden" and a.get("name"):
+            self.current[a["name"]] = a.get("value") or ""
+
+    def handle_endtag(self, tag):
+        if tag == "form" and self.current is not None:
+            if self.matched and not self.fields:
+                self.fields = self.current
+            self.current = None
+
+
+def _form(page: bytes, action: str, what: str) -> dict:
+    parser = _HiddenFields(action)
+    parser.feed(page.decode("utf-8", errors="replace"))
+    if not parser.fields:
+        fail(f"{what}: the page has no form posting to {action}: {page[:600]!r}")
+    return parser.fields
+
+
+IMPORT_ROWS = [("Smoke Import Bolt", "SMK-IMP-1"), ("Smoke Import Nut", "SMK-IMP-2"), ("Smoke Import Washer", "SMK-IMP-3")]
+
+
+def import_csv(api: str, ui: str) -> None:
+    """Imports a 3-row spreadsheet with Windows line ends through the UI's Inventory > Import
+    pages, as the browser does: upload, column mapping, review, confirm. Each step writes or
+    reads the staged file on the UI server; the items must then be in the API, sold by piece."""
+    cookie = {"Cookie": f"celerp_token={login(api)}"}
+    text = "name,sku,sell_by\r\n" + "".join(f"{name},{sku},piece\r\n" for name, sku in IMPORT_ROWS)
+    status, page = upload(ui + "/inventory/import/preview", None, "smoke-import.csv", text.encode(), "text/csv",
+                          field="csv_file", headers=cookie)
+    mapping = _form(_ok(status, page[:600], "upload the spreadsheet") and page, "/inventory/import/mapped",
+                    "after the upload")
+    status, page, _ = transfer("POST", ui + "/inventory/import/mapped", None, urlencode(mapping).encode(),
+                               "application/x-www-form-urlencoded", 120, cookie)
+    review = _form(_ok(status, page[:600], "map the columns") and page, "/inventory/import/confirm", "the review")
+    if not review.get("preview_hash"):
+        fail(f"the review offers no import: {review}")
+    status, page, _ = transfer("POST", ui + "/inventory/import/confirm", None, urlencode(review).encode(),
+                               "application/x-www-form-urlencoded", 300, cookie)
+    _ok(status, page[:600], "confirm the import")
+    token = login(api)
+    items = {i.get("sku"): i for sku in dict(IMPORT_ROWS).values()
+             for i in _rows(_ok(*http("GET", f"{api}/items?q={sku}", token), f"GET /items?q={sku}"))}
+    got = {sku: (items.get(sku) or {}).get("sell_by") for _, sku in IMPORT_ROWS}
+    if got != {sku: "piece" for _, sku in IMPORT_ROWS}:
+        fail(f"the imported items, by SKU and how each is sold: {got}")
+    print(f"imported {len(IMPORT_ROWS)} items from a spreadsheet through the Inventory import pages")
+
+
 def carried(before_path: str, after_path: str) -> None:
     before, after = (json.loads(Path(p).read_text(encoding="utf-8")) for p in (before_path, after_path))
     if before["ledger"] != after["ledger"]:
@@ -558,6 +630,8 @@ if __name__ == "__main__":
         first_run(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 6 and sys.argv[1] == "demo":
         demo(*sys.argv[2:])
+    elif len(sys.argv) == 4 and sys.argv[1] == "import-csv":
+        import_csv(sys.argv[2].rstrip("/"), sys.argv[3].rstrip("/"))
     elif len(sys.argv) == 4 and sys.argv[1] in ("backup-restore", "restored"):
         {"backup-restore": backup_restore, "restored": restored}[sys.argv[1]](sys.argv[2].rstrip("/"), sys.argv[3])
     else:

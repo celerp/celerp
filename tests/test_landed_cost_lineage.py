@@ -42,11 +42,12 @@ from decimal import Decimal
 
 import pytest
 
+from shipped_sources import shipped_sources
 from stock_books import assert_settled
 from test_cost_restatement import _state
 from test_landed_cost_pools import _b, _inv, _po_into, _post, _received, _sell
 from test_landed_cost_removals import _audit, _seed, _split, _writeoff
-from test_landed_cost_structural import (LEGS, _ROOT, _callers, _counted_lot, _family, _goods,
+from test_landed_cost_structural import (LEGS, _callers, _counted_lot, _family, _goods,
                                          _refused_units_sold, _transformed, _undo)
 from test_money_stock_and_contact_invariants import _account_net
 from test_receipt_accounting import _doc, _finalize, _receive, _return
@@ -186,13 +187,14 @@ _SPREADERS = {
     (_DOCS, "sent_back"): "a bill's landed cost over its own units sent back",
     (_INV, "carve_cost"): "a lot's cost over a part and the rest, or what it carries beyond its units with their own booked cost over the other units of the part, cumulatively",
     (_INV, "kept"): "carve_cost's share of one amount",
+    (_INV, "_restatement"): "a lot's cost correction over the parts split off it and the units counted or adjusted out of it",
     ("default_modules/celerp-docs/celerp_docs/consignment_buy.py", "_lot_costs"): "a consignment bill line's cost over the lots it buys",
     ("celerp/importers/adapters/odoo/book.py", "read_stock"): "an Odoo stock move's value over its move lines, and a valuation layer over the lots and locations holding the product",
     ("celerp/exchange/en16931.py", "_discount_shares"): "the one spread of an issued e-invoice's header discount: what the bases its lines' taxes take leave of it, over the VAT groups and then their lines",
     ("default_modules/celerp-docs/celerp_docs/doc_money.py", "_stated_difference"):
         "the one place a document's stated VAT group tax is laid on the group's line and shipping taxes: the difference from their own rounded amounts, by base, keeping each its base's sign",
     ("celerp/exchange/en16931.py", "_taxed_part"):"an e-invoice amount over the part a tax's base fraction reaches and the rest",
-    ("celerp/importers/adapters/exports/sage50.py", "_spread_taxes"): "a Sage 50 tax agency's line over the invoice lines it was charged on",
+    ("celerp/importers/adapters/exports/steps.py", "spread_taxes"): "a document's tax per code over the lines it was charged on",
     (_JA, "_shares_within"): "an amount over the funds holding a pooled account, or a note's application over the funds both records hold open, pro rata to each balance",
     (_JA, "fund_open_shares"): "a settlement over the weights of an explicit fund allocation",
     (_JA, "_fund_parts"): "an entry's line amounts over the funds of its shares (split_lines_by_fund, fund_legs)",
@@ -254,12 +256,12 @@ def _residual_placers() -> set[tuple[str, str]]:
     import re
 
     out = set()
-    for path in [*_ROOT.glob("celerp/**/*.py"), *_ROOT.glob("default_modules/*/celerp_*/**/*.py")]:
+    for rel, path in shipped_sources():
         for fn in ast.walk(ast.parse(path.read_text())):
             if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
                     isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
                     and re.search(r"residual|largest|biggest", n.id) for n in ast.walk(fn)):
-                out.add((str(path.relative_to(_ROOT)), fn.name))
+                out.add((rel, fn.name))
     return out
 
 

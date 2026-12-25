@@ -286,7 +286,7 @@ def _config_to_env(cfg: dict, root: Path | None = None) -> dict:
     # explicit channel.
     if cfg.get("server", {}).get("headless"):
         env.setdefault("CELERP_MODE", "headless")
-    # Tells the API a supervisor (`celerp start`) is there to carry out an update.
+    # Tells the API a supervisor (`celerp start`) is there to carry out a restart or an update.
     env["CELERP_SUPERVISED"] = "1"
     # Module directories: a writable drop-in for imports FIRST (the importer
     # installs into MODULE_DIR.split(",")[0]), then the read-only bundled
@@ -493,6 +493,19 @@ def _emit_db_error(kind: str, db_url: str) -> None:
         click.echo("  e.g.  sudo apt install postgresql && sudo service postgresql start", err=True)
 
 
+def _boot_cluster(config_dir: Path, *, own: bool = False) -> str:
+    """Boot the embedded cluster; a database folder that cannot be read or set up stops the
+    command with the plain reason and what to do, never a traceback, and where an unrecognised
+    data folder was moved aside is said on the same output."""
+    from celerp import embedded_pg
+
+    try:
+        return embedded_pg.ensure_cluster(config_dir, own=own, tell=lambda m: click.echo(f"  ! {m}", err=True))
+    except embedded_pg.ClusterSetupRefused as e:
+        click.echo(f"  ✗ {e}", err=True)
+        sys.exit(1)
+
+
 def ensure_database(cfg: dict, *, own: bool = False) -> None:
     """Boot the embedded cluster for a DB-touching command, if this install uses
     one, and refresh the connection URI in `cfg` in place. `own` makes this
@@ -510,7 +523,7 @@ def ensure_database(cfg: dict, *, own: bool = False) -> None:
     config_dir = _config_path().parent
     # Re-derive the URI on every boot rather than trusting the stored one: the
     # unix-socket path lives under a runtime dir that a reboot can relocate.
-    db["url"] = embedded_pg.ensure_cluster(config_dir, own=own)
+    db["url"] = _boot_cluster(config_dir, own=own)
     bd = embedded_pg.bin_dir()
     if bd:
         cfg.setdefault("backup", {}).setdefault("pg_bin_dir", bd)
@@ -798,7 +811,7 @@ def _init_embedded(cfg: dict, config_dir: "Path", *, force: bool, purge_dirs: li
         click.echo("  ✓ Database ready (fresh)")
 
     click.echo("Starting embedded PostgreSQL...")
-    uri = embedded_pg.ensure_cluster(config_dir)
+    uri = _boot_cluster(config_dir)
     cfg["database"]["url"] = uri
     cfg["database"]["embedded"] = True
     bd = embedded_pg.bin_dir()

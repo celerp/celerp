@@ -15,6 +15,7 @@ import pytest
 
 from celerp.services.business_time import business_today
 from l10n_compliance_support import COUNTRY_MODULE, admit, zz_modules  # noqa: F401 (fixture)
+from shipped_sources import shipped_sources
 from tax_money_support import company, contact, doc, finalized, line
 
 REPO = Path(__file__).resolve().parent.parent
@@ -160,9 +161,8 @@ def test_check_no_second_slot_memo():
     """(C) Only the shared keyed slot reader memoises on ``slots.get``: no other product file
     both reads a slot and keeps a module-level memo of what it built from it."""
     offenders = []
-    for path in [*REPO.glob("celerp/**/*.py"), *REPO.glob("default_modules/*/*/**/*.py")]:
-        rel = path.relative_to(REPO).as_posix()
-        if "/tests/" in rel or rel in ("celerp/modules/keyed_slot.py", "celerp/modules/slots.py"):
+    for rel, path in shipped_sources():
+        if rel in ("celerp/modules/keyed_slot.py", "celerp/modules/slots.py"):
             continue
         text = path.read_text(encoding="utf-8")
         reads_slot = re.search(r"\bslots\.get\(|from celerp\.modules\.slots import [^\n]*\bget\b", text)

@@ -5920,7 +5920,7 @@ class TestItemActionRouteCompleteness:
     @pytest.mark.asyncio
     async def test_adjust_passes_qty_to_api(self, ui_client):
         captured = {}
-        async def _mock(token, entity_id, new_qty):
+        async def _mock(token, entity_id, new_qty, confirm_value_jump=False):
             captured["qty"] = new_qty
             return {"event_id": "e1"}
         ui_client.cookies.update(_authed())
@@ -6051,7 +6051,7 @@ class TestItemActionRouteCompleteness:
         async def _mock_set(token, entity_id, price_type, new_price):
             price_calls.append((price_type, new_price))
             return {"event_id": "e1"}
-        async def _mock_patch(token, entity_id, fields, expected_version=None):
+        async def _mock_patch(token, entity_id, fields, expected_version=None, confirm_value_jump=False):
             patch_calls.append(fields)
             return {"event_id": "e1"}
         ui_client.cookies.update(_authed())
@@ -6726,7 +6726,7 @@ class TestItemReturnToVendor:
     async def test_rtv_reduces_quantity_correctly(self, ui_client):
         """return-to-vendor adjusts item to current_qty - returned_qty."""
         captured = {}
-        async def _mock_adjust(token, entity_id, new_qty):
+        async def _mock_adjust(token, entity_id, new_qty, confirm_value_jump=False):
             captured["new_qty"] = new_qty
             return {"event_id": "e1"}
         ui_client.cookies.update(_authed())
@@ -6798,7 +6798,7 @@ class TestItemBringBackIn:
     async def test_bbi_increases_quantity_correctly(self, ui_client):
         """bring-back-in adjusts item to current_qty + returned_qty."""
         captured = {}
-        async def _mock_adjust(token, entity_id, new_qty):
+        async def _mock_adjust(token, entity_id, new_qty, confirm_value_jump=False):
             captured["new_qty"] = new_qty
             return {"event_id": "e1"}
         ui_client.cookies.update(_authed())
@@ -9265,7 +9265,7 @@ class TestHtmxPartialAttrContract:
         _schema = [{"key": "symmetry", "type": "text", "label": "Symmetry", "editable": True}]
         captured = {}
 
-        async def mock_patch(token, entity_id, fields_changed):
+        async def mock_patch(token, entity_id, fields_changed, confirm_value_jump=False):
             captured.update(fields_changed)
             return _item
 
@@ -18751,7 +18751,8 @@ class TestInventoryImportDraftReview:
         }, _CLEAN_ROWS_PREVIEW)
         _csv_text, draft, _revision = read_draft(_TEST_COMPANY_ID, ref)
         assert draft["upsert"] is True
-        assert draft["decisions"] == {"exclude": ["3"], "import_summary": [], "separate_lots": ["L1"]}
+        assert draft["decisions"] == {"exclude": ["3"], "import_summary": [], "confirm_value_jump": [],
+                                      "separate_lots": ["L1"]}
         assert planner.await_args.kwargs["upsert"] is True
         assert planner.await_args.kwargs["decisions"] == draft["decisions"]
 

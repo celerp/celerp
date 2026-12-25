@@ -24,7 +24,7 @@ BANKS = {"090": "EUR", "091": "GBP"}
 def _ledger_case(rng: random.Random, stated: bool = True) -> tuple[Book, dict[str, tuple[Decimal, Decimal | None]], set[str]]:
     """A book; per bank, the books' and the bank's own balance at the cutover (None: unknown); and the
     banks with a zero line not stating the bank's currency, which may be refused or read as moving nothing."""
-    book = Book("xero", base="USD")
+    book = Book("xero", base="USD", unstated_balance=None)
     for code, cur in BANKS.items():
         book.accounts[code] = Account(code, f"{cur} bank", "bank", "bank", cur if stated else None)
     book.accounts["300"] = Account("300", "Capital", "equity")
@@ -117,7 +117,7 @@ def test_a_cutover_reproduces_each_foreign_bank_balance_or_refuses_naming_it(see
 def test_the_owners_example_refuses_naming_the_bank():
     """USD books, EUR bank 090: +USD 110 / EUR 100, then -USD 110 with no EUR stated. Its EUR balance
     at the cutover is unknown and its USD balance zero: the scan refuses naming 090."""
-    book = Book("xero", base="USD")
+    book = Book("xero", base="USD", unstated_balance=None)
     book.accounts["090"] = Account("090", "EUR bank", "bank", "bank", "EUR")
     book.accounts["300"] = Account("300", "Capital", "equity")
     D = Decimal
@@ -144,7 +144,7 @@ def test_the_owners_example_read_from_the_ledger_asks_the_bank_currency():
     """USD books, bank 090 with no currency in the account list: +USD 110 / EUR 100, then -USD 110 with no
     EUR stated. The lines do not settle its currency, so it is asked (EUR suggested) and an import is
     refused until it is answered; answered EUR, the cutover refuses its unknown EUR balance by name."""
-    book = Book("xero", base="USD")
+    book = Book("xero", base="USD", unstated_balance=None)
     book.accounts["090"] = Account("090", "EUR bank", "bank", "bank")
     book.accounts["300"] = Account("300", "Capital", "equity")
     D = Decimal

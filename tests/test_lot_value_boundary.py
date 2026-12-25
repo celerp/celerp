@@ -5,8 +5,8 @@
 A lot on hand carries its value on the inventory account it recorded when its stock
 was booked. An edit that changes that value (a corrected cost, a re-counted quantity,
 a cost carried into a merge result) books the difference to exactly that account in
-the same transaction: an increase against stock gains, a decrease against stock
-shrinkage. Nothing waits for a report to notice the gap. An edit that would change
+the same transaction: a change to what the stock cost against retained earnings, a
+change in quantity against stock gains or shrinkage. Nothing waits for a report to notice the gap. An edit that would change
 whether the lot is the company's own stock at all, while its value is booked, is
 refused with the reason.
 
@@ -33,6 +33,7 @@ from test_receipt_accounting import _doc, _receive
 pytestmark = pytest.mark.asyncio
 
 GAIN, SHRINKAGE = AccountRole.STOCK_GAIN.value, AccountRole.STOCK_SHRINKAGE.value
+RETAINED = AccountRole.RETAINED_EARNINGS.value
 
 
 async def _role(session, auth, role: str) -> str:
@@ -45,17 +46,20 @@ async def _patch(client, auth, lot: str, **fields):
         "fields_changed": {k: {"old": None, "new": v} for k, v in fields.items()}})
 
 
-@pytest.mark.parametrize("new_cost, gain, shrinkage", [(160.0, -60.0, 0.0), (40.0, 0.0, 60.0)], ids=["up", "down"])
-async def test_correcting_an_opening_lots_cost_books_the_difference(client, session, auth, new_cost, gain, shrinkage):
+@pytest.mark.parametrize("new_cost", [160.0, 40.0], ids=["up", "down"])
+async def test_correcting_an_opening_lots_cost_books_the_difference(client, session, auth, new_cost):
     lot = await _item(client, auth, 100.0)
     await assert_settled(client, session, auth)
+    retained = await _account_net(session, auth["company_id"], await _role(session, auth, RETAINED))
 
     r = await _set_cost(client, auth, lot, new_cost)
 
     assert r.status_code == 200, r.text
     await assert_settled(client, session, auth)
-    assert await _account_net(session, auth["company_id"], await _role(session, auth, GAIN)) == gain
-    assert await _account_net(session, auth["company_id"], await _role(session, auth, SHRINKAGE)) == shrinkage
+    assert await _account_net(session, auth["company_id"], await _role(session, auth, RETAINED)) == \
+        retained - (new_cost - 100.0)
+    assert await _account_net(session, auth["company_id"], await _role(session, auth, GAIN)) == 0.0
+    assert await _account_net(session, auth["company_id"], await _role(session, auth, SHRINKAGE)) == 0.0
 
 
 @pytest.mark.parametrize("new_cost", [80.0, 20.0], ids=["up", "down"])
@@ -109,6 +113,66 @@ async def test_a_price_set_and_quantity_edits_on_a_unit_costed_lot_book_the_diff
     await assert_settled(client, session, auth)
 
 
+async def test_counting_units_onto_an_empty_unit_costed_lot_is_a_stock_gain_not_a_cost_correction(
+        client, session, auth):
+    """A lot holding no units at a recorded unit cost gains value when units are counted onto
+    it: that gain is stock found, so it goes to stock gains and not against retained earnings."""
+    r = await client.post("/items", headers=auth["headers"], json={
+        "sku": f"UZ-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 0, "sell_by": "piece",
+        "status": "available", "cost_price": 10.0})
+    assert r.status_code == 200, r.text
+    lot = r.json()["id"]
+    await assert_settled(client, session, auth)
+
+    async def nets() -> list[float]:
+        return [await _account_net(session, auth["company_id"], await _role(session, auth, role))
+                for role in (RETAINED, GAIN)]
+
+    retained, gain = await nets()
+    assert (await _patch(client, auth, lot, quantity=5)).status_code == 200
+    await assert_settled(client, session, auth)
+    assert await nets() == [retained, gain - 50.0]
+
+
+async def test_a_lot_value_is_booked_to_the_cent(client, session, auth):
+    """A change in a lot's value is booked to the cent: one that rounds to nothing books
+    nothing, and a cost correction carries no fraction of a cent over to stock gains or
+    shrinkage."""
+    from decimal import Decimal
+
+    from celerp.services.lot_origin import book_lot_value
+
+    lot = await _item(client, auth, 100.0)
+    code = (await _state(session, auth, lot))[LOT_ACCOUNT_FIELD]
+    cid = auth["company_id"]
+
+    async def nets() -> list[float]:
+        return [await _account_net(session, cid, await _role(session, auth, role))
+                for role in (RETAINED, GAIN, SHRINKAGE)]
+
+    async def book(key: str, delta: str, corrected: str) -> None:
+        await book_lot_value(session, cid, None, code, Decimal(delta), corrected=Decimal(corrected),
+                             lot_id=lot, je_id=f"je:auto:{lot}:value-changed:{key}", idem=f"cent-{key}-{lot}",
+                             day=None, metadata={})
+        await session.commit()
+
+    async def lines(key: str) -> list[tuple] | None:
+        session.expire_all()
+        row = await session.get(Projection, (cid, f"je:auto:{lot}:value-changed:{key}"))
+        return None if row is None else sorted(
+            (e["account"], float(e.get("debit") or 0), float(e.get("credit") or 0)) for e in row.state["entries"])
+
+    retained, gain, shrinkage = await nets()
+    await book("dust", "0.004", "0.004")
+    assert (await lines("dust"), await nets()) == (None, [retained, gain, shrinkage])
+    await book("cost", "5.004", "5.004")
+    assert await lines("cost") == sorted([(code, 5.0, 0.0), (await _role(session, auth, RETAINED), 0.0, 5.0)])
+    await book("count", "5", "0.004")
+    assert await lines("count") == sorted([(code, 5.0, 0.0), (await _role(session, auth, GAIN), 0.0, 5.0)])
+    assert (await session.get(Projection, (cid, f"je:auto:{lot}:value-changed:count"))).state["memo"] == \
+        "Stock value increased"
+
+
 async def test_turning_booked_stock_into_a_service_is_refused(client, session, auth):
     lot = await _item(client, auth, 100.0)
     before = await _state(session, auth, lot)
@@ -131,11 +195,11 @@ async def test_a_draft_can_still_change_its_inventory_type(client, session, auth
     await assert_settled(client, session, auth)
 
 
-async def test_a_value_change_whose_gain_account_cannot_take_it_is_refused(client, session, auth):
+async def test_a_value_change_whose_other_account_cannot_take_it_is_refused(client, session, auth):
     lot = await _item(client, auth, 100.0)
     company = await locked_company(session, auth["company_id"])
     roles = dict(company.settings[ROLES_KEY])
-    roles.pop(GAIN)
+    roles.pop(RETAINED)
     company.settings = {**company.settings, ROLES_KEY: roles}
     await session.commit()
 

@@ -9,7 +9,7 @@ import re
 
 # Per source system: (type pattern, category, side). A pattern matches the whole source type,
 # ignoring case; the first matching row wins. Xero and QuickBooks Online name a code by its
-# type; Manager, Odoo and Sage 50 types are the reader's description of the source's settings.
+# type; Manager, Odoo, Sage 50 and Express types are the reader's description of the source's settings.
 _TYPES: dict[str, list[tuple[str, str, str]]] = {
     "xero": [
         (r".*reverse charge.*", "reverse_charge", "purchase"),
@@ -42,6 +42,9 @@ _TYPES: dict[str, list[tuple[str, str, str]]] = {
     ],
     "sage50": [
         (r"sales tax agency", "standard", "both"),
+    ],
+    "express": [
+        (r"company vat rate", "standard", "both"),
     ],
 }
 _SIDES = {"sale": "sales"}

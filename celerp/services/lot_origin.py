@@ -68,6 +68,7 @@ from celerp.accounting_roles import (
     no_account_chosen,
     refusal,
 )
+from celerp.events.types import EventType
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.projections.engine import Transition
@@ -1350,6 +1351,28 @@ async def draft_boundary(session: AsyncSession, entry: LedgerEntry, transition: 
                          day=await entry_day(session, entry.company_id, (entry.data or {}).get("ts")))
 
 
+# The entries that book one lot's own value with no document behind them, by the kind
+# their id names: je:auto:<lot>:<kind>:<event id>.
+LOT_ENTRY_KINDS = ("value-changed", "made-available", "returned-to-draft")
+
+
+def lot_entry_id(item_id: str, kind: str, event_id) -> str:
+    """The id of the entry booking ``kind`` (LOT_ENTRY_KINDS) of lot ``item_id`` for event ``event_id``."""
+    return f"je:auto:{item_id}:{kind}:{event_id}"
+
+
+def lot_of_entry(je_id: str) -> str | None:
+    """The lot a lot_entry_id names, else None. Entries booked before their metadata named
+    the item are traced to it through this."""
+    if not je_id.startswith("je:auto:"):
+        return None
+    for kind in LOT_ENTRY_KINDS:
+        lot, found, event_id = je_id.removeprefix("je:auto:").rpartition(f":{kind}:")
+        if found and lot and event_id:
+            return lot
+    return None
+
+
 async def book_draft_boundary(session: AsyncSession, entry: LedgerEntry, move: DraftBoundary) -> None:
     """Record and book a lot's move between draft and stock (draft_boundary), in the
     same transaction as the event that moved it."""
@@ -1358,9 +1381,9 @@ async def book_draft_boundary(session: AsyncSession, entry: LedgerEntry, move: D
     kind = "made-available" if move.made_available else "returned-to-draft"
     await post_opening_stock_delta(
         session, entry.company_id, {move.code: move.value}, onto_books=move.made_available,
-        je_id=f"je:auto:{entry.entity_id}:{kind}:{entry.id}", idem=f"draft-stock:{entry.id}",
+        je_id=lot_entry_id(entry.entity_id, kind, entry.id), idem=f"draft-stock:{entry.id}",
         memo="Opening stock made available" if move.made_available else "Opening stock returned to draft",
-        metadata={"trigger": f"item.{kind}"}, actor_id=entry.actor_id, day=move.day)
+        metadata={"trigger": f"item.{kind}", "item_id": entry.entity_id}, actor_id=entry.actor_id, day=move.day)
 
 
 async def post_opening_stock_delta(session: AsyncSession, company_id, values: dict[str, Decimal], *,
@@ -1419,11 +1442,56 @@ def _held(state: dict) -> Decimal | None:
     return held_value(SimpleNamespace(state=state, consignment_flag=state.get("consignment_flag")))
 
 
+# How many times over an item's value may move in one change before it waits for the
+# person to confirm it (refuse_value_jump), the event metadata that confirms it and the
+# refusal's message key.
+VALUE_JUMP = Decimal(1000)
+CONFIRM_VALUE_JUMP = "confirm_value_jump"
+VALUE_JUMP_REFUSAL = "inventory.confirm_value_jump"
+
+
+def jump_confirmed(confirmed: bool) -> dict:
+    """The event metadata a writer adds when the person confirmed a change that moves
+    the item's value 1,000 times (refuse_value_jump)."""
+    return {CONFIRM_VALUE_JUMP: True} if confirmed else {}
+
+
+def is_value_jump(before: dict, after: dict) -> bool:
+    """Whether going from state ``before`` to ``after`` moves the item's value
+    (recorded_value) to 1,000 times or more, or to a thousandth or less, of what it was.
+    An item with no value yet and a change to no value are never a jump."""
+    was, now = abs(recorded_value(before)), abs(recorded_value(after))
+    return bool(was and now and max(was, now) >= VALUE_JUMP * min(was, now))
+
+
+def value_jump_refusal() -> dict:
+    """The refusal a value jump waits on (refuse_value_jump), with the way to confirm it."""
+    return refusal(
+        VALUE_JUMP_REFUSAL,
+        "This change makes the item's value at least 1,000 times larger or smaller, which is usually a "
+        "typing mistake. Check the figure before you save it.",
+        confirm=True)
+
+
+def refuse_value_jump(entry: LedgerEntry, transition: Transition) -> None:
+    """Stop a change that is a value jump (is_value_jump) unless the event's metadata
+    confirms it (CONFIRM_VALUE_JUMP): far more often a slip in typing a figure than a real
+    change. Checked against the state the row lock applied the change to, so two changes
+    racing are each checked against the value they replace. Writers that move value
+    themselves (self_booked: a merge, a sale, a production run) are never stopped."""
+    before, after = transition.before, transition.after
+    if before is None or after is None or self_booked(entry) or (entry.metadata_ or {}).get(CONFIRM_VALUE_JUMP):
+        return
+    if is_value_jump(before, after):
+        raise HTTPException(status_code=409, detail=value_jump_refusal())
+
+
 @dataclass(frozen=True)
 class ValueChange:
     """A change in the value a lot holds on its inventory account (value_boundary)."""
 
     delta: Decimal
+    corrected: Decimal  # the part of ``delta`` that is a change to what the stock cost
     code: str
     day: str
     record: bool = False  # an older lot records ``code`` as its value first changes
@@ -1443,6 +1511,28 @@ def _refuse_unkept_value(before: dict | None, after: dict | None) -> None:
         round_basis(money_total([after["cost_base"], *(after.get("landed_costs") or {}).values()]))
 
 
+# The item events whose cost follows the units (the inventory projection's perpetual
+# costing): a count or a consumption moves the lot's cost total with its quantity, at the
+# cost it records per unit.
+_COST_FOLLOWS_UNITS = frozenset({EventType.ITEM_QUANTITY_ADJUSTED, EventType.ITEM_CONSUMED})
+
+
+def cost_corrected(before: dict, after: dict, event_type: str, currency: str) -> Decimal:
+    """The part of a lot's change from ``before`` to ``after`` that changes what its held stock
+    cost, each value rounded to the cent as the books carry it; the rest is what its quantity
+    change moves at the old cost. A count or a consumption moves only quantity: its cost
+    follows the units (_COST_FOLLOWS_UNITS). Any other writer sets quantity and cost as
+    fields, so the change splits at the lot's quantity: the before state holding the after
+    quantity records what the quantity change alone leaves (recorded_value: a cost total
+    stays whatever the lot holds, a unit cost is multiplied out), and the change from there
+    to ``after`` is the cost part. The same final state books the same totals whether the
+    edit is made at once or as a quantity change followed by a cost change."""
+    if event_type in _COST_FOLLOWS_UNITS:
+        return Decimal(0)
+    at_quantity = recorded_value({**before, "quantity": after.get("quantity")})
+    return round_money(recorded_value(after), currency) - round_money(at_quantity, currency)
+
+
 async def value_boundary(session: AsyncSession, entry: LedgerEntry, transition: Transition) -> ValueChange | None:
     """Whether an applied item event changed the value a lot on hand holds on the
     inventory account it recorded, read from the transition its row lock applied
@@ -1451,7 +1541,10 @@ async def value_boundary(session: AsyncSession, entry: LedgerEntry, transition: 
     is booked in the same transaction; writers that book or move the value themselves
     (self_booked) are left to their own entries. While the lot holds booked stock,
     nothing may change whether it is the company's own (its inventory type, a
-    consignment): that is refused, never booked. An older lot that records no account
+    consignment): that is refused, never booked. The change splits at the lot's
+    quantity (cost_corrected): what the quantity change moves at the old cost, and what
+    the cost change moves at the new quantity (``corrected``), so a corrected cost never
+    reaches the profit and loss (book_lot_value). An older lot that records no account
     and stays the company's own stock is booked on the account it would have been
     booked to (opening_lot_account), which it records from then on. With Accounting
     off, nothing is booked."""
@@ -1481,10 +1574,12 @@ async def value_boundary(session: AsyncSession, entry: LedgerEntry, transition: 
     settings = await current_settings(session, entry.company_id)
     if SCHEMA_KEY not in settings:
         return None
-    delta = -value_moved(before, after, settings.get("currency", "USD"))
+    currency = settings.get("currency", "USD")
+    delta = -value_moved(before, after, currency)
     if not delta:
         return None
-    return ValueChange(delta=delta, code=code or await opening_lot_account(session, entry.company_id),
+    return ValueChange(delta=delta, corrected=cost_corrected(before, after, entry.event_type, currency),
+                       code=code or await opening_lot_account(session, entry.company_id),
                        day=await entry_day(session, entry.company_id, (entry.data or {}).get("ts")),
                        record=not code)
 
@@ -1496,37 +1591,43 @@ async def book_value_change(session: AsyncSession, entry: LedgerEntry, change: V
     if change.record:
         await _record(session, entry.company_id, entry.entity_id, change.code, "value changed", entry.actor_id)
     await book_lot_value(
-        session, entry.company_id, entry.actor_id, change.code, change.delta, lot_id=entry.entity_id,
-        je_id=f"je:auto:{entry.entity_id}:value-changed:{entry.id}", idem=f"lot-value:{entry.id}",
-        day=change.day, metadata={"trigger": "item.value-changed", "event": entry.event_type})
+        session, entry.company_id, entry.actor_id, change.code, change.delta, corrected=change.corrected,
+        lot_id=entry.entity_id, je_id=lot_entry_id(entry.entity_id, "value-changed", entry.id),
+        idem=f"lot-value:{entry.id}", day=change.day,
+        metadata={"trigger": "item.value-changed", "event": entry.event_type})
 
 
 async def book_lot_value(session: AsyncSession, company_id, actor_id, code: str, delta: Decimal, *,
-                         lot_id: str, je_id: str, idem: str, day: str | None, metadata: dict) -> None:
-    """Book ``delta`` of value of lot ``lot_id`` on inventory account ``code``: an increase against
-    stock gains, a decrease against stock shrinkage. The entry names the lot in its metadata
-    (lot_id), so what posted on a lot is read from it (ledger_sources.lot_entry_ids). The account the other side posts to is
-    checked as any new entry's is (account_roles.resolve_many); a refusal rolls the
-    caller back. With Accounting off, or a delta that rounds to nothing, nothing is booked."""
+                         corrected: Decimal, lot_id: str, je_id: str, idem: str, day: str | None,
+                         metadata: dict) -> None:
+    """Book ``delta`` of value of lot ``lot_id`` on inventory account ``code`` in one entry. The
+    part that is a change to what the stock cost (``corrected``) goes against retained earnings,
+    as opening stock does (post_opening_stock_delta): correcting a cost is no income or loss.
+    The rest, a change in quantity, goes against stock gains when it adds value and stock
+    shrinkage when it takes value away. The entry names the lot in its metadata (lot_id), so
+    what posted on a lot is read from it (ledger_sources.lot_entry_ids). The accounts the other
+    side posts to are checked as any new entry's are (account_roles.resolve_many); a refusal
+    rolls the caller back. With Accounting off, or a delta that rounds to nothing, nothing is booked."""
     from celerp.services.auto_je import _emit_auto_posted_je, _line, _lot_line
 
     settings = await current_settings(session, company_id)
     if SCHEMA_KEY not in settings:
         return
-    delta = round_money(delta, settings.get("currency", "USD"))
+    currency = settings.get("currency", "USD")
+    delta = round_money(delta, currency)
     if not delta:
         return
-    amount = abs(delta)
-    if delta > 0:
-        role = AccountRole.STOCK_GAIN.value
-        other = (await resolve_many(session, company_id, [role]))[role]
-        lines = [_lot_line(settings, code, debit=amount), _line(other, role, credit=amount)]
-        memo = "Stock value increased"
-    else:
-        role = AccountRole.STOCK_SHRINKAGE.value
-        other = (await resolve_many(session, company_id, [role]))[role]
-        lines = [_line(other, role, debit=amount), _lot_line(settings, code, credit=amount)]
-        memo = "Stock value decreased"
+    corrected = round_money(corrected, currency)
+    quantity = delta - corrected
+    # The other side, per role: a credit when positive, a debit when negative.
+    sides = {role: v for role, v in (
+        (AccountRole.RETAINED_EARNINGS.value, corrected),
+        ((AccountRole.STOCK_GAIN if quantity > 0 else AccountRole.STOCK_SHRINKAGE).value, quantity)) if v}
+    codes = await resolve_many(session, company_id, list(sides))
+    lines = [_lot_line(settings, code, debit=delta) if delta > 0 else _lot_line(settings, code, credit=-delta),
+             *(_line(codes[role], role, credit=v) if v > 0 else _line(codes[role], role, debit=-v)
+               for role, v in sides.items())]
+    memo = "Stock cost corrected" if corrected else "Stock value increased" if delta > 0 else "Stock value decreased"
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=actor_id, je_id=je_id, record_id=None,
         idem_create=f"{idem}:c", idem_posted=f"{idem}:p", memo=memo, entries=lines,
@@ -1541,13 +1642,14 @@ async def book_resulting_value(session: AsyncSession, company_id, actor_id, code
     took, and the lot it left (``result_id``), read back as persisted, records what it carries now (each to the
     cent, booked_value). The difference (a restated cost, or the cents each lot is booked to
     not adding up) is booked on ``code`` by book_lot_value, so the account carries exactly
-    the stock recorded on it."""
+    the stock recorded on it. The change moves no quantity, so the whole difference is a
+    correction of what the stock cost (``corrected``), never a stock gain or shrinkage."""
     rows = (await session.execute(
         select(Projection).where(Projection.company_id == company_id, Projection.entity_id == result_id)
         .execution_options(populate_existing=True))).scalars().all()
     currency = books_currency(await current_settings(session, company_id))
-    await book_lot_value(session, company_id, actor_id, code,
-                         money_total(booked_value(r, currency) for r in rows) - carried, lot_id=result_id,
+    restated = money_total(booked_value(r, currency) for r in rows) - carried
+    await book_lot_value(session, company_id, actor_id, code, restated, corrected=restated, lot_id=result_id,
                          je_id=je_id, idem=idem, day=day, metadata=metadata)
 
 

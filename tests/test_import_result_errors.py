@@ -435,6 +435,28 @@ def test_a_peer_attention_reason_reads_in_the_readers_language_and_an_older_one_
         i18n._current_lang.reset(token)
 
 
+@pytest.mark.parametrize("broken", [True, False])
+def test_an_error_that_left_the_session_unusable_is_never_one_records_refusal(broken):
+    """A lost connection, or a session waiting for a rollback, raised inside one record's write is
+    raised again (also when a sink wrapped it), so the step rolls back and reports it; a statement
+    error the record's savepoint undid stays that record's refusal."""
+    from sqlalchemy.exc import DBAPIError, IntegrityError, PendingRollbackError
+
+    from celerp.importers.results import row_refusal
+
+    lost = DBAPIError("SELECT 1", {}, OSError("connection was closed"), connection_invalidated=True)
+    if broken:
+        try:
+            raise ValueError("payment failed") from lost
+        except ValueError as wrapped:
+            for exc in (lost, PendingRollbackError("rollback first"), wrapped):
+                with pytest.raises(type(exc)):
+                    row_refusal("INV-1", exc)
+    else:
+        dup = IntegrityError("INSERT", {}, Exception("duplicate key"))
+        assert row_refusal("INV-1", dup).startswith("INV-1: ")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("amount, key, param", [
     (10**15, "money.err_amount_too_large", ("amount", "1000000000000000")),

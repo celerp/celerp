@@ -13,7 +13,7 @@ import re
 import pytest
 
 from ui.api_client import APIError
-from shipped_sources import ui_sources
+from shipped_sources import app_sources, ui_sources
 
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 _RESPONSES = {"Response", "_R", "_Resp", "HTMLResponse", "PlainTextResponse", "JSONResponse"}
@@ -109,8 +109,7 @@ def _hx_triggers(tree) -> list[tuple[int, str]]:
 def test_every_hx_trigger_event_has_a_listener():
     """An event a reply fires through HX-Trigger with nobody listening is a reply the user never
     sees: a refusal sent that way leaves the page unchanged and silent."""
-    sources = sorted({*_ROOT.glob("ui/**/*.py"), *_ROOT.glob("default_modules/*/*/**/*.py")} - {
-        p for p in _ROOT.glob("default_modules/*/tests/**/*.py")})
+    sources = app_sources()
     texts = [p.read_text() for p in sources] + [p.read_text() for p in _ROOT.glob("ui/static/**/*.js")]
     emitted = [(f"{p.relative_to(_ROOT).as_posix()}:{line}", name)
                for p in sources for line, name in _hx_triggers(ast.parse(p.read_text()))]

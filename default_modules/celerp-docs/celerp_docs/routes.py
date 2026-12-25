@@ -5636,7 +5636,6 @@ async def remove_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     its entry, in the caller's transaction: what a person's deletion does once it is allowed
     (delete_doc_payment), and what Stripe detaching a share from its invoice does
     (payments._receive_split). Returns the deletion event."""
-    from celerp_docs.migration_sink import JOURNAL
     from celerp.services import auto_je
     payment_index = payment.get("index")
 
@@ -5701,7 +5700,7 @@ async def remove_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     if je_row is not None and je_row.state.get("status") == "posted":
         from celerp.services.je_keys import je_void_data as _je_void  # noqa: PLC0415
         await emit_event(
-            session, company_id=company_id, entity_id=je_id, entity_type=JOURNAL,
+            session, company_id=company_id, entity_id=je_id, entity_type="journal_entry",
             event_type="acc.journal_entry.voided",
             data=_je_void(f"Deleted: payment {payment_index} on {entity_id}. {reason or ''}".strip(),
                           je_row.state),
@@ -8517,8 +8516,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
             done = restated_back.get(x["item_id"], (Decimal(0), Decimal(0)))
             restated_back[x["item_id"]] = (done[0] + to_decimal(x["value_returned"]),
                                            done[1] + to_decimal(x.get("gain_returned") or 0))
-    gain: dict[str, Decimal] = {}  # corrections to the lots' cost taken back, per account they were booked on
-    restated_loss: dict[str, Decimal] = {}
+    gain: dict[tuple, Decimal] = {}  # corrections to the lots' cost taken back, per role and account they were booked on
+    restated_loss: dict[tuple, Decimal] = {}
     returned: list[dict] = []
     freight_of: dict[str, _LotFreight] | None = None  # _bill_freight, read once when a return needs it
     for line_no, (it, source_line_id, line_index) in enumerate(picked):
@@ -8637,8 +8636,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                                          done_value, done_gain, whole, currency)
             for total, booked_on, piece, done in ((gain, raised_on, back, done_gain),
                                                   (restated_loss, lowered_on, loss, done_gain - done_value)):
-                for code, part in auto_je.split_on_weights(booked_on, piece, currency, done):
-                    total[code] = money_total((total.get(code, Decimal(0)), part))
+                for side, part in auto_je.split_on_weights(booked_on, piece, currency, done):
+                    total[side] = money_total((total.get(side, Decimal(0)), part))
             restated = back - loss
             restated_back[it.item_id] = (done_value + restated, done_gain + back)
             if restated or back:
@@ -15731,6 +15730,20 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
     }
 
 
+async def _void_cost_corrections(session: AsyncSession, company_id, user, list_id: str, kind: str) -> None:
+    """Void the cost corrections of ``kind`` posted on a write-off's or count's List after
+    it moved stock (restate_item_cost): they belong to the cycle being undone, so they go
+    with its own entry in the same transaction, leaving the restored lots on the books at
+    their corrected costs. They are the corrections the List posted, by the one rule that
+    says what a List posted."""
+    from celerp.services import auto_je
+
+    for adjustment_id in await record_entry_ids(session, company_id, list_id, trigger=f"{kind}.adjusted"):
+        await auto_je.void_for_list_adjustment(
+            session, company_id=company_id, user_id=user.id, list_id=list_id,
+            scope=auto_je.list_adjustment_scope(adjustment_id, kind), kind=kind)
+
+
 @lists_router.post("/{entity_id}/undo-adjust", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Undo the stock adjustment a stock audit applied while stock still matches it.")
 async def undo_audit_adjust(
     entity_id: str, company_id=Depends(get_current_company_id),
@@ -15814,6 +15827,7 @@ async def undo_audit_adjust(
         )
     lines = [{k: v for k, v in l.items() if k not in ("adjusted", "prior_qty", "adjustment_unit_cost", "prior_cost")}
              for l in lines]
+    await _void_cost_corrections(session, company_id, user, entity_id, "audit_cost")
     await auto_je.void_for_audit_adjustment(session, company_id=company_id, user_id=user.id,
                                             list_id=entity_id, cycle=cycle)
     await _emit_list(session, company_id, entity_id, "list.reopened", {"line_items": lines}, user)
@@ -16183,14 +16197,7 @@ async def undo_write_off(
         )
     lines = [{k: v for k, v in l.items() if k not in ("adjusted", "disposed_entity_id", "disposed_qty")}
              for l in (row.state.get("line_items") or [])]
-    # Corrections recorded after the disposal belong to this write-off cycle.
-    # Undo them with the original entry in this same transaction, leaving the
-    # restored lots on the books at their current corrected costs. They are the
-    # corrections this List posted, by the one rule that says what a List posted.
-    for adjustment_id in await record_entry_ids(session, company_id, entity_id, trigger="writeoff_cost.adjusted"):
-        await auto_je.void_for_list_adjustment(
-            session, company_id=company_id, user_id=user.id, list_id=entity_id,
-            scope=auto_je.list_adjustment_scope(adjustment_id, "writeoff_cost"), kind="writeoff_cost")
+    await _void_cost_corrections(session, company_id, user, entity_id, "writeoff_cost")
     await auto_je.void_for_list_adjustment(session, company_id=company_id, user_id=user.id,
                                            list_id=entity_id, kind="writeoff", cycle=cycle)
     await _emit_list(session, company_id, entity_id, "list.reopened", {"line_items": lines}, user)

@@ -6,7 +6,7 @@
   "routes": ["/setup/new-company/migrate", "/setup/new-company", "/setup/new-company/fresh", "/migrations/{run_id}", "/migrations/{run_id}/verify", "/migrations/{run_id}/complete", "/migrations/{run_id}/discard"],
   "permission": "manage_company_settings",
   "order": 6,
-  "checked": "30269be021f1aa5c3ed9a4203822713bc4a0688880711963a584f53da15c8a40",
+  "checked": "6c421f37ac5806f6527bc608b6c9f2bb8948f75649568bb09aced70ac6955323",
   "steps": [
     {
       "text": "To add a company, open {title}: {fresh} creates an empty company you set up step by step, and {move} brings a company's books over from another accounting system.",
@@ -21,10 +21,10 @@
       "capture": {"route": "/setup/new-company/fresh", "selector": ".auth-container", "actions": [], "evidence": ["{name}", "{go}"]}
     },
     {
-      "text": "Under {src}, choose {sys}, upload the export file it gives you and click {analyze}. Nothing is created yet.",
-      "labels": {"src": "migration.step_source", "sys": "migration.source_label", "analyze": "migration.analyze"},
+      "text": "Under {src}, choose {sys}, upload the file it gives you and click {analyze}. For Xero there is no file to upload: choose {connect} and Celerp reads the books from Xero itself; a finished read is kept for you to continue with or discard. Nothing is created yet.",
+      "labels": {"src": "migration.step_source", "sys": "migration.source_label", "analyze": "migration.analyze", "connect": "migration.xero_snapshot_connect"},
       "image": "img/imports-3.webp",
-      "capture": {"route": "/setup/new-company/migrate", "selector": "form[action$=\"/scan\"]", "actions": [{"click": "input[name=source] >> nth=1"}], "evidence": ["{sys}"]}
+      "capture": {"route": "/setup/new-company/migrate", "selector": "form[action$=\"/scan\"]", "actions": [{"click": "input[name=source][value=xero]"}], "evidence": ["{sys}"]}
     },
     {
       "text": "Under {cov}, choose how much to bring. Full history recreates every transaction in the file. Cutover starts your books on a date you pick: balances on that date become opening balances, and open invoices, bills and stock are recreated.",

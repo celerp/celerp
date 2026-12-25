@@ -1,0 +1,38 @@
+[
+  {
+    "catalog": "ui/locales",
+    "key": "migration.export_requests_title",
+    "locale": "id",
+    "old": "Ask a client for their export files",
+    "new": "Ask a client for their export file",
+    "target": "Minta file ekspor dari klien",
+    "reason": "Indonesian marks no plural here; \"file ekspor\" reads as one export file as well as several."
+  },
+  {
+    "catalog": "ui/locales",
+    "key": "migration.export_requests_title",
+    "locale": "ja",
+    "old": "Ask a client for their export files",
+    "new": "Ask a client for their export file",
+    "target": "クライアントにエクスポートファイルを依頼",
+    "reason": "Japanese marks no plural; the phrase fits one export file."
+  },
+  {
+    "catalog": "ui/locales",
+    "key": "migration.export_requests_title",
+    "locale": "th",
+    "old": "Ask a client for their export files",
+    "new": "Ask a client for their export file",
+    "target": "ขอไฟล์ส่งออกจากลูกค้า",
+    "reason": "Thai marks no plural; the phrase fits one export file."
+  },
+  {
+    "catalog": "ui/locales",
+    "key": "migration.export_requests_title",
+    "locale": "vi",
+    "old": "Ask a client for their export files",
+    "new": "Ask a client for their export file",
+    "target": "Yêu cầu khách hàng gửi tệp xuất",
+    "reason": "Vietnamese \"tệp xuất\" carries no plural marker; it fits one export file."
+  }
+]
