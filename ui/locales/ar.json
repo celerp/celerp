@@ -10164,7 +10164,7 @@
   "inventory.err_switch_needs_quantity": "أدخل كمية هذا الصنف بوحدة {unit} مع تغيير الوحدة. لا تُنقل الكمية أبدًا من وحدة أخرى.",
   "connectors.conflict_field_sell_by": "وحدة البيع",
   "connectors.conflict_sell_by_on_item": "غيّر وحدة البيع في الصنف، مع كميته بالوحدة الجديدة",
-  "doc.ordered": "Ordered",
+  "doc.ordered": "تم الطلب",
   "documents.converted_from": "تم التحويل من {ref}",
   "documents.unnumbered": "بلا رقم",
   "inventory.err_weight_is_quantity": "يُباع هذا الصنف بوحدة {unit}، لذا فإن وزنه هو كميته بوحدة {unit}. اضبط {field} على {expected} أو اتركه فارغًا.",

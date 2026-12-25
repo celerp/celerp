@@ -10164,7 +10164,7 @@
   "inventory.err_switch_needs_quantity": "Indique a quantidade deste item em {unit} com a mudança de unidade. Uma quantidade nunca é transportada de outra unidade.",
   "connectors.conflict_field_sell_by": "Unidade de venda",
   "connectors.conflict_sell_by_on_item": "Altere a unidade de venda no item, com a quantidade na nova unidade",
-  "doc.ordered": "Ordered",
+  "doc.ordered": "Pedido realizado",
   "documents.converted_from": "Convertido de {ref}",
   "documents.unnumbered": "Sem número",
   "inventory.err_weight_is_quantity": "Este item é vendido por {unit}, então o peso dele é a quantidade em {unit}. Defina {field} como {expected} ou deixe em branco.",
