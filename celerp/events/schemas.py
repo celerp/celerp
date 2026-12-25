@@ -249,6 +249,8 @@ class ItemWrittenOff(BaseModel):
     reason: str | None = None
     source_list_id: str | None = None
     doc_number: str | None = None
+    # The status the lot was written off from, the one undo restores (WRITE_OFF_FROM).
+    prior_status: Literal["available", "expired"] = "available"
 
 
 class ItemReturnedToSupplier(BaseModel):

@@ -15978,6 +15978,11 @@ async def set_writeoff_line(
     return {"ok": True, "line_id": line["line_id"]}
 
 
+# The statuses a lot can be written off from: stock free to use, and an expired lot, which is
+# still on the books until it is written off. Undo puts each lot back in the status it left.
+WRITE_OFF_FROM = frozenset({"available", "expired"})
+
+
 @lists_router.post("/{entity_id}/write-off", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Write off the stock on a write-off list, removing it from stock and posting the loss.")
 async def write_off_stock(
     entity_id: str, company_id=Depends(get_current_company_id),
@@ -16050,7 +16055,7 @@ async def write_off_stock(
     for l in intended:
         name = l.get("name") or l.get("sku") or l.get("item_id") or "item"
         item = locked.get(l.get("item_id"))
-        if item is None or item.entity_type != "item" or (item.state.get("status") or "available") != "available":
+        if item is None or item.entity_type != "item" or (item.state.get("status") or "available") not in WRITE_OFF_FROM:
             raise HTTPException(status_code=422, detail=t("documents.err_writeoff_item_gone", name=name))
         live_by_item[item.entity_id] = float(item.state.get("quantity") or 0)
         unit_cost_by_item.setdefault(item.entity_id, round_basis(auto_je.lot_unit_cost(item.state), refuse=False))
@@ -16091,6 +16096,7 @@ async def write_off_stock(
         unit_cost = unit_cost_by_item[item.entity_id]
         origin = origins[item.entity_id]
         sku = item.state.get("sku") or ""  # read before any rollback expires the ORM row
+        prior_status = item.state.get("status") or "available"
         rem = remaining[item.entity_id]
         key = {"company_id": company_id, "entity_id": item.entity_id}
         before = dict((await session.get(Projection, key, populate_existing=True)).state)
@@ -16123,7 +16129,7 @@ async def write_off_stock(
             event_type="item.written_off",
             data={"account": account, "qty": qty_out, "unit_cost": unit_cost, "cost_total": to_stored_float(value),
                   "reason": l.get("comment") or None, "source_list_id": entity_id,
-                  "doc_number": row.state.get("ref_id") or None},
+                  "doc_number": row.state.get("ref_id") or None, "prior_status": prior_status},
             actor_id=user.id, location_id=None, source="writeoff", idempotency_key=str(uuid.uuid4()),
             metadata_={"writeoff_id": entity_id},
         )
@@ -16154,12 +16160,14 @@ async def undo_write_off(
     _: None = require_permission("adjust_inventory"), user=Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Reverse a write-off (manager): void its JE and restore each disposed lot to `available`. A carved
-    child lot is NOT re-merged into its parent - it returns as its own available lot, so quantity is
+    """Reverse a write-off (manager): void its JE and restore each disposed lot to the status it was
+    written off from (an expired lot is expired again, still on the books). A carved child lot is NOT
+    re-merged into its parent - it returns as its own lot, so quantity is
     conserved (parent remainder + restored child = the original). Reopens the list (closed -> finalized)
     so it can be re-run."""
     from celerp.services import auto_je
     from celerp.services.ledger_sources import last_event_id, lots_created_by
+    from celerp_inventory.routes import _kept
 
     # Lock the projection: undo reads each disposed line, restores its lot, and writes the line_items
     # array back (read-modify-write), so it must serialize against a concurrent re-run/undo.
@@ -16173,14 +16181,19 @@ async def undo_write_off(
     # the ones its lines name: a line is state, so it can point an undo at nobody else's lot.
     disposed = await lots_created_by(session, company_id, entity_id, "writeoff_id", event_type="item.written_off",
                                      after=await last_event_id(session, company_id, entity_id, "list.reopened"))
-    for lot_id in disposed:
-        await emit_event(
-            session, company_id=company_id, entity_id=lot_id, entity_type="item",
-            event_type="item.status.set",
-            data={"new_status": "available", "reason": "writeoff_undo"},
-            actor_id=user.id, location_id=None, source="writeoff", idempotency_key=str(uuid.uuid4()),
-            metadata_={"writeoff_id": entity_id},
-        )
+    for lot_id, written_off in disposed.items():
+        # Back in stock first; an expired lot then expires again the way Expire does, so it keeps
+        # its stock on the books (lot_origin.in_stock) as it did before the write-off.
+        restore = [("item.status.set", {"new_status": "available", "reason": "writeoff_undo"})]
+        if written_off.get("prior_status") == "expired":
+            restore.append(("item.expired", {"reason": "writeoff_undo", **_kept("expired")}))
+        for event_type, data in restore:
+            await emit_event(
+                session, company_id=company_id, entity_id=lot_id, entity_type="item",
+                event_type=event_type, data=data,
+                actor_id=user.id, location_id=None, source="writeoff", idempotency_key=str(uuid.uuid4()),
+                metadata_={"writeoff_id": entity_id},
+            )
     lines = [{k: v for k, v in l.items() if k not in ("adjusted", "disposed_entity_id", "disposed_qty")}
              for l in (row.state.get("line_items") or [])]
     # Corrections recorded after the disposal belong to this write-off cycle.
