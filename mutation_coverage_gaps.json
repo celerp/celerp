@@ -375,11 +375,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
  },
  {
-  "route": "ui POST /docs/{entity_id}/delete-payment",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api DELETE."
- },
- {
   "route": "ui DELETE /docs/{entity_id}/files/{file_id}",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE."
@@ -425,11 +420,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE."
  },
  {
-  "route": "ui POST /docs/{entity_id}/refund",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
   "route": "ui POST /docs/{entity_id}/refund-credit",
   "class": "never requested",
   "reason": "No test requests this route; its source reaches api POST."
@@ -443,11 +433,6 @@
   "route": "ui POST /docs/{entity_id}/share",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
- },
- {
-  "route": "ui POST /docs/{entity_id}/void-payment",
-  "class": "never requested",
-  "reason": "No test requests this route; its source reaches api POST."
  },
  {
   "route": "ui POST /finance/company-files",

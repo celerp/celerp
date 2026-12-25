@@ -196,13 +196,14 @@ _CARVERS = {
 }
 
 # Every caller of split_off_child. A part carved off to leave the books posts value_moved; a
-# part carved off to be sold whole or put back leaves at its own recorded cost.
+# part carved off to be moved, sold whole or put back leaves at its own recorded cost.
 _SPLIT_CALLERS = {
     (_DOCS, "return_consignment_items"): "value_moved",
     (_DOCS, "write_off_stock"): "value_moved",
     (_DOCS, "_apply_split_plan"): "lot_to_lot",
     (_DOCS, "_revert_lines_impl"): "lot_to_lot",
     (_DOCS, "_write_draw"): "lot_to_lot",
+    (_DOCS, "move_transfer"): "lot_to_lot",
 }
 
 

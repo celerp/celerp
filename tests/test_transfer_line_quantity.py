@@ -200,3 +200,24 @@ async def test_a_part_whose_measures_do_not_fit_the_lot_is_refused_with_the_reas
     await session.rollback()
     kept = await _state(session, auth, lot)
     assert (kept["quantity"], kept["location_id"]) == (10, here)
+
+
+async def test_a_part_the_lot_cannot_be_split_into_keeps_the_reason_it_was_refused(session, client, auth):
+    """Red statement: the split's own refusal reached the person as English text with its key lost."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = (await _ok(client, auth, "POST", "/items", {
+        "sku": f"TR-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 10, "weight": 5, "sell_by": "piece",
+        "cost_total": 100.0, "location_id": here, "allow_splitting": True}))["id"]
+    await _ok(client, auth, "POST", "/items/bulk/make-available", {"entity_ids": [lot]})
+    tr = (await _ok(client, auth, "POST", "/lists", {"list_type": "transfer", "line_items": [
+        {"item_id": lot, "sku": "TR", "name": "Lot", "quantity": 3, "weight": 8}]}))["id"]
+    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
+
+    r = await _move(client, auth, tr, there)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["message_key"] == "documents.err_transfer_split_failed"
+    assert detail["params"]["error"]["message_key"] == "inventory.split_weight_exceeds_lot", detail
+    await session.rollback()
+    kept = await _state(session, auth, lot)
+    assert (kept["quantity"], kept["location_id"]) == (10, here)

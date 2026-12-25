@@ -16393,8 +16393,8 @@ async def move_transfer(
                     # Measures that do not fit the lot (a weight unlike the quantity of a lot sold
                     # by weight, pieces above the lot's) refuse the whole move.
                     await session.rollback()
-                    raise HTTPException(status_code=409, detail=t(
-                        "documents.err_transfer_split_failed", name=name, error=str(exc)))
+                    raise HTTPException(status_code=409, detail=catalog_refusal(
+                        "documents.err_transfer_split_failed", name=name, error=refusal_detail(exc)))
                 # A part starts Available (split_off_child); moving it changes where the goods are,
                 # not what they are, so a part of an expired or archived lot keeps that status and
                 # stays on the books as its lot does.
