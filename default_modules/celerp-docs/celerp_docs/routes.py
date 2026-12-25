@@ -16116,7 +16116,8 @@ async def write_off_stock(
             await session.rollback()
             if isinstance(exc, HTTPException):
                 raise
-            raise HTTPException(status_code=409, detail=t("documents.err_writeoff_failed", sku=sku, error=exc))
+            raise HTTPException(status_code=409, detail=catalog_refusal(
+                "documents.err_writeoff_failed", sku=sku, error=refusal_detail(exc)))
         # The part leaving takes what the lot recorded less what it keeps, to the cent, the way
         # a sale relieves it, so the books still carry what is left of the lot.
         kept = None if disposed_eid == l["item_id"] else (

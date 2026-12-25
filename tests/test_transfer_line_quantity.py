@@ -89,6 +89,25 @@ async def test_part_of_a_lot_that_may_not_be_split_is_refused_with_the_reason(se
     assert (kept["quantity"], kept["location_id"]) == (5, here)
 
 
+async def test_a_refused_part_takes_back_the_lines_moved_before_it(session, client, auth):
+    """An earlier line's move does not survive a later part that may not be split off."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    whole, held = await _lot(client, auth, 3, here), await _lot(client, auth, 5, here, splitting=False)
+    tr = (await _ok(client, auth, "POST", "/lists", {"list_type": "transfer", "line_items": [
+        {"item_id": whole, "sku": "TR", "name": "Lot", "quantity": 3},
+        {"item_id": held, "sku": "TR", "name": "Lot", "quantity": 2}]}))["id"]
+    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
+
+    r = await _move(client, auth, tr, there)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["message_key"] == "lots.splitting_off"
+    await session.rollback()
+    assert (await _state(session, auth, whole))["location_id"] == here
+    kept = await _state(session, auth, held)
+    assert (kept["quantity"], kept["location_id"]) == (5, here)
+    assert not any(l.get("moved_entity_id") for l in (await _state(session, auth, tr))["line_items"])
+
+
 async def test_a_line_for_the_whole_lot_moves_the_lot_itself(session, client, auth):
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
     lot = await _lot(client, auth, 5, here)
