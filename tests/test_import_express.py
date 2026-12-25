@@ -14,6 +14,7 @@ import subprocess
 import zipfile
 from datetime import date
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -862,8 +863,8 @@ def test_express_two_customers_of_one_name_refused(tmp_path):
 def test_express_line_discount_amount_imports_as_its_percentage(tmp_path):
     """IV6902 sells 500 pens at 5 with 500 off (STCRD.DISCAMT, an amount): 20% of the 2,500
     they come to, leaving 2,000. The line carries 20 as its percentage, never 500; writing the
-    books back gives Express its 500 again. An amount no percentage gives back to the satang is
-    refused, as is an amount off a line of no value."""
+    books back gives Express its 500 again. An amount off a line of no value, or more than the
+    line comes to, is refused."""
     from celerp.importers.adapters.express.book import read_express, write_tables
 
     book = _book(tmp_path)
@@ -875,13 +876,47 @@ def test_express_line_discount_amount_imports_as_its_percentage(tmp_path):
     assert (card["DISCAMT"], card["TRNVAL"]) == (Decimal("500"), Decimal("2000"))
     assert read_express(write_tables(book)) == book
 
-    for quantity, price, discount, value in ((1, 30_000_000, 10_000_000, 20_000_000), (0, 0, 10, -10)):
+    for quantity, price, discount, value in ((0, 0, 10, -10), (1, 10, 20, -10)):
         tables = build.company()
         [pens] = [r for r in tables["STCRD"].records if r["DOCNUM"] == "IV6902"]
         pens.update(TRNQTY=Decimal(quantity), UNITPR=Decimal(price), DISCAMT=Decimal(discount), TRNVAL=Decimal(value))
         assert _refused(_book, tmp_path, build.backup(tables)) == t(
             "migration.err_express_line_discount", number="IV6902", line="1", discount=f"{discount:,}",
             gross=f"{quantity * price:,}"), (quantity, price)
+
+
+@pytest.mark.parametrize("quantity, price, discount, percent", [
+    ("500", "5", "500", "20"),
+    ("1", "100", "100", "100"),
+    ("3", "1", "1", "33.3333"),
+    ("3", "0.07", "0.07", "33.3333"),
+    ("12", "2083.35", "0.37", "0.00148"),
+    ("1", "30000000", "10000000", "33.33333333"),
+    ("1", "999999999.99", "0.01", "1.000000000E-9"),
+    ("2.5", "3.33", "0.01", "0.1201"),
+], ids=["whole", "all-of-it", "a-third", "a-third-of-satang", "odd-satang-large-line", "a-third-of-millions",
+        "a-satang-off-a-billion", "fractional-quantity"])
+def test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back(
+        quantity, price, discount, percent):
+    """Whatever the line comes to, a discount amount Express states is carried as a percentage,
+    at the fewest places from four that give the same amount back to the satang, which the
+    books store and write back to Express as it was."""
+    from celerp.importers.adapters.express.book import discount_amount, discount_percent
+    from celerp.services.money import to_stored_float
+
+    card = {"TRNQTY": Decimal(quantity), "UNITPR": Decimal(price), "DISCAMT": Decimal(discount), "SEQNUM": "1"}
+    carried = discount_percent("IV6902", card)
+    assert carried == Decimal(percent)
+    line = SimpleNamespace(quantity=card["TRNQTY"], unit_price=card["UNITPR"], discount=carried)
+    assert discount_amount(line) == card["DISCAMT"]
+    assert Decimal(repr(to_stored_float(carried))) == carried
+
+
+def test_express_line_with_no_discount_carries_none():
+    from celerp.importers.adapters.express.book import discount_percent
+
+    assert discount_percent("IV6902", {"TRNQTY": Decimal(2), "UNITPR": Decimal(5), "DISCAMT": None,
+                                       "SEQNUM": "1"}) is None
 
 
 def _invoice_row(tables: dict, number: str) -> dict:
@@ -1118,7 +1153,6 @@ def test_express_run_started_before_line_discounts_were_carried_as_percentages_d
     has cursors over a different step list: resuming it under this importer is refused, while a run
     this importer started resumes."""
     import json
-    from types import SimpleNamespace
 
     from celerp.services.migrations import MIGRATION_CIF_VERSION, IncompatibleImporterVersion, _require_same_importer
     from test_adapter_output_pins import CASES, PINS, output_hash

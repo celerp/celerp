@@ -44103,5 +44103,14 @@
     "tests/test_lot_value_split.py::test_the_cost_part_of_a_change_is_what_the_cost_moves_at_the_new_quantity[unit-cleared]": 0.0029910230077803135,
     "tests/test_lot_value_split.py::test_the_cost_part_of_a_change_is_what_the_cost_moves_at_the_new_quantity[unit-cost]": 0.0029369269032031298,
     "tests/test_lot_value_split.py::test_the_cost_part_of_a_change_is_what_the_cost_moves_at_the_new_quantity[unit-gains-total]": 0.0029115279903635383,
-    "tests/test_lot_value_split.py::test_the_cost_part_of_a_change_is_what_the_cost_moves_at_the_new_quantity[unit-quantity]": 0.004011922050267458
+    "tests/test_lot_value_split.py::test_the_cost_part_of_a_change_is_what_the_cost_moves_at_the_new_quantity[unit-quantity]": 0.004011922050267458,
+    "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[a-satang-off-a-billion]": 0.05157927912659943,
+    "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[a-third-of-millions]": 0.005372232990339398,
+    "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[a-third-of-satang]": 0.005080208997242153,
+    "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[a-third]": 0.005106809898279607,
+    "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[all-of-it]": 0.005056231049820781,
+    "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[fractional-quantity]": 0.005059569957666099,
+    "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[odd-satang-large-line]": 0.005062880110926926,
+    "tests/test_import_express.py::test_express_line_discount_amount_is_carried_as_the_percentage_that_gives_it_back[whole]": 0.005070996005088091,
+    "tests/test_import_express.py::test_express_line_with_no_discount_carries_none": 0.004698502947576344
 }
