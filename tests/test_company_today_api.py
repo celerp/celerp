@@ -111,9 +111,10 @@ async def test_expiring_report_counts_from_the_company_day(co, client, session):
 
 
 async def test_expiring_reminder_counts_from_the_company_day(co, session):
-    from celerp.services.reorder import _EXPIRING_WINDOW_DAYS, _detect_expiring
+    from celerp.services.expiry import EXPIRING_DAYS
+    from celerp.services.reorder import _detect_expiring
 
-    await _items_expiring(session, co, _EXPIRING_WINDOW_DAYS)
+    await _items_expiring(session, co, EXPIRING_DAYS)
     found = await _detect_expiring(session, await session.get(Company, co.id))
     assert [x["name"] for x in found] == ["inside"]
 

@@ -317,12 +317,14 @@ def _date_filter_bar(base_url: str, date_from: str, date_to: str, active_preset:
 # owned by the accounting module, which also ships the financial reports, so the
 # section still has a landing page when this module is not installed; it lists a
 # card only when its route is registered.
+# The Expiring Items report over the next 30 days, the dashboard's expiring cards open it too.
+EXPIRING_PATH = "/reports/expiring?days=30"
 OPERATIONAL_REPORTS: list[tuple[str, str, str]] = [
     ("/reports/ar-aging", "page.ar_aging", "rpt.ar_aging_desc"),
     ("/reports/ap-aging", "page.ap_aging", "rpt.ap_aging_desc"),
     ("/reports/sales?group_by=customer", "page.sales_report", "rpt.sales_desc"),
     ("/reports/purchases?group_by=supplier", "page.purchases_report", "rpt.purchases_desc"),
-    ("/reports/expiring?days=30", "page.expiring_items", "rpt.expiring_desc"),
+    (EXPIRING_PATH, "page.expiring_items", "rpt.expiring_desc"),
     (RETURNS_PATH, "page.tax_returns", "rpt.tax_returns_desc"),
 ]
 
@@ -660,7 +662,6 @@ def _sales_view(data: dict, sort: str = "amount", sort_dir: str = "desc", curren
 
 
 def _expiring_view(data: dict, days: int = 30, category_names: dict | None = None) -> FT:
-    count = data.get("count", 0)
     items = data.get("lines", [])
     threshold = data.get("days_threshold", days)
 
@@ -701,13 +702,14 @@ def _expiring_view(data: dict, days: int = 30, category_names: dict | None = Non
             name_cell,
             Td(_category(i.get("category")) or EMPTY),
             Td((i.get("expires_at") or "")[:10] or EMPTY),
-            Td(str(dr) if dr is not None else EMPTY),
+            Td(t("chip.expired") if i.get("expired") else (str(dr) if dr is not None else EMPTY)),
             Td(Span(i.get("status", "") or EMPTY, cls=f"badge badge--{i.get('status', '')}" if i.get("status") else "")),
         )
 
     return Div(
         Div(
-            Span(t("reports.expiring_summary", count=count, days=threshold), cls="val-chip val-chip--alert"),
+            Span(t("reports.expired_expiring_summary", expired=data.get("expired_count", 0),
+                   expiring=data.get("expiring_count", 0), days=threshold), cls="val-chip val-chip--alert"),
             cls="valuation-bar",
         ),
         filters,

@@ -1,0 +1,69 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""A lot past its expiry date is counted as expired, never as expiring, and the
+dashboard, the Expiring Items report and the expiring-stock notice agree."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+
+from celerp.models.company import Company
+from celerp.services.business_time import company_today
+from celerp.services.reorder import _detect_expiring, _exp_line
+from test_posting_roles_kept_stock import _available, _ok, _write_off
+
+async def _lot(client, auth, today, offset: int | None, name: str) -> str:
+    lot = await _available(client, auth, 10.0, 5)
+    fields = {"name": {"old": "Lot", "new": name}}
+    if offset is not None:
+        fields["expires_at"] = {"old": None, "new": (today + timedelta(days=offset)).isoformat()}
+    await _ok(client, auth, "PATCH", f"/items/{lot}", {"fields_changed": fields})
+    return lot
+
+
+@pytest.mark.asyncio
+async def test_past_expiry_lots_are_counted_as_expired_everywhere(session, client, auth):
+    """Red statement: the lot 175 days past expiry was counted as expiring, and the dashboard counted 0."""
+    today = await company_today(session, auth["company_id"])
+    past = await _lot(client, auth, today, -175, "Past")
+    soon = await _lot(client, auth, today, 10, "Soon")
+    await _lot(client, auth, today, 60, "Later")
+    marked = await _lot(client, auth, today, None, "Marked")
+    await _ok(client, auth, "POST", f"/items/{marked}/expire")
+    gone = await _lot(client, auth, today, -5, "Gone")
+    await _write_off(client, auth, gone, 5)
+
+    report = await _ok(client, auth, "GET", "/reports/expiring?days=30")
+    assert {line["entity_id"]: line["expired"] for line in report["lines"]} == {past: True, marked: True, soon: False}
+    assert (report["expired_count"], report["expiring_count"]) == (2, 1)
+
+    inventory = (await _ok(client, auth, "GET", "/dashboard/kpis"))["inventory"]
+    assert (inventory["items_expired"], inventory["items_expiring_30d"]) == (2, 1)
+
+    company = await session.get(Company, auth["company_id"])
+    notice = {it["entity_id"]: _exp_line(it) for it in await _detect_expiring(session, company)}
+    assert set(notice) == {past, marked, soon}
+    assert "expired" in notice[past] and "expired" not in notice[soon]
+
+
+def test_the_report_labels_an_overdue_lot_expired_and_splits_the_summary():
+    from fasthtml.common import to_xml
+    from ui.routes.reports import _expiring_view
+
+    data = {"count": 2, "expired_count": 1, "expiring_count": 1, "days_threshold": 30, "lines": [
+        {"entity_id": "item:a", "sku": "A", "name": "A", "status": "available", "expired": True,
+         "days_remaining": -175, "expires_at": "2026-07-01"},
+        {"entity_id": "item:b", "sku": "B", "name": "B", "status": "available", "expired": False,
+         "days_remaining": 10, "expires_at": "2027-01-04"}]}
+    html = to_xml(_expiring_view(data, days=30))
+    assert "-175" not in html and "<td>Expired</td>" in html and "<td>10</td>" in html
+    assert "1 expired, 1 expiring within 30 days" in html
+
+
+@pytest.mark.parametrize("expired, sub, alert", [(2, "2 already expired", True), (0, "within 30 days", False)])
+def test_the_dashboard_card_says_how_many_already_expired(expired, sub, alert):
+    from ui.routes.dashboard import _kpi_values
+
+    values = _kpi_values({"inventory": {"items_expiring_30d": 0, "items_expired": expired}}, {}, {}, {}, {}, {}, "USD")
+    assert (values["within_30d_sub"], values["expiring_positive"]) == (sub, alert)

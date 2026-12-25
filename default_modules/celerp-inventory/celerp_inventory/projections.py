@@ -28,6 +28,9 @@ _IMAGE_MIME_PREFIXES = ("image/",)
 _ACTIVE_STATUSES: frozenset[str] = frozenset({"available", "active"})
 # The status an item holds until something sets one; state without a status reads as this.
 DEFAULT_ITEM_STATUS = "available"
+# The statuses a lot can be written off from: stock free to use, and an expired lot, which is
+# still on the books until it is written off.
+WRITE_OFF_FROM = frozenset({DEFAULT_ITEM_STATUS, "expired"})
 
 # ── Core vs attribute partition (single source of truth for the WRITE side) ──────────────────────
 # Keys that live at the TOP LEVEL of item state: identity, quantities, cost bases, lifecycle markers,

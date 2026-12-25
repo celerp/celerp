@@ -40,7 +40,7 @@ _XX = {
     "reports.num_orders": "XX_NUM_ORDERS",
     "reports.spend": "XX_SPEND",
     "reports.n_days": "XX_NDAYS {n}",
-    "reports.expiring_summary": "XX_EXPSUM {count}/{days}",
+    "reports.expired_expiring_summary": "XX_EXPSUM {expired}/{expiring}/{days}",
     "reports.no_expiring": "XX_NO_EXPIRING",
     "reports.related_settings": "XX_RELATED",
     "filter.custom": "XX_CUSTOM",
@@ -100,13 +100,13 @@ def test_sales_columns_translate():
 
 
 def test_expiring_view_interpolated_strings_translate():
-    # Mechanism: count-bearing interpolated strings ({n}, {count}/{days}).
-    data = {"count": 5, "days_threshold": 30,
+    # Mechanism: count-bearing interpolated strings ({n}, {expired}/{expiring}/{days}).
+    data = {"count": 5, "expired_count": 2, "expiring_count": 3, "days_threshold": 30,
             "lines": [{"sku": "S1", "name": "N1", "status": "available",
                        "days_remaining": 3, "expires_at": "2026-09-01", "item_id": "i1"}]}
     html = to_xml(_expiring_view(data, days=30))
     assert "XX_NDAYS 7" in html
-    assert "XX_EXPSUM 5/30" in html
+    assert "XX_EXPSUM 2/3/30" in html
 
 
 def test_expiring_empty_state_translates():

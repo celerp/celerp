@@ -187,7 +187,7 @@ async def test_reports_expiring_days_remaining_skip(client):
             "event_type": "item.created",
             "source": "test",
             "idempotency_key": f"exp-far-{uuid.uuid4().hex}",
-            "data": {"sku": "EXP-FAR", "name": "Far Future", "sell_by": "piece", "expires_at": far_future},
+            "data": {"sku": "EXP-FAR", "name": "Far Future", "sell_by": "piece", "quantity": 1, "status": "available", "expires_at": far_future},
         }
     ]})
     assert r.status_code == 200
@@ -200,7 +200,7 @@ async def test_reports_expiring_days_remaining_skip(client):
             "event_type": "item.created",
             "source": "test",
             "idempotency_key": f"exp-near-{uuid.uuid4().hex}",
-            "data": {"sku": "EXP-NEAR", "name": "Near Future", "sell_by": "piece", "expires_at": near_future},
+            "data": {"sku": "EXP-NEAR", "name": "Near Future", "sell_by": "piece", "quantity": 1, "status": "available", "expires_at": near_future},
         }
     ]})
     assert r2.status_code == 200

@@ -15978,11 +15978,6 @@ async def set_writeoff_line(
     return {"ok": True, "line_id": line["line_id"]}
 
 
-# The statuses a lot can be written off from: stock free to use, and an expired lot, which is
-# still on the books until it is written off. Undo puts each lot back in the status it left.
-WRITE_OFF_FROM = frozenset({"available", "expired"})
-
-
 @lists_router.post("/{entity_id}/write-off", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Write off the stock on a write-off list, removing it from stock and posting the loss.")
 async def write_off_stock(
     entity_id: str, company_id=Depends(get_current_company_id),
@@ -15998,6 +15993,7 @@ async def write_off_stock(
     quantity but an invalid account/item/quantity rejects the whole action. Reversible via
     undo-write-off."""
     from celerp.services import auto_je
+    from celerp_inventory.projections import DEFAULT_ITEM_STATUS, WRITE_OFF_FROM
     from celerp_inventory.routes import split_off_child
     at = datetime.now(timezone.utc).isoformat()  # one business day for the whole write-off
     # Row-lock the list for the whole transaction: this terminal moves ledger value, so a second
@@ -16129,7 +16125,7 @@ async def write_off_stock(
             event_type="item.written_off",
             data={"account": account, "qty": qty_out, "unit_cost": unit_cost, "cost_total": to_stored_float(value),
                   "reason": l.get("comment") or None, "source_list_id": entity_id,
-                  "doc_number": row.state.get("ref_id") or None, "prior_status": prior_status},
+                  "doc_number": row.state.get("ref_id") or None, "prior_status": None if prior_status == DEFAULT_ITEM_STATUS else prior_status},
             actor_id=user.id, location_id=None, source="writeoff", idempotency_key=str(uuid.uuid4()),
             metadata_={"writeoff_id": entity_id},
         )
