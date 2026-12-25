@@ -15993,7 +15993,7 @@ async def write_off_stock(
     quantity but an invalid account/item/quantity rejects the whole action. Reversible via
     undo-write-off."""
     from celerp.services import auto_je
-    from celerp_inventory.projections import DEFAULT_ITEM_STATUS, WRITE_OFF_FROM
+    from celerp_inventory.projections import DEFAULT_ITEM_STATUS, writable_off
     from celerp_inventory.routes import split_off_child
     at = datetime.now(timezone.utc).isoformat()  # one business day for the whole write-off
     # Row-lock the list for the whole transaction: this terminal moves ledger value, so a second
@@ -16051,10 +16051,10 @@ async def write_off_stock(
     for l in intended:
         name = l.get("name") or l.get("sku") or l.get("item_id") or "item"
         item = locked.get(l.get("item_id"))
-        # A WRITE_OFF_FROM status the books no longer carry (an expired lot that gave its value
-        # up) has nothing to write off: crediting its account would take value the books never held.
-        if (item is None or item.entity_type != "item" or not in_stock(item.state)
-                or (item.state.get("status") or "available") not in WRITE_OFF_FROM):
+        # Only a lot writable_off takes: a status it cannot be written off from, or one the books no
+        # longer carry (an expired lot that gave its value up), has nothing to write off here, since
+        # crediting its account would take value the books never held.
+        if item is None or item.entity_type != "item" or not writable_off(item.state):
             raise HTTPException(status_code=422, detail=t("documents.err_writeoff_item_gone", name=name))
         live_by_item[item.entity_id] = float(item.state.get("quantity") or 0)
         unit_cost_by_item.setdefault(item.entity_id, round_basis(auto_je.lot_unit_cost(item.state), refuse=False))

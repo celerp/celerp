@@ -117,7 +117,7 @@ from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_mis
 from celerp.services.money import money_text, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
 from celerp.schemas.numbers import FiniteFloat, WholeCount
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
-                                          thumbnail_file_id)
+                                          thumbnail_file_id, writable_off)
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -1273,16 +1273,16 @@ async def query_items(
     holding_scoped = bool(f.on_memo_to or f.consigned_from)
     rows = await load_item_rows(session, company_id)
     result = await flatten_item_rows(session, company_id, rows)
-    # A lot past its date is listed, filtered and counted as Expired (lot_expiry), the way the
-    # dashboard and the Expiring Items report count it, so the Expired tab finds it to write off.
-    # A lot a document holds (document_held) stays listed under that document's status, since
-    # only the document settles it.
+    # A lot past its date (lot_expiry) is listed, filtered and counted as Expired exactly when the
+    # Expired tab's write-off takes it (writable_off) and no document holds it (document_held).
+    # Any other lot stays listed under its own status (archived, or the document's), since that
+    # status, not the write-off, settles it.
     today = await company_today(session, company_id)
     states = {r.entity_id: r.state for r in rows}
     for r in result:
         state = states.get(r.get("id"))
         standing = lot_expiry(state, today)
-        if standing is not None and standing.expired and not document_held(state):
+        if standing is not None and standing.expired and writable_off(state) and not document_held(state):
             r["status"] = "expired"
 
     # Status filtering: default excludes hidden statuses; "all" shows every status but deleted; "archived" expands

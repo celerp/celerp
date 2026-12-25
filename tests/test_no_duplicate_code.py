@@ -2428,7 +2428,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/routes.py::set_list_lines_available.run',
            'default_modules/celerp-docs/celerp_docs/routes.py::undo_audit_adjust x2',
            'default_modules/celerp-docs/celerp_docs/routes.py::undo_write_off',
-           'default_modules/celerp-docs/celerp_docs/routes.py::write_off_stock x2',
+           'default_modules/celerp-docs/celerp_docs/routes.py::write_off_stock',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py::_book_financials x2',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py::_financials',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/operations.py::add_financial_details.apply',

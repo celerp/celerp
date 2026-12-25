@@ -127,3 +127,104 @@ async def test_a_lot_past_its_date_that_a_document_holds_stays_under_its_documen
     assert out in await listed(f"on_memo_to={customer}"), "the past-dated lot left the customer's memo holdings"
     assert (await listed("status=reserved")).get(kept) == "reserved", "the past-dated reserved lot left the reserved tab"
     assert {out, kept}.isdisjoint(await listed("status=expired")), "a lot a document holds was listed under Expired"
+
+
+async def _listed(client, auth, query: str) -> dict[str, str]:
+    return {r["id"]: r["status"] for r in (await _ok(client, auth, "GET", f"/items?{query}&limit=500"))["items"]}
+
+
+async def _expired_count(client, auth) -> int:
+    return (await _ok(client, auth, "GET", "/items/valuation?status=expired"))["count_by_status"].get("expired", 0)
+
+
+@pytest.mark.asyncio
+async def test_an_archived_lot_past_its_date_stays_under_archived(session, client, auth):
+    """Red statement: an archived lot past its date was listed and counted under Expired, where the
+    write-off then refused it as sold, moved or deleted."""
+    today = await company_today(session, auth["company_id"])
+    before = await _expired_count(client, auth)
+    lot = await _lot(client, auth, today, -3, "Arch")
+    await _ok(client, auth, "POST", f"/items/{lot}/status", {"new_status": "archived"})
+
+    assert lot not in await _listed(client, auth, "status=expired"), "the archived lot was listed under Expired"
+    assert (await _listed(client, auth, "status=archived")).get(lot) == "archived"
+    assert await _expired_count(client, auth) == before, "the Expired card counted the archived lot"
+
+
+async def _writes_off(client, auth, lot: str) -> bool:
+    """Whether the Expired tab's write-off of the whole lot goes through."""
+    r = await client.post("/lists/writeoff", headers=auth["headers"], json={"entity_ids": [lot]})
+    if r.status_code != 200:
+        return False
+    wo = r.json()["id"]
+    r = await client.post(f"/lists/{wo}/writeoff-line", headers=auth["headers"],
+                          json={"item_id": lot, "qty_out": 5, "account": "6950"})
+    if r.status_code != 200:
+        return False
+    return (await client.post(f"/lists/{wo}/write-off", headers=auth["headers"])).status_code == 200
+
+
+async def _past_dated(status: str, session, client, auth, today) -> str:
+    """A lot 3 days past its date that ends in the stored ``status`` the way a user gets it there."""
+    from test_helpers import sell_item
+    from test_posting_roles_merge import _merged
+
+    if status in ("draft", "deleted"):
+        lot = (await _ok(client, auth, "POST", "/items", {
+            "sku": f"KS-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 5, "sell_by": "piece", "cost_total": 10.0}))["id"]
+        await _ok(client, auth, "PATCH", f"/items/{lot}", {"fields_changed": {
+            "expires_at": {"old": None, "new": (today - timedelta(days=3)).isoformat()}}})
+        if status == "deleted":
+            # A record still names it (an older release's quotation), so Delete keeps it as Deleted.
+            from test_item_deleted_status import _legacy_doc
+            await _legacy_doc(session, auth, lot)
+            await _ok(client, auth, "POST", "/items/bulk/delete", {"entity_ids": [lot]})
+        return lot
+    lot = await _lot(client, auth, today, -3, status)
+    if status in ("active", "archived", "returned"):
+        await _ok(client, auth, "POST", f"/items/{lot}/status", {"new_status": status})
+    elif status == "expired":
+        await _ok(client, auth, "POST", f"/items/{lot}/expire")
+    elif status == "disposed":
+        await _write_off(client, auth, lot, 5)
+    elif status == "sold":
+        await sell_item(client, auth["headers"], lot)
+    elif status == "merged":
+        await _merged(client, auth, [lot, await _lot(client, auth, today, -3, "Other")])
+    elif status in ("memo_out", "reserved"):
+        memo = await _memo(client, auth, lot, f"contact:{uuid.uuid4().hex[:8]}")
+        if status == "memo_out":
+            await _ok(client, auth, "POST", f"/docs/{memo}/fulfill-lines", {"line_entity_ids": [lot]})
+        else:
+            from test_cost_restatement import _state
+            [line] = (await _state(session, auth, memo))["line_items"]
+            await _ok(client, auth, "POST", f"/docs/{memo}/reserve-lines",
+                      {"line_ids": [line["line_id"]], "new_status": "reserved"})
+    return lot
+
+
+def test_the_walk_covers_every_stored_status():
+    from celerp_inventory.routes import ITEM_STATUSES
+
+    assert set(_WALKED) == set(ITEM_STATUSES), "a stored status the Expired walk below does not reach"
+
+
+_WALKED = ("draft", "available", "active", "reserved", "sold", "archived", "merged", "expired",
+           "memo_out", "returned", "disposed", "deleted")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", _WALKED)
+async def test_a_past_dated_lot_is_listed_under_expired_iff_its_write_off_goes_through(
+        session, client, auth, status):
+    """Red statement: an archived lot past its date was listed under Expired, yet the write-off
+    from that tab refused it."""
+    from test_cost_restatement import _state
+
+    today = await company_today(session, auth["company_id"])
+    lot = await _past_dated(status, session, client, auth, today)
+    stored = (await _state(session, auth, lot))["status"]
+    assert stored == {"memo_out": "memo_out"}.get(status, status), f"the setup left the lot {stored}"
+    listed = lot in await _listed(client, auth, "status=expired")
+    assert listed == await _writes_off(client, auth, lot), \
+        f"a past-dated {status} lot: listed under Expired {listed}, but the write-off disagreed"

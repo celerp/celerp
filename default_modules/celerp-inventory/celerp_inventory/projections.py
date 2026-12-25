@@ -32,6 +32,14 @@ DEFAULT_ITEM_STATUS = "available"
 # still on the books until it is written off.
 WRITE_OFF_FROM = frozenset({DEFAULT_ITEM_STATUS, "expired"})
 
+
+def writable_off(state: dict | None) -> bool:
+    """Whether the Write off stock terminal takes a lot: its stock is on the books and its
+    status is one it can be written off from (WRITE_OFF_FROM)."""
+    from celerp.services.lot_origin import in_stock
+    s = state or {}
+    return in_stock(s) and (s.get("status") or DEFAULT_ITEM_STATUS) in WRITE_OFF_FROM
+
 # ── Core vs attribute partition (single source of truth for the WRITE side) ──────────────────────
 # Keys that live at the TOP LEVEL of item state: identity, quantities, cost bases, lifecycle markers,
 # relationships, files, and system fields. EVERYTHING ELSE is a category attribute and belongs under
