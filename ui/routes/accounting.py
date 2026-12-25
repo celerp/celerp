@@ -34,7 +34,7 @@ from ui.components.report_kit import (
 from ui.components.journal import (
     journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar,
     journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle,
-    FUND_CHANGE_PATH, JOURNAL_TABLE_ID, journal_rows, journal_table, journal_void_toast,
+    FUND_CHANGE_PATH, JOURNAL_TABLE_ID, journal_rows, journal_table, journal_url, journal_void_toast,
 )
 from ui.components.table import (
     EMPTY, PARTY_PRELOAD, PARTY_SEARCH_URL, empty_state_cta, fmt_money, party_options,
@@ -333,7 +333,7 @@ def setup_routes(app):
                     if d_to and ts > d_to:
                         d_to = ts
                 return RedirectResponse(
-                    _href("/accounting", {"tab": "journal", "from": d_from, "to": d_to}),
+                    journal_url(d_from, d_to),
                     status_code=303)
             except APIError as e:
                 api.raise_if_signed_out(e)
@@ -841,7 +841,7 @@ if (document.readyState === 'loading') { document.addEventListener('DOMContentLo
             Div(
                 Button(t("btn.post"), type="submit", cls="btn btn--primary"),
                 A(t("btn.cancel"),
-                  href=safe_url(_href("/accounting", {"tab": "journal", "from": date_from, "to": date_to})),
+                  href=safe_url(journal_url(date_from, date_to)),
                   cls="btn btn--secondary"),
                 cls="flex-row gap-sm",
             ),

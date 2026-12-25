@@ -174,6 +174,7 @@
   "acct.total_debit": "Total débit",
   "acct.using_a_foreigncurrency_account_the_multicurrency": "Vous utilisez un compte en devise étrangère ? Le Multi-Currency Module gère automatiquement les écritures comptables de gain/perte de change.",
   "acct.void_reason_optional": "Motif d'annulation (facultatif)",
+  "acct.reversed_by_entry": "contrepassé par l'écriture du {date}",
   "acct.we_couldnt_autodetect_your_csv_columns_please_map": "Celerp n'a pas pu identifier les colonnes de votre fichier. Associez chaque colonne ci-dessous, puis continuez.",
   "acct.field_end_date": "Date de fin",
   "acct.field_entry_date": "Date de l'écriture",

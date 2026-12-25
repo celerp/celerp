@@ -1308,6 +1308,30 @@ def _build_balances(posted: list[tuple[str, dict, str]], date_from: str | None, 
     return balances
 
 
+async def _payment_reversals(session: AsyncSession, company_id: uuid.UUID,
+                             rows: list[tuple[str, dict, str]]) -> dict[str, dict]:
+    """{payment entry id: {"je_id", "ts"}} for each payment a posted void counter-entry among
+    ``rows`` reversed, read from what the counter-entry records (its document and payment).
+
+    A payment void posts a dated counter-entry and leaves the payment's own entry posted, so
+    both dates stay in the books; this lets the journal mark the payment's entry Voided and
+    point at the entry that reversed it, the way a voided document's entries read."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp_accounting.statement_lines import payment_entry_id
+
+    posted = {je_id: ts for je_id, state, ts in rows if state.get("status") == "posted"}
+    if not posted:
+        return {}
+    voids = (await session.execute(select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
+        LedgerEntry.company_id == company_id,
+        LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED,
+        LedgerEntry.metadata_["trigger"].as_string() == "doc.payment.voided",
+    ))).all()
+    return {payment_entry_id(meta["doc_id"], meta["payment_index"]): {"je_id": je_id, "ts": posted[je_id]}
+            for je_id, meta in voids
+            if je_id in posted and meta.get("doc_id") and isinstance(meta.get("payment_index"), int)}
+
+
 async def _journal_payload(
     session: AsyncSession, company_id: uuid.UUID,
     date_from: str | None, date_to: str | None,
@@ -1327,6 +1351,7 @@ async def _journal_payload(
     """
     _require_date_range(date_from, date_to)
     rows = await journal_rows(session, company_id, include_void=True, entry_ids=entry_ids)
+    reversed_by = await _payment_reversals(session, company_id, rows)
     # Dateless JEs count as pre-period, exactly like the trial balance,
     # general ledger, and per-account ledger: excluded once a start date is
     # set, included otherwise, so period totals cross-foot between reports.
@@ -1406,6 +1431,7 @@ async def _journal_payload(
             "void_reason": state.get("void_reason"),
             # Set on an entry voided out of a locked period and on its reversal row.
             "reversed_on": state.get("reversed_on"),
+            "reversed_by": reversed_by.get(je_id) if posted else None,
             "source_doc": {"doc_id": ref["doc_id"], "doc_ref": ref["doc_ref"]} if ref else None,
             "module_source": _module_source(state),
             "lines": lines,

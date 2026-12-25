@@ -174,6 +174,7 @@
   "acct.total_debit": "รวมเดบิต",
   "acct.using_a_foreigncurrency_account_the_multicurrency": "ใช้บัญชีสกุลเงินต่างประเทศอยู่ใช่ไหม? โมดูลหลายสกุลเงินจะบันทึกรายการกำไร/ขาดทุนจากอัตราแลกเปลี่ยนให้โดยอัตโนมัติ",
   "acct.void_reason_optional": "เหตุผลการยกเลิก (ไม่บังคับ)",
+  "acct.reversed_by_entry": "กลับรายการโดยรายการบันทึกวันที่ {date}",
   "acct.we_couldnt_autodetect_your_csv_columns_please_map": "Celerp ระบุไม่ได้ว่าคอลัมน์ใดเป็นอะไรในไฟล์ของคุณ จับคู่แต่ละคอลัมน์ด้านล่าง แล้วดำเนินการต่อ",
   "acct.field_end_date": "วันที่สิ้นสุด",
   "acct.field_entry_date": "วันที่รายการ",

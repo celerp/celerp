@@ -174,6 +174,7 @@
   "acct.total_debit": "合計借方",
   "acct.using_a_foreigncurrency_account_the_multicurrency": "外貨建て口座をご利用ですか？ Multi-Currency Module が為替差損益の仕訳を自動処理します。",
   "acct.void_reason_optional": "取消理由（任意）",
+  "acct.reversed_by_entry": "{date} の仕訳で取り消し済み",
   "acct.we_couldnt_autodetect_your_csv_columns_please_map": "ファイルのどの列が何かを判別できませんでした。下で各列を割り当ててから、続行してください。",
   "acct.field_end_date": "終了日",
   "acct.field_entry_date": "仕訳日",

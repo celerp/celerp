@@ -16177,19 +16177,18 @@ async def undo_write_off(
     # the ones its lines name: a line is state, so it can point an undo at nobody else's lot.
     disposed = await lots_created_by(session, company_id, entity_id, "writeoff_id", event_type="item.written_off",
                                      after=await last_event_id(session, company_id, entity_id, "list.reopened"))
+    lot_event = {"entity_type": "item", "actor_id": user.id, "location_id": None, "source": "writeoff",
+                 "metadata_": {"writeoff_id": entity_id}}
     for lot_id, written_off in disposed.items():
         # Back in stock first; an expired lot then expires again the way Expire does, so it keeps
         # its stock on the books (lot_origin.in_stock) as it did before the write-off.
-        restore = [("item.status.set", {"new_status": "available", "reason": "writeoff_undo"})]
+        await emit_event(session, company_id=company_id, entity_id=lot_id, event_type="item.status.set",
+                         data={"new_status": "available", "reason": "writeoff_undo"},
+                         idempotency_key=str(uuid.uuid4()), **lot_event)
         if written_off.get("prior_status") == "expired":
-            restore.append(("item.expired", {"reason": "writeoff_undo", **_kept("expired")}))
-        for event_type, data in restore:
-            await emit_event(
-                session, company_id=company_id, entity_id=lot_id, entity_type="item",
-                event_type=event_type, data=data,
-                actor_id=user.id, location_id=None, source="writeoff", idempotency_key=str(uuid.uuid4()),
-                metadata_={"writeoff_id": entity_id},
-            )
+            await emit_event(session, company_id=company_id, entity_id=lot_id, event_type="item.expired",
+                             data={"reason": "writeoff_undo", **_kept("expired")},
+                             idempotency_key=str(uuid.uuid4()), **lot_event)
     lines = [{k: v for k, v in l.items() if k not in ("adjusted", "disposed_entity_id", "disposed_qty")}
              for l in (row.state.get("line_items") or [])]
     # Corrections recorded after the disposal belong to this write-off cycle.

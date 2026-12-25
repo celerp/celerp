@@ -174,6 +174,7 @@
   "acct.total_debit": "Total Debit",
   "acct.using_a_foreigncurrency_account_the_multicurrency": "Using a foreign-currency account? The Multi-Currency Module handles FX gain/loss journal entries automatically.",
   "acct.void_reason_optional": "Void reason (optional)",
+  "acct.reversed_by_entry": "reversed by the entry of {date}",
   "acct.we_couldnt_autodetect_your_csv_columns_please_map": "Celerp couldn't tell which column is which in your file. Match each column below, then continue.",
   "acct.field_end_date": "End date",
   "acct.field_entry_date": "Entry date",
