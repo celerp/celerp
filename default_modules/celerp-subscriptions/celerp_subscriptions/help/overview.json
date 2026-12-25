@@ -2,108 +2,42 @@
   "id": "subscriptions.overview",
   "title": "Recurring sales and purchasing subscriptions",
   "summary": "Generate invoices or purchase orders automatically on a schedule.",
-  "keywords": [
-    "subscription",
-    "recurring",
-    "generate now",
-    "invoice schedule"
-  ],
-  "routes": [
-    "/subscriptions",
-    "/subscriptions/{entity_id}"
-  ],
+  "keywords": ["subscription", "recurring", "generate now", "invoice schedule"],
+  "routes": ["/subscriptions", "/subscriptions/{entity_id}"],
   "permission": "view_subscriptions",
   "order": 1,
-  "checked": "ba949682fe221c8c808a9e98ab326374d4f3c855b1cd51b8bdc6fd8215619ada",
+  "checked": "bde88103a974d7957984dc66797f46397fd8cca64d55288238e3b8c75ec46552",
   "steps": [
     {
       "text": "Open {sales} or {purch} from the sidebar to see sales and purchasing subscriptions separately.",
-      "labels": {
-        "sales": "nav.subscriptions_sales",
-        "purch": "nav.subscriptions_purchasing"
-      },
+      "labels": {"sales": "nav.subscriptions_sales", "purch": "nav.subscriptions_purchasing"},
       "image": "img/overview-1.webp",
-      "capture": {
-        "route": "/subscriptions",
-        "selector": "main",
-        "actions": [],
-        "evidence": [
-          "{sales}"
-        ]
-      }
+      "capture": {"route": "/subscriptions", "selector": "main", "actions": [], "evidence": ["{sales}"]}
     },
     {
       "text": "Choose {new} to create a subscription, or {imp} to bring in many at once from a file.",
-      "labels": {
-        "new": "page.new_subscription",
-        "imp": "btn.import"
-      },
+      "labels": {"new": "page.new_subscription", "imp": "btn.import"},
       "image": "img/overview-2.webp",
-      "capture": {
-        "route": "/subscriptions",
-        "selector": "main",
-        "actions": [],
-        "evidence": [
-          "{new}",
-          "{imp}"
-        ]
-      }
+      "capture": {"route": "/subscriptions", "selector": "main", "actions": [], "evidence": ["{new}", "{imp}"]}
     },
     {
       "text": "The status cards above the list, including {all}, let you filter by stage with one click.",
-      "labels": {
-        "all": "status.all_issued"
-      },
+      "labels": {"all": "status.all_issued"},
       "image": "img/overview-3.webp",
-      "capture": {
-        "route": "/subscriptions",
-        "selector": "#sub-status-cards",
-        "actions": [],
-        "evidence": [
-          "{all}"
-        ]
-      }
+      "capture": {"route": "/subscriptions", "selector": "#sub-status-cards", "actions": [], "evidence": ["{all}"]}
     },
     {
       "text": "Click a subscription to open it. Under {periods} you see each billing period, when it bills, and the invoice it produced, which you can open.",
-      "labels": {
-        "periods": "subscriptions.periods_heading"
-      },
+      "labels": {"periods": "subscriptions.periods_heading"},
       "image": "img/overview-4.webp",
-      "capture": {
-        "route": "/subscriptions",
-        "selector": "#sub-periods",
-        "actions": [
-          {
-            "click": "table tbody tr:has-text('Annually'):has-text('Active') a"
-          }
-        ],
-        "evidence": [
-          "{periods}",
-          "table.data-table td a[href^='/docs/']"
-        ]
-      }
+      "capture": {"route": "/subscriptions", "selector": "#sub-periods", "actions": [{"click": "table tbody tr:has-text('Annually'):has-text('Active') a"}], "evidence": ["{periods}", "table.data-table td a[href^='/docs/']"]}
     },
     {
       "text": "You can also ask the assistant to generate the invoices that are due, or to pause, resume, cancel or change a subscription. It shows each change as a card and makes it only when you confirm.",
       "labels": {},
       "image": "img/overview-5.webp",
-      "capture": {
-        "route": "/ai",
-        "selector": "#ai-chat-form",
-        "actions": [
-          {
-            "fill": "#ai-query-input",
-            "value": "Generate the invoices that are due"
-          }
-        ],
-        "evidence": [
-          "#ai-query-input"
-        ]
-      }
+      "capture": {"route": "/ai", "selector": "#ai-chat-form", "actions": [{"fill": "#ai-query-input", "value": "Generate the invoices that are due"}], "evidence": ["#ai-query-input"]}
     }
   ],
-  "related": [
-    "subscriptions.import"
-  ]
+  "related": ["subscriptions.import"]
 }

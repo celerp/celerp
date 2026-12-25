@@ -118,3 +118,10 @@ def _public_woocommerce_test_urls():
         new=AsyncMock(side_effect=lambda value, **_kwargs: value.rstrip("/")),
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def _no_invoices_awaiting_issue():
+    """These tests stub the document store, so the orders syncs find no draft waiting for Issue."""
+    with patch("celerp.connectors.upsert.invoices_awaiting_issue", new=AsyncMock(return_value=[])):
+        yield

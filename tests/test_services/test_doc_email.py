@@ -18,12 +18,13 @@ def test_amount_uses_currency_precision():
 
 def test_body_carries_message_amount_and_button():
     html, text = compose_doc_email(
-        doc_type_label="Invoice", doc_number="58/2890", sender_name="ACME",
-        contact_name="Nikolai", total=486.0, currency="USD",
+        doc_type_label="Invoice", doc_number="58/2890",
+        lang="en", contact_name="Buyer", total=486.0, currency="USD",
         message="Here is Invoice #58/2890.",
         view_url="https://x.celerp.com/accept?token=abc",
     )
-    # Everything the recipient sees, in order: message, amount, view button.
+    # Everything the recipient sees, in order: greeting, message, amount, view button.
+    assert text.startswith("Hi Buyer,\n")
     assert "Here is Invoice #58/2890." in html
     assert "Amount: <strong>USD 486.00</strong>" in html
     assert 'href="https://x.celerp.com/accept?token=abc"' in html
@@ -36,8 +37,8 @@ def test_body_carries_message_amount_and_button():
 
 def test_no_view_button_when_link_absent():
     html, text = compose_doc_email(
-        doc_type_label="Invoice", doc_number="1", sender_name="ACME",
-        contact_name="there", total=10, currency="USD",
+        doc_type_label="Invoice", doc_number="1",
+        lang="en", contact_name="Buyer", total=10, currency="USD",
         message=None, view_url=None,
     )
     assert "View Invoice" not in html
@@ -48,8 +49,8 @@ def test_no_view_button_when_link_absent():
 
 def test_message_is_escaped():
     html, _ = compose_doc_email(
-        doc_type_label="Invoice", doc_number="1", sender_name="ACME",
-        contact_name="there", total=10, currency="USD",
+        doc_type_label="Invoice", doc_number="1",
+        lang="en", contact_name="Buyer", total=10, currency="USD",
         message="<script>alert(1)</script>", view_url=None,
     )
     assert "<script>alert(1)</script>" not in html

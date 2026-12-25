@@ -1052,7 +1052,7 @@ async def test_stripe_invoice_listed_when_the_company_has_no_owner(stripe_compan
         await s.commit()
     co.relay.add(invoice("in_o", number="EX-0501"))
     result = await sync(co)
-    assert reasons(result) == ["Company has no owner available to post the Stripe invoice"], reasons(result)
+    assert reasons(result) == ["This company has no owner to post the Stripe sale."], reasons(result)
     assert await doc_of(co, "in_o") is None
 
 

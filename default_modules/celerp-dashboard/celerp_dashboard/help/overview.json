@@ -6,7 +6,7 @@
   "routes": ["/dashboard"],
   "permission": "view_dashboards",
   "order": 1,
-  "checked": "3a96c817ee41a11d3d20b41d7e46b9c1431d41b0273ea5f6b6496b508838a539",
+  "checked": "226847a6f36940ad37931983c0e8fa62432487cd76dbbf847c8102bd62dbe9b1",
   "steps": [
     {
       "text": "Open {dashboard} from the sidebar. The cards at the top show the numbers your company's business type cares about most, such as stock value and receivables.",
@@ -19,6 +19,12 @@
       "labels": {"quick": "page.quick_links"},
       "image": "img/overview-2.webp",
       "capture": {"route": "/dashboard", "selector": "main div.quick-links-section", "actions": [], "evidence": ["{quick}"]}
+    },
+    {
+      "text": "After an upgrade moves your tax lists to tax codes, a notice at the top lists what needs a look, such as bills whose withholding needs correcting, and each item links to the page that fixes it. Close the notice once you are done: Undo brings it back for everyone, and the Taxes settings page keeps the list while anything is left to check.",
+      "labels": {},
+      "image": "img/overview-tax-upgrade.webp",
+      "capture": {"route": "/dashboard", "selector": "#tax-upgrade-banner", "actions": [], "evidence": ["#tax-upgrade-banner a"]}
     },
     {
       "text": "You can also ask the assistant about these figures or recent activity, such as what was sold this week or who changed a record.",

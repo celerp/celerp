@@ -73,7 +73,7 @@ async function installed({ stopDatabase = async () => {}, confirm = 1, exitedDat
     ...require("../windows-initdb"),
     postgresPaths: () => {
       if (pathsError) throw new Error(pathsError);
-      return { dataDir: path.join(privateRoot, "postgres"), privateRoot };
+      return { nativeDir: path.join(root, "resources", "native"), dataDir: path.join(privateRoot, "postgres"), privateRoot };
     },
   };
   const loaded = loadAppMain({ app, dialog, platform: "win32", resourcesPath: path.join(root, "resources"),

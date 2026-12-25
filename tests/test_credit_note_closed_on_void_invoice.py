@@ -51,6 +51,19 @@ async def test_an_imported_credit_note_on_a_void_invoice_is_closed_with_its_rele
     assert _shown(await _state(session, auth, rec["entity_id"])) == ("closed", 0.0, 20.0, 0.0)
 
 
+async def test_the_release_posts_on_the_credit_notes_own_day(client, session, auth):
+    """The release takes back part of the credit note's issue entry, so it posts on that entry's day; an
+    entry with no day is in no period, and no tax return or period report would hold it."""
+    from celerp.services.ledger_rows import journal_rows
+    inv = await _void_invoice(client, auth)
+    rec = _note(inv, 20.0, 20.0)
+    rec["data"]["issue_date"] = "2026-03-14"
+    assert (await client.post("/docs/import", headers=auth["headers"], json=rec)).status_code == 200
+    days = {day for entity, _, day in await journal_rows(session, auth["company_id"])
+            if entity == f"je:auto:{rec['entity_id']}:release"}
+    assert days == {"2026-03-14"}
+
+
 async def test_the_batch_import_closes_it_the_same_way(client, session, auth):
     inv = await _void_invoice(client, auth)
     rec = _note(inv, 20.0, 20.0)

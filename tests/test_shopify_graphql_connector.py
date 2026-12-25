@@ -272,6 +272,12 @@ async def test_graphql_orders_contacts_parity(ctx, monkeypatch):
 
     monkeypatch.setattr("celerp.connectors.upsert.upsert_order_from_shopify", take_order)
     monkeypatch.setattr("celerp.connectors.upsert.upsert_contact_from_shopify", take_customer)
+
+    async def no_drafts(company_id, connector, refused=None):
+        return []
+
+    # The document store is stubbed, so no draft waits for Issue.
+    monkeypatch.setattr("celerp.connectors.upsert.invoices_awaiting_issue", no_drafts)
     connector = ShopifyConnector()
     with respx.mock(assert_all_called=False) as mock:
         mock.post(GRAPHQL).mock(side_effect=_graphql_store(calls))

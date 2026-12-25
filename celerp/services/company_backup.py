@@ -61,6 +61,7 @@ import celerp.db
 from celerp import db_catalog
 from celerp.json_text import dump_json
 from celerp.importers.tabular import ZIP_ERRORS, open_zip_member, zip_directory_fits
+from celerp.localization.upgrade import upgrade_restored
 from celerp.migrations.compatibility import is_newer_than_running, running_version
 from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
 from celerp.services.money import to_decimal
@@ -73,7 +74,8 @@ from celerp.modules.loader import module_label, modules_holding_events, unidenti
 from celerp.modules.registry import commit_with_load_set, company_modules, hold_module_state, set_enabled
 from celerp.services import attachments, bootstrap, company_lifecycle, location_default_notice, payments
 from celerp.services.auth import HAS_COMPANY, hold_companyless_login, password_attempts
-from celerp.services.company_settings import SET_BY_KEYS
+from celerp.services.business_time import business_today
+from celerp.services.company_settings import NUMBERING_CONFIRMED, RETURNS_HELD, SET_BY_KEYS
 from celerp.services import company_backup_files as files
 from celerp.services.company_backup_files import private_file
 from celerp.services.company_lock import hold_company, lock_company, lock_company_for_deletion, locked_company
@@ -100,6 +102,7 @@ PORTABLE_TABLES: dict[str, str | None] = {
     "accounts": "celerp-accounting", "bank_accounts": "celerp-accounting",
     "reconciliation_sessions": "celerp-accounting", "reconciliation_rules": "celerp-accounting",
     "bank_statement_lines": "celerp-accounting", "label_templates": "celerp-labels",
+    "compliance_records": None,
 }
 
 # Company tables that stay with the installation, and why.
@@ -108,6 +111,8 @@ EXCLUDED_TABLES = {
     "connector_configs": "connector credentials",
     "connector_sources": "connector links to outside services",
     "company_peer_grants": "company integration credentials",
+    "compliance_credentials": "tax authority credentials, encrypted under this installation's key",
+    "statutory_operations": "what this company sent to the tax authority; a restored copy is a new company that has sent nothing",
     "company_peer_identities": "company integration identity mappings",
     "company_peer_attention": "records a connected company sent that were not applied",
     "company_peer_deliveries": "records sent to or declined from a connected company",
@@ -131,11 +136,28 @@ EXCLUDED_TABLES = {
     "session_registry": "sign-in sessions issued by this installation",
 }
 
+
+def written_from_copy(settings: dict, made: str | None = None) -> dict:
+    """``settings`` of a company whose data was just written from a copy: its governed numbering
+    series confirmed for none, whatever the copy held (celerp_docs.sequences._unconfirmed), and
+    the recovery its return periods ending before today are filed or amended under
+    (``RETURNS_HELD``, read by celerp.compliance.returns._recovery): the day of the write, the
+    day the copy was made when ``made`` (its creation time) reads as one, else None, and a new
+    generation for every write, so a confirmation given before a second write names neither."""
+    try:
+        made_on = datetime.fromisoformat(made).date().isoformat() if made else None
+    except ValueError:
+        made_on = None
+    return {**settings, NUMBERING_CONFIRMED: {},
+            RETURNS_HELD: {"before": business_today(settings.get("timezone")).isoformat(), "made": made_on,
+                           "generation": uuid.uuid4().hex}}
+
+
 # Settings that describe this installation or its people, not the business.
 DROPPED_SETTINGS = frozenset({
     "ai_memory", "reorder_alert_email", "column_prefs",
     "pay_tip_shown", "reorder_last_scan_at", "restored_backup", "lineage_id", "firm_locks",
-    "subscription_summary_ack",
+    "subscription_summary_ack", NUMBERING_CONFIRMED, RETURNS_HELD,
 }) | SET_BY_KEYS
 
 # The company a restored company descends from, carried in the manifest, never remapped.
@@ -2008,6 +2030,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     **({"provenance": m["provenance"]} if m.get("provenance") else {}),
                     "team_policy_carried": plan.role_permissions == "source" or replacing is not None,
                 }
+                settings = written_from_copy(settings, m["created_at"])
                 # The carried team keeps what its roles may do in the current company.
                 if grants:
                     settings["role_grants"] = grants
@@ -2031,6 +2054,8 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             await _as_replayed(session, new_id)
             await _check_replay(session, new_id,
                                 rebuild=m.get("projection_semantics", 0) < PROJECTION_SEMANTICS)
+            if await upgrade_restored(session, new_id, m.get("projection_semantics", 0)):
+                await session.refresh(company)
             if retain_peer_identities:
                 from celerp.services.peer_identity import seed_restored_identities
                 await seed_restored_identities(
@@ -2043,7 +2068,9 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             await place_company_stock(session, new_id)
             # Restored data must satisfy each enabled first-party module's current schema
             # before this new company is committed or can replace an existing one.
+            from celerp.compliance import returns
             from celerp.modules.slots import fire_lifecycle
+            await returns.end_unsent(session, company)
             failures = await fire_lifecycle("on_company_restored", session=session, company_id=new_id)
             if failures:
                 raise BackupError(422, t(UNSAVABLE))

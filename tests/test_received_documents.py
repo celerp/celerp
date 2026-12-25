@@ -229,6 +229,7 @@ async def test_older_revision_arriving_late_is_history_only(client):
 
 MAPPING = [
     ("invoice", "doc", "bill"),
+    ("credit_note", "doc", "debit_note"),
     ("proforma", "doc", "purchase_order"),
     ("quotation", "doc", "purchase_order"),
     ("purchase_order", "list", "quotation"),
@@ -241,7 +242,7 @@ MAPPING = [
 @pytest.mark.parametrize("sender_type,kind,local_type", MAPPING)
 async def test_booking_needs_the_sales_price_permission_only_for_a_sales_target(client, session, sender_type, kind, local_type):
     """A role that may edit documents but not set sales prices can book what it
-    buys (bill, purchase order, consignment in) at the sender's prices, and keep
+    buys (bill, debit note, purchase order, consignment in) at the sender's prices, and keep
     the draft up to date. A sales target (a quotation, a memo) still needs
     set_sales_doc_prices, since its prices become ours."""
     from test_helpers import grant_permission, perm_setup
@@ -253,7 +254,7 @@ async def test_booking_needs_the_sales_price_permission_only_for_a_sales_target(
     rid = await _import(client, admin, _bundle(_doc(doc_type=sender_type, number="S-9", price=100.0), revision=1))
 
     r = await client.post(f"/docs/received/{rid}/book", headers=_h(operator))
-    if local_type in {"bill", "purchase_order", "consignment_in"}:
+    if local_type in {"bill", "debit_note", "purchase_order", "consignment_in"}:
         assert r.status_code == 200, r.text
         await _import(client, admin, _bundle(_doc(doc_type=sender_type, number="S-9", price=150.0), revision=2))
         assert (await _update(client, operator, rid)).status_code == 200
@@ -303,7 +304,7 @@ async def test_book_and_update_each_mapping(client, sender_type, kind, local_typ
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("doc_type", ["bill", "credit_note"])
+@pytest.mark.parametrize("doc_type", ["bill"])
 async def test_unsupported_types_cannot_be_booked(client, doc_type):
     tok = await _token(client)
     rid = await _import(client, tok, _bundle(_doc(doc_type=doc_type)))

@@ -203,8 +203,9 @@ async def test_a_fully_discounted_lines_tax_share_is_zero_not_a_crash():
     from celerp_docs.routes import _BillCharges
 
     charging = _BillCharges(lines={0: (Decimal("10.00"), Decimal("10.00"), Decimal("1.00"))}, lot_line={},
-                            booked={0: Decimal(0)}, rate=Decimal(1))
+                            booked={0: Decimal(0)}, rate=Decimal(1), pending={0: Decimal("1.00")})
     assert charging.tax_share(0, Decimal(0), Decimal(0), "USD") == Decimal(0)
+    assert charging.tax_share(0, Decimal(0), Decimal(0), "USD", pending=True) == Decimal(0)
 
 
 async def _as_the_release_wrote_returns(session, auth, doc: str) -> None:

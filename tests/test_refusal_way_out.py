@@ -33,6 +33,8 @@ def _reader(role: str | None, settings: dict | None = None):
         _reader_role.reset(token)
 
 
+# A value for every placeholder a fix link takes.
+_FIX_PARAMS = {"bank_id": "b1", "doc_id": "d1"}
 _GRANTS = [None, {"role_grants": {"manage_accounting": ["owner"], "manage_company_settings": ["owner"]}},
            {"role_grants": {"manage_accounting": list(ROLE_LEVELS)}}]
 
@@ -42,7 +44,7 @@ _GRANTS = [None, {"role_grants": {"manage_accounting": ["owner"], "manage_compan
 def test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take(key, settings):
     href, label_key, permission = REFUSAL_FIXES[key]
     with _reader(None, settings):
-        detail = refusal(key, "", bank_id="b1")
+        detail = refusal(key, "", **_FIX_PARAMS)
     able = [r for r in ROLE_LEVELS if role_has_permission(settings, r, permission)]
     assert sorted(detail["fix"]["roles"]) == sorted(able)
     for role in ROLE_LEVELS:
@@ -51,7 +53,7 @@ def test_every_fixable_refusal_reads_for_every_role_with_a_way_out_it_can_take(k
             flash = to_xml(error_flash(APIError(409, text, detail)))
             toast = json.loads(toast_header(detail, "error")["HX-Trigger"])["celerpToast"]
             if role in able:
-                assert link == {"href": href.format(bank_id="b1"), "label": t(label_key)}
+                assert link == {"href": href.format(**_FIX_PARAMS), "label": t(label_key)}
                 assert f'href="{link["href"]}"' in flash and toast["action"] == link
                 assert t("error.fix_ask_roles", place=t(label_key), roles="")[:20] not in text
             else:

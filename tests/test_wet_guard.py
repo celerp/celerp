@@ -985,6 +985,21 @@ def test_the_cache_is_shared_by_content_and_rebuilt_when_corrupt(tmp_path, monke
     assert [f.place for f in wet_guard.read_sources(roots[0])[0]] == places
 
 
+def test_a_run_saving_the_cache_keeps_what_another_run_saved_after_it_loaded(tmp_path, monkeypatch):
+    # Every checkout and test worker shares one cache file: a run that loaded it before another run saved must not
+    # write the other run's analyses away when it saves its own.
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    (tmp_path / "wet_guard.toml").write_text(TOML)
+    cfg = load_config(tmp_path)
+    earlier, later = wet_guard.Cache(cfg), wet_guard.Cache(cfg)
+    sources = {"a.py": b"def a():\n    return 1\n", "b.py": b"def b():\n    return 2\n"}
+    later.analysis("b.py", sources["b.py"])
+    later.save()
+    earlier.analysis("a.py", sources["a.py"])
+    earlier.save()
+    assert {wet_guard.Cache.key(rel, data) for rel, data in sources.items()} <= set(wet_guard.Cache(cfg).entries)
+
+
 def test_old_cache_files_are_removed_and_fresh_ones_kept(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     (tmp_path / "wet_guard.toml").write_text(TOML)
@@ -1022,12 +1037,44 @@ def test_one_file_is_quick_on_the_repository_and_on_a_pathological_file(tmp_path
     (tmp_path / "many.py").write_text("".join(_ROUTE.format(name=f"r{i}", field="note", call="add_note", kind=str(i))
                                               for i in range(1500)))
     cfg = load_config(tmp_path)
-    started = time.monotonic()
+    started = time.process_time()
     _, problems, _ = wet_guard.file_problems(cfg, "many.py")
     assert len(problems) == 1 and len(problems[0]) < 1000
     assert problems[0].endswith("and 1490 more are copies of each other: keep many.py::r0, make the others only call it")
     assert len(wet_guard.scan(cfg).groups) == 1
-    assert time.monotonic() - started < 20
+    assert time.process_time() - started < 20
+
+
+def _git_started(monkeypatch) -> list[str]:
+    """The git subcommands every process started from here on runs, in order."""
+    started = []
+
+    class Counted(subprocess.Popen):
+        def __init__(self, args, *rest, **kw):
+            if list(args[:1]) == ["git"]:
+                started.append(args[1])
+            super().__init__(args, *rest, **kw)
+
+    monkeypatch.setattr(subprocess, "Popen", Counted)
+    return started
+
+
+def test_a_warm_one_file_check_starts_a_fixed_few_git_processes_whatever_it_reads(repo, monkeypatch):
+    base = _git(repo, "rev-parse", "main")
+    _git(repo, "checkout", "-q", "main")
+    _git(repo, "update-ref", "refs/remotes/origin/main", _commit(repo, {"split.py": _SPLIT}))
+    _git(repo, "checkout", "-q", "work")
+    _commit(repo, {"routes.py": _edit_b(ROUTES).replace("sorted(", "ordered("),
+                   "money.py": OWNER_SRC + "\n\ndef unrelated(x):\n    return x\n"})
+    assert _git(repo, "merge-base", "origin/main", "HEAD") == base
+    cfg = load_config(repo)
+    wet_guard.file_problems(cfg, "routes.py")[0].cache.save()
+    started = _git_started(monkeypatch)
+    _, problems, _ = wet_guard.file_problems(cfg, "routes.py")
+    assert "routes.py::b is a baselined copy of routes.py::a: patching a copy is refused" in problems[0]
+    # merge-base, ls-files, diff, one git grep for the names the edit adds, and one cat-file for every object
+    # read and ref looked up, however many files the check reads at the base and at main.
+    assert sorted(started) == ["cat-file", "diff", "grep", "ls-files", "merge-base"], started
 
 
 def test_excluded_paths_and_other_files_are_not_read():

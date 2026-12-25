@@ -6,7 +6,7 @@
   "routes": ["/contacts/customers", "/contacts/{contact_id}"],
   "permission": "view_contacts",
   "order": 1,
-  "checked": "6554975694365ef14a002c56339da9a302b166157d052b9d0e0192dc1e388472",
+  "checked": "10718c87915d74c8728e9ed125ba2709ef2178ed03268e797278c8ef27f636e8",
   "steps": [
     {
       "text": "Open {cust} from the sidebar to see the customer list.",
@@ -19,6 +19,12 @@
       "labels": {"new": "contacts.new_customer"},
       "image": "img/add-customer-2.webp",
       "capture": {"route": "/contacts/customers", "selector": "main", "actions": [], "evidence": ["{new}"]}
+    },
+    {
+      "text": "On a customer's page, {taxes} keeps the customer's tax numbers, each from the date it applies.",
+      "labels": {"taxes": "contacts.tax_ids_title"},
+      "image": "img/add-customer-tax-numbers.webp",
+      "capture": {"route": "/contacts/customers", "selector": "#tax-ids-section", "actions": [{"click": "main table tbody a[href^='/contacts/']"}, {"wait": "h3:has(+ #tax-ids-fingerprint)"}], "evidence": ["{taxes}"]}
     },
     {
       "text": "You can also ask the assistant to add or update customers, add a note, a person or an address, tag or merge contacts. It shows each change as a card and makes it only when you confirm.",

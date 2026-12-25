@@ -307,7 +307,8 @@ def _send_to_reads(items: dict, units=_UNITS):
     get_units = AsyncMock(return_value=units) if isinstance(units, list) else units
     with patch_item_reads(get_item), patch.multiple(
             "ui.api_client", get_units=get_units, get_document_taxes=AsyncMock(return_value=[]),
-            get_doc=AsyncMock(return_value=_PO), get_company=AsyncMock(return_value={"currency": "USD"})):
+            get_line_tax_component=AsyncMock(return_value=None), get_doc=AsyncMock(return_value=_PO),
+            get_company=AsyncMock(return_value={"currency": "USD"})):
         yield
 
 

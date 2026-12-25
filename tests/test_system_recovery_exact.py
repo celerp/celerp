@@ -2217,7 +2217,7 @@ def test_a_utf8_backup_with_legacy_escapes_restores_into_sql_ascii(tmp_path, mon
     from test_migrations.conftest import throwaway_db, upgrade_to
     from test_migrations.test_s2t3u4v5w6x7_json_text_utf8 import RELEASED_HEAD
     from test_migrations.test_u4v5w6x7y8z9_json_text_all_encodings import (
-        NOTES, _arrow, _company, _migrate, _note_rows, _stored)
+        NOTES, _arrow, _company, _kept, _migrate, _note_rows, _noted, _stored)
 
     def libpq(url: str) -> str:
         return url.replace("+psycopg2", "")
@@ -2238,8 +2238,8 @@ def test_a_utf8_backup_with_legacy_escapes_restores_into_sql_ascii(tmp_path, mon
             asyncio.run(backup_import._reconcile_schema())
 
             restored = _stored(dst_url)
-            assert {k: json.loads(v) for k, v in restored.items()} == NOTES, encoding
-            assert (restored["lone"], restored["nul"]) == (source["lone"], source["nul"]), encoding
+            assert _noted(restored) == NOTES, encoding
+            assert _kept(source) and _kept(restored), encoding
             assert {k: _arrow(dst_url)[k] for k in ("lone", "nul")} == {k: arrow[k] for k in ("lone", "nul")}
             assert _arrow(dst_url)["thai"] == ("ok", NOTES["thai"]["title"]), encoding
 

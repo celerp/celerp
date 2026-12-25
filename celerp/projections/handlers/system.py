@@ -31,6 +31,8 @@ def apply_system_event(state: dict, event_type: str, data: dict) -> dict:
     elif event_type == "sys.older_stock.corrected":
         current.update({"recognized": data["recognized"], "unresolved": data["unresolved"],
                         "corrections": [*current.get("corrections", []), data]})
+    elif event_type == "sys.localization.applied":
+        current.update({"entity_type": "localization_operation", **data})
     elif event_type == "sys.online_fee.noticed":
         current.update({"entity_type": "online_fee_notice", **data, "asks": current.get("asks", 0) + 1})
     elif event_type == "sys.online_fee.withdrawn":

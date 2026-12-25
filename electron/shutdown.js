@@ -27,6 +27,28 @@ function stopChild(child, graceMs) {
 }
 
 /**
+ * Stops the database the app started (`instance`, an embedded-postgres instance; null: none).
+ * `pg_ctl stop` on its data folder first: the cluster's own server stops every process it
+ * started and releases its shared memory. Ending the started process alone can leave those
+ * processes running (on Windows they hold the shared memory, and every later start then fails),
+ * and a start that failed may have left the cluster running after its process exited. Then the
+ * started process itself, if it is still running, even when pg_ctl or its folders cannot be found.
+ * `pgCtl()` and `dataDir()` name the program and the folder; `run(bin, args)` runs a program to its end.
+ */
+async function stopOwnDatabase({ instance, pgCtl, dataDir, run, log = console.error }) {
+  if (!instance) return;
+  try {
+    await run(pgCtl(), ["stop", "-D", dataDir(), "-m", "fast", "-w", "-t", "10"]);
+  } catch (err) {
+    log(`[shutdown] pg_ctl stop failed: ${err?.message ?? err}`);
+  }
+  const proc = instance.process;
+  // A process that already exited counts as stopped: embedded-postgres stop() would wait for an
+  // exit that has already happened.
+  if (!proc || (proc.exitCode === null && proc.signalCode === null)) await instance.stop();
+}
+
+/**
  * @param {{
  *   children: () => Array<import("child_process").ChildProcess | null>,
  *   stopDatabase: () => Promise<void>,
@@ -68,4 +90,4 @@ function createShutdown({ children, stopDatabase, graceMs = 5000, databaseMs = 1
   };
 }
 
-module.exports = { createShutdown, stopChild };
+module.exports = { createShutdown, stopChild, stopOwnDatabase };
