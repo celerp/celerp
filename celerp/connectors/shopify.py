@@ -580,8 +580,10 @@ def _throttle_wait(body) -> float | None:
     cost = (body.get("extensions") or {}).get("cost") or {}
     status = cost.get("throttleStatus") or {}
     try:
-        missing = float(cost.get("requestedQueryCost") or 0) - float(status.get("currentlyAvailable") or 0)
-        return max(missing / float(status["restoreRate"]), 1.0)
+        needed_points = float(cost.get("requestedQueryCost") or 0)
+        available_points = float(status.get("currentlyAvailable") or 0)
+        restore_rate = float(status["restoreRate"])
+        return max((needed_points - available_points) / restore_rate, 1.0)
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         return 1.0
 

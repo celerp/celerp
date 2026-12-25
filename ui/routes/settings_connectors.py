@@ -2422,9 +2422,9 @@ def setup_routes(app):
         return html_response(section, headers=toast_header(
             t("accountant_access.from_posted", lang, date=date), "success"))
 
-    async def _shopify_press(request: Request, call, field: str | None = None):
-        """One press of a panel button: the call, then the panel as Celerp Connect has it now
-        with what the call answered (or why it was refused) above it."""
+    async def _shopify_press(request: Request, action, field: str | None = None):
+        """One press of a panel button: the action, then the panel as Celerp Connect has it now
+        with what the action answered (or why it was refused) above it."""
         token = _token(request)
         if not token:
             return Span(t("error.session_expired"), cls="flash flash--warning")
@@ -2435,7 +2435,7 @@ def setup_routes(app):
         form = await request.form()
         value = str(form.get(field) or "").strip() if field else ""
         try:
-            notice = await call(token, value, lang)
+            notice = await action(token, value, lang)
         except APIError as exc:
             notice = _shopify_refusal(exc, lang)
         return await _shopify_view(token, lang, notice or "")
