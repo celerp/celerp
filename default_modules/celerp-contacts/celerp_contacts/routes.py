@@ -192,8 +192,8 @@ async def list_contacts(
 @router.get("/contacts/shopify-privacy-export", dependencies=[require_permission("view_contacts"), require_permission("import_export_data")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": SHOPIFY_EXPORT_PAGE}, summary="Download what this company holds for a Shopify customer who asked the store for their data.")
 async def shopify_privacy_export(
     company_id: str = Depends(get_current_company_id),
-    customer: list[str] = Query(default=[]),
-    order: list[str] = Query(default=[]),
+    customer: list[str] = Query(default=[], description="A customer the Shopify data request names, by Shopify customer id or email; repeat for each."),
+    order: list[str] = Query(default=[], description="A Shopify order id the data request names; repeat for each."),
 ) -> StreamingResponse:
     """The download a customers/data_request notice links to: every field of each contact and
     order held for the customers it names (shopify_compliance.customer_export)."""

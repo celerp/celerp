@@ -874,9 +874,33 @@ async def shopify_link_code(body: ShopifyCodeRequest, _: None = require_permissi
 
 
 @router.post("/shopify/link/redeem", openapi_extra=agent_excluded("secret"))
-async def shopify_link_redeem(body: ShopifyRedeemRequest, _: None = require_permission("manage_integrations")) -> dict:
-    """Link the store whose Shopify app showed the code."""
-    return await _shopify_link_call("POST", "/shopify/link/redeem", json=body.model_dump())
+async def shopify_link_redeem(
+    body: ShopifyRedeemRequest,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Link the store whose Shopify app showed the code, and connect it to this company
+    as an OAuth connect does: the company owns the Shopify connection here, its first
+    sync waits for review, and old product links become history. A refused code
+    connects nothing."""
+    from celerp.connectors.ownership import ConnectorOwnershipError, claim_connector_ownership
+    from celerp.connectors.base import SyncFrequency
+    from celerp.connectors.shopify_compliance import SHOPIFY
+
+    linked = await _shopify_link_call("POST", "/shopify/link/redeem", json=body.model_dump())
+    try:
+        _config, created = await claim_connector_ownership(
+            session, company_id, SHOPIFY, default_sync_frequency=SyncFrequency.REALTIME.value,
+            report_created=True)
+        if created:
+            from celerp.connectors.product_links import detach_product_links
+            await detach_product_links(session, company_id, SHOPIFY)
+    except ConnectorOwnershipError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=409, detail=refusal_detail(exc)) from exc
+    await session.commit()
+    return linked
 
 
 @open_router.delete("/shopify/link", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Unlink the Shopify store from this installation.")
