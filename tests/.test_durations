@@ -42888,5 +42888,8 @@
     "tests/test_shopify_link_claim_release.py::test_the_store_link_card_never_decides_the_claim": 0.0028472739504650235,
     "tests/test_shopify_link_claim_free_celerp.py::test_entitled_linked_store_card_reads_connected": 0.03000799275469035,
     "tests/test_shopify_link_claim_free_celerp.py::test_free_celerp_linked_store_card_is_not_badged_not_connected": 0.003777617937885225,
-    "tests/test_shopify_link_claim_free_celerp.py::test_store_with_no_link_reads_not_connected_on_both_rails": 0.003425171016715467
+    "tests/test_shopify_link_claim_free_celerp.py::test_store_with_no_link_reads_not_connected_on_both_rails": 0.003425171016715467,
+    "tests/test_shopify_link_release_free_celerp.py::test_free_celerp_cancels_a_started_link": 0.9545680888695642,
+    "tests/test_shopify_link_release_free_celerp.py::test_free_celerp_disconnects_its_shopify_card": 0.3077724240720272,
+    "tests/test_shopify_link_release_free_celerp.py::test_free_celerp_unlinks_the_store_it_linked": 0.3124757120385766
 }
