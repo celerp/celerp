@@ -42881,11 +42881,12 @@
     "tests/test_shopify_order_stock_draw.py::test_a_draw_that_carves_a_lot_keeps_what_the_store_says_is_owed": 0.38024841609876603,
     "tests/test_shopify_link_claim_release.py::test_another_companys_refusal_names_the_buttons_its_owner_sees": 0.12368187692482024,
     "tests/test_shopify_link_claim_release.py::test_same_claim_on_an_oauth_card_has_cancel": 0.0030251559801399708,
-    "tests/test_shopify_link_claim_free_celerp.py::test_control_entitled_linked_store_shows_connected": 0.03167211508844048,
     "tests/test_shopify_link_claim_free_celerp.py::test_free_celerp_cancel_answers_with_the_shopify_link_card": 0.021714902017265558,
-    "tests/test_shopify_link_claim_free_celerp.py::test_free_celerp_linked_store_is_not_told_no_store_is_linked": 0.003427201067097485,
     "tests/test_shopify_link_claim_release.py::test_a_linked_store_is_never_offered_cancel_by_its_panel": 0.002798978006467223,
     "tests/test_shopify_link_claim_release.py::test_no_claim_no_cancel": 0.00279204489197582,
     "tests/test_shopify_link_claim_release.py::test_owned_unlinked_shopify_claim_can_be_released_from_its_panel": 0.0033547088969498873,
-    "tests/test_shopify_link_claim_release.py::test_the_store_link_card_never_decides_the_claim": 0.0028472739504650235
+    "tests/test_shopify_link_claim_release.py::test_the_store_link_card_never_decides_the_claim": 0.0028472739504650235,
+    "tests/test_shopify_link_claim_free_celerp.py::test_entitled_linked_store_card_reads_connected": 0.03000799275469035,
+    "tests/test_shopify_link_claim_free_celerp.py::test_free_celerp_linked_store_card_is_not_badged_not_connected": 0.003777617937885225,
+    "tests/test_shopify_link_claim_free_celerp.py::test_store_with_no_link_reads_not_connected_on_both_rails": 0.003425171016715467
 }
