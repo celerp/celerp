@@ -86,6 +86,24 @@ async def test_fetch_context_raises_when_relay_requires_update():
             await fetch_context("co-1", "xero")
 
 
+@pytest.mark.asyncio
+async def test_a_store_to_open_from_shopify_admin_is_asked_for_not_retried():
+    """The relay answers 409 when the store's token must be granted again from Shopify
+    Admin: the person is asked to reconnect, the work is not retried as unreachable."""
+    from celerp.connectors.relay_token import StoreSyncRefused, fetch_context
+    with patch("celerp.gateway.state.get_session_token", return_value="tok"), \
+         patch("celerp.gateway.state.relay_http_url", return_value="https://relay.test"), \
+         patch("celerp.gateway.state.relay_session_headers", return_value={}), \
+         patch("celerp.connectors.ownership.connector_owned_by_company",
+               new=AsyncMock(return_value=True)), \
+         respx.mock:
+        respx.get("https://relay.test/tokens/shopify/access-token").mock(
+            return_value=httpx.Response(409, json={"detail": "Open the app from Shopify Admin"}))
+        with pytest.raises(StoreSyncRefused) as refused:
+            await fetch_context("co-1", "shopify")
+    assert refused.value.detail["message_key"] == "connectors.shopify_reconnect"
+
+
 # ── gateway webhook dispatch ─────────────────────────────────────────────────
 
 @pytest.mark.asyncio

@@ -26,7 +26,7 @@ from typing import Any
 import httpx
 
 from celerp.connectors.http import RateLimitedClient, raise_for_store_status
-from celerp.connectors.execution import stored_line
+from celerp.connectors.execution import ExecutionRefused, store_context, stored_line
 from celerp.connectors.images import pull_store_files, retry_unpulled_files
 from celerp.connectors.base import (
     ConnectorBase,
@@ -45,7 +45,6 @@ from celerp.connectors.base import (
 )
 import celerp.connectors.upsert as _upsert
 from celerp.accounting_roles import Refused
-from celerp.connectors import relay_token
 from ui.i18n import t
 from celerp.modules.boundary import needs_modules
 from celerp.services.money import to_float
@@ -151,10 +150,15 @@ class ShopifyConnector(ConnectorBase):
             return body.get("data") or {}
 
     async def _refetch_token(self, ctx: ConnectorContext) -> bool:
-        """Fetch the store's token from the relay again; True when it is a new one."""
-        fresh = await relay_token.fetch_context(ctx.company_id, self.name)
+        """Fetch the store's token from the relay again, meeting its answers as the
+        execution's own refusals (execution.store_context); True when it is a new token for
+        the same store. A context for another store is never applied to this work: it
+        stops, and its next attempt is admitted with that store's context."""
+        fresh = await store_context(ctx.company_id, self.name)
         if fresh is None or not fresh.access_token or fresh.access_token == ctx.access_token:
             return False
+        if shop_key(fresh.store_handle) != shop_key(ctx.store_handle):
+            raise ExecutionRefused("store_unchecked")
         ctx.access_token = fresh.access_token
         return True
 

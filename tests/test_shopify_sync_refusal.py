@@ -57,7 +57,7 @@ EXECUTION_TABLE = {
     "refusal_words_without_code": (httpx.Response(403, json={"detail": PLAN_WORDS}),
                                    "store_sync_refused", "error.cloud_said", {"reason": PLAN_WORDS}),
     "open_from_admin": (httpx.Response(409, json={"detail": "Open the app from Shopify Admin"}),
-                        "relay_unavailable", None, {}),
+                        "store_sync_refused", "connectors.shopify_reconnect", {}),
     "server_error": (httpx.Response(503, json={"detail": "Shopify is busy. Try again in a minute."}),
                      "relay_unavailable", None, {}),
     "unreachable": (httpx.ConnectError("refused"), "relay_unavailable", None, {}),

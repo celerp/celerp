@@ -179,7 +179,8 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
     the connection is missing or must be authorized again; ConnectorUpgradeRequired when it
     serves the connector only to a newer Celerp; ConnectRequired when Connect has ended for a
     connector that pauses then; StoreSyncRefused when it holds the connection but refuses
-    its sync, saying why; RelayUnavailable when it could not be reached or erred."""
+    its sync, saying why, or a Shopify store whose token must be granted again from Shopify
+    Admin (409); RelayUnavailable when it could not be reached or erred."""
     import httpx
 
     from celerp.connectors.registry import service_name
@@ -198,6 +199,8 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
         raise ConnectRequired("connectors.connect_lapsed", service=service_name(connector_name))
     if r.status_code == 403 and (refused := store_sync_refusal(_detail(r))) is not None:
         raise refused
+    if r.status_code == 409 and connector_name == "shopify":
+        raise StoreSyncRefused("connectors.shopify_reconnect")
     if r.status_code in _NOT_CONNECTED:
         log.debug("relay token fetch for %s returned %d", connector_name, r.status_code)
         return None
