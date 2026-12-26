@@ -389,6 +389,49 @@ async def test_an_ordinary_shop_invoice_owes_what_the_shop_says_is_owing(
     assert booked == 0
 
 
+SHOP_PARTS = {
+    "discount, shipping and tax": (
+        {"total_price": "100.00", "total_tax": "5.00",
+         "line_items": [{"title": "Mug", "quantity": 2, "price": "50.00", "discount_allocations": [{"amount": "10.00"}]}],
+         "shipping_lines": [{"title": "Post", "discounted_price": "5.00"}]},
+        [("Mug", 2.0, 45.0, 90.0)], (90.0, 5.0, 5.0, 100.0)),
+    "taxes included": (
+        {"total_price": "115.50", "total_tax": "10.50", "taxes_included": True,
+         "line_items": [{"title": "Mug", "quantity": 2, "price": "55.00", "tax_lines": [{"price": "10.00"}]}],
+         "shipping_lines": [{"title": "Post", "discounted_price": "5.50", "tax_lines": [{"price": "0.50"}]}]},
+        [("Mug", 2.0, 50.0, 100.0)], (100.0, 5.0, 10.5, 115.5)),
+    "duties and fees": (
+        {"total_price": "100.00", "total_duties": "12.00", "total_additional_fees": "8.00",
+         "line_items": [{"title": "Mug", "quantity": 1, "price": "80.00"}]},
+        [("Mug", 1.0, 80.0, 80.0), ("Duties", 1.0, 12.0, 12.0), ("Additional fees", 1.0, 8.0, 8.0)],
+        (100.0, 0.0, 0.0, 100.0)),
+    "not itemized": (
+        {"total_price": "103.00", "line_items": [{"title": "Mug", "quantity": 1, "price": "100.00"}]},
+        [("Mug", 1.0, 100.0, 100.0), ("Difference not itemized by Shopify", 1.0, 3.0, 3.0)],
+        (103.0, 0.0, 0.0, 103.0)),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(SHOP_PARTS))
+async def test_an_ordinary_shop_invoice_adds_up_to_the_order_total(use_test_session, kind):
+    """A Shopify order's invoice states what the order charged, part by part: each line after
+    every discount the shop gave on it, net of tax when the shop's prices include it, the shipping
+    after its discount, the tax, duties and other fees, so its lines, shipping and tax add up to
+    the order total. A part the store does not itemize is carried as one line saying so, never
+    dropped and never folded into a line the shop stated. Reading the order again changes nothing."""
+    session = use_test_session
+    cid = await _seed_company(session, f"ShopParts{kind}")
+    fields, lines, (subtotal, shipping, tax, total) = SHOP_PARTS[kind]
+    order = {"id": 9003, "name": "#1003", "currency": "USD", "financial_status": "pending"} | fields
+    assert await u.upsert_order_from_shopify(str(cid), order) == "created"
+    st = await _state(session, cid, "shopify:order:9003")
+    assert [(li["name"], li["quantity"], li["unit_price"], li["line_total"]) for li in st["line_items"]] == lines, st
+    assert (st["subtotal"], st["shipping"], st["tax"], st["total"]) == (subtotal, shipping, tax, total), st
+    assert round(sum(li["line_total"] for li in st["line_items"]) + st["shipping"] + st["tax"], 2) == st["total"]
+    assert await u.upsert_order_from_shopify(str(cid), order) == "noop"
+
+
 # ── Contacts ──────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio

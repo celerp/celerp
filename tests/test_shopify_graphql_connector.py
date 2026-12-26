@@ -334,6 +334,35 @@ def test_an_order_states_what_the_shop_received_refunded_and_still_has_owing():
             record["paid_on"]) == ("100.00", "70.00", "100.00", "30.00", None, None, "2026-11-09T10:00:00Z")
 
 
+def test_an_order_states_each_part_of_what_it_charged():
+    """The order record carries what each part of the order charged in shop money, so the invoice
+    can add up to the total: every discount allocated to a line, the taxes on a line and on
+    shipping, each shipping line after its discount, the order's tax, duties and other fees, and
+    whether its prices include tax. A figure in another currency is left out."""
+    from celerp.connectors.shopify import _ORDERS, _order_record
+
+    query = _ORDERS.query + " ".join(n.page_query for n in _ORDERS.nested)
+    for field in ("taxesIncluded", "totalTaxSet", "originalTotalDutiesSet", "originalTotalAdditionalFeesSet",
+                  "shippingLines", "discountedPriceSet", "discountAllocations", "allocatedAmountSet", "taxLines"):
+        assert field in query, field
+    node = {"id": _gid("Order", 5005), "legacyResourceId": "5005", "name": "#1005",
+            "displayFinancialStatus": "PENDING", "currencyCode": "USD", "createdAt": "2026-11-08T09:00:00Z",
+            "totalPriceSet": _money("121.00"), "taxesIncluded": False, "totalTaxSet": _money("6.00"),
+            "originalTotalDutiesSet": _money("4.00"), "originalTotalAdditionalFeesSet": _money("1.00", "EUR"),
+            "shippingLines": _conn([{"title": "Post", "discountedPriceSet": _money("5.00"),
+                                     "taxLines": [{"priceSet": _money("1.00")}]}]),
+            "lineItems": _conn([{"title": "Linen shirt", "quantity": 2, "originalUnitPriceSet": _money("60.00"),
+                                 "discountAllocations": [{"allocatedAmountSet": _money("10.00")}],
+                                 "taxLines": [{"priceSet": _money("5.00")}]}])}
+    record = _order_record(node)
+    assert (record["taxes_included"], record["total_tax"], record["total_duties"],
+            record["total_additional_fees"]) == (False, "6.00", "4.00", None)
+    assert record["shipping_lines"] == [{"title": "Post", "discounted_price": "5.00", "tax_lines": [{"price": "1.00"}]}]
+    [line] = record["line_items"]
+    assert (line["price"], line["discount_allocations"], line["tax_lines"]) == (
+        "60.00", [{"amount": "10.00"}], [{"price": "5.00"}])
+
+
 def _stock_row(n: int, quantity: int, *, variant: int | None = None, sku: str | None = None) -> dict:
     """An outbound row as the stock push receives it, built by its one producer from an
     item linked to Shopify product 100+n, variant ``variant`` (none: linked without one)."""

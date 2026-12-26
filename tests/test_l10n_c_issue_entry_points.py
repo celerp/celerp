@@ -78,8 +78,16 @@ def _shopify_node(order: dict) -> dict:
         "cancelledAt": order.get("cancelled_at"),
         "transactions": [{"kind": "SALE", "status": "SUCCESS", "processedAt": paid_on}] if paid_on else [],
         "refunds": [{"legacyResourceId": str(r["id"])} for r in order.get("refunds") or []],
+        "taxesIncluded": bool(order.get("taxes_included")), "totalTaxSet": money(order.get("total_tax")),
+        "shippingLines": {"nodes": [{"title": sl["title"], "discountedPriceSet": money(sl["discounted_price"]),
+                                     "taxLines": [{"priceSet": money(t["price"])} for t in sl.get("tax_lines", [])]}
+                                    for sl in order.get("shipping_lines", [])], "pageInfo": {"hasNextPage": False}},
         "lineItems": {"nodes": [{"title": li["title"], "quantity": li["quantity"],
-                                 "originalUnitPriceSet": money(li["price"])} for li in order["line_items"]],
+                                 "originalUnitPriceSet": money(li["price"]),
+                                 "discountAllocations": [{"allocatedAmountSet": money(d["amount"])}
+                                                         for d in li.get("discount_allocations", [])],
+                                 "taxLines": [{"priceSet": money(t["price"])} for t in li.get("tax_lines", [])]}
+                                for li in order["line_items"]],
                       "pageInfo": {"hasNextPage": False}}}
 
 
@@ -472,6 +480,7 @@ BEFORE_ISSUE = {
     "unbalanced": SHOPIFY_ORDER | {"financial_status": "partially_paid", "total_received": "60.00",
                                    "total_outstanding": "30.00"},
     "overpaid": SHOPIFY_ORDER | {"financial_status": "paid", "total_received": "120.00", "total_outstanding": "0.00"},
+    "not itemized": SHOPIFY_ORDER | {"total_price": "103.00"},
 }
 
 
@@ -496,6 +505,29 @@ async def test_an_order_refunded_cancelled_or_changed_before_issue_stays_a_draft
     assert docs[held["doc_id"]]["status"] == "draft" and not docs[held["doc_id"]].get("legal_facts")
     assert await _payments(real_engine, auth, held["doc_id"]) == []
     assert await _operations(real_engine, auth) == 1  # the plain order only
+
+
+SHOP_ORDER_PARTS = SHOPIFY_ORDER | {
+    "total_tax": "5.00", "shipping_lines": [{"title": "Post", "discounted_price": "5.00"}],
+    "line_items": [{"title": "Mug", "quantity": 2, "price": "50.00", "discount_allocations": [{"amount": "10.00"}]}]}
+
+
+@pytest.mark.asyncio
+async def test_a_shop_order_with_discount_shipping_and_tax_is_issued_as_charged(real_client, real_engine, monkeypatch):
+    """A Shopify order with a discount, shipping and tax is issued under the obligation the way
+    the shop charged it: the line after its discount, the shipping and the tax add up to the
+    order total, which is what the invoice owes, and nothing waits for a person."""
+    auth = await _governed_company(real_client, real_engine)
+    first = await _sync_orders(monkeypatch, auth, "shopify", [SHOP_ORDER_PARTS])
+    assert first.errors is None, first
+    await _customer_added(real_client, real_engine, auth)
+    run = await _sync_orders(monkeypatch, auth, "shopify", [SHOP_ORDER_PARTS])
+    assert run.errors is None and run.attention == [], run
+    [invoice] = await _docs(real_engine, auth)
+    assert invoice["legal_facts"]["number"], invoice
+    assert [(li["name"], li["quantity"], li["unit_price"]) for li in invoice["line_items"]] == [("Mug", 2.0, 45.0)]
+    assert (invoice["shipping"], invoice["tax"], invoice["total"]) == (5.0, 5.0, 100.0), invoice
+    assert float(invoice["amount_outstanding"]) == 100.0
 
 
 async def _customer_added_to_each(client, engine, auth) -> None:
