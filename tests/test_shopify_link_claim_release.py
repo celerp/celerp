@@ -13,18 +13,49 @@ def _card(entry, config):
     return to_xml(routes._connector_card(entry, None, "", "", config, lang="en"))
 
 
-def test_owned_unlinked_shopify_claim_can_be_released_from_its_card():
+def _panel(monkeypatch, view, owned):
+    """The Shopify panel as _shopify_view builds it: the link *view* and the connector rows
+    the company owns."""
+    import asyncio
+
+    import ui.api_client as api
+
+    async def link(_token):
+        return view
+
+    async def configs(_cid):
+        return [SimpleNamespace(connector=c) for c in owned]
+
+    monkeypatch.setattr(api, "shopify_link", link)
+    monkeypatch.setattr(routes, "_owned_connector_configs", configs)
+    return to_xml(asyncio.run(routes._shopify_view("tok", "co-1", "en")))
+
+
+def test_owned_unlinked_shopify_claim_can_be_released_from_its_panel(monkeypatch):
+    panel = _panel(monkeypatch, {"shop": None}, ["shopify"])
+    assert "no store is linked yet" in panel
+    assert "/settings/connectors/shopify/disconnect" in panel, \
+        "an owned, unlinked Shopify claim has no Cancel anywhere its company can press"
+
+
+def test_a_linked_store_is_never_offered_cancel_by_its_panel(monkeypatch):
+    panel = _panel(monkeypatch, {"shop": "linked-store.myshopify.com", "scopes": []}, ["shopify"])
+    assert "no store is linked yet" not in panel and "/disconnect" not in panel
+
+
+def test_no_claim_no_cancel(monkeypatch):
+    panel = _panel(monkeypatch, {"shop": None}, ["woocommerce"])
+    assert "no store is linked yet" not in panel and "/disconnect" not in panel
+
+
+def test_the_store_link_card_never_decides_the_claim(monkeypatch):
+    """Whatever the catalog says of `connected`, the card leaves the claim to the panel."""
     config = SimpleNamespace(first_sync_state="pending", sync_frequency="realtime",
                              entity_directions={}, links_holding_store_values=0, webhook_ids=[])
-    # As connectors_catalog_api and _local_connector_entry give Shopify at this head.
     entry = {"id": "shopify", "name": "Shopify", "auth_type": "store_link", "category": "website",
              "entities": ["products"], "connected": False, "ownership": "owned"}
     card = _card(entry, config)
-    # The link panel loads over the card; neither it (not linked: code forms only) nor the
-    # card carries a release of the claim.
-    panel = to_xml(routes._shopify_panel({"shop": None}, "en"))
-    assert "/settings/connectors/shopify/disconnect" in card + panel or "/shopify/unlink" in panel, \
-        "an owned, unlinked Shopify claim has no Cancel or Disconnect anywhere its company can press"
+    assert "no store is linked yet" not in card and "/disconnect" not in card
 
 
 def test_same_claim_on_an_oauth_card_has_cancel():
