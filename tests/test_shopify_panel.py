@@ -118,6 +118,31 @@ async def test_a_refused_link_keeps_the_panel_to_try_again(store_owner, status, 
     assert r.text.count('id="shopify-panel"') == 1
 
 
+OTHER_SHOP = "other-store.myshopify.com"
+
+
+async def test_a_workspace_linked_to_another_store_is_told_which_store_and_how_to_free_it(store_owner):
+    """A code from a store while this workspace is already linked to another store is
+    refused in Celerp's own words, naming the store that holds the workspace and
+    Disconnect in Celerp as the way to free it, not as a quote of what Celerp Connect said."""
+    detail = {"reason": "workspace_linked_elsewhere", "store": OTHER_SHOP,
+              "message": f"This Celerp workspace is already linked to {OTHER_SHOP}."}
+    with respx.mock(assert_all_called=False) as mock:
+        await _page(store_owner, mock, _link_state())
+        mock.post(f"{_relay()}/shopify/link/redeem").mock(return_value=httpx.Response(409, json={"detail": detail}))
+        r = await store_owner.ui.post(f"{PAGE}/link", data={"code": CODE})
+        api = await store_owner.api.post("/connectors/shopify/link/redeem", json={"code": CODE},
+                                          headers={"Authorization": f"Bearer {store_owner.tok}"})
+    assert r.status_code == 200, r.text
+    assert OTHER_SHOP in r.text and "Settings &gt; Connectors" in r.text
+    assert "Celerp Connect answered" not in r.text
+    assert api.status_code == 409, api.text
+    body = api.json()["detail"]
+    assert body["message_key"] == "connectors.shopify_workspace_linked_elsewhere"
+    assert body["params"] == {"store": OTHER_SHOP}
+    assert body["reason"] == "workspace_linked_elsewhere"
+
+
 async def _shopify_rows(real_engine, cid: str):
     import sqlalchemy as sa
     from celerp.models.connector_config import ConnectorConfig

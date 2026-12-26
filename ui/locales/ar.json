@@ -10320,6 +10320,7 @@
   "connectors.shopify_connect": "ربط Shopify",
   "connectors.shopify_link": "ربط متجر Shopify",
   "connectors.shopify_link_code": "رمز الربط",
+  "connectors.shopify_workspace_linked_elsewhere": "مساحة عمل Celerp هذه مرتبطة بالفعل بمتجر Shopify {store}. اقطع اتصال ذلك المتجر في Celerp من الإعدادات > الموصلات، ثم اربط مرة أخرى.",
   "connectors.shopify_paste_code": "بعد التثبيت، افتح Inventory Sync في التطبيق والصق هذا الرمز.",
   "connectors.shopify_unlink": "إلغاء الربط",
   "notice.shopify_data_request.title": "طلب بيانات عميل Shopify",

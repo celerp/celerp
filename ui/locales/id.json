@@ -10320,6 +10320,7 @@
   "connectors.shopify_connect": "Hubungkan Shopify",
   "connectors.shopify_link": "Tautkan toko Shopify",
   "connectors.shopify_link_code": "Kode penautan",
+  "connectors.shopify_workspace_linked_elsewhere": "Ruang kerja Celerp ini sudah tertaut ke toko Shopify {store}. Putuskan toko itu di Celerp melalui Pengaturan > Konektor, lalu tautkan lagi.",
   "connectors.shopify_paste_code": "Setelah memasang aplikasi, buka Inventory Sync dan tempel kode ini.",
   "connectors.shopify_unlink": "Putuskan tautan",
   "notice.shopify_data_request.title": "Permintaan data pelanggan Shopify",

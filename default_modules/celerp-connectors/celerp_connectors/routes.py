@@ -844,11 +844,14 @@ async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
     fields = detail if isinstance(detail, dict) else {"message": detail}
     words = fields.get("message")
     if r.status_code in (400, 409, 422, 429) and isinstance(words, str) and words:
-        # Celerp Connect's own words, quoted as what it answered, beside its reason.
+        # A workspace linked to another store is told in Celerp's own words which store and
+        # where to free it; any other refusal is Celerp Connect's words, quoted, beside its reason.
         from celerp.accounting_roles import catalog_refusal
+        refused = (catalog_refusal("connectors.shopify_workspace_linked_elsewhere", store=fields["store"])
+                   if fields.get("reason") == "workspace_linked_elsewhere" and fields.get("store")
+                   else catalog_refusal("error.cloud_said", reason=words))
         raise HTTPException(status_code=r.status_code, detail={
-            **{k: v for k, v in fields.items() if k != "message"},
-            **catalog_refusal("error.cloud_said", reason=words)})
+            **{k: v for k, v in fields.items() if k != "message"}, **refused})
     raise HTTPException(status_code=502, detail=t("error.relay_bad_reply"))
 
 

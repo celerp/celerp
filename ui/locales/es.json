@@ -10320,6 +10320,7 @@
   "connectors.shopify_connect": "Conectar Shopify",
   "connectors.shopify_link": "Vincular una tienda de Shopify",
   "connectors.shopify_link_code": "Código de vinculación",
+  "connectors.shopify_workspace_linked_elsewhere": "Este espacio de trabajo de Celerp ya está vinculado a la tienda de Shopify {store}. Desconecte esa tienda en Celerp en Configuración > Conectores y vuelva a vincular.",
   "connectors.shopify_paste_code": "Después de instalar, abra Inventory Sync en la aplicación y pegue este código.",
   "connectors.shopify_unlink": "Desvincular",
   "notice.shopify_data_request.title": "Solicitud de datos de cliente de Shopify",
