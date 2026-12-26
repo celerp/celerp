@@ -56,6 +56,12 @@ _API_VERSION = "2026-10"
 SETTINGS_PAGE = "/settings/connectors/shopify"
 
 
+def customer_key(customer_id) -> str:
+    """The import key a Shopify customer's contact carries: Shopify ids are unique across
+    all stores, so the key alone says which store's customer the contact is."""
+    return f"shopify:customer:{customer_id}"
+
+
 def shop_key(handle: str | None) -> str:
     """A Shopify store handle or shop domain in one form for comparison (no scheme, no
     trailing slash, no .myshopify.com suffix), so a stored handle and a webhook's or

@@ -15,6 +15,7 @@ import uuid
 import pytest
 import sqlalchemy as sa
 
+from company_backup_support import company
 from connector_test_support import connected
 from migration_support import maker, real_client, real_engine  # noqa: F401
 from test_first_sync_requests import store_owner  # noqa: F401 - fixture
@@ -63,7 +64,38 @@ async def _notes(engine, cid: str) -> list[str]:
     return [f"{title} {body}" for title, body in rows]
 
 
-async def test_desktop_shopify_compliance_delivery(store_owner, real_engine):
+def _relay_links(monkeypatch, answer):
+    """The relay's answer for the company's Shopify link now: a store handle, None for no
+    link, or an exception it raises."""
+    from unittest.mock import AsyncMock
+
+    from celerp.connectors.base import ConnectorContext
+
+    def fetch(cid, *_a, **_k):
+        if isinstance(answer, Exception):
+            raise answer
+        return None if answer is None else ConnectorContext(
+            company_id=str(cid), access_token="", store_handle=answer)
+    monkeypatch.setattr("celerp.connectors.relay_token.fetch_context", AsyncMock(side_effect=fetch))
+
+
+async def _held(engine, cid: str) -> list[dict]:
+    """The company's contacts as its projections hold them."""
+    from celerp.models.projections import Projection
+    async with engine.connect() as conn:
+        rows = (await conn.execute(sa.select(Projection.state).where(
+            Projection.company_id == uuid.UUID(cid), Projection.entity_type == "contact"))).all()
+    return [dict(r[0]) for r in rows]
+
+
+async def _shopify_link(engine, cid: str) -> list:
+    from celerp.models.connector_config import ConnectorConfig
+    async with engine.connect() as conn:
+        return (await conn.execute(sa.select(ConnectorConfig.id).where(
+            ConnectorConfig.company_id == cid, ConnectorConfig.connector == "shopify"))).all()
+
+
+async def test_desktop_shopify_compliance_delivery(store_owner, real_engine, monkeypatch):
     from celerp.connectors.upsert import upsert_contact_from_shopify
     from celerp.gateway.client import GatewayClient
     from celerp.models.connector_config import ConnectorConfig
@@ -92,7 +124,9 @@ async def test_desktop_shopify_compliance_delivery(store_owner, real_engine):
     redacted = after[held["id"]]
     assert "Ada" not in str(redacted.get("name")) and not redacted.get("email") and not redacted.get("phone")
 
-    # shop/redact: the store link is removed, the records stay, and the company is told.
+    # shop/redact: the relay links this install to no store now, so the store link is
+    # removed, the records stay, and the company is told.
+    _relay_links(monkeypatch, None)
     acks = await _deliver("shop/redact", {"shop_id": 42})
     assert len(acks) == 1
     async with real_engine.connect() as conn:
@@ -101,3 +135,56 @@ async def test_desktop_shopify_compliance_delivery(store_owner, real_engine):
     assert left == []
     assert held["id"] in {c["id"] for c in await _contacts(store_owner)}
     assert any(ERASED in n for n in await _notes(real_engine, store_owner.cid))
+
+
+async def test_a_customer_request_reaches_every_company_holding_the_customers_record(
+        store_owner, real_engine):
+    """The request follows the records imported for the customer: a company that holds
+    them with no Shopify connection now is redacted, and a connected company that holds
+    only another customer of the same name is not touched or told anything."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+    from company_backup_support import owner
+
+    await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "id": 8002})
+    user = await owner(real_engine, email="former-link@example.com", name="Former")
+    former = str(await company(real_engine, user, "Former Link Trading", "former-marker"))
+    await upsert_contact_from_shopify(former, CUSTOMER)
+
+    acks = await _deliver("customers/data_request", {"customer": {"id": 7001}, "data_request": {"id": 9002}})
+    assert len(acks) == 1
+    assert not [n for n in await _notes(real_engine, store_owner.cid) if "Ada Buyer" in n]
+    assert [n for n in await _notes(real_engine, former) if "Ada Buyer" in n]
+
+    acks = await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})
+    assert len(acks) == 1
+    [gone] = await _held(real_engine, former)
+    assert "Ada" not in str(gone.get("name")) and not gone.get("email") and not gone.get("phone")
+    assert any(c.get("email") == "ada@example.com" and c.get("name") == "Ada Buyer"
+               for c in await _held(real_engine, store_owner.cid))
+
+
+@pytest.mark.parametrize("linked", ["other-store.myshopify.com", SHOP])
+async def test_a_shop_erasure_keeps_a_connection_the_relay_links_now(
+        store_owner, real_engine, monkeypatch, linked):
+    """A shop/redact that arrives after the install was linked to another store, or to the
+    same store reinstalled, is for the ended link only: the connection the relay links now
+    stays, the request is acknowledged and the company is not told its link was removed."""
+    await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+    _relay_links(monkeypatch, linked)
+    acks = await _deliver("shop/redact", {"shop_id": 42})
+    assert len(acks) == 1
+    assert len(await _shopify_link(real_engine, store_owner.cid)) == 1
+    assert not any(ERASED in n for n in await _notes(real_engine, store_owner.cid))
+
+
+async def test_a_shop_erasure_waits_while_the_relay_cannot_say_which_store_is_linked(
+        store_owner, real_engine, monkeypatch):
+    """With the relay unreachable the erasure is not decided: nothing is removed and the
+    delivery is not acknowledged, so Celerp Connect sends it again."""
+    from celerp.connectors.relay_token import RelayUnavailable
+
+    await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+    _relay_links(monkeypatch, RelayUnavailable("down"))
+    assert await _deliver("shop/redact", {"shop_id": 42}) == []
+    assert len(await _shopify_link(real_engine, store_owner.cid)) == 1

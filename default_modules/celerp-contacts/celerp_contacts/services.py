@@ -259,7 +259,8 @@ async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
     Idempotency key: shopify:customer:{customer_id}
     Maps: id, email, first_name, last_name, phone → CelERP contact fields.
     """
-    idem_key = f"shopify:customer:{customer['id']}"
+    from celerp.connectors.shopify import customer_key
+    idem_key = customer_key(customer["id"])
     addr = (customer.get("addresses") or [{}])[0]
     name_parts = [customer.get("first_name", ""), customer.get("last_name", "")]
     name = " ".join(p for p in name_parts if p).strip() or customer.get("email", f"shopify:{customer['id']}")
@@ -280,7 +281,8 @@ async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
 async def _shopify_customer(session, company_id, customer_id) -> dict:
     """The contacts a Shopify customer was imported as, by entity id: the one keyed by its id
     and, when that one was merged away, the live contact it was merged into."""
-    states = await _contact_states(session, company_id, f"shopify:customer:{customer_id}")
+    from celerp.connectors.shopify import customer_key
+    states = await _contact_states(session, company_id, customer_key(customer_id))
     keyed = next(iter(states), None)
     held = {keyed, live_successor(states, keyed)} - {None}
     return {eid: states[eid] for eid in held}
