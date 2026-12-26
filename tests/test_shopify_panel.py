@@ -121,10 +121,22 @@ async def test_a_refused_link_keeps_the_panel_to_try_again(store_owner, status, 
 OTHER_SHOP = "other-store.myshopify.com"
 
 
+def test_the_workspace_refusal_names_the_unlink_button_in_each_language():
+    """The way out the refusal names is the button the panel shows: in every
+    language the refusal quotes that language's own label of the Shopify Unlink
+    button, read from the same catalog the panel reads."""
+    from pathlib import Path
+    for path in sorted((Path(__file__).resolve().parents[1] / "ui/locales").glob("*.json")):
+        catalog = json.loads(path.read_text(encoding="utf-8"))
+        label = catalog["connectors.shopify_unlink"]
+        refusal = catalog["connectors.shopify_workspace_linked_elsewhere"]
+        assert label in refusal, (path.name, label, refusal)
+
+
 async def test_a_workspace_linked_to_another_store_is_told_which_store_and_how_to_free_it(store_owner):
     """A code from a store while this workspace is already linked to another store is
     refused in Celerp's own words, naming the store that holds the workspace and
-    Disconnect in Celerp as the way to free it, not as a quote of what Celerp Connect said."""
+    Unlink in Celerp as the way to free it, not as a quote of what Celerp Connect said."""
     detail = {"reason": "workspace_linked_elsewhere", "store": OTHER_SHOP,
               "message": f"This Celerp workspace is already linked to {OTHER_SHOP}."}
     with respx.mock(assert_all_called=False) as mock:
