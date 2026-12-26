@@ -44,7 +44,6 @@ FROM_ACCOUNTANT = "/settings/connectors/celerp#from-accountant"
 # Period lock under an address of its own, so moving the lock date for older stock never
 # withdraws these notices (notifications.service.mark_done).
 LOCK_DATE = f"{PERIOD_LOCK_PATH}#period-lock-content"
-_CATEGORY = "integrations"
 _PAGE = 100
 # The delivery marks of the firm's journals the client fetched.
 INBOUND = "journals_in"
@@ -100,10 +99,8 @@ async def _notify(session: AsyncSession, company_id: uuid.UUID, key: str, *,
                   action_url: str = FROM_ACCOUNTANT, **params) -> None:
     """One unmissable notice to the company, told once; the caller commits."""
     from celerp.notifications import service as notification_service
-    await notification_service.notify_once(
-        session, company_id, _CATEGORY, t(f"{key}.title", "en", **params),
-        t(f"{key}.body", "en", **params), action_url=action_url,
-        i18n={"title": f"{key}.title", "body": f"{key}.body", "params": params})
+    await notification_service.notify_once_keyed(
+        session, company_id, notification_service.INTEGRATIONS, key, params, action_url=action_url)
 
 
 async def delivery_marks(session: AsyncSession, company_id: uuid.UUID, grant_id: uuid.UUID,

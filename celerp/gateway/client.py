@@ -159,16 +159,6 @@ def _declared_length(resp: httpx.Response) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
-def _shop_key(handle: str | None) -> str:
-    """Normalize a Shopify store handle/shop domain for comparison (strip scheme,
-    trailing slash, and the .myshopify.com suffix), so a token's `store_handle`
-    and a webhook's `shop` compare equal regardless of stored form."""
-    s = (handle or "").strip().lower()
-    for pre in ("https://", "http://"):
-        s = s.removeprefix(pre)
-    return s.rstrip("/").removesuffix(".myshopify.com")
-
-
 class GatewayClient:
     """Persistent outbound WS connection to the Celerp gateway.
 
@@ -622,6 +612,7 @@ class GatewayClient:
         "invoice.dispute": "_handle_invoice_dispute",
         "collection.attempt": "_handle_collection_attempt",
         "collection.binding": "_handle_collection_binding",
+        "shopify.compliance": "_handle_shopify_compliance",
     }
     # Payload forms this install reads, declared beside the delivery types: Cloud holds
     # a delivery of a payment Stripe split over invoices (its "shares") from a version
@@ -825,6 +816,7 @@ class GatewayClient:
         try:
             import sqlalchemy as sa
 
+            from celerp.connectors.shopify import shop_key
             from celerp.connectors.webhooks import WebhookEvent, handle_webhook
             from celerp.db import get_session_ctx
             from celerp.models.connector_config import ConnectorConfig
@@ -838,7 +830,7 @@ class GatewayClient:
                 configs = rows.all()
 
             event = WebhookEvent(platform="shopify", topic=topic, payload=data)
-            want = _shop_key(shop)
+            want = shop_key(shop)
             for (company_id,) in configs:
                 # Guard against a misrouted/stale delivery: only sync when the webhook's
                 # shop matches this instance's connected store. (Companies on an instance
@@ -847,7 +839,7 @@ class GatewayClient:
                 await handle_webhook(
                     event,
                     company_id,
-                    store_matches=lambda handle: not want or _shop_key(handle) == want,
+                    store_matches=lambda handle: not want or shop_key(handle) == want,
                 )
         except Exception as exc:
             log.warning("shopify webhook handling failed (topic=%s): %s", topic, exc)
@@ -903,6 +895,11 @@ class GatewayClient:
         """Record a payer's card on file for automatic collection and acknowledge it once recorded."""
         from celerp.services.collection import receive_binding
         await self._receive_delivery("collection.binding", receive_binding, payload)
+
+    async def _handle_shopify_compliance(self, payload: dict) -> None:
+        """Handle a Shopify privacy request and acknowledge it once handled."""
+        from celerp.connectors.shopify_compliance import receive_compliance
+        await self._receive_delivery("shopify.compliance", receive_compliance, payload)
 
     async def _receive_delivery(self, kind: str, receive, payload: dict) -> None:
         """Hand a Celerp Connect delivery to *receive*; acknowledge it once *receive*

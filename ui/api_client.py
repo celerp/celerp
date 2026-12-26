@@ -4804,6 +4804,32 @@ async def delete_connector_credentials(token: str, platform: str, *, force: bool
         return _raise(await c.delete(f"/connectors/{platform}/credentials", params=params)).json()
 
 
+async def shopify_link(token: str) -> dict:
+    """GET /connectors/shopify/link - the linked Shopify store and its scopes."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/connectors/shopify/link")).json()
+
+
+async def shopify_link_code(token: str, shop: str) -> dict:
+    """POST /connectors/shopify/link/codes - a link code and the store's connect screen."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/connectors/shopify/link/codes",
+                                   json={"shop": shop})).json()
+
+
+async def shopify_link_redeem(token: str, code: str) -> dict:
+    """POST /connectors/shopify/link/redeem - link the store whose Shopify app showed the code."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/connectors/shopify/link/redeem",
+                                   json={"code": code})).json()
+
+
+async def shopify_unlink(token: str) -> dict:
+    """DELETE /connectors/shopify/link - unlink the store."""
+    async with _api_client(token) as c:
+        return _raise(await c.delete("/connectors/shopify/link")).json()
+
+
 async def reset_unassigned_connector(token: str, platform: str, *, force: bool = False) -> dict:
     """DELETE /connectors/{platform}/unassigned - disconnect a connection no
     company owns, for the whole installation. Returns {"ok": True} or

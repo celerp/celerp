@@ -8,6 +8,8 @@ light and to respect default-module load order.
 """
 from __future__ import annotations
 
+from celerp.modules.boundary import needs_modules
+
 
 async def import_store_product(
     ctx, connector, *, key: str, label: str, result, pending: dict, first_sync=None,
@@ -264,6 +266,23 @@ async def hold_missing_woocommerce_order(company_id: str, order_id: str) -> dict
 async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
     from celerp_contacts import services as contacts_svc
     return await contacts_svc.upsert_contact_from_shopify(company_id, customer)
+
+
+# A Shopify privacy request reaches the contacts only while Contacts runs; refused before,
+# so the delivery is not acknowledged and comes again.
+_on_contacts = needs_modules("celerp-contacts", company=lambda company_id, customer_id: company_id)
+
+
+@_on_contacts
+async def shopify_customer_contacts(company_id: str, customer_id) -> list[str]:
+    from celerp_contacts import services as contacts_svc
+    return await contacts_svc.shopify_customer_contacts(company_id, customer_id)
+
+
+@_on_contacts
+async def redact_shopify_customer(company_id: str, customer_id) -> None:
+    from celerp_contacts import services as contacts_svc
+    await contacts_svc.redact_shopify_customer(company_id, customer_id)
 
 
 async def upsert_contact_from_quickbooks(company_id: str, customer: dict) -> str:

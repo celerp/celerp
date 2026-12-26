@@ -277,6 +277,44 @@ async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
     return outcome
 
 
+async def _shopify_customer(session, company_id, customer_id) -> dict:
+    """The contacts a Shopify customer was imported as, by entity id: the one keyed by its id
+    and, when that one was merged away, the live contact it was merged into."""
+    states = await _contact_states(session, company_id, f"shopify:customer:{customer_id}")
+    keyed = next(iter(states), None)
+    held = {keyed, live_successor(states, keyed)} - {None}
+    return {eid: states[eid] for eid in held}
+
+
+async def shopify_customer_contacts(company_id: str, customer_id) -> list[str]:
+    """The names of the contacts this company holds for a Shopify customer."""
+    from celerp.db import SessionLocal
+    async with SessionLocal() as session:
+        held = await _shopify_customer(session, company_id, customer_id)
+    return sorted(str(state.get("name") or eid) for eid, state in held.items())
+
+
+async def redact_shopify_customer(company_id: str, customer_id) -> None:
+    """Anonymize the contacts a Shopify customer was imported as: the record stays, named by
+    the customer's Shopify id as an import without a name is, with no email, phone, city or
+    country. Not undoable: the store's customer asked for the erasure."""
+    from celerp.db import SessionLocal
+    from celerp_contacts.migration_sink import CONTACT
+    name = f"shopify:{customer_id}"
+    async with SessionLocal() as session:
+        for eid, state in (await _shopify_customer(session, company_id, customer_id)).items():
+            attributes = {k: v for k, v in (state.get("attributes") or {}).items() if k not in ("city", "country")}
+            changes = {"name": name, "email": None, "phone": None, "attributes": attributes}
+            changed = {k: {"new": v} for k, v in changes.items() if state.get(k) != v}
+            if changed:
+                await emit_event(
+                    session, company_id=company_id, entity_id=eid, entity_type=CONTACT,
+                    event_type="crm.contact.updated", data={"fields_changed": changed},
+                    actor_id=None, location_id=None, source="connector",
+                    idempotency_key=f"shopify-redact:{eid}:{uuid.uuid4()}", metadata_={})
+        await session.commit()
+
+
 class ContactGone(Refused):
     """A platform's record names a contact the person deleted: nothing was written."""
 

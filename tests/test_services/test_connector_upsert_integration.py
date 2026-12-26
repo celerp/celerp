@@ -27,7 +27,7 @@ from celerp.models.accounting import UserCompany
 from celerp.models.company import Company, User
 import celerp.connectors.upsert as u
 
-from connector_test_support import add_item, inside_execution  # noqa: F401
+from connector_test_support import add_item, inside_execution, shopify_from_rest, shopify_graphql_url  # noqa: F401
 from test_helpers import make_authed_token, own_sessions_on, provision_company_books, ui_signed_in
 from migration_support import real_engine  # noqa: F401 - fixture
 
@@ -2019,13 +2019,12 @@ async def test_shopify_import_relinks_a_product_after_disconnect(use_test_sessio
         company_id=str(cid), access_token="shpat_test", store_handle="relink-store.myshopify.com",
     )
     with respx.mock:
-        respx.get("https://relink-store.myshopify.com/admin/api/2024-01/products.json").mock(
-            return_value=httpx.Response(200, json={"products": [
+        respx.post(shopify_graphql_url("relink-store")).mock(
+            side_effect=shopify_from_rest(httpx.Response(200, json={"products": [
                 {"id": 1, "title": "Widget", "images": [], "variants": [
                     {"id": 10, "sku": "SHOP-RELINK", "title": "Default Title", "price": "9.99"},
                 ]},
-            ]})
-        )
+            ]})))
         result = await ShopifyConnector().sync_products(ctx)
 
     assert not result.errors
@@ -2602,10 +2601,10 @@ async def test_a_shopify_sync_keeps_the_sell_unit_a_person_chose(use_test_sessio
     await session.commit()
     ctx = ConnectorContext(company_id=str(cid), access_token="shpat_test", store_handle="meter.myshopify.com")
     with respx.mock:
-        respx.get("https://meter.myshopify.com/admin/api/2024-01/products.json").mock(
-            return_value=httpx.Response(200, json={"products": [
+        respx.post(shopify_graphql_url("meter")).mock(
+            side_effect=shopify_from_rest(httpx.Response(200, json={"products": [
                 {"id": 1, "title": "Rope", "images": [], "variants": [
-                    {"id": 10, "sku": "ROPE-1", "title": "Default Title", "price": "6.00"}]}]}))
+                    {"id": 10, "sku": "ROPE-1", "title": "Default Title", "price": "6.00"}]}]})))
         result = await ShopifyConnector().sync_products(ctx)
     st = await _item(session, cid, eid)
     assert not result.errors

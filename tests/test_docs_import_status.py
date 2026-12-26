@@ -426,14 +426,28 @@ async def test_a_list_keeps_a_list_status_and_refuses_any_other(client, auth, mo
 async def test_no_importer_stores_a_line_amount_under_a_key_no_reader_takes():
     """Class guard: every reader takes a document line's amount from ``line_total`` (see
     celerp.services.money.document_line_amount), so an importer that writes ``total_price``
-    on a line leaves it without an amount."""
+    on a line leaves it without an amount. A line is a dict inside a list (a display or a
+    comprehension); an order keeps ``total_price``, the document total its reader takes
+    (celerp_docs.doc_service)."""
+    import ast
+
+    def line_writes(tree: ast.AST):
+        for lines in ast.walk(tree):
+            if isinstance(lines, (ast.List, ast.ListComp)):
+                for d in ast.walk(lines):
+                    if isinstance(d, ast.Dict) and any(
+                            isinstance(k, ast.Constant) and k.value == "total_price" for k in d.keys):
+                        yield d.lineno
+        for target in ast.walk(tree):
+            if (isinstance(target, ast.Subscript) and isinstance(target.ctx, ast.Store)
+                    and isinstance(target.slice, ast.Constant) and target.slice.value == "total_price"):
+                yield target.lineno
+
     root = Path(__file__).resolve().parents[1]
-    written = re.compile(r"""["']total_price["']\s*(:|\]\s*=)""")
-    offenders = [f"{path.relative_to(root)}:{n}"
-                 for base in APP_ROOTS
-                 for path in sorted((root / base).rglob("*.py")) if "tests" not in path.parts
-                 for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-                 if written.search(line)]
+    offenders = sorted({f"{path.relative_to(root)}:{n}"
+                        for base in APP_ROOTS
+                        for path in sorted((root / base).rglob("*.py")) if "tests" not in path.parts
+                        for n in line_writes(ast.parse(path.read_text(encoding="utf-8")))})
     assert offenders == []
 
 

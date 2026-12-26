@@ -1168,7 +1168,7 @@ def test_hello_declares_exactly_the_delivery_types_dispatch_routes(client):
     assert payload["delivery_types"] == sorted([*client._DELIVERIES, *client._READS])
     assert set(payload["delivery_types"]) == {"invoice.payment", "invoice.payment_release", "invoice.refund", "invoice.fees",
                                               "invoice.dispute", "collection.attempt", "collection.binding",
-                                              "payment.shares"}
+                                              "shopify.compliance", "payment.shares"}
 
 
 @pytest.mark.asyncio
@@ -1194,6 +1194,7 @@ _RECEIVERS = {
     "invoice.dispute": "celerp.services.payments.receive_dispute",
     "collection.attempt": "celerp.services.collection.receive_attempt",
     "collection.binding": "celerp.services.collection.receive_binding",
+    "shopify.compliance": "celerp.connectors.shopify_compliance.receive_compliance",
 }
 
 

@@ -1,0 +1,118 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""The Shopify panel in Settings > Connectors reads the store link from Celerp Connect
+(GET /shopify/link): an unlinked install offers Connect Shopify and Link a Shopify store;
+a linked one shows the store and its scopes, with Unlink. Linking never asks about
+billing: one press of Link sends one request with the code alone.
+
+These run on the real database, through the app's own requests; Celerp Connect is the
+relay's answers, mocked."""
+from __future__ import annotations
+
+import json
+import re
+
+import httpx
+import pytest
+import respx
+
+from migration_support import maker, real_client, real_engine  # noqa: F401
+from test_first_sync_requests import store_owner  # noqa: F401 - fixture
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("signed_in_to_cloud")]
+
+PAGE = "/settings/connectors/shopify"
+SHOP = "review-store.myshopify.com"
+CODE = "K7PM-4QXD-9T"
+
+CONNECT = "Connect Shopify"
+LINK = "Link a Shopify store"
+UNLINK = "Unlink"
+
+
+def _relay() -> str:
+    from celerp.gateway.state import relay_http_url
+    return relay_http_url()
+
+
+def _link_state(shop=None, scopes=()) -> dict:
+    return {"shop": shop, "instance_id": None, "scopes": list(scopes)}
+
+
+def _linked() -> dict:
+    return _link_state(SHOP, ["read_products", "read_inventory", "write_inventory"])
+
+
+async def _page(owner, mock, state: dict) -> str:
+    mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=state))
+    page = await owner.ui.get(PAGE)
+    assert page.status_code == 200, page.text
+    return page.text
+
+
+async def test_shopify_panel_unlinked_shows_actions(store_owner):
+    with respx.mock(assert_all_called=False) as mock:
+        html = await _page(store_owner, mock, _link_state())
+    assert CONNECT in html and LINK in html
+    assert f">{UNLINK}<" not in html
+
+
+async def test_shopify_panel_link_single_submit(store_owner):
+    redeemed: list[dict] = []
+
+    def redeem(request: httpx.Request) -> httpx.Response:
+        redeemed.append(json.loads(request.content))
+        return httpx.Response(200, json=_linked())
+
+    with respx.mock(assert_all_called=False) as mock:
+        html = await _page(store_owner, mock, _link_state())
+        # The Link button disables itself while its one request is out.
+        form = re.search(r'<form[^>]*hx-post="/settings/connectors/shopify/link"[^>]*>', html)
+        assert form and "hx-disabled-elt=" in form.group(0)
+        mock.post(f"{_relay()}/shopify/link/redeem").mock(side_effect=redeem)
+        mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=_linked()))
+
+        # One press: one request with the code alone, and the panel shows the linked store.
+        r = await store_owner.ui.post(f"{PAGE}/link", data={"code": CODE})
+    assert r.status_code == 200, r.text
+    assert redeemed == [{"code": CODE}]
+    assert SHOP in r.text and f">{UNLINK}<" in r.text
+
+
+async def test_shopify_panel_linked_store_unlinks_in_one_press(store_owner):
+    with respx.mock(assert_all_called=False) as mock:
+        linked = await _page(store_owner, mock, _linked())
+        assert SHOP in linked and "read_inventory" in linked and f">{UNLINK}<" in linked
+        sent: list[httpx.Request] = []
+
+        def unlink(request: httpx.Request) -> httpx.Response:
+            sent.append(request)
+            return httpx.Response(200, json={})
+
+        mock.delete(url__startswith=f"{_relay()}/tokens/shopify").mock(side_effect=unlink)
+        mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=_link_state()))
+        r = await store_owner.ui.post(f"{PAGE}/unlink")
+    assert r.status_code == 200, r.text
+    assert len(sent) == 1 and not sent[0].url.params
+    assert CONNECT in r.text and LINK in r.text
+
+
+BAD_CODE = "This code isn't valid or has expired. Get a new code."
+LINKED_ELSEWHERE = "This store is linked to another Celerp workspace. Unlink it there or from this screen first."
+
+
+@pytest.mark.parametrize("status,detail,words", [
+    (400, BAD_CODE, BAD_CODE),
+    (409, {"reason": "linked_elsewhere", "message": LINKED_ELSEWHERE}, LINKED_ELSEWHERE),
+], ids=["bad_code", "linked_elsewhere"])
+async def test_a_refused_link_keeps_the_panel_to_try_again(store_owner, status, detail, words):
+    """A mistyped, used or taken code is refused with its reason, and the panel stays whole
+    under it: the code field to try again and the store field to get a new code, in one panel."""
+    with respx.mock(assert_all_called=False) as mock:
+        await _page(store_owner, mock, _link_state())
+        mock.post(f"{_relay()}/shopify/link/redeem").mock(return_value=httpx.Response(status, json={"detail": detail}))
+        r = await store_owner.ui.post(f"{PAGE}/link", data={"code": CODE})
+    assert r.status_code == 200, r.text
+    assert words.replace("'", "&#x27;") in r.text or words in r.text
+    assert 'name="code"' in r.text and 'name="shop"' in r.text
+    assert r.text.count('id="shopify-panel"') == 1

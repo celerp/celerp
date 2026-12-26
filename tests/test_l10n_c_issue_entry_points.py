@@ -59,6 +59,19 @@ XERO_INVOICE = {
     "LineItems": [{"Description": "Service", "Quantity": 1.0, "UnitAmount": 100.0, "LineAmount": 100.0}]}
 
 
+def _shopify_node(order: dict) -> dict:
+    """``order`` as the Shopify Admin GraphQL Order node the connector reads."""
+    money = (lambda amount: None if amount is None else {"shopMoney": {"amount": amount, "currencyCode": order["currency"]}})
+    return {
+        "id": f"gid://shopify/Order/{order['id']}", "legacyResourceId": str(order["id"]), "name": order["name"],
+        "displayFinancialStatus": order["financial_status"].upper(), "currencyCode": order["currency"],
+        "totalPriceSet": money(order["total_price"]), "totalOutstandingSet": money(order.get("total_outstanding")),
+        "refunds": [{"legacyResourceId": str(r["id"])} for r in order.get("refunds") or []],
+        "lineItems": {"nodes": [{"title": li["title"], "quantity": li["quantity"],
+                                 "originalUnitPriceSet": money(li["price"])} for li in order["line_items"]],
+                      "pageInfo": {"hasNextPage": False}}}
+
+
 async def _sync_orders(monkeypatch, auth, platform: str, records: list[dict], attention: list[dict] | None = None):
     """One orders sync of ``platform`` whose store answers ``records``; ``attention`` is the list
     the run before it left."""
@@ -66,14 +79,14 @@ async def _sync_orders(monkeypatch, auth, platform: str, records: list[dict], at
     from celerp.connectors.base import ConnectorContext
 
     async def answer(*args, **kwargs):
-        return records
+        return [_shopify_node(r) for r in records] if platform == "shopify" else records
 
     connector = {"shopify": shopify.ShopifyConnector, "quickbooks": quickbooks.QuickBooksConnector,
                  "xero": xero.XeroConnector}[platform]()
     if platform == "quickbooks":
         monkeypatch.setattr(quickbooks, "_query", answer)
     else:
-        monkeypatch.setattr(connector, "_paginate", answer)
+        monkeypatch.setattr(connector, "_read_all" if platform == "shopify" else "_paginate", answer)
     return await connector.sync_orders(
         ConnectorContext(company_id=str(auth["company_id"]), access_token="t", store_handle="store"),
         attention=attention)

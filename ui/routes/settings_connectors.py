@@ -11,6 +11,7 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 from urllib.parse import quote
 
 from fasthtml.common import *
@@ -37,6 +38,7 @@ from ui.components.encode import call, html_response, safe_url
 from ui.components.icons import icon
 from ui.components.funds import DefaultsView, connection_default, connection_defaults_card, connection_defaults_of
 from celerp.connectors.celerp import CELERP
+from celerp.connectors.shopify import SETTINGS_PAGE
 from celerp.services.money import CURRENCY
 from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY, STRIPE
 
@@ -1376,6 +1378,58 @@ def _connector_card(
     )
 
 
+# The Shopify store link (Celerp Connect's /shopify/link): Connect Shopify opens the app in the
+# store's Shopify Admin with a code, Link takes a code the app showed, and a linked store
+# shows its scopes and Unlink, below why Celerp Connect does not sync it yet when it does not.
+
+
+def _shopify_button(label: str, path: str) -> FT:
+    return Button(label, type="button", cls="btn btn--sm btn--secondary", hx_post=f"{SETTINGS_PAGE}/{path}",
+                  hx_target="#shopify-panel", hx_swap="outerHTML", hx_disabled_elt="this")
+
+
+def _shopify_form(path: str, field: str, placeholder: str, label: str) -> FT:
+    return Form(Input(name=field, placeholder=placeholder, required=True, cls="input input--sm settings-connector-key"),
+                Button(label, type="submit", cls="btn btn--sm btn--primary"),
+                hx_post=f"{SETTINGS_PAGE}/{path}", hx_target="#shopify-panel", hx_swap="outerHTML",
+                hx_disabled_elt="find button", cls="settings-action-group")
+
+
+def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "") -> FT:
+    """The panel for the link *view* (None when Celerp Connect could not say), *notice* above it."""
+    if view is None:
+        body = ""
+    elif view.get("shop"):
+        from celerp.connectors.relay_token import store_sync_refusal
+        refused = store_sync_refusal(view.get("sync_refused"))
+        body = Div(P(t(refused.detail["message_key"], lang, **refused.detail["params"]), cls="flash flash--warning")
+                   if refused is not None else "",
+                   P(Strong(view["shop"])),
+                   P(f"{t('field.scopes', lang)}: {', '.join(view.get('scopes') or []) or '--'}"),
+                   _shopify_button(t("connectors.shopify_unlink", lang), "unlink"))
+    else:
+        body = Div(_shopify_form("connect", "shop", t("connectors.shop_url_placeholder", lang),
+                                 t("connectors.shopify_connect", lang)),
+                   _shopify_form("link", "code", t("connectors.shopify_link_code", lang),
+                                 t("connectors.shopify_link", lang)))
+    return Div(notice, body, id="shopify-panel", cls="card settings-card")
+
+
+def _shopify_refusal(exc: Exception, lang: str) -> FT:
+    """What a refused link call shows: the refusal's own words."""
+    from ui.api_client import APIError, error_message
+    return P(error_message(exc) if isinstance(exc, APIError) else str(exc), cls="flash flash--warning")
+
+
+async def _shopify_view(token: str, lang: str, notice: FT | str = "") -> FT:
+    """The panel as Celerp Connect has the link now, *notice* above it."""
+    from ui.api_client import APIError, error_message, shopify_link
+    try:
+        return _shopify_panel(await shopify_link(token), lang, notice)
+    except APIError as exc:
+        return _shopify_panel(None, lang, Div(notice, P(error_message(exc), cls="flash flash--warning")))
+
+
 def _entitlement_cta(lang: str = "en") -> FT:
     """Shown when connecting is blocked by no active/trialing subscription - the trial
     paywall moment. A clear CTA to start the trial, not a raw error. Links straight to
@@ -2370,6 +2424,61 @@ def setup_routes(app):
         return html_response(section, headers=toast_header(
             t("accountant_access.from_posted", lang, date=date), "success"))
 
+    async def _shopify_press(request: Request, action, field: str | None = None):
+        """One press of a panel button: the action, then the panel as Celerp Connect has it now
+        with what the action answered (or why it was refused) above it."""
+        token = _token(request)
+        if not token:
+            return Span(t("error.session_expired"), cls="flash flash--warning")
+        if (r := await _check_permission(request, "manage_integrations")):
+            return r
+        from ui.api_client import APIError
+        lang = get_lang(request)
+        form = await request.form()
+        value = str(form.get(field) or "").strip() if field else ""
+        try:
+            notice = await action(token, value, lang)
+        except APIError as exc:
+            notice = _shopify_refusal(exc, lang)
+        return await _shopify_view(token, lang, notice or "")
+
+    async def _connect(token, shop, lang):
+        from ui.api_client import shopify_link_code
+        answer = await shopify_link_code(token, shop)
+        url = answer.get("url") or ""
+        return Div(Script(call("celerpOpen", url, "_blank", "noopener")) if url.startswith("https://admin.shopify.com/") else "",
+                   P(t("connectors.shopify_paste_code", lang)), P(Strong(answer.get("code") or "")),
+                   cls="flash flash--info")
+
+    async def _link(token, code, _lang):
+        from ui.api_client import shopify_link_redeem
+        await shopify_link_redeem(token, code)
+
+    async def _unlink(token, _value, _lang):
+        from ui.api_client import shopify_unlink
+        await shopify_unlink(token)
+
+    @app.get(f"{SETTINGS_PAGE}/panel")
+    async def shopify_panel(request: Request):
+        token = _token(request)
+        if not token:
+            return Span(t("error.session_expired"), cls="flash flash--warning")
+        if (r := await _check_permission(request, "manage_integrations")):
+            return r
+        return await _shopify_view(token, get_lang(request))
+
+    @app.post(f"{SETTINGS_PAGE}/connect")
+    async def shopify_connect(request: Request):
+        return await _shopify_press(request, _connect, "shop")
+
+    @app.post(f"{SETTINGS_PAGE}/link")
+    async def shopify_link_press(request: Request):
+        return await _shopify_press(request, _link, "code")
+
+    @app.post(f"{SETTINGS_PAGE}/unlink")
+    async def shopify_unlink_press(request: Request):
+        return await _shopify_press(request, _unlink)
+
     @app.get("/settings/connectors/{platform}")
     async def connector_detail_page(request: Request, platform: str):
         """Full-page connector detail (status + config + actions). Reached from the overview
@@ -2403,6 +2512,8 @@ def setup_routes(app):
         body = (_connector_card(c, None, RELAY_URL, company_id, None, lang) if config is None
                 else _connector_detail_body(c, runs, config, lang, deposit=deposit,
                                             attention=await _attention(company_id, platform)))
+        if platform == "shopify":
+            body = Div(await _shopify_view(token, lang), body if config is not None else "")
         return await base_shell(
             breadcrumbs([(t("settings_cloud.web_access", lang), f"/settings/cloud?tab={c.get('category', 'website')}"), (name, None)]),
             page_header(

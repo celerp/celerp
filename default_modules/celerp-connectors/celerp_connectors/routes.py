@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import Refused, refusal, refusal_detail
 from celerp.connectors.base import SyncEntity, ACCOUNT
 from celerp.connectors.ownership import PRODUCT_CHANNEL_MODULES, PRODUCT_CHANNEL_PLATFORMS
+from celerp.connectors.shopify import SETTINGS_PAGE
 from celerp.db import get_session
 from celerp.modules.boundary import company_settings, needs_modules_for, require_on
 from celerp.services.auth import (
@@ -112,7 +113,8 @@ class SyncResponse(BaseModel):
 
 async def _relay_answer(call):
     """What a relay read answers, its refusals as the answer a person sees."""
-    from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired, RelayUnavailable
+    from celerp.connectors.relay_token import (
+        ConnectorUpgradeRequired, ConnectRequired, RelayUnavailable, StoreSyncRefused)
 
     try:
         return await call
@@ -122,6 +124,8 @@ async def _relay_answer(call):
         raise HTTPException(status_code=426, detail=exc.detail) from exc
     except ConnectRequired as exc:
         raise HTTPException(status_code=402, detail=exc.detail) from exc
+    except StoreSyncRefused as exc:
+        raise HTTPException(status_code=403, detail=exc.detail) from exc
 
 
 async def _connector_context(company_id: str, connector_name: str, **kwargs):
@@ -813,6 +817,71 @@ async def _revoke_remote(
         await session.rollback()
         return {"ok": False, "error": "relay_error", "detail": str(exc)}
     return None
+
+
+# The Shopify store link lives on Celerp Connect (one store to one installation);
+# these routes pass its answers through.
+_SHOPIFY_CHECK = {"x-celerp-agent-check": SETTINGS_PAGE}
+
+
+async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
+    """One call of the Shopify store link on Celerp Connect: its answer, or its refusal
+    (bad or used code, store linked elsewhere) as it came."""
+    from celerp.gateway.state import relay_http_url, relay_session_headers, relay_timeout
+
+    try:
+        async with httpx.AsyncClient(timeout=relay_timeout(15.0), follow_redirects=False) as client:
+            r = await client.request(method, f"{relay_http_url()}{path}",
+                                     headers=relay_session_headers(), **kwargs)
+        body = r.json()
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=t("error.relay_unreachable")) from exc
+    except ValueError:
+        raise HTTPException(status_code=502, detail=t("error.relay_bad_reply")) from None
+    if r.is_success and isinstance(body, dict):
+        return body
+    detail = body.get("detail") if isinstance(body, dict) else None
+    fields = detail if isinstance(detail, dict) else {"message": detail}
+    words = fields.get("message")
+    if r.status_code in (400, 409, 422, 429) and isinstance(words, str) and words:
+        # Celerp Connect's own words, quoted as what it answered, beside its reason.
+        from celerp.accounting_roles import catalog_refusal
+        raise HTTPException(status_code=r.status_code, detail={
+            **{k: v for k, v in fields.items() if k != "message"},
+            **catalog_refusal("error.cloud_said", reason=words)})
+    raise HTTPException(status_code=502, detail=t("error.relay_bad_reply"))
+
+
+class ShopifyCodeRequest(BaseModel):
+    """A code for the store at *shop*."""
+    shop: str = Field(max_length=255)
+
+
+class ShopifyRedeemRequest(BaseModel):
+    """A code the Shopify app showed."""
+    code: str = Field(max_length=32)
+
+
+@router.get("/shopify/link", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Show the Shopify store linked to this installation, and its granted access.")
+async def shopify_link(_: None = require_permission("manage_integrations")) -> dict:
+    return await _shopify_link_call("GET", "/shopify/link")
+
+
+@router.post("/shopify/link/codes", openapi_extra=agent_excluded("secret"))
+async def shopify_link_code(body: ShopifyCodeRequest, _: None = require_permission("manage_integrations")) -> dict:
+    """A one-use code for the store, and the app's connect screen in its Shopify Admin."""
+    return await _shopify_link_call("POST", "/shopify/link/codes", json=body.model_dump())
+
+
+@router.post("/shopify/link/redeem", openapi_extra=agent_excluded("secret"))
+async def shopify_link_redeem(body: ShopifyRedeemRequest, _: None = require_permission("manage_integrations")) -> dict:
+    """Link the store whose Shopify app showed the code."""
+    return await _shopify_link_call("POST", "/shopify/link/redeem", json=body.model_dump())
+
+
+@open_router.delete("/shopify/link", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Unlink the Shopify store from this installation.")
+async def shopify_unlink(_: None = require_permission("manage_integrations")) -> dict:
+    return await _shopify_link_call("DELETE", "/tokens/shopify")
 
 
 @router.delete("/{connector_name}/unassigned", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Disconnect a store or app that was connected before each company had its own connections.")
