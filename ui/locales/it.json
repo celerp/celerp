@@ -10321,7 +10321,7 @@
   "connectors.shopify_paste_code": "Dopo l'installazione, apri Inventory Sync nell'app e incolla questo codice.",
   "connectors.shopify_unlink": "Scollega",
   "notice.shopify_data_request.title": "Richiesta di dati cliente Shopify",
-  "notice.shopify_data_request.body": "Un cliente di {shop} ha chiesto i propri dati a Shopify. Contatti conservati per lui in Celerp: {records}.",
+  "notice.shopify_data_request.body": "Un cliente di {shop} ha chiesto i propri dati a Shopify (richiesta {request}). Scarica da questo avviso ciò che Celerp conserva su di lui e invialo al negozio.",
   "notice.shopify_erased.title": "Collegamento del negozio Shopify rimosso",
   "notice.shopify_erased.body": "Shopify ha cancellato i dati dell'app per questo negozio e il collegamento è stato rimosso. I registri già importati restano nella tua contabilità.",
   "notice.shopify_privacy_waits.title": "Richiesta privacy di Shopify in attesa",

@@ -4,6 +4,7 @@
 from datetime import date
 
 from celerp.accounting_roles import Refused, catalog_refusal
+from celerp.connectors.shopify import order_key
 from celerp.events.types import EventType
 from celerp.services.money import (
     CURRENCY, allocate_pro_rata, money_text, money_total, to_decimal, to_float, to_stored_float,
@@ -48,7 +49,7 @@ WOOCOMMERCE_ISSUED_STATUSES = frozenset({"processing", "completed"})
 
 # The identity an invoice a sync imports is keyed on, by connector: the prefix, then the
 # platform's own id of the record.
-SYNCED_INVOICE_KEYS = {"shopify": "shopify:order:", "quickbooks": "quickbooks:invoice:", "xero": "xero:invoice:"}
+SYNCED_INVOICE_KEYS = {"shopify": order_key(""), "quickbooks": "quickbooks:invoice:", "xero": "xero:invoice:"}
 
 
 async def upsert_order_from_shopify(company_id: str, order: dict, operation: str | None = None) -> str:
@@ -72,7 +73,7 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
     from celerp.services.doc_balance import amount_due
     from celerp.services.money import to_decimal, to_stored_float
 
-    idem_key = f"{SYNCED_INVOICE_KEYS['shopify']}{order['id']}"
+    idem_key = order_key(order["id"])
 
     async with SessionLocal() as session:
         ref_id = order.get("name") or f"shopify-{order['id']}"

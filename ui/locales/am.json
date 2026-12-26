@@ -10321,7 +10321,7 @@
   "connectors.shopify_paste_code": "ከጫኑ በኋላ በመተግበሪያው ውስጥ Inventory Syncን ይክፈቱና ይህን ኮድ ይለጥፉ።",
   "connectors.shopify_unlink": "ግንኙነት አቋርጥ",
   "notice.shopify_data_request.title": "የShopify ደንበኛ ውሂብ ጥያቄ",
-  "notice.shopify_data_request.body": "የ{shop} ደንበኛ ውሂቡን ከShopify ጠይቋል። በCelerp ለእሱ የተቀመጡ የእውቂያ መዝገቦች፦ {records}።",
+  "notice.shopify_data_request.body": "የ{shop} ደንበኛ መረጃቸውን ከShopify ጠይቀዋል (ጥያቄ {request})። Celerp ስለእነሱ የያዘውን ከዚህ ማሳወቂያ ያውርዱ እና ለመደብሩ ይላኩ።",
   "notice.shopify_erased.title": "የShopify መደብር አገናኝ ተወግዷል",
   "notice.shopify_erased.body": "Shopify የዚህን መደብር መተግበሪያ ውሂብ ሰርዟል፣ የመደብሩ አገናኝም ተወግዷል። ቀድሞ የገቡ መዝገቦች በሂሳብ መዝገቦችዎ ውስጥ ይቀራሉ።",
   "notice.shopify_privacy_waits.title": "የShopify የግላዊነት ጥያቄ በመጠባበቅ ላይ",

@@ -4824,6 +4824,12 @@ async def shopify_link_redeem(token: str, code: str) -> dict:
                                    json={"code": code})).json()
 
 
+async def shopify_privacy_export(token: str, params: list[tuple[str, str]]) -> bytes:
+    """GET /crm/contacts/shopify-privacy-export - what the company holds for a Shopify customer, as CSV."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/crm/contacts/shopify-privacy-export", params=params)).content
+
+
 async def shopify_unlink(token: str) -> dict:
     """DELETE /connectors/shopify/link - unlink the store."""
     async with _api_client(token) as c:

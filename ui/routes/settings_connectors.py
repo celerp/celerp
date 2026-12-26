@@ -2467,6 +2467,19 @@ def setup_routes(app):
             return r
         return await _shopify_view(token, get_lang(request))
 
+    @app.get(f"{SETTINGS_PAGE}/privacy-export")
+    async def shopify_privacy_export_download(request: Request):
+        """The download a Shopify customer's data request notice links to."""
+        from starlette.responses import Response
+
+        from ui.api_client import APIError, refusal_response, shopify_privacy_export
+        try:
+            data = await shopify_privacy_export(_token(request) or "", list(request.query_params.multi_items()))
+        except APIError as e:
+            return refusal_response(e)
+        return Response(content=data, media_type="text/csv",
+                        headers={"Content-Disposition": "attachment; filename=shopify-data-request.csv"})
+
     @app.post(f"{SETTINGS_PAGE}/connect")
     async def shopify_connect(request: Request):
         return await _shopify_press(request, _connect, "shop")

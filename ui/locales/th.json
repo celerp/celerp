@@ -10321,7 +10321,7 @@
   "connectors.shopify_paste_code": "หลังติดตั้ง ให้เปิด Inventory Sync ในแอปแล้ววางรหัสนี้",
   "connectors.shopify_unlink": "ยกเลิกการเชื่อมโยง",
   "notice.shopify_data_request.title": "คำขอข้อมูลลูกค้าจาก Shopify",
-  "notice.shopify_data_request.body": "ลูกค้าของ {shop} ขอข้อมูลของตนจาก Shopify ข้อมูลผู้ติดต่อที่เก็บไว้ใน Celerp สำหรับลูกค้ารายนี้: {records}",
+  "notice.shopify_data_request.body": "ลูกค้าของ {shop} ขอข้อมูลของตนจาก Shopify (คำขอ {request}) ดาวน์โหลดข้อมูลที่ Celerp เก็บไว้เกี่ยวกับลูกค้ารายนี้จากการแจ้งเตือนนี้ แล้วส่งให้ร้านค้า",
   "notice.shopify_erased.title": "นำการเชื่อมโยงร้านค้า Shopify ออกแล้ว",
   "notice.shopify_erased.body": "Shopify ลบข้อมูลแอปของร้านค้านี้และนำการเชื่อมโยงออกแล้ว ข้อมูลที่นำเข้าก่อนหน้านี้ยังคงอยู่ในบัญชีของคุณ",
   "notice.shopify_privacy_waits.title": "คำขอด้านความเป็นส่วนตัวจาก Shopify กำลังรอ",

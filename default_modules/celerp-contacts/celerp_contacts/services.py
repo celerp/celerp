@@ -288,12 +288,11 @@ async def _shopify_customer(session, company_id, customer_id) -> dict:
     return {eid: states[eid] for eid in held}
 
 
-async def shopify_customer_contacts(company_id: str, customer_id) -> list[str]:
-    """The names of the contacts this company holds for a Shopify customer."""
+async def shopify_customer_contacts(company_id: str, customer_id) -> dict:
+    """The contacts this company holds for a Shopify customer, by entity id (_shopify_customer)."""
     from celerp.db import SessionLocal
     async with SessionLocal() as session:
-        held = await _shopify_customer(session, company_id, customer_id)
-    return sorted(str(state.get("name") or eid) for eid, state in held.items())
+        return await _shopify_customer(session, company_id, customer_id)
 
 
 _SHOPIFY_PLACE = ("city", "country")

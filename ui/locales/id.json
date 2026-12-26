@@ -10321,7 +10321,7 @@
   "connectors.shopify_paste_code": "Setelah memasang aplikasi, buka Inventory Sync dan tempel kode ini.",
   "connectors.shopify_unlink": "Putuskan tautan",
   "notice.shopify_data_request.title": "Permintaan data pelanggan Shopify",
-  "notice.shopify_data_request.body": "Seorang pelanggan dari {shop} meminta datanya kepada Shopify. Kontak yang tersimpan untuk pelanggan tersebut di Celerp: {records}.",
+  "notice.shopify_data_request.body": "Seorang pelanggan {shop} meminta datanya kepada Shopify (permintaan {request}). Unduh data yang disimpan Celerp tentangnya dari pemberitahuan ini lalu kirimkan ke toko.",
   "notice.shopify_erased.title": "Tautan toko Shopify dihapus",
   "notice.shopify_erased.body": "Shopify menghapus data aplikasi toko ini dan tautannya dihapus. Catatan yang sudah diimpor tetap ada dalam pembukuan Anda.",
   "notice.shopify_privacy_waits.title": "Permintaan privasi Shopify menunggu",

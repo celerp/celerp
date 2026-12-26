@@ -10321,7 +10321,7 @@
   "connectors.shopify_paste_code": "Sau khi cài đặt, mở Inventory Sync trong ứng dụng và dán mã này.",
   "connectors.shopify_unlink": "Hủy liên kết",
   "notice.shopify_data_request.title": "Yêu cầu dữ liệu khách hàng Shopify",
-  "notice.shopify_data_request.body": "Một khách hàng của {shop} đã yêu cầu Shopify cung cấp dữ liệu của họ. Các liên hệ được lưu cho khách hàng đó trong Celerp: {records}.",
+  "notice.shopify_data_request.body": "Một khách hàng của {shop} đã yêu cầu Shopify cung cấp dữ liệu của họ (yêu cầu {request}). Tải xuống từ thông báo này những gì Celerp lưu về họ và gửi cho cửa hàng.",
   "notice.shopify_erased.title": "Đã xóa liên kết cửa hàng Shopify",
   "notice.shopify_erased.body": "Shopify đã xóa dữ liệu ứng dụng của cửa hàng này và liên kết cửa hàng đã bị gỡ. Các bản ghi đã nhập vẫn còn trong sổ kế toán của bạn.",
   "notice.shopify_privacy_waits.title": "Yêu cầu quyền riêng tư Shopify đang chờ",

@@ -3,7 +3,7 @@
 """Shopify's privacy requests reach the desktop as Celerp Connect deliveries of type
 ``shopify.compliance``. The install declares the type in its hello, and each topic does
 what the merchant's customers are owed: customers/redact anonymizes the contact,
-customers/data_request tells the company which records it holds for that customer, and
+customers/data_request gives the company a download of what it holds for that customer, and
 shop/redact removes the store link while the imported records stay in the books.
 Each delivery is acknowledged once handled.
 
@@ -88,6 +88,28 @@ async def _held(engine, cid: str) -> list[dict]:
     return [dict(r[0]) for r in rows]
 
 
+async def _requests(engine, cid: str) -> list[str]:
+    """The links of the company's notices that a Shopify customer asked for their data."""
+    from celerp.models.notification import Notification
+    async with engine.connect() as conn:
+        return list((await conn.execute(sa.select(Notification.action_url).where(
+            Notification.company_id == uuid.UUID(cid),
+            Notification.i18n["title"].as_string() == "notice.shopify_data_request.title"))).scalars())
+
+
+async def _export(owner, link: str) -> str:
+    """The download a data request notice links to, as the API serves it to the owner."""
+    from urllib.parse import parse_qsl, urlsplit
+    from celerp.connectors.shopify import SETTINGS_PAGE
+    url = urlsplit(link)
+    assert url.path == f"{SETTINGS_PAGE}/privacy-export"
+    r = await owner.api.get("/crm/contacts/shopify-privacy-export", params=parse_qsl(url.query),
+                            headers={"Authorization": f"Bearer {owner.tok}"})
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"].startswith("text/csv")
+    return r.text
+
+
 async def _shopify_link(engine, cid: str) -> list:
     from celerp.models.connector_config import ConnectorConfig
     async with engine.connect() as conn:
@@ -108,12 +130,12 @@ async def test_desktop_shopify_compliance_delivery(store_owner, real_engine, mon
     await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
     [held] = [c for c in await _contacts(store_owner) if c.get("email") == "ada@example.com"]
 
-    # customers/data_request: the company is told which records it holds for the customer.
+    # customers/data_request: the company is given what it holds for the customer to download.
     acks = await _deliver("customers/data_request", {"customer": {"id": 7001, "email": "ada@example.com"},
                                                      "data_request": {"id": 9001}})
     assert len(acks) == 1
-    notes = await _notes(real_engine, store_owner.cid)
-    assert any("Ada Buyer" in n for n in notes), notes
+    [link] = await _requests(real_engine, store_owner.cid)
+    assert "Ada Buyer" in await _export(store_owner, link)
 
     # customers/redact: the contact stays as a record but no longer names the customer.
     acks = await _deliver("customers/redact", {"customer": {"id": 7001, "email": "ada@example.com"},
@@ -153,8 +175,8 @@ async def test_a_customer_request_reaches_every_company_holding_the_customers_re
 
     acks = await _deliver("customers/data_request", {"customer": {"id": 7001}, "data_request": {"id": 9002}})
     assert len(acks) == 1
-    assert not [n for n in await _notes(real_engine, store_owner.cid) if "Ada Buyer" in n]
-    assert [n for n in await _notes(real_engine, former) if "Ada Buyer" in n]
+    assert await _requests(real_engine, store_owner.cid) == []
+    assert len(await _requests(real_engine, former)) == 1
 
     acks = await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})
     assert len(acks) == 1
@@ -257,3 +279,59 @@ async def test_a_customer_request_waits_for_contacts_and_says_so(store_owner, re
     assert not any(word in waits[0] for word in ("Ada", "ada@example.com", "7001"))
     [held] = [s for s in await _held(real_engine, store_owner.cid) if s.get("email") == "ada@example.com"]
     assert held.get("name") == "Ada Buyer"
+
+
+ORDER = {"id": 5001, "name": "#1001", "financial_status": "paid", "currency": "USD", "total_price": "12.50",
+         "line_items": [{"title": "Tea", "quantity": 1, "price": "12.50"}]}
+
+
+async def test_a_data_request_is_a_download_of_what_is_held_and_its_notice_names_no_one(store_owner, real_engine):
+    """customers/data_request gives the company a download of every field it holds for the
+    customer and the orders the request names, behind the contact export's permissions; the
+    notice every user of the company sees names no one."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify, upsert_order_from_shopify
+
+    await connected(store_owner.cid, "shopify", {"customers": "inbound", "orders": "inbound"})
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_order_from_shopify(store_owner.cid, ORDER)
+    await upsert_order_from_shopify(store_owner.cid, {**ORDER, "id": 5002, "name": "#1002"})
+
+    acks = await _deliver("customers/data_request", {"customer": {"id": 7001}, "orders_requested": [5001],
+                                                     "data_request": {"id": 9003}})
+    assert len(acks) == 1
+    [link] = await _requests(real_engine, store_owner.cid)
+    [note] = [n for n in await _notes(real_engine, store_owner.cid) if "9003" in n]
+    assert not any(word in note + link for word in ("Ada", "ada@example.com", "5550100", "Springfield"))
+    exported = await _export(store_owner, link)
+    for held in ("Ada Buyer", "ada@example.com", "+15550100", "Springfield", "United States", "#1001", "12.5"):
+        assert held in exported, exported
+    assert "#1002" not in exported
+
+    # A second request for the same customer is a notice of its own.
+    await _deliver("customers/data_request", {"customer": {"id": 7001}, "data_request": {"id": 9004}})
+    assert len(await _requests(real_engine, store_owner.cid)) == 2
+
+
+async def test_a_customer_request_naming_only_an_email_is_matched_by_the_email(store_owner, real_engine):
+    """The cloud sends a customer's id or email: a request with the email alone reaches the
+    contacts imported with that email, in any letter case, and leaves another customer's be."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "id": 7002, "first_name": "Bea",
+                                                        "email": "bea@example.com", "phone": "+15550199"})
+
+    acks = await _deliver("customers/data_request", {"customer": {"email": "ADA@Example.com"},
+                                                     "data_request": {"id": 9005}})
+    assert len(acks) == 1
+    [link] = await _requests(real_engine, store_owner.cid)
+    exported = await _export(store_owner, link)
+    assert "Ada Buyer" in exported and "Bea" not in exported
+
+    acks = await _deliver("customers/redact", {"customer": {"email": "ADA@Example.com"}, "orders_to_redact": []})
+    assert len(acks) == 1
+    held = {s.get("phone"): s for s in await _held(real_engine, store_owner.cid)}
+    assert "+15550100" not in held
+    assert held["+15550199"].get("name") == "Bea Buyer"
+    assert not any("Ada" in str(s.get("name")) for s in held.values())

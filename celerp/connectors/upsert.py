@@ -274,7 +274,7 @@ _on_contacts = needs_modules("celerp-contacts", company=lambda company_id, custo
 
 
 @_on_contacts
-async def shopify_customer_contacts(company_id: str, customer_id) -> list[str]:
+async def shopify_customer_contacts(company_id: str, customer_id) -> dict:
     from celerp_contacts import services as contacts_svc
     return await contacts_svc.shopify_customer_contacts(company_id, customer_id)
 

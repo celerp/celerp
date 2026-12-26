@@ -62,6 +62,11 @@ def customer_key(customer_id) -> str:
     return f"shopify:customer:{customer_id}"
 
 
+def order_key(order_id) -> str:
+    """The import key a Shopify order's invoice carries (``idempotency_key`` in its state)."""
+    return f"shopify:order:{order_id}"
+
+
 def shop_key(handle: str | None) -> str:
     """A Shopify store handle or shop domain in one form for comparison (no scheme, no
     trailing slash, no .myshopify.com suffix), so a stored handle and a webhook's or
@@ -320,10 +325,10 @@ class ShopifyConnector(ConnectorBase):
 
         Mapping:
           order.name (#1001)          -> doc.reference
-          order.email / billing_address -> contact lookup/create
           line_items                  -> doc line items
           financial_status            -> doc status (paid -> closed, pending -> open)
           order.id                    -> idempotency_key
+        No customer details are read, so an imported invoice names no one.
         """
         result = SyncResult(entity=SyncEntity.ORDERS)
         errors: list[str] = []
