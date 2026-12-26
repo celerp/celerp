@@ -10324,6 +10324,8 @@
   "notice.shopify_data_request.body": "طلب أحد عملاء {shop} بياناته من Shopify. جهات الاتصال المحفوظة له في Celerp: {records}.",
   "notice.shopify_erased.title": "تمت إزالة ربط متجر Shopify",
   "notice.shopify_erased.body": "مسح Shopify بيانات تطبيق هذا المتجر وأزيل ربط المتجر. تبقى السجلات التي سبق استيرادها في دفاترك.",
+  "notice.shopify_privacy_waits.title": "طلب خصوصية من Shopify قيد الانتظار",
+  "notice.shopify_privacy_waits.body": "طلب الخصوصية الخاص بأحد عملاء Shopify قيد الانتظار لأن جهات الاتصال متوقفة لهذه الشركة. شغّل جهات الاتصال ليتمكن Celerp من إكماله؛ وحتى ذلك الحين سيستمر طلب Shopify في الوصول.",
   "connectors.shopify_stock_no_variant": "هذا العنصر مرتبط بمنتج في {service} ولكن ليس بأحد متغيراته، لذا لم يُرسل مخزونه.",
   "connectors.shopify_stock_variant_gone": "لم يعد متغير {service} المرتبط بهذا العنصر موجودًا، لذا لم يُرسل مخزونه. أعد ربط العنصر.",
   "connectors.shopify_stock_not_tracked": "لا يتتبع {service} مخزون متغير هذا العنصر، لذا لم يُرسل المخزون. فعّل تتبع المخزون له في {service}.",

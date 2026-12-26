@@ -10324,6 +10324,8 @@
   "notice.shopify_data_request.body": "Ein Kunde von {shop} hat seine Daten bei Shopify angefordert. In Celerp für ihn gespeicherte Kontakte: {records}.",
   "notice.shopify_erased.title": "Shopify-Shopverknüpfung entfernt",
   "notice.shopify_erased.body": "Shopify hat die App-Daten dieses Shops gelöscht und die Shopverknüpfung wurde entfernt. Bereits importierte Datensätze bleiben in Ihrer Buchhaltung.",
+  "notice.shopify_privacy_waits.title": "Shopify-Datenschutzanfrage wartet",
+  "notice.shopify_privacy_waits.body": "Die Datenschutzanfrage eines Shopify-Kunden wartet, weil Kontakte für dieses Unternehmen ausgeschaltet ist. Schalten Sie Kontakte ein, damit Celerp sie erledigen kann; bis dahin kommt die Anfrage von Shopify immer wieder.",
   "connectors.shopify_stock_no_variant": "Dieser Artikel ist mit einem {service}-Produkt, aber nicht mit einer seiner Varianten verknüpft. Daher wurde sein Bestand nicht übertragen.",
   "connectors.shopify_stock_variant_gone": "Die verknüpfte {service}-Variante dieses Artikels existiert nicht mehr, daher wurde sein Bestand nicht übertragen. Verknüpfen Sie den Artikel erneut.",
   "connectors.shopify_stock_not_tracked": "{service} verfolgt den Bestand dieser Artikelvariante nicht, daher wurde er nicht übertragen. Aktivieren Sie die Bestandsverfolgung für sie in {service}.",

@@ -10324,6 +10324,8 @@
   "notice.shopify_data_request.body": "Un cliente de {shop} solicitó sus datos a Shopify. Contactos guardados para esa persona en Celerp: {records}.",
   "notice.shopify_erased.title": "Vínculo de tienda de Shopify eliminado",
   "notice.shopify_erased.body": "Shopify eliminó los datos de la aplicación de esta tienda y se quitó su vínculo. Los registros ya importados permanecen en sus libros contables.",
+  "notice.shopify_privacy_waits.title": "Solicitud de privacidad de Shopify en espera",
+  "notice.shopify_privacy_waits.body": "La solicitud de privacidad de un cliente de Shopify está en espera porque Contactos está desactivado para esta empresa. Activa Contactos para que Celerp pueda completarla; hasta entonces, la solicitud de Shopify seguirá llegando.",
   "connectors.shopify_stock_no_variant": "Este artículo está vinculado a un producto de {service}, pero no a una de sus variantes, por lo que no se enviaron sus existencias.",
   "connectors.shopify_stock_variant_gone": "La variante de {service} vinculada a este artículo ya no existe, por lo que no se enviaron sus existencias. Vuelva a vincular el artículo.",
   "connectors.shopify_stock_not_tracked": "{service} no supervisa las existencias de la variante de este artículo, por lo que no se enviaron. Active su seguimiento de inventario en {service}.",

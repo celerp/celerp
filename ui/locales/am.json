@@ -10324,6 +10324,8 @@
   "notice.shopify_data_request.body": "የ{shop} ደንበኛ ውሂቡን ከShopify ጠይቋል። በCelerp ለእሱ የተቀመጡ የእውቂያ መዝገቦች፦ {records}።",
   "notice.shopify_erased.title": "የShopify መደብር አገናኝ ተወግዷል",
   "notice.shopify_erased.body": "Shopify የዚህን መደብር መተግበሪያ ውሂብ ሰርዟል፣ የመደብሩ አገናኝም ተወግዷል። ቀድሞ የገቡ መዝገቦች በሂሳብ መዝገቦችዎ ውስጥ ይቀራሉ።",
+  "notice.shopify_privacy_waits.title": "የShopify የግላዊነት ጥያቄ በመጠባበቅ ላይ",
+  "notice.shopify_privacy_waits.body": "የአንድ Shopify ደንበኛ የግላዊነት ጥያቄ በመጠባበቅ ላይ ነው፣ ምክንያቱም እውቂያዎች ለዚህ ኩባንያ ጠፍቷል። Celerp እንዲያጠናቅቀው እውቂያዎችን ያብሩ፤ እስከዚያ ድረስ የShopify ጥያቄ ደጋግሞ ይመጣል።",
   "connectors.shopify_stock_no_variant": "ይህ እቃ ከ{service} ምርት ጋር ተገናኝቷል፣ ግን ከምርቱ ልዩነት ጋር አልተገናኘም፤ ስለዚህ ክምችቱ አልተላከም።",
   "connectors.shopify_stock_variant_gone": "ይህ እቃ የተገናኘበት የ{service} ልዩነት ከእንግዲህ የለም፤ ስለዚህ ክምችቱ አልተላከም። እቃውን እንደገና ያገናኙ።",
   "connectors.shopify_stock_not_tracked": "{service} የዚህን እቃ ልዩነት ክምችት አይከታተልም፤ ስለዚህ ክምችቱ አልተላከም። በ{service} ውስጥ የክምችት ክትትል ያብሩ።",

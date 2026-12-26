@@ -10324,6 +10324,8 @@
   "notice.shopify_data_request.body": "Um cliente de {shop} solicitou seus dados à Shopify. Contatos mantidos para ele no Celerp: {records}.",
   "notice.shopify_erased.title": "Vínculo da loja Shopify removido",
   "notice.shopify_erased.body": "A Shopify apagou os dados do aplicativo desta loja e seu vínculo foi removido. Registros já importados permanecem na sua contabilidade.",
+  "notice.shopify_privacy_waits.title": "Pedido de privacidade do Shopify em espera",
+  "notice.shopify_privacy_waits.body": "O pedido de privacidade de um cliente do Shopify está em espera porque Contatos está desativado para esta empresa. Ative Contatos para que o Celerp possa concluí-lo; até lá, o pedido do Shopify continuará chegando.",
   "connectors.shopify_stock_no_variant": "Este item está vinculado a um produto em {service}, mas não a uma de suas variantes, então seu estoque não foi enviado.",
   "connectors.shopify_stock_variant_gone": "A variante em {service} vinculada a este item não existe mais, então seu estoque não foi enviado. Vincule o item novamente.",
   "connectors.shopify_stock_not_tracked": "{service} não monitora o estoque da variante deste item, então seu estoque não foi enviado. Ative o controle de estoque dela em {service}.",

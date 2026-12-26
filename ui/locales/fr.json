@@ -10324,6 +10324,8 @@
   "notice.shopify_data_request.body": "Un client de {shop} a demandé ses données à Shopify. Contacts conservés pour lui dans Celerp : {records}.",
   "notice.shopify_erased.title": "Lien de boutique Shopify supprimé",
   "notice.shopify_erased.body": "Shopify a effacé les données de l'application pour cette boutique et le lien a été supprimé. Les enregistrements déjà importés restent dans votre comptabilité.",
+  "notice.shopify_privacy_waits.title": "Demande de confidentialité Shopify en attente",
+  "notice.shopify_privacy_waits.body": "La demande de confidentialité d'un client Shopify est en attente, car Contacts est désactivé pour cette entreprise. Activez Contacts pour que Celerp puisse la traiter ; d'ici là, la demande de Shopify continue d'arriver.",
   "connectors.shopify_stock_no_variant": "Cet article est lié à un produit {service}, mais à aucune de ses variantes. Son stock n'a donc pas été envoyé.",
   "connectors.shopify_stock_variant_gone": "La variante {service} liée à cet article n'existe plus. Son stock n'a donc pas été envoyé. Reliez l'article.",
   "connectors.shopify_stock_not_tracked": "{service} ne suit pas le stock de cette variante d'article, il n'a donc pas été envoyé. Activez le suivi de stock dans {service}.",

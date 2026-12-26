@@ -188,3 +188,72 @@ async def test_a_shop_erasure_waits_while_the_relay_cannot_say_which_store_is_li
     _relay_links(monkeypatch, RelayUnavailable("down"))
     assert await _deliver("shop/redact", {"shop_id": 42}) == []
     assert len(await _shopify_link(real_engine, store_owner.cid)) == 1
+
+
+async def _merge_into_own_contact(owner, keyed_email: str, own: dict) -> tuple[str, str]:
+    """The person merges the imported contact into a contact of their own: (keyed, kept)."""
+    h = {"Authorization": f"Bearer {owner.tok}"}
+    r = await owner.api.post("/crm/contacts", headers=h, json=own)
+    assert r.status_code in (200, 201), r.text
+    kept = r.json()["id"]
+    [keyed] = [c["id"] for c in await _contacts(owner) if c.get("email") == keyed_email]
+    r = await owner.api.post("/crm/contacts/merge", headers=h,
+                             json={"target_contact_id": kept, "source_contact_ids": [keyed]})
+    assert r.status_code == 200, r.text
+    return keyed, kept
+
+
+async def test_a_customer_erasure_keeps_what_the_merged_contact_holds_from_elsewhere(store_owner, real_engine):
+    """The person merged the customer's imported contact into one of their own: the
+    erasure clears what came from Shopify and leaves the kept contact's own name, email
+    and phone as they were."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    own = {"name": "Buyer Holdings", "email": "accounts@holdings.example.com", "phone": "+15550199"}
+    _, kept = await _merge_into_own_contact(store_owner, "ada@example.com", own)
+
+    assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
+    states = await _held(real_engine, store_owner.cid)
+    [after] = [s for s in states if s.get("name") == "Buyer Holdings"]
+    assert (after.get("email"), after.get("phone")) == (own["email"], own["phone"])
+    assert not any("Ada" in str(s.get("name")) or s.get("email") == "ada@example.com" for s in states)
+
+
+async def test_a_customer_erasure_clears_what_shopify_wrote_onto_the_kept_contact(store_owner, real_engine):
+    """After the merge Shopify updated the customer, so the kept contact now holds the
+    customer's details: those are cleared."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await _merge_into_own_contact(store_owner, "ada@example.com", {"name": "Buyer Holdings"})
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "phone": "+15550111"})
+
+    assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
+    for state in await _held(real_engine, store_owner.cid):
+        assert "Ada" not in str(state.get("name")), state
+        assert state.get("email") != "ada@example.com" and state.get("phone") not in ("+15550100", "+15550111")
+        assert not {"city", "country"} & set(state.get("attributes") or {}), state
+
+
+async def test_a_customer_request_waits_for_contacts_and_says_so(store_owner, real_engine):
+    """With Contacts turned off the request is not acknowledged, so it comes again, and
+    the company is told once that a privacy request waits for Contacts, naming no one."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+    from celerp.models.company import Company
+    from celerp.modules.registry import disable_for_company
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    async with real_engine.begin() as conn:
+        settings = await conn.scalar(sa.select(Company.settings).where(Company.id == uuid.UUID(store_owner.cid)))
+        await conn.execute(sa.update(Company).where(Company.id == uuid.UUID(store_owner.cid))
+                           .values(settings=disable_for_company(settings, "celerp-contacts")))
+
+    for _ in range(2):
+        assert await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []}) == []
+    notes = await _notes(real_engine, store_owner.cid)
+    waits = [n for n in notes if "Contacts" in n and "privacy" in n.lower()]
+    assert len(waits) == 1, notes
+    assert not any(word in waits[0] for word in ("Ada", "ada@example.com", "7001"))
+    [held] = [s for s in await _held(real_engine, store_owner.cid) if s.get("email") == "ada@example.com"]
+    assert held.get("name") == "Ada Buyer"

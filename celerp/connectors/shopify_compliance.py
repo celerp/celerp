@@ -18,6 +18,7 @@ import sqlalchemy as sa
 
 from celerp.connectors import upsert
 from celerp.connectors.shopify import SETTINGS_PAGE, ShopifyConnector, customer_key
+from celerp.modules.boundary import ModuleRefused
 
 SHOPIFY = ShopifyConnector.name
 CUSTOMER_TOPICS = ("customers/data_request", "customers/redact")
@@ -103,14 +104,22 @@ async def receive_compliance(payload: dict) -> bool:
     shop = str(data.get("shop_domain") or "")
     customer = (data.get("customer") or {}).get("id")
     if topic in CUSTOMER_TOPICS and customer is not None:
+        done = True
         for company_id in await _holding_companies(customer):
-            if topic == "customers/data_request":
-                names = await upsert.shopify_customer_contacts(company_id, customer)
-                await _tell(company_id, "notice.shopify_data_request",
-                            {"shop": shop, "records": ", ".join(names) or "--"})
-            else:
-                await upsert.redact_shopify_customer(company_id, customer)
-    elif topic == "shop/redact":
+            try:
+                if topic == "customers/data_request":
+                    names = await upsert.shopify_customer_contacts(company_id, customer)
+                    await _tell(company_id, "notice.shopify_data_request",
+                                {"shop": shop, "records": ", ".join(names) or "--"})
+                else:
+                    await upsert.redact_shopify_customer(company_id, customer)
+            except ModuleRefused:
+                # Contacts is off here: the request stays unacknowledged, so it comes again,
+                # and the company is told once, naming no one, what to turn on.
+                await _tell(company_id, "notice.shopify_privacy_waits", {})
+                done = False
+        return done
+    if topic == "shop/redact":
         decided = True
         for company_id in await _shopify_companies():
             removed = await _remove_ended_link(company_id)

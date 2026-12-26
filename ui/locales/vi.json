@@ -10324,6 +10324,8 @@
   "notice.shopify_data_request.body": "Một khách hàng của {shop} đã yêu cầu Shopify cung cấp dữ liệu của họ. Các liên hệ được lưu cho khách hàng đó trong Celerp: {records}.",
   "notice.shopify_erased.title": "Đã xóa liên kết cửa hàng Shopify",
   "notice.shopify_erased.body": "Shopify đã xóa dữ liệu ứng dụng của cửa hàng này và liên kết cửa hàng đã bị gỡ. Các bản ghi đã nhập vẫn còn trong sổ kế toán của bạn.",
+  "notice.shopify_privacy_waits.title": "Yêu cầu quyền riêng tư Shopify đang chờ",
+  "notice.shopify_privacy_waits.body": "Yêu cầu quyền riêng tư của một khách hàng Shopify đang chờ vì Danh bạ đã bị tắt cho công ty này. Hãy bật Danh bạ để Celerp có thể hoàn tất; cho đến lúc đó, yêu cầu của Shopify sẽ tiếp tục được gửi lại.",
   "connectors.shopify_stock_no_variant": "Mặt hàng này liên kết với sản phẩm trên {service} nhưng không liên kết với biến thể nào của sản phẩm, nên tồn kho không được gửi.",
   "connectors.shopify_stock_variant_gone": "Biến thể {service} mà mặt hàng này liên kết không còn tồn tại, nên tồn kho không được gửi. Hãy liên kết lại mặt hàng.",
   "connectors.shopify_stock_not_tracked": "{service} không theo dõi tồn kho biến thể của mặt hàng này, nên tồn kho không được gửi. Bật theo dõi tồn kho cho biến thể trong {service}.",

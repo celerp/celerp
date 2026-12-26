@@ -280,11 +280,11 @@ async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
 
 async def _shopify_customer(session, company_id, customer_id) -> dict:
     """The contacts a Shopify customer was imported as, by entity id: the one keyed by its id
-    and, when that one was merged away, the live contact it was merged into."""
+    first and, when that one was merged away, the live contact it was merged into."""
     from celerp.connectors.shopify import customer_key
     states = await _contact_states(session, company_id, customer_key(customer_id))
     keyed = next(iter(states), None)
-    held = {keyed, live_successor(states, keyed)} - {None}
+    held = dict.fromkeys(e for e in (keyed, live_successor(states, keyed)) if e is not None)
     return {eid: states[eid] for eid in held}
 
 
@@ -296,17 +296,66 @@ async def shopify_customer_contacts(company_id: str, customer_id) -> list[str]:
     return sorted(str(state.get("name") or eid) for eid, state in held.items())
 
 
+_SHOPIFY_PLACE = ("city", "country")
+
+
+def _shopify_anonymized(customer_id) -> dict:
+    """The personal fields a Shopify customer's import writes, as its erasure leaves them:
+    named by the customer's Shopify id as an import without a name is, no email or phone."""
+    return {"name": f"shopify:{customer_id}", "email": None, "phone": None}
+
+
+async def _shopify_values(session, company_id, imported: dict, kept: str, key: str,
+                          personal) -> dict:
+    """What the Shopify customer gave each personal field: its imported contact's values,
+    and what Shopify's later updates wrote onto the contact it was merged into."""
+    from celerp.models.ledger import LedgerEntry
+    given: dict[str, set] = {}
+
+    def add(values: dict) -> None:
+        for field in personal:
+            if values.get(field) is not None:
+                given.setdefault(field, set()).add(values[field])
+        for field in _SHOPIFY_PLACE:
+            if (values.get("attributes") or {}).get(field) is not None:
+                given.setdefault(field, set()).add(values["attributes"][field])
+
+    add(imported)
+    rows = (await session.execute(select(LedgerEntry.data).where(
+        LedgerEntry.company_id == uuid.UUID(str(company_id)), LedgerEntry.entity_id == kept,
+        LedgerEntry.metadata_["import_key"].as_string() == key))).scalars().all()
+    for data in rows:
+        add({k: c.get("new") for k, c in ((data or {}).get("fields_changed") or {}).items()})
+    return given
+
+
 async def redact_shopify_customer(company_id: str, customer_id) -> None:
-    """Anonymize the contacts a Shopify customer was imported as: the record stays, named by
-    the customer's Shopify id as an import without a name is, with no email, phone, city or
-    country. Not undoable: the store's customer asked for the erasure."""
+    """Anonymize what a Shopify customer was imported as: its contact stays, named by the
+    customer's Shopify id as an import without a name is, with no email, phone, city or
+    country. When the person merged it into a contact of their own, that contact loses only
+    the values Shopify gave it (_shopify_values); its own stay. Not undoable: the store's
+    customer asked for the erasure."""
+    from celerp.connectors.shopify import customer_key
     from celerp.db import SessionLocal
     from celerp_contacts.migration_sink import CONTACT
-    name = f"shopify:{customer_id}"
+    anonymized = _shopify_anonymized(customer_id)
+    key = customer_key(customer_id)
     async with SessionLocal() as session:
-        for eid, state in (await _shopify_customer(session, company_id, customer_id)).items():
-            attributes = {k: v for k, v in (state.get("attributes") or {}).items() if k not in ("city", "country")}
-            changes = {"name": name, "email": None, "phone": None, "attributes": attributes}
+        held = await _shopify_customer(session, company_id, customer_id)
+        keyed = next(iter(held), None)
+        given = None
+        for eid, state in held.items():
+            attributes = dict(state.get("attributes") or {})
+            if eid == keyed:
+                fields, places = list(anonymized), _SHOPIFY_PLACE
+            else:
+                if given is None:
+                    given = await _shopify_values(session, company_id, held[keyed], eid, key, anonymized)
+                fields = [f for f in anonymized if state.get(f) in given.get(f, ())]
+                places = [f for f in _SHOPIFY_PLACE if attributes.get(f) in given.get(f, ())]
+            changes = {f: anonymized[f] for f in fields}
+            if places:
+                changes["attributes"] = {k: v for k, v in attributes.items() if k not in places}
             changed = {k: {"new": v} for k, v in changes.items() if state.get(k) != v}
             if changed:
                 await emit_event(

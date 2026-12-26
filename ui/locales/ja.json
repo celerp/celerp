@@ -10324,6 +10324,8 @@
   "notice.shopify_data_request.body": "{shop}のお客様がShopifyに自身のデータを請求しました。Celerpに保存されている該当する連絡先：{records}。",
   "notice.shopify_erased.title": "Shopifyストアの連携を解除しました",
   "notice.shopify_erased.body": "Shopifyがこのストアのアプリデータを削除し、ストアの連携が解除されました。すでに取り込んだ記録は帳簿に残ります。",
+  "notice.shopify_privacy_waits.title": "Shopifyのプライバシー要求が保留中です",
+  "notice.shopify_privacy_waits.body": "この会社で連絡先がオフになっているため、Shopifyの顧客からのプライバシー要求が保留中です。Celerpが処理できるよう連絡先をオンにしてください。それまでShopifyの要求は繰り返し届きます。",
   "connectors.shopify_stock_no_variant": "この商品は{service}の商品に連携されていますが、そのバリエーションとは連携されていないため、在庫は送信されませんでした。",
   "connectors.shopify_stock_variant_gone": "この商品に連携された{service}のバリエーションは存在しないため、在庫は送信されませんでした。商品を再連携してください。",
   "connectors.shopify_stock_not_tracked": "{service}ではこの商品のバリエーションの在庫追跡が無効なため、在庫は送信されませんでした。{service}で在庫追跡を有効にしてください。",
