@@ -708,12 +708,16 @@ def _lost_once(executed: list, seen: dict, *, reaches: bool):
     """Shopify's idempotency rule, and the first stock set's answer lost on the way back
     (``reaches``: Shopify ran it) or the request lost on the way there (it did not)."""
     lost: list = []
+    sent: list = []
 
     def wrap(inner):
         once = _executed_once(inner, executed, seen)
 
         def answer(request: httpx.Request) -> httpx.Response:
-            if "inventorySetQuantities" in json.loads(request.content)["query"] and not lost:
+            body = json.loads(request.content)
+            if "inventorySetQuantities" in body["query"]:
+                sent.append(body["variables"]["idempotencyKey"])
+            if "inventorySetQuantities" in body["query"] and not lost:
                 lost.append(json.loads(request.content)["variables"]["idempotencyKey"])
                 if reaches:
                     once(request)
@@ -721,7 +725,7 @@ def _lost_once(executed: list, seen: dict, *, reaches: bool):
                 raise httpx.ConnectError("request lost", request=request)
             return once(request)
         return answer
-    return wrap, lost
+    return wrap, lost, sent
 
 
 @pytest.mark.usefixtures("inside_execution")
@@ -733,7 +737,7 @@ async def test_an_accepted_set_whose_answer_was_lost_is_resent_with_its_key(ctx)
     held: dict = {}
     executed: list = []
     seen: dict = {}
-    wrap, lost = _lost_once(executed, seen, reaches=True)
+    wrap, lost, sent = _lost_once(executed, seen, reaches=True)
     nodes = {_gid("ProductVariant", 11): _variant(11)}
     result = await _push_stock(ctx, book, [], held=held, answer=wrap, stock_nodes=nodes)
     assert result.errors and result.updated == 0
@@ -744,7 +748,7 @@ async def test_an_accepted_set_whose_answer_was_lost_is_resent_with_its_key(ctx)
     held[place] = 9  # a sale in the store
     calls: list = []
     result = await _push_stock(ctx, book, calls, held=held, answer=wrap, stock_nodes=nodes)
-    assert [v["idempotencyKey"] for _, v in _sets_sent(calls)] == [lost[0]]
+    assert sent == [lost[0], lost[0]]
     assert executed == [lost[0]] and held[place] == 9
     assert book.agreed(1) == 10 and book.pending(1) is None
     assert "9" in _conflict(result, 1)
@@ -755,7 +759,7 @@ async def test_a_set_that_never_reached_shopify_is_sent_again_with_its_key(ctx):
     book = _Book(_stock_row(1, 10, variant=11, agreed=7))
     held: dict = {}
     executed: list = []
-    wrap, lost = _lost_once(executed, {}, reaches=False)
+    wrap, lost, sent = _lost_once(executed, {}, reaches=False)
     nodes = {_gid("ProductVariant", 11): _variant(11)}
     result = await _push_stock(ctx, book, [], held=held, answer=wrap, stock_nodes=nodes)
     assert result.errors and executed == [] and book.pending(1)["key"] == lost[0]
@@ -773,14 +777,13 @@ async def test_a_newer_celerp_quantity_follows_the_unresolved_set(ctx):
     book = _Book(_stock_row(1, 10, variant=11, agreed=7))
     held: dict = {}
     executed: list = []
-    wrap, lost = _lost_once(executed, {}, reaches=True)
+    wrap, lost, sent = _lost_once(executed, {}, reaches=True)
     nodes = {_gid("ProductVariant", 11): _variant(11)}
     await _push_stock(ctx, book, [], held=held, answer=wrap, stock_nodes=nodes)
     book.quantity["item:1"] = 12.0
     calls: list = []
     result = await _push_stock(ctx, book, calls, held=held, answer=wrap, stock_nodes=nodes)
-    sent = _sets_sent(calls)
-    assert sent[0][1]["idempotencyKey"] == lost[0]
+    assert sent[:2] == [lost[0], lost[0]] and len(sent) == 3
     assert [(q["changeFromQuantity"], q["quantity"]) for q in _quantities_sent(calls)][-1] == (10, 12)
     assert len(executed) == 2 and len(set(executed)) == 2
     assert result.updated == 1 and book.agreed(1) == 12 and book.pending(1) is None
@@ -887,6 +890,13 @@ async def test_the_stock_agreement_lives_on_the_item_link(connector_session):
     cid = await seed_company(session, "StockAgree")
     await add_item(session, cid, "item:agree", "AG-1", quantity=10, external_links={"shopify": {
         "product_id": "101", "variant_id": "11", "sync_enabled": True}})
+    from celerp.connectors.ownership import lock_connector_key
+    from celerp.events.engine import emit_event
+    await lock_connector_key(session, "shopify")  # as set_item_sync does: the Shopify fence first
+    await emit_event(session, company_id=cid, entity_id="item:agree", entity_type="item",
+                     event_type="shop.sync.enabled", data={}, actor_id=None, location_id=None, source="api",
+                     idempotency_key="sync-agree", metadata_={})
+    await session.commit()  # a person turning on the item's sync is its own request
     await connect(session, cid, "shopify", {"products": "off", "stock": "outbound", "orders": "off",
                                             "customers": "off"}, first_sync="completed")
     await session.execute(update(ConnectorFirstSync).where(ConnectorFirstSync.company_id == str(cid))

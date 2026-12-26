@@ -1486,6 +1486,7 @@ async def start_first_sync(
     first_sync.match = payload.match
     first_sync.preview_version = preview.version
     first_sync.reviewed = preview.reviewed
+    first_sync.reviewed_stock = preview.reviewed_stock
     first_sync.watermark = now
     first_sync.started_by = str(user.id)
     first_sync.started_at = now

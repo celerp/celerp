@@ -331,6 +331,17 @@ async def record_link_push(ctx, platform: str, item: dict, link: dict, updates: 
         await session.commit()
 
 
+async def first_sync_reviewed_stock(company_id: str, platform: str) -> dict:
+    """The store stock figure per item the person reviewed on the connection's first sync
+    (ConnectorFirstSync.reviewed_stock); empty when none was reviewed."""
+    from celerp.db import SessionLocal as AsyncSessionLocal
+    from celerp.models.connector_first_sync import ConnectorFirstSync
+
+    async with AsyncSessionLocal() as session:
+        row = await session.get(ConnectorFirstSync, (str(company_id), platform))
+        return dict(row.reviewed_stock or {}) if row is not None else {}
+
+
 async def list_unsynced_invoices(company_id: str, platform: str) -> list:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.list_unsynced_invoices(company_id, platform=platform)

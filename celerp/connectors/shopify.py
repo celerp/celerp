@@ -410,23 +410,24 @@ class ShopifyConnector(ConnectorBase):
         locations Shopify stocks it at and the quantity available there. Celerp holds one
         quantity per item, so the quantity is set only where Shopify tracks the item at
         exactly one location; any other item is skipped and named in the attention list
-        with its reason. The set is compare-and-set against the quantity just read (the
-        Admin API 2026-10 contract of inventorySetQuantities, see _set_stock)."""
+        with its reason. Whether a quantity is sent is decided per variant by _stock_step:
+        never over a store movement Celerp has not counted."""
         result = SyncResult(entity=SyncEntity.INVENTORY, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
         attention: list[dict] = []
 
         try:
             items = await _upsert.list_items_with_external_id(ctx.company_id, platform="shopify")
+            reviewed = await _upsert.first_sync_reviewed_stock(ctx.company_id, "shopify")
         except Exception as exc:
             result.errors = [stored_line(exc, self.name, "Failed to load inventory")]
             result.attention = attention
             return result
 
-        def skip(item: dict, reason: str) -> None:
+        def skip(item: dict, reason: str, **figures) -> None:
             result.skipped += 1
             attention.append({"id": str(item.get("entity_id") or ""), "label": item.get("name") or item.get("sku") or "",
-                              "kind": "stock", "reason": t(reason, service=self.display_name)})
+                              "kind": "stock", "reason": t(reason, service=self.display_name, **figures)})
 
         linked: list[dict] = []
         for item in items:
@@ -448,15 +449,15 @@ class ShopifyConnector(ConnectorBase):
                 for place, item in enumerate(batch):
                     try:
                         target, reason = _stock_target(nodes[place] if place < len(nodes) else None)
-                        if not reason:
-                            reason = await self._set_stock(ctx, client, item, target)
+                        outcome = (reason, {}) if reason else await self._stock_step(
+                            ctx, client, item, target, reviewed.get(str(item.get("entity_id"))))
                     except Exception as exc:
                         errors.append(stored_line(exc, self.name, f"Item {item.get('sku')}"))
                         continue
-                    if reason:
-                        skip(item, reason)
-                    else:
+                    if outcome == _STOCK_SET:
                         result.updated += 1
+                    elif outcome:
+                        skip(item, outcome[0], **outcome[1])
 
         result.errors = errors or None
         result.attention = attention
@@ -466,37 +467,96 @@ class ShopifyConnector(ConnectorBase):
         )
         return result
 
-    async def _set_stock(self, ctx: ConnectorContext, client: RateLimitedClient, item: dict,
-                         target: tuple[str, str, int]) -> str | None:
-        """Set one item's quantity at its one location, compare-and-set against the
-        quantity read there (changeFromQuantity). Each set is minted its own @idempotent key
-        when it is decided: Shopify runs a set once per key, so a resend of that request (a
-        throttled answer, a token fetched again) is run once, and a later set with the same
-        numbers is a new set Shopify runs. A store quantity that moved since the read (a
-        sale) is read again once and set again once; a second move is never overwritten:
-        the i18n key of the stock conflict is returned for the attention list. A refusal of
-        any other kind raises with Shopify's words."""
-        quantity = int(item.get("quantity", 0))
-        for attempt in range(2):
-            inventory_item, location, available = target
-            data = await self._graphql(ctx, client, _SET_QUANTITIES, {
-                "input": {"name": "available", "reason": "correction", "quantities": [{
-                    "inventoryItemId": inventory_item, "locationId": location,
-                    "quantity": quantity, "changeFromQuantity": available}]},
-                "idempotencyKey": uuid.uuid4().hex})
-            errors = (data["inventorySetQuantities"] or {}).get("userErrors") or []
-            if not errors:
-                return None
-            if attempt or any(e.get("code") != _STALE for e in errors):
-                break
-            nodes = (await self._graphql(ctx, client, _STOCK_TARGETS, {
-                "ids": [_gid("ProductVariant", item["shopify_variant_id"])]})).get("nodes") or [None]
-            target, reason = _stock_target(nodes[0])
+    async def _stock_step(self, ctx: ConnectorContext, client: RateLimitedClient, item: dict,
+                          target: tuple[str, str, int], reviewed) -> str | tuple[str, dict] | None:
+        """One linked variant's stock, decided from three figures at its one location:
+        Celerp's quantity, the store's (read now) and the one both last held there (the
+        link's stock_agreed). Celerp's quantity is set only as a change from the agreed
+        figure while the store still holds it; for a link without one, the store figure the
+        person reviewed on the first sync (``reviewed``) stands in. The same figure on both
+        sides is an agreement and sends nothing. Any other store figure is a movement
+        Celerp has not counted (a sale, a return, a count in Shopify): it is never
+        overwritten, the variant waits with both figures, and no later read releases it,
+        only the two figures agreeing again. A set waits on the link with its key before it
+        is sent (stock_pending), and the next run sends that same request first, so a set
+        whose answer was lost runs once and advances nothing until Shopify has answered it.
+        A quantity Shopify cannot hold (not whole, or past its limit) is never truncated.
+        Returns _STOCK_SET, None when nothing was to be sent, or the i18n key the variant
+        waits with and its figures."""
+        link = item.get("external_link") or {}
+        celerp = item.get("quantity") or 0
+        if not float(celerp).is_integer() or abs(celerp) > _STOCK_LIMIT:
+            return _stock_conflict(None, _figure(celerp))
+        celerp = int(celerp)
+        inventory_item, location, store = target
+        binding = _binding(inventory_item, location)
+        pending = link.get("stock_pending")
+        if pending and _at(pending, binding):
+            settled = await self._settle_stock(ctx, client, item, link, pending)
+            target, reason = await self._read_stock(ctx, client, item)
             if reason:
-                return reason
+                return reason, {}
+            outcome = await self._stock_step(ctx, client, item, target, reviewed)
+            return _STOCK_SET if settled and outcome is None else outcome
+        if pending:  # set at a location the variant is no longer stocked at
+            await self._record_stock(ctx, item, link, {"stock_pending": None})
+        agreed = link.get("stock_agreed") or {}
+        agreed = agreed.get("available") if _at(agreed, binding) else None
+        if store == celerp:
+            if agreed != celerp:
+                await self._record_stock(ctx, item, link, {"stock_agreed": _agreement(binding, celerp)})
+            return None
+        if agreed is None and reviewed is not None and float(reviewed) == store:
+            agreed = store
+        if agreed != store:
+            return _stock_conflict(store, celerp)
+        intent = {"key": uuid.uuid4().hex, **binding, "from": store, "to": celerp}
+        await self._record_stock(ctx, item, link, {"stock_pending": intent})
+        if await self._settle_stock(ctx, client, item, link, intent):
+            return _STOCK_SET
+        target, reason = await self._read_stock(ctx, client, item)
+        if reason:
+            return reason, {}
+        if target[2] == celerp and _at(binding, _binding(target[0], target[1])):
+            await self._record_stock(ctx, item, link, {"stock_agreed": _agreement(binding, celerp)})
+            return None
+        return _stock_conflict(target[2], celerp)
+
+    async def _settle_stock(self, ctx: ConnectorContext, client: RateLimitedClient, item: dict, link: dict,
+                            intent: dict) -> bool:
+        """Send one set as it waits on the link: its own @idempotent key, compare-and-set
+        from its figure (changeFromQuantity), so Shopify runs it once however often it is
+        sent. Once Shopify answered, the set no longer waits, and a set it ran is the new
+        agreement. True when Shopify set it; False when the store figure had moved
+        (CHANGE_FROM_QUANTITY_STALE); a refusal of any other kind raises with Shopify's
+        words. A request with no answer raises and leaves the set waiting."""
+        data = await self._graphql(ctx, client, _SET_QUANTITIES, {
+            "input": {"name": "available", "reason": "correction", "quantities": [{
+                "inventoryItemId": intent["inventory_item"], "locationId": intent["location"],
+                "quantity": intent["to"], "changeFromQuantity": intent["from"]}]},
+            "idempotencyKey": intent["key"]})
+        errors = (data["inventorySetQuantities"] or {}).get("userErrors") or []
+        if not errors:
+            await self._record_stock(ctx, item, link, {"stock_pending": None, "stock_agreed": _agreement(
+                _binding(intent["inventory_item"], intent["location"]), intent["to"])})
+            return True
+        await self._record_stock(ctx, item, link, {"stock_pending": None})
         if all(e.get("code") == _STALE for e in errors):
-            return "connectors.shopify_stock_conflict"
+            return False
         raise ValueError(_user_errors(data["inventorySetQuantities"]))
+
+    async def _read_stock(self, ctx: ConnectorContext, client: RateLimitedClient,
+                          item: dict) -> tuple[tuple[str, str, int] | None, str | None]:
+        nodes = (await self._graphql(ctx, client, _STOCK_TARGETS, {
+            "ids": [_gid("ProductVariant", item["shopify_variant_id"])]})).get("nodes") or [None]
+        return _stock_target(nodes[0])
+
+    @needs_modules("celerp-inventory")
+    async def _record_stock(self, ctx: ConnectorContext, item: dict, link: dict, updates: dict) -> None:
+        """Store stock state on the item's link (refused when the link moved to another
+        variant meanwhile), and keep this run's copy of the link in step with it."""
+        await _upsert.record_link_push(ctx, "shopify", item, link, updates)
+        link.update(updates)
 
     # -- Outbound: Products push -----------------------------------------------
 
@@ -752,6 +812,34 @@ def _stock_target(variant: dict | None) -> tuple[tuple[str, str, int] | None, st
     return (inventory["id"], levels[0]["stockedAt"]["id"], int(available[0])), None
 
 
+def _at(state: dict, binding: dict) -> bool:
+    """Whether stock state on a link is at this inventory item and location."""
+    return all(state.get(key) == value for key, value in binding.items())
+
+
+def _binding(inventory_item: str, location: str) -> dict:
+    """Where a variant's stock is held in Shopify: its inventory item at one location."""
+    return {"inventory_item": inventory_item, "location": location}
+
+
+def _agreement(binding: dict, available: int) -> dict:
+    """The link's stock_agreed: the quantity both sides last held at that binding."""
+    return {**binding, "available": available}
+
+
+def _stock_conflict(store, celerp) -> tuple[str, dict]:
+    """The i18n key and figures a variant waits with: Celerp's quantity Shopify cannot hold
+    (``store`` None), or a store figure Celerp has not counted."""
+    if store is None:
+        return "connectors.shopify_stock_fractional", {"celerp": celerp}
+    return "connectors.shopify_stock_conflict", {"store": store, "celerp": celerp}
+
+
+def _figure(quantity) -> str:
+    """A quantity as the merchant reads it: whole numbers without a decimal point."""
+    return str(int(quantity)) if float(quantity).is_integer() else f"{float(quantity):g}"
+
+
 def _tail(gid) -> int:
     """The numeric id at the end of a Shopify global id."""
     return int(str(gid).rsplit("/", 1)[-1])
@@ -918,6 +1006,8 @@ _SET_QUANTITIES = """mutation($input: InventorySetQuantitiesInput!, $idempotency
     inventoryAdjustmentGroup { id } userErrors { code field message } }
 }"""
 _STALE = "CHANGE_FROM_QUANTITY_STALE"
+_STOCK_SET = "set"  # _stock_step's outcome when Shopify set the quantity
+_STOCK_LIMIT = 1_000_000_000  # the largest quantity Shopify holds at a location
 _PRODUCT_UPDATE = """mutation($product: ProductUpdateInput!) {
   productUpdate(product: $product) { product { id } userErrors { field message } }
 }"""
