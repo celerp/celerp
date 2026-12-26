@@ -23,19 +23,16 @@ down_revision = "v3q7c9s1o2p4"
 branch_labels = None
 depends_on = None
 
-_TABLE = "connector_first_syncs"
-_COLUMN = "reviewed_stock"
-
-
 def _has_column() -> bool:
-    return _COLUMN in {c["name"] for c in sa.inspect(op.get_bind()).get_columns(_TABLE)}
+    columns = sa.inspect(op.get_bind()).get_columns("connector_first_syncs")
+    return any(c["name"] == "reviewed_stock" for c in columns)
 
 
 def upgrade() -> None:
     if not _has_column():
-        op.add_column(_TABLE, sa.Column(_COLUMN, sa.JSON(), nullable=True))
+        op.add_column("connector_first_syncs", sa.Column("reviewed_stock", sa.JSON(), nullable=True))
 
 
 def downgrade() -> None:
     if _has_column():
-        op.drop_column(_TABLE, _COLUMN)
+        op.drop_column("connector_first_syncs", "reviewed_stock")
