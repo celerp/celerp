@@ -186,15 +186,91 @@ async def test_the_agreed_figure_moves_with_the_draw_so_the_next_push_holds_noth
     assert [(s["from"], s["to"]) for s in sets] == [(3, 5)]
 
 
-async def test_an_order_the_first_sync_imports_draws_nothing(db):
-    """The first sync takes the store's figures as they stand, which already count every
-    order placed before it, so the orders it imports never draw stock again."""
+async def test_an_order_placed_before_the_link_read_the_store_draws_nothing(db):
+    """The store's figures a link was made with already count every order placed before they
+    were read, so such an order, from the first sync or a later one, never draws stock again."""
+    from celerp_inventory.services import set_external_link_state
+
     cid, root = await _linked_variant(db, on_hand=5)
-    assert await _import(cid, _order(), SimpleNamespace(operation="first-sync-1")) == []
+    await set_external_link_state(db, cid, root, "shopify", link_updates={
+        "stock_read_at": datetime.now(timezone.utc).isoformat()}, source="connector")
+    await db.commit()
+    assert await _import(cid, _order(created_at="2020-01-01T00:00:00Z"),
+                         SimpleNamespace(operation="first-sync-1")) == []
     assert await _held(db, cid) == 0
     # A later refund of such an order gives back nothing it never took.
-    assert await _import(cid, _order(refunds=[_restocked("return")], financial_status="refunded")) == []
+    assert await _import(cid, _order(created_at="2020-01-01T00:00:00Z", refunds=[_restocked("return")],
+                                     financial_status="refunded")) == []
     assert await _sellable(db, cid, root) == 5
+
+
+async def _pulled_variant(session, available: int, first_sync=None) -> tuple:
+    """A company whose product sync read Shopify variant 7011 with ``available`` units, so the
+    product was created holding the store's figure as it was read, and the time of the read."""
+    from unittest.mock import AsyncMock, patch
+
+    import httpx
+    import respx
+
+    from celerp.connectors.base import ConnectorContext
+    from celerp.connectors.shopify import ShopifyConnector
+    from celerp.models.projections import Projection
+    from connector_test_support import shopify_from_rest, shopify_graphql_url
+
+    cid = await seed_company(session, "ShopPull")
+    ctx = ConnectorContext(company_id=str(cid), access_token="shpat_x", store_handle="pull-store.myshopify.com")
+    before = datetime.now(timezone.utc)
+    with respx.mock(assert_all_called=False) as mock, \
+            patch("celerp.connectors.shopify.pull_store_files", new_callable=AsyncMock):
+        mock.post(shopify_graphql_url("pull-store")).mock(side_effect=shopify_from_rest(httpx.Response(
+            200, json={"products": [{"id": 701, "title": "Tee", "variants": [
+                {"id": 7011, "sku": "TEE-S", "title": "Default Title", "price": "10.00",
+                 "inventory_quantity": available, "inventory_management": "shopify"}]}]})))
+        result = await ShopifyConnector().sync_products(ctx, first_sync=first_sync)
+    assert result.created == 1, result
+    session.expire_all()
+    [root] = (await session.execute(select(Projection.entity_id).where(
+        Projection.company_id == cid, Projection.entity_type == "item"))).scalars().all()
+    return cid, root, before
+
+
+def _at(when: datetime, seconds: int) -> str:
+    from datetime import timedelta
+    return (when + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+
+async def test_incremental_new_product_with_open_order_counts_sale_once(db):
+    """Shopify's available figure already leaves out the units its open orders hold, so a
+    product a later sync creates from that figure is not drawn again by an order placed before
+    the read; an order placed after it draws."""
+    cid, root, read = await _pulled_variant(db, 8)
+    assert await _sellable(db, cid, root) == 8
+    assert await _import(cid, _order(financial_status="pending", created_at=_at(read, -3600))) == []
+    assert await _held(db, cid) == 0
+    assert await _sellable(db, cid, root) == 8
+    later = {**_order(created_at=_at(read, 3600)), "id": 6002, "name": "#2002"}
+    later["line_items"] = [{**later["line_items"][0], "id": "gid://shopify/LineItem/62"}]
+    assert await _import(cid, later) == []
+    assert await _sellable(db, cid, root) == 6
+
+
+async def test_first_sync_order_after_product_read_draws_stock(db):
+    """An order placed after the first sync read the store's figure is not in that figure:
+    it draws its goods like any later order."""
+    first = SimpleNamespace(operation="first-sync-1", reviewed={}, choices={})
+    cid, root, read = await _pulled_variant(db, 10, first_sync=None)
+    assert await _import(cid, _order(created_at=_at(read, 3600)), first) == []
+    assert (await _doc_state(db, cid)).get("shopify_stock_draw") is True
+    assert await _held(db, cid) == 2
+    assert await _sellable(db, cid, root) == 8
+
+
+async def _doc_state(session, cid) -> dict:
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    doc = await session.get(Projection, {"company_id": cid, "entity_id": DOC})
+    return dict(doc.state or {})
 
 
 async def test_the_order_record_names_each_lines_variant_and_what_refunds_restocked():

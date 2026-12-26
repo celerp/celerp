@@ -20,7 +20,7 @@ import asyncio
 import logging
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
@@ -234,6 +234,9 @@ class ShopifyConnector(ConnectorBase):
         if first_sync is not None:
             since = None
 
+        # Taken before the read, so an order placed while it runs draws rather than being
+        # taken as counted in the figures read (an order counted twice is not shown).
+        read_at = datetime.now(timezone.utc).isoformat()
         try:
             products = await self._store_products(ctx, since)
         except (httpx.HTTPStatusError, ValueError) as exc:
@@ -252,6 +255,7 @@ class ShopifyConnector(ConnectorBase):
                 sale_price=remote.price,
                 quantity=float(remote.extra["inventory_quantity"] or 0),
                 seed_quantity=remote.extra["inventory_management"] == "shopify",
+                read_at=read_at,
             )
             if entity_id is None:
                 continue

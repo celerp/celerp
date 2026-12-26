@@ -1424,6 +1424,7 @@ async def upsert_external_product(
     sale_price: float | None = None,
     quantity: float | None = None,
     seed_quantity: bool = False,
+    read_at: str | None = None,
     link_fields: dict | None = None,
     inventory_type: str | None = None,
     sell_by: str | None = None,
@@ -1444,7 +1445,9 @@ async def upsert_external_product(
     books a created item's opening stock (a first sync's import batch).
     ``expected_entity`` is the item a reviewed preview showed the product resolving to
     (None: created); when the product now resolves otherwise nothing is written
-    ("unreviewed")."""
+    ("unreviewed"). ``read_at`` is when the store's figures this call carries were read: a
+    link this call makes records it (``stock_read_at``), the moment from which the store's
+    orders draw the item's stock, since the store's figure counts every order placed before."""
     from celerp.connectors.product_links import external_link_for_state, link_takes_store_changes, variant_key
     from celerp.db import SessionLocal as AsyncSessionLocal
     from celerp.services.field_fingerprints import LINK_KEY, fingerprint
@@ -1511,6 +1514,8 @@ async def upsert_external_product(
         }
         if variation_id:
             incoming_link[variant_key(platform)] = variation_id
+        if read_at is not None and not selected_by_identity:
+            incoming_link["stock_read_at"] = read_at
         remote_fields: dict = {"sku": sku, "name": name}
         if description is not None:
             remote_fields["description"] = description
