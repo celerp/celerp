@@ -312,6 +312,22 @@ async def test_a_data_request_is_a_download_of_what_is_held_and_its_notice_names
     assert len(await _requests(real_engine, store_owner.cid)) == 2
 
 
+async def test_data_request_naming_an_imported_order_notifies_its_company(store_owner, real_engine):
+    """A company that imports the store's orders but not its customers still holds the orders a
+    data request names: it is told, and its download holds those orders."""
+    from celerp.connectors.upsert import upsert_order_from_shopify
+
+    await connected(store_owner.cid, "shopify", {"orders": "inbound"})
+    await upsert_order_from_shopify(store_owner.cid, ORDER)
+
+    acks = await _deliver("customers/data_request", {"customer": {"id": 7001}, "orders_requested": [5001],
+                                                     "data_request": {"id": 9021}})
+    assert len(acks) == 1
+    [link] = await _requests(real_engine, store_owner.cid)
+    assert "order=5001" in link
+    assert "#1001" in await _export(store_owner, link)
+
+
 async def test_a_customer_request_naming_only_an_email_is_matched_by_the_email(store_owner, real_engine):
     """The cloud sends a customer's id or email: a request with the email alone reaches the
     contacts imported with that email, in any letter case, and leaves another customer's be."""

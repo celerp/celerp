@@ -3,7 +3,8 @@
 """Shopify's privacy requests, delivered by Celerp Connect as ``shopify.compliance``.
 
 A customer request names the customer by Shopify id or, failing that, by email. It applies
-to every company holding a contact imported for the customer, whether or not it is linked
+to every company holding a contact imported for the customer (a data request also to every
+company holding an imported order it names), whether or not it is linked
 to Shopify now (Shopify ids are unique across stores, so the imported record proves the
 store; an email is not, so a request naming only an email applies to the contacts imported
 from the requesting store). customers/data_request tells the company, naming no one, that the store's customer
@@ -54,23 +55,32 @@ async def _holding(named) -> dict[str, list[str]]:
     return {cid: sorted(ids) for cid, ids in sorted(held.items())}
 
 
-async def _holding_companies(customer: dict, shop: str) -> dict[str, list[str]]:
+async def _holding_companies(customer: dict, shop: str, orders=()) -> dict[str, list[str]]:
     """By company, the Shopify ids of the customers a request names that the company holds a
     contact imported for (_holding): the request's customer id (unique across stores), or when
     it gives none, every customer imported from the requesting ``shop`` with its email in any
     letter case. An email is not unique across stores, so a contact imported from another
     store, or with no store recorded (an import from before stores were recorded, recorded at
-    its next customer pull), is not the requesting store's customer."""
+    its next customer pull), is not the requesting store's customer. A company holding an
+    imported order among ``orders`` (Shopify order ids are unique across stores) holds data for
+    the request too, with no contact when it imported none."""
+    from celerp.db import SessionLocal
     from celerp.models.projections import Projection
     key = _import_key()
+    held: dict[str, list[str]] = {}
     if customer.get("id") is not None:
-        return await _holding(key == customer_key(customer["id"]))
-    if str(customer.get("email") or "").strip():
-        return await _holding(sa.and_(
+        held = await _holding(key == customer_key(customer["id"]))
+    elif str(customer.get("email") or "").strip():
+        held = await _holding(sa.and_(
             key.startswith(customer_key(""), autoescape=True),
             Projection.state[("attributes", SHOPIFY_STORE)].as_string() == shop_key(shop),
             sa.func.lower(Projection.state["email"].as_string()) == customer["email"].strip().lower()))
-    return {}
+    if orders:
+        async with SessionLocal() as session:
+            for cid in (await session.scalars(sa.select(Projection.company_id).distinct().where(
+                    key.in_([order_key(o) for o in orders])))).all():
+                held.setdefault(str(cid), [])
+    return dict(sorted(held.items()))
 
 
 # The Shopify customers erased on this installation, by id alone, held in the installation's
@@ -234,13 +244,14 @@ async def receive_compliance(payload: dict) -> bool:
     if topic in CUSTOMER_TOPICS:
         done = True
         request = (data.get("data_request") or {}).get("id") or "--"
-        for company_id, customers in (await _holding_companies(customer, shop)).items():
+        orders = (data.get("orders_requested") or []) if topic == "customers/data_request" else []
+        for company_id, customers in (await _holding_companies(customer, shop, orders)).items():
             try:
                 if topic == "customers/data_request":
                     for held in customers:
                         await upsert.shopify_customer_contacts(company_id, held)
                     await _tell(company_id, "notice.shopify_data_request", {"shop": shop, "request": request},
-                                _export_link(customers, data.get("orders_requested") or []))
+                                _export_link(customers, orders))
                 else:
                     from celerp.db import SessionLocal
                     async with SessionLocal() as session:
