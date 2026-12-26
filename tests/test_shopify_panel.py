@@ -116,3 +116,43 @@ async def test_a_refused_link_keeps_the_panel_to_try_again(store_owner, status, 
     assert words.replace("'", "&#x27;") in r.text or words in r.text
     assert 'name="code"' in r.text and 'name="shop"' in r.text
     assert r.text.count('id="shopify-panel"') == 1
+
+
+async def _shopify_rows(real_engine, cid: str):
+    import sqlalchemy as sa
+    from celerp.models.connector_config import ConnectorConfig
+    from celerp.models.connector_first_sync import ConnectorFirstSync
+    from migration_support import maker
+
+    async with maker(real_engine)() as s:
+        config = (await s.scalars(sa.select(ConnectorConfig).where(
+            ConnectorConfig.company_id == cid, ConnectorConfig.connector == "shopify"))).one_or_none()
+        first = (await s.scalars(sa.select(ConnectorFirstSync).where(
+            ConnectorFirstSync.company_id == cid, ConnectorFirstSync.connector == "shopify"))).one_or_none()
+    return config, first
+
+
+async def test_a_store_linked_by_code_can_start_its_first_import(store_owner, real_engine):
+    """A company with no Shopify connection links a store with the code its Shopify app
+    showed: the company now owns the Shopify connection here, with its first sync waiting
+    for the person to review it, so importing can start from the panel."""
+    with respx.mock(assert_all_called=False) as mock:
+        await _page(store_owner, mock, _link_state())
+        mock.post(f"{_relay()}/shopify/link/redeem").mock(return_value=httpx.Response(200, json=_linked()))
+        mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=_linked()))
+        r = await store_owner.ui.post(f"{PAGE}/link", data={"code": CODE})
+    assert r.status_code == 200, r.text
+    config, first = await _shopify_rows(real_engine, store_owner.cid)
+    assert config is not None
+    assert first is not None and first.state == "pending"
+
+
+async def test_a_refused_code_connects_nothing(store_owner, real_engine):
+    """A code Celerp Connect refuses leaves the company with no Shopify connection."""
+    with respx.mock(assert_all_called=False) as mock:
+        await _page(store_owner, mock, _link_state())
+        mock.post(f"{_relay()}/shopify/link/redeem").mock(
+            return_value=httpx.Response(400, json={"detail": BAD_CODE}))
+        r = await store_owner.ui.post(f"{PAGE}/link", data={"code": CODE})
+    assert r.status_code == 200, r.text
+    assert await _shopify_rows(real_engine, store_owner.cid) == (None, None)
