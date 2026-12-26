@@ -3806,6 +3806,7 @@
   "connectors.attention_imported_as": "Imported as {number}.",
   "connectors.attention_awaits_issue": "It arrived as a draft, because invoices here are issued under a tax authority obligation. Open it and use Issue.",
   "connectors.attention_changed_before_issue": "It was refunded, cancelled or edited in {service} before its invoice was issued, or its amounts there do not add up to the sale, so it stays a draft. Open it, check it against the order in {service}, then use Issue.",
+  "connectors.attention_stock_short": "The order is imported, but Celerp could not set its goods aside: {lines}. Add the missing stock, or for a line Shopify restocked in part, set the invoice's stock as it should be. The next sync tries again.",
   "connectors.attention_issued_elsewhere": "It was already issued in {platform}, so it is not issued again here. Open it and use Record as reported if the tax authority already has it, or Report to tax authority to send it. It keeps its number and date.",
   "connectors.attention_issued_refund": "It was refunded in {service} after its invoice was issued. The issued invoice stays as it is. Open it and create a credit memo for the refund, then select Mark reconciled.",
   "connectors.attention_issued_changed": "It changed in {service} after its invoice was issued. The issued invoice stays as it is. Open it and correct it with a credit memo, then select Mark reconciled.",

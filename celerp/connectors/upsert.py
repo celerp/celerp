@@ -134,6 +134,11 @@ async def upsert_order_from_shopify(company_id: str, order: dict, first_sync=Non
     return await docs_svc.upsert_order_from_shopify(company_id, order, operation=_operation(first_sync))
 
 
+async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.draw_shopify_order_stock(company_id, order_id)
+
+
 async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, first_sync=None) -> str:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.upsert_invoice_from_quickbooks(company_id, invoice, operation=_operation(first_sync))

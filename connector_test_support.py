@@ -271,8 +271,16 @@ def _gql_order(o: dict) -> dict:
         "displayFinancialStatus": (o["financial_status"].upper() if o.get("financial_status") else None),
         "currencyCode": o.get("currency"), "createdAt": o.get("created_at"),
         "totalPriceSet": _money(o.get("total_price")),
-        "lineItems": _page([{"title": li.get("title"), "quantity": li.get("quantity"),
+        "lineItems": _page([{"id": li.get("id"), "title": li.get("title"), "quantity": li.get("quantity"),
+                             "sku": li.get("sku"),
+                             "variant": ({"legacyResourceId": str(li["variant_id"]),
+                                          "product": {"legacyResourceId": str(li.get("product_id"))}}
+                                         if li.get("variant_id") else None),
                              "originalUnitPriceSet": _money(li.get("price"))} for li in o.get("line_items") or []]),
+        "refunds": [{"legacyResourceId": str(r["id"]), "refundLineItems": {"nodes": [
+            {"quantity": rl.get("quantity"), "restockType": (rl.get("restock_type") or "").upper(),
+             "lineItem": {"id": rl.get("line_item_id")}} for rl in r.get("refund_line_items") or []]}}
+            for r in o.get("refunds") or []],
         "shippingLines": _page([{"title": sl.get("title"), "discountedPriceSet": _money(sl.get("discounted_price"))}
                                 for sl in o.get("shipping_lines") or []]),
     }

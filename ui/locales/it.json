@@ -3739,6 +3739,7 @@
   "connectors.attention_imported_as": "Importato come {number}.",
   "connectors.attention_awaits_issue": "È arrivata come bozza, perché qui le fatture sono emesse in base a un obbligo verso l'autorità fiscale. Aprila e usa Emetti.",
   "connectors.attention_changed_before_issue": "È stata rimborsata, annullata o modificata in {service} prima dell'emissione della fattura, oppure i suoi importi lì non corrispondono alla vendita, quindi resta una bozza. Aprila, verificala rispetto all'ordine in {service}, poi usa Emetti.",
+  "connectors.attention_stock_short": "L'ordine è stato importato, ma Celerp non è riuscito a mettere da parte la sua merce: {lines}. Aggiungi lo stock mancante oppure, per una riga che Shopify ha rimesso in magazzino solo in parte, imposta lo stock della fattura come dovrebbe essere. La prossima sincronizzazione riproverà.",
   "connectors.attention_issued_elsewhere": "È già stata emessa in {platform}, quindi qui non viene emessa di nuovo. Aprila e usa Registra come dichiarata se l'autorità fiscale la ha già, oppure Dichiara all'autorità fiscale per inviarla. Mantiene numero e data.",
   "connectors.attention_issued_refund": "È stato rimborsato in {service} dopo l'emissione della fattura. La fattura emessa resta com'è. Aprila, crea una nota di credito per il rimborso, poi seleziona Segna come riconciliato.",
   "connectors.attention_issued_changed": "È cambiato in {service} dopo l'emissione della fattura. La fattura emessa resta com'è. Aprila, correggila con una nota di credito, poi seleziona Segna come riconciliato.",

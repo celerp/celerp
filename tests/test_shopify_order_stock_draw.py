@@ -104,14 +104,19 @@ async def test_a_paid_order_draws_its_lines_once(db):
 async def test_importing_the_same_order_again_draws_nothing_more(db):
     from celerp.models.ledger import LedgerEntry
 
+    async def stock_events() -> int:
+        db.expire_all()
+        return len((await db.execute(select(LedgerEntry.id).where(
+            LedgerEntry.company_id == cid, LedgerEntry.entity_type == "item"))).all())
+
     cid, root = await _linked_variant(db, on_hand=5)
     await _import(cid, _order())
-    db.expire_all()
-    events = len((await db.execute(select(LedgerEntry.id).where(LedgerEntry.company_id == cid))).all())
+    events = await stock_events()
     for _ in range(2):
         assert await _import(cid, _order()) == []
-    db.expire_all()
-    assert len((await db.execute(select(LedgerEntry.id).where(LedgerEntry.company_id == cid))).all()) == events
+    assert await stock_events() == events
+    # The order as it stands now is the record: a third import of it changes nothing at all.
+    assert await u.upsert_order_from_shopify(str(cid), _order()) == "noop"
     assert await _held(db, cid) == 2
     assert await _sellable(db, cid, root) == 3
 
@@ -241,7 +246,8 @@ async def test_sync_lists_an_order_whose_stock_could_not_be_drawn_and_retries_it
     monkeypatch.setattr("celerp.connectors.upsert.draw_shopify_order_stock", draw)
     monkeypatch.setattr("celerp.connectors.upsert.invoices_awaiting_issue", none)
     node = {"id": "gid://shopify/Order/6001", "legacyResourceId": "6001", "name": "#2001",
-            "lineItems": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+            "lineItems": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}},
+            "shippingLines": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}
 
     def store(nodes):
         return httpx.Response(200, json={"data": {"orders": {

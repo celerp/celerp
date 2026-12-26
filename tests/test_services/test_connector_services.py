@@ -28,6 +28,7 @@ def _mock_session_ctx():
     """A context-manager-shaped mock for SessionLocal() with an async commit."""
     sess = MagicMock()
     sess.commit = AsyncMock()
+    sess.get = AsyncMock(return_value=None)  # nothing was imported under the key before
     cm = MagicMock()
     cm.__aenter__ = AsyncMock(return_value=sess)
     cm.__aexit__ = AsyncMock(return_value=False)
@@ -229,6 +230,10 @@ class TestUpsertContactFromShopify:
 
 # ── docs ──────────────────────────────────────────────────────────────────────
 
+# A company id as the sync passes it: the order's earlier import is looked up under it.
+_COMPANY = "00000000-0000-0000-0000-00000000c001"
+
+
 class TestUpsertOrderFromShopify:
     @pytest.mark.asyncio
     async def test_creates_paid_order_as_closed(self):
@@ -243,7 +248,7 @@ class TestUpsertOrderFromShopify:
         }
 
         with _patch_upsert("created") as captured:
-            result = await upsert_order_from_shopify("company-1", order)
+            result = await upsert_order_from_shopify(_COMPANY, order)
 
         assert result == "created"
         assert captured["data"]["status"] == "closed"
@@ -262,7 +267,7 @@ class TestUpsertOrderFromShopify:
         }
 
         with _patch_upsert("created") as captured:
-            result = await upsert_order_from_shopify("company-1", order)
+            result = await upsert_order_from_shopify(_COMPANY, order)
 
         assert result == "created"
         assert captured["data"]["status"] == "open"
@@ -275,7 +280,7 @@ class TestUpsertOrderFromShopify:
         order = {"id": 9999, "name": "#9999", "financial_status": "paid", "total_price": "0", "line_items": []}
 
         with _patch_upsert("noop"):
-            result = await upsert_order_from_shopify("company-1", order)
+            result = await upsert_order_from_shopify(_COMPANY, order)
 
         assert result == "noop"
 
@@ -289,7 +294,7 @@ class TestUpsertOrderFromShopify:
                  "total_price": "", "line_items": []}
 
         with _patch_upsert("created") as captured:
-            result = await upsert_order_from_shopify("company-1", order)
+            result = await upsert_order_from_shopify(_COMPANY, order)
 
         assert result == "created"
         assert captured["data"]["total"] == 0.0
@@ -310,7 +315,7 @@ class TestUpsertOrderFromShopify:
         }
 
         with _patch_upsert("created") as captured:
-            await upsert_order_from_shopify("company-1", order)
+            await upsert_order_from_shopify(_COMPANY, order)
 
         items = captured["data"]["line_items"]
         assert len(items) == 2

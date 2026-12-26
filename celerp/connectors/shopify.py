@@ -45,7 +45,7 @@ from celerp.connectors.base import (
     follow_pages,
 )
 import celerp.connectors.upsert as _upsert
-from celerp.accounting_roles import Refused
+from celerp.accounting_roles import Refused, catalog_refusal
 from ui.i18n import t
 from celerp.modules.boundary import needs_modules
 from celerp.services.money import to_float
@@ -346,25 +346,46 @@ class ShopifyConnector(ConnectorBase):
         refused: dict[str, Any] = {}
         pending: dict[str, dict] = {}
         processed: set[str] = set()
+        stock: dict[str, dict] = {}
+
+        async def draw(record_id: str, label: str) -> None:
+            # The order's goods leave Celerp's stock; what cannot waits on the attention list,
+            # and a later run draws it again whether or not it reads the order again.
+            try:
+                short = await _upsert.draw_shopify_order_stock(ctx.company_id, record_id)
+            except Exception as exc:
+                log.warning("shopify.sync_orders stock draw %s: %s", label, exc)
+                short = [f"{label}: {exc}"]
+            if short:
+                stock[record_id] = {"id": record_id, "label": label, "doc_id": f"doc:{order_key(record_id)}",
+                                    "kind": "stock_draw", "stock_draw": True,
+                                    "reason": catalog_refusal("connectors.attention_stock_short", lines="; ".join(short))}
+
         for order in orders:
-            processed.add(str(order["id"]))
+            record_id, label = str(order["id"]), str(order.get("name") or order["id"])
+            processed.add(record_id)
             try:
                 result.record(await _upsert.upsert_order_from_shopify(ctx.company_id, order, first_sync))
             except GovernedChange as change:
-                _upsert.hold_issued_change(
-                    pending, attention, str(order["id"]), str(order.get("name") or order["id"]), change)
+                _upsert.hold_issued_change(pending, attention, record_id, label, change)
             except IssueRefused as exc:
                 # Kept as a draft: listed below with the refusal, and issued by a later run.
-                refused[str(order["id"])] = exc.detail
+                refused[record_id] = exc.detail
             except Exception as exc:
                 msg = f"Order {order.get('name')}: {exc}"
                 log.warning("shopify.sync_orders error: %s", msg)
                 errors.append(msg)
+                continue
+            await draw(record_id, label)
+        for entry in attention or []:
+            if entry.get("stock_draw") and str(entry.get("id")) not in processed:
+                await draw(str(entry["id"]), str(entry.get("label") or entry["id"]))
 
         result.errors = errors or None
         result.attention = await _upsert.invoices_awaiting_issue(
             ctx.company_id, self.name, refused
-        ) + await _upsert.issued_change_attention(ctx.company_id, self, attention, pending, processed)
+        ) + await _upsert.issued_change_attention(
+            ctx.company_id, self, attention, pending, processed) + list(stock.values())
         log.info(
             "shopify.sync_orders company=%s created=%d skipped=%d",
             ctx.company_id, result.created, result.skipped,
@@ -897,7 +918,11 @@ def _order_record(node: dict) -> dict:
         "total_refunded": _money_amount(node.get("totalRefundedSet"), currency),
         "total_outstanding": _money_amount(node.get("totalOutstandingSet"), currency),
         "cancelled_at": node.get("cancelledAt"), "paid_on": _paid_on(node.get("transactions")),
-        "refunds": [{"id": int(r["legacyResourceId"])} for r in node.get("refunds") or []],
+        "refunds": [{"id": int(r["legacyResourceId"]), "refund_line_items": [
+            {"line_item_id": (rl.get("lineItem") or {}).get("id"), "quantity": rl.get("quantity"),
+             "restock_type": (rl.get("restockType") or "").lower()}
+            for rl in (r.get("refundLineItems") or {}).get("nodes") or []]}
+            for r in node.get("refunds") or []],
         "created_at": node.get("createdAt"),
         "taxes_included": bool(node.get("taxesIncluded")),
         "total_tax": _money_amount(node.get("totalTaxSet"), currency),
@@ -907,7 +932,9 @@ def _order_record(node: dict) -> dict:
                             "discounted_price": _money_amount(sl.get("discountedPriceSet"), currency),
                             "tax_lines": _tax_lines(sl, currency)}
                            for sl in (node.get("shippingLines") or {}).get("nodes") or []],
-        "line_items": [{"title": li.get("title", ""), "quantity": li.get("quantity"),
+        "line_items": [{"id": li.get("id"), "title": li.get("title", ""), "quantity": li.get("quantity"),
+                        "product_id": ((li.get("variant") or {}).get("product") or {}).get("legacyResourceId"),
+                        "variant_id": (li.get("variant") or {}).get("legacyResourceId"), "sku": li.get("sku"),
                         "price": _money_amount(li.get("originalUnitPriceSet")),
                         "discount_allocations": [{"amount": _money_amount(d.get("allocatedAmountSet"), currency)}
                                                  for d in li.get("discountAllocations") or []],
@@ -983,10 +1010,12 @@ _ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialSta
                                    "totalRefundedSet { shopMoney { amount currencyCode } } "
                                    "totalOutstandingSet { shopMoney { amount currencyCode } } "
                                    "cancelledAt transactions(first: 100) { kind status processedAt } "
-                                   "refunds { legacyResourceId } taxesIncluded "
+                                   "refunds { legacyResourceId refundLineItems(first: 50) { nodes { quantity restockType "
+                                   "lineItem { id } } } } taxesIncluded "
                                    f"totalTaxSet {_SHOP_MONEY} originalTotalDutiesSet {_SHOP_MONEY} "
                                    f"originalTotalAdditionalFeesSet {_SHOP_MONEY}", (
-    _Nested("Order", "lineItems", 50, f"title quantity originalUnitPriceSet {_SHOP_MONEY} "
+    _Nested("Order", "lineItems", 50, f"id title quantity sku "
+                                      f"variant {{ legacyResourceId product {{ legacyResourceId }} }} originalUnitPriceSet {_SHOP_MONEY} "
                                       f"discountAllocations {{ allocatedAmountSet {_SHOP_MONEY} }} {_TAX_LINES}"),
     _Nested("Order", "shippingLines", 10, f"title discountedPriceSet {_SHOP_MONEY} {_TAX_LINES}"),
 ))

@@ -3739,6 +3739,7 @@
   "connectors.attention_imported_as": "Importado como {number}.",
   "connectors.attention_awaits_issue": "Llegó como borrador, porque aquí las facturas se emiten bajo una obligación ante la autoridad fiscal. Ábrala y use Emitir.",
   "connectors.attention_changed_before_issue": "Se reembolsó, canceló o editó en {service} antes de emitir su factura, o sus importes allí no cuadran con la venta, así que sigue como borrador. Ábrala, compruébela con el pedido en {service} y luego use Emitir.",
+  "connectors.attention_stock_short": "El pedido se importó, pero Celerp no pudo apartar sus productos: {lines}. Añade el stock que falta o, en una línea que Shopify repuso solo en parte, ajusta el stock de la factura como corresponde. La próxima sincronización lo intentará de nuevo.",
   "connectors.attention_issued_elsewhere": "Ya se emitió en {platform}, así que no se vuelve a emitir aquí. Ábrala y use Registrar como declarada si la autoridad fiscal ya la tiene, o Declarar a la autoridad fiscal para enviarla. Conserva su número y su fecha.",
   "connectors.attention_issued_refund": "Se reembolsó en {service} después de emitirse su factura. La factura emitida queda como está. Ábrala, cree una nota de crédito por el reembolso y luego seleccione Marcar como conciliado.",
   "connectors.attention_issued_changed": "Cambió en {service} después de emitirse su factura. La factura emitida queda como está. Ábrala, corríjala con una nota de crédito y luego seleccione Marcar como conciliado.",

@@ -75,19 +75,33 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
 
     Without an obligation the invoice is a snapshot that books nothing. Under one, what the
     shop received is recorded as payment only when _shopify_settlement proves it.
+
+    An order a later sync imports takes its goods out of Celerp's stock
+    (draw_shopify_order_stock): each line of a linked variant is bound to its stock
+    (_bind_shopify_lines) and the invoice is marked ``shopify_stock_draw``. Orders the first
+    sync imports, and orders imported before stock was drawn, never draw: the store's
+    figures the first sync took already count them.
     """
+    import uuid
+
     from celerp.db import SessionLocal
+    from celerp.models.projections import Projection
     from celerp.services.doc_balance import amount_due
 
     idem_key = order_key(order["id"])
 
     async with SessionLocal() as session:
+        cid = uuid.UUID(str(company_id))
+        existing = await session.get(Projection, {"company_id": cid, "entity_id": f"doc:{idem_key}"})
+        draws = bool(existing.state.get("shopify_stock_draw")) if existing else operation is None
         ref_id = order.get("name") or f"shopify-{order['id']}"
         financial_status = order.get("financial_status", "pending")
         status = "closed" if financial_status == "paid" else "open"
         currency = order.get("currency")
 
         line_items, shipping, tax = _shopify_charges(order, currency)
+        if draws:
+            await _bind_shopify_lines(session, cid, order, line_items, existing)
         total = _amt(order.get("total_price"), currency)
         if unitemized := _amt(money_net(total, money_total(
                 [*(li["line_total"] for li in line_items), shipping, tax])), currency):
@@ -106,6 +120,7 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
             "total": total,
             "currency": currency,
             "shopify_order_id": str(order["id"]),
+            **({"shopify_stock_draw": True} if draws else {}),
         }
         paid, owing, changed = _shopify_settlement(order, amount_due(data))
         if unitemized:
@@ -118,6 +133,157 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
             paid=paid, paid_on=order.get("paid_on"), changed=changed,
             refunded=[financial_status, refunds]
             if financial_status in ("refunded", "partially_refunded") or refunds else None)
+
+
+# The restock types with which a Shopify refund or cancel puts a line's goods back on the
+# store's shelf; any other (no_restock) leaves them sold.
+_SHOPIFY_RESTOCKS = frozenset({"return", "cancel", "legacy_restock"})
+
+
+async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict], existing) -> None:
+    """Bind each line of ``order`` (the first lines of ``line_items``, _shopify_charges's) whose
+    variant is linked to a Celerp stock item to the stock it draws, in place: the lot the stored
+    line with the same Shopify line id is bound to, else the product itself when it has free
+    stock, else a free lot of its family, else the product (whose free lots a later draw takes).
+    Each bound line names its product (``catalog_item_id``), its Shopify line id and how many of
+    it Shopify restocked. A variant is resolved by its linked identity only, never by SKU: an
+    unlinked or unknown variant's line stays a plain charge line."""
+    from celerp.services.units import is_non_stock_line
+    from celerp_inventory.projections import is_item_available
+    from celerp_inventory.services import (
+        load_catalog_family_rows,
+        resolve_catalog_anchor_for_item,
+        resolve_external_product,
+    )
+
+    stored = {li.get("shopify_line_id"): li for li in (existing.state if existing else {}).get("line_items") or []
+              if li.get("shopify_line_id")}
+    restocked: dict[str, float] = {}
+    for refund in order.get("refunds") or []:
+        for rl in refund.get("refund_line_items") or []:
+            if rl.get("restock_type") in _SHOPIFY_RESTOCKS and rl.get("line_item_id"):
+                restocked[rl["line_item_id"]] = restocked.get(rl["line_item_id"], 0) + float(rl.get("quantity") or 0)
+
+    def free(state: dict) -> bool:
+        return is_item_available(state) and float(state.get("quantity") or 0) > 0
+
+    for li, line in zip(order.get("line_items") or [], line_items):
+        if not li.get("id") or not li.get("product_id"):
+            continue
+        anchor = await resolve_external_product(
+            session, cid, "shopify", str(li["product_id"]), str(li["variant_id"]) if li.get("variant_id") else None)
+        if anchor is None:
+            continue
+        anchor = await resolve_catalog_anchor_for_item(session, cid, anchor.entity_id)
+        st = anchor.state or {}
+        if is_non_stock_line(st.get("inventory_type"), st.get("sell_by")):
+            continue
+        prior = stored.get(li["id"]) or {}
+        if prior.get("item_id"):
+            # The stock the line holds as the draw left it (a carved lot rebinds the line), which
+            # a line holding stock never changes.
+            binding = {k: prior[k] for k in ("item_id", "entity_id", "sku") if k in prior}
+        else:
+            lots = [] if free(st) else [r for r in await load_catalog_family_rows(session, cid, anchor)
+                                        if r.entity_id != anchor.entity_id and free(r.state or {})]
+            binding = {"item_id": lots[0].entity_id if lots else anchor.entity_id, "sku": st.get("sku")}
+        line.update({**binding, "catalog_item_id": anchor.entity_id,
+                     "shopify_line_id": li["id"], "shopify_restocked": restocked.get(li["id"], 0)})
+
+
+async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
+    """Take the goods of the Shopify order ``order_id``, as its invoice binds them
+    (_bind_shopify_lines), out of Celerp's sellable stock: each line not restocked holds exactly
+    its quantity, a line Shopify restocked whole gives back what it holds, and a line restocked
+    in part keeps its hold for a person. Idempotent: an order drawn already changes nothing.
+    The figure both sides last agreed for a product (the link's ``stock_agreed``) moves by what
+    the draw changed of its sellable stock, so the next stock push sees the sale as explained.
+
+    Returns one short line per line that could not be drawn (no free stock, or restocked in
+    part), naming the order and the SKU, for the sync's attention list; an invoice that does
+    not draw stock returns none. Each line is drawn on its own, so one short line never holds
+    back the others."""
+    import uuid
+
+    from fastapi import HTTPException
+
+    from celerp.connectors.product_links import external_link_for_state
+    from celerp.db import SessionLocal
+    from celerp.events.engine import emit_event
+    from celerp.models.projections import Projection
+    from celerp_docs.routes import _get_doc, _line_stock, _reserve_lines_impl
+    from celerp_inventory.services import (
+        aggregate_sellable_quantity_for_anchor,
+        lock_external_identity_namespace,
+        set_external_link_state,
+    )
+
+    cid = uuid.UUID(str(company_id))
+    entity_id = f"doc:{order_key(order_id)}"
+    async with SessionLocal() as session:
+        doc = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
+        if doc is None or not doc.state.get("shopify_stock_draw"):
+            return []
+        lines = doc.state.get("line_items") or []
+        bound = [i for i, li in enumerate(lines) if li.get("shopify_line_id") and li.get("item_id")]
+        if not bound:
+            return []
+        actor = await _owner_actor(session, cid, "Shopify")
+        ref = doc.state.get("ref_id") or order_id
+        doc_outstanding = doc.state.get("amount_outstanding")
+        anchors = sorted({lines[i]["catalog_item_id"] for i in bound})
+
+        async def sellable() -> dict[str, float]:
+            out = {}
+            for anchor_id in anchors:
+                anchor = await session.get(Projection, {"company_id": cid, "entity_id": anchor_id},
+                                           populate_existing=True)
+                out[anchor_id] = float(await aggregate_sellable_quantity_for_anchor(session, cid, anchor))
+            return out
+
+        # The agreed figure is written under the link namespace, which comes before item rows.
+        await lock_external_identity_namespace(session, cid, "shopify")
+        before = await sellable()
+        short: list[str] = []
+        _locked, holding = await _line_stock(session, cid, entity_id, lines, bound)
+        for i in bound:
+            li = lines[i]
+            restocked, quantity = float(li.get("shopify_restocked") or 0), float(li.get("quantity") or 0)
+            if 0 < restocked < quantity:
+                short.append(f"{ref}: {li.get('sku')} {restocked:g} of {quantity:g} restocked")
+                continue
+            if restocked >= quantity and not holding.get(i):
+                continue
+            row = await _get_doc(session, cid, entity_id, for_update=True)
+            try:
+                async with session.begin_nested():
+                    await _reserve_lines_impl(row, entity_id, "available" if restocked else "reserved", [i],
+                                              actor, session, may_acquire=True, commit=False)
+            except HTTPException as refused:
+                detail = refused.detail
+                short.append(f"{ref}: {detail.get('message') if isinstance(detail, dict) else detail}")
+        row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id}, populate_existing=True)
+        if row.state.get("amount_outstanding") != doc_outstanding:
+            # A lot carved for a line rebinds the line, and a line change makes the document
+            # projection count what is owed from payments recorded here, which a Shopify
+            # invoice has none of: it keeps the figure the store stated.
+            await emit_event(
+                session, company_id=cid, entity_id=entity_id, entity_type="doc", event_type="doc.updated",
+                data={"fields_changed": {"amount_outstanding": {
+                    "old": row.state.get("amount_outstanding"), "new": doc_outstanding}}},
+                actor_id=actor.id, location_id=None, source="connector",
+                idempotency_key=str(uuid.uuid4()), metadata_={})
+        after = await sellable()
+        for anchor_id in anchors:
+            if not (delta := after[anchor_id] - before[anchor_id]):
+                continue
+            anchor = await session.get(Projection, {"company_id": cid, "entity_id": anchor_id})
+            agreed = external_link_for_state(anchor.state or {}, "shopify").get("stock_agreed")
+            if agreed:
+                await set_external_link_state(session, cid, anchor_id, "shopify", link_updates={
+                    "stock_agreed": {**agreed, "available": float(agreed["available"]) + delta}}, source="connector")
+        await session.commit()
+        return short
 
 
 def _shopify_charges(order: dict, currency: str | None) -> tuple[list[dict], float, float]:
