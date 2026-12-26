@@ -335,3 +335,134 @@ async def test_a_customer_request_naming_only_an_email_is_matched_by_the_email(s
     assert "+15550100" not in held
     assert held["+15550199"].get("name") == "Bea Buyer"
     assert not any("Ada" in str(s.get("name")) for s in held.values())
+
+
+# What the customer gave, in every form the import and its later update stored it.
+ERASED_VALUES = ("Ada Buyer", "ada@example.com", "+15550100", "+15550111", "Springfield", "United States")
+
+
+async def _history(engine, cid: str) -> str:
+    """Every contact event the company's ledger holds, as one text, which History and a
+    replay read."""
+    import json
+    from celerp.models.ledger import LedgerEntry
+    async with engine.connect() as conn:
+        rows = (await conn.execute(sa.select(LedgerEntry.data, LedgerEntry.metadata_).where(
+            LedgerEntry.company_id == uuid.UUID(cid), LedgerEntry.entity_type == "contact"))).all()
+    return json.dumps([list(r) for r in rows])
+
+
+async def _replay_matches(engine, cid: str) -> None:
+    """Rebuilding the company's records from its ledger gives back the contacts it holds."""
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+    before = sorted(map(repr, await _held(engine, cid)))
+    async with maker(engine)() as s:
+        await lock_company(s, uuid.UUID(cid))
+        await ProjectionEngine.rebuild(s, uuid.UUID(cid))
+        await s.commit()
+    assert sorted(map(repr, await _held(engine, cid))) == before
+
+
+def _holds_none(text: str) -> None:
+    left = [v for v in ERASED_VALUES if v in text]
+    assert not left, left
+
+
+async def test_a_customer_erasure_leaves_no_erased_value_in_the_contacts_history(store_owner, real_engine):
+    """The erasure reaches the contact's earlier events too: no event the ledger holds keeps
+    a value the customer gave, a rebuild from the ledger brings none back, and what this
+    installation keeps to finish the erasure later is the customer's Shopify id alone."""
+    import json
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+    from celerp.models.auth import SystemRuntimeState
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "phone": "+15550111"})
+    assert "ada@example.com" in await _history(real_engine, store_owner.cid)
+
+    assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
+    _holds_none(await _history(real_engine, store_owner.cid))
+    await _replay_matches(real_engine, store_owner.cid)
+    _holds_none(repr(await _held(real_engine, store_owner.cid)))
+    async with real_engine.connect() as conn:
+        kept = json.dumps(await conn.scalar(sa.select(SystemRuntimeState.value)))
+    assert "7001" in kept
+    _holds_none(kept)
+
+
+async def test_a_merged_contacts_history_loses_only_what_shopify_gave(store_owner, real_engine):
+    """On the contact the person merged the import into, the earlier events lose the values
+    Shopify gave and keep the contact's own, and a rebuild from the ledger agrees."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    own = {"name": "Buyer Holdings", "email": "accounts@holdings.example.com"}
+    await _merge_into_own_contact(store_owner, "ada@example.com", own)
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "phone": "+15550111"})
+
+    assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
+    history = await _history(real_engine, store_owner.cid)
+    _holds_none(history)
+    assert own["email"] in history and own["name"] in history
+    await _replay_matches(real_engine, store_owner.cid)
+
+
+async def test_a_company_backup_from_before_an_erasure_restores_without_the_erased_customer(
+        store_owner, real_engine):
+    """A company backup taken before the erasure, restored after it, comes back with the
+    customer's contact anonymized and no erased value in its history."""
+    from types import SimpleNamespace
+    from company_backup_support import download, restore_as_new
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    backup = await download(store_owner.api, store_owner.tok)
+    assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
+
+    co = SimpleNamespace(api=store_owner.api, tok=store_owner.tok,
+                         headers={"Authorization": f"Bearer {store_owner.tok}"})
+    restored = await restore_as_new(co, backup)
+    held = await _held(real_engine, restored)
+    assert any(s.get("name") == "shopify:7001" for s in held), held
+    _holds_none(repr(held))
+    _holds_none(await _history(real_engine, restored))
+
+
+async def test_a_system_recovery_to_before_an_erasure_erases_the_customer_again(
+        store_owner, real_engine, tmp_path, monkeypatch):
+    """A whole-installation recovery from a backup taken before the erasure brings the
+    database back as it was then; the erasure is carried across it and done again."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+    from celerp.models.auth import SystemRuntimeState
+    from celerp.models.ledger import LedgerEntry
+    from celerp.models.projections import Projection
+    from celerp.services import backup_import
+    from test_system_recovery import _archive, _import_internals
+
+    cid = uuid.UUID(store_owner.cid)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    tables = (Projection, LedgerEntry)
+    async with real_engine.connect() as conn:
+        earlier = {t: [dict(r._mapping) for r in (await conn.execute(
+            sa.select(t.__table__).where(t.company_id == cid))).all()] for t in tables}
+        state = await conn.scalar(sa.select(SystemRuntimeState.value))
+    assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
+
+    _import_internals(monkeypatch, tmp_path)
+
+    async def _back_to_before(dump_path, url):
+        # The backup's database: the company's records and the runtime state as they were.
+        async with real_engine.begin() as conn:
+            await conn.execute(sa.update(SystemRuntimeState).values(value=state or {}))
+            for t in tables:
+                await conn.execute(sa.delete(t).where(t.company_id == cid))
+                await conn.execute(sa.insert(t.__table__), earlier[t])
+
+    monkeypatch.setattr(backup_import, "_run_restore_script", _back_to_before)
+    result = await backup_import.run_recovery(_archive(tmp_path / "whole.celerp-backup"))
+    assert result.ok is True, result.error
+    held = await _held(real_engine, store_owner.cid)
+    assert any(s.get("name") == "shopify:7001" for s in held), held
+    _holds_none(repr(held))
+    _holds_none(await _history(real_engine, store_owner.cid))

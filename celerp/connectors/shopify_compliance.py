@@ -30,29 +30,99 @@ SHOPIFY = ShopifyConnector.name
 CUSTOMER_TOPICS = ("customers/data_request", "customers/redact")
 
 
-async def _holding_companies(customer: dict) -> dict[str, list[str]]:
-    """By company, the Shopify ids of the customers a request names that the company holds a
-    contact imported for, linked to Shopify now or not: the request's customer id, or when it
-    gives none, every customer imported with its email in any letter case. Read from the
-    records alone, so Contacts need not be running to find them."""
+def _import_key():
+    from celerp.models.projections import Projection
+    from ui.components.operation_key import FIELD
+    return Projection.state[FIELD].as_string()
+
+
+async def _holding(named) -> dict[str, list[str]]:
+    """By company, the Shopify ids of the customers whose imported contacts match ``named``,
+    linked to Shopify now or not. Read from the records alone, so Contacts need not be
+    running to find them."""
     from celerp.db import SessionLocal
     from celerp.importers.schema import CIFEntityType
     from celerp.models.projections import Projection
-    from ui.components.operation_key import FIELD
-    key = Projection.state[FIELD].as_string()
-    if customer.get("id") is not None:
-        named = key == customer_key(customer["id"])
-    elif str(customer.get("email") or "").strip():
-        named = sa.and_(key.startswith(customer_key(""), autoescape=True),
-                        sa.func.lower(Projection.state["email"].as_string()) == customer["email"].strip().lower())
-    else:
-        return {}
+    key = _import_key()
     held: dict[str, set[str]] = {}
     async with SessionLocal() as session:
         for cid, k in (await session.execute(sa.select(Projection.company_id, key).distinct().where(
                 Projection.entity_type == CIFEntityType.CONTACT.value, named))).all():
             held.setdefault(str(cid), set()).add(k[len(customer_key("")):])
     return {cid: sorted(ids) for cid, ids in sorted(held.items())}
+
+
+async def _holding_companies(customer: dict) -> dict[str, list[str]]:
+    """By company, the Shopify ids of the customers a request names that the company holds a
+    contact imported for (_holding): the request's customer id, or when it gives none, every
+    customer imported with its email in any letter case."""
+    from celerp.models.projections import Projection
+    key = _import_key()
+    if customer.get("id") is not None:
+        return await _holding(key == customer_key(customer["id"]))
+    if str(customer.get("email") or "").strip():
+        return await _holding(sa.and_(
+            key.startswith(customer_key(""), autoescape=True),
+            sa.func.lower(Projection.state["email"].as_string()) == customer["email"].strip().lower()))
+    return {}
+
+
+# The Shopify customers erased on this installation, by id alone, held in the installation's
+# runtime state: outside every company, so neither a company backup restored here nor a System
+# Recovery from before the erasure brings a customer back (reapply_erasures).
+ERASED_CUSTOMERS = "erased_shopify_customers"
+
+
+async def erased_customers(session) -> list[str]:
+    """The registered erased customers' Shopify ids."""
+    from celerp.services.runtime_state import lock_runtime_state
+    row = await lock_runtime_state(session, create=False)
+    return list(((row.value if row is not None else None) or {}).get(ERASED_CUSTOMERS, []))
+
+
+async def record_erased(session, customer_ids) -> None:
+    """Register the customers as erased before their records are erased, so an erasure
+    that stops part way is finished by the next reapply_erasures. The caller commits."""
+    from celerp.services.runtime_state import lock_runtime_state
+    ids = {str(c) for c in customer_ids}
+    if not ids:
+        return
+    row = await lock_runtime_state(session)
+    value = dict(row.value or {})
+    known = set(value.get(ERASED_CUSTOMERS, []))
+    if not ids <= known:
+        row.value = {**value, ERASED_CUSTOMERS: sorted(known | ids)}
+
+
+async def _erase(company_id: str, customers: list[str]) -> bool:
+    """Erase what the company holds for the customers; False while Contacts is off for it, when
+    the company is told once, naming no one, what to turn on."""
+    try:
+        for held in customers:
+            await upsert.redact_shopify_customer(company_id, held)
+    except ModuleRefused:
+        await _tell(company_id, "notice.shopify_privacy_waits", {})
+        return False
+    return True
+
+
+async def reapply_erasures() -> None:
+    """Erase again every registered customer a company still holds a contact for: a company
+    restored from a backup older than the erasure, a recovered installation, and a company
+    Contacts was off for. Run after a company restore, after a System Recovery and at every
+    start; erasing an erased contact changes nothing. One company's failure stops no other."""
+    import logging
+    from celerp.db import SessionLocal
+    async with SessionLocal() as session:
+        ids = await erased_customers(session)
+    if not ids:
+        return
+    for company_id, customers in (await _holding(_import_key().in_([customer_key(i) for i in ids]))).items():
+        try:
+            await _erase(company_id, customers)
+        except Exception:  # noqa: BLE001 - the next pass retries
+            logging.getLogger(__name__).warning("A Shopify customer erasure could not be finished for company %s",
+                                                company_id, exc_info=True)
 
 
 EXPORT_PAGE = f"{SETTINGS_PAGE}/privacy-export"
@@ -166,11 +236,13 @@ async def receive_compliance(payload: dict) -> bool:
                     await _tell(company_id, "notice.shopify_data_request", {"shop": shop, "request": request},
                                 _export_link(customers, data.get("orders_requested") or []))
                 else:
-                    for held in customers:
-                        await upsert.redact_shopify_customer(company_id, held)
+                    from celerp.db import SessionLocal
+                    async with SessionLocal() as session:
+                        await record_erased(session, customers)
+                        await session.commit()
+                    # While Contacts is off the request stays unacknowledged, so it comes again.
+                    done = await _erase(company_id, customers) and done
             except ModuleRefused:
-                # Contacts is off here: the request stays unacknowledged, so it comes again,
-                # and the company is told once, naming no one, what to turn on.
                 await _tell(company_id, "notice.shopify_privacy_waits", {})
                 done = False
         return done

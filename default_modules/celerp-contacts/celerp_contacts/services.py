@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.importers.results import REFUSED_STATUSES, ImportOutcome, failure_reason, record_refused, row_refusal
@@ -328,33 +328,74 @@ async def _shopify_values(session, company_id, imported: dict, kept: str, key: s
     return given
 
 
+def _scrubbed(values: dict, erased, anonymized: dict) -> dict:
+    """``values`` with each personal field ``erased`` says the customer gave set as the
+    erasure leaves it, and each such city or country taken out of its attributes."""
+    out = dict(values)
+    for field in anonymized:
+        if out.get(field) is not None and erased(field, out[field]):
+            out[field] = anonymized[field]
+    if isinstance(out.get("attributes"), dict):
+        out["attributes"] = {k: v for k, v in out["attributes"].items()
+                             if not (k in _SHOPIFY_PLACE and v is not None and erased(k, v))}
+    return out
+
+
+async def _scrub_history(session, company_id, entity_id: str, erased, anonymized: dict) -> None:
+    """Rewrite the contact's earlier events so none keeps a value ``erased`` says the
+    customer gave: History shows none and a replay of the ledger brings none back. A
+    contact's events hold no money, so the books are as they were."""
+    from celerp.models.ledger import LedgerEntry
+    rows = (await session.execute(select(LedgerEntry.id, LedgerEntry.data).where(
+        LedgerEntry.company_id == uuid.UUID(str(company_id)), LedgerEntry.entity_id == entity_id))).all()
+    for row_id, data in rows:
+        data = data or {}
+        scrubbed = _scrubbed(data, erased, anonymized)
+        if isinstance(data.get("fields_changed"), dict):
+            scrubbed["fields_changed"] = {
+                field: {k: (_scrubbed({field: v}, erased, anonymized)[field] if k in ("old", "new") else v)
+                        for k, v in change.items()} if isinstance(change, dict) else change
+                for field, change in data["fields_changed"].items()}
+        if scrubbed != data:
+            await session.execute(update(LedgerEntry).where(LedgerEntry.id == row_id).values(data=scrubbed))
+
+
 async def redact_shopify_customer(company_id: str, customer_id) -> None:
     """Anonymize what a Shopify customer was imported as: its contact stays, named by the
     customer's Shopify id as an import without a name is, with no email, phone, city or
     country. When the person merged it into a contact of their own, that contact loses only
-    the values Shopify gave it (_shopify_values); its own stay. Not undoable: the store's
-    customer asked for the erasure."""
+    the values Shopify gave it (_shopify_values); its own stay. The contacts' earlier events
+    lose the same values (_scrub_history). Runs under the company's lock, the lock a rebuild
+    of its records takes, with the contacts locked and read again, so no write or replay
+    lands mid-erasure. Safe to run again. Not undoable: the store's customer asked for the
+    erasure."""
     from celerp.connectors.shopify import customer_key
     from celerp.db import SessionLocal
+    from celerp.services.company_lock import lock_company
     from celerp_contacts.migration_sink import CONTACT
+    from celerp_contacts.references import lock_contacts
     anonymized = _shopify_anonymized(customer_id)
     key = customer_key(customer_id)
     async with SessionLocal() as session:
-        held = await _shopify_customer(session, company_id, customer_id)
+        await lock_company(session, uuid.UUID(str(company_id)))
+        locked: set = set()
+        while set(held := await _shopify_customer(session, company_id, customer_id)) - locked:
+            locked |= set(held)
+            await lock_contacts(session, uuid.UUID(str(company_id)), sorted(locked))
         keyed = next(iter(held), None)
         given = None
         for eid, state in held.items():
-            attributes = dict(state.get("attributes") or {})
             if eid == keyed:
-                fields, places = list(anonymized), _SHOPIFY_PLACE
+                def erased(field, value):
+                    return True
             else:
                 if given is None:
                     given = await _shopify_values(session, company_id, held[keyed], eid, key, anonymized)
-                fields = [f for f in anonymized if state.get(f) in given.get(f, ())]
-                places = [f for f in _SHOPIFY_PLACE if attributes.get(f) in given.get(f, ())]
-            changes = {f: anonymized[f] for f in fields}
-            if places:
-                changes["attributes"] = {k: v for k, v in attributes.items() if k not in places}
+
+                def erased(field, value, given=given):
+                    return value in given.get(field, ())
+            await _scrub_history(session, company_id, eid, erased, anonymized)
+            changes = _scrubbed(state, erased, anonymized)
             changed = {k: {"new": v} for k, v in changes.items() if state.get(k) != v}
             if changed:
                 await emit_event(

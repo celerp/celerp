@@ -2106,6 +2106,13 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                 raise
             logger.exception("A follow-up step of the replace of company %s failed", replacing.company_id)
             raise ReplaceUnfinished(str(company.id), company.name) from None
+    # A Shopify customer erased here after the backup was made is erased in the copy again;
+    # what is left is finished at the next start.
+    try:
+        from celerp.connectors.shopify_compliance import reapply_erasures
+        await reapply_erasures()
+    except Exception:
+        logger.warning("Erasing Shopify customers in restored company %s failed", company.id, exc_info=True)
     return RestoreResult(company_id=str(company.id), company_name=company.name,
                          outcome=CREATED if replacing is None else REPLACED,
                          backup_created_at=m["created_at"], user_id=str(user.id), team_members=team,

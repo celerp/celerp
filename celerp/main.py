@@ -588,6 +588,13 @@ async def _serve(_app: FastAPI, held):
         await reconcile_landings()
     except Exception:
         logging.getLogger(__name__).exception("Cleaning up after unfinished company restores failed (non-fatal)")
+    # A Shopify customer's erasure left unfinished (Contacts was off, or the process stopped)
+    # is finished. Non-fatal: the next start retries.
+    try:
+        from celerp.connectors.shopify_compliance import reapply_erasures
+        await reapply_erasures()
+    except Exception:
+        logging.getLogger(__name__).exception("Finishing Shopify customer erasures failed (non-fatal)")
 
     # In the background, and again every few minutes: a System Recovery restore Celerp
     # Connect has not confirmed is reported, and a company reset that stopped after Cloud
