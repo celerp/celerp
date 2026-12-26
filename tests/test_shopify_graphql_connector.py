@@ -98,7 +98,8 @@ GQL_PRODUCTS_PAGE_1 = [
      "variants": _conn([
          {"id": _gid("ProductVariant", 1011), "legacyResourceId": "1011", "title": "Small", "sku": "LS-S ",
           "price": "39.50", "updatedAt": "2026-11-02T10:00:00Z", "inventoryQuantity": 7,
-          "inventoryItem": {"id": _gid("InventoryItem", 3011), "tracked": True}},
+          "inventoryItem": {"id": _gid("InventoryItem", 3011), "tracked": True,
+                            "inventoryLevels": _conn([{"stockedAt": {"id": _gid("Location", 999)}}])}},
          {"id": _gid("ProductVariant", 1012), "legacyResourceId": "1012", "title": "Large", "sku": "LS-L",
           "price": "41.00", "updatedAt": "2026-11-03T10:00:00Z", "inventoryQuantity": 0,
           "inventoryItem": {"id": _gid("InventoryItem", 3012), "tracked": False}},
@@ -219,7 +220,7 @@ def _product_view(p) -> dict:
     files = [{**f, "remote_id": str(f["remote_id"])}
              for f in ShopifyConnector._product_files(p.extra["product"])]
     return {"key": p.key, "product_id": p.product_id, "variation_id": p.variation_id, "sku": p.sku,
-            "name": p.name, "price": p.price, "stock": p.stock,
+            "name": p.name, "price": p.price, "stock": p.stock, "stock_at": p.stock_at,
             "modified": p.modified.timestamp() if p.modified else None,
             "inventory_quantity": p.extra.get("inventory_quantity"),
             "tracked": p.extra.get("inventory_management") == "shopify", "files": files}
@@ -252,11 +253,13 @@ async def test_graphql_products_parity(ctx):
     # The REST view of the same store, reduced exactly as the connector reduced it until now.
     expected = [
         {"key": "101:1011", "product_id": "101", "variation_id": "1011", "sku": "LS-S", "name": "Linen shirt - Small",
-         "price": 39.5, "stock": 7.0, "inventory_quantity": 7, "tracked": True},
+         "price": 39.5, "stock": 7.0,
+         "stock_at": {"inventory_item": _gid("InventoryItem", 3011), "location": _gid("Location", 999)},
+         "inventory_quantity": 7, "tracked": True},
         {"key": "101:1012", "product_id": "101", "variation_id": "1012", "sku": "LS-L", "name": "Linen shirt - Large",
-         "price": 41.0, "stock": None, "inventory_quantity": 0, "tracked": False},
+         "price": 41.0, "stock": None, "stock_at": {}, "inventory_quantity": 0, "tracked": False},
         {"key": "102:1021", "product_id": "102", "variation_id": "1021", "sku": "", "name": "Gift card",
-         "price": 25.0, "stock": None, "inventory_quantity": 3, "tracked": False},
+         "price": 25.0, "stock": None, "stock_at": {}, "inventory_quantity": 3, "tracked": False},
     ]
     files_101 = [{"url": "https://cdn.example.com/a.jpg", "filename": "front", "tag": "product_images",
                   "is_hero": True, "remote_id": "901"},
@@ -665,13 +668,34 @@ async def test_the_first_sync_reviewed_store_figure_lets_celerp_stock_through(ct
     since the review (4 reviewed, 3 now): that sale is not overwritten."""
     book = _Book(_stock_row(1, 10, variant=11), _stock_row(2, 5, variant=12))
     calls: list = []
-    result = await _push_stock(ctx, book, calls, reviewed={"item:1": 7.0, "item:2": 4.0}, stock_nodes={
+    result = await _push_stock(ctx, book, calls, reviewed={"item:1": _reviewed(11, 7), "item:2": _reviewed(12, 4)},
+                               stock_nodes={
         _gid("ProductVariant", 11): _variant(11), _gid("ProductVariant", 12): _variant(12, available=3)})
     assert [(q["inventoryItemId"], q["changeFromQuantity"], q["quantity"]) for q in _quantities_sent(calls)] == [
         (_gid("InventoryItem", 3011), 7, 10)]
     assert book.agreed(1) == 10 and book.agreed(2) is None
     reason = _conflict(result, 2)
     assert "3" in reason and "5" in reason
+
+
+def _reviewed(n: int, available: float, location: int = 999) -> dict:
+    """The store figure the first sync's preview showed for variant ``n``, with where it was read."""
+    return {"store": available, "celerp": 0, "at": {"inventory_item": _gid("InventoryItem", 3000 + n),
+                                                     "location": _gid("Location", location)}}
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_reviewed_figure_never_agrees_at_another_location(ctx):
+    """The person reviewed the store's 7 at one location; the variant is now stocked only at
+    another, which happens to hold 7 too. The review says nothing about that location, so
+    Celerp's 10 is not set over it: the variant waits with both figures."""
+    book = _Book(_stock_row(1, 10, variant=11))
+    calls: list = []
+    result = await _push_stock(ctx, book, calls, reviewed={"item:1": _reviewed(11, 7, location=998)},
+                               stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+    assert _sets_sent(calls) == [] and result.skipped == 1 and book.agreed(1) is None
+    reason = _conflict(result, 1)
+    assert "7" in reason and "10" in reason
 
 
 @pytest.mark.usefixtures("inside_execution")
@@ -901,7 +925,7 @@ async def test_the_stock_agreement_lives_on_the_item_link(connector_session):
     await connect(session, cid, "shopify", {"products": "off", "stock": "outbound", "orders": "off",
                                             "customers": "off"}, first_sync="completed")
     await session.execute(update(ConnectorFirstSync).where(ConnectorFirstSync.company_id == str(cid))
-                          .values(reviewed_stock={"item:agree": 7}))
+                          .values(reviewed_stock={"item:agree": _reviewed(11, 7)}))
     await session.commit()
     ctx = ConnectorContext(company_id=str(cid), access_token="shpat_old", store_handle="test-store.myshopify.com")
     held: dict = {}

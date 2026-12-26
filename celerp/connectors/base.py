@@ -227,6 +227,9 @@ class RemoteProduct:
     price: float | None
     modified: datetime | None   # when the platform last changed it
     stock: float | None = None  # the platform's stock count; None when it does not count it
+    # Where the platform holds that count, when it holds it in more than one place
+    # (Shopify: the inventory item at its one location); empty otherwise.
+    stock_at: dict = field(default_factory=dict)
     extra: dict = field(default_factory=dict)  # platform fields only its sync reads
 
 

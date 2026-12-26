@@ -291,6 +291,7 @@ class ShopifyConnector(ConnectorBase):
                     modified=_when(variant.get("updated_at") or product.get("updated_at")),
                     stock=(float(variant.get("inventory_quantity") or 0)
                            if variant.get("inventory_management") == "shopify" else None),
+                    stock_at=variant.get("stock_at") or {},
                     extra={"inventory_quantity": variant.get("inventory_quantity"),
                            "inventory_management": variant.get("inventory_management"),
                            "product": product},
@@ -504,7 +505,8 @@ class ShopifyConnector(ConnectorBase):
         Celerp's quantity, the store's (read now) and the one both last held there (the
         link's stock_agreed). Celerp's quantity is set only as a change from the agreed
         figure while the store still holds it; for a link without one, the store figure the
-        person reviewed on the first sync (``reviewed``) stands in. The same figure on both
+        person reviewed on the first sync (``reviewed``) stands in, at the binding it was
+        read at only. The same figure on both
         sides is an agreement and sends nothing. Any other store figure is a movement
         Celerp has not counted (a sale, a return, a count in Shopify): it is never
         overwritten, the variant waits with both figures, and no later read releases it,
@@ -537,7 +539,7 @@ class ShopifyConnector(ConnectorBase):
             if agreed != celerp:
                 await self._record_stock(ctx, item, link, {"stock_agreed": _agreement(binding, celerp)})
             return None
-        if agreed is None and reviewed is not None and float(reviewed) == store:
+        if agreed is None and reviewed and reviewed["at"] == binding and reviewed["store"] == store:
             agreed = store
         if agreed != store:
             return _stock_conflict(store, celerp)
@@ -843,6 +845,13 @@ def _stock_target(variant: dict | None) -> tuple[tuple[str, str, int] | None, st
     return (inventory["id"], levels[0]["stockedAt"]["id"], int(available[0])), None
 
 
+def _stocked_at(inventory: dict | None) -> dict:
+    """The binding a product read's stock count was read at: the inventory item at its one
+    location; empty when it is stocked at none or at more than one."""
+    levels = ((inventory or {}).get("inventoryLevels") or {}).get("nodes") or []
+    return _binding(inventory["id"], levels[0]["stockedAt"]["id"]) if len(levels) == 1 else {}
+
+
 def _at(state: dict, binding: dict) -> bool:
     """Whether stock state on a link is at this inventory item and location."""
     return all(state.get(key) == value for key, value in binding.items())
@@ -911,6 +920,7 @@ def _product_record(node: dict) -> dict:
             "price": v.get("price"), "updated_at": v.get("updatedAt"),
             "inventory_quantity": v.get("inventoryQuantity"),
             "inventory_management": "shopify" if (v.get("inventoryItem") or {}).get("tracked") else None,
+            "stock_at": _stocked_at(v.get("inventoryItem")),
         } for v in node["variants"]["nodes"]],
     }
 
@@ -1011,7 +1021,8 @@ class _Connection:
 _PRODUCTS = _Connection("products", 4, "id legacyResourceId title updatedAt", (
     _Nested("Product", "media", 20, "id ... on MediaImage { image { url altText } }"),
     _Nested("Product", "variants", 100, "id legacyResourceId title sku price updatedAt inventoryQuantity "
-                                        "inventoryItem { id tracked }"),
+                                        "inventoryItem { id tracked inventoryLevels(first: 2) { nodes { "
+                                        "stockedAt: location { id } } } }"),
 ))
 _ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialStatus currencyCode createdAt "
                                    "totalPriceSet { shopMoney { amount currencyCode } } "

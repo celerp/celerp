@@ -195,7 +195,7 @@ async def test_start_records_the_store_stock_the_person_reviewed(store, monkeypa
     monkeypatch.setattr(routes, "_read_preview", AsyncMock(return_value=shown))
     r = await store.start(shown.version)
     assert r.status_code == 200, r.text
-    assert (await store.record()).reviewed_stock == {"item:a": 4}
+    assert (await store.record()).reviewed_stock == {"item:a": {"store": 4, "celerp": 3.0, "at": {}}}
 
 
 async def test_start_without_a_preview_version_is_refused_as_a_changed_preview(store):
@@ -220,7 +220,7 @@ def _shown_preview():
     return FirstSyncPreview(
         directions=dict(DIRECTIONS), orders_from=at.date(),
         matches=[{**product, "entity_id": "item:a", "celerp_name": "Mug", "differences": {"name": ["Cup", "Mug"]},
-                  "celerp_stock": 3.0, "stock_change": {"store": 4, "celerp": 3.0}}],
+                  "celerp_stock": 3.0, "stock_change": {"store": 4, "celerp": 3.0, "at": {}}}],
         new=[{**product, "key": "2", "sku": "B-2"}],
         no_sku=[{**product, "key": "3", "sku": None}],
         problems=[{**product, "key": "4", "sku": "D-4", "reason": "linked twice"}],

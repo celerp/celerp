@@ -337,8 +337,8 @@ async def record_link_push(ctx, platform: str, item: dict, link: dict, updates: 
 
 
 async def first_sync_reviewed_stock(company_id: str, platform: str) -> dict:
-    """The store stock figure per item the person reviewed on the connection's first sync
-    (ConnectorFirstSync.reviewed_stock); empty when none was reviewed."""
+    """The store stock figure per item the person reviewed on the connection's first sync,
+    with where it was read (ConnectorFirstSync.reviewed_stock); empty when none was reviewed."""
     from celerp.db import SessionLocal as AsyncSessionLocal
     from celerp.models.connector_first_sync import ConnectorFirstSync
 

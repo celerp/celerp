@@ -33,8 +33,9 @@ class ConnectorFirstSync(Base):
     # The store products the person reviewed: remote key -> the item it links to, None
     # for one it creates. The first sync acts on these only.
     reviewed: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
-    # The store stock figure the person reviewed becoming Celerp's, per linked item: the
-    # stock push sets Celerp's count over that figure only (shopify._stock_step).
+    # The store stock figure the person reviewed becoming Celerp's, per linked item, with
+    # where the store held it: the stock push sets Celerp's count over that figure only,
+    # and only there (shopify._stock_step).
     reviewed_stock: Mapped[dict | None] = mapped_column(sa.JSON, nullable=True)
     batch_id: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)
     operation_id: Mapped[str | None] = mapped_column(sa.String(64), nullable=True)

@@ -64,8 +64,9 @@ class FirstSyncPreview:
     @property
     def reviewed_stock(self) -> dict[str, float]:
         """Each linked item whose store count the person saw becoming Celerp's: the store
-        figure they reviewed. The stock push sets Celerp's count over that figure only."""
-        return {r["entity_id"]: r["stock_change"]["store"] for r in self.matches if r.get("stock_change")}
+        figure they reviewed and where the store held it (the row's stock_change). The stock
+        push sets Celerp's count over that figure only, and only where it was read."""
+        return {r["entity_id"]: r["stock_change"] for r in self.matches if r.get("stock_change")}
 
 
 def _newest_first(rows: list[dict], key: str = "modified") -> list[dict]:
@@ -277,7 +278,7 @@ async def _preview_products(
             state = found.state or {}
             celerp_stock = sellable.get(found.entity_id, 0.0)
             # The stock push sets the store's count to Celerp's sellable quantity.
-            stock_change = ({"store": remote.stock, "celerp": celerp_stock}
+            stock_change = ({"store": remote.stock, "celerp": celerp_stock, "at": remote.stock_at}
                             if stock_goes_out and remote.stock is not None and remote.stock != celerp_stock
                             else None)
             preview.stock_changes += stock_change is not None
