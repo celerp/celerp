@@ -10320,7 +10320,7 @@
   "connectors.shopify_connect": "Connecter Shopify",
   "connectors.shopify_link": "Lier une boutique Shopify",
   "connectors.shopify_link_code": "Code de liaison",
-  "connectors.shopify_workspace_linked_elsewhere": "Cet espace de travail Celerp est déjà lié à la boutique Shopify {store}. Déconnectez cette boutique dans Celerp sous Paramètres > Connecteurs, puis liez à nouveau.",
+  "connectors.shopify_workspace_linked_elsewhere": "Cet espace de travail Celerp est déjà lié à la boutique Shopify {store}. Dans Celerp, ouvrez Paramètres > Connecteurs, cliquez sur « Dissocier » pour cette boutique, puis liez à nouveau.",
   "connectors.shopify_paste_code": "Après l'installation, ouvrez Inventory Sync dans l'application et collez ce code.",
   "connectors.shopify_unlink": "Dissocier",
   "notice.shopify_data_request.title": "Demande de données client Shopify",

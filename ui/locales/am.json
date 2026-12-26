@@ -10320,7 +10320,7 @@
   "connectors.shopify_connect": "Shopify አገናኝ",
   "connectors.shopify_link": "የShopify መደብር አገናኝ",
   "connectors.shopify_link_code": "የማገናኛ ኮድ",
-  "connectors.shopify_workspace_linked_elsewhere": "ይህ የCelerp የሥራ ቦታ አስቀድሞ ከShopify መደብር {store} ጋር ተገናኝቷል። ያንን መደብር በCelerp ውስጥ በቅንብሮች > አገናኞች ስር ግንኙነቱን ያቋርጡ፣ ከዚያ እንደገና ያገናኙ።",
+  "connectors.shopify_workspace_linked_elsewhere": "ይህ የCelerp የሥራ ቦታ አስቀድሞ ከShopify መደብር {store} ጋር ተገናኝቷል። በCelerp ውስጥ ቅንብሮች > አገናኞችን ይክፈቱ፣ በዚያ መደብር ላይ «ግንኙነት አቋርጥ»ን ይጫኑ፣ ከዚያ እንደገና ያገናኙ።",
   "connectors.shopify_paste_code": "ከጫኑ በኋላ በመተግበሪያው ውስጥ Inventory Syncን ይክፈቱና ይህን ኮድ ይለጥፉ።",
   "connectors.shopify_unlink": "ግንኙነት አቋርጥ",
   "notice.shopify_data_request.title": "የShopify ደንበኛ ውሂብ ጥያቄ",
