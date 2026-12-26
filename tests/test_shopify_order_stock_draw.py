@@ -294,6 +294,59 @@ async def test_the_order_record_names_each_lines_variant_and_what_refunds_restoc
         {"line_item_id": LINE, "quantity": 1, "restock_type": "return"}]}]
 
 
+async def test_refund_of_51_lines_releases_every_reservation(monkeypatch):
+    """A refund that restocks all 51 lines of an order: Shopify answers its lines in two
+    pages, and the order the import receives carries every one, so each line's restocked
+    quantity equals its quantity and none stays reserved."""
+    import json
+
+    import httpx
+    import respx
+
+    from celerp.connectors.base import ConnectorContext
+    from celerp.connectors.shopify import ShopifyConnector
+    from connector_test_support import shopify_graphql_url
+
+    ctx = ConnectorContext(company_id="test-co", access_token="shpat_x", store_handle="refund-store.myshopify.com")
+    imported: list = []
+
+    async def take(company_id, order, first_sync=None):
+        imported.append(order)
+        return "created"
+
+    async def none(*_a, **_k):
+        return []
+
+    monkeypatch.setattr("celerp.connectors.upsert.upsert_order_from_shopify", take)
+    monkeypatch.setattr("celerp.connectors.upsert.draw_shopify_order_stock", none)
+    monkeypatch.setattr("celerp.connectors.upsert.invoices_awaiting_issue", none)
+    done = {"hasNextPage": False, "endCursor": None}
+    lines = [{"id": f"gid://shopify/LineItem/{700 + n}", "title": f"Line {n}", "quantity": 2, "sku": f"L-{n}",
+              "variant": None} for n in range(51)]
+    restocks = [{"quantity": 2, "restockType": "RETURN", "lineItem": {"id": li["id"]}} for li in lines]
+    refund = "gid://shopify/Refund/9201"
+    node = {"id": "gid://shopify/Order/6101", "legacyResourceId": "6101", "name": "#2101",
+            "refunds": [{"id": refund, "legacyResourceId": "9201", "refundLineItems": {
+                "nodes": restocks[:50], "pageInfo": {"hasNextPage": True, "endCursor": "r50"}}}],
+            "lineItems": {"nodes": lines, "pageInfo": done}, "shippingLines": {"nodes": [], "pageInfo": done}}
+
+    def answer(request):
+        body = json.loads(request.content)
+        if "orders(" in body["query"]:
+            return httpx.Response(200, json={"data": {"orders": {"nodes": [node], "pageInfo": done}}})
+        assert body["variables"] == {"id": refund, "after": "r50"}, body
+        return httpx.Response(200, json={"data": {"node": {"refundLineItems": {
+            "nodes": restocks[50:], "pageInfo": done}}}})
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(shopify_graphql_url("refund-store")).mock(side_effect=answer)
+        result = await ShopifyConnector.sync_orders.__wrapped__(ShopifyConnector(), ctx)
+    assert result.errors is None, result.errors
+    [order] = imported
+    restocked = {rl["line_item_id"]: rl["quantity"] for r in order["refunds"] for rl in r["refund_line_items"]}
+    assert all(restocked.get(li["id"]) == li["quantity"] for li in order["line_items"]), len(restocked)
+
+
 async def test_sync_lists_an_order_whose_stock_could_not_be_drawn_and_retries_it(monkeypatch):
     """The order imports; its shortage waits on the attention list, and a later run that does
     not read the order again still retries the draw and drops the entry once it is drawn."""

@@ -125,7 +125,8 @@ GQL_ORDERS = [
     {"id": _gid("Order", 5003), "legacyResourceId": "5003", "name": "#1003",
      "displayFinancialStatus": "PARTIALLY_REFUNDED", "currencyCode": "USD", "createdAt": "2026-11-07T09:00:00Z",
      "totalPriceSet": _money("60.00"), "totalOutstandingSet": _money("20.00"),
-     "refunds": [{"legacyResourceId": "8801"}, {"legacyResourceId": "8802"}],
+     "refunds": [{"id": _gid("Refund", 8801), "legacyResourceId": "8801", "refundLineItems": _conn([])},
+                 {"id": _gid("Refund", 8802), "legacyResourceId": "8802", "refundLineItems": _conn([])}],
      "shippingLines": _conn([]), "lineItems": _conn([{"title": "Linen shirt", "quantity": 1, "originalUnitPriceSet": _money("60.00")}])},
 ]
 

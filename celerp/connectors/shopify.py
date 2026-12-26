@@ -181,13 +181,16 @@ class ShopifyConnector(ConnectorBase):
 
     async def _read_all(self, ctx: ConnectorContext, conn: "_Connection", search: str | None) -> list[dict]:
         """Every node of a top-level connection, page by page on its cursor, each nested
-        connection read to its end."""
+        connection (in the node, or in each entry of one of its lists) read to its end."""
         async with RateLimitedClient(require_execution=True) as client:
             async def ask(variables: dict) -> tuple[list, dict | None]:
                 page = (await self._graphql(ctx, client, conn.query, variables))[conn.root]
                 for node in page["nodes"]:
                     for nested in conn.nested:
                         await self._read_rest_of(ctx, client, node, nested)
+                    for field, nested in conn.listed:
+                        for entry in node.get(field) or []:
+                            await self._read_rest_of(ctx, client, entry, nested)
                 return page["nodes"], _next_page(page, variables)
 
             return await follow_pages(ask, {"after": None, "query": search})
@@ -1010,6 +1013,9 @@ class _Connection:
     first: int
     selection: str
     nested: tuple[_Nested, ...] = ()
+    # Connections inside each entry of a list field of the node (field, connection), read
+    # to their end on the entry's own id.
+    listed: tuple[tuple[str, _Nested], ...] = ()
 
     @property
     def query(self) -> str:
@@ -1024,6 +1030,7 @@ _PRODUCTS = _Connection("products", 4, "id legacyResourceId title updatedAt", (
                                         "inventoryItem { id tracked inventoryLevels(first: 2) { nodes { "
                                         "stockedAt: location { id } } } }"),
 ))
+_REFUND_LINES = _Nested("Refund", "refundLineItems", 50, "quantity restockType lineItem { id }")
 _ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialStatus currencyCode createdAt "
                                    "totalPriceSet { shopMoney { amount currencyCode } } "
                                    "currentTotalPriceSet { shopMoney { amount currencyCode } } "
@@ -1031,15 +1038,14 @@ _ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialSta
                                    "totalRefundedSet { shopMoney { amount currencyCode } } "
                                    "totalOutstandingSet { shopMoney { amount currencyCode } } "
                                    "cancelledAt transactions(first: 100) { kind status processedAt } "
-                                   "refunds { legacyResourceId refundLineItems(first: 50) { nodes { quantity restockType "
-                                   "lineItem { id } } } } taxesIncluded "
+                                   f"refunds {{ id legacyResourceId {_REFUND_LINES.connection()} }} taxesIncluded "
                                    f"totalTaxSet {_SHOP_MONEY} originalTotalDutiesSet {_SHOP_MONEY} "
                                    f"originalTotalAdditionalFeesSet {_SHOP_MONEY}", (
     _Nested("Order", "lineItems", 50, f"id title quantity sku "
                                       f"variant {{ legacyResourceId product {{ legacyResourceId }} }} originalUnitPriceSet {_SHOP_MONEY} "
                                       f"discountAllocations {{ allocatedAmountSet {_SHOP_MONEY} }} {_TAX_LINES}"),
     _Nested("Order", "shippingLines", 10, f"title discountedPriceSet {_SHOP_MONEY} {_TAX_LINES}"),
-))
+), listed=(("refunds", _REFUND_LINES),))
 _CUSTOMERS = _Connection("customers", 50, "id legacyResourceId firstName lastName "
                                           "defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber }", (
     _Nested("Customer", "addressesV2", 1, "phone city country"),
