@@ -45,6 +45,13 @@ def product_image_files(files: list[dict]) -> list[dict]:
     return hero + rest
 
 
+def store_image_name(fid: str) -> str:
+    """The name a Celerp image is given in a store, without an extension: unique to the
+    image, so an image whose upload reply was lost is found by it, and two images sharing
+    a filename stay apart."""
+    return f"celerp-image-{fid}"
+
+
 def store_media_id(file: dict, platform: str, link: dict, store: str | None) -> str | None:
     """The store's own id for an image it already holds: the one it gave when the image
     was pulled from this store, or the one it returned when Celerp sent it."""

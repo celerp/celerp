@@ -1065,7 +1065,7 @@ ALLOWED_DUPLICATES = {
            'celerp/connectors/shopify.py::ShopifyConnector.sync_products_out',
            'celerp/connectors/woocommerce.py::WooCommerceConnector._store_products x2',
            'celerp/connectors/woocommerce.py::WooCommerceConnector.sync_products',
-           'celerp/connectors/woocommerce.py::WooCommerceConnector.sync_products_out x2',
+           'celerp/connectors/woocommerce.py::WooCommerceConnector.sync_products_out',
            'celerp/importers/adapters/exports/files.py::SetCheck.view',
            'celerp/services/backup_import.py::_STAGED_FILES',
            'celerp/services/backup_import.py::_load_prepared',

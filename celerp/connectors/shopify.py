@@ -594,7 +594,7 @@ class ShopifyConnector(ConnectorBase):
         is taken off the product (referencesToRemove); media the store holds of its own are
         never removed. Each image stands alone: one that fails waits on a person and the
         others go on."""
-        from celerp.connectors.images import product_image_files, store_images, store_media_id
+        from celerp.connectors.images import product_image_files, store_image_name, store_images, store_media_id
 
         files = product_image_files(item_files)
         local = {f["id"] for f in files}
@@ -640,7 +640,7 @@ class ShopifyConnector(ConnectorBase):
                 node = (await self._graphql(ctx, client, _FILE_STATUS, {"id": _gid("MediaImage", mid)}))["node"]
                 await settle(fid, {"id": _gid("MediaImage", mid), **(node or {})})
                 continue
-            found = (await self._graphql(ctx, client, _FILE_FIND, {"query": f"filename:{_file_stem(fid)}*"}))
+            found = (await self._graphql(ctx, client, _FILE_FIND, {"query": f"filename:{store_image_name(fid)}*"}))
             nodes = (found.get("found") or {}).get("nodes") or []
             if not nodes:
                 pending.pop(fid)  # never made: made below
@@ -663,7 +663,7 @@ class ShopifyConnector(ConnectorBase):
             try:
                 data = (await self._graphql(ctx, client, _FILE_CREATE, {"input": [{
                     "originalSource": image["src"], "contentType": "IMAGE",
-                    "filename": _file_stem(fid) + _extension(file), "alt": file.get("alt") or None}]}))["fileCreate"]
+                    "filename": store_image_name(fid) + _extension(file), "alt": file.get("alt") or None}]}))["fileCreate"]
             except Exception:
                 log.warning("shopify.file_create reply lost company=%s", ctx.company_id, exc_info=True)
                 continue
@@ -680,12 +680,6 @@ class ShopifyConnector(ConnectorBase):
         if pending != before_pending:
             updates["media_pending"] = pending
         return updates
-
-
-def _file_stem(fid: str) -> str:
-    """The name a Celerp image's file has in Shopify, without its extension: unique to the
-    image, so a file whose creation reply was lost is found by it."""
-    return f"celerp-image-{fid}"
 
 
 def _extension(file: dict) -> str:

@@ -249,13 +249,19 @@ async def _linked(session, company: str, entity_id: str, product_id: str, *, agr
 
 
 def _store_put(product_id: str, images_status: int = 200, images_body=None):
+    """The store's product: its gallery starts empty and each image it is sent is kept
+    under the name it was sent with (a new one given id 900 + its place)."""
+    respx.get(f"{_WOO_API}/products/{product_id}").mock(
+        return_value=httpx.Response(200, json={"id": int(product_id), "images": []}))
+
     def reply(request):
         body = _json.loads(request.content)
         if "images" in body or "image" in body:
             if images_status != 200:
                 return httpx.Response(images_status, json=images_body)
             return httpx.Response(200, json={"id": int(product_id), "date_modified_gmt": "2026-09-01T10:00:01",
-                                             "images": [{"id": 900 + i} for i, _ in enumerate(body["images"])]})
+                                             "images": [{"id": image.get("id") or 900 + i, "name": image.get("name")}
+                                                        for i, image in enumerate(body["images"])]})
         return httpx.Response(200, json={"id": int(product_id), "date_modified_gmt": "2026-09-01T10:00:00"})
     return respx.put(f"{_WOO_API}/products/{product_id}").mock(side_effect=reply)
 
@@ -331,7 +337,7 @@ async def test_field_update_succeeds_when_image_rejected(connector_session, monk
 
     bodies = [_json.loads(c.request.content) for c in put.calls]
     assert "images" not in bodies[0] and bodies[0]["name"] == "Lamp"
-    assert bodies[1] == {"images": [{"src": "https://share.example.com/m/tok/f1.jpg"}]}
+    assert bodies[1] == {"images": [{"src": "https://share.example.com/m/tok/f1.jpg", "name": "celerp-image-f1"}]}
     assert result.updated == 1 and not result.errors
     assert [(e["id"], e["kind"]) for e in result.attention] == [("603", "image")]
     assert "Error getting remote image." in result.attention[0]["reason"]

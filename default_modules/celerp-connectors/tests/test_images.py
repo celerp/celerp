@@ -197,8 +197,10 @@ async def test_outbound_never_sends_relative_image_src(connector_session, monkey
     ctx = ConnectorContext(company_id=str(cid), access_token="ck:cs", store_handle="https://store.example.com")
 
     with respx.mock:
+        respx.get("https://store.example.com/wp-json/wc/v3/products/605").mock(
+            return_value=httpx.Response(200, json={"id": 605, "images": []}))
         put = respx.put("https://store.example.com/wp-json/wc/v3/products/605").mock(
-            return_value=httpx.Response(200, json={"id": 605, "images": [{"id": 777}]}))
+            return_value=httpx.Response(200, json={"id": 605, "images": [{"id": 777, "name": "celerp-image-f9"}]}))
         with patch("celerp.services.relay_share.mint_media_url", new=AsyncMock(return_value=None)):
             unshared = await WooCommerceConnector().sync_products_out(ctx)
         assert not put.called
@@ -208,7 +210,7 @@ async def test_outbound_never_sends_relative_image_src(connector_session, monkey
                    new=AsyncMock(return_value="https://share.example.com/m/tok/f9.png")):
             await WooCommerceConnector().sync_products_out(ctx)
         sent = json.loads(put.calls.last.request.content)
-        assert sent == {"images": [{"src": "https://share.example.com/m/tok/f9.png"}]}
+        assert sent == {"images": [{"src": "https://share.example.com/m/tok/f9.png", "name": "celerp-image-f9"}]}
         link = external_link_for_state(await item_state(session, cid, "item:m"), "woocommerce")
         assert link["media_ids"] == {"f9": "777"}
     for call in put.calls:

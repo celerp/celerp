@@ -135,7 +135,7 @@ def _fields(state: dict, prefix: str = ""):
         if isinstance(value, dict):
             yield from _fields(value, f"{prefix}{name}.")
         else:
-            yield f"{prefix}{name}", json.dumps(value) if isinstance(value, list) else value
+            yield f"{prefix}{name}", json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value
 
 
 async def customer_export(company_id: str, customers: list[str], orders: list[str]) -> list[dict]:
