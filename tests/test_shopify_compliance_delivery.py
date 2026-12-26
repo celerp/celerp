@@ -127,7 +127,7 @@ async def test_desktop_shopify_compliance_delivery(store_owner, real_engine, mon
     assert GatewayClient._DELIVERIES["shopify.compliance"] == "_handle_shopify_compliance"
 
     await connected(store_owner.cid, "shopify", {"customers": "inbound"})
-    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
     [held] = [c for c in await _contacts(store_owner) if c.get("email") == "ada@example.com"]
 
     # customers/data_request: the company is given what it holds for the customer to download.
@@ -168,10 +168,10 @@ async def test_a_customer_request_reaches_every_company_holding_the_customers_re
     from company_backup_support import owner
 
     await connected(store_owner.cid, "shopify", {"customers": "inbound"})
-    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "id": 8002})
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "id": 8002}, store=SHOP)
     user = await owner(real_engine, email="former-link@example.com", name="Former")
     former = str(await company(real_engine, user, "Former Link Trading", "former-marker"))
-    await upsert_contact_from_shopify(former, CUSTOMER)
+    await upsert_contact_from_shopify(former, CUSTOMER, store=SHOP)
 
     acks = await _deliver("customers/data_request", {"customer": {"id": 7001}, "data_request": {"id": 9002}})
     assert len(acks) == 1
@@ -231,7 +231,7 @@ async def test_a_customer_erasure_keeps_what_the_merged_contact_holds_from_elsew
     and phone as they were."""
     from celerp.connectors.upsert import upsert_contact_from_shopify
 
-    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
     own = {"name": "Buyer Holdings", "email": "accounts@holdings.example.com", "phone": "+15550199"}
     _, kept = await _merge_into_own_contact(store_owner, "ada@example.com", own)
 
@@ -247,9 +247,9 @@ async def test_a_customer_erasure_clears_what_shopify_wrote_onto_the_kept_contac
     customer's details: those are cleared."""
     from celerp.connectors.upsert import upsert_contact_from_shopify
 
-    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
     await _merge_into_own_contact(store_owner, "ada@example.com", {"name": "Buyer Holdings"})
-    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "phone": "+15550111"})
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "phone": "+15550111"}, store=SHOP)
 
     assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
     for state in await _held(real_engine, store_owner.cid):
@@ -265,7 +265,7 @@ async def test_a_customer_request_waits_for_contacts_and_says_so(store_owner, re
     from celerp.models.company import Company
     from celerp.modules.registry import disable_for_company
 
-    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
     async with real_engine.begin() as conn:
         settings = await conn.scalar(sa.select(Company.settings).where(Company.id == uuid.UUID(store_owner.cid)))
         await conn.execute(sa.update(Company).where(Company.id == uuid.UUID(store_owner.cid))
@@ -292,7 +292,7 @@ async def test_a_data_request_is_a_download_of_what_is_held_and_its_notice_names
     from celerp.connectors.upsert import upsert_contact_from_shopify, upsert_order_from_shopify
 
     await connected(store_owner.cid, "shopify", {"customers": "inbound", "orders": "inbound"})
-    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
     await upsert_order_from_shopify(store_owner.cid, ORDER)
     await upsert_order_from_shopify(store_owner.cid, {**ORDER, "id": 5002, "name": "#1002"})
 
@@ -318,9 +318,10 @@ async def test_a_customer_request_naming_only_an_email_is_matched_by_the_email(s
     from celerp.connectors.upsert import upsert_contact_from_shopify
 
     await connected(store_owner.cid, "shopify", {"customers": "inbound"})
-    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
     await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "id": 7002, "first_name": "Bea",
-                                                        "email": "bea@example.com", "phone": "+15550199"})
+                                                        "email": "bea@example.com", "phone": "+15550199"},
+                                      store=SHOP)
 
     acks = await _deliver("customers/data_request", {"customer": {"email": "ADA@Example.com"},
                                                      "data_request": {"id": 9005}})
@@ -336,6 +337,34 @@ async def test_a_customer_request_naming_only_an_email_is_matched_by_the_email(s
     assert held["+15550199"].get("name") == "Bea Buyer"
     assert not any("Ada" in str(s.get("name")) for s in held.values())
 
+
+
+async def test_email_only_redact_erases_only_requesting_store_contacts(store_owner, real_engine):
+    """A request naming only an email is for the store that sent it: of two companies each
+    holding a contact with that email, imported from two stores, only the company that
+    imported it from the requesting store is told of the data request and has the contact
+    erased; the other company's contact keeps its email."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+    from company_backup_support import owner
+
+    await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    user = await owner(real_engine, email="other-store@example.com", name="Other")
+    other = str(await company(real_engine, user, "Other Store Trading", "other-store-marker"))
+    await upsert_contact_from_shopify(other, {**CUSTOMER, "id": 7101}, store="other-store.myshopify.com")
+
+    acks = await _deliver("customers/data_request", {"customer": {"email": "ada@example.com"},
+                                                     "data_request": {"id": 9011}})
+    assert len(acks) == 1
+    assert len(await _requests(real_engine, store_owner.cid)) == 1
+    assert await _requests(real_engine, other) == []
+
+    acks = await _deliver("customers/redact", {"customer": {"email": "ada@example.com"}, "orders_to_redact": []})
+    assert len(acks) == 1
+    [gone] = await _held(real_engine, store_owner.cid)
+    assert not gone.get("email") and "Ada" not in str(gone.get("name"))
+    [kept] = await _held(real_engine, other)
+    assert kept.get("email") == "ada@example.com" and kept.get("name") == "Ada Buyer"
 
 # What the customer gave, in every form the import and its later update stored it.
 ERASED_VALUES = ("Ada Buyer", "ada@example.com", "+15550100", "+15550111", "Springfield", "United States")
@@ -377,8 +406,8 @@ async def test_a_customer_erasure_leaves_no_erased_value_in_the_contacts_history
     from celerp.connectors.upsert import upsert_contact_from_shopify
     from celerp.models.auth import SystemRuntimeState
 
-    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
-    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "phone": "+15550111"})
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "phone": "+15550111"}, store=SHOP)
     assert "ada@example.com" in await _history(real_engine, store_owner.cid)
 
     assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
@@ -396,10 +425,10 @@ async def test_a_merged_contacts_history_loses_only_what_shopify_gave(store_owne
     Shopify gave and keep the contact's own, and a rebuild from the ledger agrees."""
     from celerp.connectors.upsert import upsert_contact_from_shopify
 
-    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
     own = {"name": "Buyer Holdings", "email": "accounts@holdings.example.com"}
     await _merge_into_own_contact(store_owner, "ada@example.com", own)
-    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "phone": "+15550111"})
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "phone": "+15550111"}, store=SHOP)
 
     assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
     history = await _history(real_engine, store_owner.cid)
@@ -416,7 +445,7 @@ async def test_a_company_backup_from_before_an_erasure_restores_without_the_eras
     from company_backup_support import download, restore_as_new
     from celerp.connectors.upsert import upsert_contact_from_shopify
 
-    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
     backup = await download(store_owner.api, store_owner.tok)
     assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
 
@@ -441,7 +470,7 @@ async def test_a_system_recovery_to_before_an_erasure_erases_the_customer_again(
     from test_system_recovery import _archive, _import_internals
 
     cid = uuid.UUID(store_owner.cid)
-    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
     tables = (Projection, LedgerEntry)
     async with real_engine.connect() as conn:
         earlier = {t: [dict(r._mapping) for r in (await conn.execute(

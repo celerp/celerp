@@ -5,7 +5,8 @@
 A customer request names the customer by Shopify id or, failing that, by email. It applies
 to every company holding a contact imported for the customer, whether or not it is linked
 to Shopify now (Shopify ids are unique across stores, so the imported record proves the
-store). customers/data_request tells the company, naming no one, that the store's customer
+store; an email is not, so a request naming only an email applies to the contacts imported
+from the requesting store). customers/data_request tells the company, naming no one, that the store's customer
 asked for their data, and links to a download of what it holds for them (customer_export):
 the contacts the customer was imported as and the imported orders the request names.
 customers/redact anonymizes the contacts. An imported order holds no customer details (its
@@ -23,7 +24,8 @@ from urllib.parse import urlencode
 import sqlalchemy as sa
 
 from celerp.connectors import upsert
-from celerp.connectors.shopify import SETTINGS_PAGE, ShopifyConnector, customer_key, order_key
+from celerp.connectors.shopify import (
+    SETTINGS_PAGE, SHOPIFY_STORE, ShopifyConnector, customer_key, order_key, shop_key)
 from celerp.modules.boundary import ModuleRefused
 
 SHOPIFY = ShopifyConnector.name
@@ -52,10 +54,13 @@ async def _holding(named) -> dict[str, list[str]]:
     return {cid: sorted(ids) for cid, ids in sorted(held.items())}
 
 
-async def _holding_companies(customer: dict) -> dict[str, list[str]]:
+async def _holding_companies(customer: dict, shop: str) -> dict[str, list[str]]:
     """By company, the Shopify ids of the customers a request names that the company holds a
-    contact imported for (_holding): the request's customer id, or when it gives none, every
-    customer imported with its email in any letter case."""
+    contact imported for (_holding): the request's customer id (unique across stores), or when
+    it gives none, every customer imported from the requesting ``shop`` with its email in any
+    letter case. An email is not unique across stores, so a contact imported from another
+    store, or with no store recorded (an import from before stores were recorded, recorded at
+    its next customer pull), is not the requesting store's customer."""
     from celerp.models.projections import Projection
     key = _import_key()
     if customer.get("id") is not None:
@@ -63,6 +68,7 @@ async def _holding_companies(customer: dict) -> dict[str, list[str]]:
     if str(customer.get("email") or "").strip():
         return await _holding(sa.and_(
             key.startswith(customer_key(""), autoescape=True),
+            Projection.state[("attributes", SHOPIFY_STORE)].as_string() == shop_key(shop),
             sa.func.lower(Projection.state["email"].as_string()) == customer["email"].strip().lower()))
     return {}
 
@@ -228,7 +234,7 @@ async def receive_compliance(payload: dict) -> bool:
     if topic in CUSTOMER_TOPICS:
         done = True
         request = (data.get("data_request") or {}).get("id") or "--"
-        for company_id, customers in (await _holding_companies(customer)).items():
+        for company_id, customers in (await _holding_companies(customer, shop)).items():
             try:
                 if topic == "customers/data_request":
                     for held in customers:

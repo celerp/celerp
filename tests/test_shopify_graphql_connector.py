@@ -280,7 +280,8 @@ async def test_graphql_orders_contacts_parity(ctx, monkeypatch):
         orders_seen.append(order)
         return "created"
 
-    async def take_customer(company_id, customer):
+    async def take_customer(company_id, customer, *, store):
+        assert store == ctx.store_handle
         customers_seen.append(customer)
         return "created"
 

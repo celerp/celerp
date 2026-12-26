@@ -450,7 +450,8 @@ async def test_contacts_create_for_all_platforms(use_test_session):
         "Phones": [{"PhoneType": "DEFAULT", "PhoneNumber": "+61 2 9374 4000"}],
         "Addresses": [{"City": "Sydney", "Country": "AU"}]}) == "created"
     assert await u.upsert_contact_from_shopify(str(cid), {
-        "id": 4, "first_name": "Dan", "email": "dan@x.test", "addresses": [{"city": "LA"}]}) == "created"
+        "id": 4, "first_name": "Dan", "email": "dan@x.test", "addresses": [{"city": "LA"}]},
+        store="test-store.myshopify.com") == "created"
 
     for key in ("woocommerce:customer:1", "quickbooks:customer:2", "xero:contact:x-3", "shopify:customer:4"):
         assert await _ledger_rows(session, cid, key) == 1

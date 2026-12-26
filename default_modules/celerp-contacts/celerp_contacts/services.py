@@ -251,15 +251,17 @@ async def create_crm_entity(session, company_id: str, entity_type: str, data: di
     )
 
 
-async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
+async def upsert_contact_from_shopify(company_id: str, customer: dict, *, store: str) -> str:
     """
-    Create or update a CRM contact from a Shopify customer dict.
+    Create or update a CRM contact from a Shopify customer dict imported from ``store``.
     Returns "created", "updated", or "noop".
 
     Idempotency key: shopify:customer:{customer_id}
-    Maps: id, email, first_name, last_name, phone → CelERP contact fields.
+    Maps: id, email, first_name, last_name, phone → CelERP contact fields, and the store
+    (attributes.shopify_store, SHOPIFY_STORE) that a privacy request naming only an email
+    is matched against.
     """
-    from celerp.connectors.shopify import customer_key
+    from celerp.connectors.shopify import SHOPIFY_STORE, customer_key, shop_key
     idem_key = customer_key(customer["id"])
     addr = (customer.get("addresses") or [{}])[0]
     name_parts = [customer.get("first_name", ""), customer.get("last_name", "")]
@@ -270,6 +272,7 @@ async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
         "phone": customer.get("phone") or addr.get("phone"),
         "attributes": {
             "shopify_id": str(customer["id"]),
+            SHOPIFY_STORE: shop_key(store),
             "city": addr.get("city"),
             "country": addr.get("country"),
         },

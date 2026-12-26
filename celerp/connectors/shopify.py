@@ -68,6 +68,10 @@ def order_key(order_id) -> str:
     return f"shopify:order:{order_id}"
 
 
+# The contact attribute naming the store a Shopify customer was imported from (shop_key form).
+SHOPIFY_STORE = "shopify_store"
+
+
 def shop_key(handle: str | None) -> str:
     """A Shopify store handle or shop domain in one form for comparison (no scheme, no
     trailing slash, no .myshopify.com suffix), so a stored handle and a webhook's or
@@ -410,7 +414,8 @@ class ShopifyConnector(ConnectorBase):
 
         for customer in customers:
             try:
-                result.record(await _upsert.upsert_contact_from_shopify(ctx.company_id, customer))
+                result.record(await _upsert.upsert_contact_from_shopify(
+                    ctx.company_id, customer, store=ctx.store_handle))
             except Exception as exc:
                 errors.append(stored_line(exc, self.name, f"Customer {customer.get('id')}"))
 

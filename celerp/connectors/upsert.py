@@ -268,9 +268,9 @@ async def hold_missing_woocommerce_order(company_id: str, order_id: str) -> dict
     return await docs_svc.hold_missing_woocommerce_order(company_id, order_id)
 
 
-async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
+async def upsert_contact_from_shopify(company_id: str, customer: dict, *, store: str) -> str:
     from celerp_contacts import services as contacts_svc
-    return await contacts_svc.upsert_contact_from_shopify(company_id, customer)
+    return await contacts_svc.upsert_contact_from_shopify(company_id, customer, store=store)
 
 
 # A Shopify privacy request reaches the contacts only while Contacts runs; refused before,
