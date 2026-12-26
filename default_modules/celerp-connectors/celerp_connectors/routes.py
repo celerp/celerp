@@ -112,12 +112,15 @@ class SyncResponse(BaseModel):
 
 
 async def _relay_answer(call):
-    """What a relay read answers, its refusals as the answer a person sees."""
+    """What a relay read answers, its refusals as the answer a person sees; with no usable
+    relay session nothing is connected for this install."""
     from celerp.connectors.relay_token import (
-        ConnectorUpgradeRequired, ConnectRequired, RelayUnavailable, StoreSyncRefused)
+        ConnectorUpgradeRequired, ConnectRequired, RelaySignedOut, RelayUnavailable, StoreSyncRefused)
 
     try:
         return await call
+    except RelaySignedOut:
+        return None
     except RelayUnavailable as exc:
         raise HTTPException(status_code=502, detail=t("error.relay_unreachable")) from exc
     except ConnectorUpgradeRequired as exc:

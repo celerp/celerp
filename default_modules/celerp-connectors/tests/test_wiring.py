@@ -18,10 +18,11 @@ import respx
 # ── relay_token.fetch_context ────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_fetch_context_none_without_session():
-    from celerp.connectors.relay_token import fetch_context
-    with patch("celerp.gateway.state.get_session_token", return_value=None):
-        assert await fetch_context("co", "shopify") is None
+async def test_fetch_context_without_session_cannot_ask_the_relay():
+    from celerp.connectors.relay_token import RelaySignedOut, fetch_context
+    with patch("celerp.gateway.state.get_session_token", return_value=None), \
+         pytest.raises(RelaySignedOut):
+        await fetch_context("co", "shopify")
 
 
 @pytest.mark.asyncio

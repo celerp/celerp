@@ -206,7 +206,8 @@ async def _connection(company_id: str):
 async def _remove_ended_link(company_id: str) -> bool | None:
     """Remove the company's Shopify connection when the relay links this install to no
     store now: True when removed, False when a link stays (another store, or the erased one
-    installed again), None while the relay cannot say. The relay is asked with no
+    installed again), None while the relay cannot say (unreachable, or no usable relay
+    session: not_connected). The relay is asked with no
     transaction open; the connection is then removed under the exclusive ownership lock
     only when it is still the one that was checked."""
     from celerp.connectors.execution import ExecutionRefused, store_context
@@ -220,7 +221,7 @@ async def _remove_ended_link(company_id: str) -> bool | None:
         if await store_context(company_id, SHOPIFY) is not None:
             return False
     except ExecutionRefused as exc:
-        if exc.reason == "relay_unavailable":
+        if exc.reason in ("relay_unavailable", "not_connected"):
             return None
         return False  # the relay holds a link it refuses to sync now: it is not the erased one
     async with SessionLocal() as session:

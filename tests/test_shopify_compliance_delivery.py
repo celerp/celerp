@@ -212,6 +212,26 @@ async def test_a_shop_erasure_waits_while_the_relay_cannot_say_which_store_is_li
     assert len(await _shopify_link(real_engine, store_owner.cid)) == 1
 
 
+@pytest.mark.parametrize("session", ["expired", "none"])
+async def test_shop_redact_with_expired_session_keeps_connection(store_owner, real_engine, monkeypatch, session):
+    """A relay session the relay refuses (401), or none held, cannot say which store the
+    install is linked to now: the erasure waits, the connection stays and the company is not
+    told its link was removed."""
+    import httpx
+    import respx
+
+    await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+    monkeypatch.setattr("celerp.gateway.state.relay_http_url", lambda: "https://relay.test")
+    if session == "none":
+        monkeypatch.setattr("celerp.gateway.state.get_session_token", lambda: None)
+    with respx.mock:
+        asked = respx.get("https://relay.test/tokens/shopify/access-token").mock(return_value=httpx.Response(401))
+        assert await _deliver("shop/redact", {"shop_id": 42}) == []
+    assert asked.called == (session == "expired")
+    assert len(await _shopify_link(real_engine, store_owner.cid)) == 1
+    assert not any(ERASED in n for n in await _notes(real_engine, store_owner.cid))
+
+
 async def _merge_into_own_contact(owner, keyed_email: str, own: dict) -> tuple[str, str]:
     """The person merges the imported contact into a contact of their own: (keyed, kept)."""
     h = {"Authorization": f"Bearer {owner.tok}"}

@@ -159,7 +159,8 @@ async def test_sync_products_skips_duplicate(shopify, ctx):
 async def test_sync_products_api_error(shopify, ctx):
     respx.post(shopify_graphql_url("test-store")).mock(
         side_effect=shopify_from_rest(httpx.Response(401, json={"errors": "Invalid API key"})))
-    result = await shopify.sync_products(ctx)
+    with patch("celerp.connectors.relay_token.fetch_context", new=AsyncMock(return_value=ctx)):
+        result = await shopify.sync_products(ctx)
     assert not result.ok
     assert "connectors.shopify_reconnect" in result.errors[0]  # no new token: the store must be reconnected
 

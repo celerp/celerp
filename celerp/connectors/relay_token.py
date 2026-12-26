@@ -139,10 +139,15 @@ class RelayUnavailable(Exception):
     can run is not known now: the work is kept and retried, never dropped."""
 
 
+class RelaySignedOut(RelayUnavailable):
+    """This install cannot ask the relay now: it holds no relay session, or the relay refused
+    the one it holds (401). Not an answer that the connection is missing."""
+
+
 # Relay answers that the connection itself is missing or must be authorized again: final.
 # A 403 that says why is the relay holding the connection but refusing its sync
-# (store_sync_refusal).
-_NOT_CONNECTED = frozenset({400, 401, 403, 404})
+# (store_sync_refusal). A 401 refuses the install's relay session (RelaySignedOut).
+_NOT_CONNECTED = frozenset({400, 403, 404})
 
 
 class RelayStoreError(Exception):
@@ -180,7 +185,8 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
     serves the connector only to a newer Celerp; ConnectRequired when Connect has ended for a
     connector that pauses then; StoreSyncRefused when it holds the connection but refuses
     its sync, saying why, or a Shopify store whose token must be granted again from Shopify
-    Admin (409); RelayUnavailable when it could not be reached or erred."""
+    Admin (409); RelaySignedOut when it refused the relay session; RelayUnavailable when it
+    could not be reached or erred."""
     import httpx
 
     from celerp.connectors.registry import service_name
@@ -201,6 +207,8 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
         raise refused
     if r.status_code == 409 and connector_name == "shopify":
         raise StoreSyncRefused("connectors.shopify_reconnect")
+    if r.status_code == 401:
+        raise RelaySignedOut(f"relay refused the session for {connector_name}")
     if r.status_code in _NOT_CONNECTED:
         log.debug("relay token fetch for %s returned %d", connector_name, r.status_code)
         return None
@@ -243,17 +251,19 @@ async def fetch_context(
     *,
     ownership_session: "AsyncSession | None" = None,
 ) -> "ConnectorContext | None":
-    """The store context the relay holds for this connection. None when it cannot run: no
-    relay session, a connection the company does not own, or a relay answer that the
-    connection is missing or must be authorized again. RelayUnavailable when the relay could
-    not be reached or answered with an error, so the work is retried rather than dropped."""
+    """The store context the relay holds for this connection. None when it cannot run: a
+    connection the company does not own, or a relay answer that the connection is missing or
+    must be authorized again. RelaySignedOut when no relay session is held or the relay
+    refused it, so whether the relay holds the connection is not known; RelayUnavailable when
+    the relay could not be reached or answered with an error, so the work is retried rather
+    than dropped."""
     from celerp.connectors.base import ConnectorContext
     from celerp.connectors.ownership import connector_owned_by_company
     from celerp.db import get_session_ctx
     from celerp.gateway.state import get_session_token
 
     if not get_session_token():
-        return None
+        raise RelaySignedOut("no relay session")
 
     if ownership_session is None:
         async with get_session_ctx() as session:

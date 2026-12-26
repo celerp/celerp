@@ -1089,12 +1089,14 @@ async def store_context(company_id, connector: str):
     """The store context the relay holds now, fetched with no transaction open: at
     admission (_credentials) and when a running execution asks for its token again, so
     both meet the relay's answers as the same refusals. None when the relay holds no
-    connection."""
+    connection; not_connected when this install holds no usable relay session."""
     from celerp.connectors import relay_token
 
     try:
         with _internal():
             return await relay_token.fetch_context(company_id, connector)
+    except relay_token.RelaySignedOut as exc:
+        raise ExecutionRefused("not_connected") from exc
     except relay_token.RelayUnavailable as exc:
         raise ExecutionRefused("relay_unavailable") from exc
     except relay_token.AccountShared as exc:
@@ -1106,7 +1108,7 @@ async def store_context(company_id, connector: str):
 async def _credentials(ex: Execution):
     """The store context an execution is admitted with (store_context)."""
     ctx = await store_context(ex.company_id, ex.connector)
-    if ctx is None:  # no relay session, or the relay holds no connection: nothing can reach the store
+    if ctx is None:  # the relay holds no connection: nothing can reach the store
         raise ExecutionRefused("not_connected")
     return ctx
 
