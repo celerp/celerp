@@ -4,7 +4,6 @@
 from datetime import date
 
 from celerp.accounting_roles import Refused, catalog_refusal
-from celerp.connectors.shopify import order_key
 from celerp.events.types import EventType
 from celerp.services.money import (
     CURRENCY, allocate_pro_rata, money_net, money_text, money_total, to_decimal, to_float, to_stored_float,
@@ -47,9 +46,12 @@ def _source_rate(value, *, invert: bool = False):
 WOOCOMMERCE_ISSUED_STATUSES = frozenset({"processing", "completed"})
 
 
-# The identity an invoice a sync imports is keyed on, by connector: the prefix, then the
-# platform's own id of the record.
-SYNCED_INVOICE_KEYS = {"shopify": order_key(""), "quickbooks": "quickbooks:invoice:", "xero": "xero:invoice:"}
+def synced_invoice_key(connector: str) -> str:
+    """The identity an invoice a sync imports is keyed on, by connector: the prefix, then
+    the platform's own id of the record."""
+    from celerp.connectors.shopify import order_key
+
+    return {"shopify": order_key(""), "quickbooks": "quickbooks:invoice:", "xero": "xero:invoice:"}[connector]
 
 
 async def upsert_order_from_shopify(company_id: str, order: dict, operation: str | None = None) -> str:
@@ -84,6 +86,7 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
     """
     import uuid
 
+    from celerp.connectors.shopify import order_key
     from celerp.db import SessionLocal
     from celerp.models.projections import Projection
     from celerp.services.doc_balance import amount_due
@@ -208,6 +211,7 @@ async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
     from fastapi import HTTPException
 
     from celerp.connectors.product_links import external_link_for_state
+    from celerp.connectors.shopify import order_key
     from celerp.db import SessionLocal
     from celerp.events.engine import emit_event
     from celerp.models.projections import Projection
@@ -379,7 +383,7 @@ async def invoices_awaiting_issue(company_id: str, connector: str, refused: dict
     from celerp.models.company import Company
     from celerp.models.projections import Projection
 
-    prefix = f"doc:{SYNCED_INVOICE_KEYS[connector]}"
+    prefix = f"doc:{synced_invoice_key(connector)}"
     cid = uuid.UUID(str(company_id))
     async with SessionLocal() as session:
         company = await session.get(Company, cid)
@@ -1754,7 +1758,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
     """
     from celerp.db import SessionLocal
 
-    idem_key = f"{SYNCED_INVOICE_KEYS['quickbooks']}{invoice['Id']}"
+    idem_key = f"{synced_invoice_key('quickbooks')}{invoice['Id']}"
 
     async with SessionLocal() as session:
         ref_id = str(invoice.get("DocNumber") or f"quickbooks-{invoice['Id']}")
@@ -1820,7 +1824,7 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
         when = _xero_when(value)
         return when.date().isoformat() if when else ""
 
-    idem_key = f"{SYNCED_INVOICE_KEYS['xero']}{invoice['InvoiceID']}"
+    idem_key = f"{synced_invoice_key('xero')}{invoice['InvoiceID']}"
 
     async with SessionLocal() as session:
         ref_id = str(invoice.get("InvoiceNumber") or f"xero-{invoice['InvoiceID']}")
