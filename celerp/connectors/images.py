@@ -26,13 +26,15 @@ def _is_image_mime(mime: str) -> bool:
 
 
 def _already_pulled(files: list[dict], platform: str, remote: dict) -> bool:
-    """Whether the item already holds this platform file: the same image id from the
-    same store, or the same address when the platform gives no id."""
-    key = "id" if remote.get("id") else "src"
+    """Whether the item already holds this platform file from the same store: a held
+    file whose stored id equals the image's id, or whose stored address equals the
+    image's address, so an image the store now names by another id is not pulled twice."""
+    def same(held: dict, key: str) -> bool:
+        return bool(remote.get(key)) and held.get(key) == remote[key]
+
     return any(
-        (f.get("remote") or {}).get(platform, {}).get(key) == remote[key]
-        and (f.get("remote") or {}).get(platform, {}).get("store") == remote.get("store")
-        for f in files
+        held.get("store") == remote.get("store") and (same(held, "id") or same(held, "src"))
+        for held in ((f.get("remote") or {}).get(platform) or {} for f in files)
     )
 
 

@@ -56,8 +56,8 @@ class TestStoreMediaId:
 
 
 class TestAlreadyPulled:
-    """A pulled file is recognised by its platform image id from the same store, or by
-    its address when the platform gives no id; never by the local storage address."""
+    """A pulled file is recognised by its platform image id or by its address, both from
+    the same store; never by the local storage address."""
 
     STORE = "https://shop.example.com"
 
@@ -70,9 +70,14 @@ class TestAlreadyPulled:
         assert _already_pulled(files, "woocommerce", {"id": "11", "src": "https://cdn.example.com/a-1.jpg",
                                                       "store": self.STORE})
 
-    def test_other_image_id(self):
+    def test_other_image_id_at_the_same_address_is_the_same_file(self):
         files = [self._file(id="11", src="https://cdn.example.com/a.jpg")]
-        assert not _already_pulled(files, "woocommerce", {"id": "12", "src": "https://cdn.example.com/a.jpg",
+        assert _already_pulled(files, "woocommerce", {"id": "12", "src": "https://cdn.example.com/a.jpg",
+                                                      "store": self.STORE})
+
+    def test_other_image_id_at_another_address(self):
+        files = [self._file(id="11", src="https://cdn.example.com/a.jpg")]
+        assert not _already_pulled(files, "woocommerce", {"id": "12", "src": "https://cdn.example.com/b.jpg",
                                                           "store": self.STORE})
 
     def test_same_id_from_another_store(self):
