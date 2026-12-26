@@ -508,15 +508,15 @@ async def test_an_order_refunded_cancelled_or_changed_before_issue_stays_a_draft
 
 
 SHOP_ORDER_PARTS = SHOPIFY_ORDER | {
-    "total_tax": "5.00", "shipping_lines": [{"title": "Post", "discounted_price": "5.00"}],
+    "total_price": "95.00", "shipping_lines": [{"title": "Post", "discounted_price": "5.00"}],
     "line_items": [{"title": "Mug", "quantity": 2, "price": "50.00", "discount_allocations": [{"amount": "10.00"}]}]}
 
 
 @pytest.mark.asyncio
-async def test_a_shop_order_with_discount_shipping_and_tax_is_issued_as_charged(real_client, real_engine, monkeypatch):
-    """A Shopify order with a discount, shipping and tax is issued under the obligation the way
-    the shop charged it: the line after its discount, the shipping and the tax add up to the
-    order total, which is what the invoice owes, and nothing waits for a person."""
+async def test_a_shop_order_with_discount_and_shipping_is_issued_as_charged(real_client, real_engine, monkeypatch):
+    """A Shopify order with a discount and shipping is issued under the obligation the way the
+    shop charged it: the line after its discount and the shipping add up to the order total,
+    which is what the invoice owes, and nothing waits for a person."""
     auth = await _governed_company(real_client, real_engine)
     first = await _sync_orders(monkeypatch, auth, "shopify", [SHOP_ORDER_PARTS])
     assert first.errors is None, first
@@ -526,8 +526,28 @@ async def test_a_shop_order_with_discount_shipping_and_tax_is_issued_as_charged(
     [invoice] = await _docs(real_engine, auth)
     assert invoice["legal_facts"]["number"], invoice
     assert [(li["name"], li["quantity"], li["unit_price"]) for li in invoice["line_items"]] == [("Mug", 2.0, 45.0)]
-    assert (invoice["shipping"], invoice["tax"], invoice["total"]) == (5.0, 5.0, 100.0), invoice
-    assert float(invoice["amount_outstanding"]) == 100.0
+    assert (invoice["shipping"], invoice["total"]) == (5.0, 95.0), invoice
+    assert float(invoice["amount_outstanding"]) == 95.0
+
+
+@pytest.mark.asyncio
+async def test_a_shop_order_with_tax_but_no_tax_breakdown_waits_as_a_draft(real_client, real_engine, monkeypatch):
+    """A Shopify order charging tax arrives with the tax the shop charged, but the shop does not
+    say which of the company's taxes it is, so the e-invoice cannot break it down: the draft
+    waits on the run's list with the authority's own reason and where to fix it, nothing is
+    sent to the authority, and the other orders of the run are issued as usual."""
+    auth = await _governed_company(real_client, real_engine)
+    taxed = SHOP_ORDER_PARTS | {"total_price": "100.00", "total_tax": "5.00"}
+    plain = SHOPIFY_ORDER | {"id": 9002, "name": "#9002"}
+    await _sync_orders(monkeypatch, auth, "shopify", [taxed, plain])
+    await _customer_added_to_each(real_client, real_engine, auth)
+    run = await _sync_orders(monkeypatch, auth, "shopify", [taxed, plain])
+    assert run.errors is None, run
+    [held] = run.attention
+    assert (held["id"], held["reason"]["message_key"]) == ("9001", "exchange.err_unexportable"), held
+    draft = {d["entity_id"]: d for d in await _docs(real_engine, auth)}[held["doc_id"]]
+    assert draft["status"] == "draft" and (draft["tax"], draft["total"]) == (5.0, 100.0), draft
+    assert await _operations(real_engine, auth) == 1  # the plain order only
 
 
 async def _customer_added_to_each(client, engine, auth) -> None:

@@ -114,16 +114,16 @@ GQL_PRODUCTS_PAGE_2 = [
 GQL_ORDERS = [
     {"id": _gid("Order", 5001), "legacyResourceId": "5001", "name": "#1001", "displayFinancialStatus": "PAID",
      "currencyCode": "USD", "createdAt": "2026-11-05T09:00:00Z", "totalPriceSet": _money("81.00"),
-     "lineItems": _conn([{"title": "Linen shirt", "quantity": 2, "originalUnitPriceSet": _money("39.50")},
+     "shippingLines": _conn([]), "lineItems": _conn([{"title": "Linen shirt", "quantity": 2, "originalUnitPriceSet": _money("39.50")},
                          {"title": "Shipping box", "quantity": 1, "originalUnitPriceSet": _money("2.00")}])},
     {"id": _gid("Order", 5002), "legacyResourceId": "5002", "name": "#1002", "displayFinancialStatus": "PENDING",
      "currencyCode": "EUR", "createdAt": "2026-11-06T09:00:00Z", "totalPriceSet": _money("25.00", "EUR"),
-     "lineItems": _conn([{"title": "Gift card", "quantity": 1, "originalUnitPriceSet": _money("25.00", "EUR")}])},
+     "shippingLines": _conn([]), "lineItems": _conn([{"title": "Gift card", "quantity": 1, "originalUnitPriceSet": _money("25.00", "EUR")}])},
     {"id": _gid("Order", 5003), "legacyResourceId": "5003", "name": "#1003",
      "displayFinancialStatus": "PARTIALLY_REFUNDED", "currencyCode": "USD", "createdAt": "2026-11-07T09:00:00Z",
      "totalPriceSet": _money("60.00"), "totalOutstandingSet": _money("20.00"),
      "refunds": [{"legacyResourceId": "8801"}, {"legacyResourceId": "8802"}],
-     "lineItems": _conn([{"title": "Linen shirt", "quantity": 1, "originalUnitPriceSet": _money("60.00")}])},
+     "shippingLines": _conn([]), "lineItems": _conn([{"title": "Linen shirt", "quantity": 1, "originalUnitPriceSet": _money("60.00")}])},
 ]
 
 GQL_CUSTOMERS = [
@@ -327,7 +327,7 @@ def test_an_order_states_what_the_shop_received_refunded_and_still_has_owing():
                 {"kind": "CAPTURE", "status": "FAILURE", "processedAt": "2026-11-11T10:00:00Z"},
                 {"kind": "REFUND", "status": "SUCCESS", "processedAt": "2026-11-12T10:00:00Z"}],
             "refunds": [{"legacyResourceId": "8803"}],
-            "lineItems": _conn([{"title": "Linen shirt", "quantity": 1, "originalUnitPriceSet": _money("100.00")}])}
+            "shippingLines": _conn([]), "lineItems": _conn([{"title": "Linen shirt", "quantity": 1, "originalUnitPriceSet": _money("100.00")}])}
     record = _order_record(node)
     assert (record["total_price"], record["current_total_price"], record["total_received"],
             record["total_refunded"], record["total_outstanding"], record["cancelled_at"],

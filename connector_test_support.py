@@ -273,6 +273,8 @@ def _gql_order(o: dict) -> dict:
         "totalPriceSet": _money(o.get("total_price")),
         "lineItems": _page([{"title": li.get("title"), "quantity": li.get("quantity"),
                              "originalUnitPriceSet": _money(li.get("price"))} for li in o.get("line_items") or []]),
+        "shippingLines": _page([{"title": sl.get("title"), "discountedPriceSet": _money(sl.get("discounted_price"))}
+                                for sl in o.get("shipping_lines") or []]),
     }
 
 

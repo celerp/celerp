@@ -7,7 +7,7 @@ from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.connectors.shopify import order_key
 from celerp.events.types import EventType
 from celerp.services.money import (
-    CURRENCY, allocate_pro_rata, money_text, money_total, to_decimal, to_float, to_stored_float,
+    CURRENCY, allocate_pro_rata, money_net, money_text, money_total, to_decimal, to_float, to_stored_float,
 )
 from celerp.services.payments import CREATED_FIELD, STRIPE, VOIDED
 from celerp_docs.doc_projections import UNISSUED_STATUSES
@@ -65,7 +65,10 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
     Mapping:
       order.name (#1001)      → ref_id
       order.financial_status  → status (paid → closed, else open)
-      order.line_items        → line_items (name, quantity, price)
+      order.line_items        → line_items, each after its discounts (_shopify_charges), with
+                                duties and fees; a part of the total not itemized is one line
+      order.shipping_lines    → shipping, after its discounts
+      order.total_tax         → tax (lines and shipping net of it when taxes_included)
       order.total_price       → total
       order.total_outstanding → amount_outstanding (the status's form when the record states none)
       order.id                → idempotency_key
@@ -75,7 +78,6 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
     """
     from celerp.db import SessionLocal
     from celerp.services.doc_balance import amount_due
-    from celerp.services.money import to_stored_float
 
     idem_key = order_key(order["id"])
 
@@ -85,28 +87,29 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
         status = "closed" if financial_status == "paid" else "open"
         currency = order.get("currency")
 
-        line_items = []
-        for li in order.get("line_items", []):
-            qty = (q if (q := to_float(li.get("quantity"), tolerant=True)) is not None else 1)
-            price = (to_float(li.get("price"), tolerant=True) or 0.0)
-            line_items.append({
-                "name": li.get("title", ""),
-                "quantity": qty,
-                "unit_price": price,
-                "line_total": _line_total(None, qty, price, currency),
-            })
+        line_items, shipping, tax = _shopify_charges(order, currency)
         total = _amt(order.get("total_price"), currency)
+        if unitemized := _amt(money_net(total, money_total(
+                [*(li["line_total"] for li in line_items), shipping, tax])), currency):
+            # The store's total holds a part its record does not itemize: carried, saying so.
+            line_items.append({"name": "Difference not itemized by Shopify", "quantity": 1,
+                               "unit_price": unitemized, "line_total": unitemized})
 
         data = {
             "doc_type": "invoice",
             "ref_id": ref_id,
             "status": status,
             "line_items": line_items,
+            "subtotal": _amt(money_total(li["line_total"] for li in line_items), currency),
+            "shipping": shipping,
+            "tax": tax,
             "total": total,
             "currency": currency,
             "shopify_order_id": str(order["id"]),
         }
         paid, owing, changed = _shopify_settlement(order, amount_due(data))
+        if unitemized:
+            changed = [*(changed or []), "unitemized", str(unitemized)]
         data["amount_outstanding"] = to_stored_float(owing) if owing is not None else (
             0.0 if status == "closed" else to_stored_float(amount_due(data)))
         refunds = [r.get("id") for r in order.get("refunds") or []]
@@ -115,6 +118,36 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
             paid=paid, paid_on=order.get("paid_on"), changed=changed,
             refunded=[financial_status, refunds]
             if financial_status in ("refunded", "partially_refunded") or refunds else None)
+
+
+def _shopify_charges(order: dict, currency: str | None) -> tuple[list[dict], float, float]:
+    """What a Shopify order record charged, part by part: (lines, shipping, tax). Each line is
+    after every discount allocated to it, duties and other fees are lines of their own, shipping
+    is after its discounts, and when the shop's prices include tax (``taxes_included``) each line
+    and shipping line is net of the taxes it states, so lines, shipping and tax add up to what
+    the order charged. A record stating no discount, shipping or tax charges none."""
+    def net(gross, part: dict):
+        taxes = money_total(t.get("price") or 0 for t in part.get("tax_lines") or [])
+        return money_net(gross, taxes) if order.get("taxes_included") else to_decimal(gross)
+
+    lines = []
+    for li in order.get("line_items", []):
+        qty = (q if (q := to_float(li.get("quantity"), tolerant=True)) is not None else 1)
+        price = (to_float(li.get("price"), tolerant=True) or 0.0)
+        discounts = money_total(d.get("amount") or 0 for d in li.get("discount_allocations") or [])
+        line_total = _amt(net(money_net(_line_total(None, qty, price, currency), discounts), li), currency)
+        lines.append({
+            "name": li.get("title", ""),
+            "quantity": qty,
+            "unit_price": to_stored_float(to_decimal(line_total) / to_decimal(qty)) if qty else price,
+            "line_total": line_total,
+        })
+    for name, key in (("Duties", "total_duties"), ("Additional fees", "total_additional_fees")):
+        if amount := _amt(order.get(key) or 0, currency):
+            lines.append({"name": name, "quantity": 1, "unit_price": amount, "line_total": amount})
+    shipping = _amt(money_total(net(sl.get("discounted_price") or 0, sl)
+                                for sl in order.get("shipping_lines") or []), currency)
+    return lines, shipping, _amt(order.get("total_tax") or 0, currency)
 
 
 def _shopify_settlement(order: dict, total) -> tuple:

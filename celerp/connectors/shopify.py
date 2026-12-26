@@ -326,7 +326,8 @@ class ShopifyConnector(ConnectorBase):
 
         Mapping:
           order.name (#1001)          -> doc.reference
-          line_items                  -> doc line items
+          line_items                  -> doc line items, after discounts
+          shipping_lines, total_tax   -> doc shipping and tax
           financial_status            -> doc status (paid -> closed, pending -> open)
           total_outstanding           -> what the invoice still owes
           order.id                    -> idempotency_key
@@ -810,10 +811,26 @@ def _order_record(node: dict) -> dict:
         "cancelled_at": node.get("cancelledAt"), "paid_on": _paid_on(node.get("transactions")),
         "refunds": [{"id": int(r["legacyResourceId"])} for r in node.get("refunds") or []],
         "created_at": node.get("createdAt"),
+        "taxes_included": bool(node.get("taxesIncluded")),
+        "total_tax": _money_amount(node.get("totalTaxSet"), currency),
+        "total_duties": _money_amount(node.get("originalTotalDutiesSet"), currency),
+        "total_additional_fees": _money_amount(node.get("originalTotalAdditionalFeesSet"), currency),
+        "shipping_lines": [{"title": sl.get("title", ""),
+                            "discounted_price": _money_amount(sl.get("discountedPriceSet"), currency),
+                            "tax_lines": _tax_lines(sl, currency)}
+                           for sl in (node.get("shippingLines") or {}).get("nodes") or []],
         "line_items": [{"title": li.get("title", ""), "quantity": li.get("quantity"),
-                        "price": _money_amount(li.get("originalUnitPriceSet"))}
+                        "price": _money_amount(li.get("originalUnitPriceSet")),
+                        "discount_allocations": [{"amount": _money_amount(d.get("allocatedAmountSet"), currency)}
+                                                 for d in li.get("discountAllocations") or []],
+                        "tax_lines": _tax_lines(li, currency)}
                        for li in node["lineItems"]["nodes"]],
     }
+
+
+def _tax_lines(node: dict, currency: str | None) -> list[dict]:
+    """The taxes a line or a shipping line was charged, as the REST record states them."""
+    return [{"price": _money_amount(t.get("priceSet"), currency)} for t in node.get("taxLines") or []]
 
 
 def _customer_record(node: dict) -> dict:
@@ -830,6 +847,8 @@ def _customer_record(node: dict) -> dict:
 # -- Queries -------------------------------------------------------------------
 
 _PAGE_INFO = "pageInfo { hasNextPage endCursor }"
+_SHOP_MONEY = "{ shopMoney { amount currencyCode } }"
+_TAX_LINES = f"taxLines {{ priceSet {_SHOP_MONEY} }}"
 
 
 @dataclass(frozen=True)
@@ -876,8 +895,12 @@ _ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialSta
                                    "totalRefundedSet { shopMoney { amount currencyCode } } "
                                    "totalOutstandingSet { shopMoney { amount currencyCode } } "
                                    "cancelledAt transactions(first: 100) { kind status processedAt } "
-                                   "refunds { legacyResourceId }", (
-    _Nested("Order", "lineItems", 50, "title quantity originalUnitPriceSet { shopMoney { amount currencyCode } }"),
+                                   "refunds { legacyResourceId } taxesIncluded "
+                                   f"totalTaxSet {_SHOP_MONEY} originalTotalDutiesSet {_SHOP_MONEY} "
+                                   f"originalTotalAdditionalFeesSet {_SHOP_MONEY}", (
+    _Nested("Order", "lineItems", 50, f"title quantity originalUnitPriceSet {_SHOP_MONEY} "
+                                      f"discountAllocations {{ allocatedAmountSet {_SHOP_MONEY} }} {_TAX_LINES}"),
+    _Nested("Order", "shippingLines", 10, f"title discountedPriceSet {_SHOP_MONEY} {_TAX_LINES}"),
 ))
 _CUSTOMERS = _Connection("customers", 50, "id legacyResourceId firstName lastName "
                                           "defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber }", (
