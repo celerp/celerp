@@ -1112,6 +1112,18 @@ def _disconnect_failed(
     )
 
 
+def _cancel_claim_button(cid: str, lang: str) -> FT:
+    """Cancel on a connection this company started but never finished: the disconnect
+    releases the company's claim, so another company of the installation can connect."""
+    return Button(
+        t("btn.cancel", lang),
+        cls="btn btn--sm btn--outline",
+        hx_delete=f"/settings/connectors/{cid}/disconnect",
+        hx_target=f"#connector-card-{cid}",
+        hx_swap="outerHTML",
+    )
+
+
 def _connector_card(
     c: dict,
     last_run,
@@ -1126,10 +1138,11 @@ def _connector_card(
     connected = c.get("connected", False)
     ownership = c.get("ownership")
     ambiguous = ownership == "ambiguous"
-    # An authorization this company started that never finished.
+    # A connection this company started (an authorization, or a store link code) that
+    # never finished: the company owns the claim, and Cancel releases it.
     pending = (
         config is not None and not connected and not ambiguous
-        and c.get("auth_type") == "oauth"
+        and c.get("auth_type") in ("oauth", "store_link")
     )
     category = c.get("category", "website")
     name = c.get("name", cid)
@@ -1251,8 +1264,15 @@ def _connector_card(
         )
     elif c.get("auth_type") == "store_link":
         # Connected by a link code: the store link panel, the same one the detail page shows.
-        action_area = Div(Div(id="shopify-panel", hx_get=f"{SETTINGS_PAGE}/panel", hx_trigger="load",
-                              hx_swap="outerHTML"), cls="connector-action-area")
+        # A claim with no store linked yet keeps its Cancel, as a started OAuth claim does.
+        action_area = Div(
+            *([P(t("connectors.store_link_pending_hint", lang, name=name), cls="flash flash--info")]
+              if pending else []),
+            Div(id="shopify-panel", hx_get=f"{SETTINGS_PAGE}/panel", hx_trigger="load",
+                hx_swap="outerHTML"),
+            *([_cancel_claim_button(cid, lang)] if pending else []),
+            cls="connector-action-area",
+        )
     elif c.get("auth_type") == "oauth":
         connect_label = t("connectors.finish", lang) if pending else t("connectors.connect", lang)
         connect = Button(
@@ -1266,13 +1286,7 @@ def _connector_card(
             action_area = Div(
                 P(t("connectors.pending_hint", lang, name=name), cls="flash flash--info"),
                 connect,
-                Button(
-                    t("btn.cancel", lang),
-                    cls="btn btn--sm btn--outline",
-                    hx_delete=f"/settings/connectors/{cid}/disconnect",
-                    hx_target=f"#connector-card-{cid}",
-                    hx_swap="outerHTML",
-                ),
+                _cancel_claim_button(cid, lang),
                 cls="connector-action-area",
             )
         else:
