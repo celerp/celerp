@@ -3738,6 +3738,7 @@
   "connectors.attention_import_as": "Als {number} importieren",
   "connectors.attention_imported_as": "Als {number} importiert.",
   "connectors.attention_awaits_issue": "Sie ist als Entwurf angekommen, weil Rechnungen hier unter einer Verpflichtung gegenüber der Steuerbehörde ausgestellt werden. Öffnen Sie sie und verwenden Sie „Ausstellen“.",
+  "connectors.attention_changed_before_issue": "Sie wurde in {service} erstattet, storniert oder bearbeitet, bevor ihre Rechnung ausgestellt war, oder ihre Beträge dort ergeben nicht den Verkauf, daher bleibt sie ein Entwurf. Öffnen Sie sie, prüfen Sie sie anhand der Bestellung in {service} und verwenden Sie dann „Ausstellen“.",
   "connectors.attention_issued_elsewhere": "Sie wurde bereits in {platform} ausgestellt und wird hier nicht noch einmal ausgestellt. Öffnen Sie sie und wählen Sie Als gemeldet erfassen, wenn sie der Steuerbehörde schon vorliegt, oder An Steuerbehörde melden, um sie zu senden. Nummer und Datum bleiben erhalten.",
   "connectors.attention_issued_refund": "Sie wurde in {service} erstattet, nachdem ihre Rechnung ausgestellt war. Die ausgestellte Rechnung bleibt, wie sie ist. Öffnen Sie sie, erstellen Sie eine Gutschrift für die Erstattung und wählen Sie dann Als abgeglichen markieren.",
   "connectors.attention_issued_changed": "Sie wurde in {service} geändert, nachdem ihre Rechnung ausgestellt war. Die ausgestellte Rechnung bleibt, wie sie ist. Öffnen Sie sie, korrigieren Sie sie mit einer Gutschrift und wählen Sie dann Als abgeglichen markieren.",

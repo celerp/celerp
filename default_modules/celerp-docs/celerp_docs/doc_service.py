@@ -67,11 +67,15 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
       order.financial_status  → status (paid → closed, else open)
       order.line_items        → line_items (name, quantity, price)
       order.total_price       → total
+      order.total_outstanding → amount_outstanding (the status's form when the record states none)
       order.id                → idempotency_key
+
+    Without an obligation the invoice is a snapshot that books nothing. Under one, what the
+    shop received is recorded as payment only when _shopify_settlement proves it.
     """
     from celerp.db import SessionLocal
     from celerp.services.doc_balance import amount_due
-    from celerp.services.money import to_decimal, to_stored_float
+    from celerp.services.money import to_stored_float
 
     idem_key = order_key(order["id"])
 
@@ -102,13 +106,42 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
             "currency": currency,
             "shopify_order_id": str(order["id"]),
         }
-        data["amount_outstanding"] = 0.0 if status == "closed" else to_stored_float(amount_due(data))
-        unpaid = order.get("total_outstanding")
+        paid, owing, changed = _shopify_settlement(order, amount_due(data))
+        data["amount_outstanding"] = to_stored_float(owing) if owing is not None else (
+            0.0 if status == "closed" else to_stored_float(amount_due(data)))
+        refunds = [r.get("id") for r in order.get("refunds") or []]
         return await _emit_doc(
             session, company_id, data, idem_key, operation=operation, origin=None, issue="Shopify",
-            paid=None if unpaid in (None, "") else amount_due(data) - to_decimal(unpaid),
-            refunded=[financial_status, [r.get("id") for r in order.get("refunds") or []]]
-            if financial_status in ("refunded", "partially_refunded") or order.get("refunds") else None)
+            paid=paid, paid_on=order.get("paid_on"), changed=changed,
+            refunded=[financial_status, refunds]
+            if financial_status in ("refunded", "partially_refunded") or refunds else None)
+
+
+def _shopify_settlement(order: dict, total) -> tuple:
+    """What a Shopify order record proves of its settlement against the invoice ``total``:
+    (paid, owing, changed). ``paid`` is what the shop received (the outstanding figure is never
+    read as cash, since a refund, a credit or an edit moves it too), recorded only on a plain sale:
+    not cancelled, no edit (current total is the total), nothing refunded, and total less received
+    is exactly what is owing. ``changed``: the stated figures when they are not such a sale,
+    else None. A record stating no figures proves no payment (paid 0) and no change. ``owing``
+    is the store's outstanding figure, None when the record states none."""
+    from decimal import Decimal
+
+    from celerp.services.money import to_decimal
+
+    def figure(key):
+        value = order.get(key)
+        return None if value in (None, "") else to_decimal(value)
+
+    owing, received = figure("total_outstanding"), figure("total_received")
+    if owing is None or received is None:
+        return Decimal(0), owing, None
+    current, refunded = figure("current_total_price"), figure("total_refunded")
+    plain = (not order.get("cancelled_at") and current == total and refunded == 0
+             and Decimal(0) <= received <= total and total - received == owing)
+    if plain:
+        return received, owing, None
+    return Decimal(0), owing, [str(x) for x in (owing, received, current, refunded, order.get("cancelled_at"))]
 
 
 async def _owner_actor(session, cid, shop: str):
@@ -189,10 +222,11 @@ def _as_ordered(state: dict) -> tuple:
 
 
 async def _issued_invoice_change(session, company_id: str, entity_id: str, data: dict, *, paid, paid_on,
-                                 refunded, source: str) -> str:
+                                 refunded, changed, source: str) -> str:
     """A platform's record of an invoice issued under a tax authority obligation, met again.
-    The invoice stays as issued. A refund or an order that no longer matches it waits for a
-    person (GovernedChange with the signature they reconcile); a payment is recorded."""
+    The invoice stays as issued. A refund or an order that no longer matches it (or whose
+    platform figures, ``changed``, are not a plain sale) waits for a person (GovernedChange
+    with the signature they reconcile, which those figures are part of); a payment is recorded."""
     import hashlib
     import json
     import uuid
@@ -208,11 +242,11 @@ async def _issued_invoice_change(session, company_id: str, entity_id: str, data:
         paid = amount_due(data) - to_decimal(data.get("amount_outstanding") or 0)
     ordered = _as_ordered(data)
     signature = hashlib.sha256(
-        json.dumps([ordered, paid, refunded], default=str, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+        json.dumps([ordered, paid, refunded, *([changed] if changed else [])], default=str, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     if refunded:
         raise GovernedChange(catalog_refusal("connectors.attention_issued_refund", service=source),
                              doc_id=entity_id, signature=signature)
-    if ordered != _as_ordered(row.state or {}):
+    if changed or ordered != _as_ordered(row.state or {}):
         raise GovernedChange(catalog_refusal("connectors.attention_issued_changed", service=source),
                              doc_id=entity_id, signature=signature)
     return await _record_reported_payment(session, company_id, entity_id, paid=paid, paid_on=paid_on,
@@ -233,7 +267,7 @@ async def _record_reported_payment(session, company_id: str, entity_id: str, *, 
     from celerp.accounting_roles import catalog_refusal
     from celerp.connectors.base import GovernedChange
     from celerp.models.company import Company
-    from celerp.services.business_time import business_today
+    from celerp.services.business_time import business_date_of
     from celerp.services.doc_balance import amount_due, outstanding_balance
     from celerp.services.money import to_stored_float
     from celerp_docs.routes import _get_doc, apply_doc_payment
@@ -255,7 +289,7 @@ async def _record_reported_payment(session, company_id: str, entity_id: str, *, 
         raise GovernedChange(catalog_refusal("connectors.attention_payment_waits", service=source),
                              doc_id=entity_id, payment=payment)
     company = await session.get(Company, cid)
-    day = paid_on or business_today((company.settings or {}).get("timezone")).isoformat()
+    day = business_date_of(paid_on, (company.settings or {}).get("timezone"))
     try:
         bank_code = await deposit_account(session, cid)
         await require_online_deposit_account(session, cid, bank_code)
@@ -386,12 +420,14 @@ async def _emit_doc(
     session, company_id: str, data: dict, idem_key: str,
     external_identity: tuple[str, str] | None = None, operation: str | None = None, *, origin: str | None,
     platform: str | None = None, issue: str | None = None,
-    paid=None, paid_on: str | None = None, refunded=None,
+    paid=None, paid_on: str | None = None, refunded=None, changed=None,
 ) -> str:
-    # ``paid``, ``paid_on``, ``refunded``: what the platform reports settled when it says more
-    # than the mapped balance does (the amount paid in all, the day, what it refunded or
-    # credited, None when nothing); they matter only to an invoice issued under a tax authority
-    # obligation (``_issued_invoice_change``).
+    # ``paid``, ``paid_on``, ``refunded``, ``changed``: what the platform reports settled when it
+    # says more than the mapped balance does (the amount paid in all, the day, what it refunded
+    # or credited, None when nothing; its figures when they are not a plain sale); they matter
+    # only under a tax authority obligation: the shop order a sync issues (``issue``) is issued
+    # with its payment, or held as a draft when refunded or changed, and an issued invoice
+    # meets them in ``_issued_invoice_change``.
     # ``operation``: the first sync importing the document, recorded on its creation only.
     # ``issue``: the shop whose order is a sale made now, so under a tax authority obligation
     # its draft is issued here; None for an invoice another system already issued.
@@ -409,7 +445,9 @@ async def _emit_doc(
     from celerp.connectors.base import IssueRefused, first_sync_metadata
     from celerp.events.engine import connector_upsert
     from celerp.models.projections import Projection
+    from celerp.services.doc_balance import amount_due
     from celerp.services.journal_accounts import hold_fund_ledger
+    from celerp.services.money import to_stored_float
     from celerp.services.peer_lines import connection_default
     from celerp_docs.routes import held_issued_in, write_fund_choices
 
@@ -434,7 +472,7 @@ async def _emit_doc(
             # the platform never rewrites it. What the platform reports paid is a payment.
             return await _issued_invoice_change(
                 session, company_id, entity_id, data, paid=paid, paid_on=paid_on, refunded=refunded,
-                source=issue or _connectors.get(platform).display_name)
+                changed=changed, source=issue or _connectors.get(platform).display_name)
         if key != "compliance.issue_unchecked":
             raise
         # It would arrive issued without the check before issuing, so it is held as a draft.
@@ -442,11 +480,19 @@ async def _emit_doc(
         # already issued names that system (``issued_in``): it keeps its number and date, and
         # whether the authority has it is a person's to say (finalize_document), since that
         # system may have reported it.
-        held = {**data, "status": "draft"} if issue else held_issued_in(data, platform)
+        # A shop's draft owes its total: what the shop received is booked as a payment once
+        # it is issued, never carried as a balance the invoice states.
+        held = ({**data, "status": "draft", "amount_outstanding": to_stored_float(amount_due(data))}
+                if issue else held_issued_in(data, platform))
         outcome = await connector_upsert(session, data=held, origin=origin, **upsert)
         if issue:
+            from celerp.accounting_roles import catalog_refusal
             from celerp_docs.routes import finalize_document
 
+            if refunded or changed:
+                # Not a plain sale any more: issuing it would state a sale the shop no longer has.
+                await session.commit()
+                raise IssueRefused(catalog_refusal("connectors.attention_changed_before_issue", service=issue))
             cid = uuid.UUID(str(company_id))
             actor = await _owner_actor(session, cid, issue)
             try:
@@ -456,6 +502,12 @@ async def _emit_doc(
                 await session.commit()
                 raise IssueRefused(unissued.detail) from unissued
             outcome = "updated" if outcome == "noop" else outcome
+            # What the shop received is recorded on the invoice just issued, in its own step: one
+            # that cannot be yet waits on the sync's attention list (GovernedChange) and the issue stands.
+            await session.commit()
+            if paid:
+                await _record_reported_payment(session, company_id, entity_id, paid=paid, paid_on=paid_on,
+                                               source=issue)
     if outcome == "created" and default is not None:
         row = await session.get(Projection, (uuid.UUID(str(company_id)), entity_id), populate_existing=True)
         await write_fund_choices(session, company_id, entity_id, row.state or {}, actor_id=default.set_by,

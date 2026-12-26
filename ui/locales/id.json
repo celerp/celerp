@@ -3738,6 +3738,7 @@
   "connectors.attention_import_as": "Impor sebagai {number}",
   "connectors.attention_imported_as": "Diimpor sebagai {number}.",
   "connectors.attention_awaits_issue": "Faktur ini masuk sebagai draf, karena faktur di sini diterbitkan berdasarkan kewajiban kepada otoritas pajak. Buka faktur ini dan gunakan Terbitkan.",
+  "connectors.attention_changed_before_issue": "Pesanan ini dikembalikan dananya, dibatalkan, atau diedit di {service} sebelum fakturnya diterbitkan, atau jumlahnya di sana tidak sesuai dengan penjualan, jadi tetap menjadi draf. Buka, periksa dengan pesanan di {service}, lalu gunakan Terbitkan.",
   "connectors.attention_issued_elsewhere": "Faktur ini sudah diterbitkan di {platform}, jadi tidak diterbitkan lagi di sini. Buka lalu gunakan Catat sebagai sudah dilaporkan jika otoritas pajak sudah menerimanya, atau Laporkan ke otoritas pajak untuk mengirimnya. Nomor dan tanggalnya tetap.",
   "connectors.attention_issued_refund": "Pesanan ini dikembalikan dananya di {service} setelah fakturnya diterbitkan. Faktur yang diterbitkan tetap seperti adanya. Buka faktur itu, buat nota kredit untuk pengembalian dana, lalu pilih Tandai sudah direkonsiliasi.",
   "connectors.attention_issued_changed": "Pesanan ini berubah di {service} setelah fakturnya diterbitkan. Faktur yang diterbitkan tetap seperti adanya. Buka faktur itu, koreksi dengan nota kredit, lalu pilih Tandai sudah direkonsiliasi.",

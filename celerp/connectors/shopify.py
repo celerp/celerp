@@ -328,6 +328,7 @@ class ShopifyConnector(ConnectorBase):
           order.name (#1001)          -> doc.reference
           line_items                  -> doc line items
           financial_status            -> doc status (paid -> closed, pending -> open)
+          total_outstanding           -> what the invoice still owes
           order.id                    -> idempotency_key
         No customer details are read, so an imported invoice names no one.
         """
@@ -762,8 +763,20 @@ def _search(*, updated_at: datetime | None = None, created_at: datetime | None =
     return " AND ".join(terms) or None
 
 
-def _money_amount(money_set: dict | None):
-    return ((money_set or {}).get("shopMoney") or {}).get("amount")
+def _money_amount(money_set: dict | None, currency: str | None = None):
+    """A MoneyBag's shop-money amount; None when it names a currency other than ``currency``,
+    the order's, since such a figure proves nothing about the order."""
+    money = (money_set or {}).get("shopMoney") or {}
+    if currency is not None and money.get("currencyCode") not in (None, currency):
+        return None
+    return money.get("amount")
+
+
+def _paid_on(transactions: list[dict] | None) -> str | None:
+    """When the shop last took money for the order: its latest successful sale or capture."""
+    taken = [t.get("processedAt") for t in transactions or []
+             if t.get("kind") in ("SALE", "CAPTURE") and t.get("status") == "SUCCESS" and t.get("processedAt")]
+    return max(taken, default=None)
 
 
 def _product_record(node: dict) -> dict:
@@ -783,12 +796,18 @@ def _product_record(node: dict) -> dict:
 
 
 def _order_record(node: dict) -> dict:
-    """A GraphQL Order as the REST order record the invoice import reads."""
+    """A GraphQL Order as the REST order record the invoice import reads, with the store's own
+    settlement figures in shop money (upsert_order_from_shopify decides what they prove)."""
+    currency = node.get("currencyCode")
     return {
         "id": int(node["legacyResourceId"]), "name": node.get("name"),
         "financial_status": (node.get("displayFinancialStatus") or "pending").lower(),
-        "currency": node.get("currencyCode"), "total_price": _money_amount(node.get("totalPriceSet")),
-        "total_outstanding": _money_amount(node.get("totalOutstandingSet")),
+        "currency": currency, "total_price": _money_amount(node.get("totalPriceSet")),
+        "current_total_price": _money_amount(node.get("currentTotalPriceSet"), currency),
+        "total_received": _money_amount(node.get("totalReceivedSet"), currency),
+        "total_refunded": _money_amount(node.get("totalRefundedSet"), currency),
+        "total_outstanding": _money_amount(node.get("totalOutstandingSet"), currency),
+        "cancelled_at": node.get("cancelledAt"), "paid_on": _paid_on(node.get("transactions")),
         "refunds": [{"id": int(r["legacyResourceId"])} for r in node.get("refunds") or []],
         "created_at": node.get("createdAt"),
         "line_items": [{"title": li.get("title", ""), "quantity": li.get("quantity"),
@@ -852,7 +871,11 @@ _PRODUCTS = _Connection("products", 4, "id legacyResourceId title updatedAt", (
 ))
 _ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialStatus currencyCode createdAt "
                                    "totalPriceSet { shopMoney { amount currencyCode } } "
+                                   "currentTotalPriceSet { shopMoney { amount currencyCode } } "
+                                   "totalReceivedSet { shopMoney { amount currencyCode } } "
+                                   "totalRefundedSet { shopMoney { amount currencyCode } } "
                                    "totalOutstandingSet { shopMoney { amount currencyCode } } "
+                                   "cancelledAt transactions(first: 100) { kind status processedAt } "
                                    "refunds { legacyResourceId }", (
     _Nested("Order", "lineItems", 50, "title quantity originalUnitPriceSet { shopMoney { amount currencyCode } }"),
 ))

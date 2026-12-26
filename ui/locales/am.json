@@ -3738,6 +3738,7 @@
   "connectors.attention_import_as": "እንደ {number} አስገባ",
   "connectors.attention_imported_as": "እንደ {number} ገብቷል።",
   "connectors.attention_awaits_issue": "እዚህ ደረሰኞች የሚወጡት በግብር ባለሥልጣን ግዴታ ሥር ስለሆነ እንደ ረቂቅ ደርሷል። ይክፈቱት እና «አውጣ»ን ይጠቀሙ።",
+  "connectors.attention_changed_before_issue": "ደረሰኙ ከመውጣቱ በፊት በ{service} ውስጥ ገንዘቡ ተመልሷል፣ ተሰርዟል ወይም ተስተካክሏል፣ ወይም እዚያ ያሉት መጠኖች ከሽያጩ ጋር አይገጥሙም፣ ስለዚህ ረቂቅ ሆኖ ይቆያል። ይክፈቱት፣ በ{service} ካለው ትዕዛዝ ጋር ያረጋግጡት፣ ከዚያ «አውጣ»ን ይጠቀሙ።",
   "connectors.attention_issued_elsewhere": "በ{platform} ውስጥ አስቀድሞ ስለወጣ እዚህ ዳግም አይወጣም። ይክፈቱትና የግብር ባለሥልጣኑ አስቀድሞ ካለው እንደተዘገበ መዝግብን፣ ለመላክ ደግሞ ለግብር ባለሥልጣን ሪፖርት አድርግን ይጠቀሙ። ቁጥሩና ቀኑ እንዳለ ይቆያል።",
   "connectors.attention_issued_refund": "ደረሰኙ ከወጣ በኋላ በ{service} ውስጥ ገንዘቡ ተመልሷል። የወጣው ደረሰኝ እንዳለ ይቆያል። ይክፈቱት፣ ለተመለሰው ገንዘብ የክሬዲት ማስታወሻ ይፍጠሩ፣ ከዚያ እንደተስማማ ምልክት አድርግ ይምረጡ።",
   "connectors.attention_issued_changed": "ደረሰኙ ከወጣ በኋላ በ{service} ውስጥ ተቀይሯል። የወጣው ደረሰኝ እንዳለ ይቆያል። ይክፈቱት፣ በክሬዲት ማስታወሻ ያርሙት፣ ከዚያ እንደተስማማ ምልክት አድርግ ይምረጡ።",

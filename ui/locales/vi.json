@@ -3738,6 +3738,7 @@
   "connectors.attention_import_as": "Nhập với số {number}",
   "connectors.attention_imported_as": "Đã nhập với số {number}.",
   "connectors.attention_awaits_issue": "Hóa đơn này đến ở dạng bản nháp, vì hóa đơn ở đây được phát hành theo nghĩa vụ với cơ quan thuế. Hãy mở hóa đơn và dùng nút Phát hành.",
+  "connectors.attention_changed_before_issue": "Đơn này đã được hoàn tiền, hủy hoặc chỉnh sửa trong {service} trước khi hóa đơn được phát hành, hoặc các số tiền ở đó không khớp với giao dịch bán, nên vẫn là bản nháp. Hãy mở ra, đối chiếu với đơn hàng trong {service}, rồi dùng nút Phát hành.",
   "connectors.attention_issued_elsewhere": "Hóa đơn này đã được phát hành trong {platform} nên không được phát hành lại ở đây. Hãy mở hóa đơn và dùng Ghi nhận là đã báo cáo nếu cơ quan thuế đã có, hoặc Báo cáo cho cơ quan thuế để gửi đi. Số và ngày được giữ nguyên.",
   "connectors.attention_issued_refund": "Đơn này đã được hoàn tiền trong {service} sau khi hóa đơn được phát hành. Hóa đơn đã phát hành giữ nguyên. Mở hóa đơn, tạo phiếu ghi có cho khoản hoàn tiền, rồi chọn Đánh dấu đã đối chiếu.",
   "connectors.attention_issued_changed": "Đơn này đã thay đổi trong {service} sau khi hóa đơn được phát hành. Hóa đơn đã phát hành giữ nguyên. Mở hóa đơn, điều chỉnh bằng phiếu ghi có, rồi chọn Đánh dấu đã đối chiếu.",

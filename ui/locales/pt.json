@@ -3738,6 +3738,7 @@
   "connectors.attention_import_as": "Importar como {number}",
   "connectors.attention_imported_as": "Importado como {number}.",
   "connectors.attention_awaits_issue": "Chegou como rascunho, porque aqui as faturas são emitidas sob uma obrigação perante a autoridade fiscal. Abra-a e use Emitir.",
+  "connectors.attention_changed_before_issue": "Foi reembolsada, cancelada ou editada em {service} antes de a fatura ser emitida, ou os valores lá não batem com a venda, por isso fica como rascunho. Abra-a, confira-a com o pedido em {service} e depois use Emitir.",
   "connectors.attention_issued_elsewhere": "Ela já foi emitida no {platform}, por isso não é emitida de novo aqui. Abra-a e use Registrar como declarada se a autoridade fiscal já a tem, ou Declarar à autoridade fiscal para enviá-la. Ela mantém o número e a data.",
   "connectors.attention_issued_refund": "Foi reembolsado no {service} depois de a fatura ser emitida. A fatura emitida fica como está. Abra-a, crie uma nota de crédito para o reembolso e depois selecione Marcar como conciliado.",
   "connectors.attention_issued_changed": "Mudou no {service} depois de a fatura ser emitida. A fatura emitida fica como está. Abra-a, corrija-a com uma nota de crédito e depois selecione Marcar como conciliado.",
