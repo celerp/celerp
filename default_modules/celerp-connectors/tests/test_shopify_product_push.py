@@ -213,6 +213,26 @@ async def test_a_new_image_is_added_beside_the_stores_other_media(connector_sess
 
 @pytest.mark.usefixtures("inside_execution", "shared")
 @pytest.mark.asyncio
+async def test_an_image_an_earlier_desktop_pulled_is_never_named_by_its_stored_id(connector_session):
+    """An image pulled by an earlier desktop holds the store's older image id, which is
+    not a media id this store answers to: the push neither names it to the store nor
+    uploads a copy of an image the product already shows."""
+    session = connector_session
+    store = Store("806", title="Cup", single=True, media=_MERCHANT)
+    cid, ctx = await _company(session, "PushReleasedId", [dict(
+        entity_id="item:c", product_id="806", variant_id="8061", sku="C-1", name="Cup",
+        agreed={"sku": "C-1", "name": "Cup"}, files=[_image("fold", hero=True, pulled="1001")])])
+
+    result = await _push(ctx, store)
+
+    assert not result.errors and not result.attention, (result.errors, result.attention)
+    assert "fileCreate" not in store.sent and "fileUpdate" not in store.sent, store.sent
+    assert store.media == [m for m, _ in _MERCHANT]
+    assert not _link(await item_state(session, cid, "item:c")).get("media_ids")
+
+
+@pytest.mark.usefixtures("inside_execution", "shared")
+@pytest.mark.asyncio
 async def test_a_second_push_with_nothing_changed_sends_nothing(connector_session):
     """After a push, a run with no change in Celerp uploads nothing again, removes
     nothing and does not touch the title."""

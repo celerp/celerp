@@ -13,6 +13,7 @@ import pytest
 import respx
 
 from celerp.connectors.images import (
+    _already_pulled,
     _is_image_mime,
     download_and_emit_file,
     pull_store_files,
@@ -20,6 +21,30 @@ from celerp.connectors.images import (
 
 
 # ── pure helpers ─────────────────────────────────────────────────────────────
+
+_CDN = "https://cdn.shopify.com/s/files/1/0001/products/front.jpg"
+# What an earlier desktop holds after pulling the image: the store's older image id
+# (synthetic) beside the same address the store serves now.
+_HELD = [{"id": "file-1", "mime": "image/jpeg", "remote": {"shopify": {"id": "1001", "src": _CDN, "store": "demo"}}}]
+
+
+def test_an_image_already_pulled_matches_by_its_address_when_the_store_now_names_it_otherwise():
+    """A store that names an image by a different id than the one an earlier pull
+    stored still serves it at the same address: the item already holds it, so it is
+    not pulled a second time. A different address with a different id is a new image,
+    and the same address from another store is that store's own."""
+    from celerp.connectors.shopify import ShopifyConnector, _product_record
+    node = {"id": "gid://shopify/Product/77", "legacyResourceId": "77", "title": "Mug", "updatedAt": None,
+            "media": {"nodes": [{"id": "gid://shopify/MediaImage/5001", "image": {"url": _CDN, "altText": None}}],
+                      "pageInfo": {"hasNextPage": False, "endCursor": None}},
+            "variants": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+    [pulled] = ShopifyConnector._product_files(_product_record(node))
+    remote = {"id": str(pulled["remote_id"]), "src": pulled["url"], "store": "demo"}
+    assert remote["id"] == "5001"
+    assert _already_pulled(_HELD, "shopify", remote)
+    assert not _already_pulled(_HELD, "shopify", {"id": "5002", "src": _CDN + "?other", "store": "demo"})
+    assert not _already_pulled(_HELD, "shopify", {**remote, "store": "another"})
+    assert _already_pulled(_HELD, "shopify", {"id": "1001", "src": _CDN + "?v=2", "store": "demo"})
 
 def test_is_image_mime():
     assert _is_image_mime("image/png")
