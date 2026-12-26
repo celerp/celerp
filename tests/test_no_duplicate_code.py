@@ -1062,7 +1062,7 @@ ALLOWED_DUPLICATES = {
            'celerp/connectors/images.py::download_and_emit_file',
            'celerp/connectors/images.py::pull_store_files x2',
            'celerp/connectors/images.py::retry_unpulled_files x2',
-           'celerp/connectors/shopify.py::ShopifyConnector.sync_products_out x3',
+           'celerp/connectors/shopify.py::ShopifyConnector.sync_products_out',
            'celerp/connectors/woocommerce.py::WooCommerceConnector._store_products x2',
            'celerp/connectors/woocommerce.py::WooCommerceConnector.sync_products',
            'celerp/connectors/woocommerce.py::WooCommerceConnector.sync_products_out x2',

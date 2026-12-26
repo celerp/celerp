@@ -28,6 +28,7 @@ import httpx
 from celerp.connectors.http import RateLimitedClient, raise_for_store_status
 from celerp.connectors.execution import ExecutionRefused, store_context, stored_line
 from celerp.connectors.images import pull_store_files, retry_unpulled_files
+from celerp.connectors.product_links import INVENTORY
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
@@ -499,13 +500,15 @@ class ShopifyConnector(ConnectorBase):
 
     @needs_modules("celerp-inventory")
     async def sync_products_out(self, ctx: ConnectorContext) -> SyncResult:
-        """Push Celerp item updates -> Shopify products. Images go in a request of their
-        own after the fields, by Shopify's own id when Shopify holds them and by a
-        short-lived public link otherwise, so an image Shopify refuses (or one whose
-        link it cannot fetch) never holds back the fields; it waits on a person with
-        Shopify's reason. The ids Shopify returns are recorded on the link, so the next
-        run sends ids and never uploads an image again."""
-        from celerp.connectors.images import product_image_files, store_images
+        """Push Celerp item updates -> Shopify products. Only the fields Celerp changed since
+        the link last agreed on them are sent (celerp.services.field_fingerprints), so an
+        unchanged item sends nothing. The price goes to the item's own variant; the title
+        and description belong to the product and go only from an item that is its
+        product's one default variant, so a variant's name never retitles the product its
+        siblings share. Images go after the fields (_push_media) and never replace the
+        product's other media; an image Shopify refuses or cannot process waits on a person
+        with Shopify's reason and never holds back the fields."""
+        from celerp.services.field_fingerprints import LINK_KEY, changed_since, fingerprint
 
         result = SyncResult(entity=SyncEntity.PRODUCTS, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
@@ -525,54 +528,48 @@ class ShopifyConnector(ConnectorBase):
                     continue
                 product_gid = _gid("Product", product_id)
                 label = item.get("name") or item.get("sku")
-                fields: dict = {"id": product_gid}
-                if item.get("name"):
-                    fields["title"] = item["name"]
-                if item.get("description"):
-                    fields["descriptionHtml"] = item["description"]
+                link = dict(item.get("external_link") or {})
+                agreed = dict(link.get(LINK_KEY) or {})
+                values = {"name": item.get("name") or None, "description": item.get("description") or None,
+                          "sale_price": item.get("sale_price") if item.get("shopify_variant_id") else None}
+                send = {k: v for k, v in values.items() if v is not None and changed_since(link, k, v)}
                 try:
-                    data = await self._graphql(ctx, client, _PRODUCT_UPDATE, {"product": fields})
-                    if refused := _user_errors(data["productUpdate"]):
-                        raise ValueError(refused)
-                    if item.get("sale_price") is not None and item.get("shopify_variant_id"):
+                    if {"name", "description"} & set(send):
+                        product = (await self._graphql(ctx, client, _PRODUCT_SHAPE, {"id": product_gid}))["product"]
+                        if not (product or {}).get("hasOnlyDefaultVariant"):
+                            # A variant's own name: the product keeps its title, and the link
+                            # keeps what it agreed on, so the store's title is not taken for it.
+                            send.pop("name", None)
+                            send.pop("description", None)
+                    fields = {"id": product_gid, **({"title": send["name"]} if "name" in send else {}),
+                              **({"descriptionHtml": send["description"]} if "description" in send else {})}
+                    if len(fields) > 1:
+                        data = await self._graphql(ctx, client, _PRODUCT_UPDATE, {"product": fields})
+                        if refused := _user_errors(data["productUpdate"]):
+                            raise ValueError(refused)
+                    if "sale_price" in send:
                         data = await self._graphql(ctx, client, _VARIANT_PRICES, {
                             "productId": product_gid,
                             "variants": [{"id": _gid("ProductVariant", item["shopify_variant_id"]),
-                                          "price": str(item["sale_price"])}]})
+                                          "price": str(send["sale_price"])}]})
                         if refused := _user_errors(data["productVariantsBulkUpdate"]):
                             raise ValueError(refused)
                 except Exception as exc:
                     errors.append(stored_line(exc, self.name, f"Product {product_id}"))
                     continue
-                result.updated += 1
+                agreed.update({k: fingerprint(v) for k, v in send.items()})
 
-                link = dict(item.get("external_link") or {})
-                images, unsent = await store_images(ctx, self.name, self.display_name, item.get("files") or [], link)
-                if unsent:
-                    attention.append({"id": str(product_id), "label": label, "kind": "image", "reason": unsent})
+                media = await self._push_media(ctx, client, item, item.get("files") or [], link, product_gid,
+                                               label, attention)
+                if not send and not media:
+                    result.skipped += 1
                     continue
-                if not images:
-                    continue  # an item with no images of its own never clears Shopify's
-                files = [{"id": _gid("MediaImage", image["id"])} if "id" in image
-                         else {"originalSource": image["src"], "contentType": "IMAGE"} for image in images]
                 try:
-                    data = await self._graphql(ctx, client, _PRODUCT_FILES,
-                                               {"input": {"id": product_gid, "files": files}})
-                    if refused := _user_errors(data["productSet"]):
-                        raise ValueError(refused)
-                except Exception as exc:
-                    attention.append({"id": str(product_id), "label": label, "kind": "image",
-                                      "reason": t("connectors.attention_image_refused",
-                                                  service=self.display_name, detail=exc)})
-                    continue
-                image_ids = [f["id"] for f in product_image_files(item.get("files") or [])]
-                returned = (((data["productSet"].get("product") or {}).get("media") or {}).get("nodes")) or []
-                media_ids = {**(link.get("media_ids") or {}),
-                             **{fid: str(_tail(m["id"])) for fid, m in zip(image_ids, returned) if m.get("id")}}
-                try:
-                    await _upsert.record_link_push(ctx, self.name, item, link, {"media_ids": media_ids})
+                    await _upsert.record_link_push(ctx, self.name, item, link, {LINK_KEY: agreed, **media})
                 except Exception as exc:
                     errors.append(stored_line(exc, self.name, f"Product {product_id}"))
+                    continue
+                result.updated += 1
 
         result.errors = errors or None
         result.attention = attention
@@ -581,6 +578,119 @@ class ShopifyConnector(ConnectorBase):
             ctx.company_id, result.updated, result.skipped, len(errors),
         )
         return result
+
+    @needs_modules(INVENTORY)
+    async def _push_media(self, ctx: ConnectorContext, client: RateLimitedClient, item: dict, item_files: list,
+                          link: dict, product_gid: str, label, attention: list[dict]) -> dict:
+        """Bring the product's media in line with the item's images without touching any
+        other media, and return the link updates that record it (empty when nothing changed).
+
+        An image the store already holds needs nothing. A new image becomes a file of its own
+        (fileCreate, one image per request so the reply names it), under a name made from
+        its Celerp id, and is added to the product once Shopify has processed it
+        (fileUpdate referencesToAdd); until then it waits on the link's ``media_pending``,
+        by the file's id, or by "" when Shopify's reply was lost and the file is found by its
+        name before another is made. An image Celerp sent and a person removed from the item
+        is taken off the product (referencesToRemove); media the store holds of its own are
+        never removed. Each image stands alone: one that fails waits on a person and the
+        others go on."""
+        from celerp.connectors.images import product_image_files, store_images, store_media_id
+
+        files = product_image_files(item_files)
+        local = {f["id"] for f in files}
+        before_ids, before_pending = dict(link.get("media_ids") or {}), dict(link.get("media_pending") or {})
+        media_ids = dict(before_ids)
+        pending = {fid: mid for fid, mid in before_pending.items() if fid in local}
+
+        def wait(fid: str, detail) -> None:
+            pending.pop(fid, None)
+            attention.append({"id": str(_tail(product_gid)), "label": label, "kind": "image",
+                              "reason": t("connectors.attention_image_refused", service=self.display_name,
+                                          detail=detail)})
+
+        async def references(change: str, file_gid: str) -> str | None:
+            """None once the file's reference to the product is changed, else the error code."""
+            data = (await self._graphql(ctx, client, _FILE_REFERENCES, {
+                "input": [{"id": file_gid, change: [product_gid]}]}))["fileUpdate"]
+            errors = data.get("userErrors") or []
+            return (errors[0].get("code") or str(errors[0].get("message"))) if errors else None
+
+        async def settle(fid: str, file: dict) -> None:
+            """A created file (its id, fileStatus and fileErrors) that is READY is added to the
+            product; one that FAILED waits on a person with Shopify's reason; any other stays
+            pending."""
+            file_gid, status = file["id"], file.get("fileStatus")
+            if status == "FAILED":
+                wait(fid, "; ".join(e.get("message", "") for e in file.get("fileErrors") or []) or status)
+            elif status == "READY":
+                code = await references("referencesToAdd", file_gid)
+                if code is None:
+                    pending.pop(fid, None)
+                    media_ids[fid] = str(_tail(file_gid))
+                elif code != _NOT_READY:
+                    wait(fid, code)
+
+        for fid, mid in list(before_ids.items()):
+            if fid not in local:
+                code = await references("referencesToRemove", _gid("MediaImage", mid))
+                if code in (None, _NO_FILE):
+                    media_ids.pop(fid)
+        for fid, mid in list(pending.items()):
+            if mid:
+                node = (await self._graphql(ctx, client, _FILE_STATUS, {"id": _gid("MediaImage", mid)}))["node"]
+                await settle(fid, {"id": _gid("MediaImage", mid), **(node or {})})
+                continue
+            found = (await self._graphql(ctx, client, _FILE_FIND, {"query": f"filename:{_file_stem(fid)}*"}))
+            nodes = (found.get("found") or {}).get("nodes") or []
+            if not nodes:
+                pending.pop(fid)  # never made: made below
+                continue
+            pending[fid] = str(_tail(nodes[0]["id"]))
+            await settle(fid, nodes[0])
+
+        new = [f for f in files if f["id"] not in pending and f["id"] not in media_ids
+               and store_media_id(f, self.name, link, ctx.store_handle) is None]
+        images, unsent = await store_images(ctx, self.name, self.display_name, new, link) if new else ([], None)
+        if unsent:
+            attention.append({"id": str(_tail(product_gid)), "label": label, "kind": "image", "reason": unsent})
+            images = []
+        for file, image in zip(new, images):
+            fid = file["id"]
+            # Recorded before the request: a reply that never comes leaves the file to be found.
+            pending[fid] = ""
+            await _upsert.record_link_push(ctx, self.name, item, link, {"media_pending": dict(pending)})
+            before_pending = dict(pending)
+            try:
+                data = (await self._graphql(ctx, client, _FILE_CREATE, {"input": [{
+                    "originalSource": image["src"], "contentType": "IMAGE",
+                    "filename": _file_stem(fid) + _extension(file), "alt": file.get("alt") or None}]}))["fileCreate"]
+            except Exception:
+                log.warning("shopify.file_create reply lost company=%s", ctx.company_id, exc_info=True)
+                continue
+            if refused := _user_errors(data):
+                wait(fid, refused)
+                continue
+            [created] = data["made"]
+            pending[fid] = str(_tail(created["id"]))
+            await settle(fid, created)
+
+        updates = {}
+        if media_ids != before_ids:
+            updates["media_ids"] = media_ids
+        if pending != before_pending:
+            updates["media_pending"] = pending
+        return updates
+
+
+def _file_stem(fid: str) -> str:
+    """The name a Celerp image's file has in Shopify, without its extension: unique to the
+    image, so a file whose creation reply was lost is found by it."""
+    return f"celerp-image-{fid}"
+
+
+def _extension(file: dict) -> str:
+    import os.path
+    return os.path.splitext(file.get("filename") or "")[1] or ".jpg"
 
 
 def _raise_for_status(resp: httpx.Response) -> None:
@@ -774,6 +884,21 @@ _PRODUCT_UPDATE = """mutation($product: ProductUpdateInput!) {
 _VARIANT_PRICES = """mutation($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
   productVariantsBulkUpdate(productId: $productId, variants: $variants) { userErrors { field message } }
 }"""
-_PRODUCT_FILES = """mutation($input: ProductSetInput!) {
-  productSet(input: $input) { product { id media(first: 250) { nodes { id } } } userErrors { field message } }
+_PRODUCT_SHAPE = """query($id: ID!) { product(id: $id) { hasOnlyDefaultVariant } }"""
+# Admin API 2026-10: a file made from a link is processed later (fileStatus); it is added
+# to a product, or taken off one, by fileUpdate's references, which leaves every other
+# media of the product as it is.
+_FILE_CREATE = """mutation($input: [FileCreateInput!]!) {
+  fileCreate(files: $input) { made: files { id fileStatus fileErrors { message } } userErrors { field message code } }
 }"""
+_FILE_FIND = """query($query: String!) {
+  found: files(first: 1, query: $query) { nodes { id fileStatus fileErrors { message } } }
+}"""
+_FILE_STATUS = """query($id: ID!) {
+  node(id: $id) { ... on MediaImage { id fileStatus fileErrors { message } } }
+}"""
+_FILE_REFERENCES = """mutation($input: [FileUpdateInput!]!) {
+  fileUpdate(files: $input) { userErrors { field message code } }
+}"""
+_NOT_READY = "NON_READY_STATE"
+_NO_FILE = "FILE_DOES_NOT_EXIST"

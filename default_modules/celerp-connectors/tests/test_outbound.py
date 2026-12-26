@@ -70,38 +70,43 @@ def ctx_shopify():
 
 
 def _shopify_store(*, image_refusal: str | None = None):
-    """A respx side effect answering the Admin GraphQL mutations the product push sends:
-    fields are taken; images are taken (each new one given id 5000 + its place, a sent id
-    kept) unless ``image_refusal`` names Shopify's refusal."""
+    """A respx side effect answering the Admin GraphQL operations the product push sends:
+    the product has one default variant; fields are taken; a new image is made a file
+    (each given id 5000 + its place, ready at once) and added to the product, unless
+    ``image_refusal`` names Shopify's refusal of it."""
+    made = iter(range(5000, 6000))
+
     def reply(request):
         body = _json.loads(request.content)
         query, variables = body["query"], body.get("variables") or {}
+        if "hasOnlyDefaultVariant" in query:
+            return httpx.Response(200, json={"data": {"product": {"hasOnlyDefaultVariant": True}}})
         if "productUpdate" in query:
             return httpx.Response(200, json={"data": {"productUpdate": {
                 "product": {"id": variables["product"]["id"]}, "userErrors": []}}})
         if "productVariantsBulkUpdate" in query:
             return httpx.Response(200, json={"data": {"productVariantsBulkUpdate": {"userErrors": []}}})
-        if "productSet" in query:
+        if "fileCreate" in query:
             if image_refusal:
-                return httpx.Response(200, json={"data": {"productSet": {
-                    "product": None, "userErrors": [{"field": ["input", "files"], "message": image_refusal}]}}})
-            files = variables["input"]["files"]
-            return httpx.Response(200, json={"data": {"productSet": {"product": {
-                "id": variables["input"]["id"], "media": {"nodes": [
-                    {"id": f.get("id") or f"gid://shopify/MediaImage/{5000 + i}"} for i, f in enumerate(files)]}},
-                "userErrors": []}}})
+                return httpx.Response(200, json={"data": {"fileCreate": {"made": [], "userErrors": [
+                    {"field": ["files", "0", "originalSource"], "message": image_refusal, "code": "INVALID"}]}}})
+            return httpx.Response(200, json={"data": {"fileCreate": {"made": [
+                {"id": f"gid://shopify/MediaImage/{next(made)}", "fileStatus": "READY"}], "userErrors": []}}})
+        if "fileUpdate" in query:
+            return httpx.Response(200, json={"data": {"fileUpdate": {"userErrors": []}}})
         return httpx.Response(400, json={"errors": [{"message": "unexpected query"}]})
     return reply
 
 
+_SHOPIFY_OPS = ("hasOnlyDefaultVariant", "productUpdate", "productVariantsBulkUpdate", "fileCreate", "fileUpdate")
+
+
 def _sent(route) -> list[tuple[str, dict]]:
-    """The mutation name and variables of each request sent through ``route``."""
+    """The operation name and variables of each request sent through ``route``."""
     out = []
     for call in route.calls:
         body = _json.loads(call.request.content)
-        name = next(m for m in ("productUpdate", "productVariantsBulkUpdate", "productSet")
-                    if m in body["query"])
-        out.append((name, body.get("variables") or {}))
+        out.append((next(m for m in _SHOPIFY_OPS if m in body["query"]), body.get("variables") or {}))
     return out
 
 
@@ -111,9 +116,11 @@ def _sent(route) -> list[tuple[str, dict]]:
 @pytest.mark.asyncio
 async def test_shopify_sync_products_out_success(shopify, ctx_shopify):
     items = [
-        {"sku": "W1", "shopify_product_id": "777", "shopify_variant_id": "7771", "name": "Widget", "sale_price": 9.99},
+        {"entity_id": "item:w1", "sku": "W1", "shopify_product_id": "777", "shopify_variant_id": "7771",
+         "name": "Widget", "sale_price": 9.99},
     ]
-    with patch("celerp.connectors.upsert.list_items_modified_since_last_sync", new=AsyncMock(return_value=items)):
+    with patch("celerp.connectors.upsert.list_items_modified_since_last_sync", new=AsyncMock(return_value=items)), \
+            patch("celerp.connectors.upsert.record_link_push", new=AsyncMock()):
         with respx.mock:
             route = respx.post(_SHOPIFY_GRAPHQL).mock(side_effect=_shopify_store())
             result = await shopify.sync_products_out(ctx_shopify)
@@ -122,6 +129,7 @@ async def test_shopify_sync_products_out_success(shopify, ctx_shopify):
     assert result.entity == SyncEntity.PRODUCTS
     assert result.direction == SyncDirection.OUTBOUND
     assert _sent(route) == [
+        ("hasOnlyDefaultVariant", {"id": "gid://shopify/Product/777"}),
         ("productUpdate", {"product": {"id": "gid://shopify/Product/777", "title": "Widget"}}),
         ("productVariantsBulkUpdate", {"productId": "gid://shopify/Product/777",
                                        "variants": [{"id": "gid://shopify/ProductVariant/7771", "price": "9.99"}]}),
@@ -396,9 +404,12 @@ async def test_shopify_records_the_image_ids_it_returns(connector_session, monke
     result = await ShopifyConnector().sync_products_out(ctx)
 
     assert result.updated == 1 and not result.errors and not result.attention
-    name, sent = _sent(route)[-1]
-    assert name == "productSet" and sent["input"]["files"] == [
-        {"originalSource": "https://share.example.com/m/tok/f1.jpg", "contentType": "IMAGE"}]
+    (created, made), (added, attached) = _sent(route)[-2:]
+    assert created == "fileCreate" and made["input"] == [{
+        "originalSource": "https://share.example.com/m/tok/f1.jpg", "contentType": "IMAGE",
+        "filename": "celerp-image-f1.jpg", "alt": None}]
+    assert added == "fileUpdate" and attached["input"] == [
+        {"id": "gid://shopify/MediaImage/5000", "referencesToAdd": ["gid://shopify/Product/701"]}]
     link = external_link_for_state(await item_state(session, cid, "item:s1"), "shopify")
     assert link["media_ids"] == {"f1": "5000"}
     images, unsent = await store_images(ctx, "shopify", "Shopify", _SHOPIFY_FILES, link)
@@ -426,8 +437,8 @@ async def test_shopify_image_refusal_waits_on_a_person_and_records_nothing(conne
     result = await ShopifyConnector().sync_products_out(ctx)
 
     sent = _sent(route)
-    assert sent[0] == ("productUpdate", {"product": {"id": "gid://shopify/Product/702", "title": "Bowl"}})
-    assert [name for name, _ in sent] == ["productUpdate", "productSet"]
+    assert sent[1] == ("productUpdate", {"product": {"id": "gid://shopify/Product/702", "title": "Bowl"}})
+    assert [name for name, _ in sent] == ["hasOnlyDefaultVariant", "productUpdate", "fileCreate"]
     assert result.updated == 1 and not result.errors
     assert [(e["id"], e["kind"]) for e in result.attention] == [("702", "image")]
     assert "Image URL is invalid" in result.attention[0]["reason"]
