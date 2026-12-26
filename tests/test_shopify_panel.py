@@ -121,7 +121,7 @@ async def test_a_refused_link_keeps_the_panel_to_try_again(store_owner, status, 
 OTHER_SHOP = "other-store.myshopify.com"
 
 
-def test_the_workspace_refusal_names_the_unlink_button_in_each_language():
+async def test_the_workspace_refusal_names_the_unlink_button_in_each_language():
     """The way out the refusal names is the button the panel shows: in every
     language the refusal quotes that language's own label of the Shopify Unlink
     button, read from the same catalog the panel reads."""
