@@ -969,6 +969,8 @@ async def test_preview_shows_store_and_celerp_stock_and_what_goes_out(woo, conne
     assert by_sku["FREE-1"]["stock"] is None and by_sku["FREE-1"]["stock_change"] is None
     assert [(n["sku"], n["stock"]) for n in preview.new] == [("NEW-9", 5)]
     assert preview.stock_changes == 1
+    # What Start keeps of the review: the store figure each changed count was read at.
+    assert preview.reviewed_stock == {"item:counted": 9}
 
     preview = await build_preview(woo, ctx, {**_WIDEST, "stock": "off"}, date(2026, 9, 1), datetime(2026, 9, 1, tzinfo=timezone.utc),
                                    config_id=1)

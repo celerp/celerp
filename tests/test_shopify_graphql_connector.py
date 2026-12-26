@@ -7,8 +7,10 @@ is named per item; a refused token is fetched again once, then the store must be
 reconnected."""
 from __future__ import annotations
 
+import copy
 import json
 import os
+import random
 from types import SimpleNamespace
 
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
@@ -20,7 +22,7 @@ from unittest.mock import AsyncMock, patch
 
 from celerp.connectors.base import ConnectorContext, SyncDirection, SyncEntity
 from celerp.connectors.shopify import ShopifyConnector
-from connector_test_support import inside_execution  # noqa: F401
+from connector_test_support import connector_session, inside_execution  # noqa: F401
 
 GRAPHQL = "https://test-store.myshopify.com/admin/api/2026-10/graphql.json"
 RECONNECT = "Reconnect the store in the Shopify app"
@@ -136,7 +138,7 @@ GQL_CUSTOMERS = [
 ]
 
 
-def _graphql_store(calls: list, *, refuse_tokens=(), inventory_errors=None, stock_nodes=None, sales=None):
+def _graphql_store(calls: list, *, refuse_tokens=(), inventory_errors=None, stock_nodes=None, sales=None, held=None):
     """A respx side effect answering the Admin GraphQL endpoint for this store. Each call
     is recorded as (token, query, variables). ``stock_nodes`` maps a variant gid to what
     Shopify answers for it in a ``nodes`` read (absent: null, the variant is gone), each
@@ -145,8 +147,9 @@ def _graphql_store(calls: list, *, refuse_tokens=(), inventory_errors=None, stoc
     item gid to how many reads of it are each followed by a sale of one in the store.
     A stock set is held to the Admin GraphQL 2026-10 contract of inventorySetQuantities:
     without the @idempotent key or a changeFromQuantity on each quantity it is refused, and
-    a changeFromQuantity other than the held quantity is answered CHANGE_FROM_QUANTITY_STALE."""
-    held: dict = {}
+    a changeFromQuantity other than the held quantity is answered CHANGE_FROM_QUANTITY_STALE.
+    ``held`` is the store's quantities, kept across runs when the caller passes its own."""
+    held = {} if held is None else held
     sales = dict(sales or {})
 
     def level_view(level: dict, item: str) -> dict:
@@ -363,15 +366,23 @@ def test_an_order_states_each_part_of_what_it_charged():
         "60.00", [{"amount": "10.00"}], [{"price": "5.00"}])
 
 
-def _stock_row(n: int, quantity: int, *, variant: int | None = None, sku: str | None = None) -> dict:
+def _stock_row(n: int, quantity: float, *, variant: int | None = None, sku: str | None = None,
+               agreed: int | None = None, location: int = 999, link: dict | None = None) -> dict:
     """An outbound row as the stock push receives it, built by its one producer from an
-    item linked to Shopify product 100+n, variant ``variant`` (none: linked without one)."""
+    item linked to Shopify product 100+n, variant ``variant`` (none: linked without one).
+    ``agreed`` is the quantity Celerp and the store last both held at the variant's
+    inventory item and ``location``; ``link`` is a stored link to build the row from."""
     from celerp_inventory.services import _outbound_row
-    link = {"product_id": str(100 + n), "sync_enabled": True}
-    if variant is not None:
-        link["variant_id"] = str(variant)
+    if link is None:
+        link = {"product_id": str(100 + n), "sync_enabled": True}
+        if variant is not None:
+            link["variant_id"] = str(variant)
+        if agreed is not None:
+            link["stock_agreed"] = {"inventory_item": _gid("InventoryItem", 3000 + variant),
+                                    "location": _gid("Location", location), "available": agreed}
     item = SimpleNamespace(entity_id=f"item:{n}", state={
-        "sku": sku or f"A{n}", "name": f"Mug {n}", "quantity": quantity, "external_links": {"shopify": link}})
+        "sku": sku or f"A{n}", "name": f"Mug {n}", "quantity": quantity,
+        "external_links": {"shopify": copy.deepcopy(link)}})
     return _outbound_row(item, "shopify", float(quantity), 1)
 
 
@@ -383,10 +394,48 @@ def _variant(n: int, *, tracked=True, locations=(999,), available=7) -> dict:
                                       for loc in locations]}}}
 
 
-async def _push_stock(ctx, rows, calls, **store):
-    with patch("celerp.connectors.upsert.list_items_with_external_id", new=AsyncMock(return_value=rows)):
+class _Book:
+    """Celerp's side across runs and restarts: each item's sellable quantity and its stored
+    Shopify link. ``record`` keeps record_link_push's contract: refused for a link moved to
+    another store variant, otherwise the updates are merged into the stored link."""
+
+    def __init__(self, *rows: dict):
+        self.quantity = {r["entity_id"]: r["quantity"] for r in rows}
+        self.links = {r["entity_id"]: copy.deepcopy(r["external_link"]) for r in rows}
+        self.records: list[tuple[str, dict]] = []
+
+    def rows(self) -> list[dict]:
+        return [_stock_row(int(eid.split(":")[1]), self.quantity[eid], link=self.links[eid]) for eid in self.links]
+
+    async def record(self, ctx, platform, item, link, updates):
+        stored = self.links[item["entity_id"]]
+        if platform != "shopify" or (stored["product_id"], stored.get("variant_id")) != (
+                link["product_id"], link.get("variant_id")):
+            raise ValueError("the link moved to another store variant")
+        self.records.append((item["entity_id"], copy.deepcopy(updates)))
+        stored.update(copy.deepcopy(updates))
+
+    def agreed(self, n: int):
+        return (self.links[f"item:{n}"].get("stock_agreed") or {}).get("available")
+
+    def pending(self, n: int):
+        return self.links[f"item:{n}"].get("stock_pending")
+
+
+async def _push_stock(ctx, book, calls, *, reviewed=None, answer=None, **store):
+    """One stock push run over ``book`` (a _Book, or rows a fresh one is made of) against
+    the store; ``reviewed`` is the first sync's reviewed store figure per item; ``answer``
+    wraps the store's answer (a lost answer, Shopify's idempotency)."""
+    book = book if isinstance(book, _Book) else _Book(*book)
+    side_effect = _graphql_store(calls, **store)
+    if answer is not None:
+        side_effect = answer(side_effect)
+    with patch("celerp.connectors.upsert.list_items_with_external_id", new=AsyncMock(return_value=book.rows())), \
+            patch("celerp.connectors.upsert.record_link_push", new=book.record), \
+            patch("celerp.connectors.upsert.first_sync_reviewed_stock", create=True,
+                  new=AsyncMock(return_value=reviewed or {})):
         with respx.mock(assert_all_called=False) as mock:
-            mock.post(GRAPHQL).mock(side_effect=_graphql_store(calls, **store))
+            mock.post(GRAPHQL).mock(side_effect=side_effect)
             return await ShopifyConnector.sync_inventory_out.__wrapped__(ShopifyConnector(), ctx)
 
 
@@ -400,9 +449,12 @@ def _quantities_sent(calls) -> list[dict]:
 
 @pytest.mark.usefixtures("inside_execution")
 async def test_stock_push_sets_each_linked_item_at_its_one_location(ctx):
-    rows = [_stock_row(1, 10, variant=11), _stock_row(2, 5, variant=12)]
+    """Celerp's quantity changed since the store and Celerp last agreed, and the store has
+    not moved: the quantity is set once, compare-and-set against the agreed figure, and the
+    agreement advances to what was set."""
+    book = _Book(_stock_row(1, 10, variant=11, agreed=7), _stock_row(2, 5, variant=12, agreed=4, location=998))
     calls: list = []
-    result = await _push_stock(ctx, rows, calls, stock_nodes={
+    result = await _push_stock(ctx, book, calls, stock_nodes={
         _gid("ProductVariant", 11): _variant(11),
         _gid("ProductVariant", 12): _variant(12, locations=(998,), available=4)})
 
@@ -416,6 +468,10 @@ async def test_stock_push_sets_each_linked_item_at_its_one_location(ctx):
          "changeFromQuantity": 4}]
     reads = [v["ids"] for _, q, v in calls if "nodes(" in q]
     assert reads == [[_gid("ProductVariant", 11), _gid("ProductVariant", 12)]]
+    assert (book.agreed(1), book.agreed(2)) == (10, 5)
+    assert book.links["item:2"]["stock_agreed"] == {
+        "inventory_item": _gid("InventoryItem", 3012), "location": _gid("Location", 998), "available": 5}
+    assert book.pending(1) is None and book.pending(2) is None
 
 
 @pytest.mark.usefixtures("inside_execution")
@@ -425,16 +481,16 @@ async def test_stock_push_sends_the_2026_10_inventory_set_body(ctx):
     ignoreCompareQuantity opt-out is gone. The key names one intended set: a later push
     is a new set with its own key, even with the same item, location, target and read."""
     calls: list = []
-    await _push_stock(ctx, [_stock_row(1, 10, variant=11)], calls,
+    await _push_stock(ctx, [_stock_row(1, 10, variant=11, agreed=7)], calls,
                       stock_nodes={_gid("ProductVariant", 11): _variant(11)})
     again: list = []
-    await _push_stock(ctx, [_stock_row(1, 10, variant=11)], again,
+    await _push_stock(ctx, [_stock_row(1, 10, variant=11, agreed=7)], again,
                       stock_nodes={_gid("ProductVariant", 11): _variant(11)})
     other_read: list = []
-    await _push_stock(ctx, [_stock_row(1, 10, variant=11)], other_read,
+    await _push_stock(ctx, [_stock_row(1, 10, variant=11, agreed=6)], other_read,
                       stock_nodes={_gid("ProductVariant", 11): _variant(11, available=6)})
     other_target: list = []
-    await _push_stock(ctx, [_stock_row(1, 9, variant=11)], other_target,
+    await _push_stock(ctx, [_stock_row(1, 9, variant=11, agreed=7)], other_target,
                       stock_nodes={_gid("ProductVariant", 11): _variant(11)})
 
     [(query, variables)] = _sets_sent(calls)
@@ -468,18 +524,14 @@ def _executed_once(inner, executed: list, seen: dict):
 @pytest.mark.usefixtures("inside_execution")
 async def test_a_later_stock_set_with_the_same_numbers_reaches_shopify(ctx):
     """Shopify executes a request once per idempotency key. A later push with the same
-    item, location, target and read (the store sold 2 of 5, Celerp received 2 more) is a
+    item, location, target and read (both agreed at 3 again, Celerp received 2 more) is a
     new set: Shopify runs it, so the push never counts an update Shopify never made."""
     executed: list = []
     seen: dict = {}
-    for _ in range(2):  # each push finds the store at 3 again: sold 2 there, then received 2 in Celerp
-        store = _executed_once(_graphql_store([], stock_nodes={
-            _gid("ProductVariant", 11): _variant(11, available=3)}), executed, seen)
-        with patch("celerp.connectors.upsert.list_items_with_external_id",
-                   new=AsyncMock(return_value=[_stock_row(1, 5, variant=11)])):
-            with respx.mock(assert_all_called=False) as mock:
-                mock.post(GRAPHQL).mock(side_effect=store)
-                result = await ShopifyConnector.sync_inventory_out.__wrapped__(ShopifyConnector(), ctx)
+    for _ in range(2):
+        result = await _push_stock(ctx, [_stock_row(1, 5, variant=11, agreed=3)], [],
+                                   answer=lambda inner: _executed_once(inner, executed, seen),
+                                   stock_nodes={_gid("ProductVariant", 11): _variant(11, available=3)})
         assert result.updated == 1
     assert len(executed) == 2 and len(set(executed)) == 2
 
@@ -489,59 +541,370 @@ async def test_a_resent_stock_set_keeps_its_key(ctx):
     """A set Shopify throttled (never ran) is sent again as the same request: the same
     idempotency key, so Shopify runs the one set once."""
     calls: list = []
-    inner = _graphql_store(calls, stock_nodes={_gid("ProductVariant", 11): _variant(11)})
     throttled: list = []
 
-    def answer(request: httpx.Request) -> httpx.Response:
-        if "inventorySetQuantities" in json.loads(request.content)["query"] and not throttled:
-            throttled.append(json.loads(request.content)["variables"]["idempotencyKey"])
-            return httpx.Response(200, json={"errors": [{"message": "Throttled", "extensions": {"code": "THROTTLED"}}]})
-        return inner(request)
+    def answer(inner):
+        def throttle(request: httpx.Request) -> httpx.Response:
+            if "inventorySetQuantities" in json.loads(request.content)["query"] and not throttled:
+                throttled.append(json.loads(request.content)["variables"]["idempotencyKey"])
+                return httpx.Response(200, json={"errors": [{"message": "Throttled", "extensions": {"code": "THROTTLED"}}]})
+            return inner(request)
+        return throttle
 
     with patch("celerp.connectors.shopify.asyncio.sleep", new=AsyncMock()):
-        with patch("celerp.connectors.upsert.list_items_with_external_id",
-                   new=AsyncMock(return_value=[_stock_row(1, 10, variant=11)])):
-            with respx.mock(assert_all_called=False) as mock:
-                mock.post(GRAPHQL).mock(side_effect=answer)
-                result = await ShopifyConnector.sync_inventory_out.__wrapped__(ShopifyConnector(), ctx)
+        result = await _push_stock(ctx, [_stock_row(1, 10, variant=11, agreed=7)], calls, answer=answer,
+                                   stock_nodes={_gid("ProductVariant", 11): _variant(11)})
 
     assert result.updated == 1 and result.errors is None
     [(_, variables)] = _sets_sent(calls)
     assert throttled == [variables["idempotencyKey"]]
 
 
+def _conflict(result, n: int) -> str:
+    [entry] = [e for e in result.attention if e["id"] == f"item:{n}"]
+    assert (entry["label"], entry["kind"]) == (f"Mug {n}", "stock")
+    assert "{" not in entry["reason"]
+    return entry["reason"]
+
+
 @pytest.mark.usefixtures("inside_execution")
-async def test_stock_push_reads_again_once_when_the_store_quantity_moved(ctx):
-    """A sale in the store between the read and the set answers CHANGE_FROM_QUANTITY_STALE:
-    the push reads the quantity again once and sets against the new read."""
+async def test_stock_push_holds_a_variant_whose_store_quantity_moved_during_the_set(ctx):
+    """A sale in the store between the read and the set answers CHANGE_FROM_QUANTITY_STALE.
+    The moved figure is no permission to overwrite the sale: no second set, the variant is
+    held with both figures, the agreement stays, and a later run that reads the store
+    again does not release it."""
+    book = _Book(_stock_row(1, 10, variant=11, agreed=7))
     calls: list = []
-    result = await _push_stock(ctx, [_stock_row(1, 10, variant=11)], calls, sales={_gid("InventoryItem", 3011): 1},
+    held: dict = {}
+    result = await _push_stock(ctx, book, calls, held=held, sales={_gid("InventoryItem", 3011): 1},
                                stock_nodes={_gid("ProductVariant", 11): _variant(11)})
 
-    assert [q["changeFromQuantity"] for q in _quantities_sent(calls)] == [7, 6]
-    assert len({v["idempotencyKey"] for _, v in _sets_sent(calls)}) == 2
-    assert [v["ids"] for _, q, v in calls if "nodes(" in q] == [[_gid("ProductVariant", 11)]] * 2
-    assert result.updated == 1 and result.errors is None and result.attention == []
+    assert [q["changeFromQuantity"] for q in _quantities_sent(calls)] == [7]
+    assert result.updated == 0 and result.skipped == 1 and result.errors is None
+    reason = _conflict(result, 1)
+    assert "changed in Shopify" in reason and "6" in reason and "10" in reason
+    assert book.agreed(1) == 7 and book.pending(1) is None
+    assert held[(_gid("InventoryItem", 3011), _gid("Location", 999))] == 6
+
+    again: list = []
+    result = await _push_stock(ctx, book, again, held=held, stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+    assert _sets_sent(again) == [] and result.skipped == 1 and _conflict(result, 1)
+    assert held[(_gid("InventoryItem", 3011), _gid("Location", 999))] == 6
 
 
 @pytest.mark.usefixtures("inside_execution")
-async def test_stock_push_names_a_second_moved_quantity_as_a_conflict_and_never_overwrites(ctx):
-    """The store quantity moved again after the second read: the item is named as a stock
-    conflict for the merchant, nothing is overwritten (no changeFromQuantity null), and the
-    other items still sync."""
-    rows = [_stock_row(1, 10, variant=11), _stock_row(2, 5, variant=12)]
-    calls: list = []
-    result = await _push_stock(ctx, rows, calls, sales={_gid("InventoryItem", 3011): 2},
-                               stock_nodes={_gid("ProductVariant", 11): _variant(11),
-                                            _gid("ProductVariant", 12): _variant(12)})
+async def test_a_store_sale_since_the_last_agreement_is_never_overwritten(ctx):
+    """Celerp and the store agreed at 10; the store sold one (9) and Celerp still holds 10.
+    Neither this run nor any later one restores 10: the variant waits with both figures
+    while the other variants sync. Once Celerp counts the sale (9) the two agree again
+    without a set, and Celerp's next change (12) is set once from 9."""
+    book = _Book(_stock_row(1, 10, variant=11, agreed=10), _stock_row(2, 5, variant=12, agreed=7))
+    held = {(_gid("InventoryItem", 3011), _gid("Location", 999)): 9}
+    nodes = {_gid("ProductVariant", 11): _variant(11), _gid("ProductVariant", 12): _variant(12)}
+    for _ in range(3):
+        calls: list = []
+        result = await _push_stock(ctx, book, calls, held=held, stock_nodes=nodes)
+        assert [q["inventoryItemId"] for q in _quantities_sent(calls)] in (
+            [_gid("InventoryItem", 3012)], [])
+        reason = _conflict(result, 1)
+        assert "9" in reason and "10" in reason and "changed in Shopify" in reason
+    assert held[(_gid("InventoryItem", 3011), _gid("Location", 999))] == 9
+    assert held[(_gid("InventoryItem", 3012), _gid("Location", 999))] == 5 and book.agreed(2) == 5
+    assert book.agreed(1) == 10
 
-    sent = _quantities_sent(calls)
-    assert [(q["inventoryItemId"], q["changeFromQuantity"]) for q in sent] == [
-        (_gid("InventoryItem", 3011), 7), (_gid("InventoryItem", 3011), 6), (_gid("InventoryItem", 3012), 7)]
-    assert result.updated == 1 and result.skipped == 1 and result.errors is None
-    [entry] = result.attention
-    assert (entry["id"], entry["label"], entry["kind"]) == ("item:1", "Mug 1", "stock")
-    assert "changed in Shopify" in entry["reason"] and "{" not in entry["reason"]
+    book.quantity["item:1"] = 9.0
+    calls = []
+    result = await _push_stock(ctx, book, calls, held=held, stock_nodes=nodes)
+    assert _sets_sent(calls) == [] and result.attention == [] and book.agreed(1) == 9
+
+    book.quantity["item:1"] = 12.0
+    calls = []
+    result = await _push_stock(ctx, book, calls, held=held, stock_nodes=nodes)
+    assert [(q["changeFromQuantity"], q["quantity"]) for q in _quantities_sent(calls)] == [(9, 12)]
+    assert result.updated == 1 and book.agreed(1) == 12
+    assert held[(_gid("InventoryItem", 3011), _gid("Location", 999))] == 12
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_matching_figures_record_the_agreement_and_send_nothing(ctx):
+    """A link from before agreements were kept, where the store and Celerp hold the same
+    figure: nothing is sent, nothing is counted, and the agreement is recorded from the
+    match, so Celerp's later changes sync without anyone reviewing the catalog again."""
+    book = _Book(_stock_row(1, 7, variant=11))
+    calls: list = []
+    result = await _push_stock(ctx, book, calls, stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+    assert _sets_sent(calls) == [] and (result.updated, result.skipped) == (0, 0) and result.attention == []
+    assert book.agreed(1) == 7
+
+    calls = []
+    result = await _push_stock(ctx, book, calls, stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+    assert _sets_sent(calls) == [] and len(book.records) == 1
+
+    book.quantity["item:1"] = 8.0
+    result = await _push_stock(ctx, book, calls, stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+    assert [(q["changeFromQuantity"], q["quantity"]) for q in _quantities_sent(calls)] == [(7, 8)]
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_a_link_without_an_agreement_holds_differing_figures(ctx):
+    """No agreement and no reviewed figure, and the two sides differ: nothing proves which
+    is right, so nothing is sent and the variant waits with both figures."""
+    book = _Book(_stock_row(1, 10, variant=11))
+    calls: list = []
+    result = await _push_stock(ctx, book, calls, stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+    assert _sets_sent(calls) == [] and result.skipped == 1 and book.records == []
+    reason = _conflict(result, 1)
+    assert "7" in reason and "10" in reason
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_the_first_sync_reviewed_store_figure_lets_celerp_stock_through(ctx):
+    """The person reviewed on the first sync's preview that the store's 7 becomes Celerp's
+    10: the store still holds 7, so 10 is set once. Another item's store figure moved
+    since the review (4 reviewed, 3 now): that sale is not overwritten."""
+    book = _Book(_stock_row(1, 10, variant=11), _stock_row(2, 5, variant=12))
+    calls: list = []
+    result = await _push_stock(ctx, book, calls, reviewed={"item:1": 7.0, "item:2": 4.0}, stock_nodes={
+        _gid("ProductVariant", 11): _variant(11), _gid("ProductVariant", 12): _variant(12, available=3)})
+    assert [(q["inventoryItemId"], q["changeFromQuantity"], q["quantity"]) for q in _quantities_sent(calls)] == [
+        (_gid("InventoryItem", 3011), 7, 10)]
+    assert book.agreed(1) == 10 and book.agreed(2) is None
+    reason = _conflict(result, 2)
+    assert "3" in reason and "5" in reason
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_a_moved_location_is_a_new_binding(ctx):
+    """The agreement was at another location: it says nothing about this one. Differing
+    figures wait; the same figure is a new agreement at the new location."""
+    book = _Book(_stock_row(1, 10, variant=11, agreed=7, location=998))
+    calls: list = []
+    result = await _push_stock(ctx, book, calls, stock_nodes={_gid("ProductVariant", 11): _variant(11)})
+    assert _sets_sent(calls) == [] and result.skipped == 1 and _conflict(result, 1)
+
+    result = await _push_stock(ctx, book, calls, stock_nodes={_gid("ProductVariant", 11): _variant(11, available=10)})
+    assert _sets_sent(calls) == [] and result.attention == []
+    assert book.links["item:1"]["stock_agreed"] == {
+        "inventory_item": _gid("InventoryItem", 3011), "location": _gid("Location", 999), "available": 10}
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_a_quantity_shopify_cannot_hold_is_not_sent(ctx):
+    """Shopify holds whole quantities up to a billion: 2.5 is never truncated to 2, and
+    two billion is never sent. Each waits with its figure; the others sync."""
+    book = _Book(_stock_row(1, 2.5, variant=11, agreed=7), _stock_row(2, 2_000_000_000, variant=12, agreed=7),
+                 _stock_row(3, 4, variant=13, agreed=7))
+    calls: list = []
+    result = await _push_stock(ctx, book, calls, stock_nodes={
+        _gid("ProductVariant", n): _variant(n) for n in (11, 12, 13)})
+    assert [q["inventoryItemId"] for q in _quantities_sent(calls)] == [_gid("InventoryItem", 3013)]
+    assert (result.updated, result.skipped) == (1, 2)
+    assert "2.5" in _conflict(result, 1) and "whole" in _conflict(result, 1)
+    assert "whole" in _conflict(result, 2)
+    assert (book.agreed(1), book.agreed(2)) == (7, 7)
+
+
+def _lost_once(executed: list, seen: dict, *, reaches: bool):
+    """Shopify's idempotency rule, and the first stock set's answer lost on the way back
+    (``reaches``: Shopify ran it) or the request lost on the way there (it did not)."""
+    lost: list = []
+
+    def wrap(inner):
+        once = _executed_once(inner, executed, seen)
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            if "inventorySetQuantities" in json.loads(request.content)["query"] and not lost:
+                lost.append(json.loads(request.content)["variables"]["idempotencyKey"])
+                if reaches:
+                    once(request)
+                    raise httpx.ReadTimeout("answer lost", request=request)
+                raise httpx.ConnectError("request lost", request=request)
+            return once(request)
+        return answer
+    return wrap, lost
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_an_accepted_set_whose_answer_was_lost_is_resent_with_its_key(ctx):
+    """Shopify ran the set but its answer was lost: the set waits on the link with its key,
+    nothing advances, and the next run sends that same request first, which Shopify runs
+    once. A sale after the lost answer is then held, never overwritten."""
+    book = _Book(_stock_row(1, 10, variant=11, agreed=7))
+    held: dict = {}
+    executed: list = []
+    seen: dict = {}
+    wrap, lost = _lost_once(executed, seen, reaches=True)
+    nodes = {_gid("ProductVariant", 11): _variant(11)}
+    result = await _push_stock(ctx, book, [], held=held, answer=wrap, stock_nodes=nodes)
+    assert result.errors and result.updated == 0
+    assert book.agreed(1) == 7 and book.pending(1)["key"] == lost[0]
+    place = (_gid("InventoryItem", 3011), _gid("Location", 999))
+    assert held[place] == 10
+
+    held[place] = 9  # a sale in the store
+    calls: list = []
+    result = await _push_stock(ctx, book, calls, held=held, answer=wrap, stock_nodes=nodes)
+    assert [v["idempotencyKey"] for _, v in _sets_sent(calls)] == [lost[0]]
+    assert executed == [lost[0]] and held[place] == 9
+    assert book.agreed(1) == 10 and book.pending(1) is None
+    assert "9" in _conflict(result, 1)
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_a_set_that_never_reached_shopify_is_sent_again_with_its_key(ctx):
+    book = _Book(_stock_row(1, 10, variant=11, agreed=7))
+    held: dict = {}
+    executed: list = []
+    wrap, lost = _lost_once(executed, {}, reaches=False)
+    nodes = {_gid("ProductVariant", 11): _variant(11)}
+    result = await _push_stock(ctx, book, [], held=held, answer=wrap, stock_nodes=nodes)
+    assert result.errors and executed == [] and book.pending(1)["key"] == lost[0]
+
+    result = await _push_stock(ctx, book, [], held=held, answer=wrap, stock_nodes=nodes)
+    assert executed == [lost[0]] and result.updated == 1 and result.errors is None
+    assert book.agreed(1) == 10 and book.pending(1) is None
+    assert held[(_gid("InventoryItem", 3011), _gid("Location", 999))] == 10
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_a_newer_celerp_quantity_follows_the_unresolved_set(ctx):
+    """Celerp changed again (12) while a set to 10 was unresolved: the old set is settled
+    with its own key first, then 12 is a new set with a new key from the 10 it left."""
+    book = _Book(_stock_row(1, 10, variant=11, agreed=7))
+    held: dict = {}
+    executed: list = []
+    wrap, lost = _lost_once(executed, {}, reaches=True)
+    nodes = {_gid("ProductVariant", 11): _variant(11)}
+    await _push_stock(ctx, book, [], held=held, answer=wrap, stock_nodes=nodes)
+    book.quantity["item:1"] = 12.0
+    calls: list = []
+    result = await _push_stock(ctx, book, calls, held=held, answer=wrap, stock_nodes=nodes)
+    sent = _sets_sent(calls)
+    assert sent[0][1]["idempotencyKey"] == lost[0]
+    assert [(q["changeFromQuantity"], q["quantity"]) for q in _quantities_sent(calls)][-1] == (10, 12)
+    assert len(executed) == 2 and len(set(executed)) == 2
+    assert result.updated == 1 and book.agreed(1) == 12 and book.pending(1) is None
+    assert held[(_gid("InventoryItem", 3011), _gid("Location", 999))] == 12
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_an_unresolved_set_at_a_former_location_is_dropped(ctx):
+    """The variant is stocked elsewhere now: a set left unresolved at its old location is
+    never sent to the new one; the new location is decided on its own figures."""
+    row = _stock_row(1, 10, variant=11, agreed=7, location=998)
+    row["external_link"]["stock_pending"] = {
+        "key": "k-old", "inventory_item": _gid("InventoryItem", 3011), "location": _gid("Location", 998),
+        "from": 7, "to": 10}
+    book = _Book(row)
+    calls: list = []
+    result = await _push_stock(ctx, book, calls, stock_nodes={_gid("ProductVariant", 11): _variant(11, available=10)})
+    assert _sets_sent(calls) == [] and result.attention == []
+    assert book.pending(1) is None and book.links["item:1"]["stock_agreed"]["location"] == _gid("Location", 999)
+
+
+@pytest.mark.usefixtures("inside_execution")
+@pytest.mark.parametrize("seed", range(40))
+async def test_seeded_histories_never_overwrite_a_store_movement(ctx, seed):
+    """Random histories of Celerp changes, store sales, sales between read and set, answers
+    lost either way, restarts (every run starts from the stored link) and a person counting
+    the store's sales into Celerp. Oracle: Shopify never runs a set while a store sale is
+    not yet counted in Celerp, never runs one key twice, and once both sides are counted
+    and Celerp changes, one run brings the store to Celerp's figure."""
+    rng = random.Random(seed)
+    place = (_gid("InventoryItem", 3011), _gid("Location", 999))
+    book = _Book(_stock_row(1, 10, variant=11, agreed=10))
+    held = {place: 10}
+    nodes = {_gid("ProductVariant", 11): _variant(11)}
+    state = {"uncounted": 0}
+    executed: list = []
+    seen: dict = {}
+
+    def oracle(inner):
+        def check(request: httpx.Request) -> httpx.Response:
+            ran = len(executed)
+            response = inner(request)
+            if len(executed) > ran and not response.json()["data"]["inventorySetQuantities"]["userErrors"]:
+                assert state["uncounted"] == 0, (seed, "a set ran over an uncounted store sale")
+            return response
+        return check
+
+    def store(kind: str):
+        def wrap(inner):
+            once = oracle(_executed_once(inner, executed, seen))
+            fired: list = []
+
+            def answer(request: httpx.Request) -> httpx.Response:
+                is_set = "inventorySetQuantities" in json.loads(request.content)["query"]
+                if is_set and not fired and kind != "push":
+                    fired.append(kind)
+                    if kind == "race":
+                        held[place] -= 1
+                        state["uncounted"] += 1
+                    elif kind == "lost":
+                        once(request)
+                        raise httpx.ReadTimeout("answer lost", request=request)
+                    elif kind == "dropped":
+                        raise httpx.ConnectError("request lost", request=request)
+                return once(request)
+            return answer
+        return wrap
+
+    for _ in range(14):
+        event = rng.choice(["local", "sale", "push", "race", "lost", "dropped", "count"])
+        if event == "local":
+            book.quantity["item:1"] = float(max(0, int(book.quantity["item:1"]) + rng.choice([-2, -1, 1, 2, 3])))
+        elif event == "sale":
+            held[place] -= 1
+            state["uncounted"] += 1
+        elif event == "count":
+            book.quantity["item:1"] = float(held[place])
+            state["uncounted"] = 0
+        else:
+            await _push_stock(ctx, book, [], held=held, answer=store(event), stock_nodes=nodes)
+    assert len(executed) == len(set(executed))
+
+    book.quantity["item:1"] = float(held[place])
+    state["uncounted"] = 0
+    await _push_stock(ctx, book, [], held=held, answer=store("push"), stock_nodes=nodes)
+    book.quantity["item:1"] = float(held[place] + 1)
+    result = await _push_stock(ctx, book, [], held=held, answer=store("push"), stock_nodes=nodes)
+    assert held[place] == int(book.quantity["item:1"]) and result.attention == [], seed
+    assert book.agreed(1) == held[place] and book.pending(1) is None
+
+
+@pytest.mark.usefixtures("inside_execution")
+async def test_the_stock_agreement_lives_on_the_item_link(connector_session):
+    """On the real database: the first sync's reviewed store figure lets Celerp's quantity
+    through once, the agreement is stored on the item's Shopify link and read back with
+    the item by the next run, which sends nothing."""
+    from sqlalchemy import update
+
+    from celerp.models.connector_first_sync import ConnectorFirstSync
+    from celerp.connectors.product_links import external_link_for_state
+    from connector_test_support import add_item, connect, item_state, seed_company
+
+    session = connector_session
+    cid = await seed_company(session, "StockAgree")
+    await add_item(session, cid, "item:agree", "AG-1", quantity=10, external_links={"shopify": {
+        "product_id": "101", "variant_id": "11", "sync_enabled": True}})
+    await connect(session, cid, "shopify", {"products": "off", "stock": "outbound", "orders": "off",
+                                            "customers": "off"}, first_sync="completed")
+    await session.execute(update(ConnectorFirstSync).where(ConnectorFirstSync.company_id == str(cid))
+                          .values(reviewed_stock={"item:agree": 7}))
+    await session.commit()
+    ctx = ConnectorContext(company_id=str(cid), access_token="shpat_old", store_handle="test-store.myshopify.com")
+    held: dict = {}
+    nodes = {_gid("ProductVariant", 11): _variant(11)}
+    for expected_sets in (1, 0):
+        calls: list = []
+        with respx.mock(assert_all_called=False) as mock:
+            mock.post(GRAPHQL).mock(side_effect=_graphql_store(calls, held=held, stock_nodes=nodes))
+            result = await ShopifyConnector.sync_inventory_out.__wrapped__(ShopifyConnector(), ctx)
+        assert len(_sets_sent(calls)) == expected_sets and result.attention == [], result
+    link = external_link_for_state(await item_state(session, cid, "item:agree"), "shopify")
+    assert link["stock_agreed"] == {"inventory_item": _gid("InventoryItem", 3011),
+                                    "location": _gid("Location", 999), "available": 10}
+    assert held[(_gid("InventoryItem", 3011), _gid("Location", 999))] == 10
 
 
 @pytest.mark.usefixtures("inside_execution")
@@ -569,7 +932,7 @@ async def test_stock_push_reports_each_skipped_item_with_its_reason(ctx):
 
 @pytest.mark.usefixtures("inside_execution")
 async def test_graphql_inventory_set_user_errors_reported(ctx):
-    rows = [_stock_row(1, 10, variant=11), _stock_row(2, 5, variant=12)]
+    rows = [_stock_row(1, 10, variant=11, agreed=7), _stock_row(2, 5, variant=12, agreed=7)]
     refusal = [{"field": ["input", "quantities", "0", "quantity"], "message": "Quantity exceeds the maximum",
                 "code": "INVALID_QUANTITY"}]
     calls: list = []
