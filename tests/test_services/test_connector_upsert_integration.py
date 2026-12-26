@@ -356,6 +356,39 @@ async def test_shopify_order_still_works_after_import_fix(use_test_session):
     assert await _ledger_rows(session, cid, "shopify:order:9001") == 1
 
 
+SHOP_ORDER = {"id": 9002, "name": "#1002", "currency": "USD", "total_price": "100.00",
+              "current_total_price": "100.00", "total_refunded": "0.00",
+              "line_items": [{"title": "T", "quantity": 1, "price": "100.00"}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,received,owing,refunds,expect", [
+    ("pending", "0.00", "100.00", [], ("open", 100.0)),
+    ("partially_paid", "60.00", "40.00", [], ("open", 40.0)),
+    ("paid", "100.00", "0.00", [], ("closed", 0.0)),
+    ("refunded", "100.00", "0.00", [{"id": 1}], ("open", 0.0)),
+])
+async def test_an_ordinary_shop_invoice_owes_what_the_shop_says_is_owing(
+        use_test_session, status, received, owing, refunds, expect):
+    """Without a tax authority obligation a Shopify order is a snapshot that books nothing: its
+    balance is the amount the store states is still owing (a part payment owes the rest, a
+    refunded order owes nothing), never its total because the status is not paid, and no payment
+    or journal is invented from it, also when the order comes again."""
+    session = use_test_session
+    cid = await _seed_company(session, f"ShopOwes{status}")
+    order = SHOP_ORDER | {"financial_status": status, "total_received": received,
+                          "total_outstanding": owing, "refunds": refunds}
+    assert await u.upsert_order_from_shopify(str(cid), order) == "created"
+    st = await _state(session, cid, "shopify:order:9002")
+    assert (st["status"], float(st["amount_outstanding"])) == expect, st
+    assert await u.upsert_order_from_shopify(str(cid), order) == "noop"
+    assert await _ledger_rows(session, cid, "shopify:order:9002") == 1
+    booked = (await session.execute(text(
+        "SELECT count(*) FROM projections WHERE company_id = :c AND entity_type = 'journal_entry'"
+        " AND entity_id LIKE 'je:auto:doc:shopify:order:9002:%'"), {"c": cid})).scalar_one()
+    assert booked == 0
+
+
 # ── Contacts ──────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio

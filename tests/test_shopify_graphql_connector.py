@@ -304,6 +304,36 @@ async def test_graphql_orders_contacts_parity(ctx, monkeypatch):
     assert all("totalOutstandingSet" in q and "refunds" in q for _, q, _ in calls if "orders(" in q), calls
 
 
+def test_an_order_states_what_the_shop_received_refunded_and_still_has_owing():
+    """The order record carries the store's own settlement figures in its shop currency: the
+    current total after edits and returns, what it received before returns, what it refunded,
+    what is still owing, a cancellation, and the day of the last successful sale or capture. A
+    figure in another currency proves nothing and is left out, never read as the order's."""
+    from celerp.connectors.shopify import _ORDERS, _order_record
+
+    query = _ORDERS.query
+    for field in ("currentTotalPriceSet", "totalReceivedSet", "totalRefundedSet", "totalOutstandingSet",
+                  "cancelledAt", "transactions"):
+        assert field in query, field
+    node = {"id": _gid("Order", 5004), "legacyResourceId": "5004", "name": "#1004",
+            "displayFinancialStatus": "PARTIALLY_REFUNDED", "currencyCode": "USD",
+            "createdAt": "2026-11-08T09:00:00Z", "cancelledAt": None,
+            "totalPriceSet": _money("100.00"), "currentTotalPriceSet": _money("70.00"),
+            "totalReceivedSet": _money("100.00"), "totalRefundedSet": _money("30.00"),
+            "totalOutstandingSet": _money("0.00", "EUR"),
+            "transactions": [
+                {"kind": "AUTHORIZATION", "status": "SUCCESS", "processedAt": "2026-11-08T09:00:00Z"},
+                {"kind": "CAPTURE", "status": "SUCCESS", "processedAt": "2026-11-09T10:00:00Z"},
+                {"kind": "CAPTURE", "status": "FAILURE", "processedAt": "2026-11-11T10:00:00Z"},
+                {"kind": "REFUND", "status": "SUCCESS", "processedAt": "2026-11-12T10:00:00Z"}],
+            "refunds": [{"legacyResourceId": "8803"}],
+            "lineItems": _conn([{"title": "Linen shirt", "quantity": 1, "originalUnitPriceSet": _money("100.00")}])}
+    record = _order_record(node)
+    assert (record["total_price"], record["current_total_price"], record["total_received"],
+            record["total_refunded"], record["total_outstanding"], record["cancelled_at"],
+            record["paid_on"]) == ("100.00", "70.00", "100.00", "30.00", None, None, "2026-11-09T10:00:00Z")
+
+
 def _stock_row(n: int, quantity: int, *, variant: int | None = None, sku: str | None = None) -> dict:
     """An outbound row as the stock push receives it, built by its one producer from an
     item linked to Shopify product 100+n, variant ``variant`` (none: linked without one)."""

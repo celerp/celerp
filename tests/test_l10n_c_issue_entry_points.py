@@ -60,12 +60,23 @@ XERO_INVOICE = {
 
 
 def _shopify_node(order: dict) -> dict:
-    """``order`` as the Shopify Admin GraphQL Order node the connector reads."""
+    """``order`` as the Shopify Admin GraphQL Order node the connector reads. Each settlement
+    figure the order leaves out is the one a store states with the others: nothing owing once
+    paid, else the total; received, the total less what is owing; nothing refunded."""
+    from decimal import Decimal
     money = (lambda amount: None if amount is None else {"shopMoney": {"amount": amount, "currencyCode": order["currency"]}})
+    total = order["total_price"]
+    owing = order.get("total_outstanding", "0.00" if order["financial_status"] == "paid" else total)
+    received = order.get("total_received", str(Decimal(total) - Decimal(owing)))
+    paid_on = order.get("paid_on")
     return {
         "id": f"gid://shopify/Order/{order['id']}", "legacyResourceId": str(order["id"]), "name": order["name"],
         "displayFinancialStatus": order["financial_status"].upper(), "currencyCode": order["currency"],
-        "totalPriceSet": money(order["total_price"]), "totalOutstandingSet": money(order.get("total_outstanding")),
+        "totalPriceSet": money(total), "totalOutstandingSet": money(owing),
+        "currentTotalPriceSet": money(order.get("current_total_price", total)),
+        "totalReceivedSet": money(received), "totalRefundedSet": money(order.get("total_refunded", "0.00")),
+        "cancelledAt": order.get("cancelled_at"),
+        "transactions": [{"kind": "SALE", "status": "SUCCESS", "processedAt": paid_on}] if paid_on else [],
         "refunds": [{"legacyResourceId": str(r["id"])} for r in order.get("refunds") or []],
         "lineItems": {"nodes": [{"title": li["title"], "quantity": li["quantity"],
                                  "originalUnitPriceSet": money(li["price"])} for li in order["line_items"]],
@@ -414,6 +425,116 @@ async def test_part_payment_in_the_shop_then_the_rest_are_two_payments(real_clie
     run = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER | {"financial_status": "paid"}])
     assert run.errors is None and run.attention == [], run
     assert await _payments(real_engine, auth, invoice["entity_id"]) == [40.0, 60.0]
+
+
+async def _payment_days(engine, auth, entity_id: str) -> list[str]:
+    from celerp.models.ledger import LedgerEntry
+    async with maker(engine)() as s:
+        rows = (await s.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == entity_id,
+            LedgerEntry.event_type == "doc.payment.received").order_by(LedgerEntry.id))).scalars().all()
+    return [str(r.data.get("payment_date")) for r in rows]
+
+
+@pytest.mark.asyncio
+async def test_a_paid_shop_order_is_issued_and_paid_in_the_same_run(real_client, real_engine, monkeypatch):
+    """A Shopify order already paid in the shop is issued owing nothing: the run that issues it
+    also records the payment, on the day the shop took it, once the authority has answered, also
+    when no later run reads the order again; the order coming again records nothing more."""
+    auth = await _governed_company(real_client, real_engine)
+    paid = SHOPIFY_ORDER | {"financial_status": "paid", "paid_on": "2026-11-09T03:00:00Z"}
+    first = await _sync_orders(monkeypatch, auth, "shopify", [paid])
+    assert [w["reason"]["message_key"] for w in first.attention] == ["exchange.err_no_customer"], first
+    await _customer_added(real_client, real_engine, auth)
+    issuing = await _sync_orders(monkeypatch, auth, "shopify", [paid])
+    [waiting] = issuing.attention
+    assert issuing.errors is None and waiting["reason"]["message_key"] == "connectors.attention_payment_waits"
+    [invoice] = await _docs(real_engine, auth)
+    assert invoice["legal_facts"]["number"] and await _payments(real_engine, auth, invoice["entity_id"]) == []
+    await _accept()
+    run = await _sync_orders(monkeypatch, auth, "shopify", [], attention=issuing.attention)
+    assert run.errors is None and run.attention == [], run
+    assert await _payments(real_engine, auth, invoice["entity_id"]) == [100.0]
+    assert await _payment_days(real_engine, auth, invoice["entity_id"]) == ["2026-11-09"]
+    [final] = await _docs(real_engine, auth)
+    assert float(final["amount_outstanding"]) == 0 and _as_issued(final) == _as_issued(invoice), final
+    again = await _sync_orders(monkeypatch, auth, "shopify", [paid])
+    assert again.errors is None and again.attention == [], again
+    assert await _payments(real_engine, auth, invoice["entity_id"]) == [100.0]
+
+
+BEFORE_ISSUE = {
+    "refund": SHOPIFY_ORDER | {"financial_status": "refunded", "refunds": [{"id": 1}], "total_received": "100.00",
+                               "total_refunded": "100.00", "current_total_price": "0.00", "total_outstanding": "0.00"},
+    "cancel": SHOPIFY_ORDER | {"financial_status": "voided", "cancelled_at": "2026-11-09T03:00:00Z",
+                               "current_total_price": "0.00", "total_outstanding": "0.00", "total_received": "0.00"},
+    "edit": SHOPIFY_ORDER | {"current_total_price": "120.00", "total_outstanding": "120.00", "total_received": "0.00"},
+    "unbalanced": SHOPIFY_ORDER | {"financial_status": "partially_paid", "total_received": "60.00",
+                                   "total_outstanding": "30.00"},
+    "overpaid": SHOPIFY_ORDER | {"financial_status": "paid", "total_received": "120.00", "total_outstanding": "0.00"},
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(BEFORE_ISSUE))
+async def test_an_order_refunded_cancelled_or_changed_before_issue_stays_a_draft(
+        real_client, real_engine, monkeypatch, kind):
+    """An order the shop refunded, cancelled or edited before Celerp issued its invoice, or whose
+    figures do not add up to a plain sale, is never issued as if it were one: it stays a draft
+    the run lists with what to do, nothing goes to the authority, no payment is inferred, and the
+    other orders of the run are issued as usual."""
+    auth = await _governed_company(real_client, real_engine)
+    plain = SHOPIFY_ORDER | {"id": 9002, "name": "#9002"}
+    first = await _sync_orders(monkeypatch, auth, "shopify", [BEFORE_ISSUE[kind], plain])
+    assert first.errors is None, first
+    await _customer_added_to_each(real_client, real_engine, auth)
+    run = await _sync_orders(monkeypatch, auth, "shopify", [BEFORE_ISSUE[kind], plain])
+    assert run.errors is None, run
+    [held] = run.attention
+    assert (held["id"], held["reason"]["message_key"]) == ("9001", "connectors.attention_changed_before_issue")
+    docs = {d["entity_id"]: d for d in await _docs(real_engine, auth)}
+    assert docs[held["doc_id"]]["status"] == "draft" and not docs[held["doc_id"]].get("legal_facts")
+    assert await _payments(real_engine, auth, held["doc_id"]) == []
+    assert await _operations(real_engine, auth) == 1  # the plain order only
+
+
+async def _customer_added_to_each(client, engine, auth) -> None:
+    cid = await contact(client, auth, "Customer Co", "customer")
+    for draft in await _docs(engine, auth):
+        assert (await patch_doc(client, auth, draft["entity_id"], "contact_id", cid)).status_code == 200
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("figures", [
+    {"financial_status": "partially_paid", "total_received": "60.00", "total_outstanding": "30.00"},
+    {"financial_status": "paid", "total_received": "120.00", "total_outstanding": "0.00"},
+    {"financial_status": "paid", "total_received": "100.00", "total_outstanding": "0.00",
+     "current_total_price": "80.00"},
+])
+async def test_figures_that_do_not_add_up_on_an_issued_invoice_wait_for_a_person(
+        real_client, real_engine, monkeypatch, figures):
+    """What the shop says it received is the payment only when its figures reconcile with the
+    issued invoice (total less received is what is owing, with no edit): otherwise nothing is
+    recorded and the order waits for a person, never a payment guessed from what is owing."""
+    auth, invoice = await _issued_shop_invoice(real_client, real_engine, monkeypatch, "after")
+    run = await _sync_orders(monkeypatch, auth, "shopify", [SHOPIFY_ORDER | figures])
+    [held] = run.attention
+    assert run.errors is None and held["reason"]["message_key"] == "connectors.attention_issued_changed", run
+    assert await _payments(real_engine, auth, invoice["entity_id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_a_shop_record_without_settlement_figures_records_no_payment(real_client, real_engine, monkeypatch):
+    """A record saying paid without the store's figures (the shape older callers send) proves no
+    payment: the issued invoice keeps its balance and nothing is booked from the word paid."""
+    from celerp_docs import doc_service
+
+    auth, invoice = await _issued_shop_invoice(real_client, real_engine, monkeypatch, "after")
+    told = SHOPIFY_ORDER | {"financial_status": "paid"}
+    assert await doc_service.upsert_order_from_shopify(str(auth["company_id"]), told) == "noop"
+    assert await _payments(real_engine, auth, invoice["entity_id"]) == []
+    [same] = await _docs(real_engine, auth)
+    assert float(same["amount_outstanding"]) == 100.0
 
 
 SHOP_CHANGES = {
