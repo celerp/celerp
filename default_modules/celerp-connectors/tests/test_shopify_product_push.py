@@ -287,6 +287,33 @@ async def test_variants_never_retitle_their_common_product(connector_session):
 
 @pytest.mark.usefixtures("inside_execution", "shared")
 @pytest.mark.asyncio
+async def test_products_out_holds_a_conflicting_price(connector_session):
+    """Both sides last agreed on 10; Celerp changed the price to 12 and the store to 9. The
+    pull shows the conflict for a person to decide, so the push never sends Celerp's 12
+    over the store's 9 while it waits: the store still reads 9 and the decision is left."""
+    from celerp.connectors.base import ExternalImportRecord
+    from celerp_inventory.services import upsert_external_product
+
+    session = connector_session
+    store = Store("805", title="Cup", single=True, media=[])
+    store.prices["gid://shopify/ProductVariant/8051"] = "9"
+    cid, ctx = await _company(session, "PushHeld", [dict(
+        entity_id="item:c", product_id="805", variant_id="8051", sku="C-1", name="Cup", sale_price=12,
+        agreed={"sku": "C-1", "name": "Cup", "sale_price": 10})])
+    record = ExternalImportRecord()
+    await upsert_external_product(str(cid), platform="shopify", product_id="805", variation_id="8051",
+                                  sku="C-1", name="Cup", sale_price=9.0, record=record)
+    assert [set(c["fields"]) for c in record.conflicts] == [{"sale_price"}]
+
+    for _ in range(2):
+        result = await _push(ctx, store)
+        assert not result.errors, result.errors
+    assert store.prices == {"gid://shopify/ProductVariant/8051": "9"}
+    assert "productVariantsBulkUpdate" not in store.sent
+
+
+@pytest.mark.usefixtures("inside_execution", "shared")
+@pytest.mark.asyncio
 async def test_a_single_variant_products_renamed_item_retitles_it(connector_session):
     """The ordinary rename still goes through by itself: an item that is its product's only
     variant renamed in Celerp renames the product, once."""

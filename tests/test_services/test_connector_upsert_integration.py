@@ -2383,6 +2383,8 @@ async def test_conflict_choice_settles_the_field(use_test_session, client, signe
 
     from celerp.models.sync_run import SyncRun
     from celerp.connectors.base import ExternalImportRecord
+    from celerp.connectors.product_links import external_link_for_state
+    from celerp.services.field_fingerprints import HELD_KEY, goes_out
     from celerp_inventory.services import upsert_external_product
     from connector_test_support import connect, item_state
 
@@ -2401,6 +2403,8 @@ async def test_conflict_choice_settles_the_field(use_test_session, client, signe
     entity_id, _ = await pull("Store v1")
     await _edit(session, cid, entity_id, name="Celerp v2")
     _, record = await pull("Store v3")
+    held = external_link_for_state(await item_state(session, cid, entity_id), "woocommerce")
+    assert held[HELD_KEY] == ["name"] and not goes_out(held, "name", "Celerp v2")
     entry = {"id": "960", "label": "Store v3", "kind": "conflict", "reason": "both",
              "entity_id": entity_id, "fields": record.conflicts[0]["fields"]}
     now = datetime.now(timezone.utc)
@@ -2417,6 +2421,9 @@ async def test_conflict_choice_settles_the_field(use_test_session, client, signe
     assert 'class="flash' not in r.text, r.text
     session.expire_all()
     assert (await item_state(session, cid, entity_id))["name"] == name
+    settled = external_link_for_state(await item_state(session, cid, entity_id), "woocommerce")
+    assert not settled.get(HELD_KEY)
+    assert goes_out(settled, "name", name) is (keep == "celerp")  # Celerp's kept value goes out
     _, record = await pull("Store v3")
     assert record.conflicts == []
     assert (await item_state(session, cid, entity_id))["name"] == name

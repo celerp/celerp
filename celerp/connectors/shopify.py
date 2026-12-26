@@ -603,7 +603,7 @@ class ShopifyConnector(ConnectorBase):
         siblings share. Images go after the fields (_push_media) and never replace the
         product's other media; an image Shopify refuses or cannot process waits on a person
         with Shopify's reason and never holds back the fields."""
-        from celerp.services.field_fingerprints import LINK_KEY, changed_since, fingerprint
+        from celerp.services.field_fingerprints import LINK_KEY, fingerprint, goes_out
 
         result = SyncResult(entity=SyncEntity.PRODUCTS, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
@@ -627,7 +627,7 @@ class ShopifyConnector(ConnectorBase):
                 agreed = dict(link.get(LINK_KEY) or {})
                 values = {"name": item.get("name") or None, "description": item.get("description") or None,
                           "sale_price": item.get("sale_price") if item.get("shopify_variant_id") else None}
-                send = {k: v for k, v in values.items() if v is not None and changed_since(link, k, v)}
+                send = {k: v for k, v in values.items() if v is not None and goes_out(link, k, v)}
                 try:
                     if {"name", "description"} & set(send):
                         product = (await self._graphql(ctx, client, _PRODUCT_SHAPE, {"id": product_gid}))["product"]

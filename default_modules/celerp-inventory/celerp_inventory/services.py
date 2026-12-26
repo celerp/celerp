@@ -1450,7 +1450,7 @@ async def upsert_external_product(
     orders draw the item's stock, since the store's figure counts every order placed before."""
     from celerp.connectors.product_links import external_link_for_state, link_takes_store_changes, variant_key
     from celerp.db import SessionLocal as AsyncSessionLocal
-    from celerp.services.field_fingerprints import LINK_KEY, fingerprint
+    from celerp.services.field_fingerprints import HELD_KEY, LINK_KEY, fingerprint
 
     price_keys_in({"sale_price": sale_price})  # the one gate every item writer passes
     cid = uuid.UUID(str(company_id))
@@ -1679,6 +1679,11 @@ async def upsert_external_product(
                     conflict.append(("sell_by", state.get("sell_by"), sell_by))
                 store_unit = {}
             desired.update(store_unit)
+        # A field held in a conflict is not sent while it waits on a person (goes_out).
+        if conflict:
+            links[platform][HELD_KEY] = sorted({key for key, _, _ in conflict})
+        else:
+            links[platform].pop(HELD_KEY, None)
         if conflict and record is not None:
             record.conflicts.append({"entity_id": entity_id, "fields": {
                 key: {"celerp": mine, "remote": remote} for key, mine, remote in conflict}})

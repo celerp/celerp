@@ -1721,13 +1721,13 @@ async def resolve_product_conflict(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """A person chose between the two values of a product field changed in both
-    systems. Either way the link now agrees on the store's value, so a later pull
-    leaves the field alone; keeping Celerp's value sends it out at the next sync when
+    systems. Either way the link now agrees on the store's value and no longer holds the
+    field, so a later pull leaves it alone; keeping Celerp's value sends it out at the next sync when
     products go out. Taking the store's is an ordinary item edit, undone by editing
     the item back."""
     from celerp.connectors.sync_runner import remove_attention_entry
     from celerp.events.engine import emit_event
-    from celerp.services.field_fingerprints import LINK_KEY, fingerprint
+    from celerp.services.field_fingerprints import HELD_KEY, LINK_KEY, fingerprint
     require_on(await company_settings(company_id), "celerp-inventory")
     from celerp_inventory.services import (
         lock_external_identity_namespace,
@@ -1766,7 +1766,8 @@ async def resolve_product_conflict(
         agreed = {**(link.get(LINK_KEY) or {}),
                   **{key: fingerprint(both["remote"]) for key, both in fields.items()}}
         await set_external_link_state(
-            session, company_id, entity_id, connector_name, link_updates={LINK_KEY: agreed},
+            session, company_id, entity_id, connector_name, link_updates={
+                LINK_KEY: agreed, HELD_KEY: [key for key in link.get(HELD_KEY) or () if key not in fields]},
             actor_id=user.id, source="connector_ui",
         )
         await session.commit()

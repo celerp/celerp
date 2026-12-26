@@ -929,7 +929,7 @@ class WooCommerceConnector(ConnectorBase):
         store refuses never holds back the fields; it waits on a person with the
         store's reason (_push_images keeps the store's own images)."""
         from celerp.connectors.images import product_image_files
-        from celerp.services.field_fingerprints import LINK_KEY, changed_since, fingerprint
+        from celerp.services.field_fingerprints import LINK_KEY, changed_since, fingerprint, goes_out
 
         result = SyncResult(entity=SyncEntity.PRODUCTS, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
@@ -960,7 +960,7 @@ class WooCommerceConnector(ConnectorBase):
                     "sale_price": item.get("sale_price"),
                     "name": None if variation_id else (item.get("name") or None),
                 }
-                send = {k: v for k, v in fields.items() if v is not None and changed_since(link, k, v)}
+                send = {k: v for k, v in fields.items() if v is not None and goes_out(link, k, v)}
                 if "sku" in send and agreed.get("sku") is None and _made_up_sku(item):
                     del send["sku"]
                 item_files = item.get("files") or []
