@@ -3384,6 +3384,7 @@
   "connectors.issues_header": "Problemas",
   "connectors.missing_credentials": "Digite a consumer key e o consumer secret das configurações da sua loja.",
   "connectors.no_subscription": "Para conectar uma loja, é necessária uma assinatura ativa. Inicie um teste gratuito para conectar.",
+  "connectors.connects_by_link": "O Shopify conecta-se com um código de vinculação. Abra o Shopify em Configurações > Conectores e clique em \"Conectar Shopify\".",
   "connectors.open": "Abrir",
   "connectors.start_trial": "Iniciar teste gratuito",
   "connectors.status": "Status",

@@ -3384,6 +3384,7 @@
   "connectors.issues_header": "ปัญหา",
   "connectors.missing_credentials": "กรอกทั้ง consumer key และ consumer secret จากการตั้งค่าร้านค้าของคุณ",
   "connectors.no_subscription": "การเชื่อมต่อร้านค้าต้องมีการสมัครสมาชิกที่ใช้งานอยู่ เริ่มทดลองใช้ฟรีเพื่อเชื่อมต่อ",
+  "connectors.connects_by_link": "Shopify เชื่อมต่อด้วยรหัสลิงก์ โปรดเปิด Shopify ใน การตั้งค่า > ตัวเชื่อมต่อ แล้วคลิก \"เชื่อมต่อ Shopify\"",
   "connectors.open": "เปิด",
   "connectors.start_trial": "เริ่มทดลองใช้ฟรี",
   "connectors.status": "สถานะ",

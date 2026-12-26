@@ -549,6 +549,7 @@
   "connectors.missing_credentials": "Enter both the consumer key and the consumer secret from your store's settings.",
   "connectors.never_synced": "Never synced",
   "connectors.no_subscription": "Connecting a store needs an active subscription. Start a free trial to connect.",
+  "connectors.connects_by_link": "Shopify connects with a link code. Open Shopify in Settings > Connectors and click Connect Shopify.",
   "connectors.none_in_category": "No connectors available here yet.",
   "connectors.not_connected": "Not connected",
   "connectors.open": "Open",

@@ -453,7 +453,7 @@ def _local_connector_entry(platform: str) -> dict:
         "id": platform,
         "name": connector.display_name,
         "category": category,
-        "auth_type": _AUTH_TYPES.get(platform, "oauth"),
+        "auth_type": "store_link" if connector.connects_by_link else _AUTH_TYPES.get(platform, "oauth"),
         "connected": False,
         "entities": [
             key for key, flow in connector.entity_flows.items() if flow.inbound or flow.outbound
@@ -1249,35 +1249,19 @@ def _connector_card(
             Div(id=f"connector-connect-result-{cid}"),
             cls="connector-action-area",
         )
+    elif c.get("auth_type") == "store_link":
+        # Connected by a link code: the store link panel, the same one the detail page shows.
+        action_area = Div(Div(id="shopify-panel", hx_get=f"{SETTINGS_PAGE}/panel", hx_trigger="load",
+                              hx_swap="outerHTML"), cls="connector-action-area")
     elif c.get("auth_type") == "oauth":
-        # Shopify needs the shop domain on every authorize; the other OAuth
-        # connectors authorize from the button alone.
         connect_label = t("connectors.finish", lang) if pending else t("connectors.connect", lang)
-        if cid == "shopify":
-            connect = Form(
-                Input(
-                    name="shop",
-                    placeholder=t("connectors.shop_url_placeholder", lang),
-                    cls="input input--sm settings-connector-key",
-                ),
-                Button(
-                    connect_label,
-                    type="submit",
-                    cls="btn btn--sm btn--primary",
-                ),
-                hx_post=f"/settings/connectors/{cid}/oauth-redirect",
-                hx_target=f"#connector-card-{cid}",
-                hx_swap="outerHTML",
-                cls="settings-action-group",
-            )
-        else:
-            connect = Button(
-                connect_label,
-                cls="btn btn--sm btn--primary",
-                hx_post=f"/settings/connectors/{cid}/oauth-redirect",
-                hx_target=f"#connector-card-{cid}",
-                hx_swap="outerHTML",
-            )
+        connect = Button(
+            connect_label,
+            cls="btn btn--sm btn--primary",
+            hx_post=f"/settings/connectors/{cid}/oauth-redirect",
+            hx_target=f"#connector-card-{cid}",
+            hx_swap="outerHTML",
+        )
         if pending:
             action_area = Div(
                 P(t("connectors.pending_hint", lang, name=name), cls="flash flash--info"),
@@ -1990,7 +1974,7 @@ def setup_routes(app):
         return await _grant_action(request, grant_id, api.revoke_accountant_peer_grant)
 
     @app.post("/settings/connectors/{platform}/oauth-redirect")
-    async def connector_oauth_redirect(request: Request, platform: str, shop: str = ""):
+    async def connector_oauth_redirect(request: Request, platform: str):
         """HTMX: get OAuth authorize URL and return JS to open it in a new tab."""
         token = _token(request)
         if not token:
@@ -2002,7 +1986,7 @@ def setup_routes(app):
         from celerp.connectors.registry import service_name
         from ui.api_client import APIError, get_connector_authorize_url
         try:
-            result = await get_connector_authorize_url(token, platform, shop=shop)
+            result = await get_connector_authorize_url(token, platform)
         except APIError as exc:
             if exc.status == 402:  # no active/trialing subscription
                 return _entitlement_cta(lang)
@@ -2456,7 +2440,9 @@ def setup_routes(app):
 
     async def _unlink(token, _value, _lang):
         from ui.api_client import shopify_unlink
-        await shopify_unlink(token)
+        answer = await shopify_unlink(token)
+        if answer.get("ok") is False:
+            return P(answer.get("detail") or answer.get("error") or "", cls="flash flash--warning")
 
     @app.get(f"{SETTINGS_PAGE}/panel")
     async def shopify_panel(request: Request):

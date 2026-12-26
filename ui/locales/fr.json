@@ -3385,6 +3385,7 @@
   "connectors.issues_header": "Problèmes",
   "connectors.missing_credentials": "Saisissez la clé client (consumer key) et le secret client (consumer secret) indiqués dans les réglages de votre boutique.",
   "connectors.no_subscription": "La connexion d’un magasin nécessite un abonnement actif. Commencez un essai gratuit pour vous connecter.",
+  "connectors.connects_by_link": "Shopify se connecte avec un code de liaison. Ouvrez Shopify dans Paramètres > Connecteurs et cliquez sur « Connecter Shopify ».",
   "connectors.open": "Ouvrir",
   "connectors.start_trial": "Essai gratuit",
   "connectors.status": "Statut",

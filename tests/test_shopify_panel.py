@@ -19,7 +19,14 @@ import respx
 from migration_support import maker, real_client, real_engine  # noqa: F401
 from test_first_sync_requests import store_owner  # noqa: F401 - fixture
 
-pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("signed_in_to_cloud")]
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("link_signed_in")]
+
+
+@pytest.fixture
+def link_signed_in(monkeypatch):
+    """The installation signs in to Celerp Connect with its own credential, as the link calls do."""
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr("celerp.gateway.state.fetch_relay_bearer", AsyncMock(return_value="instance-bearer"))
 
 PAGE = "/settings/connectors/shopify"
 SHOP = "review-store.myshopify.com"

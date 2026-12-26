@@ -3384,6 +3384,7 @@
   "connectors.issues_header": "問題",
   "connectors.missing_credentials": "ストアの設定にあるコンシューマーキーとコンシューマーシークレットの両方を入力してください。",
   "connectors.no_subscription": "ストアを接続するには、有効なサブスクリプションが必要です。接続するには、無料トライアルを開始してください。",
+  "connectors.connects_by_link": "Shopifyはリンクコードで接続します。「設定 > コネクタ」でShopifyを開き、「Shopifyを接続」をクリックしてください。",
   "connectors.open": "開く",
   "connectors.start_trial": "無料トライアルを開始",
   "connectors.status": "状態",

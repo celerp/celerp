@@ -521,6 +521,7 @@
   "connectors.missing_credentials": "ከሱቅዎ ቅንብሮች consumer key እና consumer secret ሁለቱንም ያስገቡ።",
   "connectors.never_synced": "በጭራሽ አልተመሳሰለም",
   "connectors.no_subscription": "መደብር ለማገናኘት ንቁ ምዝገባ ያስፈልጋል። ለማገናኘት ነጻ ሙከራ ይጀምሩ።",
+  "connectors.connects_by_link": "Shopify የሚገናኘው በማገናኛ ኮድ ነው። በቅንብሮች > አገናኞች ውስጥ Shopifyን ይክፈቱ እና «Shopify አገናኝ»ን ይጫኑ።",
   "connectors.none_in_category": "እስካሁን በዚህ ውስጥ ምንም አገናኞች የሉም።",
   "connectors.not_connected": "አልተገናኘም",
   "connectors.open": "ክፈት",

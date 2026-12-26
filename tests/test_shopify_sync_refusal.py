@@ -16,6 +16,7 @@ import respx
 
 from migration_support import maker, real_client, real_engine  # noqa: F401
 from test_first_sync_requests import store_owner  # noqa: F401 - fixture
+from test_shopify_panel import link_signed_in  # noqa: F401 - fixture
 from ui.i18n import t
 
 SHOP = "review-store.myshopify.com"
@@ -131,7 +132,7 @@ PANEL_TABLE = {
 
 
 @pytest.mark.asyncio
-@pytest.mark.usefixtures("signed_in_to_cloud")
+@pytest.mark.usefixtures("link_signed_in")
 @pytest.mark.parametrize("case", sorted(PANEL_TABLE))
 async def test_panel_linked_state_tells_why_the_store_does_not_sync(case, store_owner):
     refused, key = PANEL_TABLE[case]

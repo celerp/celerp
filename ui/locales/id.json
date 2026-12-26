@@ -3384,6 +3384,7 @@
   "connectors.issues_header": "Masalah",
   "connectors.missing_credentials": "Masukkan consumer key dan consumer secret dari pengaturan toko Anda.",
   "connectors.no_subscription": "Untuk menghubungkan toko, diperlukan langganan aktif. Mulai uji coba gratis untuk menghubungkannya.",
+  "connectors.connects_by_link": "Shopify terhubung dengan kode tautan. Buka Shopify di Pengaturan > Konektor, lalu klik \"Hubungkan Shopify\".",
   "connectors.open": "Buka",
   "connectors.start_trial": "Mulai uji coba gratis",
   "connectors.status": "Status",

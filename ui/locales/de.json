@@ -3385,6 +3385,7 @@
   "connectors.issues_header": "Probleme",
   "connectors.missing_credentials": "Geben Sie sowohl den Consumer Key als auch das Consumer Secret aus den Einstellungen Ihres Shops ein.",
   "connectors.no_subscription": "Für die Anbindung eines Geschäfts ist ein aktives Abonnement erforderlich. Starten Sie eine kostenlose Testversion, um die Anbindung vorzunehmen.",
+  "connectors.connects_by_link": "Shopify wird mit einem Verknüpfungscode verbunden. Öffnen Sie Shopify unter Einstellungen > Konnektoren und klicken Sie auf „Shopify verbinden“.",
   "connectors.open": "Offen",
   "connectors.start_trial": "Kostenlos testen",
   "connectors.status": "Status",

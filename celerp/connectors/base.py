@@ -496,6 +496,9 @@ class ConnectorBase(ABC):
     entity_flows: dict[str, EntityFlow]
     category: ConnectorCategory
     conflict_strategy: dict[str, str]
+    # Connected by a link code (the store's app and Celerp each show one), never by an
+    # OAuth authorization from here.
+    connects_by_link: bool = False
     # Syncs that send records referring to records another sync sends (a journal names
     # its contacts): each runs only once the syncs it needs have completed.
     outbound_dependencies: dict[str, frozenset[str]] = {}

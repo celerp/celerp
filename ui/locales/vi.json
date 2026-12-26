@@ -3384,6 +3384,7 @@
   "connectors.issues_header": "Sự cố",
   "connectors.missing_credentials": "Hãy nhập cả consumer key và consumer secret từ phần cài đặt của cửa hàng.",
   "connectors.no_subscription": "Để kết nối cửa hàng, cần có gói đăng ký đang hoạt động. Bắt đầu dùng thử miễn phí để kết nối.",
+  "connectors.connects_by_link": "Shopify kết nối bằng mã liên kết. Mở Shopify trong Cài đặt > Bộ kết nối và nhấp \"Kết nối Shopify\".",
   "connectors.open": "Mở",
   "connectors.start_trial": "Bắt đầu dùng thử miễn phí",
   "connectors.status": "Trạng thái",

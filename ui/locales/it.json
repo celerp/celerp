@@ -3385,6 +3385,7 @@
   "connectors.issues_header": "Problemi",
   "connectors.missing_credentials": "Inserisci sia la consumer key sia il consumer secret dalle impostazioni del tuo negozio.",
   "connectors.no_subscription": "Per collegare un negozio è necessario un abbonamento attivo. Avvia una prova gratuita per effettuare il collegamento.",
+  "connectors.connects_by_link": "Shopify si collega con un codice di collegamento. Apri Shopify in Impostazioni > Connettori e fai clic su \"Collega Shopify\".",
   "connectors.open": "Apri",
   "connectors.start_trial": "Inizia la prova gratuita",
   "connectors.status": "Stato",

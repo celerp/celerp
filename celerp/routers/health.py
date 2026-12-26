@@ -1244,6 +1244,9 @@ async def connectors_catalog_api(
                 session, company_id, name
             )
             connector["can_reset"] = install_owner and ownership == OWNERSHIP_UNASSIGNED
+            if name in _linked_connectors():
+                # This Celerp connects these by a link code, whatever the catalog lists.
+                connector["auth_type"] = "store_link"
             if connector.get("connected") and ownership != OWNERSHIP_OWNED:
                 connector["connected"] = False
         return {"connectors": connectors}
@@ -1257,6 +1260,11 @@ async def connectors_catalog_api(
         return {"error": detail or "Connectors need an active Celerp Connect plan.",
                 "needs_plan": True, "connectors": []}
     return {"error": f"Relay returned {r.status_code}.", "connectors": []}
+
+
+def _linked_connectors() -> frozenset[str]:
+    from celerp.connectors.registry import all_connectors
+    return frozenset(c.name for c in all_connectors() if c.connects_by_link)
 
 
 async def _relay_connectors(api_key: str):
@@ -1304,7 +1312,6 @@ async def _relay_reports_connected(api_key: str, platform: str) -> bool | None:
 @needs_modules_for("platform", PRODUCT_CHANNEL_MODULES)
 async def connector_authorize_url(
     platform: str,
-    shop: str = "",
     company_id=Depends(get_current_company_id),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
@@ -1330,6 +1337,9 @@ async def connector_authorize_url(
         connector = get_connector(platform)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=t("connectors.unknown_connector", platform=platform)) from exc
+    if connector.connects_by_link:
+        from celerp.accounting_roles import refused
+        raise refused(409, "connectors.connects_by_link")
 
     category = getattr(connector.category, "value", connector.category)
     default_frequency = (
@@ -1392,8 +1402,6 @@ async def connector_authorize_url(
     async def _authorize(c):
         jwt, authenticated_iid = await fetch_relay_auth(c, api_key=api_key)
         params = {"instance_id": authenticated_iid or iid}
-        if shop:
-            params["shop"] = shop
         return await c.get(
             f"{relay_base}/oauth/{platform}/authorize",
             params=params,

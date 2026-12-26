@@ -3384,6 +3384,7 @@
   "connectors.issues_header": "المشكلات",
   "connectors.missing_credentials": "أدخل مفتاح المستهلك (consumer key) وسر المستهلك (consumer secret) كليهما من إعدادات متجرك.",
   "connectors.no_subscription": "يتطلب ربط متجر اشتراكًا نشطًا. ابدأ تجربة مجانية للربط.",
+  "connectors.connects_by_link": "يتصل Shopify برمز ربط. افتح Shopify في الإعدادات > الموصلات وانقر على «ربط Shopify».",
   "connectors.open": "فتح",
   "connectors.start_trial": "ابدأ التجربة المجانية",
   "connectors.status": "حالة",
