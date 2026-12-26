@@ -42877,5 +42877,6 @@
     "tests/test_shopify_order_stock_draw.py::test_an_order_placed_before_the_link_read_the_store_draws_nothing": 0.09522273996844888,
     "tests/test_shopify_order_stock_draw.py::test_first_sync_order_after_product_read_draws_stock": 0.16178816719911993,
     "tests/test_shopify_order_stock_draw.py::test_incremental_new_product_with_open_order_counts_sale_once": 0.15121780696790665,
-    "tests/test_shopify_order_stock_draw.py::test_refund_of_51_lines_releases_every_reservation": 0.01744865090586245
+    "tests/test_shopify_order_stock_draw.py::test_refund_of_51_lines_releases_every_reservation": 0.01744865090586245,
+    "tests/test_shopify_order_stock_draw.py::test_a_draw_that_carves_a_lot_keeps_what_the_store_says_is_owed": 0.38024841609876603
 }
