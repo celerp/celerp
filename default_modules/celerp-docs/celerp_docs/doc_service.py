@@ -6,7 +6,8 @@ from datetime import date
 from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.events.types import EventType
 from celerp.services.money import (
-    CURRENCY, allocate_pro_rata, money_net, money_text, money_total, to_decimal, to_float, to_stored_float,
+    CURRENCY, allocate_pro_rata, money_net, money_text, money_total, require_line_amount, to_decimal, to_float,
+    to_stored_float,
 )
 from celerp.services.payments import CREATED_FIELD, STRIPE, VOIDED
 from celerp_docs.doc_projections import UNISSUED_STATUSES
@@ -107,7 +108,7 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
             await _bind_shopify_lines(session, cid, order, line_items, existing)
         total = _amt(order.get("total_price"), currency)
         if unitemized := _amt(money_net(total, money_total(
-                [*(li["line_total"] for li in line_items), shipping, tax])), currency):
+                [*(require_line_amount(li, currency or "") for li in line_items), shipping, tax])), currency):
             # The store's total holds a part its record does not itemize: carried, saying so.
             line_items.append({"name": "Difference not itemized by Shopify", "quantity": 1,
                                "unit_price": unitemized, "line_total": unitemized})
@@ -117,7 +118,7 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
             "ref_id": ref_id,
             "status": status,
             "line_items": line_items,
-            "subtotal": _amt(money_total(li["line_total"] for li in line_items), currency),
+            "subtotal": _amt(money_total(require_line_amount(li, currency or "") for li in line_items), currency),
             "shipping": shipping,
             "tax": tax,
             "total": total,
@@ -263,16 +264,17 @@ async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
         _locked, holding = await _line_stock(session, cid, entity_id, lines, bound)
         for i in bound:
             li = lines[i]
-            restocked, quantity = float(li.get("shopify_restocked") or 0), float(li.get("quantity") or 0)
-            if 0 < restocked < quantity:
-                short.append(f"{ref}: {li.get('sku')} {restocked:g} of {quantity:g} restocked")
+            restocked_qty = float(li.get("shopify_restocked") or 0)
+            quantity = float(li.get("quantity") or 0)
+            if 0 < restocked_qty < quantity:
+                short.append(f"{ref}: {li.get('sku')} {restocked_qty:g} of {quantity:g} restocked")
                 continue
-            if restocked >= quantity and not holding.get(i):
+            if restocked_qty >= quantity and not holding.get(i):
                 continue
             row = await _get_doc(session, cid, entity_id, for_update=True)
             try:
                 async with session.begin_nested():
-                    await _reserve_lines_impl(row, entity_id, "available" if restocked else "reserved", [i],
+                    await _reserve_lines_impl(row, entity_id, "available" if restocked_qty else "reserved", [i],
                                               actor, session, may_acquire=True, commit=False)
             except HTTPException as refused:
                 detail = refused.detail

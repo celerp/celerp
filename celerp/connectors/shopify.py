@@ -520,10 +520,10 @@ class ShopifyConnector(ConnectorBase):
         Returns _STOCK_SET, None when nothing was to be sent, or the i18n key the variant
         waits with and its figures."""
         link = item.get("external_link") or {}
-        celerp = item.get("quantity") or 0
-        if not float(celerp).is_integer() or abs(celerp) > _STOCK_LIMIT:
-            return _stock_conflict(None, _figure(celerp))
-        celerp = int(celerp)
+        celerp_qty = item.get("quantity") or 0
+        if not float(celerp_qty).is_integer() or abs(celerp_qty) > _STOCK_LIMIT:
+            return _stock_conflict(None, _figure(celerp_qty))
+        celerp_qty = int(celerp_qty)
         inventory_item, location, store = target
         binding = _binding(inventory_item, location)
         pending = link.get("stock_pending")
@@ -538,25 +538,25 @@ class ShopifyConnector(ConnectorBase):
             await self._record_stock(ctx, item, link, {"stock_pending": None})
         agreed = link.get("stock_agreed") or {}
         agreed = agreed.get("available") if _at(agreed, binding) else None
-        if store == celerp:
-            if agreed != celerp:
-                await self._record_stock(ctx, item, link, {"stock_agreed": _agreement(binding, celerp)})
+        if store == celerp_qty:
+            if agreed != celerp_qty:
+                await self._record_stock(ctx, item, link, {"stock_agreed": _agreement(binding, celerp_qty)})
             return None
         if agreed is None and reviewed and reviewed["at"] == binding and reviewed["store"] == store:
             agreed = store
         if agreed != store:
-            return _stock_conflict(store, celerp)
-        intent = {"key": uuid.uuid4().hex, **binding, "from": store, "to": celerp}
+            return _stock_conflict(store, celerp_qty)
+        intent = {"key": uuid.uuid4().hex, **binding, "from": store, "to": celerp_qty}
         await self._record_stock(ctx, item, link, {"stock_pending": intent})
         if await self._settle_stock(ctx, client, item, link, intent):
             return _STOCK_SET
         target, reason = await self._read_stock(ctx, client, item)
         if reason:
             return reason, {}
-        if target[2] == celerp and _at(binding, _binding(target[0], target[1])):
-            await self._record_stock(ctx, item, link, {"stock_agreed": _agreement(binding, celerp)})
+        if target[2] == celerp_qty and _at(binding, _binding(target[0], target[1])):
+            await self._record_stock(ctx, item, link, {"stock_agreed": _agreement(binding, celerp_qty)})
             return None
-        return _stock_conflict(target[2], celerp)
+        return _stock_conflict(target[2], celerp_qty)
 
     async def _settle_stock(self, ctx: ConnectorContext, client: RateLimitedClient, item: dict, link: dict,
                             intent: dict) -> bool:

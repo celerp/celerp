@@ -46,6 +46,8 @@ SERVER_BUILT = {
         "builds the order from the fields it maps",
     "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_invoice_from_stripe":
         "builds the invoice from the Stripe fields it maps, its subscription link included",
+    "default_modules/celerp-docs/celerp_docs/doc_service.py::draw_shopify_order_stock":
+        "writes only the amount outstanding the store stated, back over the figure a line rebinding recounted",
     "default_modules/celerp-docs/celerp_docs/doc_service.py::link_stripe_invoice":
         "writes only the agreement period and service dates it places the invoice on",
     "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_credit_note_from_stripe":
