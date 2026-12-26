@@ -461,10 +461,31 @@ def _local_connector_entry(platform: str) -> dict:
     }
 
 
-def _catalog_entry(catalog: list, platform: str) -> dict:
+def _store_linked(view: dict | None) -> bool:
+    """Whether the link *view* names a linked store: the one answer to "is a store linked",
+    read by the link panel and by the card's status alike."""
+    return bool(view and view.get("shop"))
+
+
+async def _with_link_state(token: str, entry: dict) -> dict:
+    """*entry*, a store link's `connected` taken from the link view, so the card's badge,
+    steps and actions agree with the panel on both rails. When Celerp Connect cannot say,
+    the entry stays as it is."""
+    if entry.get("auth_type") != "store_link":
+        return entry
+    from ui.api_client import APIError, shopify_link
+    try:
+        view = await shopify_link(token)
+    except APIError:
+        return entry
+    return {**entry, "connected": _store_linked(view)}
+
+
+async def _catalog_entry(catalog: list, platform: str, token: str) -> dict:
     """The catalog's entry for *platform*, or its local entry when the catalog has none
-    (no Connect plan: the relay lists nothing)."""
-    return next((c for c in catalog if c["id"] == platform), None) or _local_connector_entry(platform)
+    (no Connect plan: the relay lists nothing), its link state from the link view."""
+    entry = next((c for c in catalog if c["id"] == platform), None) or _local_connector_entry(platform)
+    return await _with_link_state(token, entry)
 
 
 async def _owned_connector_configs(company_id: str) -> list:
@@ -1398,7 +1419,7 @@ def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "", claim_he
     panel says so and offers Cancel, which releases the claim."""
     if view is None:
         body = ""
-    elif view.get("shop"):
+    elif _store_linked(view):
         from celerp.connectors.relay_token import store_sync_refusal
         refused = store_sync_refusal(view.get("sync_refused"))
         body = Div(P(t(refused.detail["message_key"], lang, **refused.detail["params"]), cls="flash flash--warning")
@@ -1518,7 +1539,7 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
             owned_cards = []
             for config in await _owned_connector_configs(company_id):
                 try:
-                    entry = _local_connector_entry(config.connector)
+                    entry = await _with_link_state(token, _local_connector_entry(config.connector))
                 except KeyError:
                     continue
                 if entry["category"] != category:
@@ -1540,7 +1561,8 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
             cls="settings-card",
         )
 
-    catalog = [c for c in catalog if c.get("category", "website") == category]
+    catalog = [await _with_link_state(token, c) for c in catalog
+               if c.get("category", "website") == category]
     # Stripe sync runs on the account connected for card payments, never through the
     # relay's catalog, so the tab of its category lists its card itself.
     stripe = _local_connector_entry(STRIPE)
@@ -2064,10 +2086,7 @@ def setup_routes(app):
             return _frequency_select(platform, frequency, lang, detail=True)
 
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c_data = next(
-            (c for c in catalog if c["id"] == platform),
-            _local_connector_entry(platform),
-        )
+        c_data = await _catalog_entry(catalog, platform, token)
         last_runs = await _get_last_runs(company_id)
         config = await _get_connector_config(company_id, platform)
         return _connector_card(c_data, last_runs.get(platform), RELAY_URL, company_id,
@@ -2116,7 +2135,7 @@ def setup_routes(app):
                 "HX-Retarget": f"#connector-directions-{platform}", "HX-Reswap": "outerHTML"})
 
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c_data = _catalog_entry(catalog, platform)
+        c_data = await _catalog_entry(catalog, platform, token)
         last_runs = await _get_last_runs(company_id)
         config = await _get_connector_config(company_id, platform)
         return _connector_card(c_data, last_runs.get(platform), RELAY_URL, company_id,
@@ -2171,7 +2190,7 @@ def setup_routes(app):
             return Response(status_code=204, headers={"HX-Redirect": f"/settings/cloud?tab={tab}"})
 
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c_data = _catalog_entry(catalog, platform)
+        c_data = await _catalog_entry(catalog, platform, token)
         last_runs = await _get_last_runs(company_id)
         return _connector_card(c_data, last_runs.get(platform), RELAY_URL, company_id, lang=lang)
 
@@ -2208,7 +2227,7 @@ def setup_routes(app):
             )
 
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c_data = _catalog_entry(catalog, platform)
+        c_data = await _catalog_entry(catalog, platform, token)
         last_runs = await _get_last_runs(company_id)
         return _connector_card(c_data, last_runs.get(platform), RELAY_URL, company_id, lang=lang)
 
@@ -2520,7 +2539,7 @@ def setup_routes(app):
         company_id = _request_company_id(request)
         lang = get_lang(request)
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c = _catalog_entry(catalog, platform)
+        c = await _catalog_entry(catalog, platform, token)
         if platform == STRIPE:
             c = {**c, **await _stripe_views(token, lang)}
         config = await _get_connector_config(company_id, platform)
@@ -2770,7 +2789,7 @@ def setup_routes(app):
 
         # Create connector config with defaults
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c_data = _catalog_entry(catalog, platform)
+        c_data = await _catalog_entry(catalog, platform, token)
         config = await _get_connector_config(company_id, platform)
         if config is None:
             return Div(
