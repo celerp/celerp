@@ -1,0 +1,267 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""A Shopify order takes its goods out of Celerp's sellable stock, as the store took them off
+its shelf when the order was placed: once, however often the order is imported again, and
+back when Shopify restocks them on a refund or a cancel. A line Celerp has no free stock for
+is imported all the same and waits on the sync's attention list. The figure both sides last
+agreed (the link's stock_agreed) moves with the draw, so the next stock push sees the sale
+as explained and holds nothing."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+
+import celerp.connectors.upsert as u
+from connector_test_support import seed_company
+from test_helpers import own_sessions_on
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("connector_modules_running")]
+
+DOC = "doc:shopify:order:6001"
+LINE = "gid://shopify/LineItem/61"
+BINDING = {"inventory_item": "gid://shopify/InventoryItem/7011", "location": "gid://shopify/Location/1"}
+
+
+@pytest_asyncio.fixture
+async def db(session, monkeypatch):
+    monkeypatch.setattr("celerp.db.SessionLocal", await own_sessions_on(session))
+    return session
+
+
+async def _linked_variant(session, *, on_hand: float, agreed: float | None = None) -> tuple:
+    """A company whose Celerp product is linked to Shopify variant 7011, with ``on_hand`` free
+    units in one lot, and the figure both sides last agreed when ``agreed`` is given."""
+    from celerp.models.projections import Projection
+    from celerp_inventory.services import set_external_link_state, upsert_external_product
+
+    cid = await seed_company(session, "ShopDraw")
+    _, root = await upsert_external_product(
+        str(cid), platform="shopify", product_id="701", variation_id="7011", sku="TEE-S",
+        name="Tee", link_fields={"sync_enabled": True})
+    now = datetime.now(timezone.utc)
+    session.add(Projection(
+        company_id=cid, entity_id="item:tee-lot", entity_type="item", version=1,
+        created_at=now, updated_at=now,
+        state={"sku": "TEE-S", "name": "Tee", "quantity": on_hand, "status": "available",
+               "sell_by": "piece", "lot": True, "parent_item_id": root, "allow_splitting": True}))
+    await session.commit()
+    if agreed is not None:
+        await set_external_link_state(session, cid, root, "shopify", link_updates={
+            "stock_agreed": {**BINDING, "available": agreed}}, source="connector")
+        await session.commit()
+    return cid, root
+
+
+def _order(quantity: int = 2, **fields) -> dict:
+    return {"id": 6001, "name": "#2001", "financial_status": "paid", "currency": "USD",
+            "total_price": f"{10 * quantity}.00",
+            "line_items": [{"id": LINE, "title": "Tee", "quantity": quantity, "price": "10.00",
+                            "product_id": "701", "variant_id": "7011", "sku": "TEE-S"}],
+            **fields}
+
+
+def _restocked(kind: str, quantity: int = 2) -> dict:
+    return {"id": 9101, "refund_line_items": [
+        {"line_item_id": LINE, "quantity": quantity, "restock_type": kind}]}
+
+
+async def _held(session, cid) -> float:
+    from celerp.models.projections import Projection
+
+    session.expire_all()
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_type == "item"))).scalars().all()
+    return sum(float(r.state.get("quantity") or 0) for r in rows
+               if r.state.get("status") == "reserved" and r.state.get("status_doc_id") == DOC)
+
+
+async def _sellable(session, cid, root) -> float:
+    from celerp.models.projections import Projection
+    from celerp_inventory.services import aggregate_sellable_quantity_for_anchor
+
+    session.expire_all()
+    anchor = await session.get(Projection, {"company_id": cid, "entity_id": root})
+    return await aggregate_sellable_quantity_for_anchor(session, cid, anchor)
+
+
+async def _import(cid, order, first_sync=None) -> list:
+    """One order as the sync imports it: the invoice, then its stock."""
+    await u.upsert_order_from_shopify(str(cid), order, first_sync)
+    return await u.draw_shopify_order_stock(str(cid), str(order["id"]))
+
+
+async def test_a_paid_order_draws_its_lines_once(db):
+    cid, root = await _linked_variant(db, on_hand=5)
+    assert await _import(cid, _order()) == []
+    assert await _held(db, cid) == 2
+    assert await _sellable(db, cid, root) == 3
+
+
+async def test_importing_the_same_order_again_draws_nothing_more(db):
+    from celerp.models.ledger import LedgerEntry
+
+    cid, root = await _linked_variant(db, on_hand=5)
+    await _import(cid, _order())
+    db.expire_all()
+    events = len((await db.execute(select(LedgerEntry.id).where(LedgerEntry.company_id == cid))).all())
+    for _ in range(2):
+        assert await _import(cid, _order()) == []
+    db.expire_all()
+    assert len((await db.execute(select(LedgerEntry.id).where(LedgerEntry.company_id == cid))).all()) == events
+    assert await _held(db, cid) == 2
+    assert await _sellable(db, cid, root) == 3
+
+
+@pytest.mark.parametrize("kind,fields,sellable", [
+    ("return", {"financial_status": "refunded"}, 5),
+    ("cancel", {"financial_status": "refunded", "cancelled_at": "2026-12-20T10:00:00Z"}, 5),
+    ("no_restock", {"financial_status": "refunded"}, 3),
+])
+async def test_a_refund_or_cancel_that_restocks_gives_the_goods_back(db, kind, fields, sellable):
+    """Shopify puts goods back on its shelf only when the refund or cancel says it restocks
+    them; Celerp gives back what Shopify restocked, and keeps the draw when it did not."""
+    cid, root = await _linked_variant(db, on_hand=5)
+    await _import(cid, _order())
+    assert await _import(cid, _order(refunds=[_restocked(kind)], **fields)) == []
+    assert await _sellable(db, cid, root) == sellable
+    assert await _held(db, cid) == 5 - sellable
+
+
+async def test_a_line_with_no_free_stock_is_imported_and_waits_on_the_attention_list(db):
+    from celerp.models.projections import Projection
+
+    cid, root = await _linked_variant(db, on_hand=1)
+    short = await _import(cid, _order())
+    assert short and "TEE-S" in " ".join(short)
+    db.expire_all()
+    doc = await db.get(Projection, {"company_id": cid, "entity_id": DOC})
+    assert doc is not None and doc.state["total"] == 20.0  # the sale itself is imported
+    assert await _held(db, cid) == 0 and await _sellable(db, cid, root) == 1
+    # Stock counted in later is set aside by the next import, and the line leaves the list.
+    lot = await db.get(Projection, {"company_id": cid, "entity_id": "item:tee-lot"})
+    lot.state = {**lot.state, "quantity": 4}
+    await db.commit()
+    assert await u.draw_shopify_order_stock(str(cid), "6001") == []
+    assert await _held(db, cid) == 2
+
+
+async def test_the_agreed_figure_moves_with_the_draw_so_the_next_push_holds_nothing(db):
+    """Agreed 5 on both sides; the store sells 2 (store 3) and Celerp receives 2 more of its
+    own (7) before the order is imported. Drawn, Celerp has 5 and the agreed figure is the
+    store's 3: the push sets the store to 5 instead of holding the variant."""
+    from celerp.connectors.shopify import ShopifyConnector, _STOCK_SET
+    from celerp.models.projections import Projection
+    from celerp.connectors.product_links import external_link_for_state
+
+    cid, root = await _linked_variant(db, on_hand=7, agreed=5)
+    assert await _import(cid, _order()) == []
+    db.expire_all()
+    link = external_link_for_state((await db.get(
+        Projection, {"company_id": cid, "entity_id": root})).state, "shopify")
+    assert link["stock_agreed"] == {**BINDING, "available": 3}
+
+    connector = ShopifyConnector()
+    sets: list = []
+
+    async def settle(ctx, client, item, link, intent):
+        sets.append(intent)
+        return True
+
+    async def record(ctx, item, link, updates):
+        link.update(updates)
+
+    connector._settle_stock, connector._record_stock = settle, record
+    item = {"external_link": dict(link), "quantity": await _sellable(db, cid, root)}
+    target = (BINDING["inventory_item"], BINDING["location"], 3)
+    assert await connector._stock_step(SimpleNamespace(), None, item, target, None) == _STOCK_SET
+    assert [(s["from"], s["to"]) for s in sets] == [(3, 5)]
+
+
+async def test_an_order_the_first_sync_imports_draws_nothing(db):
+    """The first sync takes the store's figures as they stand, which already count every
+    order placed before it, so the orders it imports never draw stock again."""
+    cid, root = await _linked_variant(db, on_hand=5)
+    assert await _import(cid, _order(), SimpleNamespace(operation="first-sync-1")) == []
+    assert await _held(db, cid) == 0
+    # A later refund of such an order gives back nothing it never took.
+    assert await _import(cid, _order(refunds=[_restocked("return")], financial_status="refunded")) == []
+    assert await _sellable(db, cid, root) == 5
+
+
+async def test_the_order_record_names_each_lines_variant_and_what_refunds_restocked():
+    from celerp.connectors.shopify import _ORDERS, _order_record
+
+    for field in ("variant { legacyResourceId product { legacyResourceId } }", "sku",
+                  "refundLineItems", "restockType", "lineItem { id }"):
+        assert field in _ORDERS.query, field
+    record = _order_record({
+        "legacyResourceId": "6001", "name": "#2001",
+        "refunds": [{"legacyResourceId": "9101", "refundLineItems": {"nodes": [
+            {"quantity": 1, "restockType": "RETURN", "lineItem": {"id": LINE}}]}}],
+        "lineItems": {"nodes": [{"id": LINE, "title": "Tee", "quantity": 2, "sku": "TEE-S",
+                                 "variant": {"legacyResourceId": "7011", "product": {"legacyResourceId": "701"}}},
+                                {"id": "gid://shopify/LineItem/62", "title": "Custom note", "quantity": 1,
+                                 "sku": None, "variant": None}]},
+    })
+    assert [(li["id"], li["product_id"], li["variant_id"], li["sku"]) for li in record["line_items"]] == [
+        (LINE, "701", "7011", "TEE-S"), ("gid://shopify/LineItem/62", None, None, None)]
+    assert record["refunds"] == [{"id": 9101, "refund_line_items": [
+        {"line_item_id": LINE, "quantity": 1, "restock_type": "return"}]}]
+
+
+async def test_sync_lists_an_order_whose_stock_could_not_be_drawn_and_retries_it(monkeypatch):
+    """The order imports; its shortage waits on the attention list, and a later run that does
+    not read the order again still retries the draw and drops the entry once it is drawn."""
+    import httpx
+    import respx
+
+    from celerp.connectors.base import ConnectorContext
+    from celerp.connectors.shopify import ShopifyConnector
+    from connector_test_support import shopify_graphql_url
+
+    ctx = ConnectorContext(company_id="test-co", access_token="shpat_x", store_handle="draw-store.myshopify.com")
+    imported: list = []
+    short = {"6001": ["#2001: TEE-S 2"]}
+
+    async def take(company_id, order, first_sync=None):
+        imported.append(str(order["id"]))
+        return "created"
+
+    async def draw(company_id, order_id):
+        return short.get(order_id, [])
+
+    async def none(*_a, **_k):
+        return []
+
+    monkeypatch.setattr("celerp.connectors.upsert.upsert_order_from_shopify", take)
+    monkeypatch.setattr("celerp.connectors.upsert.draw_shopify_order_stock", draw)
+    monkeypatch.setattr("celerp.connectors.upsert.invoices_awaiting_issue", none)
+    node = {"id": "gid://shopify/Order/6001", "legacyResourceId": "6001", "name": "#2001",
+            "lineItems": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+
+    def store(nodes):
+        return httpx.Response(200, json={"data": {"orders": {
+            "nodes": nodes, "pageInfo": {"hasNextPage": False, "endCursor": None}}}})
+
+    connector = ShopifyConnector()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(shopify_graphql_url("draw-store")).mock(return_value=store([node]))
+        first = await ShopifyConnector.sync_orders.__wrapped__(connector, ctx)
+    assert first.errors is None and imported == ["6001"]
+    entry, = [e for e in first.attention if e.get("stock_draw")]
+    assert entry["id"] == "6001" and entry["doc_id"] == DOC and "TEE-S" in str(entry["reason"])
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(shopify_graphql_url("draw-store")).mock(return_value=store([]))
+        again = await ShopifyConnector.sync_orders.__wrapped__(connector, ctx, attention=first.attention)
+    assert [e["id"] for e in again.attention if e.get("stock_draw")] == ["6001"]
+
+    short.clear()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(shopify_graphql_url("draw-store")).mock(return_value=store([]))
+        drawn = await ShopifyConnector.sync_orders.__wrapped__(connector, ctx, attention=again.attention)
+    assert not [e for e in drawn.attention if e.get("stock_draw")]
