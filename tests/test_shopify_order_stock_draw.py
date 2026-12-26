@@ -101,6 +101,23 @@ async def test_a_paid_order_draws_its_lines_once(db):
     assert await _sellable(db, cid, root) == 3
 
 
+async def test_a_draw_that_carves_a_lot_keeps_what_the_store_says_is_owed(db):
+    """Two of a lot of five are carved off for the line, which rebinds it; the paid invoice
+    still owes nothing, as the store stated, and is not counted from payments Celerp holds."""
+    from celerp.models.projections import Projection
+
+    cid, _root = await _linked_variant(db, on_hand=5)
+    await u.upsert_order_from_shopify(str(cid), _order())
+    db.expire_all()
+    stated = (await db.get(Projection, {"company_id": cid, "entity_id": DOC})).state
+    assert stated["amount_outstanding"] == 0 and stated["status"] == "closed"
+    assert await u.draw_shopify_order_stock(str(cid), "6001") == []
+    db.expire_all()
+    doc = (await db.get(Projection, {"company_id": cid, "entity_id": DOC})).state
+    assert doc["line_items"][0]["item_id"] != "item:tee-lot", "the line holds the carved units"
+    assert doc["amount_outstanding"] == 0
+
+
 async def test_importing_the_same_order_again_draws_nothing_more(db):
     from celerp.models.ledger import LedgerEntry
 

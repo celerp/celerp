@@ -1064,12 +1064,6 @@
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },
  {
-  "site": "default_modules/celerp-contacts/celerp_contacts/services.py redact_shopify_customer emit_event",
-  "count": 1,
-  "class": "not reached from a route",
-  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
- },
- {
   "site": "default_modules/celerp-docs/celerp_docs/customs_freeze.py freeze_issued_customs_lists emit_event",
   "count": 1,
   "class": "not reached from a route",
@@ -1077,6 +1071,12 @@
  },
  {
   "site": "default_modules/celerp-docs/celerp_docs/doc_service.py _record_woocommerce_hold emit_event",
+  "count": 1,
+  "class": "not reached from a route",
+  "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
+ },
+ {
+  "site": "default_modules/celerp-docs/celerp_docs/doc_service.py draw_shopify_order_stock emit_event",
   "count": 1,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
