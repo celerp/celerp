@@ -13,6 +13,7 @@ import pytest
 
 from celerp import tax_regimes
 from celerp.localization import packs
+from celerp.localization.taxcodes import TaxCode, rate_on
 from celerp.tax_regimes import default_line_taxes, get_regime
 from test_helpers import line_snapshot, with_versions
 
@@ -23,14 +24,27 @@ def _rows(country: str) -> dict[str, dict]:
     return {t["name"]: t for t in get_regime(country)["taxes"]}
 
 
+def _rate(row: dict, day: dt.date = _DAY) -> float:
+    """The rate of a catalog row in force on ``day``, read as the product reads it."""
+    return rate_on(TaxCode.model_validate(row), day)
+
+
+def _signed_rate(row: dict) -> float:
+    """The row's rate on _DAY, a withholding code's written negative as _IN_FORCE writes it."""
+    return -_rate(row) if row.get("category") == "withholding" else _rate(row)
+
+
 @pytest.mark.real_packs
 def test_every_regime_has_exactly_one_default():
+    """A catalog with a standard rate has exactly one default, that standard code; a country with
+    no general consumption tax has none, so a new line carries no tax until the user sets one."""
     for country, regime in packs().items():
-        defaults = [t["name"] for t in regime["taxes"] if t.get("is_default")]
-        assert len(defaults) == 1, (country, defaults)
+        defaults = [t["category"] for t in regime["taxes"] if t.get("is_default")]
+        standard = any(t["category"] == "standard" for t in regime["taxes"])
+        assert defaults == (["standard"] if standard else []), (country, defaults)
 
 
-# The rows each country's catalog must carry: (rate, tax_type, is_default).
+# The rows each country's catalog must carry: (rate, tax_type, is_default); a withheld rate is negative.
 _IN_FORCE = {
     "TH": {"VAT 0% (export)": (0.0, "both", False), "WHT 1%": (-1.0, "purchase", False),
            "WHT 2%": (-2.0, "purchase", False)},
@@ -65,7 +79,7 @@ _NEW_COUNTRY_CURRENCY = {"ES": "EUR", "IT": "EUR", "PT": "EUR", "MX": "MXN", "AE
 @pytest.mark.parametrize("country", sorted(_IN_FORCE))
 def test_the_catalog_carries_the_rates_in_force(country):
     rows = _rows(country) if country in packs() else {}
-    assert {name: (rows[name]["rate"], rows[name]["tax_type"], rows[name]["is_default"])
+    assert {name: (_signed_rate(rows[name]), rows[name]["tax_type"], rows[name]["is_default"])
             for name in _IN_FORCE[country] if name in rows} == _IN_FORCE[country]
     if country in _NEW_COUNTRY_CURRENCY:
         assert get_regime(country)["currency"] == _NEW_COUNTRY_CURRENCY[country]
@@ -105,7 +119,7 @@ def test_ethiopia_seeds_current_law():
     assert not [n for n in rows if n.startswith("TOT")]
     assert "WHT 2%" not in rows
     wht = rows["WHT 3%"]
-    assert wht["rate"] == -3.0 and wht["tax_type"] == "purchase" and not wht["is_default"]
+    assert _signed_rate(wht) == -3.0 and wht["tax_type"] == "purchase" and not wht["is_default"]
     assert "20,000" in wht["description"] and "10,000" in wht["description"] and "30%" in wht["description"]
 
 
@@ -117,7 +131,7 @@ def test_quebec_qst_is_not_compound_and_charges_on_the_price():
     rows = _rows("CA")
     qst = rows["QST 9.975%"]
     assert qst["is_compound"] is False
-    applied = [LineTaxSnapshot(code=r["name"], rate=r["rate"], order=r["default_order"], is_compound=r["is_compound"])
+    applied = [LineTaxSnapshot(code=r["name"], rate=_rate(r), order=r["default_order"], is_compound=r["is_compound"])
                for r in (rows["GST 5%"], qst)]
     amounts = compute_tax_amounts(applied, 1000.0, "CAD")
     assert 1000.0 + sum(a.amount for a in amounts) == pytest.approx(1149.75)
@@ -129,17 +143,18 @@ def test_malaysia_seeds_codes_in_force():
     assert "SST 6%" not in rows
     assert [t["code"] for t in default_line_taxes(get_regime("MY")["taxes"], "invoice", _DAY, doc=None)] == [
         "Sales Tax 10%"]
-    assert rows["Sales Tax 10%"]["rate"] == 10.0 and rows["Sales Tax 10%"]["tax_type"] == "sales"
-    assert rows["Sales Tax 5%"]["rate"] == 5.0 and not rows["Sales Tax 5%"]["is_default"]
-    assert rows["Service Tax 8%"]["rate"] == 8.0
-    assert rows["Service Tax 6%"]["rate"] == 6.0 and not rows["Service Tax 6%"]["is_default"]
+    assert _rate(rows["Sales Tax 10%"]) == 10.0 and rows["Sales Tax 10%"]["tax_type"] == "sales"
+    assert _rate(rows["Sales Tax 5%"]) == 5.0 and not rows["Sales Tax 5%"]["is_default"]
+    assert _rate(rows["Service Tax 8%"]) == 8.0
+    assert _rate(rows["Service Tax 6%"]) == 6.0 and not rows["Service Tax 6%"]["is_default"]
     assert "Exempt" in rows
 
 
 @pytest.mark.real_packs
 def test_vietnam_reduced_rate_is_not_default():
     rows = _rows("VN")
-    assert rows["VAT 8%"]["rate"] == 8.0 and rows["VAT 8%"]["tax_type"] == "both"
+    assert _rate(rows["VAT 8%"]) == 8.0 and rows["VAT 8%"]["tax_type"] == "both"
+    assert _rate(rows["VAT 8%"], dt.date(2027, 1, 1)) == 10.0
     assert not rows["VAT 8%"]["is_default"] and rows["VAT 10%"]["is_default"]
     assert "2026" in rows["VAT 8%"]["description"]
 
@@ -148,7 +163,9 @@ def test_vietnam_reduced_rate_is_not_default():
 def test_indonesia_ppn_rows():
     rows = _rows("ID")
     assert "11/12" in rows["PPN 11%"]["description"] and rows["PPN 11%"]["is_default"]
-    assert rows["PPN 12%"]["rate"] == 12.0 and not rows["PPN 12%"]["is_default"]
+    assert rows["PPN 11%"]["versions"][0]["rate"] == 12.0
+    assert rows["PPN 11%"]["versions"][0]["base_fraction"] == pytest.approx(11 / 12)
+    assert _rate(rows["PPN 12%"]) == 12.0 and not rows["PPN 12%"]["is_default"]
     assert rows["PPN 12%"]["tax_type"] == "both"
 
 

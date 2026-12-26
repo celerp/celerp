@@ -157,7 +157,8 @@ async def test_every_tax_country_starts_with_exactly_its_catalog(client, country
     regime = get_regime(country)
     assert t(f"country.{country}") != f"country.{country}"
     assert regime["currency"] in CURRENCIES
-    assert len([x for x in regime["taxes"] if x.get("is_default")]) == 1
+    standard = any(x["category"] == "standard" for x in regime["taxes"])
+    assert len([x for x in regime["taxes"] if x.get("is_default")]) == (1 if standard else 0)
     h = await _register(client, f"catalog-{country.lower()}@test.example")
     await _update_localization(client, h, country)
     assert _names((await _settings(client, h))["taxes"]) == _names(regime["taxes"])
