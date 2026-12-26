@@ -4,6 +4,7 @@ is linked has one source, the link view the panel reads, on both rails: a compan
 is linked sees it connected, with last sync, Open and Disconnect, never "Not connected" or the
 pre-connect steps; Cancel answers with the Shopify link card, the way to start the link again."""
 import asyncio
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from fasthtml.common import to_xml
@@ -14,6 +15,10 @@ from ui.routes import settings_connectors as routes
 SHOP = "linked-store.myshopify.com"
 LINKED = {"shop": SHOP, "scopes": ["read_products"]}
 UNLINKED = {"shop": None}
+# The store's last sync added 7 and updated 2; two records still wait on a person.
+RUN = SimpleNamespace(finished_at=datetime.now(timezone.utc), status="success", created_count=7,
+                      updated_count=2, errors=[])
+WAITING = [{"entity": "products"}, {"entity": "products"}, {"entity": "orders", "reconciled": True}]
 
 
 def _config():
@@ -34,13 +39,13 @@ def _tab(monkeypatch, catalog, needs_plan, view):
         return _config()
 
     async def runs(_cid):
-        return {}
+        return {"shopify": RUN}
 
     async def awaiting(_cid):
         return []
 
     async def attention(_cid, _c):
-        return []
+        return WAITING
 
     async def link(_token):
         return view
@@ -65,13 +70,16 @@ def _reads_linked(tab):
             and t("connectors.how_shopify_1", "en") not in tab
             and "no store is linked yet" not in tab
             and "/settings/connectors/shopify/disconnect" in tab
-            and t("connectors.last_sync", "en") in tab)
+            and t("connectors.last_sync", "en") in tab
+            and t("connectors.never_synced", "en", default="Never synced") not in tab
+            and t("connectors.changes", "en", added="7", updated="2") in tab
+            and t("connectors.attention_count", "en", n=2) in tab)
 
 
 def test_free_celerp_linked_store_card_is_not_badged_not_connected(monkeypatch):
     tab = _tab(monkeypatch, [], True, LINKED)
     assert _reads_linked(tab), \
-        "a linked, syncing store on a Celerp with no Connect plan is badged Not connected"
+        "a linked, syncing store on a Celerp with no Connect plan must read connected, with its last run and the records waiting on a person"
 
 
 def test_entitled_linked_store_card_reads_connected(monkeypatch):

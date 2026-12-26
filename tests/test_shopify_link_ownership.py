@@ -52,6 +52,24 @@ def _cloud(mock) -> None:
         return_value=httpx.Response(200, json={"access_token": BEARER, "instance_id": "iid"}))
 
 
+def _authed(request: httpx.Request) -> bool:
+    """Celerp Connect's rule for the link and /tokens routes: the installation's Bearer, or
+    a non-empty live Connect session."""
+    if request.headers.get("Authorization") == f"Bearer {BEARER}":
+        return True
+    return bool(request.headers.get("X-Session-Token", "").strip()
+                and request.headers.get("X-Instance-ID", "").strip())
+
+
+def _signed_in(answer: httpx.Response):
+    """A relay route that answers *answer* to a signed-in caller and 401 to anyone else."""
+    def handler(request):
+        if not _authed(request):
+            return httpx.Response(401, json={"detail": "Invalid or expired token"})
+        return answer
+    return handler
+
+
 async def _config(real_engine, cid: str):
     from celerp.models.connector_config import ConnectorConfig
     async with maker(real_engine)() as s:
@@ -142,8 +160,9 @@ async def test_unlink_then_other_company_redeem_never_syncs_store_into_first_com
         r, _ = await _redeem(store_owner.api, store_owner.tok, mock, httpx.Response(200, json=_view(SHOP)))
         assert r.status_code == 200, r.text
         mock.get(f"{_relay()}/tokens/shopify/revision").mock(
-            return_value=httpx.Response(200, json={"revision": "rev-1"}))
-        gone = mock.delete(f"{_relay()}/tokens/shopify").mock(return_value=httpx.Response(200, json={"ok": True}))
+            side_effect=_signed_in(httpx.Response(200, json={"revision": "rev-1"})))
+        gone = mock.delete(f"{_relay()}/tokens/shopify").mock(
+            side_effect=_signed_in(httpx.Response(200, json={"ok": True})))
         u = await store_owner.api.delete("/connectors/shopify/link", headers=_h(store_owner.tok))
         assert u.status_code == 200, u.text
         assert gone.call_count == 1
@@ -178,7 +197,8 @@ async def test_non_owner_company_cannot_read_mint_or_unlink_shopify(store_owner,
         assert r.status_code == 200, r.text
         read = mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=_view(SHOP)))
         mint = mock.post(f"{_relay()}/shopify/link/codes").mock(return_value=httpx.Response(200, json={"code": CODE}))
-        gone = mock.delete(f"{_relay()}/tokens/shopify").mock(return_value=httpx.Response(200, json={"ok": True}))
+        gone = mock.delete(f"{_relay()}/tokens/shopify").mock(
+            side_effect=_signed_in(httpx.Response(200, json={"ok": True})))
         g = await store_owner.api.get("/connectors/shopify/link", headers=_h(other_tok))
         p = await store_owner.api.post("/connectors/shopify/link/codes", json={"shop": OTHER}, headers=_h(other_tok))
         u = await store_owner.api.delete("/connectors/shopify/link", headers=_h(other_tok))
@@ -192,7 +212,8 @@ async def test_unlink_of_a_link_no_company_owns_frees_it(store_owner):
     """A link made before companies owned it here (no company holds Shopify) is freed by Unlink."""
     with respx.mock(assert_all_called=False) as mock:
         _cloud(mock)
-        gone = mock.delete(f"{_relay()}/tokens/shopify").mock(return_value=httpx.Response(200, json={"ok": True}))
+        gone = mock.delete(f"{_relay()}/tokens/shopify").mock(
+            side_effect=_signed_in(httpx.Response(200, json={"ok": True})))
         u = await store_owner.api.delete("/connectors/shopify/link", headers=_h(store_owner.tok))
     assert u.status_code == 200, u.text
     assert gone.call_count == 1
@@ -221,7 +242,8 @@ async def test_shopify_authorize_is_refused_before_any_reset(store_owner, real_e
     claims the connection here."""
     with respx.mock(assert_all_called=False) as mock:
         _cloud(mock)
-        gone = mock.delete(f"{_relay()}/tokens/shopify").mock(return_value=httpx.Response(200, json={"ok": True}))
+        gone = mock.delete(f"{_relay()}/tokens/shopify").mock(
+            side_effect=_signed_in(httpx.Response(200, json={"ok": True})))
         r = await store_owner.api.post("/settings/connectors/shopify/authorize-url", headers=_h(store_owner.tok))
     assert r.status_code == 409, r.text
     assert gone.call_count == 0

@@ -1526,6 +1526,20 @@ async def _deposit_context(token: str) -> dict:
     }
 
 
+async def _connector_cards(entries: list[dict], configs: dict, relay_url: str,
+                           company_id: str, lang: str) -> list[FT]:
+    """The card of each catalog entry, with its last run and, when connected, the count
+    of records waiting on a person; the same on both rails."""
+    last_runs = await _get_last_runs(company_id)
+    return [
+        _connector_card(c, last_runs.get(c["id"]), relay_url, company_id,
+                        config=configs.get(c["id"]), lang=lang,
+                        attention=_open_attention_count(await _attention(company_id, c["id"]))
+                        if c.get("connected") else 0)
+        for c in entries
+    ]
+
+
 async def connectors_tab_content(lang: str, token: str, category: str, company_id: str) -> FT:
     """Render one connectors tab: the catalog entries of a single category
     ("website" or "accounting" - each has its own tab on the Web Access page)."""
@@ -1536,7 +1550,7 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
 
     if not catalog:
         if needs_plan:
-            owned_cards = []
+            owned, configs = [], {}
             for config in await _owned_connector_configs(company_id):
                 try:
                     entry = await _with_link_state(token, _local_connector_entry(config.connector))
@@ -1544,17 +1558,11 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
                     continue
                 if entry["category"] != category:
                     continue
-                owned_cards.append(
-                    _connector_card(
-                        entry,
-                        None,
-                        relay_url,
-                        company_id,
-                        config=config,
-                        lang=lang,
-                    )
-                )
-            return Div(_entitlement_cta(lang), *owned_cards, cls="settings-card")
+                owned.append(entry)
+                configs[entry["id"]] = config
+            return Div(_entitlement_cta(lang),
+                       *await _connector_cards(owned, configs, relay_url, company_id, lang),
+                       cls="settings-card")
         return Div(
             P(fetch_err or t("connectors.fetch_error", lang),
               cls="flash flash--warning"),
@@ -1575,8 +1583,6 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
             cls="settings-card",
         )
 
-    last_runs = await _get_last_runs(company_id)
-
     configs: dict[str, object] = {}
     for c in catalog:
         cfg = await _get_connector_config(company_id, c["id"])
@@ -1586,16 +1592,7 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
             c["connected"] = False
 
     # The tab label already names the category, so the cards render directly.
-    attention = {
-        c["id"]: _open_attention_count(await _attention(company_id, c["id"]))
-        for c in catalog if c.get("connected")
-    }
-    cards = [
-        _connector_card(c, last_runs.get(c["id"]), relay_url, company_id,
-                      config=configs.get(c["id"]), lang=lang,
-                      attention=attention.get(c["id"], 0))
-        for c in catalog
-    ]
+    cards = await _connector_cards(catalog, configs, relay_url, company_id, lang)
     names = {c["id"]: c.get("name", c["id"]) for c in catalog}
     lost = [names[cid] for cid in await _awaiting_reconnect(company_id) if cid in names]
 

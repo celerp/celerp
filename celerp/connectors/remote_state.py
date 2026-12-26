@@ -42,7 +42,7 @@ def _safe_connector_name(value: str) -> str:
 
 async def connection_revision(connector_name: str) -> str | None:
     """The relay's current revision of the connection, or None when there is none."""
-    from celerp.gateway.state import relay_http_url, relay_session_headers
+    from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     try:
         async with httpx.AsyncClient(
@@ -50,7 +50,7 @@ async def connection_revision(connector_name: str) -> str | None:
         ) as client:
             response = await client.get(
                 f"{relay_http_url()}/tokens/{connector_name}/revision",
-                headers=relay_session_headers(),
+                headers=await relay_auth_headers(client),
             )
     except Exception as exc:
         raise _unconfirmed(connector_name) from exc
@@ -69,7 +69,7 @@ async def connection_revision(connector_name: str) -> str | None:
 
 
 async def _woocommerce_credential() -> tuple[str, str | None] | None:
-    from celerp.gateway.state import relay_http_url, relay_session_headers
+    from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     try:
         async with httpx.AsyncClient(
@@ -77,7 +77,7 @@ async def _woocommerce_credential() -> tuple[str, str | None] | None:
         ) as client:
             response = await client.get(
                 f"{relay_http_url()}/tokens/woocommerce/access-token",
-                headers=relay_session_headers(),
+                headers=await relay_auth_headers(client),
             )
     except Exception:
         log.warning(
@@ -152,7 +152,7 @@ async def revoke_connector_remote_state(
     continues when that removal cannot be confirmed. Given the *revision* an
     earlier attempt read, a retry disconnects exactly that connection: done when
     it is gone, refused when it has changed."""
-    from celerp.gateway.state import relay_http_url, relay_session_headers
+    from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     connector_name = _safe_connector_name(connector_name)
     current = await connection_revision(connector_name)
@@ -169,17 +169,14 @@ async def revoke_connector_remote_state(
         if await connection_revision(connector_name) != revision:
             raise _changed()
 
-    headers = {
-        **relay_session_headers(),
-        "X-Celerp-Connector-Revision": revision,
-    }
     try:
         async with httpx.AsyncClient(
             timeout=10.0, follow_redirects=False
         ) as client:
             response = await client.delete(
                 f"{relay_http_url()}/tokens/{connector_name}",
-                headers=headers,
+                headers={**await relay_auth_headers(client),
+                         "X-Celerp-Connector-Revision": revision},
             )
     except Exception as exc:
         raise _unconfirmed(connector_name) from exc

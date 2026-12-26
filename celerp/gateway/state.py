@@ -950,6 +950,16 @@ def relay_session_headers() -> dict[str, str]:
     }
 
 
+async def relay_auth_headers(http_client) -> dict[str, str]:
+    """Request headers that sign this installation in to Celerp Connect: its live Connect
+    session when it has one, else its own credential (the bearer from /auth/token), which
+    the relay accepts with or without a Connect plan."""
+    session = relay_session_headers()
+    if session["X-Session-Token"]:
+        return session
+    return {"Authorization": f"Bearer {await fetch_relay_bearer(http_client)}"}
+
+
 HANDOFF_BASE = "https://celerp.com"
 
 

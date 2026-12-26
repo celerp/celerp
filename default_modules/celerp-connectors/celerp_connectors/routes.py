@@ -823,8 +823,9 @@ async def _revoke_remote(
 
 
 # The Shopify store link lives on Celerp Connect (one store to one installation); these
-# routes pass its answers through. They sign in with the installation's own credential,
-# never a Connect session, so a store on a Shopify-billed plan links a free Celerp. The
+# routes pass its answers through. They sign in through relay_auth_headers, which falls
+# back to the installation's own credential, so a store on a Shopify-billed plan links (and
+# unlinks) a free Celerp. The
 # company that starts a link (asks for a code or pastes one) owns the Shopify connection
 # here before any code is spent; no other company reads, starts or ends the link.
 _SHOPIFY_CHECK = {"x-celerp-agent-check": SETTINGS_PAGE}
@@ -834,13 +835,12 @@ async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
     """One call of the Shopify store link on Celerp Connect: its answer, or its refusal
     (bad or used code, store linked elsewhere) as it came."""
     from celerp.accounting_roles import refused
-    from celerp.gateway.state import RelayCredentialError, fetch_relay_bearer, relay_http_url, relay_timeout
+    from celerp.gateway.state import RelayCredentialError, relay_auth_headers, relay_http_url, relay_timeout
 
     try:
         async with httpx.AsyncClient(timeout=relay_timeout(15.0), follow_redirects=False) as client:
-            bearer = await fetch_relay_bearer(client)
             r = await client.request(method, f"{relay_http_url()}{path}",
-                                     headers={"Authorization": f"Bearer {bearer}"}, **kwargs)
+                                     headers=await relay_auth_headers(client), **kwargs)
         body = r.json()
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail=t("error.relay_unreachable")) from exc
