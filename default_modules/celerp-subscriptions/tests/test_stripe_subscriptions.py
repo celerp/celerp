@@ -19,7 +19,7 @@ import json
 import re
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -164,6 +164,24 @@ async def test_unplaceable_stripe_invoice_goes_to_review(stripe_company, subscri
     review = {r["doc_id"] for r in ag.get("history_review") or []}
     assert review == {(await doc_of(co, "in_pro"))["entity_id"], (await doc_of(co, "in_twice"))["entity_id"]}
     assert not (await doc_of(co, "in_pro")).get("source_agreement")
+
+
+async def test_a_stripe_invoice_for_part_of_a_period_leaves_the_period_to_the_whole_one(
+        stripe_company, subscriptions_running, monkeypatch):
+    """An invoice for 1 to 15 March starts the March period without covering it: it waits for
+    review with the days Stripe billed, and the invoice for all of March takes the period."""
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-20")
+    sub = subscription()
+    part = invoice("in_part", subscription=sub["id"], period=("2026-03-01T00:00:00", "2026-03-16T00:00:00"),
+                   amount=5000, finalized="2026-03-01T01:00:00", number="EX-0002")
+    ag = await _imported(co, sub, part, invoice("in_mar", subscription=sub["id"], period=MARCH,
+                                                finalized="2026-03-02T01:00:00"))
+    short, whole = await doc_of(co, "in_part"), await doc_of(co, "in_mar")
+    assert {k: p["doc_id"] for k, p in ag["periods"].items()} == {"0": whole["entity_id"]}
+    assert ag["history_review"] == [{"doc_id": short["entity_id"], "candidates": [0]}]
+    assert not short.get("source_agreement") and not short.get("service_end")
+    assert [(li["service_start"], li["service_end"]) for li in short["line_items"]] == [("2026-03-01", "2026-03-15")]
 
 
 async def test_placing_leaves_celerp_invoices_and_agreements_alone(stripe_company, subscriptions_running,
@@ -376,6 +394,23 @@ async def test_stripe_cancel_at_period_end_mirrored(stripe_company, subscription
     assert result.attention and any(eid in str(a) or taken.get("ref_id", eid) in str(a) for a in result.attention)
     assert (await agreement_of(co, "sub_2"))["status"] == taken["status"]
 
+
+
+@pytest.mark.parametrize("held,status,active", [
+    # Every status Stripe lists for a subscription (docs.stripe.com/api/subscriptions/object).
+    ("active", "active", True), ("past_due", "active", True), ("trialing", "active", True),
+    ("canceled", "cancelled", False), ("incomplete_expired", "cancelled", False),
+    ("incomplete", "paused", False), ("unpaid", "paused", False), ("paused", "paused", False)])
+async def test_every_stripe_status_counts_as_revenue_only_while_stripe_charges(
+        stripe_company, subscriptions_running, monkeypatch, held, status, active):
+    from celerp_subscriptions.metrics import is_active
+
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    sub = {**subscription(status=held), "ended_at": epoch("2026-03-02T00:00:00") if status == "cancelled" else None}
+    ag = await _imported(co, sub)
+    assert ag["status"] == status and ag.get("cancel_at_period_end") is None
+    assert is_active(ag, date(2026, 3, 31)) is active
 
 
 async def test_subscription_contact_from_a_customer_id_or_none(stripe_company, subscriptions_running, monkeypatch):
