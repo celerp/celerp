@@ -103,7 +103,7 @@ async def test_a_production_order_leaves_planning_once_it_is_made(client, sessio
     assert (await issue(client, auth, order)).status_code == 200
     assert (await receive(client, auth, order, 2)).status_code == 200
     row = await _board(client, auth, made)
-    assert (row["demand"], row["in_progress"], row["to_make"]) == (3, 3, 0)
+    assert (row["demand"], row["in_progress"], row["to_make"]) == (5, 3, 0)
 
     last = await receive(client, auth, order, 3)
     assert last.status_code == 200
@@ -113,7 +113,28 @@ async def test_a_production_order_leaves_planning_once_it_is_made(client, sessio
     assert (await reopen(client, auth, order)).status_code == 200
     undone = await undo_receipt(client, auth, order, lots[-1]["lot_item_id"])
     assert undone.status_code == 200, undone.text
-    assert (await _board(client, auth, made))["demand"] == 3
+    assert (await _board(client, auth, made))["demand"] == 5
+
+
+async def test_a_made_production_order_raised_later_asks_for_the_rest(client, session, auth):
+    made = await _made(client, auth)
+    doc = await _production_order(client, auth, made, 5)
+    order = await _make(client, auth, made, doc, "make-1")
+    assert (await issue(client, auth, order)).status_code == 200
+    assert (await complete(client, auth, order)).status_code == 200
+    assert await _board(client, auth, made) is None
+
+    async def step(method: str, path: str = "", **body) -> None:
+        version = (await client.get(f"/docs/{doc}", headers=auth["headers"])).json()["version"]
+        r = await client.request(method, f"/docs/{doc}{path}", headers=auth["headers"],
+                                 json={**body, "expected_version": version})
+        assert r.status_code == 200, r.text
+
+    await step("POST", "/revert-to-draft")
+    await step("PATCH", fields_changed={"line_items": {"new": [{"item_id": made, "quantity": 8, "unit_price": 0}]}})
+    await step("POST", "/finalize")
+    row = await _board(client, auth, made)
+    assert (row["on_hand"], row["to_make"], row["docs"][0]["shortfall"]) == (5, 3, 3)
 
 
 async def test_goods_made_to_stock_do_not_close_a_production_order(client, session, auth):

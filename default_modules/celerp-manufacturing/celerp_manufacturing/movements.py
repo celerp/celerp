@@ -530,7 +530,6 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
             carve_cost({"quantity": issued_qty, "cost_base": recorded}, line["quantity"], op.currency).part_goods,
             op.currency))
 
-
     rows = await lock_projections(op.session, op.company_id, list(values))
     # Value each lot holds on the books before the return; None for one an older release let
     # a run use though it was never stock (a service or non-stocked item), which takes back
