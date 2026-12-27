@@ -133,6 +133,27 @@ def test_combobox_type_without_select_then_blur_restores(page, ui_server):
     assert cookies.get("celerp_lang", "en") == "en", f"blur must not switch language: {cookies}"
 
 
+def test_typing_replaces_the_language_and_finds_it_by_its_english_name(page, ui_server):
+    """I18N-07: a click on the switcher selects the language shown, so typing replaces it,
+    and the list is found by the English name as well as the name shown."""
+    from playwright.sync_api import expect
+
+    page.goto(f"{ui_server}/dashboard", wait_until="domcontentloaded")
+    page.context.clear_cookies(name="celerp_lang")
+    page.reload(wait_until="load")
+    combo = page.locator(".lang-switcher-wrap .combobox-input")
+    shown = page.locator(".lang-switcher-wrap .combobox-option:visible")
+    for typed in ("Thai", "ไทย"):
+        combo.click()
+        page.keyboard.type(typed)
+        expect(combo).to_have_value(typed)
+        expect(shown).to_have_count(1)
+        expect(shown).to_have_attribute("data-value", "th")
+        page.keyboard.press("Escape")
+        expect(combo).to_have_value("English")
+        page.locator(".global-search-input").click()
+
+
 def test_switcher_keyboard_aria_expanded_and_active_option(page, ui_server):
     """I18N-06: the switcher combobox keeps its ARIA state in step with keyboard
     use - opening sets aria-expanded=true and aria-controls resolves to the open

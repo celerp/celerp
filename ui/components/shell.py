@@ -862,10 +862,19 @@ function initCombobox(wrap) {
     if (isMulti) input.value = '';
     filterOpts('');
     showList();
+    selectPicked();
+  }
+  // On a fixed list the field shows the pick, not text to edit: select it, so typing
+  // replaces it. A mouse click clears a selection made on focus, so the click selects too.
+  function selectPicked() {
+    if (!isMulti && !allowCustom && input.value === committedLabel) input.select();
   }
   input.addEventListener('focus', openList);
   // A click on the field after Esc closed it opens it again; focus alone would not.
-  input.addEventListener('click', function() { if (!list.classList.contains('open')) openList(); });
+  input.addEventListener('click', function() {
+    if (list.classList.contains('open')) selectPicked();
+    else openList();
+  });
   input.addEventListener('input', function() {
     clearPickNote();
     if (isServerSearch) {

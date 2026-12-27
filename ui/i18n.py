@@ -608,27 +608,31 @@ def current_lang() -> str:
     return _current_lang.get()
 
 
-# Native display name per language code, for the language switcher and the AI prompt.
-# Which languages exist is decided by available_langs() (disk catalogs plus any a module
-# contributes); this map only supplies the human-readable name.
-_LANG_NATIVE_LABELS: dict[str, str] = {
-    "en": "English", "am": "አማርኛ", "th": "ไทย", "zh": "中文", "ja": "日本語",
-    "ko": "한국어", "es": "Español", "fr": "Français", "de": "Deutsch",
-    "pt": "Português", "it": "Italiano", "nl": "Nederlands", "ru": "Русский",
-    "ar": "العربية", "hi": "हिन्दी", "vi": "Tiếng Việt", "id": "Bahasa Indonesia",
-    "ms": "Bahasa Melayu", "tr": "Türkçe", "pl": "Polski", "sv": "Svenska",
+# Each language's name in itself, for the language switcher and the AI prompt, and in English,
+# which a picker also searches. Which languages exist is decided by available_langs() (disk
+# catalogs plus any a module contributes); this map only supplies the human-readable names.
+_LANG_NAMES: dict[str, tuple[str, str]] = {
+    "en": ("English", "English"), "am": ("አማርኛ", "Amharic"), "th": ("ไทย", "Thai"),
+    "zh": ("中文", "Chinese"), "ja": ("日本語", "Japanese"), "ko": ("한국어", "Korean"),
+    "es": ("Español", "Spanish"), "fr": ("Français", "French"), "de": ("Deutsch", "German"),
+    "pt": ("Português", "Portuguese"), "it": ("Italiano", "Italian"), "nl": ("Nederlands", "Dutch"),
+    "ru": ("Русский", "Russian"), "ar": ("العربية", "Arabic"), "hi": ("हिन्दी", "Hindi"),
+    "vi": ("Tiếng Việt", "Vietnamese"), "id": ("Bahasa Indonesia", "Indonesian"),
+    "ms": ("Bahasa Melayu", "Malay"), "tr": ("Türkçe", "Turkish"), "pl": ("Polski", "Polish"),
+    "sv": ("Svenska", "Swedish"),
 }
 
 
 def lang_label(code: str) -> str:
     """The language's name in itself, or the uppercased code for a language with no entry
     here (e.g. one contributed by a module)."""
-    return _LANG_NATIVE_LABELS.get(code, code.upper())
+    return _LANG_NAMES[code][0] if code in _LANG_NAMES else code.upper()
 
 
-def language_options() -> list[tuple[str, str]]:
-    """Every available language as (code, its name in itself), for a language picker."""
-    return [(code, lang_label(code)) for code in available_langs()]
+def language_options() -> list[tuple[str, str, str]]:
+    """Every available language as (code, its name in itself, the names it is searched by),
+    for a language picker."""
+    return [(code, lang_label(code), " ".join(_LANG_NAMES.get(code, (code,)))) for code in available_langs()]
 
 
 class I18nMiddleware:

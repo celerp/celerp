@@ -3764,7 +3764,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return Div(P(str(e.detail), cls="flash flash--warning"))
 
         if preview.get("cannot_split"):
-            return Div(P(t("inventory.cannot_split_one_piece"), cls="flash flash--warning"))
+            return Div(P(preview.get("reason") or t("inventory.cannot_split_one_piece"), cls="flash flash--warning"))
 
         return _split_table_form(
             preview,

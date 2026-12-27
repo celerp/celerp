@@ -3286,10 +3286,12 @@ async def split_preview(
         "weight_decimals": weight_decimals,
         "has_weight": parent_weight is not None,
         "has_pieces": parent_pieces is not None,
-        "cannot_split": (decimals == 0 and parent_qty <= 1),
+        "cannot_split": not splitting_allowed(parent.state) or (decimals == 0 and parent_qty <= 1),
         "weight_unit_names": weight_unit_names,
     }
 
+    if not splitting_allowed(parent.state):
+        result["reason"] = t("inventory.err_allow_splitting_set_no_item_change")
     if parent_weight is not None:
         result["parent_weight"] = parent_weight
     if parent_pieces is not None:
