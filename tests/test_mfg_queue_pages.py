@@ -4,7 +4,9 @@
 the page's filters. Production Planning drops a production order once its runs made it all."""
 from __future__ import annotations
 
+import json
 import re
+from html import unescape
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -122,3 +124,53 @@ async def test_goods_made_to_stock_do_not_close_a_production_order(client, sessi
     assert (await complete(client, auth, order)).status_code == 200
     row = await _board(client, auth, made)
     assert (row["demand"], row["on_hand"], row["to_make"]) == (5, 5, 0)
+
+
+def _can(html: str, value: str) -> set[str]:
+    """The actions the page asks about for a row: the ones the row can take."""
+    box = next(b for b in re.findall(r"<input[^>]*>", html) if 'class="bulk-select"' in b and f'value="{value}"' in b)
+    return set(re.search(r'data-can="([^"]*)"', box).group(1).split())
+
+
+def _asks(html: str) -> set[str]:
+    actions = json.loads(unescape(re.search(r"data-actions=(?:'([^']*)'|\"([^\"]*)\")", html).group(0).split("=", 1)[1][1:-1]))
+    return {a["value"] for a in actions if a.get("confirm")}
+
+
+async def test_every_action_that_moves_stock_asks_first(client, session, auth):
+    assert {"issue", "return", "complete"} <= _asks(await _ui(auth, "GET", "/manufacturing/production"))
+    assert {"make", "make_complete"} <= _asks(await _ui(auth, "GET", "/manufacturing"))
+
+
+async def test_a_run_is_asked_about_only_what_it_can_do(client, session, auth):
+    made = await _made(client, auth)
+    order = await run(client, auth, made, 2)
+    page = "/manufacturing/production"
+    assert _can(await _ui(auth, "GET", page), order) == {"issue", "complete", "cancel"}
+    assert (await issue(client, auth, order)).status_code == 200
+    assert _can(await _ui(auth, "GET", page), order) == {"return", "complete"}
+    assert (await client.post(f"/manufacturing/{order}/hold", headers=auth["headers"], json={})).status_code == 200
+    assert _can(await _ui(auth, "GET", page), order) == {"return"}
+
+
+async def test_a_covered_line_is_not_asked_about(client, session, auth):
+    made = await _made(client, auth)
+    doc = await _production_order(client, auth, made, 2)
+    assert _can(await _ui(auth, "GET", "/manufacturing"), f"{made}|{doc}") == {"make", "make_complete"}
+    await _make(client, auth, made, doc, "cover-1")
+    assert _can(await _ui(auth, "GET", "/manufacturing"), f"{made}|{doc}") == set()
+
+
+async def test_finalizing_a_production_order_says_where_to_make_it(client, session, auth):
+    from ui.app import app as ui_app
+    made = await _made(client, auth)
+    doc = (await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "production_order", "line_items": [{"item_id": made, "quantity": 2, "unit_price": 0}]})).json()["id"]
+    url = re.search(rf"/docs/{re.escape(doc)}/action/finalize[?\w=]*", await _ui(auth, "GET", f"/docs/{doc}")).group(0)
+    with _app():
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
+            c.cookies.update({"celerp_token": _token(auth)})
+            r = await c.post(url, headers={"HX-Request": "true"})
+    toast = json.loads(r.headers["HX-Trigger"])["celerpToast"]
+    assert "Production Planning" in toast["message"] and toast["action"]["href"] == "/manufacturing"
+    assert r.headers["HX-Redirect"] == f"/docs/{doc}"

@@ -115,6 +115,17 @@ def _sched_sort(runs: list[dict]) -> list[dict]:
     return runs
 
 
+def _run_can(order: dict) -> str:
+    """The confirmed actions an open run can take now, for its checkbox (bulk_toolbar's data-can)."""
+    inputs = order.get("inputs") or []
+    issued = any(to_float(i.get("issued_qty") or 0) > 0 for i in inputs)
+    can = {"issue": any(to_float(i.get("issued_qty") or 0) < to_float(i.get("quantity") or 0) for i in inputs),
+           "return": issued,
+           "complete": order.get("status") != "on_hold",
+           "cancel": not issued and not order.get("receipts")}
+    return " ".join(action for action, able in can.items() if able)
+
+
 def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
     # A run lives on its product's Manufacturing tab; link there (the opaque run page is gone).
     rid = order.get("id")
@@ -127,7 +138,8 @@ def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
     name_cell = A(label, href=href, cls="table-link") if href else Span(label)
     status = order.get("status", "planned")
     due = order.get("due_date")
-    overdue = bool(due and today and due < today and status not in ("completed", "cancelled"))
+    closed = status in ("completed", "cancelled")
+    overdue = bool(due and today and due < today and not closed)
     inputs = order.get("inputs", [])
     # Double-click to edit due date / priority (system-standard click-to-edit). The editable-cell
     # chip lives in an inner Div - it is display:inline-block, so it must NOT be the <td> itself
@@ -153,7 +165,8 @@ def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
     else:
         src_cell = Span(t("manufacturing.to_stock"), cls="hint")
     return Tr(
-        Td(Input(type="checkbox", cls="bulk-select", name="selected", value=rid), cls="col-checkbox"),
+        Td(Input(type="checkbox", cls="bulk-select", name="selected", value=rid,
+                 data_can="" if closed else _run_can(order)), cls="col-checkbox"),
         Td(name_cell),
         Td(_qty(outs[0].get("quantity"), None), cls="cell--number"),
         Td(_badge(status)),
@@ -224,7 +237,8 @@ def _demand_row(l: dict) -> FT:
                 if l.get("doc_id") else Span(doc_no))
     return Tr(
         # value carries the demand line (product + its document) so each makes a 1:1-linked work order.
-        Td(Input(type="checkbox", cls="bulk-select", name="selected", value=f"{item_id}|{l.get('doc_id') or ''}"),
+        Td(Input(type="checkbox", cls="bulk-select", name="selected", value=f"{item_id}|{l.get('doc_id') or ''}",
+                 data_can="make make_complete" if to_float(l.get("shortfall") or 0) > 0 else ""),
            cls="col-checkbox"),
         Td(A(label, href=f"/inventory/{item_id}?tab=manufacturing", cls="table-link")),
         Td(doc_cell),
@@ -506,7 +520,8 @@ def setup_routes(app):
             _type_filter_bar(all_lines, dtype),
             bulk_toolbar("mfg-table", [
                 {"value": "make", "label": t("manufacturing.action_make_selected"),
-                 "method": "post", "url": f"/manufacturing/make-selected?type={dtype}"},
+                 "method": "post", "url": f"/manufacturing/make-selected?type={dtype}",
+                 "confirm": t("manufacturing.confirm_make")},
                 {"value": "make_complete", "label": t("manufacturing.action_make_complete"),
                  "method": "post", "url": f"/manufacturing/make-selected?type={dtype}&complete=1",
                  "confirm": t("manufacturing.confirm_make_complete")},
@@ -556,7 +571,8 @@ def setup_routes(app):
                 {"value": "start", "label": t("btn.start"), "method": "post",
                  "url": "/manufacturing/runs/bulk/start"},
                 {"value": "issue", "label": t("manufacturing.action_issue"), "method": "post",
-                 "url": "/manufacturing/runs/bulk/issue"},
+                 "url": "/manufacturing/runs/bulk/issue",
+                 "confirm": t("manufacturing.confirm_issue")},
                 {"value": "return", "label": t("manufacturing.action_return"), "method": "post",
                  "url": "/manufacturing/runs/bulk/return",
                  "confirm": t("manufacturing.confirm_return_runs")},

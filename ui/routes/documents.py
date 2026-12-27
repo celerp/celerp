@@ -3955,6 +3955,9 @@ def setup_routes(app):
                                         docs=", ".join(s.get("docs") or [])) for s in shared)
                     return _R("", status_code=204, headers={**toast_header(notice, "info", persist=True),
                                                             "HX-Redirect": f"/docs/{entity_id}"})
+                if request.query_params.get("doc_type") == "production_order":
+                    notice = toast_header(t("documents.finalize_tip_production_order"), "info", persist=True,
+                                          action={"href": "/manufacturing", "label": t("manufacturing.demand_planning")})
             elif action == "send":
                 sent_to = str(form.get("sent_to", "")).strip()
                 if not sent_to:
@@ -8420,6 +8423,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             "credit_note": t("documents.finalize_tip_credit_note"),
             "debit_note": t("documents.finalize_tip_debit_note"),
             "receipt": t("documents.finalize_tip_receipt"),
+            "production_order": t("documents.finalize_tip_production_order"),
         }
         finalize_label = _finalize_labels.get(doc_type, t("btn.finalize"))
         finalize_tip = _finalize_tips.get(doc_type, t("documents.finalize_tip_default"))
@@ -8437,7 +8441,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         elif _can_finalize and not suppress_doc_actions:
             action_btns_left.append(
                 Button(finalize_label,
-                       **_on_lines(f"/docs/{entity_id}/action/finalize"),
+                       **_on_lines(f"/docs/{entity_id}/action/finalize"
+                                   + ("?doc_type=production_order" if doc_type == "production_order" else "")),
                        title=finalize_tip, cls="btn btn--primary")
             )
     if status not in ("void", "draft", "closed") and _can_finalize and not suppress_doc_actions:
