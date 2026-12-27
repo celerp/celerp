@@ -115,7 +115,8 @@ async def apply_company_setup(token: str, currency: str, timezone: str, vertical
     stored = stored or {}
     await api.patch_company(token, {"currency": currency, "timezone": setup_timezone(timezone)})
     applied = stored.get("localization") or {}
-    if applied and applied["country"] != tax_country(country):
+    # A tax list an upgrade recorded has no setup to undo, and stays.
+    if applied.get("operation_id") and applied["country"] != tax_country(country):
         await api.localization_undo(token, applied["operation_id"])
     if country or stored.get("country"):
         await api.patch_company(token, {"settings": {"country": tax_country(country)}})

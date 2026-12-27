@@ -321,6 +321,20 @@ async def test_retry_shows_the_stored_choices_and_honours_a_changed_country(ui_c
     assert s.localization_confirm.await_count == bool(chosen)
 
 
+@pytest.mark.asyncio
+async def test_another_country_is_chosen_for_a_company_whose_tax_list_came_with_an_upgrade(ui_client):
+    """The upgrade recorded the country of the taxes the company had, and no setup to undo:
+    setup finishes with the new country, and nothing is undone."""
+    ui_client.cookies.update(_authed())
+    settings = {k: v for k, v in _CUT_OFF["settings"].items() if k != "vertical"}
+    company = {**_CUT_OFF, "settings": {**settings, "localization": {"country": "in"}}}
+    with _Stubs(company=company) as s:
+        r = await ui_client.post("/setup/company", data={"vertical": "blank", "currency": "THB", "country": "TH"})
+    assert r.headers["location"] == "/dashboard"
+    s.localization_undo.assert_not_awaited()
+    s.localization_confirm.assert_awaited_once()
+
+
 # ── A2: additional options ───────────────────────────────────────────────────
 
 @pytest.mark.asyncio
