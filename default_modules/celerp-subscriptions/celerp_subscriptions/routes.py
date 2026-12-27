@@ -460,8 +460,8 @@ def _build_router() -> APIRouter:
         result = await billing.amend(session, company_id, entity_id, effective=body.effective,
                                      quantities=body.quantities, request_key=body.request_key, actor=user)
         await session.commit()
-        if result["invoice_id"]:
-            await collect.ask_after_bill(session, company_id, [result["invoice_id"]])
+        if result.get("invoice_ids"):
+            await collect.ask_after_bill(session, company_id, result["invoice_ids"])
         return result
 
     @router.post("/{entity_id}/bill-early", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "request_key", "x-celerp-agent-result-permissions": "*"}, summary="Bill the next period of an agreement before its bill date.")

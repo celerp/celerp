@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date
 
 import pytest
 
@@ -329,6 +330,53 @@ async def test_arrears_period_splits_effective_segments(owner_ui, session, monke
     assert [(li["quantity"], li["line_total"], li["service_start"], li["service_end"]) for li in march["line_items"]] == [
         (1, 32.26, "2026-03-01", "2026-03-10"), (3, 203.23, "2026-03-11", "2026-03-31")]
     assert march["total"] == 235.49
+
+
+@pytest.mark.parametrize("billed_first", [False, True])
+@pytest.mark.parametrize("order", [("A", "B"), ("B", "A")])
+async def test_seat_changes_bill_the_same_whichever_was_entered_first(owner_ui, session, monkeypatch, order, billed_first):
+    """A (100 a month) goes to 2 seats from 11 April and B (30) to 2 from 21 April. April is
+    A 166.67 and B 40, so 206.67, and May 260, whichever change is entered first and whether
+    April was billed before them or after. Billed before, the credit notes and invoices that
+    settle the changes each round to the cent, so April may differ by one."""
+    api = owner_ui.api
+    freeze_day(monkeypatch, "2026-04-01")
+    eid = await agreement(api, {}, start="2026-04-01", billing_timing="advance" if billed_first else "arrears",
+                          line_items=[dict(SEATS, description=d, quantity=1, unit_price=p, line_total=p)
+                                      for d, p in (("A", 100.0), ("B", 30.0))])
+    lines = {li["description"]: li["line_id"] for li in (await template(api, {}, eid))["line_items"]}
+    if billed_first:
+        assert (await generate_due(api, {}, eid)).status_code == 200
+    freeze_day(monkeypatch, "2026-04-05")
+    for name in order:
+        r = await _amend(api, eid, {"A": "2026-04-11", "B": "2026-04-21"}[name], {lines[name]: 2})
+        assert r.status_code == 200, r.text
+
+    async def net() -> float:
+        return round(sum(d["total"] * (-1 if d["doc_type"] == "credit_note" else 1)
+                         for d in await billed_docs(session, eid)), 2)
+
+    if not billed_first:
+        freeze_day(monkeypatch, "2026-05-01")
+        assert (await generate_due(api, {}, eid)).status_code == 200
+    april = await net()
+    assert abs(april - 206.67) <= (0.011 if billed_first else 0)
+    freeze_day(monkeypatch, "2026-05-01" if billed_first else "2026-06-01")
+    assert (await generate_due(api, {}, eid)).status_code == 200
+    assert round(await net() - april, 2) == 260.0
+
+
+async def test_an_earlier_seat_change_stops_at_a_later_change_of_the_same_line(owner_ui, monkeypatch):
+    """5 seats from 21 April stay 5 when 2 seats from 11 April are entered afterwards."""
+    from celerp_subscriptions.billing import lines_on
+    api = owner_ui.api
+    freeze_day(monkeypatch, "2026-04-01")
+    eid = await agreement(api, {}, start="2026-04-01", billing_timing="arrears", line_items=[dict(SEATS)])
+    line = await _line_id(api, eid)
+    for effective, seats in (("2026-04-21", 5), ("2026-04-11", 2)):
+        assert (await _amend(api, eid, effective, {line: seats})).status_code == 200
+    state = await template(api, {}, eid)
+    assert [lines_on(state, date(2026, 4, d))[0]["quantity"] for d in (10, 11, 20, 21)] == [3, 2, 2, 5]
 
 
 async def test_invoice_snapshot_unchanged_after_amendment(owner_ui, session, monkeypatch):

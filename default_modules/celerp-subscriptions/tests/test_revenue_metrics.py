@@ -101,6 +101,22 @@ async def test_mrr_arr_churn_cohort_seeded(owner_ui, session, monkeypatch):
         assert shown in page.text, shown
 
 
+async def test_an_agreement_stopped_at_its_period_end_leaves_recurring_revenue(owner_ui, session, monkeypatch):
+    """100 a month from 31 January, stopped at the end of its first period (27 February): 100
+    recurring in January, none at the end of February, which counts the 100 as lost."""
+    api = owner_ui.api
+    eid = await _on(session, monkeypatch, "2026-01-31", lambda: agreement(
+        api, {}, start="2026-01-31", line_items=[_line("Team plan", 1, 100.0)]))
+    r = await _on(session, monkeypatch, "2026-02-01", lambda: api.patch(
+        f"/subscriptions/{eid}/schedule", json={"cancel_at_period_end": True}))
+    assert r.status_code == 200, r.text
+    freeze_day(monkeypatch, "2026-02-28")
+    r = await _metrics(api, **{"from": "2026-01-01", "to": "2026-02-28"})
+    jan, feb = r.json()["months"]
+    assert (jan["mrr"], jan["active"]) == ("100.00", 1)
+    assert (feb["mrr"], feb["arr"], feb["active"], feb["churned_mrr"]) == ("0.00", "0.00", 0, "100.00")
+
+
 async def test_revenue_metrics_empty_state(owner_ui, monkeypatch):
     """No agreements: the Revenue page says so and offers New subscriber; the metrics of a range
     with no data are zeros for every month, with the definitions still on the page."""

@@ -30,7 +30,7 @@ from celerp.services.currencies import CURRENCY_CODES
 from celerp.services.money import doc_rate, money_text, money_total, own_currency, to_decimal
 from celerp_docs.doc_money import HEADER_MONEY_FIELDS, document_money
 from celerp_subscriptions import billing
-from celerp_subscriptions.periods import _DAYS, _MONTHS, add_months
+from celerp_subscriptions.periods import _DAYS, _MONTHS, add_months, first_day_after
 
 MAX_RANGE_MONTHS = 120
 DEFAULT_MONTHS = 12
@@ -70,9 +70,9 @@ def _day(raw) -> date | None:
 
 
 def is_active(state: dict, day: date) -> bool:
-    """Active, started on or before ``day`` and before its term end."""
+    """Active, started on or before ``day`` and still serving on it (periods.first_day_after)."""
     start = _day(state.get("anchor_date") or state.get("start_date"))
-    end = _day(state.get("term_end"))
+    end = first_day_after(state)
     return state.get("status") == "active" and start is not None and start <= day and (end is None or day < end)
 
 
