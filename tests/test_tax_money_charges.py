@@ -14,7 +14,8 @@ pytestmark = pytest.mark.asyncio
 
 async def test_inclusive_back_calculation_rounding(client, session):
     auth = await company(session)
-    vat = (await codes(client, auth, [code("VAT", 7)]))["VAT"]["id"]
+    saved = await codes(client, auth, [code("VAT", 7), code("VAT 20", 20)])
+    vat = saved["VAT"]["id"]
     pvat = (await codes(client, auth, [code("Input VAT", 7)], "purchase"))["Input VAT"]["id"]
 
     before = await roles(session, auth)
@@ -30,6 +31,17 @@ async def test_inclusive_back_calculation_rounding(client, session):
     three = await get(client, auth, await doc(client, auth, "invoice", [line(10.0, vat)] * 3,
                                               prices_include_tax=True))
     assert (three["tax"], three["total"]) == (1.95, 30.0)
+
+    # A line tax and a document tax are both charged on the net: 130.00 is 100.00, 20.00 and 10.00,
+    # whether the line names a code or holds a bare rate. Half off beside a line without VAT leaves
+    # 50.00, 10.00 and 5.00 of it, and 50.00 and 5.00 of the other line.
+    levy = {"doc_taxes": [{"code": "Levy", "rate": 10.0}], "prices_include_tax": True}
+    for taxed in (line(130.0, saved["VAT 20"]["id"]), {**line(130.0), "tax_rate": 20}):
+        both = await get(client, auth, await doc(client, auth, "invoice", [taxed], **levy))
+        assert (both["subtotal"], both["tax"], both["total"]) == (100.0, 30.0, 130.0)
+        assert [(tax["base"], tax["amount"]) for tax in both["doc_taxes"]] == [(100.0, 10.0)]
+    mixed = await get(client, auth, await doc(client, auth, "invoice", [taxed, line(110.0)], discount=120.0, **levy))
+    assert (mixed["tax"], mixed["total"], mixed["doc_taxes"][0]["amount"]) == (20.0, 120.0, 10.0)
 
     bill = await doc(client, auth, "bill", [line(107.0, pvat)], prices_include_tax=True)
     await finalized(client, auth, bill)

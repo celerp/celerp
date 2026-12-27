@@ -437,7 +437,8 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
     or the header's where nothing else is taxed (document_money), is a tax with no code there, so
     it is listed to classify and never spread over the other lines' boxes."""
     from celerp.tax_regimes import doc_tax_lists, rate_tax
-    from celerp_docs.doc_money import discounted_line_amounts, line_has_tax, line_tax_definition
+    from celerp_docs.doc_money import (amounts_holding_line_tax, discounted_line_amounts, line_has_tax,
+                                       line_tax_definition)
 
     lines = [line for line in doc.get("line_items") or [] if isinstance(line, dict)]
     for line in lines:
@@ -446,6 +447,8 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
     names = ["line"] * len(lines) + ["shipping", "document"]
     bases = [*amounts, to_decimal(doc.get("shipping") or 0), money_total(amounts)]
     held = [tax_entries(taxes) for taxes in doc_tax_lists(doc)]
+    if doc.get("prices_include_tax"):
+        bases[:len(lines)] = amounts_holding_line_tax(lines, amounts, held[-1])
     rates = [*(line_tax_definition(line)[1] for line in lines), 0, 0]
     if not held[-1] and not any(line_has_tax(line) for line in lines):
         rates[-1] = to_decimal(doc.get("tax_rate") or 0)

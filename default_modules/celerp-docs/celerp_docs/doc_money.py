@@ -20,7 +20,7 @@ from celerp.tax_regimes import (charged, doc_side, doc_tax_lists, doc_tax_rates,
                                 unreadable_tax, withheld_on_document)
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
                                       INBOUND_DRAFT_REVERT_STATUSES)
-from celerp.localization.taxcodes import LineTaxSnapshot
+from celerp.localization.taxcodes import LineTaxSnapshot, combined_fraction
 from celerp_docs.taxes import compute_tax_amounts
 from celerp.accounting_roles import AccountRole as R, catalog_refusal
 
@@ -471,6 +471,25 @@ def discounted_line_amounts(lines: list, discount_amount, currency: str) -> list
     return [amount * ratio for amount in amounts]
 
 
+def _fraction(entries: list) -> Decimal:
+    """What the stored tax *entries* add to a net of 1 (combined_fraction)."""
+    return combined_fraction(sorted((_definition(entry) for entry in entries), key=lambda tax: tax.order))
+
+
+def amounts_holding_line_tax(lines: list, amounts: list[Decimal], doc_taxes: list) -> list[Decimal]:
+    """Each line's part of *amounts*, prices holding their taxes, that is its net and its own tax:
+    the document's *doc_taxes* are charged on the net too, beside the line's tax and never on it,
+    so the price is the net times one plus both (130 at 20% on the line and 10% on the document
+    is 100, 20 and 10)."""
+    on_document = _fraction(doc_taxes)
+    held = []
+    for line, amount in zip(lines, amounts, strict=True):
+        entries, rate = line_tax_definition(line) if isinstance(line, dict) else ([], to_decimal(0))
+        own = 1 + _fraction(entries) + rate / 100
+        held.append(amount * own / (own + on_document) if on_document else amount)
+    return held
+
+
 def _has_rate(state: dict) -> bool:
     """Whether a document's tax comes from a rate: a line's ``taxes`` or ``tax_rate``, a
     document tax, a shipping tax or a header ``tax_rate``."""
@@ -769,7 +788,11 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
     line_tax_total = to_decimal(0)
     withheld = to_decimal(0)
     has_line_tax = False
-    for line, base in zip(lines, discounted_line_amounts(lines, discount_amount, currency), strict=True):
+    doc_taxes = tax_entries(state.get("doc_taxes"))
+    bases = discounted_line_amounts(lines, discount_amount, currency)
+    if inclusive:
+        bases = amounts_holding_line_tax(lines, bases, doc_taxes)
+    for line, base in zip(lines, bases, strict=True):
         if not isinstance(line, dict):
             continue
         line_taxes, rate = line_tax_definition(line)
@@ -796,7 +819,6 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
         on_lines, on_shipping = _stated_difference(state, lines, result.get("shipping_taxes"), currency)
         line_tax_total = money_total((line_tax_total, on_lines))
         shipping_tax = money_total((shipping_tax, on_shipping))
-    doc_taxes = tax_entries(state.get("doc_taxes"))
     if doc_taxes:
         resolved_doc_taxes, doc_tax_total, kept = _recompute_tax_applications(
             doc_taxes, taxable - line_tax_total if inclusive else taxable, currency, inclusive)
