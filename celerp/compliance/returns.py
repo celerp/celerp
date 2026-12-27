@@ -838,7 +838,9 @@ async def _payment_rows(session, company_id, doc_id: str, doc: dict, ret: Return
     """The tax withheld on the document's payments (doc_money.payment_withheld) as placed rows in
     the company's currency, one per code of a payment under the report tags the payment keeps:
     listed on the payment's day, and taken off on the day its void posts. They post to no output
-    or input tax account. Each converts at the document's rate, as the payment's entry books it."""
+    or input tax account. The tax is what the payment's entry booked, shared by its codes; the
+    bases, and the tax of a payment with no entry, convert at the document's rate."""
+    from celerp.services.auto_je import payment_void_days, payment_withheld_booked
     rows, offset = [], len(_sources(doc, _doc_currency(doc, ret.currency))) + 2  # after the entry rows (_entry_rows)
     for payment in doc.get("payments") or []:
         if not isinstance(payment, dict) or not payment.get("withheld") or payment.get("status") not in ("active", VOIDED):
@@ -846,18 +848,20 @@ async def _payment_rows(session, company_id, doc_id: str, doc: dict, ret: Return
         paid = str(payment.get("payment_date") or "")[:10]
         weight = int(ret.start <= paid <= ret.end)
         if payment["status"] == VOIDED:
-            from celerp.services.auto_je import payment_void_days
             days = await payment_void_days(session, company_id, doc_id, payment["index"]) or [paid]
             weight -= sum(ret.start <= day <= ret.end for day in days)
-        for held in payment["withheld"]:
-            if weight:
-                index = offset + len(rows)
-                base, tax = (weight * _converted([held.get(key) or 0], doc_id, doc, ret.currency)[0]
-                             for key in ("base", "amount"))
-                rows.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
-                             "line": f"payment:{payment['index']}", "source": "payment", "kind": "payment",
-                             "side": doc_side(doc.get("doc_type")), "tags": sorted(held.get("report_tags") or []),
-                             "roles": (), "posted": {}, "base": to_stored_float(base), "tax": to_stored_float(tax)})
+        if not weight:
+            continue
+        amounts = [to_decimal(held.get("amount") or 0) for held in payment["withheld"]]
+        booked = await payment_withheld_booked(session, company_id, doc_id, payment["index"], ret.settings)
+        taxes = allocate_pro_rata(booked, amounts, ret.currency) if booked else _converted(amounts, doc_id, doc, ret.currency)
+        for held, tax in zip(payment["withheld"], taxes, strict=True):
+            index = offset + len(rows)
+            base, tax = weight * _converted([held.get("base") or 0], doc_id, doc, ret.currency)[0], weight * tax
+            rows.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
+                         "line": f"payment:{payment['index']}", "source": "payment", "kind": "payment",
+                         "side": doc_side(doc.get("doc_type")), "tags": sorted(held.get("report_tags") or []),
+                         "roles": (), "posted": {}, "base": to_stored_float(base), "tax": to_stored_float(tax)})
     return rows
 
 

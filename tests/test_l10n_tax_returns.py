@@ -1297,6 +1297,33 @@ async def test_tax_withheld_at_payment_is_in_the_return_of_its_payment(client, s
     assert await boxes() == [(0.0, 0.0), (100.0, 10.0), (-100.0, -10.0)]
 
 
+@pytest.mark.parametrize("kept", [(10.01,), (5.0, 5.01)], ids=["one code", "two codes"])
+@pytest.mark.parametrize("doc_type, side", [("invoice", "sales"), ("bill", "purchase")])
+async def test_tax_withheld_from_a_foreign_payment_is_what_its_entry_booked(
+        client, session, zz_modules, doc_type, side, kept):
+    """100.10 at 1.16 is 116.12 and the 90.09 paid 104.50, so the entry books 11.62 as withheld,
+    where 10.01 converts to 11.61 on its own. The return says 11.62, and gives it back on a void."""
+    from tax_money_support import _moved, roles
+
+    auth, _ = await _ph(client, session)
+    names = [f"EWT {n}" for n in range(len(kept))]
+    saved = await codes(client, auth, [code(name, 10, side, "withholding", withholding_point="payment",
+                                            report_tags=["ph_exempt"]) for name in names], side)
+    issued = await _issued(client, auth, doc_type, [line(100.1)], day(-2), currency="EUR", conversion_rate=1.16)
+    before = await roles(session, auth)
+    ok(await pay(client, auth, issued["id"], 90.09, [{"code_id": saved[name]["id"], "amount": amount}
+                                                     for name, amount in zip(names, kept)], date=day()))
+    booked = _moved(before, await roles(session, auth))
+    assert 11.62 in [round(abs(v), 2) for v in booked.values()], booked
+
+    async def tax(quarter) -> float:
+        return _box(await _prepare(client, auth, "2550Q", period("zzPH", quarter)), "32A")[1]
+
+    assert await tax(-1) == 11.62
+    ok(await post(client, auth, f"/docs/{issued['id']}/void-payment", {"payment_index": 0}))
+    assert (await tax(-1), await tax(0)) == (11.62, -11.62)
+
+
 def test_return_projection_refuses_an_event_it_does_not_know():
     from celerp.projections.handlers.tax_return import apply_tax_return_event
 

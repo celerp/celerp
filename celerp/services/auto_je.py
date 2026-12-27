@@ -4960,6 +4960,15 @@ async def payment_void_days(session, company_id, doc_id: str, payment_index: int
             if row.entity_id.split("~")[0] == own for _, _, day in entry_rows(row.entity_id, row.state or {})]
 
 
+async def payment_withheld_booked(session, company_id, doc_id: str, payment_index: int, settings: dict) -> _Dec:
+    """The tax withheld on the document's payment ``payment_index`` as its entry booked it
+    (withheld_payment_line), voided since or not; 0 for a payment that posted none."""
+    row = await session.get(Projection, {"company_id": company_id,
+                                         "entity_id": f"{_doc_je_prefix(doc_id)}pay:{payment_index}"})
+    return abs(money_total(money_net(e.get("debit"), e.get("credit")) for e in entry_lines([row] if row else [])
+                           if {R.TAX_WITHHELD_CREDIT, R.TAX_WITHHELD_PAYABLE} & set(line_roles(settings, e))))
+
+
 @dataclass(frozen=True)
 class Restatement:
     """The legacy settlement's re-rate of a credit note: ``day``, the day its rate true-up entry
