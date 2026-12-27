@@ -83,7 +83,7 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
     line of a linked variant is bound to its stock (_bind_shopify_lines) and the invoice is
     marked ``shopify_stock_draw``. A line of an order placed before its variant's link read the
     store's figures (the link's ``stock_read_at``) is not bound: those figures count it
-    already. Orders imported before stock was drawn never draw.
+    already. Orders imported before stock was drawn never draw. An invoice voided here stays void.
     """
     import uuid
 
@@ -97,6 +97,8 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
     async with SessionLocal() as session:
         cid = uuid.UUID(str(company_id))
         existing = await session.get(Projection, {"company_id": cid, "entity_id": f"doc:{idem_key}"})
+        if existing and existing.state.get("status") == "void" and not existing.state.get("legal_facts"):
+            return "noop"  # voided here by a person: the order read again never reopens it
         draws = bool(existing.state.get("shopify_stock_draw")) if existing else True
         ref_id = order.get("name") or f"shopify-{order['id']}"
         financial_status = order.get("financial_status", "pending")
@@ -206,16 +208,38 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
                      "shopify_line_id": li["id"], "shopify_restocked": restocked.get(li["id"], 0)})
 
 
+async def _lines_drawn(session, cid, doc_id: str, lot_ids: list[str]) -> set[str]:
+    """The ids of the lines document ``doc_id`` held or shipped any of ``lot_ids`` for since it
+    was last voided or sent back to draft, which gives every hold back itself."""
+    from sqlalchemy import func, select
+
+    from celerp.models.ledger import LedgerEntry
+    from celerp.services.auto_je import recorded_line
+    from celerp_docs.doc_constants import NO_LONGER_STANDS_EVENTS
+
+    since = (await session.execute(select(func.max(LedgerEntry.id)).where(
+        LedgerEntry.company_id == cid, LedgerEntry.entity_id == doc_id,
+        LedgerEntry.event_type.in_(NO_LONGER_STANDS_EVENTS)))).scalar() or 0
+    events = (await session.execute(select(LedgerEntry).where(
+        LedgerEntry.company_id == cid, LedgerEntry.entity_id.in_(lot_ids), LedgerEntry.id > since,
+        LedgerEntry.data["source_doc_id"].as_string() == doc_id))).scalars()
+    return {line for e in events
+            if (line := (e.data or {}).get("source_line_entity_id") or recorded_line(e)[0])}
+
+
 async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
     """Take the goods of the Shopify order ``order_id``, as its invoice binds them
     (_bind_shopify_lines), out of Celerp's sellable stock: each line not restocked holds exactly
     its quantity, a line Shopify restocked whole gives back what it holds, and a line restocked
     in part keeps its hold for a person. Idempotent: an order drawn already changes nothing.
+    What a person did with the invoice stands: a void one draws nothing, goods that were shipped
+    stay shipped, and a line whose goods were given back is not drawn again.
     The figure both sides last agreed for a product (the link's ``stock_agreed``) moves by what
     the draw changed of its sellable stock, so the next stock push sees the sale as explained.
 
     Returns one short line per line that could not be drawn (no free stock, or restocked in
-    part), naming the order and the SKU, for the sync's attention list; an invoice that does
+    part) or whose shipped goods Shopify now counts otherwise, naming the order and the SKU,
+    for the sync's attention list; an invoice that does
     not draw stock returns none. Each line is drawn on its own, so one short line never holds
     back the others."""
     import uuid
@@ -227,7 +251,9 @@ async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
     from celerp.db import SessionLocal
     from celerp.events.engine import emit_event
     from celerp.models.projections import Projection
-    from celerp_docs.routes import _get_doc, _line_stock, _reserve_lines_impl
+    from celerp.services.fulfill import returned_from
+    from celerp.services.units import sum_quantities
+    from celerp_docs.routes import _get_doc, _line_stock, _lots_out, _reserve_lines_impl
     from celerp_inventory.services import (
         aggregate_sellable_quantity_for_anchor,
         lock_external_identity_namespace,
@@ -238,7 +264,7 @@ async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
     entity_id = f"doc:{order_key(order_id)}"
     async with SessionLocal() as session:
         doc = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
-        if doc is None or not doc.state.get("shopify_stock_draw"):
+        if doc is None or not doc.state.get("shopify_stock_draw") or doc.state.get("status") == "void":
             return []
         lines = doc.state.get("line_items") or []
         bound = [i for i, li in enumerate(lines) if li.get("shopify_line_id") and li.get("item_id")]
@@ -261,11 +287,25 @@ async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
         await lock_external_identity_namespace(session, cid, "shopify")
         before = await sellable()
         short: list[str] = []
-        _locked, holding = await _line_stock(session, cid, entity_id, lines, bound)
+        locked, holding = await _line_stock(session, cid, entity_id, lines, bound)
+        out, line_of = await _lots_out(session, cid, entity_id, doc.state, locked.values())
+        returned = await returned_from(session, cid, list(out))
+        drawn = await _lines_drawn(session, cid, entity_id, list(locked))
         for i in bound:
             li = lines[i]
             restocked_qty = float(li.get("shopify_restocked") or 0)
             quantity = float(li.get("quantity") or 0)
+            if sent := [eid for eid, line in line_of.items() if line == i]:
+                # Shipped: the stock is a person's to change, and theirs to settle when Shopify
+                # restocked or changed what was sent and the goods still out do not match it.
+                shipped = float(sum_quantities(out[eid].state.get("quantity") or 0 for eid in sent))
+                still_out = shipped - float(sum_quantities(returned[eid][0] for eid in sent if eid in returned))
+                wanted = quantity - restocked_qty
+                if (restocked_qty or quantity != shipped) and still_out != wanted:
+                    short.append(f"{ref}: {li.get('sku')} {still_out:g} shipped, {wanted:g} on the Shopify order")
+                continue
+            if not holding.get(i) and li.get("line_id") in drawn:
+                continue  # drawn before and holding nothing now: the goods were given back
             if 0 < restocked_qty < quantity:
                 short.append(f"{ref}: {li.get('sku')} {restocked_qty:g} of {quantity:g} restocked")
                 continue

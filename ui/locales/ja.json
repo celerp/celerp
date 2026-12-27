@@ -3741,7 +3741,7 @@
   "connectors.attention_imported_as": "{number} として取り込みました。",
   "connectors.attention_awaits_issue": "ここでは請求書が税務当局への義務に基づいて発行されるため、下書きとして取り込まれました。開いて「発行」を使用してください。",
   "connectors.attention_changed_before_issue": "請求書の発行前に{service}で返金、キャンセル、または編集されたか、そこでの金額が販売と一致しないため、下書きのままです。開いて{service}の注文と照合してから、「発行」を使用してください。",
-  "connectors.attention_stock_short": "注文はインポートされましたが、Celerp はその商品を確保できませんでした: {lines}。不足している在庫を追加するか、Shopify が一部だけ在庫に戻した明細については、請求書の在庫を正しく設定してください。次回の同期で再試行します。",
+  "connectors.attention_stock_short": "注文はインポートされましたが、次の明細を確認してください: {lines}。在庫が不足している場合は追加してください。Shopify が明細を在庫に戻したか変更した場合は、請求書の在庫を正しく設定してください。次回の同期で再確認します。",
   "connectors.attention_issued_elsewhere": "{platform} で発行済みのため、ここでは再発行しません。開いて、税務当局に届いている場合は「報告済みとして記録」、送信する場合は「税務当局に報告」を使ってください。番号と日付はそのままです。",
   "connectors.attention_issued_refund": "請求書の発行後に {service} で返金されました。発行済みの請求書はそのまま残ります。請求書を開き、返金分のクレジットメモを作成してから、照合済みにするを選択してください。",
   "connectors.attention_issued_changed": "請求書の発行後に {service} で変更されました。発行済みの請求書はそのまま残ります。請求書を開き、クレジットメモで訂正してから、照合済みにするを選択してください。",
