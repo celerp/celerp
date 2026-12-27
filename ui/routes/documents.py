@@ -6605,10 +6605,10 @@ def _stock_list_places(doc: dict, locations: list[dict] | None) -> list[FT]:
     names = dict(_location_options(locations))
     is_transfer = doc.get("list_type") == "transfer"
     origins = doc.get("goods_locations") or []
-    cells = [Div(Div(t("field.from_location_id" if is_transfer else "field.location"), cls="meta-label"),
+    cells = [Div(Div(t("field.from_location_id" if is_transfer else "field.location") + ":", cls="meta-label"),
                  Div(", ".join(names[o] for o in origins if o in names) or EMPTY, cls="meta-value"), cls="meta-cell")]
     if is_transfer:
-        cells.append(Div(Div(t("field.to_location_id"), cls="meta-label"),
+        cells.append(Div(Div(t("field.to_location_id") + ":", cls="meta-label"),
                          _doc_display_cell(doc.get("entity_id") or doc.get("id"), "to_location_id",
                                            names.get(doc.get("to_location_id")), "list"), cls="meta-cell"))
     return cells
@@ -12209,7 +12209,7 @@ async function celerpCsvImport(input, entityId) {
             Div(Div(t("doc.valid_until"), cls="form-label"), _cell("valid_until", doc.get("valid_until")), cls="form-group") if doc_type == "quotation" else "",
             total_panel,
             cls="doc-section doc-section--totals",
-        ),
+        ) if total_panel or doc_type == "quotation" else "",
         # Payment section (invoices, bills, credit notes - not drafts/voids)
         _payment_section(doc, bank_accounts=bank_accounts, is_operator=_can_pay, targets=note_targets, tz=tz,
                          chart_accounts=chart_accounts, fund_open=fund_open),

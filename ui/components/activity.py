@@ -825,8 +825,8 @@ def _fields_changed_summary(fields_changed: dict, currency: str | None = None,
                     if f in ("unit_price", "price"):
                         return (f"{name} {fmt_price(c.old.get(f), 'unit_price', currency)}"
                                 f"→{fmt_price(c.new.get(f), 'unit_price', currency)}")
-                    if f == "fund_id":
-                        return f"{name} {t('th.fund')}"
+                    if f in _LINE_NAMED_FIELDS:
+                        return f"{name} {line_field_label(f)}"
                     return (f"{name} {line_field_label(f)} {_line_field_value(f, c.old.get(f), currency)}"
                             f"→{_line_field_value(f, c.new.get(f), currency)}")
                 def _li_added_label(li):
@@ -1329,6 +1329,8 @@ _LINE_PERCENT_FIELDS = frozenset({"discount_pct", "tax_rate"})
 _LINE_TAX_FIELDS = frozenset({"tax_rate", "taxes"})
 # A line's item id fields, left out when the line's name or SKU changed with them.
 _LINE_ID_FIELDS = frozenset({"entity_id", "item_id"})
+# Line fields that hold a record's id: a change is named, never shown by the raw id.
+_LINE_NAMED_FIELDS = {"fund_id": "th.fund", "entity_id": "field.label.lot", "item_id": "field.label.lot"}
 
 
 def _line_field_value(key: str, value, currency: str | None) -> str:
@@ -1378,7 +1380,7 @@ class LineDiff(NamedTuple):
 def line_diff(old, new) -> LineDiff:
     """Compare two stored ``line_items`` values line by line (by line_identities), every stored
     field of a kept line, its line id and the id of the lot a transfer moved aside. A line's item id is left out when its name, SKU
-    or barcode changed with it, as that says it."""
+    or barcode changed with it, as that says it, and only one of its two item ids is ever named."""
     old, new = (v if isinstance(v, list) else [] for v in (old, new))
     if any(not isinstance(li, dict) for li in [*old, *new]):
         return LineDiff([], False, old != new)
@@ -1393,6 +1395,7 @@ def line_diff(old, new) -> LineDiff:
         renamed = any(o.get(f) != n.get(f) for f in LINE_NAME_FIELDS)
         fields = tuple(f for f in dict.fromkeys([*o, *n])
                        if f not in ("line_id", "moved_entity_id") and not (renamed and f in _LINE_ID_FIELDS)
+                       and not (f == "item_id" and o.get("entity_id") != n.get("entity_id"))
                        and o.get(f) != n.get(f) and not (_blank(o.get(f)) and _blank(n.get(f))))
         if fields:
             changes.append(LineChange("changed", pos, o, n, fields))
@@ -1403,7 +1406,8 @@ def line_diff(old, new) -> LineDiff:
 
 def line_field_label(field: str) -> str:
     """A line field's name, under the line table's own column header where it has one."""
-    return t(_LINE_FIELD_LABELS[field]) if field in _LINE_FIELD_LABELS else _field_name(field)
+    key = _LINE_FIELD_LABELS.get(field) or _LINE_NAMED_FIELDS.get(field)
+    return t(key) if key else _field_name(field)
 
 
 def _line_changes(old, new, currency: str | None) -> list[tuple[str, str, str, str]]:
@@ -1420,8 +1424,7 @@ def _line_changes(old, new, currency: str | None) -> list[tuple[str, str, str, s
         elif c.kind == "removed":
             out.append(("line_items", label, _line_value(c.old, currency), EMPTY))
         else:
-            # A line's fund is named, never shown by its raw fund id, as in the one-line summary.
-            out += [("line_items", f"{label} · {t('th.fund')}", EMPTY, EMPTY) if f == "fund_id" else
+            out += [("line_items", f"{label} · {line_field_label(f)}", EMPTY, EMPTY) if f in _LINE_NAMED_FIELDS else
                     ("line_items", f"{label} · {line_field_label(f)}", _line_field_value(f, c.old.get(f), currency),
                      _line_field_value(f, c.new.get(f), currency)) for f in c.fields]
     if diff.reordered:

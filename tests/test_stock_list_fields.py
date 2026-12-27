@@ -40,6 +40,14 @@ def test_a_stock_list_page_shows_its_location_and_no_sales_fields(list_type):
     assert "/field/reference/edit" in html
 
 
+@pytest.mark.parametrize("list_type", STOCK_TYPES)
+def test_a_stock_list_page_has_no_empty_totals_box_and_its_places_read_like_the_other_labels(list_type):
+    html = _page(list_type, location_id="loc-1")
+    assert "doc-section--totals" not in html and "doc-section--totals" in _page("quotation")
+    labels = [re.sub(r"<[^>]+>", "", x) for x in re.findall(r'<div class="meta-label">(.*?)</div>', html, re.S)]
+    assert labels and all(x.strip().endswith(":") for x in labels), labels
+
+
 def test_a_quotation_page_keeps_its_customer_and_commissions():
     html = _page("quotation")
     assert [f for f in _SALES_FIELDS if f"/field/{f}/edit" not in html] == []
