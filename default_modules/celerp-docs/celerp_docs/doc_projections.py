@@ -6,7 +6,7 @@ from __future__ import annotations
 from copy import deepcopy
 from decimal import Decimal
 
-from celerp.services.doc_balance import CREDITED_DOC_TYPES, amount_due, credited_amount, payment_balances, payment_status
+from celerp.services.doc_balance import CREDITED_DOC_TYPES, amount_due, payment_balances, payment_status
 from celerp.services.document_lines import received_line_index
 from celerp.services.money import discount_from_inputs, document_line_amount, held, money_net, money_total, round_money, to_decimal, to_float, to_stored_float
 from celerp_docs.doc_constants import LEGACY_CONTACT_FIELDS
