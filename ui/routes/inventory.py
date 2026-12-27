@@ -4684,11 +4684,11 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         if len(children) < 1:
             return Div(Span(t("inv.enter_at_least_one_split_quantity"), cls="flash flash--error"), id="item-action-error")
         try:
-            await api.split_item(token, entity_id, {"children": children})
+            result = await api.split_item(token, entity_id, {"children": children})
         except APIError as e:
             return Div(Span(str(e.detail), cls="flash flash--error"), id="item-action-error")
         redirect = f"/inventory?q={quote(orig_sku)}" if orig_sku else f"/inventory/{entity_id}"
-        return Response("", status_code=204, headers={"HX-Redirect": redirect})
+        return _split_redirect(redirect, result)
 
     @app.post("/api/items/{entity_id}/split-inline")
     async def item_split_inline(request: Request, entity_id: str):
@@ -4754,17 +4754,20 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         if mother_weight_override is not None:
             split_payload["mother_weight"] = mother_weight_override
         try:
-            await api.split_item(token, entity_id, split_payload)
+            result = await api.split_item(token, entity_id, split_payload)
         except APIError as e:
             return Span(str(e.detail), cls="flash flash--error", id="item-action-error")
-        return _split_redirect(orig_sku, [])   # children share the parent SKU
+        return _split_redirect(_split_lots_url(orig_sku), result)
 
-    def _split_redirect(orig_sku: str, child_skus: list[str]) -> Response:
-        """Build the HX-Redirect response after a successful split."""
-        from urllib.parse import quote as _quote
-        skus_param = ",".join(_quote(s) for s in [orig_sku] + child_skus)
-        redirect = f"/inventory?skus={skus_param}&status=all" if orig_sku else "/inventory"
-        return Response("", status_code=204, headers={"HX-Redirect": redirect})
+    def _split_lots_url(orig_sku: str) -> str:
+        """The list of a split item's lots, which share its SKU."""
+        return f"/inventory?skus={quote(orig_sku)}&status=all" if orig_sku else "/inventory"
+
+    def _split_redirect(url: str, result: dict) -> Response:
+        """Open ``url`` after a split; what the split's ``notices`` say stays there until dismissed."""
+        notice = refusal_text(result.get("notices") or [])
+        return Response("", status_code=204, headers={
+            "HX-Redirect": url, **(toast_header(notice, "warning", persist=True) if notice else {})})
 
     def _apply_complement(child: dict, sell_by: str, complement: float, unit_map: dict) -> None:
         """Attach the complement field to a split child dict based on the item's sell_by unit.
@@ -4827,10 +4830,10 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 _apply_complement(child, sell_by, complement, _default_umap)
             children.append(child)
         try:
-            await api.split_item(token, entity_id, {"children": children})
+            result = await api.split_item(token, entity_id, {"children": children})
         except APIError as e:
             return Span(str(e.detail), cls="flash flash--error", id="item-action-error")
-        return _split_redirect(orig_sku, [])   # children share the parent SKU
+        return _split_redirect(_split_lots_url(orig_sku), result)
 
     @app.post("/api/items/{entity_id}/duplicate")
     async def item_duplicate(request: Request, entity_id: str):

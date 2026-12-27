@@ -1516,6 +1516,7 @@
   "setup.cloud": "Connect",
   "setup.loading_modules": "جاري تحميل الوحدات...",
   "setup.modules_failed_to_start": "لم تبدأ بعض الوحدات. افتح صفحة الوحدات لمعرفة أيّها ولماذا.",
+  "setup.modules_without_files": "لا يجد Celerp ملفات: {modules}. أعد تثبيت Celerp لاستعادة وحدة جاءت معه. إذا أضفت الوحدة بنفسك، فاستوردها مرة أخرى من صفحة الوحدات.",
   "setup.new_company_subtitle": "أدخل اسمًا لمساحة عمل شركتك الجديدة.",
   "setup.new_company_title": "شركة جديدة",
   "setup.start_company_subtitle": "لا توجد شركة لتسجيل الدخول هذا. سجّل الدخول وأدخل اسم شركة جديدة للمتابعة.",

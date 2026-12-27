@@ -1516,6 +1516,7 @@
   "setup.cloud": "Connect",
   "setup.loading_modules": "モジュールを読み込み中...",
   "setup.modules_failed_to_start": "一部のモジュールが起動しませんでした。モジュールのページを開くと、どれがなぜ起動しなかったかを確認できます。",
+  "setup.modules_without_files": "次のモジュールのファイルが見つかりません: {modules}。Celerp に付属するモジュールは、Celerp をもう一度インストールすると元に戻ります。ご自身で追加したモジュールは、モジュールのページでもう一度インポートしてください。",
   "setup.new_company_subtitle": "新しい会社のワークスペース名を入力してください。",
   "setup.new_company_title": "新規会社",
   "setup.start_company_subtitle": "このログインには会社がありません。サインインして新しい会社の名前を入力してください。",

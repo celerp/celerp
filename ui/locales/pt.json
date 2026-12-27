@@ -1516,6 +1516,7 @@
   "setup.cloud": "Connect",
   "setup.loading_modules": "Carregando módulos...",
   "setup.modules_failed_to_start": "Alguns módulos não iniciaram. Abra a página Módulos para ver quais e por quê.",
+  "setup.modules_without_files": "O Celerp não encontra os arquivos de: {modules}. Instale o Celerp novamente para recuperar um módulo que veio com ele. Se você mesmo adicionou o módulo, importe-o novamente na página Módulos.",
   "setup.new_company_subtitle": "Insira um nome para o espaço de trabalho da sua nova empresa.",
   "setup.new_company_title": "Nova empresa",
   "setup.start_company_subtitle": "Este login não tem nenhuma empresa. Entre e dê um nome a uma nova empresa para continuar.",

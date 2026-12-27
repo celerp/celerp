@@ -1823,6 +1823,7 @@
   "setup.cloud": "Connect",
   "setup.loading_modules": "Loading modules...",
   "setup.modules_failed_to_start": "Some modules didn't start. Open the Modules page to see which ones and why.",
+  "setup.modules_without_files": "Celerp can't find the files for: {modules}. Install Celerp again to bring back a module that came with it. If you added the module yourself, import it again on the Modules page.",
   "setup.new_company_subtitle": "Enter a name for your new company workspace.",
   "setup.new_company_title": "New company",
   "setup.start_company_subtitle": "This login has no company. Sign in and name a new company to continue.",

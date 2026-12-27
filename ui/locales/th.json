@@ -1516,6 +1516,7 @@
   "setup.cloud": "Connect",
   "setup.loading_modules": "กำลังโหลดโมดูล...",
   "setup.modules_failed_to_start": "บางโมดูลไม่ได้เริ่มทำงาน เปิดหน้าโมดูลเพื่อดูว่าโมดูลใดและเพราะอะไร",
+  "setup.modules_without_files": "Celerp ไม่พบไฟล์ของ: {modules} ติดตั้ง Celerp อีกครั้งเพื่อนำโมดูลที่มากับ Celerp กลับมา หากคุณเพิ่มโมดูลเอง ให้นำเข้าอีกครั้งในหน้าโมดูล",
   "setup.new_company_subtitle": "ป้อนชื่อสำหรับพื้นที่ทำงานบริษัทใหม่ของคุณ",
   "setup.new_company_title": "บริษัทใหม่",
   "setup.start_company_subtitle": "บัญชีเข้าสู่ระบบนี้ยังไม่มีบริษัท เข้าสู่ระบบและตั้งชื่อบริษัทใหม่เพื่อดำเนินการต่อ",

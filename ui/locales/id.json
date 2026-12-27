@@ -1516,6 +1516,7 @@
   "setup.cloud": "Connect",
   "setup.loading_modules": "Memuat modul...",
   "setup.modules_failed_to_start": "Beberapa modul tidak berjalan. Buka halaman Modul untuk melihat modul mana dan alasannya.",
+  "setup.modules_without_files": "Celerp tidak menemukan file untuk: {modules}. Instal ulang Celerp untuk mengembalikan modul bawaannya. Jika Anda menambahkan modul itu sendiri, impor lagi di halaman Modul.",
   "setup.new_company_subtitle": "Masukkan nama untuk ruang kerja perusahaan baru Anda.",
   "setup.new_company_title": "Perusahaan baru",
   "setup.start_company_subtitle": "Login ini tidak memiliki perusahaan. Masuk dan beri nama perusahaan baru untuk melanjutkan.",

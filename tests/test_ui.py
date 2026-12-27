@@ -19688,6 +19688,28 @@ class TestItemDetailSplit:
         assert captured["payload"].get("mother_weight") == 6.0
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("path, form", [
+        ("split-inline", {"child_qty": "3"}), ("batch-split", {"batch_qty": "3", "batch_count": "2"}),
+        ("split", {"parts": "3,2"})])
+    @pytest.mark.parametrize("weight_unknown", [True, False])
+    async def test_a_split_says_when_the_remaining_weight_becomes_unknown(self, ui_client, path, form, weight_unknown):
+        """The notice the split answers with is shown on the page that opens, until it is dismissed."""
+        from celerp.accounting_roles import catalog_refusal
+        notices = [catalog_refusal("inventory.split_rest_unweighed", sku="1000")] if weight_unknown else []
+        ui_client.cookies.update(_authed())
+        with patch("ui.api_client.get_item", new=AsyncMock(return_value={
+                       "id": "item:p", "sku": "1000", "quantity": 10, "sell_by": "piece"})), \
+             patch("ui.api_client.split_item", new=AsyncMock(return_value={"children": [], "notices": notices})):
+            r = await ui_client.post(f"/api/items/item:p/{path}", data=form)
+
+        assert r.headers["HX-Redirect"].startswith("/inventory?")
+        if not weight_unknown:
+            assert "HX-Trigger" not in r.headers
+            return
+        toast = json.loads(r.headers["HX-Trigger"])["celerpToast"]
+        assert toast == {"message": t("inventory.split_rest_unweighed", "en", sku="1000"), "type": "warning", "persist": True}
+
+    @pytest.mark.asyncio
     async def test_split_inline_diverging_mother_denied_without_amount_perm(self, ui_client):
         """J3/security: when the server rejects a diverging mother_weight with 403, its
         detail is flashed in #item-action-error. This is only reachable because the handler

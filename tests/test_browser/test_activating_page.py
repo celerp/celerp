@@ -159,6 +159,7 @@ def test_activating_page_error_on_failed_module(page, ui_server):
                         phase: 'incomplete',
                         requested: 1,
                         loaded: 0,
+                        message: 'Some modules are missing their files.',
                         modules: [{ name: 'celerp-docs', label: 'Documents', running: false }]
                     });
                 }
@@ -178,7 +179,7 @@ def test_activating_page_error_on_failed_module(page, ui_server):
 
     status_el = page.locator("#activating-status")
     # Wait for error text to appear
-    expected = t("setup.modules_failed_to_start", "en")
+    expected = "Some modules are missing their files."
     page.wait_for_function(
         "(msg) => document.getElementById('activating-status').textContent.includes(msg)",
         arg=expected, timeout=5000,

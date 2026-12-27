@@ -30,6 +30,7 @@ from ui.components.shell import auth_shell, client_scripts, flash, page_title, u
 from ui.components.currency import currency_options
 from ui.components.table import searchable_select
 from celerp.config import listed_modules
+from celerp.modules.loader import module_label
 from celerp.modules.registry import get_enabled
 from celerp.services.business_time import business_timezone
 from celerp.services.currencies import CURRENCY_CODES
@@ -322,7 +323,8 @@ def setup_routes(app):
         which are currently running.  Responses:
             phase=down    - API unreachable (restarting)
             phase=loading - API up but not all requested modules running yet
-            phase=incomplete - nothing left to wait for, and a requested module did not start
+            phase=incomplete - nothing left to wait for, and a requested module did not start;
+                               message says what to do about it
             phase=ready   - all requested modules are running
         """
         from starlette.responses import JSONResponse as _JSON
@@ -352,7 +354,13 @@ def setup_routes(app):
         # A requested module Celerp has no folder for can never start: named among the ones
         # that did not, never left out of the count.
         found = {m["name"] for m in relevant}
-        relevant += [{"name": name, "load_error": "not installed"} for name in requested if name not in found]
+        missing = [{"name": name, "label": module_label(name), "load_error": "not installed"}
+                   for name in requested if name not in found]
+        # The Modules page says why a module on it did not start; it does not list one without files.
+        failed = [t("setup.modules_failed_to_start")] if any(m.get("load_error") for m in relevant) else []
+        if missing:
+            failed.append(t("setup.modules_without_files", modules=", ".join(m["label"] for m in missing)))
+        relevant += missing
         loaded_count = sum(1 for m in relevant if m.get("running"))
 
         settled = all(m.get("running") or m.get("load_error") for m in relevant)
@@ -364,6 +372,7 @@ def setup_routes(app):
             "phase": phase,
             "requested": len(requested),
             "loaded": loaded_count,
+            **({"message": " ".join(failed)} if phase == "incomplete" else {}),
             "modules": [
                 {"name": m["name"], "label": m.get("label") or m["name"], "running": m.get("running", False)}
                 for m in relevant
@@ -510,7 +519,6 @@ def _activating_form(lang: str = "en") -> FT:
   var msgStillStarting = CFG.stillStarting;
   var msgRestarting = CFG.restarting;
   var msgApplying = CFG.applying;
-  var msgModulesFailed = CFG.modulesFailed;
   var failedEl = document.getElementById('activating-failed');
   var spinnerEl = document.querySelector('.activating-spinner');
   var elapsedEl = document.getElementById('activating-elapsed');
@@ -579,7 +587,7 @@ def _activating_form(lang: str = "en") -> FT:
           readyAt = null;
           incompleteStreak = data.phase === 'incomplete' ? incompleteStreak + 1 : 0;
           if (incompleteStreak > maxIncompleteStreak) {
-            showError(msgModulesFailed, data.modules);
+            showError(data.message, data.modules);
             return;
           }
           var loaded = data.loaded || 0;
@@ -620,7 +628,7 @@ def _activating_form(lang: str = "en") -> FT:
   // Give the /system/restart background task ~600ms to fire before first poll
   setTimeout(poll, 600);
 })();
-""", data_cfg=js_value({'activatingXofY': t('setup.activating_module_x_of_y', lang), 'loadingModules': t('setup.loading_modules', lang), 'allLoaded': t('setup.all_modules_loaded', lang), 'stillStarting': t('setup.still_starting', lang), 'restarting': t('setup.restarting_server', lang), 'applying': t('setup.applying_configuration', lang), 'modulesFailed': t('setup.modules_failed_to_start', lang),
+""", data_cfg=js_value({'activatingXofY': t('setup.activating_module_x_of_y', lang), 'loadingModules': t('setup.loading_modules', lang), 'allLoaded': t('setup.all_modules_loaded', lang), 'stillStarting': t('setup.still_starting', lang), 'restarting': t('setup.restarting_server', lang), 'applying': t('setup.applying_configuration', lang),
                     'moduleStatus': {'done': t('settings.running', lang),
                                      'error': t('settings.failed', lang),
                                      'pending': t('settings.pending', lang)}})),

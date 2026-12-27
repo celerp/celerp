@@ -28,7 +28,9 @@ from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
 import pytest
 import pytest_asyncio
 
+from celerp.modules.loader import module_label
 from test_helpers import make_test_token, authed_cookies
+from ui.i18n import t
 
 # ---------------------------------------------------------------------------
 # Helpers shared with test_ui.py (duplicated so this file is self-contained)
@@ -384,6 +386,7 @@ class TestSetupActivatingStatus:
                 mock_cls.return_value.__aexit__ = AsyncMock(return_value=False)
                 r = await ui_client.get("/setup/activating-status")
         assert r.json()["phase"] == phase
+        assert r.json().get("message") == (t("setup.modules_failed_to_start", "en") if phase == "incomplete" else None)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("installed", [[], ["celerp-inventory"]])
@@ -406,7 +409,10 @@ class TestSetupActivatingStatus:
         data = r.json()
         assert data["phase"] == "incomplete"
         assert (data["loaded"], data["requested"]) == (len(installed), 2)
-        assert {m["name"] for m in data["modules"] if not m["running"]} == set(enabled) - set(installed)
+        missing = [m for m in enabled if m not in installed]
+        assert {m["name"] for m in data["modules"] if not m["running"]} == set(missing)
+        # The Modules page does not list a module without files, so nobody is sent there to look for it.
+        assert data["message"] == t("setup.modules_without_files", "en", modules=", ".join(map(module_label, missing)))
 
     @pytest.mark.asyncio
     async def test_returns_ready_when_all_modules_running(self, ui_client):

@@ -1516,6 +1516,7 @@
   "setup.cloud": "Connect",
   "setup.loading_modules": "Đang tải các module...",
   "setup.modules_failed_to_start": "Một số mô-đun không khởi động. Mở trang Mô-đun để xem đó là mô-đun nào và vì sao.",
+  "setup.modules_without_files": "Celerp không tìm thấy tệp của: {modules}. Hãy cài đặt lại Celerp để khôi phục mô-đun đi kèm. Nếu bạn tự thêm mô-đun, hãy nhập lại trên trang Mô-đun.",
   "setup.new_company_subtitle": "Nhập tên cho không gian làm việc công ty mới của bạn.",
   "setup.new_company_title": "Công ty mới",
   "setup.start_company_subtitle": "Tài khoản đăng nhập này chưa có công ty nào. Hãy đăng nhập và đặt tên cho công ty mới để tiếp tục.",

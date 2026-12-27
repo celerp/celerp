@@ -1627,6 +1627,7 @@
   "setup.cloud": "Connect",
   "setup.loading_modules": "ሞጁሎችን በመጫን ላይ...",
   "setup.modules_failed_to_start": "አንዳንድ ሞጁሎች አልጀመሩም። የትኞቹ እና ለምን እንደሆነ ለማየት የሞጁሎች ገጹን ይክፈቱ።",
+  "setup.modules_without_files": "Celerp የእነዚህን ፋይሎች ማግኘት አልቻለም፦ {modules}። ከCelerp ጋር የመጣን ሞጁል ለመመለስ Celerpን እንደገና ይጫኑ። ሞጁሉን እርስዎ ካከሉት በሞጁሎች ገጹ ላይ እንደገና ያስመጡት።",
   "setup.new_company_subtitle": "ለአዲሱ የኩባንያ የስራ ቦታዎ ስም ያስገቡ።",
   "setup.new_company_title": "አዲስ ኩባንያ",
   "setup.start_company_subtitle": "ይህ የመግቢያ መለያ ኩባንያ የለውም። ለመቀጠል ይግቡ እና ለአዲስ ኩባንያ ስም ይስጡ።",
