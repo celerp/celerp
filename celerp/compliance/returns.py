@@ -490,6 +490,13 @@ async def _compute(session, company_id, ret: Return) -> dict:
         record, issued = records.pop(doc_id, None), _issued(doc) and doc_id not in held
         if _in_flight(doc, ret):
             in_flight.append(str(doc["legal_facts"].get("number") or doc.get("ref_id") or doc_id))
+        # Tax withheld at a payment belongs to the payment's day, whenever its document was issued.
+        placed.extend(await _payment_rows(session, company_id, doc_id, doc, ret))
+        if doc_side(doc.get("doc_type")) == "sales":
+            missing = _certificates_missing(doc_id, doc, ret)
+            for row, value in zip(missing, _converted([row["amount"] for row in missing], doc_id, doc, cur)):
+                row["amount"] = to_stored_float(value)
+            certificates.extend(missing)
         if not issued and record is None:
             continue
         accrual, share = Decimal(0), {}
@@ -526,11 +533,6 @@ async def _compute(session, company_id, ret: Return) -> dict:
                 # names it and is placed by its share (share_due_in).
                 _adjustments(doc_id, doc, cur, _rows(doc_id, doc, ret, marks, Decimal(1), dict.fromkeys(share, Decimal(0))),
                              left, record, marks, out)
-        if doc_side(doc.get("doc_type")) == "sales":
-            missing = _certificates_missing(doc_id, doc, ret)
-            for row, value in zip(missing, _converted([row["amount"] for row in missing], doc_id, doc, cur)):
-                row["amount"] = to_stored_float(value)
-            certificates.extend(missing)
     for key, record in records.items():
         for role, amount in record["moved"].items():
             amount = round_money(amount, cur)
@@ -654,7 +656,8 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
     -1 for each reversal in it, the tax day for a document with no issue entry; a credit or debit
     note signed negative), a cash-basis tax at its code's ``share`` (the share of it due in the period) when its
     issue held it pending, else at ``accrual``; a row is dropped only at a factor of 0; a tax with no
-    code or category unclassified unless the line is marked."""
+    code or category unclassified unless the line is marked. A tax withheld at payment is in no row
+    here: the document only names it, and the payment that withholds it lists it (_payment_rows)."""
     placed, unclassified, excluded = [], [], []
     side, sign = doc_side(doc.get("doc_type")), doc_sign(doc.get("doc_type"))
     dcur, side_role = _doc_currency(doc, ret.currency), (_OUT if side == "sales" else _IN,)
@@ -673,6 +676,8 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
                 excluded.append({**row, "side": side, "reason": mark["reason"], "tax": _money(sign * accrual * money_total(
                     t.get("amount") or 0 for t in loose if charged(t)), dcur)})
         for tax in taxes:
+            if tax.get("withholding_point") == "payment":
+                continue
             tags, marked = tax.get("report_tags") or [], {}
             if _unclassified(tax):
                 if not (mark and mark["kind"] == "classify"):
@@ -819,6 +824,33 @@ def _entry_rows(key: str, ref: str, offset: int, side: str | None, amounts: dict
             excluded.append({**row, "reason": mark["reason"]})
         else:
             placed.append({**row, "tags": sorted(mark["report_tags"]), "classified": True})
+
+
+async def _payment_rows(session, company_id, doc_id: str, doc: dict, ret: Return) -> list[dict]:
+    """The tax withheld on the document's payments (doc_money.payment_withheld) as placed rows in
+    the company's currency, one per code of a payment under the report tags the payment keeps:
+    listed on the payment's day, and taken off on the day its void posts. They post to no output
+    or input tax account. Each converts at the document's rate, as the payment's entry books it."""
+    rows, offset = [], len(_sources(doc, _doc_currency(doc, ret.currency))) + 2  # after the entry rows (_entry_rows)
+    for payment in doc.get("payments") or []:
+        if not isinstance(payment, dict) or not payment.get("withheld") or payment.get("status") not in ("active", "voided"):
+            continue
+        paid = str(payment.get("payment_date") or "")[:10]
+        weight = int(ret.start <= paid <= ret.end)
+        if payment["status"] == "voided":
+            from celerp.services.auto_je import payment_void_days
+            days = await payment_void_days(session, company_id, doc_id, payment["index"]) or [paid]
+            weight -= sum(ret.start <= day <= ret.end for day in days)
+        for held in payment["withheld"]:
+            if weight:
+                index = offset + len(rows)
+                base, tax = (weight * _converted([held.get(key) or 0], doc_id, doc, ret.currency)[0]
+                             for key in ("base", "amount"))
+                rows.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
+                             "line": f"payment:{payment['index']}", "source": "payment", "kind": "payment",
+                             "side": doc_side(doc.get("doc_type")), "tags": sorted(held.get("report_tags") or []),
+                             "roles": (), "posted": {}, "base": to_stored_float(base), "tax": to_stored_float(tax)})
+    return rows
 
 
 def _certificates_missing(doc_id: str, doc: dict, ret: Return) -> list[dict]:

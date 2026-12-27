@@ -1253,6 +1253,28 @@ async def test_certificate_missing_listed(client, session, zz_modules):
     assert page.status_code == 200 and "Certificate missing" in page.text and missing["ref_id"] in page.text
 
 
+@pytest.mark.parametrize("doc_type, side", [("invoice", "sales"), ("bill", "purchase")])
+async def test_tax_withheld_at_payment_is_in_the_return_of_its_payment(client, session, zz_modules, doc_type, side):
+    """Of 100 issued in one quarter, 90 is paid and 10 withheld in the next: the withholding is in
+    the return of the quarter of the payment, not of the issue, and comes off in the quarter the
+    payment is voided in."""
+    auth, _ = await _ph(client, session)
+    ewt = (await codes(client, auth, [code("EWT 10", 10, side, "withholding", withholding_point="payment",
+                                           report_tags=["ph_exempt"])], side))["EWT 10"]["id"]
+    issued = await _issued(client, auth, doc_type, [line(100.0, ewt)], day(-2))
+
+    async def boxes() -> list[tuple[float, float]]:
+        return [_box(await _prepare(client, auth, "2550Q", period("zzPH", quarter)), "32A") for quarter in (-2, -1, 0)]
+
+    assert await boxes() == [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]
+    ok(await pay(client, auth, issued["id"], 90.0, [{"code_id": ewt, "amount": 10.0}], date=day()))
+    assert await boxes() == [(0.0, 0.0), (100.0, 10.0), (0.0, 0.0)]
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{period('zzPH')}?box=32A")
+    assert page.status_code == 200 and issued["ref_id"] in page.text and t("acct.soa_kind_payment") in page.text, page.text
+    ok(await post(client, auth, f"/docs/{issued['id']}/void-payment", {"payment_index": 0}))
+    assert await boxes() == [(0.0, 0.0), (100.0, 10.0), (-100.0, -10.0)]
+
+
 def test_return_projection_refuses_an_event_it_does_not_know():
     from celerp.projections.handlers.tax_return import apply_tax_return_event
 

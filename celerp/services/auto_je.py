@@ -4812,6 +4812,16 @@ async def issue_postings(session, company_id) -> dict[str, list[tuple[str, int]]
     return out
 
 
+async def payment_void_days(session, company_id, doc_id: str, payment_index: int) -> list[str]:
+    """The days the entries voiding the document's payment ``payment_index`` post on
+    (void_for_doc_payment); none for a payment whose void posted no entry."""
+    from celerp.services.ledger_rows import entry_rows
+    under = f"payvoid:void_{payment_index}"
+    own = f"{_doc_je_prefix(doc_id)}{under}"
+    return [day for row in await _doc_auto_jes(session, company_id, doc_id, under)
+            if row.entity_id.split("~")[0] == own for _, _, day in entry_rows(row.entity_id, row.state or {})]
+
+
 @dataclass(frozen=True)
 class Restatement:
     """The legacy settlement's re-rate of a credit note: ``day``, the day its rate true-up entry
