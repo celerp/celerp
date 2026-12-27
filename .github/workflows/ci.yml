@@ -301,7 +301,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+        group: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
     services:
       postgres:
@@ -366,7 +366,7 @@ jobs:
         run: >
           timeout 1100 pytest tests/test_browser -m browser -o addopts=""
           --timeout=120 --timeout-method=thread --no-cov --tb=short -p no:cacheprovider
-          --splits 9 --group ${{ matrix.group }} --splitting-algorithm least_duration
+          --splits 10 --group ${{ matrix.group }} --splitting-algorithm least_duration
           --durations-path tests/.test_durations
 
       - name: Upload the write observer's census
