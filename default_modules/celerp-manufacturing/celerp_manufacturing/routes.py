@@ -41,7 +41,7 @@ from celerp.services.fulfill import outstanding_physical_lines
 from celerp.services.journal_accounts import UnbalancedJournalEntry
 from celerp.services.lot_origin import refuse_deleted, refuse_draft
 from celerp.services.goods_cost import lot_label, negative_cost_error
-from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, main_receipts, outputs_to_receive
+from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, outputs_to_receive
 from celerp.services.permissions import locked_authority, require_permission
 from celerp.services.units import build_unit_map, get_company_units, unit_decimals
 from celerp.schemas.numbers import FiniteFloat
@@ -613,6 +613,13 @@ async def _all_item_states(session: AsyncSession, company_id) -> dict[str, dict]
     return {r.entity_id: r.state for r in rows}
 
 
+async def _all_runs(session: AsyncSession, company_id) -> list[Projection]:
+    """Every production run of this company."""
+    return list((await session.execute(
+        select(Projection).where(Projection.company_id == company_id, Projection.entity_type == "mfg_order")
+    )).scalars().all())
+
+
 def _deps_from_states(states: dict[str, dict]) -> dict[str, set[str]]:
     """item_id -> set of component item_ids it directly uses (for where_used)."""
     return {
@@ -698,11 +705,14 @@ def _product_of(item_id: str, states: dict[str, dict]) -> str:
 
 
 async def _open_demand(session: AsyncSession, company_id, states: dict[str, dict],
-                       docs: list[Projection]) -> list[tuple[Projection, str, float]]:
+                       docs: list[Projection], runs: list[Projection]) -> list[tuple[Projection, str, float]]:
     """(document, product, quantity) for what each demand document still has to receive of
     each product: what its physical lines ordered less what has been sent against them and
-    not taken back, read from the fulfillment record."""
+    not taken back, read from the fulfillment record. A production order asks for its whole
+    quantity of a product until its own ``runs`` have received it all."""
     docs = [d for d in docs if not _skip_as_demand(d.state or {})]
+    received = await _received_by_order(session, company_id, runs, {
+        d.entity_id for d in docs if (d.state or {}).get("doc_type") == "production_order"})
     out: list[tuple[Projection, str, float]] = []
     lines = await outstanding_physical_lines(session, company_id, docs)
     for doc in docs:
@@ -711,7 +721,9 @@ async def _open_demand(session: AsyncSession, company_id, states: dict[str, dict
             product = _product_of(line.item_id, states)
             if line.outstanding > 1e-9:
                 units_per_product[product] = units_per_product.get(product, 0.0) + line.outstanding
-        out.extend((doc, product, qty) for product, qty in units_per_product.items())
+        out.extend((doc, product, qty) for product, qty in units_per_product.items()
+                   if (doc.entity_id, product) not in received
+                   or received[doc.entity_id, product] < qty - movements.EPS)
     return out
 
 
@@ -774,15 +786,21 @@ def _in_progress_by_item(runs: list) -> dict[str, float]:
     return out
 
 
-def _received_by_order(runs: list) -> dict[tuple[str, str], float]:
-    """What the runs made for each document received of each product. A production order asks for
-    goods to be made, so it is done once its runs received it all; undoing a receipt opens it again."""
+async def _received_by_order(session: AsyncSession, company_id, runs: list[Projection],
+                             orders: set[str]) -> dict[tuple[str, str], float]:
+    """What the runs made for each production order in ``orders`` received of each product: the
+    product a run makes, its extras, and the lots an older release received before value was
+    tracked. An order is done once its runs received it all; undoing a receipt opens it again."""
     out: dict[tuple[str, str], float] = {}
     for r in runs:
         rs = r.state or {}
-        key = (rs.get("source_doc_id"), rs.get("output_item_id"))
-        if all(key):
-            out[key] = out.get(key, 0.0) + sum(float(x.get("quantity") or 0) for x in main_receipts(rs))
+        order, product = rs.get("source_doc_id"), rs.get("output_item_id")
+        if order not in orders:
+            continue
+        older = await movements.untracked_lots(session, company_id, r.entity_id, rs) or []
+        for x in [*(rs.get("receipts") or []), *older]:
+            key = (order, x.get("output_item_id") or product)
+            out[key] = out.get(key, 0.0) + float(x.get("quantity") or 0)
     return out
 
 
@@ -796,8 +814,8 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
     stock reserved to a memo or any document not on the row covers nothing. On hand is the free
     stock plus what the row's documents hold for themselves (up to their demand).
 
-    A production order leaves the board once its own runs have received all it asks for. Until
-    then it asks for its whole quantity, since what they received so far counts as on hand.
+    A production order leaves the board once its own runs have received all it asks for (see
+    _open_demand). What they received until then counts as on hand.
 
     Each row: the manufacturable product, total open demand, on hand, in progress, net to make
     (demand - on hand - in progress, clamped at 0), the soonest due date, the per-document
@@ -813,22 +831,14 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
         )
     )).scalars().all()
 
-    runs = (await session.execute(
-        select(Projection).where(
-            Projection.company_id == company_id, Projection.entity_type == "mfg_order",
-        )
-    )).scalars().all()
-    received = _received_by_order(runs)
+    runs = await _all_runs(session, company_id)
     free, held = _stock_by_product(states)
     currency = books_currency(await current_settings(session, company_id))
     agg: dict[str, dict] = {}
-    for doc, item_id, qty in await _open_demand(session, company_id, states, docs):
+    for doc, item_id, qty in await _open_demand(session, company_id, states, docs, runs):
         if not is_manufacturable(states.get(item_id)):
             continue
         st = doc.state or {}
-        if (st.get("doc_type") == "production_order"
-                and received.get((doc.entity_id, item_id), 0.0) >= qty - movements.EPS):
-            continue
         ref = st.get("ref_id") or doc.entity_id
         due = st.get("due_date") or st.get("promised_date") or None
         ist = states.get(item_id)
@@ -1055,7 +1065,8 @@ async def auto_create_work_orders_on_finalize(session, entity_id, doc_state, com
     operation = f"finalize:{entity_id}:{int((doc_state or {}).get('revert_count') or 0)}"
     doc = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
     products = dict.fromkeys(item_id for _doc, item_id, _qty in await _open_demand(
-        session, company_id, states, [doc] if doc is not None else []))
+        session, company_id, states, [doc] if doc is not None else [],
+        await _all_runs(session, company_id)))
     for item_id in products:
         # Each product in a savepoint, so one that cannot be made leaves the others' runs.
         try:
@@ -1267,8 +1278,9 @@ async def item_manufacturing_hub(
             Projection.company_id == company_id, Projection.entity_type.in_(("doc", "list")),
         )
     )).scalars().all()
+    all_runs = await _all_runs(session, company_id)
     demand = []
-    for doc, product, qty in await _open_demand(session, company_id, states, docs):
+    for doc, product, qty in await _open_demand(session, company_id, states, docs, all_runs):
         if product == item_id:
             st = doc.state or {}
             demand.append({
@@ -1279,13 +1291,8 @@ async def item_manufacturing_hub(
             })
 
     # Runs that make this product, newest first, with input and received lot SKUs resolved.
-    run_rows = (await session.execute(
-        select(Projection).where(
-            Projection.company_id == company_id, Projection.entity_type == "mfg_order",
-        )
-    )).scalars().all()
     runs = []
-    for r in run_rows:
+    for r in all_runs:
         if not _run_makes(r.state or {}, item_id, item_sku):
             continue
         rs = r.state or {}

@@ -11,9 +11,11 @@ from html import unescape
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from celerp.events.engine import emit_event
 from mfg_runs import complete, issue, product, receive, reopen, run, undo_receipt
 from test_co_products import press, put_recipe
 from test_cost_restatement import _item, _sell
+from test_mfg_wip_upgrade import _older_issue, _older_receive
 from test_ui_mfg_operation_keys import _app, _token
 
 pytestmark = pytest.mark.asyncio
@@ -207,6 +209,59 @@ async def test_an_extra_made_earlier_in_the_same_action_counts_for_the_next_line
     assert [(c["item_id"], c["quantity"]) for c in out["created"]] == [(oil, 10)]
     assert [(s["item_id"], s["reason"]) for s in out["skipped"]] == [(cake, "nothing to make")]
     assert await _runs(client, auth, cake) == []
+
+
+async def _hub_demand(client, auth, item: str) -> list[tuple[str, float]]:
+    r = await client.get(f"/manufacturing/items/{item}/hub", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    return [(d["doc_id"], d["quantity"]) for d in r.json()["demand"]]
+
+
+async def _on_board(client, auth, item: str) -> list[tuple[str, float]]:
+    row = await _board(client, auth, item)
+    return [(d["doc_id"], d["quantity"]) for d in row["docs"]] if row else []
+
+
+async def test_an_extra_received_for_a_production_order_completes_its_line(client, session, auth):
+    oil, cake, doc = await _oil_and_cake(client, auth)
+    order = (await _make_all(client, auth, [(oil, doc)], "oil-only"))["created"][0]["run_id"]
+    for item in (oil, cake):
+        assert (await _on_board(client, auth, item), await _hub_demand(client, auth, item)) == ([], [])
+
+    run_state = (await client.get(f"/manufacturing/{order}", headers=auth["headers"])).json()
+    lot = next(r["lot_item_id"] for r in run_state["receipts"] if r.get("output_item_id") == cake)
+    assert (await reopen(client, auth, order)).status_code == 200
+    undone = await undo_receipt(client, auth, order, lot)
+    assert undone.status_code == 200, undone.text
+    assert await _on_board(client, auth, cake) == await _hub_demand(client, auth, cake) == [(doc, 20)]
+    assert await _on_board(client, auth, oil) == await _hub_demand(client, auth, oil) == []
+
+
+async def test_a_sold_extra_is_not_asked_for_again(client, session, auth):
+    oil, cake, doc = await _oil_and_cake(client, auth)
+    order = (await _make_all(client, auth, [(oil, doc)], "oil-only"))["created"][0]["run_id"]
+    run_state = (await client.get(f"/manufacturing/{order}", headers=auth["headers"])).json()
+    await _sell(client, session, auth, next(
+        r["lot_item_id"] for r in run_state["receipts"] if r.get("output_item_id") == cake))
+    assert (await _on_board(client, auth, cake), await _hub_demand(client, auth, cake)) == ([], [])
+
+
+@pytest.mark.parametrize("received, asked", [((5,), 0), ((2, 3), 0), ((2,), 5)])
+async def test_lots_an_older_release_received_count_for_their_production_order(
+        client, session, auth, received, asked):
+    raw = await _item(client, auth, 100.0, qty=50)
+    made = await product(client, auth, [(raw, 1)])
+    doc = await _production_order(client, auth, made, 5)
+    order = await _make(client, auth, made, doc, "older")
+    await _older_issue(session, auth, order, raw, 5)
+    lots = [await _older_receive(session, auth, order, q) for q in received]
+    await emit_event(session, company_id=auth["company_id"], entity_id=order, entity_type="mfg_order",
+                     event_type="mfg.order.completed", data={}, actor_id=auth["user_id"], location_id=None,
+                     source="api", idempotency_key="older-completed", metadata_={})
+    await session.commit()
+    await _sell(client, session, auth, *lots)
+    want = [(doc, asked)] if asked else []
+    assert await _on_board(client, auth, made) == await _hub_demand(client, auth, made) == want
 
 
 def _can(html: str, value: str) -> set[str]:

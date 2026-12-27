@@ -1522,7 +1522,7 @@ def _untracked_qty(state: dict) -> float:
                                                        for r in main_receipts(state))
 
 
-async def _untracked_lots(session: AsyncSession, company_id, order_id: str, state: dict) -> list[dict] | None:
+async def untracked_lots(session: AsyncSession, company_id, order_id: str, state: dict) -> list[dict] | None:
     """Each lot an older release received from a run before value was tracked, with the
     quantity it was produced with and the cost it was given then, read from the lot's own
     events marked with the run. None when a lot's history does not show both."""
@@ -1544,15 +1544,15 @@ async def _untracked_lots(session: AsyncSession, company_id, order_id: str, stat
 
 async def unlotted(session: AsyncSession, company_id, order_id: str, state: dict) -> float | None:
     """What an older release recorded as received from a run without making a lot for it
-    (_untracked_lots). None when the lots' history cannot say."""
-    lots = await _untracked_lots(session, company_id, order_id, state)
+    (untracked_lots). None when the lots' history cannot say."""
+    lots = await untracked_lots(session, company_id, order_id, state)
     return None if lots is None else round(_untracked_qty(state) - sum(r["quantity"] for r in lots), 9)
 
 
 async def legacy_output(session: AsyncSession, company_id, order_id: str, state: dict) -> list[dict] | None:
     """The output an older release received from a run before value was tracked
-    (_untracked_lots). None when that history does not account for everything the run received."""
-    found = await _untracked_lots(session, company_id, order_id, state)
+    (untracked_lots). None when that history does not account for everything the run received."""
+    found = await untracked_lots(session, company_id, order_id, state)
     if found is None or abs(sum(r["quantity"] for r in found) - _untracked_qty(state)) > EPS:
         return None
     return found
