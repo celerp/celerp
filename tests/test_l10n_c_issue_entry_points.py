@@ -527,6 +527,40 @@ async def test_invoice_issued_in_an_accounting_system_is_never_issued_again(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("platform, record, voided", [
+    ("quickbooks", QUICKBOOKS_INVOICE, {"TotalAmt": 0, "Balance": 0, "PrivateNote": "Voided", "Line": []}),
+    ("xero", XERO_INVOICE, {"Status": "VOIDED", "AmountDue": 0})])
+async def test_an_issued_invoice_voided_in_the_accounting_system_waits_for_a_person(
+        real_client, real_engine, monkeypatch, platform, record, voided):
+    """Once the authority has it, the invoice stays as issued and a person is told."""
+    auth = await _governed_company(real_client, real_engine)
+    await _sync_orders(monkeypatch, auth, platform, [record])
+    await _customer_added(real_client, real_engine, auth)
+    [held] = await _docs(real_engine, auth)
+    r = await post(real_client, auth, f"/docs/{held['entity_id']}/finalize",
+                   {"provenance": "reported", "authority_reference": "AUTH-77"})
+    assert r.status_code == 200, r.text
+    before = await _docs(real_engine, auth)
+    result = await _sync_orders(monkeypatch, auth, platform, [{**record, **voided}])
+    [entry] = result.attention
+    assert result.errors is None and entry["signature"], result
+    assert entry["reason"]["message_key"] == "connectors.attention_issued_changed", entry
+    assert await _docs(real_engine, auth) == before
+
+
+@pytest.mark.asyncio
+async def test_a_xero_draft_is_not_named_for_issue_under_an_obligation(real_client, real_engine, monkeypatch):
+    """Nobody issued it yet, in Xero or here, so nothing asks for it to go to the authority."""
+    auth = await _governed_company(real_client, real_engine)
+    result = await _sync_orders(monkeypatch, auth, "xero", [{**XERO_INVOICE, "Status": "DRAFT"}])
+    [invoice] = await _docs(real_engine, auth)
+    assert (invoice["status"], invoice.get("issued_in"), result.errors, result.attention) == ("draft", None, None, [])
+    result = await _sync_orders(monkeypatch, auth, "xero", [XERO_INVOICE])
+    [invoice] = await _docs(real_engine, auth)
+    assert (invoice["status"], invoice["issued_in"], len(result.attention)) == ("draft", "xero", 1)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("platform, record", [
     ("shopify", SHOPIFY_ORDER), ("quickbooks", QUICKBOOKS_INVOICE), ("xero", XERO_INVOICE)])
 async def test_sync_outside_an_obligation_imports_the_invoice_as_issued(

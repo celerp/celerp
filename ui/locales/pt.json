@@ -3753,6 +3753,7 @@
   "connectors.attention_issued_elsewhere": "Ela já foi emitida no {platform}, por isso não é emitida de novo aqui. Abra-a e use Registrar como declarada se a autoridade fiscal já a tem, ou Declarar à autoridade fiscal para enviá-la. Ela mantém o número e a data.",
   "connectors.attention_issued_refund": "Foi reembolsado no {service} depois de a fatura ser emitida. A fatura emitida fica como está. Abra-a, crie uma nota de crédito para o reembolso e depois selecione Marcar como conciliado.",
   "connectors.attention_issued_changed": "Mudou no {service} depois de a fatura ser emitida. A fatura emitida fica como está. Abra-a, corrija-a com uma nota de crédito e depois selecione Marcar como conciliado.",
+  "connectors.attention_voided_there": "Foi anulada no {service}, mas não foi possível anulá-la aqui. Abra-a e anule-a; depois selecione Marcar como conciliado. O que o impediu: {detail}",
   "connectors.attention_payment_waits": "Foi pago no {service} e a fatura ainda está com a autoridade fiscal. O pagamento é registrado por uma sincronização depois que a autoridade responder.",
   "connectors.order_changed": "Este pedido mudou no {service}. Sincronize de novo para rever a alteração.",
   "connectors.sale_needs_owner": "Esta empresa não tem proprietário para lançar a venda de {shop}.",

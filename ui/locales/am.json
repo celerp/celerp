@@ -3753,6 +3753,7 @@
   "connectors.attention_issued_elsewhere": "በ{platform} ውስጥ አስቀድሞ ስለወጣ እዚህ ዳግም አይወጣም። ይክፈቱትና የግብር ባለሥልጣኑ አስቀድሞ ካለው እንደተዘገበ መዝግብን፣ ለመላክ ደግሞ ለግብር ባለሥልጣን ሪፖርት አድርግን ይጠቀሙ። ቁጥሩና ቀኑ እንዳለ ይቆያል።",
   "connectors.attention_issued_refund": "ደረሰኙ ከወጣ በኋላ በ{service} ውስጥ ገንዘቡ ተመልሷል። የወጣው ደረሰኝ እንዳለ ይቆያል። ይክፈቱት፣ ለተመለሰው ገንዘብ የክሬዲት ማስታወሻ ይፍጠሩ፣ ከዚያ እንደተስማማ ምልክት አድርግ ይምረጡ።",
   "connectors.attention_issued_changed": "ደረሰኙ ከወጣ በኋላ በ{service} ውስጥ ተቀይሯል። የወጣው ደረሰኝ እንዳለ ይቆያል። ይክፈቱት፣ በክሬዲት ማስታወሻ ያርሙት፣ ከዚያ እንደተስማማ ምልክት አድርግ ይምረጡ።",
+  "connectors.attention_voided_there": "በ{service} ውስጥ ውድቅ ተደርጓል፣ ነገር ግን እዚህ ውድቅ ማድረግ አልተቻለም። ይክፈቱትና ውድቅ ያድርጉት፣ ከዚያ እንደተስማማ ምልክት አድርግ ይምረጡ። ምክንያቱ፦ {detail}",
   "connectors.attention_payment_waits": "በ{service} ውስጥ ተከፍሏል፣ ደረሰኙም አሁንም በግብር ባለሥልጣኑ ዘንድ ነው። ባለሥልጣኑ ከመለሰ በኋላ በሚደረግ ማመሳሰል ክፍያው ይመዘገባል።",
   "connectors.order_changed": "ይህ ትዕዛዝ በ{service} ውስጥ ተቀይሯል። ለውጡን ለማየት እንደገና ያመሳስሉ።",
   "connectors.sale_needs_owner": "ይህ ኩባንያ የ{shop} ሽያጭን የሚመዘግብ ባለቤት የለውም።",

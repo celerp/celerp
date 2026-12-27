@@ -448,6 +448,104 @@ async def test_an_invoice_voided_there_is_not_taken_for_the_unsent_one(use_test_
     assert not (await _invoices(session, cid))["doc:native-9"].get(f"{service}_invoice_id")
 
 
+def _voided_there(service: str) -> dict:
+    """INV-9 as the service states it once voided: Xero by its status, QuickBooks by amounts and
+    quantities of 0 and its note."""
+    if service == "xero":
+        return _entered_there(service, Status="VOIDED", AmountDue=0)
+    return _entered_there(service, TotalAmt=0, Balance=0, TxnTaxDetail={"TotalTax": 0}, PrivateNote="Voided", Line=[
+        {"DetailType": "SalesItemLineDetail", "Amount": 0, "Description": "Goods",
+         "SalesItemLineDetail": {"Qty": 0}}])
+
+
+@pytest.mark.asyncio
+@_BOTH
+@pytest.mark.parametrize("paid_here", [False, True], ids=["unpaid", "paid-here"])
+async def test_an_invoice_voided_there_after_its_import_is_void_here_or_told(
+        use_test_session, monkeypatch, service, paid_here):
+    from celerp.events.engine import emit_event
+
+    session = use_test_session
+    cid = str(await _seed_company(session, "VoidLater"))
+    await _pull(monkeypatch, cid, service, _entered_there(service))
+    [doc_id] = await _invoices(session, cid)
+    if paid_here:
+        await emit_event(
+            session, company_id=uuid.UUID(cid), entity_id=doc_id, entity_type="doc", event_type="doc.payment.received",
+            data={"amount": 50.0, "payment_date": "2026-09-11"},
+            actor_id=None, location_id=None, source="api", idempotency_key="paid-here", metadata_={})
+        await session.commit()
+    first = await _pull(monkeypatch, cid, service, _voided_there(service))
+    again = await _pull(monkeypatch, cid, service, _voided_there(service), first.attention)
+    assert (first.errors, again.errors) == (None, None)
+    state = (await _invoices(session, cid))[doc_id]
+    if paid_here:
+        assert state["status"] == "partial" and state["amount_outstanding"] == 70.0
+        [entry] = again.attention
+        assert entry["doc_id"] == doc_id and entry["signature"] == first.attention[0]["signature"]
+        assert "voided in" in str(entry["reason"]) and "payments" in str(entry["reason"])
+    else:
+        assert (state["status"], state["amount_outstanding"], state["total"]) == ("void", 0.0, 120.0)
+        assert (first.updated, again.updated, again.attention) == (1, 0, [])
+
+
+@pytest.mark.asyncio
+@_BOTH
+async def test_an_invoice_voided_there_before_it_was_read_brings_no_sale(use_test_session, monkeypatch, service):
+    session = use_test_session
+    cid = str(await _seed_company(session, "VoidFirst"))
+    result = await _pull(monkeypatch, cid, service, _voided_there(service))
+    assert (result.created, result.skipped, result.errors, result.attention) == (0, 1, None, [])
+    assert await _invoices(session, cid) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_quickbooks_invoice_given_away_is_not_taken_for_a_voided_one(use_test_session, monkeypatch):
+    session = use_test_session
+    cid = str(await _seed_company(session, "GivenAway"))
+    await _pull(monkeypatch, cid, "quickbooks", _entered_there(
+        "quickbooks", TotalAmt=0, Balance=0, TxnTaxDetail={"TotalTax": 0}, Line=[
+            {"DetailType": "SalesItemLineDetail", "Amount": 0, "Description": "Sample",
+             "SalesItemLineDetail": {"Qty": 2, "UnitPrice": 0}}]))
+    [state] = (await _invoices(session, cid)).values()
+    assert (state["status"], state["total"]) == ("closed", 0.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["DRAFT", "SUBMITTED"])
+async def test_a_xero_draft_is_a_draft_here_until_it_is_approved_there(use_test_session, monkeypatch, status):
+    session = use_test_session
+    cid = str(await _seed_company(session, "XeroDraft"))
+    result = await _pull(monkeypatch, cid, "xero", _entered_there("xero", Status=status))
+    assert (result.created, result.errors, result.attention) == (1, None, [])
+    [(doc_id, state)] = (await _invoices(session, cid)).items()
+    assert (state["status"], state["total"]) == ("draft", 120.0)
+    await _pull(monkeypatch, cid, "xero", _entered_there("xero"))
+    assert (await _invoices(session, cid))[doc_id]["status"] == "open"
+
+
+@pytest.mark.asyncio
+async def test_a_xero_draft_deleted_there_is_void_here(use_test_session, monkeypatch):
+    session = use_test_session
+    cid = str(await _seed_company(session, "XeroDeleted"))
+    await _pull(monkeypatch, cid, "xero", _entered_there("xero", Status="DRAFT"))
+    await _pull(monkeypatch, cid, "xero", _entered_there("xero", Status="DELETED"))
+    [state] = (await _invoices(session, cid)).values()
+    assert (state["status"], state["amount_outstanding"]) == ("void", 0.0)
+
+
+@pytest.mark.asyncio
+async def test_an_unsent_invoice_still_a_draft_in_xero_is_linked_once_approved(use_test_session, monkeypatch):
+    session = use_test_session
+    cid = await _held_back(session, "DraftThere")
+    draft = await _pull(monkeypatch, cid, "xero", _entered_there("xero", Status="DRAFT"))
+    assert (draft.created, draft.skipped, draft.errors, draft.attention) == (0, 1, None, [])
+    assert not (await _invoices(session, cid))["doc:native-9"].get("xero_invoice_id")
+    await _pull(monkeypatch, cid, "xero", _entered_there("xero"))
+    docs = await _invoices(session, cid)
+    assert list(docs) == ["doc:native-9"] and docs["doc:native-9"]["xero_invoice_id"] == "31"
+
+
 async def _pushed_by(what: str, cid: str, changed: bool) -> str:
     """One platform record of each kind, in its first state or after a change there."""
     from celerp_inventory.routes import ItemCreate

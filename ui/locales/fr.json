@@ -3753,6 +3753,7 @@
   "connectors.attention_issued_elsewhere": "Elle a déjà été émise dans {platform} et n'est donc pas émise de nouveau ici. Ouvrez-la et utilisez Enregistrer comme déclarée si l'administration fiscale l'a déjà, ou Déclarer à l'administration fiscale pour l'envoyer. Elle garde son numéro et sa date.",
   "connectors.attention_issued_refund": "Elle a été remboursée dans {service} après l'émission de sa facture. La facture émise reste telle quelle. Ouvrez-la, créez un avoir pour le remboursement, puis sélectionnez Marquer comme rapproché.",
   "connectors.attention_issued_changed": "Elle a changé dans {service} après l'émission de sa facture. La facture émise reste telle quelle. Ouvrez-la, corrigez-la avec un avoir, puis sélectionnez Marquer comme rapproché.",
+  "connectors.attention_voided_there": "Elle a été annulée dans {service}, mais n'a pas pu l'être ici. Ouvrez-la et annulez-la, puis sélectionnez Marquer comme rapproché. Ce qui l'a empêché : {detail}",
   "connectors.attention_payment_waits": "Elle a été payée dans {service} et sa facture est encore auprès de l'administration fiscale. Le paiement est enregistré par une synchronisation après la réponse de l'administration.",
   "connectors.order_changed": "Cette commande a changé dans {service}. Synchronisez de nouveau pour examiner le changement.",
   "connectors.sale_needs_owner": "Cette société n'a pas de propriétaire pour comptabiliser la vente {shop}.",

@@ -3753,6 +3753,7 @@
   "connectors.attention_issued_elsewhere": "{platform} で発行済みのため、ここでは再発行しません。開いて、税務当局に届いている場合は「報告済みとして記録」、送信する場合は「税務当局に報告」を使ってください。番号と日付はそのままです。",
   "connectors.attention_issued_refund": "請求書の発行後に {service} で返金されました。発行済みの請求書はそのまま残ります。請求書を開き、返金分のクレジットメモを作成してから、照合済みにするを選択してください。",
   "connectors.attention_issued_changed": "請求書の発行後に {service} で変更されました。発行済みの請求書はそのまま残ります。請求書を開き、クレジットメモで訂正してから、照合済みにするを選択してください。",
+  "connectors.attention_voided_there": "{service} で取り消されましたが、ここでは取り消せませんでした。請求書を開いて取り消してから、照合済みにするを選択してください。理由: {detail}",
   "connectors.attention_payment_waits": "{service} で支払われましたが、請求書はまだ税務当局にあります。当局の回答後の同期で支払いが記録されます。",
   "connectors.order_changed": "この注文は {service} で変更されました。もう一度同期して変更を確認してください。",
   "connectors.sale_needs_owner": "この会社には {shop} の売上を計上する所有者がいません。",

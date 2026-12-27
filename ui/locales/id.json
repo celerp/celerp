@@ -3753,6 +3753,7 @@
   "connectors.attention_issued_elsewhere": "Faktur ini sudah diterbitkan di {platform}, jadi tidak diterbitkan lagi di sini. Buka lalu gunakan Catat sebagai sudah dilaporkan jika otoritas pajak sudah menerimanya, atau Laporkan ke otoritas pajak untuk mengirimnya. Nomor dan tanggalnya tetap.",
   "connectors.attention_issued_refund": "Pesanan ini dikembalikan dananya di {service} setelah fakturnya diterbitkan. Faktur yang diterbitkan tetap seperti adanya. Buka faktur itu, buat nota kredit untuk pengembalian dana, lalu pilih Tandai sudah direkonsiliasi.",
   "connectors.attention_issued_changed": "Pesanan ini berubah di {service} setelah fakturnya diterbitkan. Faktur yang diterbitkan tetap seperti adanya. Buka faktur itu, koreksi dengan nota kredit, lalu pilih Tandai sudah direkonsiliasi.",
+  "connectors.attention_voided_there": "Faktur ini dibatalkan di {service}, tetapi tidak dapat dibatalkan di sini. Buka dan batalkan faktur itu, lalu pilih Tandai sudah direkonsiliasi. Penyebabnya: {detail}",
   "connectors.attention_payment_waits": "Pesanan ini dibayar di {service}, dan fakturnya masih di otoritas pajak. Pembayaran dicatat oleh sinkronisasi setelah otoritas menjawab.",
   "connectors.order_changed": "Pesanan ini berubah di {service}. Sinkronkan lagi untuk meninjau perubahannya.",
   "connectors.sale_needs_owner": "Perusahaan ini tidak memiliki pemilik untuk memposting penjualan {shop}.",

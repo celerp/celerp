@@ -167,7 +167,7 @@ async def invoices_awaiting_issue(company_id: str, connector: str, refused: dict
     platform id, the refusal an issue tried in this run met."""
     import uuid
 
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from celerp import connectors as _connectors
     from celerp.accounting_roles import catalog_refusal
@@ -189,6 +189,9 @@ async def invoices_awaiting_issue(company_id: str, connector: str, refused: dict
                 Projection.entity_type == "doc",
                 Projection.entity_id.startswith(prefix, autoescape=True),
                 Projection.state["status"].as_string() == "draft",
+                # An accounting system's own draft is nobody's to issue here yet.
+                or_(Projection.state["origin"].as_string().is_distinct_from("accounting_system"),
+                    Projection.state["issued_in"].as_string().is_not(None)),
                 # An issue the authority has yet to answer keeps the status, with its legal facts.
                 Projection.state["legal_facts"].as_string().is_(None),
             ).order_by(Projection.entity_id)
@@ -1582,13 +1585,37 @@ def _is_same_sale(held: dict, data: dict, customer_id: str, customer_name: str) 
             and to_decimal(data["total"]) == to_decimal(held["total"] or 0))
 
 
+async def _void_or_tell(session, row, idem_key: str, service: str) -> str:
+    """Void the imported invoice ``row`` voided in ``service``. One issued under a tax authority
+    obligation, or one that cannot be voided here as it stands, waits for a person (GovernedChange)."""
+    import hashlib
+
+    from fastapi import HTTPException
+
+    from celerp.connectors.base import GovernedChange
+
+    doc_id, governed = row.entity_id, bool(row.state.get("legal_facts"))
+    told = catalog_refusal("connectors.attention_issued_changed", service=service)
+    if not governed:
+        try:
+            row = await _lock_synced_doc(session, row.company_id, doc_id)
+            return await _void_from_platform(session, row.company_id, row, idem_key, service)
+        except HTTPException as refused:
+            await session.rollback()
+            told = catalog_refusal("connectors.attention_voided_there", service=service, detail=refused.detail)
+    raise GovernedChange(told, doc_id=doc_id, signature=hashlib.sha256(f"{idem_key} void".encode()).hexdigest())
+
+
 async def _import_invoice(company_id: str, data: dict, platform: str, customer: tuple, *, void: bool,
                           operation: str | None, refunded=None) -> str:
     """Create or update the document of an accounting system's invoice, ``customer`` its (id, name)
     there. One entered there by hand for an invoice held back here (_held_invoice), with its
     currency, its total and no other customer, is that invoice: it is linked as a pushed one is.
     One that only shares the number is imported, and a person is told of both (GovernedChange).
-    An imported invoice voided here stays void: its platform's later changes do not bring it back."""
+    An imported invoice voided here stays void: its platform's later changes do not bring it back.
+    One voided there (``void``) is voided here, or a person is told why it still stands; one never
+    imported is not brought in. One still a draft there is a draft here, and leaves an invoice held
+    back here or already issued here alone until it is approved."""
     import hashlib
     import uuid
 
@@ -1605,7 +1632,14 @@ async def _import_invoice(company_id: str, data: dict, platform: str, customer: 
         row = await session.get(Projection, (uuid.UUID(str(company_id)), known)) if known and not own else None
         if row is not None and (row.state or {}).get("status") == "void":
             return "noop"
-        held = None if own or void else await _held_invoice(session, company_id, data, platform)
+        if void:
+            return "noop" if row is None else await _void_or_tell(session, row, idem_key, connector(platform).display_name)
+        draft = data["status"] == "draft"
+        if draft and row is not None and row.state.get("status") != "draft":
+            return "noop"
+        held = None if own else await _held_invoice(session, company_id, data, platform)
+        if draft and held and not known:
+            return "noop"
     customer_id, customer_name = (str(part or "") for part in customer)
     if held and not known and _is_same_sale(held, data, customer_id, customer_name):
         await mark_doc_pushed(company_id, held["entity_id"], platform, data[field])
@@ -1687,9 +1721,11 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
         "quickbooks_invoice_id": str(invoice["Id"]),
     }
     customer = invoice.get("CustomerRef") or {}
-    # QuickBooks keeps a voided invoice with a total of 0.
+    # QuickBooks states a void as amounts and quantities of 0, noted "Voided".
+    void = not total and (str(invoice.get("PrivateNote") or "").startswith("Voided")
+                          or not any(line["quantity"] for line in line_items))
     return await _import_invoice(company_id, data, "quickbooks", (customer.get("value"), customer.get("name")),
-                                 void=not total, operation=operation)
+                                 void=void, operation=operation)
 
 
 async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: str | None = None) -> str:
@@ -1701,7 +1737,7 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
 
     Mapping:
       Invoice.InvoiceNumber   -> ref_id
-      Invoice.Status (PAID)   -> closed, else open
+      Invoice.Status          -> PAID closed, DRAFT and SUBMITTED draft, VOIDED and DELETED void, else open
       Invoice.LineItems       -> line_items (each net of its TaxAmount when LineAmountTypes is Inclusive)
       Invoice.TotalTax        -> tax
       Invoice.Total           -> total
@@ -1715,7 +1751,7 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
 
     ref_id = str(invoice.get("InvoiceNumber") or f"xero-{invoice['InvoiceID']}")
     currency = invoice.get("CurrencyCode")
-    status = "closed" if invoice.get("Status") == "PAID" else "open"
+    status = {"PAID": "closed", "DRAFT": "draft", "SUBMITTED": "draft"}.get(invoice.get("Status"), "open")
 
     line_items = []
     for li in invoice.get("LineItems", []):
@@ -1732,7 +1768,7 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
             _net_of_tax(line_items[-1], to_decimal(line_total) - to_decimal(tax), currency)
     total = _amt(invoice.get("Total"), currency)
     due = to_decimal(invoice.get("AmountDue"), tolerant=True)
-    amount_due = _amt(due if due is not None else (total if status == "open" else 0.0), currency)
+    amount_due = _amt(due if due is not None else (0.0 if status == "closed" else total), currency)
 
     data = {
         "doc_type": "invoice",
@@ -1759,9 +1795,6 @@ class StripeListed(Refused):
     named by ``entity_id``: the draft the person finishes it on."""
 
     entity_id: str | None = None
-
-
-STRIPE_VOIDED = "Voided in Stripe"
 
 
 def _stripe_int(value, what: str) -> int:
@@ -1932,7 +1965,7 @@ def _stripe_refusals_listed():
     return refusals_as(StripeListed)
 
 
-async def _lock_stripe_doc(session, cid, entity_id: str):
+async def _lock_synced_doc(session, cid, entity_id: str):
     """The company, then the imported Stripe document's row (None when not imported yet),
     locked for this transaction: the company lock (with the module settings it holds
     first) comes before any doc row, as every other writer takes them."""
@@ -1943,14 +1976,14 @@ async def _lock_stripe_doc(session, cid, entity_id: str):
     return await session.get(Projection, {"company_id": cid, "entity_id": entity_id}, with_for_update=True)
 
 
-async def _void_from_stripe(session, cid, row, idem_key: str) -> str:
-    """Void an imported document that was voided in Stripe, once; commits."""
+async def _void_from_platform(session, cid, row, idem_key: str, platform: str) -> str:
+    """Void an imported document that was voided in ``platform`` (its display name), once; commits."""
     from celerp_docs.routes import DocVoidBody, void_document
 
     if row.state.get("status") == "void":
         return "noop"
-    actor = await _owner_actor(session, cid, "Stripe")
-    await void_document(row.entity_id, DocVoidBody(reason=STRIPE_VOIDED, idempotency_key=f"{idem_key}:void"),
+    actor = await _owner_actor(session, cid, platform)
+    await void_document(row.entity_id, DocVoidBody(reason=f"Voided in {platform}", idempotency_key=f"{idem_key}:void"),
                         str(cid), actor, session, commit=False)
     await session.commit()
     return "updated"
@@ -2017,9 +2050,9 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
         _, contact_id = await upsert_contact_from_stripe(str(cid), cust, invoice)
     with _stripe_refusals_listed():
         async with SessionLocal() as session:
-            existing = await _lock_stripe_doc(session, cid, entity_id)
+            existing = await _lock_synced_doc(session, cid, entity_id)
             if existing is not None and status == "void":
-                return await _void_from_stripe(session, cid, existing, idem_key)
+                return await _void_from_platform(session, cid, existing, idem_key, "Stripe")
             if existing is not None and existing.state.get("finalized"):
                 if stripe_invoice_fingerprint(invoice) != existing.state.get("stripe_fingerprint"):
                     raise StripeListed("connectors.stripe_changed")
@@ -2196,9 +2229,9 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
     cid = uuid.UUID(str(company_id))
     with _stripe_refusals_listed():
         async with SessionLocal() as session:
-            existing = await _lock_stripe_doc(session, cid, entity_id)
+            existing = await _lock_synced_doc(session, cid, entity_id)
             if existing is not None and existing.state.get("finalized"):
-                return (await _void_from_stripe(session, cid, existing, idem_key)
+                return (await _void_from_platform(session, cid, existing, idem_key, "Stripe")
                         if note.get("status") == "void" else "noop")
             if note.get("status") != "issued":
                 return "skipped"

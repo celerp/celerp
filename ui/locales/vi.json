@@ -3753,6 +3753,7 @@
   "connectors.attention_issued_elsewhere": "Hóa đơn này đã được phát hành trong {platform} nên không được phát hành lại ở đây. Hãy mở hóa đơn và dùng Ghi nhận là đã báo cáo nếu cơ quan thuế đã có, hoặc Báo cáo cho cơ quan thuế để gửi đi. Số và ngày được giữ nguyên.",
   "connectors.attention_issued_refund": "Đơn này đã được hoàn tiền trong {service} sau khi hóa đơn được phát hành. Hóa đơn đã phát hành giữ nguyên. Mở hóa đơn, tạo phiếu ghi có cho khoản hoàn tiền, rồi chọn Đánh dấu đã đối chiếu.",
   "connectors.attention_issued_changed": "Đơn này đã thay đổi trong {service} sau khi hóa đơn được phát hành. Hóa đơn đã phát hành giữ nguyên. Mở hóa đơn, điều chỉnh bằng phiếu ghi có, rồi chọn Đánh dấu đã đối chiếu.",
+  "connectors.attention_voided_there": "Hóa đơn này đã bị hủy trong {service} nhưng chưa thể hủy ở đây. Mở hóa đơn và hủy, rồi chọn Đánh dấu đã đối chiếu. Lý do: {detail}",
   "connectors.attention_payment_waits": "Đơn này đã được thanh toán trong {service} và hóa đơn vẫn đang ở cơ quan thuế. Khoản thanh toán được ghi nhận trong một lần đồng bộ sau khi cơ quan thuế trả lời.",
   "connectors.order_changed": "Đơn hàng này đã thay đổi trong {service}. Đồng bộ lại để xem thay đổi.",
   "connectors.sale_needs_owner": "Công ty này không có chủ sở hữu để ghi sổ đơn bán hàng từ {shop}.",
