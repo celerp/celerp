@@ -248,23 +248,43 @@ async def test_woocommerce_order_with_a_held_number_needs_attention(use_test_ses
     assert (await _state(session, cid, "woocommerce:order:63"))["ref_id"] == "WOO-1003"
 
 
+def _booked(state: dict) -> tuple:
+    """(total, tax, revenue) the invoice posts, in its own currency."""
+    from celerp.services.auto_je import _sale_totals
+
+    return _sale_totals({**state, "conversion_rate": 1}, "USD")
+
+
 @pytest.mark.asyncio
-async def test_quickbooks_invoice_creates_doc(use_test_session):
+@pytest.mark.parametrize("calculation, amounts, discount, total", [
+    ("TaxExcluded", [30.0, 60.0], 0, 108.0),
+    ("TaxInclusive", [30.0, 60.0], 0, 108.0),  # QuickBooks answers the lines net of tax
+    ("TaxInclusive", [36.0, 72.0], 0, 108.0),  # the lines hold their tax
+    ("TaxInclusive", [36.0, 72.0], 54.0, 54.0),  # 45 sold plus 9 tax, lines before the discount
+])
+async def test_quickbooks_invoice_creates_doc(use_test_session, calculation, amounts, discount, total):
     session = use_test_session
     cid = await _seed_company(session, "QbInv")
+    tax = 18.0 if not discount else 9.0
     inv = {
         "Id": "77", "DocNumber": "INV-77", "Balance": 0,
-        "TotalAmt": 30.0, "CurrencyRef": {"value": "USD"}, "ExchangeRate": 35.5,
+        "TotalAmt": total, "CurrencyRef": {"value": "USD"}, "ExchangeRate": 35.5,
+        "GlobalTaxCalculation": calculation, "TxnTaxDetail": {"TotalTax": tax},
         "Line": [
-            {"DetailType": "SalesItemLineDetail", "Amount": 30.0, "Description": "Service",
-             "SalesItemLineDetail": {"Qty": 3, "UnitPrice": 10.0}},
-            {"DetailType": "SubTotalLineDetail", "Amount": 30.0},  # must be skipped
+            {"DetailType": "SalesItemLineDetail", "Amount": amounts[0], "Description": "Service",
+             "SalesItemLineDetail": {"Qty": 3, "UnitPrice": amounts[0] / 3}},
+            {"DetailType": "SalesItemLineDetail", "Amount": amounts[1], "Description": "Goods",
+             "SalesItemLineDetail": {"Qty": 1, "UnitPrice": amounts[1]}},
+            {"DetailType": "SubTotalLineDetail", "Amount": sum(amounts)},  # must be skipped
+            *([{"DetailType": "DiscountLineDetail", "Amount": discount}] if discount else []),
         ],
     }
     assert await u.upsert_invoice_from_quickbooks(str(cid), inv) == "created"
     st = await _state(session, cid, "quickbooks:invoice:77")
     assert st["status"] == "closed"           # Balance 0 -> closed
-    assert len(st["line_items"]) == 1         # subtotal row skipped
+    assert _booked(st) == (total, tax, total - tax)
+    assert [li["line_total"] for li in st["line_items"]] == [30.0, 60.0]  # subtotal row skipped
+    assert [li["unit_price"] for li in st["line_items"]] == [10.0, 60.0]
     assert st["line_items"][0]["quantity"] == 3.0
     assert st["quickbooks_invoice_id"] == "77"
     assert st["conversion_rate"] == 35.5
@@ -328,18 +348,26 @@ async def test_line_totals_are_decimal_quantized(use_test_session):
 
 
 @pytest.mark.asyncio
-async def test_xero_invoice_creates_doc(use_test_session):
+@pytest.mark.parametrize("types, taxed, zero_rated", [
+    ("Exclusive", (100.0, 20.0), (50.0, 0.0)),
+    ("Inclusive", (120.0, 20.0), (50.0, 0.0)),
+])
+async def test_xero_invoice_creates_doc(use_test_session, types, taxed, zero_rated):
     session = use_test_session
     cid = await _seed_company(session, "XeroInv")
     inv = {
         "InvoiceID": "abc-123", "InvoiceNumber": "X-1", "Status": "AUTHORISED",
-        "Total": 42.0, "AmountDue": 42.0, "CurrencyCode": "USD", "CurrencyRate": 0.025,
-        "LineItems": [{"Description": "Item", "Quantity": 1, "UnitAmount": 42.0, "LineAmount": 42.0}],
+        "Total": 170.0, "TotalTax": 20.0, "AmountDue": 170.0, "CurrencyCode": "USD", "CurrencyRate": 0.025,
+        "LineAmountTypes": types,
+        "LineItems": [{"Description": "Item", "Quantity": 2, "UnitAmount": gross / 2, "LineAmount": gross,
+                       "TaxAmount": tax} for gross, tax in (taxed, zero_rated)],
     }
     assert await u.upsert_invoice_from_xero(str(cid), inv) == "created"
     st = await _state(session, cid, "xero:invoice:abc-123")
     assert st["status"] == "open"             # AUTHORISED (not PAID) -> open
-    assert st["amount_outstanding"] == 42.0
+    assert st["amount_outstanding"] == 170.0
+    assert _booked(st) == (170.0, 20.0, 150.0)
+    assert [(li["unit_price"], li["line_total"]) for li in st["line_items"]] == [(50.0, 100.0), (25.0, 50.0)]
     assert st["xero_invoice_id"] == "abc-123"
     assert st["conversion_rate"] == 40.0
 

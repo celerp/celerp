@@ -29,6 +29,32 @@ def _line_total(li_total, qty: float, unit_price: float, currency: str | None) -
     return _amt(base, currency)
 
 
+def _net_of_tax(line: dict, net) -> None:
+    """Restate a mapped line whose platform price holds its tax at ``net``, without it."""
+    line["line_total"] = to_stored_float(net)
+    if line["quantity"]:
+        line["unit_price"] = to_stored_float(net / to_decimal(line["quantity"]))
+
+
+def _quickbooks_lines_net_of_tax(invoice: dict, lines: list[dict], total: float, tax: float, currency) -> None:
+    """Take ``tax`` out of a QuickBooks invoice's ``lines`` when they hold it: tax-inclusive, and
+    lines less discounts already come to ``total``. QuickBooks states no tax per line, so each
+    keeps the untaxed share of the total; the shares add up to the lines' net exactly."""
+    from celerp.services.money import money_net, round_money
+
+    discounts = money_total(to_decimal(line.get("Amount"), tolerant=True) or 0 for line in invoice.get("Line", [])
+                            if line.get("DetailType") == "DiscountLineDetail")
+    charged = money_net(money_total(line["line_total"] for line in lines), discounts)
+    if not (tax and total) or invoice.get("GlobalTaxCalculation") != "TaxInclusive" or charged != to_decimal(total):
+        return
+    gross = net = to_decimal(0)
+    for line in lines:
+        gross = money_total((gross, line["line_total"]))
+        upto = round_money(gross * money_net(total, tax) / to_decimal(total), currency or "")
+        _net_of_tax(line, upto - net)
+        net = upto
+
+
 def _source_rate(value, *, invert: bool = False):
     if value in (None, ""):
         return None
@@ -1497,6 +1523,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
       Invoice.TxnDate                 -> issue_date
       Invoice.Balance (0)             -> closed, else open
       Invoice.Line[SalesItemLineDetail] -> line_items
+      Invoice.TxnTaxDetail.TotalTax   -> tax (lines net of it, _quickbooks_lines_net_of_tax)
       Invoice.TotalAmt                -> total
       Invoice.Balance                 -> amount_outstanding
     """
@@ -1525,6 +1552,8 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
                 "line_total": line_total,
             })
         total = _amt(invoice.get("TotalAmt"), currency)
+        tax = _amt((invoice.get("TxnTaxDetail") or {}).get("TotalTax") or 0, currency)
+        _quickbooks_lines_net_of_tax(invoice, line_items, total, tax, currency)
 
         data = {
             "doc_type": "invoice",
@@ -1532,6 +1561,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
             **_issued_on(str(invoice.get("TxnDate") or "")[:10]),
             "status": status,
             "line_items": line_items,
+            "tax": tax,
             "total": total,
             "amount_outstanding": balance,
             "currency": currency,
@@ -1556,7 +1586,8 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
     Mapping:
       Invoice.InvoiceNumber   -> ref_id
       Invoice.Status (PAID)   -> closed, else open
-      Invoice.LineItems       -> line_items
+      Invoice.LineItems       -> line_items (each net of its TaxAmount when LineAmountTypes is Inclusive)
+      Invoice.TotalTax        -> tax
       Invoice.Total           -> total
       Invoice.AmountDue       -> amount_outstanding
     """
@@ -1586,6 +1617,8 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
                 "unit_price": unit_price,
                 "line_total": line_total,
             })
+            if invoice.get("LineAmountTypes") == "Inclusive" and (tax := _amt(li.get("TaxAmount") or 0, currency)):
+                _net_of_tax(line_items[-1], to_decimal(line_total) - to_decimal(tax))
         total = _amt(invoice.get("Total"), currency)
         due = to_decimal(invoice.get("AmountDue"), tolerant=True)
         amount_due = _amt(due if due is not None else (total if status == "open" else 0.0), currency)
@@ -1596,6 +1629,7 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
             **_issued_on(_xero_day(invoice.get("DateString") or invoice.get("Date"))),
             "status": status,
             "line_items": line_items,
+            "tax": _amt(invoice.get("TotalTax") or 0, currency),
             "total": total,
             "amount_outstanding": amount_due,
             "currency": currency,
