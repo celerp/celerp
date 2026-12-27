@@ -2244,6 +2244,7 @@
   "manufacturing.search_wip_placeholder": "Tìm kiếm đợt sản xuất / SKU...",
   "manufacturing.search_wip_label": "Tìm lệnh công việc",
   "manufacturing.nothing_in_production": "Chưa có gì đang sản xuất.",
+  "manufacturing.no_runs_in_view": "Không có lệnh công việc nào khớp với chế độ xem này.",
   "manufacturing.go_to_demand_planning": "Đến Lập kế hoạch sản xuất",
   "manufacturing.created_n": "Các lệnh sản xuất đã được tạo: {n}",
   "manufacturing.made_completed_n": "Các lệnh sản xuất đã được tạo và hoàn thành: {n}",

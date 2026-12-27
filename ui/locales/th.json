@@ -2244,6 +2244,7 @@
   "manufacturing.search_wip_placeholder": "ค้นหาใบสั่งผลิต / SKU...",
   "manufacturing.search_wip_label": "ค้นหาคำสั่งงาน",
   "manufacturing.nothing_in_production": "ยังไม่มีรายการที่กำลังผลิต",
+  "manufacturing.no_runs_in_view": "ไม่มีคำสั่งงานที่ตรงกับมุมมองนี้",
   "manufacturing.go_to_demand_planning": "ไปที่วางแผนการผลิต",
   "manufacturing.created_n": "สร้างใบสั่งผลิตแล้ว: {n} รายการ",
   "manufacturing.made_completed_n": "ผลิตและเสร็จสิ้นใบสั่งผลิตแล้ว: {n} รายการ",

@@ -2244,6 +2244,7 @@
   "manufacturing.search_wip_placeholder": "生産ロット / SKUを検索...",
   "manufacturing.search_wip_label": "作業指図を検索",
   "manufacturing.nothing_in_production": "まだ生産中のものはありません。",
+  "manufacturing.no_runs_in_view": "この表示に該当する作業指図はありません。",
   "manufacturing.go_to_demand_planning": "生産計画へ移動",
   "manufacturing.created_n": "作成された作業指示書：{n}",
   "manufacturing.made_completed_n": "作成および完了した作業指示書：{n}",

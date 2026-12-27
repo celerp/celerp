@@ -41,7 +41,7 @@ from celerp.services.fulfill import outstanding_physical_lines
 from celerp.services.journal_accounts import UnbalancedJournalEntry
 from celerp.services.lot_origin import refuse_deleted, refuse_draft
 from celerp.services.goods_cost import lot_label, negative_cost_error
-from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, outputs_to_receive
+from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, main_receipts, outputs_to_receive
 from celerp.services.permissions import locked_authority, require_permission
 from celerp.services.units import build_unit_map, get_company_units, unit_decimals
 from celerp.schemas.numbers import FiniteFloat
@@ -774,6 +774,18 @@ def _in_progress_by_item(runs: list) -> dict[str, float]:
     return out
 
 
+def _received_by_order(runs: list) -> dict[tuple[str, str], float]:
+    """What the runs made for each document received of each product. A production order asks for
+    goods to be made, so what its runs received is done; undoing a receipt asks for it again."""
+    out: dict[tuple[str, str], float] = {}
+    for r in runs:
+        rs = r.state or {}
+        key = (rs.get("source_doc_id"), rs.get("output_item_id"))
+        if all(key):
+            out[key] = out.get(key, 0.0) + sum(float(x.get("quantity") or 0) for x in main_receipts(rs))
+    return out
+
+
 async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
     """Open demand aggregated BY PRODUCT across every open demand document (customer
     invoices/pro formas/lists + internal production orders), netted against on-hand stock AND
@@ -783,6 +795,9 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
     document's own reserved stock covers its demand first and no other document may take it;
     stock reserved to a memo or any document not on the row covers nothing. On hand is the free
     stock plus what the row's documents hold for themselves (up to their demand).
+
+    A production order asks only for what its own runs have not received yet, and leaves the
+    board once they have received it all.
 
     Each row: the manufacturable product, total open demand, on hand, in progress, net to make
     (demand - on hand - in progress, clamped at 0), the soonest due date, the per-document
@@ -798,6 +813,12 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
         )
     )).scalars().all()
 
+    runs = (await session.execute(
+        select(Projection).where(
+            Projection.company_id == company_id, Projection.entity_type == "mfg_order",
+        )
+    )).scalars().all()
+    received = _received_by_order(runs)
     free, held = _stock_by_product(states)
     currency = books_currency(await current_settings(session, company_id))
     agg: dict[str, dict] = {}
@@ -805,6 +826,10 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
         if not is_manufacturable(states.get(item_id)):
             continue
         st = doc.state or {}
+        if st.get("doc_type") == "production_order":
+            qty = round(qty - received.get((doc.entity_id, item_id), 0.0), 6)
+            if qty <= 0:
+                continue
         ref = st.get("ref_id") or doc.entity_id
         due = st.get("due_date") or st.get("promised_date") or None
         ist = states.get(item_id)
@@ -824,11 +849,6 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
         if due and (row["due"] is None or due < row["due"]):
             row["due"] = due
 
-    runs = (await session.execute(
-        select(Projection).where(
-            Projection.company_id == company_id, Projection.entity_type == "mfg_order",
-        )
-    )).scalars().all()
     in_progress = _in_progress_by_item(runs)
 
     hours_per_day = await _default_hours_per_day(session, company_id)

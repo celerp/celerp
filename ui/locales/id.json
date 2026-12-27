@@ -2244,6 +2244,7 @@
   "manufacturing.search_wip_placeholder": "Cari proses produksi / SKU...",
   "manufacturing.search_wip_label": "Cari perintah kerja",
   "manufacturing.nothing_in_production": "Belum ada yang dalam proses produksi.",
+  "manufacturing.no_runs_in_view": "Tidak ada perintah kerja yang sesuai dengan tampilan ini.",
   "manufacturing.go_to_demand_planning": "Buka Perencanaan Produksi",
   "manufacturing.created_n": "Perintah kerja yang dibuat: {n}",
   "manufacturing.made_completed_n": "Perintah kerja yang dibuat dan diselesaikan: {n}",

@@ -2245,6 +2245,7 @@
   "manufacturing.search_wip_placeholder": "Produktionslauf / SKU suchen...",
   "manufacturing.search_wip_label": "Arbeitsaufträge suchen",
   "manufacturing.nothing_in_production": "Noch nichts in Produktion.",
+  "manufacturing.no_runs_in_view": "Keine Arbeitsaufträge entsprechen dieser Ansicht.",
   "manufacturing.go_to_demand_planning": "Zur Produktionsplanung",
   "manufacturing.created_n": "Erstellte Arbeitsaufträge: {n}",
   "manufacturing.made_completed_n": "Erstellte und abgeschlossene Arbeitsaufträge: {n}",

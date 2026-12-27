@@ -2245,6 +2245,7 @@
   "manufacturing.search_wip_placeholder": "Rechercher un cycle de production / SKU...",
   "manufacturing.search_wip_label": "Rechercher des ordres de travail",
   "manufacturing.nothing_in_production": "Rien n'est encore en production.",
+  "manufacturing.no_runs_in_view": "Aucun ordre de travail ne correspond à cette vue.",
   "manufacturing.go_to_demand_planning": "Aller à Planification de production",
   "manufacturing.created_n": "Ordres de fabrication créés : {n}",
   "manufacturing.made_completed_n": "Ordres de fabrication créés et terminés : {n}",

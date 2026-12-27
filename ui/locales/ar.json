@@ -2244,6 +2244,7 @@
   "manufacturing.search_wip_placeholder": "البحث في دورة الإنتاج / SKU...",
   "manufacturing.search_wip_label": "البحث عن أوامر العمل",
   "manufacturing.nothing_in_production": "لا يوجد شيء قيد الإنتاج حتى الآن.",
+  "manufacturing.no_runs_in_view": "لا توجد أوامر عمل تطابق هذا العرض.",
   "manufacturing.go_to_demand_planning": "الانتقال إلى تخطيط الإنتاج",
   "manufacturing.created_n": "أوامر العمل التي تم إنشاؤها: {n}",
   "manufacturing.made_completed_n": "أوامر العمل التي تم إنشاؤها وإكمالها: {n}",

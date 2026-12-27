@@ -104,4 +104,4 @@ async def test_the_in_production_queue_offers_return_materials(ui_client):
     with patch("ui.api_client.list_mfg_orders", new=AsyncMock(return_value={"items": []})):
         r = await ui_client.get("/manufacturing/production")
     assert r.status_code == 200, r.text
-    assert "/manufacturing/runs/bulk/return?status=" in r.text and "Return materials" in r.text
+    assert "/manufacturing/runs/bulk/return" in r.text and "Return materials" in r.text

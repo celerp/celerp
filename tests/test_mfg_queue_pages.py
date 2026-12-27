@@ -1,0 +1,124 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""Work Orders shows what each run makes, and after an action its cards and table both follow
+the page's filters. Production Planning drops a production order once its runs made it all."""
+from __future__ import annotations
+
+import re
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from mfg_runs import complete, issue, product, receive, reopen, run, undo_receipt
+from test_cost_restatement import _item
+from test_ui_mfg_operation_keys import _app, _token
+
+pytestmark = pytest.mark.asyncio
+
+
+async def _made(client, auth) -> str:
+    raw = await _item(client, auth, 100.0, qty=50)
+    return await product(client, auth, [(raw, 1)])
+
+
+async def _ui(auth, method: str, path: str, page: str = "", **data) -> str:
+    from ui.app import app as ui_app
+    with _app():
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
+            c.cookies.update({"celerp_token": _token(auth)})
+            headers = {"HX-Request": "true", "HX-Current-URL": f"http://ui{page}"} if page else {}
+            r = await c.request(method, path, headers=headers, data=data or None)
+    assert r.status_code == 200, r.text
+    return r.text
+
+
+def _cards(html: str) -> dict[str, int]:
+    return {status: int(n) for status, n in
+            re.findall(r'status=(\w+)"[^>]*>.*?status-card-count">(\d+)<', html, re.S)}
+
+
+async def _production_order(client, auth, item: str, qty: float) -> str:
+    doc = (await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "production_order", "line_items": [{"item_id": item, "quantity": qty, "unit_price": 0}]})).json()["id"]
+    r = await client.post(f"/docs/{doc}/finalize", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    return doc
+
+
+async def _board(client, auth, item: str) -> dict | None:
+    rows = (await client.get("/manufacturing/to-make", headers=auth["headers"])).json()["items"]
+    return next((r for r in rows if r["item_id"] == item), None)
+
+
+async def _make(client, auth, item: str, doc: str, key: str) -> str:
+    r = await client.post("/manufacturing/to-make/make", headers=auth["headers"], json={
+        "lines": [{"item_id": item, "doc_id": doc}], "idempotency_key": key})
+    assert r.status_code == 200, r.text
+    return r.json()["created"][0]["run_id"]
+
+
+async def test_an_action_refreshes_the_cards_with_the_table(client, session, auth):
+    made = await _made(client, auth)
+    order = await run(client, auth, made, 3)
+    html = await _ui(auth, "POST", "/manufacturing/runs/bulk/start", "/manufacturing/production",
+                     selected=order, idempotency_key="start-1")
+    assert re.search(r'id="mfg-status-cards"[^>]*hx-swap-oob="true"|hx-swap-oob="true"[^>]*id="mfg-status-cards"', html)
+    assert (_cards(html)["planned"], _cards(html)["in_progress"]) == (0, 1)
+
+
+async def test_an_action_keeps_the_page_search_and_status(client, session, auth):
+    kept, other = await _made(client, auth), await _made(client, auth)
+    order, hidden = await run(client, auth, kept, 3), await run(client, auth, other, 3)
+    sku = (await client.get(f"/items/{kept}", headers=auth["headers"])).json()["sku"]
+    html = await _ui(auth, "POST", "/manufacturing/runs/bulk/start",
+                     f"/manufacturing/production?status=in_progress&q={sku}", selected=order, idempotency_key="start-2")
+    assert order in html and hidden not in html
+
+
+async def test_a_row_names_the_product_and_the_quantity(client, session, auth):
+    made = await _made(client, auth)
+    await run(client, auth, made, 7)
+    item = (await client.get(f"/items/{made}", headers=auth["headers"])).json()
+    row = re.search(r'<tr class="data-row">.*?</tr>', await _ui(auth, "GET", "/manufacturing/production"), re.S).group(0)
+    assert f"{item['sku']} - {item['name']}" in row
+    assert re.search(r'<td class="cell--number">7</td>', row)
+
+
+async def test_an_empty_view_does_not_claim_nothing_was_ever_made(client, session, auth):
+    assert "Nothing in production yet" in await _ui(auth, "GET", "/manufacturing/production")
+    made = await _made(client, auth)
+    order = await run(client, auth, made, 1)
+    assert (await issue(client, auth, order)).status_code == 200
+    assert (await complete(client, auth, order)).status_code == 200
+    html = await _ui(auth, "GET", "/manufacturing/production")
+    assert "Nothing in production yet" not in html and "No work orders match this view" in html
+
+
+async def test_a_production_order_leaves_planning_once_it_is_made(client, session, auth):
+    made = await _made(client, auth)
+    doc = await _production_order(client, auth, made, 5)
+    order = await _make(client, auth, made, doc, "make-1")
+    assert (await issue(client, auth, order)).status_code == 200
+    assert (await receive(client, auth, order, 2)).status_code == 200
+    row = await _board(client, auth, made)
+    assert (row["demand"], row["in_progress"], row["to_make"]) == (3, 3, 0)
+
+    last = await receive(client, auth, order, 3)
+    assert last.status_code == 200
+    assert await _board(client, auth, made) is None
+
+    lots = (await client.get(f"/manufacturing/{order}", headers=auth["headers"])).json()["receipts"]
+    assert (await reopen(client, auth, order)).status_code == 200
+    undone = await undo_receipt(client, auth, order, lots[-1]["lot_item_id"])
+    assert undone.status_code == 200, undone.text
+    assert (await _board(client, auth, made))["demand"] == 3
+
+
+async def test_goods_made_to_stock_do_not_close_a_production_order(client, session, auth):
+    made = await _made(client, auth)
+    await _production_order(client, auth, made, 5)
+    order = await run(client, auth, made, 5)
+    assert (await issue(client, auth, order)).status_code == 200
+    assert (await complete(client, auth, order)).status_code == 200
+    row = await _board(client, auth, made)
+    assert (row["demand"], row["on_hand"], row["to_make"]) == (5, 5, 0)
