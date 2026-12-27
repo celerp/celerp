@@ -4966,7 +4966,7 @@
   "setup.finish_failed": "تعذر إكمال الإعداد. اختر نوع العمل والعملة مرة أخرى.",
   "setup.finish_later": "الإكمال لاحقًا",
   "setup.open_dashboard": "فتح لوحة القيادة",
-  "setup.activating_timed_out": "لم تبدأ الوحدات في الوقت المحدد.",
+  "setup.still_starting": "لا يزال Celerp قيد التشغيل. الوقت المنقضي: {time}",
   "dashboard.getting_started_title": "أدخل بياناتك",
   "dashboard.getting_started_products": "المنتجات",
   "dashboard.getting_started_contacts": "العملاء والموردون",

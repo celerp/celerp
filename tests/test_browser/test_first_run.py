@@ -274,12 +274,12 @@ def test_create_button_disables_on_submit(playwright, fresh):
         browser.close()
 
 
-def test_activating_page_shows_failure_and_retry_after_bounded_wait(page, ui_server):
-    """INV-1: modules that never come up end in an honest failure with a retry, in real
-    time and within the bound, never an endless spinner."""
+def test_activating_page_shows_failure_and_retry_when_a_module_did_not_start(page, ui_server):
+    """INV-1: a module that did not start ends in an honest failure with a retry, in real
+    time, never an endless spinner."""
     page.route("**/setup/activating-status*", lambda route: route.fulfill(
         status=200, content_type="application/json",
-        body='{"phase": "loading", "requested": 1, "loaded": 0,'
+        body='{"phase": "failed", "requested": 1, "loaded": 0,'
              ' "modules": [{"name": "celerp-docs", "label": "Documents", "running": false}]}'))
     page.goto(f"{ui_server}/setup/activating", wait_until="domcontentloaded")
     failed = page.locator("#activating-failed")

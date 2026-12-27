@@ -4966,7 +4966,7 @@
   "setup.finish_failed": "Non è stato possibile completare la configurazione. Scegli di nuovo tipo di attività e valuta.",
   "setup.finish_later": "Completa più tardi",
   "setup.open_dashboard": "Apri la dashboard",
-  "setup.activating_timed_out": "I moduli non si sono avviati in tempo.",
+  "setup.still_starting": "Celerp si sta ancora avviando. Tempo trascorso: {time}",
   "dashboard.getting_started_title": "Porta i tuoi dati",
   "dashboard.getting_started_products": "Prodotti",
   "dashboard.getting_started_contacts": "Clienti e fornitori",

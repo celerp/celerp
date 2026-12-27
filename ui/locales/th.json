@@ -4966,7 +4966,7 @@
   "setup.finish_failed": "ตั้งค่าไม่สำเร็จ โปรดเลือกประเภทธุรกิจและสกุลเงินอีกครั้ง",
   "setup.finish_later": "ตั้งค่าให้เสร็จภายหลัง",
   "setup.open_dashboard": "เปิดแดชบอร์ด",
-  "setup.activating_timed_out": "โมดูลเริ่มทำงานไม่ทันเวลา",
+  "setup.still_starting": "Celerp ยังเริ่มทำงานไม่เสร็จ เวลาที่ผ่านไป: {time}",
   "dashboard.getting_started_title": "นำข้อมูลของคุณเข้ามา",
   "dashboard.getting_started_products": "สินค้า",
   "dashboard.getting_started_contacts": "ลูกค้าและผู้ขาย",

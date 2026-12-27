@@ -4966,7 +4966,7 @@
   "setup.finish_failed": "Penyiapan tidak dapat diselesaikan. Pilih lagi jenis bisnis dan mata uang.",
   "setup.finish_later": "Selesaikan nanti",
   "setup.open_dashboard": "Buka dasbor",
-  "setup.activating_timed_out": "Modul tidak dimulai tepat waktu.",
+  "setup.still_starting": "Celerp masih dalam proses memulai. Waktu berjalan: {time}",
   "dashboard.getting_started_title": "Masukkan data Anda",
   "dashboard.getting_started_products": "Produk",
   "dashboard.getting_started_contacts": "Pelanggan & pemasok",

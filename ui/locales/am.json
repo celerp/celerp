@@ -4966,7 +4966,7 @@
   "setup.finish_failed": "ማዋቀሩ ሊጠናቀቅ አልቻለም። የንግድ አይነትና ምንዛሬን እንደገና ይምረጡ።",
   "setup.finish_later": "በኋላ አጠናቅቅ",
   "setup.open_dashboard": "ዳሽቦርድ ክፈት",
-  "setup.activating_timed_out": "ሞጁሎቹ በጊዜ አልጀመሩም።",
+  "setup.still_starting": "Celerp አሁንም በመጀመር ላይ ነው። እስካሁን የፈጀው ጊዜ፦ {time}",
   "dashboard.getting_started_title": "ውሂብዎን ያስገቡ",
   "dashboard.getting_started_products": "ምርቶች",
   "dashboard.getting_started_contacts": "ደንበኞች እና አቅራቢዎች",

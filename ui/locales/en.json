@@ -5068,7 +5068,7 @@
   "setup.finish_failed": "Setup could not be finished. Choose your business type and currency again.",
   "setup.finish_later": "Finish later",
   "setup.open_dashboard": "Open the dashboard",
-  "setup.activating_timed_out": "The modules did not start in time.",
+  "setup.still_starting": "Celerp is still starting. Time so far: {time}",
   "dashboard.getting_started_title": "Bring in your data",
   "dashboard.getting_started_products": "Products",
   "dashboard.getting_started_contacts": "Customers & suppliers",

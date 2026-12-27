@@ -4966,7 +4966,7 @@
   "setup.finish_failed": "設定を完了できませんでした。業種と通貨をもう一度選択してください。",
   "setup.finish_later": "後で完了する",
   "setup.open_dashboard": "ダッシュボードを開く",
-  "setup.activating_timed_out": "モジュールが時間内に起動しませんでした。",
+  "setup.still_starting": "Celerp はまだ起動中です。経過時間: {time}",
   "dashboard.getting_started_title": "データを取り込む",
   "dashboard.getting_started_products": "商品",
   "dashboard.getting_started_contacts": "顧客と仕入先",

@@ -4966,7 +4966,7 @@
   "setup.finish_failed": "Die Einrichtung konnte nicht abgeschlossen werden. Wählen Sie Unternehmenstyp und Währung erneut.",
   "setup.finish_later": "Später abschließen",
   "setup.open_dashboard": "Dashboard öffnen",
-  "setup.activating_timed_out": "Die Module wurden nicht rechtzeitig gestartet.",
+  "setup.still_starting": "Celerp wird noch gestartet. Bisherige Dauer: {time}",
   "dashboard.getting_started_title": "Ihre Daten übernehmen",
   "dashboard.getting_started_products": "Produkte",
   "dashboard.getting_started_contacts": "Kunden & Lieferanten",

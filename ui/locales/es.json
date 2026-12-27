@@ -4966,7 +4966,7 @@
   "setup.finish_failed": "No se pudo terminar la configuración. Elija de nuevo el tipo de negocio y la divisa.",
   "setup.finish_later": "Terminar más tarde",
   "setup.open_dashboard": "Abrir el panel",
-  "setup.activating_timed_out": "Los módulos no se iniciaron a tiempo.",
+  "setup.still_starting": "Celerp todavía se está iniciando. Tiempo transcurrido: {time}",
   "dashboard.getting_started_title": "Traiga sus datos",
   "dashboard.getting_started_products": "Productos",
   "dashboard.getting_started_contacts": "Clientes y proveedores",
