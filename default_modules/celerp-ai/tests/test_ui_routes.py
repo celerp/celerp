@@ -1236,7 +1236,7 @@ async def test_a_reading_job_has_stop_while_it_runs_and_continue_once_stopped(ui
 
 def _tip_texts(tier: str) -> dict:
     """The bills tip each plan should read, from the catalog."""
-    from celerp_ai.ui_routes import subscribe_url
+    from ui.components.cloud_gate import subscribe_url
     return {
         "rule": t("ai.bills_each_file_free" if tier == "free" else "ai.bills_each_file"),
         "many": t("ai.bills_many_at_once"),

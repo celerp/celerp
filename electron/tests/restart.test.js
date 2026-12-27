@@ -388,10 +388,13 @@ describe("classifyNavigation", () => {
     expect(classifyNavigation("http://localhost:9000/", 36303)).toBe("external");
   });
 
-  test("non-http(s) schemes and garbage are denied", () => {
+  test("an email link opens the system mail app", () => {
+    expect(classifyNavigation("mailto:help@partner.example.com", 36303)).toBe("external");
+  });
+
+  test("other schemes and garbage are denied", () => {
     expect(classifyNavigation("javascript:alert(1)", 36303)).toBe("deny");
     expect(classifyNavigation("file:///etc/passwd", 36303)).toBe("deny");
-    expect(classifyNavigation("mailto:a@b.c", 36303)).toBe("deny");
     expect(classifyNavigation("not a url", 36303)).toBe("deny");
   });
 

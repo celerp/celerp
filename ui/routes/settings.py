@@ -10,6 +10,7 @@ import zoneinfo as _zi
 from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from fasthtml.common import *
 from starlette.requests import Request
@@ -2128,7 +2129,7 @@ def setup_routes(app):
                 Br(),
                 Span(t("settings.cloud_status_email_usage", email_used=email_used, email_quota=email_quota), cls="settings-hint"),
                 Br(),
-                A(t("settings.manage_subscription"), href="/settings/billing-portal", target="_blank", cls="auth-link"),
+                _manage_subscription_link(),
                 cls="cloud-status-connected",
             )
         return _cloud_relay_unconnected(iid)
@@ -2136,7 +2137,7 @@ def setup_routes(app):
     @app.get("/settings/billing-portal")
     async def billing_portal_redirect(request: Request):
         """Open the Stripe Billing Portal for the Celerp subscription (cancel,
-        change card, invoices). Linked from the Web Access connected-status card."""
+        change card, invoices). Linked from Web Access whatever the connection state."""
         if refused := await owner_refusal(request):
             return refused
         token = _token(request)
@@ -2146,7 +2147,10 @@ def setup_routes(app):
         try:
             url = await api.get_billing_portal_url(token)
         except APIError as e:
-            return await base_shell(error_flash(e), nav_active="web-access", request=request)
+            return await base_shell(
+                Div(error_flash(e), A(t("btn.back"), href="/settings/cloud", cls="btn btn--outline"),
+                    cls="billing-unavailable"),
+                nav_active="web-access", request=request)
         return RedirectResponse(url, status_code=302)
 
     def _relay_base() -> str:
@@ -2222,7 +2226,7 @@ def setup_routes(app):
         # Connected: the page chrome changes with the relay state (value-prop
         # landing vs connected tabs), so load the page fresh instead of
         # swapping only the panel.
-        return Response(status_code=204, headers={"HX-Redirect": "/settings/cloud"})
+        return _linked_response(request)
 
     @app.get("/topbar-company-switcher")
     async def topbar_company_switcher(request: Request):
@@ -2532,8 +2536,7 @@ def setup_routes(app):
         notice = notice if notice in _CLAIM_NOTICES else None
         if data.get("connected"):
             # Same as cloud_activate: connecting changes the whole page, reload it.
-            target = f"/settings/cloud?notice={notice}" if notice else "/settings/cloud"
-            return Response(status_code=204, headers={"HX-Redirect": target})
+            return _linked_response(request, notice)
 
         # The account link is complete. If bounded activation was not
         # confirmed inline, Connect (or restart) safely redeems the same durable
@@ -4373,6 +4376,18 @@ def claim_notice_text(code: str | None, lang: str | None = None) -> str | None:
     return t(key, lang) if key else None
 
 
+def _linked_response(request: Request, notice: str | None = None) -> Response:
+    """Load the page to continue on once this computer is linked: the assistant when linking
+    started there, else Web Access, which is also where a claim notice is shown."""
+    if notice:
+        target = f"/settings/cloud?notice={notice}"
+    elif urlsplit(request.headers.get("HX-Current-URL", "")).path == "/ai":
+        target = "/ai"
+    else:
+        target = "/settings/cloud"
+    return Response(status_code=204, headers={"HX-Redirect": target})
+
+
 def _cloud_link_handover(iid: str, notice: str | None = None) -> FT:
     """Linked, activation not confirmed: the Connect button finishes it on demand."""
     return _cloud_relay_unconnected(
@@ -4498,6 +4513,10 @@ def _tos_acceptance_card(required_version: str) -> FT:
     )
 
 
+def _manage_subscription_link() -> FT:
+    return A(t("settings.manage_subscription"), href="/settings/billing-portal", target="_blank", cls="auth-link")
+
+
 def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = None,
                       tier: str | None = None, token_bound: bool = False,
                       entitlement_known: bool = False,
@@ -4544,6 +4563,7 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
             hx_disabled_elt="this",
             hx_sync="#cloud-relay-tab:drop",
         ),
+        P(t("settings.disconnect_keeps_billing"), cls="settings-hint") if tier != "free" else "",
         cls="settings-section-offset",
     )
 

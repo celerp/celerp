@@ -57,10 +57,10 @@ def test_direct_subscribe_uses_mint_route():
 
 def test_direct_topup_uses_mint_route_and_direct_label():
     gw_state._commercial_context = {"commercial_mode": "celerp_direct"}
-    href, label = commercial_cta("topup", "ai", "unused-direct-label", "en")
+    href, label = commercial_cta("topup", "ai", "Buy more credits", "en")
     assert href == topup_url()
     assert href == "/commercial/checkout?intent=topup&sku=ai"
-    assert label == t("ai.top_up_credits", "en")
+    assert label == "Buy more credits"
 
 
 def test_partner_support_url_wins():

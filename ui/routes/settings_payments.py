@@ -36,7 +36,7 @@ from ui.components.table import (
 from ui.i18n import t
 from ui.routes.settings import _check_permission, _token
 from ui.routes.settings_cloud import (
-    _cloud_tabs, _commercial_state, _has_team_features, _partner_tab_shown, _relay_has_paid_access,
+    _can_claim_partner, _cloud_tabs, _commercial_state, _has_team_features, _relay_has_paid_access,
 )
 from celerp.services.money import CURRENCY
 from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY
@@ -337,7 +337,7 @@ async def _page_with_error(request: Request, token: str, error: APIError):
     has_team = _has_team_features(await _commercial_state(request))
     return await base_shell(
         Div(flash(str(error.detail)),
-            _page(relay_ok, enabled, books, banks, has_team, await _partner_tab_shown(request, token), state=state,
+            _page(relay_ok, enabled, books, banks, has_team, _can_claim_partner(request), state=state,
                   unmatched=unmatched)),
         title=page_title("nav.payments"), nav_active="web-access", request=request)
 
@@ -523,7 +523,7 @@ def setup_routes(app):
                                     nav_active="web-access", request=request)
         has_team = _has_team_features(await _commercial_state(request))
         return await base_shell(
-            _page(relay_ok, enabled, books, banks, has_team, await _partner_tab_shown(request, token),
+            _page(relay_ok, enabled, books, banks, has_team, _can_claim_partner(request),
                   state=state,
                   unmatched=unmatched),
             title=page_title("nav.payments"), nav_active="web-access", request=request)

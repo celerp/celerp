@@ -49,10 +49,11 @@ def test_partner_claim_card_visible_to_owner(
     assert page.locator("#cloud-relay-tab").count() == 0
 
 
-def test_partner_claim_tab_hidden_without_existing_cloud_identity(
+def test_new_installation_reaches_the_partner_claim_through_a_free_account(
     page, ui_server, monkeypatch
 ):
-    """A fresh/tokenless install shows subscription recovery, not an unusable partner tab."""
+    """A claim needs a Celerp account, so a new installation signs up in the partner tab and
+    comes back to it."""
     import ui.routes.settings_cloud as sc
     import celerp.gateway.state as gw_state
 
@@ -63,7 +64,12 @@ def test_partner_claim_tab_hidden_without_existing_cloud_identity(
     monkeypatch.setattr(gw_state, "get_commercial_mode", lambda: "celerp_direct")
     page.goto(f"{ui_server}/settings/cloud", wait_until="domcontentloaded")
     page.wait_for_selector("#cloud-connect-btn", timeout=8000)
-    assert page.locator('a[href="/settings/cloud?tab=partner"]').count() == 0
+    page.click('a[href="/settings/cloud?tab=partner"]')
+    panel = page.locator("#celerp-account-panel")
+    panel.wait_for(timeout=8000)
+    assert "claim code" in panel.inner_text()
+    assert panel.locator('input[name="email"]').count() == 1
+    assert panel.locator('input[name="next"]').get_attribute("value") == "partner"
     assert page.locator(_CARD).count() == 0
 
 

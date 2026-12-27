@@ -439,6 +439,13 @@ def test_cloud_tab_active_shows_account_view():
     assert "cloud-disconnect" in html
 
 
+def test_cloud_tab_disconnect_says_billing_continues():
+    """Beside Disconnect, wherever a plan may be billed; a Free account has nothing to bill."""
+    says = "Disconnecting does not change your subscription or billing."
+    assert says in _relay_tab_html("active", token_bound=True, tier="cloud", entitled=True)
+    assert says not in _relay_tab_html("active", token_bound=True)
+
+
 @pytest.mark.parametrize("relay_status", ["inactive", "active", "error"])
 def test_cloud_tab_lapsed_paid_always_offers_subscription_recovery(relay_status):
     """Authoritative but non-entitled paid state must never be a Disconnect-only dead end."""

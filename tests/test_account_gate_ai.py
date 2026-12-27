@@ -70,8 +70,9 @@ async def test_ai_gate_error_path_keeps_kind_count(ui):
     assert "10 documents" not in html
 
 
-def test_ai_resume_reloads_ai():
+@pytest.mark.parametrize("next_action, url", [("ai", "/ai"), ("partner", "/settings/cloud?tab=partner")])
+def test_resume_opens_the_page_the_account_was_for(next_action, url):
     from fasthtml.common import to_xml
-    script = "".join(to_xml(p) for p in _resume_parts("ai"))
-    assert '"celerp_resume::ai"' in script
-    assert 'celerpResume("celerp_resume::ai","go","/ai")' in script
+    assert _next_from(next_action) == next_action
+    script = "".join(to_xml(p) for p in _resume_parts(next_action))
+    assert f'celerpResume("celerp_resume::{next_action}","go","{url}")' in script
