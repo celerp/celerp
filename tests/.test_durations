@@ -25356,8 +25356,6 @@
     "tests/test_browser/test_help_capture.py::test_help_capture_every_page[chromium-admin.ledger-doctor]": 2.393,
     "tests/test_browser/test_help_capture.py::test_help_capture_every_page[chromium-backup.cloud-backup]": 1.455,
     "tests/test_browser/test_help_capture.py::test_help_capture_every_page[chromium-backup.local-backup]": 1.146,
-    "tests/test_browser/test_help_capture.py::test_help_capture_every_page[chromium-connectors.accountant-access]": 1.058,
-    "tests/test_browser/test_help_capture.py::test_help_capture_every_page[chromium-connectors.connect-store]": 2.613,
     "tests/test_browser/test_help_capture.py::test_help_capture_every_page[chromium-contacts.add-customer]": 1.163,
     "tests/test_browser/test_help_capture.py::test_help_capture_every_page[chromium-contacts.add-vendor]": 1.332,
     "tests/test_browser/test_help_capture.py::test_help_capture_every_page[chromium-contacts.settings]": 0.455,
@@ -42856,7 +42854,6 @@
     "tests/test_shopify_panel.py::test_a_workspace_linked_to_another_store_is_told_which_store_and_how_to_free_it": 0.468526444863528,
     "tests/test_shopify_panel.py::test_the_workspace_refusal_names_the_unlink_button_in_each_language": 0.050167803070507944,
     "default_modules/celerp-connectors/tests/test_shopify_product_push.py::test_products_out_holds_a_conflicting_price": 1.8681130820186809,
-    "default_modules/celerp-connectors/tests/test_wiring.py::test_fetch_context_without_session_cannot_ask_the_relay": 0.0036928269546478987,
     "tests/test_connector_rerun.py::test_the_relay_context_fetch_tells_an_unreachable_relay_from_a_missing_connection[401-True]": 0.01829756097868085,
     "tests/test_module_off_boundary.py::test_the_connect_button_posts_the_authorization": 0.014506365987472236,
     "tests/test_shopify_compliance_delivery.py::test_data_request_naming_an_imported_order_notifies_its_company": 0.2942720220889896,
@@ -42891,5 +42888,11 @@
     "tests/test_shopify_link_claim_free_celerp.py::test_store_with_no_link_reads_not_connected_on_both_rails": 0.003425171016715467,
     "tests/test_shopify_link_release_free_celerp.py::test_free_celerp_cancels_a_started_link": 0.9545680888695642,
     "tests/test_shopify_link_release_free_celerp.py::test_free_celerp_disconnects_its_shopify_card": 0.3077724240720272,
-    "tests/test_shopify_link_release_free_celerp.py::test_free_celerp_unlinks_the_store_it_linked": 0.3124757120385766
+    "tests/test_shopify_link_release_free_celerp.py::test_free_celerp_unlinks_the_store_it_linked": 0.3124757120385766,
+    "default_modules/celerp-connectors/tests/test_wiring.py::test_fetch_context_without_any_credential_cannot_ask_the_relay": 0.04211324208881706,
+    "tests/test_shopify_sync_free_celerp.py::test_free_celerp_linked_store_gets_its_sync_token": 0.014330879086628556,
+    "tests/test_shopify_sync_free_celerp.py::test_free_celerp_linked_store_reaches_first_sync": 0.687746623181738,
+    "tests/test_shopify_sync_free_celerp.py::test_free_celerp_relay_read_signs_in": 0.015182185918092728,
+    "tests/test_shopify_sync_free_celerp.py::test_free_celerp_scheduled_sync_asks_the_relay": 0.013544864021241665,
+    "tests/test_shopify_sync_free_celerp.py::test_free_celerp_woocommerce_keeps_the_connect_paywall": 0.13969685113988817
 }
