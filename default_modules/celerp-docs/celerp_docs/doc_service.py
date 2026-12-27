@@ -842,7 +842,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     from celerp.models.projections import Projection
     from celerp.services.business_time import business_date_of
     from celerp.services.money import allocate_pro_rata, books_currency, to_decimal, to_stored_float
-    from celerp.services.pick import consolidate_sales_lots, plan_lot_draws, resolve_pick_method
+    from celerp.services.pick import consolidate_sales_lots, in_recorded_order, plan_lot_draws, resolve_pick_method
     from celerp.services.units import is_non_stock_line
     from celerp_inventory.projections import FREE_STOCK, OWN_RESERVED, demand_claim, is_item_available
     from celerp.connectors.product_links import external_link_for_state
@@ -1149,7 +1149,8 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                         })
                         continue
                     family: list[dict] = []
-                    for row in await load_catalog_family_rows(session, cid, anchor):
+                    for row in await in_recorded_order(
+                            session, cid, await load_catalog_family_rows(session, cid, anchor)):
                         st = row.state or {}
                         if not is_item_available(st) or float(st.get("quantity") or 0) <= 0:
                             continue

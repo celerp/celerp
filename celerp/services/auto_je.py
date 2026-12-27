@@ -80,7 +80,9 @@ from celerp.services.lot_origin import (
 )
 from celerp.services.money import LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, split_to_base, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
-from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
+from celerp.services.pick import (
+    as_lot, attribute_holds, in_recorded_order, line_draw_sources, plan_line_draws, resolve_pick_method,
+)
 from celerp.services.units import is_non_stock_line, line_receive_kind
 from celerp.services.withholding_correction import FIX as WITHHOLDING_FIX
 from celerp.tax_regimes import (cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax, self_assessed,
@@ -423,7 +425,8 @@ async def doc_lot_pool(session, company_id, doc_id: str | None, line_items: list
 
     rows = (await session.execute(_select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "item"))).scalars().all()
-    lots = {r.entity_id: as_lot(r.entity_id, r.created_at, r.state or {}, claim(r.state or {})) for r in rows}
+    lots = {r.entity_id: as_lot(r.entity_id, r.created_at, r.state or {}, claim(r.state or {}))
+            for r in await in_recorded_order(session, company_id, rows)}
     held = {eid: lot["state"] for eid, lot in lots.items() if lot["claim"] == "reserved"}
     attributed, _orphans, _ambiguous = attribute_holds(line_items, held)
     return lots, attributed

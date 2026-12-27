@@ -12039,6 +12039,8 @@ async def _lock_item_sku_lots(
     needs that lock, and taking it after these item row locks would invert the canonical
     order (see lock_item_code_namespace).
     """
+    from celerp.services.pick import in_recorded_order
+
     ids = {eid for eid in item_ids if eid}
     if not ids:
         return {}
@@ -12062,7 +12064,7 @@ async def _lock_item_sku_lots(
     rows = (await session.execute(
         (query.with_for_update() if lock else query).execution_options(populate_existing=True)
     )).scalars().all()
-    locked = {row.entity_id: row for row in rows}
+    locked = {row.entity_id: row for row in await in_recorded_order(session, company_id, rows)}
     for eid in ids:
         if eid not in locked:
             raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_stock_changed"))
@@ -15390,7 +15392,7 @@ async def _apply_scan_run(session: AsyncSession, company_id: str, entity_id: str
             continue
         lot, on_hand, reason, label = ((None, 0, "unknown_code", _unknown_code_detail(code))
                                        if res is None or not res.matches
-                                       else _scan_lot(code, res, sb, settings, entity_id, legacy))
+                                       else await _scan_lot(session, company_id, code, res, sb, settings, entity_id, legacy))
         if lot is None:
             if locked and reason == "unknown_code":
                 reason, label = _locked_manifest_failure(code, None, lines)
@@ -15501,8 +15503,8 @@ def _whole_piece(item_state: dict | None) -> bool:
     return is_stock_type(item_state or {}) and not splitting_allowed(item_state or {})
 
 
-def _scan_lot(code: str, res, sb: ScanBehavior, settings: dict, entity_id: str,
-              legacy: str | None) -> tuple[Projection | None, float, str | None, str | None]:
+async def _scan_lot(session, company_id, code: str, res, sb: ScanBehavior, settings: dict, entity_id: str,
+                    legacy: str | None) -> tuple[Projection | None, float, str | None, str | None]:
     """The one lot a resolved code places on a document and the quantity its line takes, as
     (lot, quantity, reason, label); reason and label name why no lot was placed.
 
@@ -15516,7 +15518,7 @@ def _scan_lot(code: str, res, sb: ScanBehavior, settings: dict, entity_id: str,
     A list names its lot outright (single): a product code matching several lots is ambiguous."""
     from celerp_inventory.projections import held_elsewhere
     from celerp_inventory.services import HIDDEN_STATUSES
-    from celerp.services.pick import consolidate_sales_lots
+    from celerp.services.pick import consolidate_sales_lots, in_recorded_order
 
     def status(m):
         return str((m.state or {}).get("status") or "").lower()
@@ -15543,7 +15545,8 @@ def _scan_lot(code: str, res, sb: ScanBehavior, settings: dict, entity_id: str,
     free = [m for m in stock if not held_elsewhere(m.state or {}, entity_id, None, legacy)]
     stock = free or stock
     # The pick-order representative carries the quantity of every lot it stands for.
-    picked = [{**(m.state or {}), "entity_id": m.entity_id, "created_at": m.created_at} for m in stock]
+    picked = [{**(m.state or {}), "entity_id": m.entity_id, "created_at": m.created_at}
+              for m in await in_recorded_order(session, company_id, stock)]
     if sb.lots == "consolidate":
         picked = consolidate_sales_lots(picked, settings)
     if len(picked) > 1:
