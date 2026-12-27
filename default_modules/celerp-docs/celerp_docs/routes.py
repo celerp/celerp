@@ -3323,7 +3323,8 @@ async def finalize_document(
     # submission fill from the company and the contact), so the pre-check refuses what they would.
     _checked, _ = await _prepared_doc(session, company_id, {**_initial_doc_state, "entity_id": entity_id})
     if refused := await pre_issue_refusal(session, _company, entity_id, _checked, _day, _later,
-                                          branch_numbered(settings, doc_type)):
+                                          branch_numbered(settings, doc_type),
+                                          sent=not (_issued_in and _provenance == "reported")):
         raise HTTPException(status_code=409, detail=refused)
 
     # A type whose drafts are numbered from another counter (draft_counter: invoices, and credit
