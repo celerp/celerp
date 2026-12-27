@@ -7367,7 +7367,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
             Div(
                 Label(t("inventory.output_qty_label"), For="output_qty"),
                 Input(type="number", id="output_qty", name="output_qty",
-                      value=f"{float(recipe.get('output_qty', 1)):g}", min="0.001", step="any", cls="form-input cell--number", **_save),
+                      value=plain_number(float(recipe.get('output_qty', 1))), min="0.001", step="any", cls="form-input cell--number", **_save),
                 P(t("inventory.unit_cost_formula"), cls="hint"),
                 cls="doc-section recipe-block",
             ),
