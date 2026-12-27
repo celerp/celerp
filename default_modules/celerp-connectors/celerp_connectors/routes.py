@@ -836,6 +836,11 @@ async def _revoke_remote(
 _SHOPIFY_CHECK = {"x-celerp-agent-check": SETTINGS_PAGE}
 
 
+class _LinkAnswerLost(HTTPException):
+    """Celerp Connect may have done what a link call asked: its answer never came, or could
+    not be read."""
+
+
 async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
     """One call of the Shopify store link on Celerp Connect: its answer, or its refusal
     (bad or used code, store linked elsewhere) as it came."""
@@ -847,12 +852,14 @@ async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
             r = await client.request(method, f"{relay_http_url()}{path}",
                                      headers=await relay_auth_headers(client), **kwargs)
         body = r.json()
-    except httpx.HTTPError as exc:
+    except httpx.ConnectError as exc:
         raise HTTPException(status_code=502, detail=t("error.relay_unreachable")) from exc
+    except httpx.HTTPError as exc:
+        raise _LinkAnswerLost(status_code=502, detail=t("error.relay_unreachable")) from exc
     except RelayCredentialError as exc:
         raise refused(401, "error.relay_signed_out") from exc
     except ValueError:
-        raise HTTPException(status_code=502, detail=t("error.relay_bad_reply")) from None
+        raise _LinkAnswerLost(status_code=502, detail=t("error.relay_bad_reply")) from None
     except RuntimeError as exc:  # no credential: this installation never signed in
         raise refused(401, "error.connect_account_first") from exc
     if r.is_success and isinstance(body, dict):
@@ -869,13 +876,15 @@ async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
                    else catalog_refusal("error.cloud_said", reason=words))
         raise HTTPException(status_code=r.status_code, detail={
             **{k: v for k, v in fields.items() if k != "message"}, **refused})
-    raise HTTPException(status_code=502, detail=t("error.relay_bad_reply"))
+    lost = r.is_success or r.status_code >= 500
+    raise (_LinkAnswerLost if lost else HTTPException)(status_code=502, detail=t("error.relay_bad_reply"))
 
 
 async def _claim_shopify_then(session: AsyncSession, company_id: str, method: str, path: str, **kwargs) -> dict:
     """The company claims the Shopify connection here (first sync waiting for review, old
-    product links history), then the link call; the claim is kept only when the call
-    succeeds, so a refused call connects nothing and a claim refused spends no code."""
+    product links history), then the link call. A refused call connects nothing and a claim
+    refused spends no code; a call whose answer was lost keeps the claim, since the store
+    may be linked now and no other company here may take it."""
     from celerp import connectors
     from celerp.connectors.base import SyncFrequency
     from celerp.connectors.ownership import (
@@ -894,6 +903,9 @@ async def _claim_shopify_then(session: AsyncSession, company_id: str, method: st
         raise HTTPException(status_code=409, detail=refusal_detail(exc)) from exc
     try:
         answer = await _shopify_link_call(method, path, **kwargs)
+    except _LinkAnswerLost:
+        await session.commit()
+        raise
     except BaseException:
         await session.rollback()
         raise

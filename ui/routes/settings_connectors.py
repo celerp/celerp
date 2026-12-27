@@ -2480,10 +2480,14 @@ def setup_routes(app):
                    _shopify_follow("focus from:window"),
                    cls="flash flash--info")
 
-    async def _link(token, code, _lang):
-        from ui.api_client import shopify_link_redeem
-        await shopify_link_redeem(token, code)
-        return _shopify_follow("load")
+    async def _link(token, code, lang):
+        from ui.api_client import APIError, shopify_link_redeem
+        refusal = ""
+        try:
+            await shopify_link_redeem(token, code)
+        except APIError as exc:  # the store may be linked all the same, when only the answer was lost
+            refusal = _shopify_refusal(exc, lang)
+        return Div(refusal, _shopify_follow("load"))
 
     async def _unlink(token, _value, _lang):
         from ui.api_client import shopify_unlink

@@ -10,6 +10,8 @@ Shopify-billed plan can link a free Celerp.
 These run on the real database through the app's own requests; Celerp Connect is mocked."""
 from __future__ import annotations
 
+import re
+
 import httpx
 import pytest
 import respx
@@ -169,6 +171,43 @@ async def test_cancel_after_a_code_was_shown_ends_the_code(store_owner, real_eng
     assert await _config(real_engine, store_owner.cid) is None
     assert gone.call_count == 2
     assert all("X-Celerp-Connector-Revision" not in c.request.headers for c in gone.calls)
+
+
+@pytest.mark.parametrize("lost", [
+    httpx.ReadTimeout("no answer"), httpx.RemoteProtocolError("cut off"),
+    httpx.Response(503, text="busy"), httpx.Response(200, text="not json")])
+async def test_a_link_whose_answer_was_lost_stays_with_the_company_that_asked(store_owner, real_engine, lost):
+    """Celerp Connect may have linked the store before its answer was lost. The company that
+    pasted the code keeps the connection, so no other company of the installation can take the
+    store; its page comes back by itself with the first sync once the link shows."""
+    other_cid, other_tok = await _other_company(real_engine, store_owner)
+    with respx.mock(assert_all_called=False) as mock:
+        _cloud(mock)
+        mock.post(f"{_relay()}/shopify/link/redeem").mock(side_effect=[lost])
+        mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=_view(SHOP)))
+        mint = mock.post(f"{_relay()}/shopify/link/codes").mock(return_value=httpx.Response(200, json={"code": CODE}))
+        r = await store_owner.ui.post("/settings/connectors/shopify/link", data={"code": CODE})
+        assert r.status_code == 200, r.text
+        assert re.search(r'hx-post="[^"]+/follow"[^>]*hx-trigger="load"', r.text), r.text
+        back = await store_owner.ui.post("/settings/connectors/shopify/follow")
+        taken = await store_owner.api.post("/connectors/shopify/link/codes", json={"shop": OTHER}, headers=_h(other_tok))
+    assert back.headers.get("HX-Refresh") == "true"
+    assert taken.status_code == 409, taken.text
+    assert mint.call_count == 0
+    assert await _config(real_engine, other_cid) is None
+    assert await _first_state(real_engine, store_owner.cid) == "pending"
+
+
+@pytest.mark.parametrize("answer", [
+    httpx.ConnectError("offline"), httpx.Response(400, json={"detail": "This code isn't valid."}),
+    httpx.Response(401, json={"detail": "Invalid or expired token"})])
+async def test_a_link_that_was_certainly_not_made_connects_nothing(store_owner, real_engine, answer):
+    with respx.mock(assert_all_called=False) as mock:
+        _cloud(mock)
+        mock.post(f"{_relay()}/shopify/link/redeem").mock(side_effect=answer if isinstance(answer, Exception) else [answer])
+        r = await store_owner.api.post("/connectors/shopify/link/redeem", json={"code": CODE}, headers=_h(store_owner.tok))
+    assert not r.is_success
+    assert await _config(real_engine, store_owner.cid) is None
 
 
 async def test_unlink_then_other_company_redeem_never_syncs_store_into_first_company(store_owner, real_engine):
