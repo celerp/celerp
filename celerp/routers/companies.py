@@ -2311,7 +2311,7 @@ async def list_modules(
     from pathlib import Path
     from celerp.modules.loader import (
         first_party_names, is_core_folded, is_first_party, is_running, load_errors,
-        loaded_modules, read_manifest_metadata,
+        loaded_modules, read_manifest_metadata, split_module_dirs,
     )
     from celerp.modules.meta import read_meta
     from celerp.modules.pack_admission import refusal as pack_refusal
@@ -2329,11 +2329,7 @@ async def list_modules(
         results: list[dict] = []
         seen: set[str] = set()
         lock_names = first_party_names()
-        for d_str in module_dir_raw.split(","):
-            d_str = d_str.strip()
-            if not d_str:
-                continue
-            d = Path(d_str)
+        for d in split_module_dirs(module_dir_raw):
             if not d.exists():
                 continue
             for pkg_path in sorted(d.iterdir()):

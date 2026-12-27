@@ -701,12 +701,10 @@ def resolve_install_order(names: list[str], module_dir: Path) -> list[str]:
     # Without these a third-party module's own depends_on is invisible, so the
     # dependency is never pre-enabled and the module silently fails to load after
     # restart (the loader skips it as "requires X, which is not enabled").
-    for _d in os.environ.get("MODULE_DIR", "").split(","):
-        _d = _d.strip()
-        if _d:
-            _p = Path(_d)
-            if _p not in _search_dirs:
-                _search_dirs.append(_p)
+    from celerp.modules.loader import split_module_dirs
+    for _d in split_module_dirs(os.environ.get("MODULE_DIR", "")):
+        if _d not in _search_dirs:
+            _search_dirs.append(_d)
 
     def _find_pkg(name: str) -> Path | None:
         for d in _search_dirs:

@@ -32,19 +32,13 @@ def _module_dirs() -> list[Path]:
     if pkg_root.is_dir():
         dirs.append(pkg_root)
 
+    from celerp.modules.loader import split_module_dirs
+
     # Trusted dirs from env (Electron seeding)
-    extra_raw = os.environ.get("CELERP_TRUSTED_MODULE_DIRS", "")
-    for p in extra_raw.split(","):
-        p = p.strip()
-        if p:
-            dirs.append(Path(p).resolve())
+    dirs.extend(p.resolve() for p in split_module_dirs(os.environ.get("CELERP_TRUSTED_MODULE_DIRS", "")))
 
     # MODULE_DIR (comma-separated, user/CI override)
-    raw = os.environ.get("MODULE_DIR", "")
-    for p in raw.split(","):
-        p = p.strip()
-        if p:
-            dirs.append(Path(p).resolve())
+    dirs.extend(p.resolve() for p in split_module_dirs(os.environ.get("MODULE_DIR", "")))
 
     return dirs
 

@@ -289,7 +289,7 @@ def _config_to_env(cfg: dict, root: Path | None = None) -> dict:
     # Tells the API a supervisor (`celerp start`) is there to carry out an update.
     env["CELERP_SUPERVISED"] = "1"
     # Module directories: a writable drop-in for imports FIRST (the importer
-    # installs into MODULE_DIR.split(",")[0]), then the read-only bundled
+    # installs into the first MODULE_DIR entry), then the read-only bundled
     # default (core) and premium (opt-in add-ons) trees. Keeping the writable
     # dir separate means a sideload never lands in default_modules/.
     from celerp.modules.loader import bundled_module_dirs, first_party_names, is_first_party, writable_module_dir
