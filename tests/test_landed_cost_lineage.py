@@ -189,8 +189,6 @@ _SPREADERS = {
     ("default_modules/celerp-docs/celerp_docs/consignment_buy.py", "_lot_costs"): "a consignment bill line's cost over the lots it buys",
     ("celerp/importers/adapters/odoo/book.py", "read_stock"): "an Odoo stock move's value over its move lines, and a valuation layer over the lots and locations holding the product",
     ("celerp/exchange/en16931.py", "_discount_shares"): "the one spread of an issued e-invoice's header discount: what the bases its lines' taxes take leave of it, over the VAT groups and then their lines",
-    ("default_modules/celerp-docs/celerp_docs/doc_money.py", "discounted_line_amounts"):
-        "a document's discount over its lines, by what each line comes to",
     ("default_modules/celerp-docs/celerp_docs/doc_money.py", "_stated_difference"):
         "the one place a document's stated VAT group tax is laid on the group's line and shipping taxes: the difference from their own rounded amounts, by base, keeping each its base's sign",
     ("celerp/exchange/en16931.py", "_taxed_part"):"an e-invoice amount over the part a tax's base fraction reaches and the rest",

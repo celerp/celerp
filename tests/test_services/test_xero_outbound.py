@@ -200,14 +200,16 @@ async def test_first_push_creates_and_links_the_invoice(relay, company):
 
 
 @pytest.mark.asyncio
-async def test_a_discounted_line_reaches_xero_at_what_it_charges(relay, company):
-    """2 at 50 less 10% charge 90: Xero reads the line total as quantity x price less DiscountRate."""
-    await _edit_doc(company, line_items=[{"description": "Service", "quantity": 2, "unit_price": 50,
-                                          "discount_pct": 10, "line_total": 90}])
+@pytest.mark.parametrize("currency, price, charged", [("USD", 50, 90), ("KWD", 1.13, 2.034)])
+async def test_a_discounted_line_reaches_xero_at_what_it_charges(relay, company, currency, price, charged):
+    """2 at 50 less 10% charge 90, and 2 at 1.13 dinars 2.034: Xero reads the line total as
+    quantity x price less DiscountRate."""
+    await _edit_doc(company, currency=currency, line_items=[
+        {"description": "Service", "quantity": 2, "unit_price": price, "discount_pct": 10, "line_total": charged}])
     with _Xero(put=[_created()]) as xero:
         assert (await _sync(company)).created == 1
     [line] = xero.put_bodies()[0]["LineItems"]
-    assert (line["Quantity"], line["UnitAmount"], line["DiscountRate"], line["LineAmount"]) == (2, 50, 10, 90)
+    assert (line["Quantity"], line["UnitAmount"], line["DiscountRate"], line["LineAmount"]) == (2, price, 10, charged)
 
 
 @pytest.mark.asyncio

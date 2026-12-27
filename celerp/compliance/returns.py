@@ -51,6 +51,7 @@ from celerp.services.company_settings import RETURNS_HELD
 from celerp.services.cash_basis import share_due_in
 from celerp.services.journal_accounts import BALANCE_SHEET_TYPES, chart_access
 from celerp.services.ledger_rows import journal_rows
+from celerp.services.line_taxes import amounts_holding_line_tax, discounted_line_amounts, line_has_tax, line_tax_definition
 from celerp.services.money import (money_net, money_value, money_total, allocate_pro_rata, doc_rate, require_line_amount, round_money, split_to_base,
                                    to_decimal, to_stored_float)
 from celerp.services.payments import VOIDED
@@ -438,8 +439,6 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
     or the header's where nothing else is taxed (document_money), is a tax with no code there, so
     it is listed to classify and never spread over the other lines' boxes."""
     from celerp.tax_regimes import doc_tax_lists, rate_tax
-    from celerp_docs.doc_money import (amounts_holding_line_tax, discounted_line_amounts, line_has_tax,
-                                       line_tax_definition)
 
     lines = [line for line in doc.get("line_items") or [] if isinstance(line, dict)]
     for line in lines:

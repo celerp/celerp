@@ -14,13 +14,15 @@ from decimal import Decimal
 from fastapi import HTTPException
 
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
+from celerp.services.line_taxes import (amounts_holding_line_tax, computable_tax, discounted_line_amounts, line_amount,
+                                        line_has_tax, line_tax_definition, tax_definition)
 from celerp.services.list_behavior import FINALIZED
-from celerp.services.money import Booked, allocate_pro_rata, booked_shares, discount_from_inputs, document_line_amount, figure_text, money_display, money_net, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
+from celerp.services.money import allocate_pro_rata, discount_from_inputs, figure_text, money_display, money_net, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
 from celerp.tax_regimes import (charged, doc_side, doc_tax_lists, doc_tax_rates, line_tax_unset, rate_tax, tax_entries, tax_text,
                                 unreadable_tax, withheld_on_document)
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
                                       INBOUND_DRAFT_REVERT_STATUSES)
-from celerp.localization.taxcodes import LineTaxSnapshot, combined_fraction
+from celerp.localization.taxcodes import LineTaxSnapshot
 from celerp_docs.taxes import compute_tax_amounts
 from celerp.accounting_roles import AccountRole as R, catalog_refusal
 
@@ -107,17 +109,6 @@ def refuse_unset_line_tax(lines, state: dict | None = None, numbers: list[int] |
                 detail = catalog_refusal("documents.err_line_tax_unset_receive" if receiving else "documents.err_line_tax_unset",
                                          line=number)
             raise HTTPException(status_code=422, detail=detail)
-
-
-def _definition(entry) -> LineTaxSnapshot | None:
-    """A stored tax entry as the tax definition its amount is computed from, or None when it is
-    not one (not a tax object, or a rate that is not a number)."""
-    if not isinstance(entry, dict):
-        return None
-    try:
-        return LineTaxSnapshot.model_validate({**entry, "amount": 0.0})
-    except ValueError:
-        return None
 
 
 # The snapshot fields a line tax copies from its code and version (line_tax); a write never sets them.
@@ -219,7 +210,7 @@ def build_line_taxes(doc: dict, lines: list, stored_lines: list, settings: dict)
                 raise unreadable_tax_refusal(tax_text(entry)) from None
             # The code gives a line below 0 (an allowance as its own line) a tax below 0 at a rate above it.
             # Only the line's sign is read, so no currency precision is needed (the default places).
-            sign = to_decimal(merged["amount"]) * to_decimal(ref["rate"]) * _line_amount(line, None)
+            sign = to_decimal(merged["amount"]) * to_decimal(ref["rate"]) * line_amount(line, None)
             if (any(field in sent and merged[field] != ref[field] for field in _FROM_CODE_FIELDS)
                     or ("inclusive" in sent and merged["inclusive"] != bool(doc.get("prices_include_tax")))
                     or sign < 0):
@@ -283,7 +274,7 @@ def main_supply_taxes(lines: list, currency: str | None) -> list[dict]:
     priced = [line for line in lines if isinstance(line, dict)]
     if not priced:
         return []
-    main = max(priced, key=lambda line: _line_amount(line, currency))
+    main = max(priced, key=lambda line: line_amount(line, currency))
     return [{"code_id": tax["code_id"]} for tax in tax_entries(main.get("taxes")) if tax.get("code_id")]
 
 
@@ -312,42 +303,18 @@ def build_doc_taxes(doc: dict, stored: dict | None, settings: dict) -> None:
     _build_charge_taxes(doc, "doc_taxes", doc.get("doc_taxes"), stored, settings)
 
 
-def computable_tax(entry) -> bool:
-    """Whether a stored tax entry is a tax a total can be computed from."""
-    return _definition(entry) is not None
-
-
 def _recompute_tax_applications(entries: list, base, currency: str, inclusive: bool = False):
     """Recompute stored tax definitions against a new base, never stale amounts; with
     *inclusive*, *base* already holds them (compute_tax_amounts). The entries were checked first
     (refuse_malformed_taxes). Returns the snapshots and what they charge (a self-assessed tax
     keeps its amount on the snapshot and charges nothing) and what they withhold on the document
     (withheld_on_document)."""
-    resolved = compute_tax_amounts([_definition(value) for value in entries],
+    resolved = compute_tax_amounts([tax_definition(value) for value in entries],
                                    to_stored_float(round_money(base, currency)), currency, inclusive=inclusive)
 
     def total(keep) -> Decimal:
         return money_total(item.amount for item in resolved if keep(item))
     return [item.model_dump() for item in resolved], total(charged), total(withheld_on_document)
-
-
-def line_tax_definition(line: dict) -> tuple[list[dict], Decimal]:
-    """What a line's tax is charged from, by the one rule every reader of it follows: its
-    ``taxes`` when they hold a tax a total can be computed from (computable_tax), else its
-    ``tax_rate``, as an older version and a CSV import store a line's tax. The list editor saves
-    the sum of the taxes' rates beside them, so that rate is never charged over them. Returns
-    (taxes, 0) or ([], rate); ([], 0) is a line with no tax, and a 0% tax is a tax."""
-    entries = [entry for entry in tax_entries(line.get("taxes")) if computable_tax(entry)]
-    if entries:
-        return entries, to_decimal(0)
-    return [], to_decimal(line.get("tax_rate", 0) or 0)
-
-
-def line_has_tax(line: dict) -> bool:
-    """Whether a line has a tax of its own (line_tax_definition), so a header rate is not
-    charged on it."""
-    entries, rate = line_tax_definition(line)
-    return bool(entries or rate)
 
 
 def line_tax_rate(line: dict) -> Decimal:
@@ -454,55 +421,6 @@ def build_written_taxes(doc: dict, settings: dict) -> None:
     build_doc_taxes(doc, None, settings)
 
 
-def _line_amount(line: dict, currency: str) -> Decimal:
-    """A line's amount (document_line_amount: its own total, else quantity times its price less
-    its discount_pct); a line with no price is 0."""
-    return document_line_amount(line, currency) or to_decimal(0)
-
-
-def discounted_line_amounts(lines: list, discount_amount, currency: str) -> list[Decimal]:
-    """Each line's amount less its share of the header discount ``discount_amount``: in proportion
-    to the lines' amounts and to the currency's smallest unit (booked_shares), so they add up
-    to the subtotal less the discount exactly. The one spread of the header discount over the lines (document_money; the
-    e-invoice states each VAT group's allowance from it); an entry that is no line is 0."""
-    amounts = [_line_amount(line, currency) if isinstance(line, dict) else to_decimal(0) for line in lines]
-    subtotal, discount = round_money(money_total(amounts), currency), to_decimal(discount_amount)
-    if subtotal <= 0 or not discount:
-        return amounts
-    return booked_shares([Booked(amount, 1) for amount in amounts], subtotal - discount, currency)
-
-
-def _fraction(entries: list) -> Decimal:
-    """What the stored tax *entries* add to a net of 1 (combined_fraction)."""
-    return combined_fraction(sorted((_definition(entry) for entry in entries), key=lambda tax: tax.order))
-
-
-def _line_fraction(line) -> Decimal:
-    """What a line's own tax adds to a net of 1 (line_tax_definition)."""
-    entries, rate = line_tax_definition(line) if isinstance(line, dict) else ([], to_decimal(0))
-    return _fraction(entries) + rate / 100
-
-
-def amounts_before_line_tax(lines: list, amounts: list[Decimal], doc_taxes: list) -> list[Decimal]:
-    """Each line's part of *amounts*, prices holding their taxes, without the line's own tax. What
-    the document's *doc_taxes* hold is the same share of every line's net, so it stays in."""
-    beside = 1 + _fraction(doc_taxes)
-    return [amount * beside / (beside + _line_fraction(line)) for line, amount in zip(lines, amounts, strict=True)]
-
-
-def amounts_holding_line_tax(lines: list, amounts: list[Decimal], doc_taxes: list) -> list[Decimal]:
-    """Each line's part of *amounts*, prices holding their taxes, that is its net and its own tax:
-    the document's *doc_taxes* are charged on the net too, beside the line's tax and never on it,
-    so the price is the net times one plus both (130 at 20% on the line and 10% on the document
-    is 100, 20 and 10)."""
-    on_document = _fraction(doc_taxes)
-    held = []
-    for line, amount in zip(lines, amounts, strict=True):
-        own = 1 + _line_fraction(line)
-        held.append(amount * own / (own + on_document) if on_document else amount)
-    return held
-
-
 def _has_rate(state: dict) -> bool:
     """Whether a document's tax comes from a rate: a line's ``taxes`` or ``tax_rate``, a
     document tax, a shipping tax or a header ``tax_rate``."""
@@ -551,7 +469,7 @@ def drawn_line_money(memo_line: dict, n, take_lines: list[dict], currency: str) 
     its share of that amount, rounded once. Units set as available never change the quantity,
     so later draws stay proportional.
     """
-    amount = _line_amount(memo_line, currency)
+    amount = line_amount(memo_line, currency)
     quantity = to_decimal(memo_line.get("quantity", 0) or 0)
     n = to_decimal(n)
     taken = sum((to_decimal(ln["quantity"]) for ln in take_lines), to_decimal(0))
@@ -618,7 +536,7 @@ def document_terms(state: dict, *, own_unrated_tax) -> dict:
     percentage of 0, which discounts nothing."""
     pct = state.get("discount_type") == "percentage" and to_decimal(state.get("discount", 0) or 0)
     taxes = tuple((d.code, to_decimal(d.rate), d.order, d.is_compound)
-                  for d in (_definition(e) for e in tax_entries(state.get("doc_taxes"))) if d is not None)
+                  for d in (tax_definition(e) for e in tax_entries(state.get("doc_taxes"))) if d is not None)
     return {"discount_pct": to_decimal(state.get("discount", 0) or 0) if pct else None,
             "doc_taxes": taxes,
             "tax_rate": to_decimal(state.get("tax_rate", 0) or 0),
@@ -787,7 +705,7 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
     owed is the total less it (amount_due)."""
     inclusive = bool(state.get("prices_include_tax"))
     subtotal = round_money(
-        money_total(_line_amount(line, currency) for line in lines if isinstance(line, dict)),
+        money_total(line_amount(line, currency) for line in lines if isinstance(line, dict)),
         currency,
     )
     discount = max(to_decimal(0), to_decimal(state.get("discount", 0) or 0))
@@ -878,6 +796,6 @@ def money_from_lines(data: dict, currency: str) -> dict:
     the money out from, so the figures given stand (figures_from_lines)."""
     if not figures_from_lines(data.get("line_items")):
         return dict(data)
-    lines = [{**line, "line_total": to_stored_float(_line_amount(line, currency), what="received.th_line_total")}
+    lines = [{**line, "line_total": to_stored_float(line_amount(line, currency), what="received.th_line_total")}
              for line in data.get("line_items") or [] if isinstance(line, dict)]
     return {**data, **document_money(data, lines, currency, keep_unrated_tax=True), "line_items": lines}

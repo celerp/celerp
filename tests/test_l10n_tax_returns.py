@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sys
 import uuid
 
 import pytest
@@ -794,6 +795,16 @@ async def test_return_boxes_hold_the_discounted_base_of_each_rate(client, sessio
     assert _box(ret, "31A") == vat
     assert _box(ret, "32A") == exempt
     assert ret["reconciliation"]["tax_output"] == {"boxes": vat[1], "excluded": 0.0, "settled": 0.0, "ledger": vat[1]}
+
+
+async def test_return_is_shown_while_documents_has_not_started(client, session, zz_modules, monkeypatch):
+    """The return of a company that used Documents is read from core: 1120 holding 12% less 10%."""
+    auth, c = await _ph(client, session)
+    await _issued(client, auth, "invoice", [line(1120.0, c["vat"])], day(), prices_include_tax=True,
+                  discount=10.0, discount_type="percentage")
+    monkeypatch.setitem(sys.modules, "celerp_docs.doc_money", None)
+    ret = await _return(client, auth, "2550Q", period("zzPH"))
+    assert _box(ret, "31A") == (900.0, 108.0)
 
 
 async def test_return_places_shipping_and_document_tax(client, session, zz_modules):

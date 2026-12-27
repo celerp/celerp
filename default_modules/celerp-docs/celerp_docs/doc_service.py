@@ -40,11 +40,11 @@ def _quickbooks_lines_net_of_tax(invoice: dict, lines: list[dict], total: float,
     """Take ``tax`` out of a QuickBooks invoice's ``lines`` when they hold it: tax-inclusive, and
     lines less discounts already come to ``total``. QuickBooks states no tax per line, so each
     keeps the untaxed share of the total; the shares add up to the lines' net exactly."""
-    from celerp.services.money import Booked, booked_shares, money_net
+    from celerp.services.money import Booked, booked_shares, document_line_amount, money_net
 
     discounts = money_total(to_decimal(line.get("Amount"), tolerant=True) or 0 for line in invoice.get("Line", [])
                             if line.get("DetailType") == "DiscountLineDetail")
-    parts = [*(to_decimal(line["line_total"]) for line in lines), -discounts]
+    parts = [*(document_line_amount(line, currency or "") for line in lines), -discounts]
     charged = money_total(parts)
     if not (tax and total) or invoice.get("GlobalTaxCalculation") != "TaxInclusive" or charged != to_decimal(total):
         return
@@ -323,6 +323,7 @@ def _invoice_for_push(entity_id: str, state: dict) -> dict:
         "ref_id": state.get("ref_id") or state.get("doc_number"),
         "line_items": state.get("line_items") or [],
         "total": state.get("total"),
+        "currency": state.get("currency"),
         "customer_name": state.get("customer_name"),
         "customer_external_id": state.get("customer_external_id"),
         "issued": (state.get("status") or "draft") not in UNISSUED_STATUSES,

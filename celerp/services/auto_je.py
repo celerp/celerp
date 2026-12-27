@@ -75,6 +75,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
+from celerp.services.line_taxes import amounts_before_line_tax
 from celerp.services.lot_origin import (
     booked_value, held_value, in_stock, is_stock_type, left_since_added, placed_automatically, recorded_not_placed,
     recorded_value, value_moved,
@@ -774,7 +775,6 @@ def _amounts_before_tax(doc: dict, amounts: list[_Dec], currency: str) -> list[_
     the amount itself on a document whose prices do not include tax."""
     if not doc.get("prices_include_tax"):
         return amounts
-    from celerp_docs.doc_money import amounts_before_line_tax
     untaxed = amounts_before_line_tax(doc.get("line_items") or [], amounts, tax_entries(doc.get("doc_taxes")))
     return [round_money(amount, currency) for amount in untaxed]
 
