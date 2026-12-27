@@ -25,13 +25,17 @@ def _is_image_mime(mime: str) -> bool:
     return mime.startswith("image/")
 
 
-def _already_pulled(files: list[dict], platform: str, remote: dict) -> bool:
+def _already_held(files: list[dict], platform: str, remote: dict, link: dict) -> bool:
     """Whether the item already holds this platform file from the same store: a held
     file whose stored id equals the image's id, or whose stored address equals the
-    image's address, so an image the store now names by another id is not pulled twice."""
+    image's address, so an image the store now names by another id is not pulled twice;
+    or a held file Celerp sent the store, which its ``link`` records under that id."""
     def same(held: dict, key: str) -> bool:
         return bool(remote.get(key)) and held.get(key) == remote[key]
 
+    sent = link.get("media_ids") or {}
+    if remote.get("id") and any(str(sent.get(f.get("id"))) == remote["id"] for f in files):
+        return True
     return any(
         held.get("store") == remote.get("store") and (same(held, "id") or same(held, "src"))
         for held in ((f.get("remote") or {}).get(platform) or {} for f in files)
@@ -188,6 +192,7 @@ async def download_and_emit_file(
     or storing failed, which a later pull tries again.
     """
     from celerp.connectors.base import first_sync_metadata
+    from celerp.connectors.product_links import external_link_for_state
     from celerp.services.field_fingerprints import fingerprint
 
     from celerp.models.projections import Projection
@@ -203,7 +208,7 @@ async def download_and_emit_file(
         return "present"
     existing_files: list[dict] = row.state.get("files") or []
     remote = {"id": str(remote_id) if remote_id not in (None, "") else None, "src": url, "store": store}
-    if _already_pulled(existing_files, platform, remote):
+    if _already_held(existing_files, platform, remote, external_link_for_state(row.state, platform)):
         return "present"
 
     try:

@@ -74,7 +74,7 @@ PINNED = {
     "celerp/connectors/execution.py": "113887465e1d2b1e",
     "celerp/connectors/first_sync.py": "3f86b4f979a357f2",
     "celerp/connectors/http.py": "850eff4aa5a6531d",
-    "celerp/connectors/images.py": "48c1cb01978e49f7",
+    "celerp/connectors/images.py": "6d81dc826b457b29",
     "celerp/connectors/outbound_queue.py": "3ae0e46e29e75fa8",
     "celerp/connectors/ownership.py": "72a87021af0716bf",
     "celerp/connectors/product_links.py": "3499dbe18705f85b",
