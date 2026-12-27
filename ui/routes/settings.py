@@ -2894,10 +2894,16 @@ def setup_routes(app):
         from ui.streaming import ClosingStreamingResponse
         token = _token(request)
         try:
-            stream, headers = await _api.export_backup(token)
+            stream, headers = await _api.export_backup(
+                token, cloud_files=request.query_params.get("cloud_files") != "false")
         except _api.APIError as exc:
-            from fasthtml.common import Div
-            return html_response(Div(str(exc.detail), cls="flash flash--error"))
+            way_on = (exc.data or {}).get("params") or {}
+            return await base_shell(
+                Div(error_flash(exc),
+                    Div(A(t("btn.back"), href="/settings/system-recovery", cls="btn btn--outline"),
+                        A(t(way_on["action"]), href=safe_url(way_on["href"]), cls="btn btn--secondary")
+                        if way_on.get("href") else None, cls="flex-row gap-sm")),
+                request=request)
         return ClosingStreamingResponse(
             stream,
             media_type=inert_media_type(headers.get("content-type")),

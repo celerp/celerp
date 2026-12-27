@@ -7,6 +7,7 @@ failed safety archive stops the restore until the owner explicitly continues wit
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import html
 import io
@@ -240,7 +241,7 @@ class _Recovery:
     def fail_safety(self, message: str = "No space left on device") -> None:
         from celerp.services import backup_export
 
-        async def _fail():
+        async def _fail(**_):
             raise RuntimeError(message)
 
         self.mp.setattr(backup_export, "export_full", _fail)
@@ -523,7 +524,7 @@ async def test_recovery_writes_local_safety_archive_before_pg_restore(rec, tmp_p
     assert saved["attachments/old.pdf"] == b"DEST-ATTACHMENT"
 
     # An export that does not validate is no safety archive: nothing is restored.
-    async def _corrupt():
+    async def _corrupt(**_):
         bad = tmp_path / "corrupt.celerp-backup"
         bad.write_bytes(b"not an archive")
         return bad
@@ -935,37 +936,92 @@ async def test_streamed_export_round_trips_through_recovery(tmp_path, monkeypatc
     assert attachment.read_bytes() == body
 
 
-async def test_attachments_kept_in_s3_open_after_a_restore_without_that_storage(
-        tmp_path, monkeypatch, code_config, real_engine):
-    """A backup made where attachments are kept in S3 storage is restored on a computer that
-    has no such storage: the records lead to the restored files, and nothing else changes."""
+async def _s3_company(rec, monkeypatch, real_engine):
+    """A company with one attachment in S3 storage and one on this computer. Returns (its id,
+    its settings, the bucket)."""
     from sqlalchemy import text
 
+    from test_services.test_backup_repo import _Bucket
+    cid = await company(real_engine, await owner(real_engine), "Alpha Trading", "alpha")
+    settings = {"logo": f"https://s3.example.test/files/attachments/{cid}/scan.pdf",
+                "older": f"/static/attachments/{cid}/older.pdf",
+                "site": "https://s3.example.test/other/scan.pdf", "note": "50% 'ok'"}
+    async with real_engine.begin() as conn:
+        await conn.execute(text("UPDATE companies SET settings = CAST(:s AS json)"), {"s": json.dumps(settings)})
+    older = rec.data / "static" / "attachments" / str(cid) / "older.pdf"
+    older.parent.mkdir(parents=True)
+    older.write_bytes(b"OLDER-BYTES")
+    return cid, settings, _Bucket(monkeypatch, {f"attachments/{cid}/scan.pdf": b"PDF-BYTES"})
+
+
+async def _restored_settings(real_engine) -> dict:
+    from sqlalchemy import text
+    async with real_engine.connect() as conn:
+        return (await conn.execute(text("SELECT settings FROM companies"))).scalar_one()
+
+
+async def test_attachments_kept_in_s3_open_after_a_restore_without_that_storage(
+        tmp_path, monkeypatch, code_config, real_engine):
+    """A backup downloaded where attachments are kept in S3 storage is restored on a computer that
+    has no such storage: the records lead to the restored files, and nothing else changes."""
     from celerp.services import attachments, backup_export, backup_import
     _set_enabled(["celerp-inventory"])
     rec = _Recovery(tmp_path, monkeypatch, real_database=True)
-    cloud = "https://s3.example.test/files/attachments/"
-    cid = await company(real_engine, await owner(real_engine), "Alpha Trading", "alpha")
-    settings = {"logo": f"{cloud}{cid}/scan.pdf", "site": "https://s3.example.test/other/scan.pdf", "note": "50% 'ok'"}
-    async with real_engine.begin() as conn:
-        await conn.execute(text("UPDATE companies SET settings = CAST(:s AS json)"), {"s": json.dumps(settings)})
-    stored = rec.data / "static" / "attachments" / str(cid) / "scan.pdf"
-    stored.parent.mkdir(parents=True)
-    stored.write_bytes(b"PDF-BYTES")
-    meta = {**await backup_export.archive_meta(), "cloud_attachments_url": cloud}
-    monkeypatch.setattr(backup_export, "archive_meta", AsyncMock(return_value=meta))
+    cid, settings, _ = await _s3_company(rec, monkeypatch, real_engine)
     source = await backup_export.export_full()
     try:
-        stored.unlink()
+        shutil.rmtree(rec.data / "static")
+        monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
         result = await backup_import.run_recovery(source)
     finally:
         source.unlink(missing_ok=True)
 
     assert result.ok is True, result.error
-    async with real_engine.connect() as conn:
-        restored = (await conn.execute(text("SELECT settings FROM companies"))).scalar_one()
+    assert result.warnings == []
+    restored = await _restored_settings(real_engine)
     assert {k: restored[k] for k in ("site", "note")} == {k: settings[k] for k in ("site", "note")}
     assert await attachments.read_company_file(cid, restored["logo"], 100) == b"PDF-BYTES"
+    assert await attachments.read_company_file(cid, restored["older"], 100) == b"OLDER-BYTES"
+
+
+@pytest.mark.parametrize("failure, reason", [
+    (ConnectionError("storage is away"), "error.backup_cloud_files_unreadable"),
+    (OSError(errno.ENOSPC, "No space"), "error.backup_disk_full")])
+async def test_a_backup_without_its_s3_attachments_is_downloaded_and_says_so(
+        real_client, tmp_path, monkeypatch, code_config, real_engine, failure, reason):
+    """When the attachments in S3 storage cannot be copied the answer says why and links to the
+    download without them; its name says they are missing, and restoring it says so too. Their records keep the storage's address."""
+    from sqlalchemy import text
+
+    from celerp.services import attachments, backup_import
+    _set_enabled(["celerp-inventory"])
+    rec = _Recovery(tmp_path, monkeypatch, real_database=True)
+    cid, settings, bucket = await _s3_company(rec, monkeypatch, real_engine)
+
+    def _fails():
+        raise failure
+
+    bucket.on_list = _fails
+    async with real_engine.connect() as conn:
+        user = (await conn.execute(text("SELECT id FROM users"))).scalar_one()
+    tok = await token(real_engine, user, cid)
+    r = await real_client.get("/backup/export", headers=auth(tok))
+    refusal = r.json()["detail"]
+    assert (r.status_code, refusal["message_key"]) == (422, reason)
+    assert refusal["params"]["action"] == "backup.download_without_s3"
+    r = await real_client.get(refusal["params"]["href"], headers=auth(tok))
+    assert r.status_code == 200, r.text
+    assert r.headers["content-disposition"].endswith('-without-s3-attachments.celerp-backup"')
+
+    source = tmp_path / "downloaded.celerp-backup"
+    source.write_bytes(r.content)
+    monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
+    result = await backup_import.run_recovery(source)
+    assert result.ok is True, result.error
+    assert result.warnings == [t("backup.s3_attachments_missing", "en")]
+    restored = await _restored_settings(real_engine)
+    assert restored["logo"] == settings["logo"]
+    assert await attachments.read_company_file(cid, restored["older"], 100) == b"OLDER-BYTES"
 
 
 async def _recovery_of_a_real_dump(tmp_path, monkeypatch, real_engine, history: str | None):

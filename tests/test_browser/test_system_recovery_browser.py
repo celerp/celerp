@@ -84,7 +84,7 @@ def recovery(page, ui_server, tmp_path, monkeypatch):
     dump = (tmp_path / "database.dump").read_bytes()
     _rename_companies(url, _RENAMED)
 
-    async def _no_export():
+    async def _no_export(**_):
         raise RuntimeError("No space left on device")
 
     async def _keep_sessions(session):

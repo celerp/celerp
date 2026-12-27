@@ -3439,6 +3439,8 @@
   "error.stripe_disconnect_failed": "Celerp no pudo comunicarse con Stripe para desconectar su cuenta. Revise su conexión a internet y vuelva a intentarlo en unos minutos.",
   "error.restore_disconnect_failed": "Celerp todavía no pudo desconectar {names}. Seguirá intentándolo mientras Celerp esté abierto y conectado a internet. También puede desconectarlo desde el sitio web de ese servicio.",
   "error.backup_cloud_files_unreadable": "Celerp no pudo copiar los archivos adjuntos guardados en su almacenamiento S3, por lo que no se hizo ninguna copia de seguridad. Revise la configuración de almacenamiento y su conexión a internet, y vuelva a intentarlo.",
+  "backup.download_without_s3": "Descargar sin estos archivos adjuntos",
+  "backup.s3_attachments_missing": "Esta copia de seguridad no incluye los archivos adjuntos que estaban guardados en el almacenamiento S3. Solo se abren si este Celerp usa el mismo almacenamiento.",
   "error.connector_not_here": "{service} no está conectado a la empresa que está usando. Cambie a la empresa correcta o conéctelo desde Acceso remoto.",
   "error.connector_sync_running_company": "Hay una sincronización con {service} en curso para esta empresa. Cancélala en la página Conectores o vuelve a intentarlo cuando termine.",
   "error.connector_changed_while_disconnecting": "La conexión cambió mientras se estaba desconectando. Seleccione Reintentar.",

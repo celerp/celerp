@@ -1851,6 +1851,8 @@
   "error.stripe_disconnect_failed": "Celerp መለያዎን ለማቋረጥ Stripeን ማግኘት አልቻለም። የኢንተርኔት ግንኙነትዎን ያረጋግጡና ከጥቂት ደቂቃዎች በኋላ እንደገና ይሞክሩ።",
   "error.restore_disconnect_failed": "Celerp {names}ን እስካሁን ማቋረጥ አልቻለም። Celerp ክፍት ሆኖ ከኢንተርኔት ጋር እስከተገናኘ ድረስ መሞከሩን ይቀጥላል። ከአገልግሎቱ የራሱ ድር ጣቢያም ማቋረጥ ይችላሉ።",
   "error.backup_cloud_files_unreadable": "Celerp በS3 ማከማቻዎ ውስጥ የተቀመጡትን አባሪዎች መቅዳት አልቻለም፣ ስለዚህ ምትኬ አልተሠራም። የማከማቻ ቅንብሮችንና የኢንተርኔት ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።",
+  "backup.download_without_s3": "ያለ እነዚህ አባሪዎች አውርድ",
+  "backup.s3_attachments_missing": "ይህ ምትኬ በS3 ማከማቻ ውስጥ የነበሩትን አባሪዎች አይዝም። የሚከፈቱት ይህ Celerp ያንኑ ማከማቻ የሚጠቀም ከሆነ ብቻ ነው።",
   "error.connector_not_here": "{service} አሁን ከሚጠቀሙበት ኩባንያ ጋር አልተገናኘም። ወደ ትክክለኛው ኩባንያ ይቀይሩ ወይም በርቀት መዳረሻ ያገናኙት።",
   "error.connector_sync_running_company": "ለዚህ ኩባንያ ከ{service} ጋር ማመሳሰል እየሄደ ነው። በአገናኞች ገጽ ላይ ይሰርዙት፣ ወይም ሲያልቅ እንደገና ይሞክሩ።",
   "error.connector_changed_while_disconnecting": "ግንኙነቱ እየተቋረጠ ሳለ ተቀይሯል። እንደገና ሞክር ይምረጡ።",

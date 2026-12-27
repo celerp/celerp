@@ -3440,6 +3440,8 @@
   "error.stripe_disconnect_failed": "Celerp konnte Stripe nicht erreichen, um Ihr Konto zu trennen. Prüfen Sie Ihre Internetverbindung und versuchen Sie es in ein paar Minuten erneut.",
   "error.restore_disconnect_failed": "Celerp konnte {names} noch nicht trennen. Celerp versucht es weiter, solange es geöffnet und mit dem Internet verbunden ist. Sie können die Verbindung auch auf der Website des jeweiligen Dienstes trennen.",
   "error.backup_cloud_files_unreadable": "Celerp konnte die Anhänge in Ihrem S3-Speicher nicht kopieren, daher wurde keine Sicherung erstellt. Prüfen Sie die Speichereinstellungen und Ihre Internetverbindung und versuchen Sie es dann erneut.",
+  "backup.download_without_s3": "Ohne diese Anhänge herunterladen",
+  "backup.s3_attachments_missing": "Diese Sicherung enthält die Anhänge nicht, die im S3-Speicher lagen. Sie lassen sich nur öffnen, wenn dieses Celerp denselben Speicher verwendet.",
   "error.connector_not_here": "{service} ist nicht mit dem aktuell verwendeten Unternehmen verbunden. Wechseln Sie zum richtigen Unternehmen oder verbinden Sie den Dienst unter Fernzugriff.",
   "error.connector_sync_running_company": "Für dieses Unternehmen läuft eine Synchronisierung mit {service}. Brechen Sie sie auf der Seite Konnektoren ab oder versuchen Sie es erneut, wenn sie beendet ist.",
   "error.connector_changed_while_disconnecting": "Die Verbindung hat sich geändert, während sie getrennt wurde. Wählen Sie „Erneut versuchen“.",

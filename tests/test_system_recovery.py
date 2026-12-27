@@ -514,7 +514,7 @@ async def test_system_recovery_warns_when_no_safety_point_can_be_made(real_engin
     monkeypatch.setattr(backup_import, "make_safety_archive", make_safety_archive)
     monkeypatch.setattr(settings, "backup_encryption_key", None)
 
-    async def _no_export():
+    async def _no_export(**_):
         raise RuntimeError("pg_dump not found in PATH")
 
     monkeypatch.setattr(backup_export, "export_full", _no_export)

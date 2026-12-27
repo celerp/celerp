@@ -594,20 +594,29 @@ def get_backend() -> StorageBackend:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+def files_in_cloud() -> bool:
+    """Whether new files are kept in cloud storage."""
+    return isinstance(get_backend(), S3Backend)
+
+
+class CloudFilesUnreadable(RuntimeError):
+    """The files kept in cloud storage could not be copied for a backup."""
+
+
 async def copy_cloud_files(dest: Path) -> str | None:
     """Copy the files kept in cloud storage that *dest* does not hold yet, for a backup.
     Returns the start of the URLs records keep for them (restored files are local:
     ``LOCAL_URL_PREFIX``), or None when files are only stored locally."""
-    backend = get_backend()
-    if not isinstance(backend, S3Backend):
+    if not files_in_cloud():
         return None
+    backend = get_backend()
     try:
         await backend.copy_missing(dest)
     except Exception as exc:
         if getattr(exc, "errno", None) == errno.ENOSPC:
             raise
         logger.warning("Files in cloud storage could not be copied for the backup", exc_info=True)
-        raise RuntimeError(t("error.backup_cloud_files_unreadable")) from exc
+        raise CloudFilesUnreadable(t("error.backup_cloud_files_unreadable")) from exc
     return backend._public_url("attachments/")
 
 

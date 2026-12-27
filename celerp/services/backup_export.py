@@ -3,8 +3,8 @@
 
 """Export a full local backup as .celerp-backup (unencrypted tar.gz).
 
-``export_full()`` bundles a local pg_dump + the restore-owned file roots + meta.json. Cloud snapshots
-are rebuilt into the same format by ``backup_repo.reassemble_snapshot``.
+``export_full()`` bundles a local pg_dump + the restore-owned file roots + the attachments kept in
+cloud storage + meta.json. Cloud snapshots are rebuilt into the same format by ``backup_repo.reassemble_snapshot``.
 """
 
 from __future__ import annotations
@@ -83,22 +83,29 @@ def restore_roots() -> dict[str, Path]:
     }
 
 
-async def export_full() -> Path:
+async def export_full(*, cloud_files: bool = True) -> Path:
     """Export pg_dump + all restore-owned files + meta.json as .celerp-backup.
 
-    Works without Cloud subscription - pure local operation.
+    Works without Cloud subscription. Attachments kept in cloud storage are copied into the
+    file; CloudFilesUnreadable when they cannot be. With ``cloud_files=False`` they stay out
+    and meta.json records it, so a restore says they are missing.
     Returns path to temp file.
     """
     import asyncio
 
     from celerp.config import settings
-    from celerp.services import backup
+    from celerp.services import attachments, backup
 
-    with tempfile.TemporaryDirectory() as work:
+    with backup.disk_full_as_error(), tempfile.TemporaryDirectory() as work:
         dump = Path(work) / "database.dump"
         await asyncio.to_thread(backup.dump_database, settings.database_url, dump)
         meta = await archive_meta()
-        return await asyncio.to_thread(_build_archive, dump, list(restore_roots().values()), meta)
+        copied = Path(work) / "attachments"
+        if cloud_files:
+            meta["cloud_attachments_url"] = await attachments.copy_cloud_files(copied)
+        else:
+            meta["cloud_attachments_missing"] = attachments.files_in_cloud()
+        return await asyncio.to_thread(_build_archive, dump, [*restore_roots().values(), copied], meta)
 
 
 async def archive_meta() -> dict:

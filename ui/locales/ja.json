@@ -3439,6 +3439,8 @@
   "error.stripe_disconnect_failed": "Celerp がアカウントの接続を解除するために Stripe に接続できませんでした。インターネット接続を確認し、数分後にもう一度お試しください。",
   "error.restore_disconnect_failed": "Celerp はまだ {names} の接続を解除できていません。Celerp が開いていてインターネットに接続されている間は、解除を試み続けます。そのサービス自体のウェブサイトで接続を解除することもできます。",
   "error.backup_cloud_files_unreadable": "Celerp が S3 ストレージに保存されている添付ファイルをコピーできなかったため、バックアップは作成されませんでした。ストレージの設定とインターネット接続を確認してから、もう一度お試しください。",
+  "backup.download_without_s3": "これらの添付ファイルなしでダウンロード",
+  "backup.s3_attachments_missing": "このバックアップには、S3 ストレージに保存されていた添付ファイルが含まれていません。この Celerp が同じストレージを使用している場合にのみ開けます。",
   "error.connector_not_here": "{service} は現在使用中の会社に接続されていません。正しい会社に切り替えるか、「リモートアクセス」で接続してください。",
   "error.connector_sync_running_company": "この会社では {service} との同期が実行中です。コネクタページで取り消すか、終了してからもう一度お試しください。",
   "error.connector_changed_while_disconnecting": "接続の解除中に接続が変わりました。「再試行」を選んでください。",

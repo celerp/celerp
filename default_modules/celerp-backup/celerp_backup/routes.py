@@ -254,15 +254,24 @@ async def restore_backup(backup_id: str, session: AsyncSession = Depends(get_ses
 
 
 @router.get("/export", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/backup/export"}, summary="Download a full local backup of this installation as a backup file.")
-async def export_local() -> FileResponse:
-    """Export full local backup as .celerp-backup download."""
+async def export_local(cloud_files: bool = True) -> FileResponse:
+    """Export full local backup as .celerp-backup download. When the attachments kept in cloud
+    storage cannot be copied, or do not fit on the disk, the answer says so and links to the
+    download without them (``cloud_files=false``), whose name and contents record it."""
+    from celerp.accounting_roles import refused
+    from celerp.services.attachments import CloudFilesUnreadable, files_in_cloud
     from celerp.services.backup import BackupFailed
     from celerp.services.backup_export import export_full
+    without = not cloud_files and files_in_cloud()
     try:
-        path = await export_full()
-    except BackupFailed as exc:
-        raise HTTPException(status_code=422, detail=refusal_detail(exc))
-    return _archive_download(path, f"{datetime.now():%Y-%m-%d-%H%M}")
+        path = await export_full(cloud_files=cloud_files)
+    except (CloudFilesUnreadable, BackupFailed) as exc:
+        reason = refusal_detail(exc)
+        key = getattr(reason, "key", None)
+        if cloud_files and files_in_cloud() and key in ("error.backup_cloud_files_unreadable", "error.backup_disk_full"):
+            raise refused(422, key, href="/backup/export?cloud_files=false", action="backup.download_without_s3")
+        raise HTTPException(status_code=422, detail=reason)
+    return _archive_download(path, f"{datetime.now():%Y-%m-%d-%H%M}" + ("-without-s3-attachments" if without else ""))
 
 
 def _archive_download(path: Path, label: str) -> FileResponse:

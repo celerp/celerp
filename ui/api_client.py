@@ -2981,7 +2981,7 @@ async def update_mfg_settings(token: str, mfg: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 async def _stream_get(token: str, path: str, *, params: dict | None = None,
-                      timeout_message: str):
+                      timeout_message: str, first_byte_timeout: float = 300.0):
     """GET a streaming endpoint on the BULK transport, body streamed not buffered.
     Returns (chunk_iterator, headers).
 
@@ -2996,7 +2996,7 @@ async def _stream_get(token: str, path: str, *, params: dict | None = None,
     shows a real download progress bar. PoolTimeout (bulk pool saturated -> 503
     retryable) is caught before TimeoutException (slow upstream -> 504), the same
     order the shared error mapping uses, because PoolTimeout subclasses it."""
-    client = _local_client(token, timeout=httpx.Timeout(300.0, connect=10.0), bulk=True)
+    client = _local_client(token, timeout=httpx.Timeout(first_byte_timeout, connect=10.0), bulk=True)
     try:
         resp = await client.send(client.build_request("GET", path, params=params or {}), stream=True)
     except httpx.PoolTimeout as exc:
@@ -4588,7 +4588,7 @@ async def trigger_backup(token: str) -> None:
         _raise(await c.post("/backup/trigger"))
 
 
-async def export_backup(token: str, backup_id: str | None = None):
+async def export_backup(token: str, backup_id: str | None = None, *, cloud_files: bool = True):
     """GET /backup/export[/{backup_id}], streamed on the bulk transport.
     Returns (chunk_iterator, headers).
 
@@ -4596,13 +4596,14 @@ async def export_backup(token: str, backup_id: str | None = None):
     cloud snapshot the server reassembles on the fly. Either archive can be many GB
     (DB dump + attachments), so it rides the shared streaming helper on the bulk
     pool: it is never buffered in memory and never holds an interactive connection
-    slot. The server builds the archive before the first byte, so the helper's read
-    timeout is generous; once bytes flow, each chunk just needs to arrive within it.
+    slot. The server builds the archive before the first byte, copying every attachment
+    kept in cloud storage into it, so it may take up to an hour; once bytes flow, each chunk
+    just needs to arrive within it. ``cloud_files=False`` leaves those attachments out.
     """
     url = f"/backup/export/{backup_id}" if backup_id else "/backup/export"
     return await _stream_get(
-        token, url,
-        timeout_message=t("api.backup_timed_out"))
+        token, url, params=None if cloud_files else {"cloud_files": "false"},
+        timeout_message=t("api.backup_timed_out"), first_byte_timeout=3600.0)
 
 
 async def disconnect_relay(token: str) -> dict:

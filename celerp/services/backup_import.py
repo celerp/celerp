@@ -69,6 +69,8 @@ class ImportMeta:
     # The start of the URLs recorded for attachments that were kept in cloud storage and
     # are among the backup's files; None when there were none.
     cloud_attachments_url: str | None = None
+    # Attachments were kept in cloud storage and are not among the backup's files.
+    cloud_attachments_missing: bool = False
 
 
 def _pg_major(version_text: str | None) -> int | None:
@@ -142,6 +144,7 @@ def validate_archive(path: Path) -> ImportMeta:
         created_at=meta_data.get("created_at", "unknown"),
         enabled_modules=modules,
         cloud_attachments_url=meta_data.get("cloud_attachments_url"),
+        cloud_attachments_missing=bool(meta_data.get("cloud_attachments_missing")),
     )
 
     # PostgreSQL forward-compatibility: pg_restore cannot read a backup made by a NEWER
@@ -515,7 +518,9 @@ async def make_safety_archive() -> SafetyResult:
 
     partial: Path | None = None
     try:
-        exported = await backup_export.export_full()
+        # Files in cloud storage stay where they are: a restore does not touch them, and copying
+        # them all would hold everyone's writes for as long as that takes.
+        exported = await backup_export.export_full(cloud_files=False)
         try:
             await asyncio.to_thread(validate_archive, exported)
             safety_dir = settings.data_dir / RECOVERY_SAFETY_DIR
@@ -623,6 +628,10 @@ def _missing_module_warnings(modules: list[str]) -> list[str]:
     log.warning("Recovery enabled %d modules that are not installed on this server: %s",
                 len(missing), missing)
     return [missing_modules_sentence(missing)]
+
+
+def _missing_attachment_warnings(meta: ImportMeta) -> list[str]:
+    return [t("backup.s3_attachments_missing")] if meta.cloud_attachments_missing else []
 
 
 def _write_restore_notice(warnings: list[str], safety_archive: str | None,
@@ -1040,7 +1049,7 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     return modules, _apply_modules(modules)
 
 
-async def _replace_from(target: Path) -> None:
+async def _replace_from(target: Path) -> ImportMeta:
     """Replace the installation with the archive *target*, then clear the marker."""
     import asyncio
     prepared = await prepare_recovery(target)
@@ -1049,6 +1058,7 @@ async def _replace_from(target: Path) -> None:
     finally:
         await asyncio.to_thread(_remove_staging, prepared.root)
     _mark_recovery_finished()
+    return prepared.meta
 
 
 async def finish_incomplete_recovery() -> None:
@@ -1066,14 +1076,14 @@ async def finish_incomplete_recovery() -> None:
         target = Path(marker["target"])
         _refuse_newer_archive(marker.get("celerp_version"))
         async with _recovery_locks():
-            await _replace_from(target)
+            meta = await _replace_from(target)
         log.info("Unfinished System Recovery completed from %s", target)
-        _report_finished_at_start(target)
+        _report_finished_at_start(target, meta)
     except Exception:
         log.exception("Unfinished System Recovery could not be completed; Celerp stays unavailable")
 
 
-def _report_finished_at_start(target: Path) -> None:
+def _report_finished_at_start(target: Path, meta: ImportMeta) -> None:
     """Keep, as the outcome of a recovery that failed or was cut off by a stop, what
     the start that just resolved it did: put the installation back, or finish
     restoring the backup."""
@@ -1086,6 +1096,7 @@ def _report_finished_at_start(target: Path) -> None:
         message = (f"System Recovery did not complete: {detail}. Celerp finished restoring the "
                    "backup when Celerp started again; connections to other services must be "
                    "connected again and everyone must sign in again.")
+        message = " ".join([message, *_missing_attachment_warnings(meta)])
     else:
         message = _commit_failure(detail, str(target), restored=True)
     message = " ".join([message, *_outstanding_warnings()])
@@ -1137,7 +1148,8 @@ async def commit_recovery(prepared: PreparedRecovery, safety_archive: Path | Non
         # and the reconciliation at start and every few minutes keeps trying.
         from celerp.services.payments import reconcile_payments
         await reconcile_payments()
-        warnings = _missing_module_warnings(modules) + _outstanding_warnings()
+        warnings = (_missing_attachment_warnings(prepared.meta) + _missing_module_warnings(modules)
+                    + _outstanding_warnings())
         _write_restore_notice(warnings, safety, restart_scheduled)
         return BackupResult(ok=True, size_bytes=prepared.files[_STAGED_DUMP], warnings=warnings,
                             restart_scheduled=restart_scheduled, safety_archive=safety)

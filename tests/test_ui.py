@@ -18641,7 +18641,7 @@ class TestBackupRoutes:
         test_token = make_test_token(role="owner")
         captured = {}
 
-        async def fake_export(token: str):
+        async def fake_export(token: str, **_):
             captured["token"] = token
 
             async def _stream():
@@ -18661,6 +18661,32 @@ class TestBackupRoutes:
         assert captured.get("token") == test_token, (
             f"export_backup not called with cookie token. Captured: {captured}"
         )
+
+    @pytest.mark.asyncio
+    async def test_backup_export_offers_the_download_without_s3_attachments(self, ui_client):
+        """Attachments that cannot be copied from S3: the page says so and links to the
+        download without them, which asks for exactly that."""
+        import ui.api_client as _api
+        from celerp.accounting_roles import catalog_refusal
+        from ui.i18n import t
+        asked = []
+
+        async def fake_export(token: str, **kwargs):
+            asked.append(kwargs)
+            detail = catalog_refusal("error.backup_cloud_files_unreadable", href="/backup/export?cloud_files=false",
+                                     action="backup.download_without_s3")
+            raise _api._api_error(422, {"detail": detail}, "")
+
+        with patch.object(_api, "export_backup", fake_export):
+            async with ui_client as c:
+                c.cookies.update({"celerp_token": make_test_token(role="owner")})
+                r = await c.get("/backup/export")
+                await c.get("/backup/export?cloud_files=false")
+
+        assert t("backup.download_without_s3", "en") in r.text
+        assert 'href="/backup/export?cloud_files=false"' in r.text
+        assert "attachments kept in your S3 storage" in r.text
+        assert [k["cloud_files"] for k in asked] == [True, False]
 
     @pytest.mark.asyncio
     async def test_backup_import_relays_failure_not_false_success(self, ui_client):
@@ -19503,7 +19529,7 @@ async def test_backup_export_streams_with_progress_headers(ui_client):
         for ch in chunks:
             yield ch
 
-    async def _fake_export(token):
+    async def _fake_export(token, **_):
         return _fake_stream(), {
             "content-length": str(total),
             "content-disposition": "attachment; filename=backup.celerp-backup",
