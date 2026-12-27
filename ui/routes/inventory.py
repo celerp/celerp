@@ -7464,16 +7464,19 @@ def _production_block(entity_id: str, item: dict, hub: dict, cur: str,
         if status == "planned":
             opts.append(Option(t("btn.start"), value="start"))
         if status == "in_progress":
-            opts += [Option(t("inventory.wo_complete"), value="complete"), Option(t("inventory.wo_hold"), value="hold")]
+            opts += [Option(t("inventory.wo_complete"), value="complete", data_confirm=t("inventory.wo_confirm_complete")),
+                     Option(t("inventory.wo_hold"), value="hold")]
         if status == "on_hold":
             opts.append(Option(t("btn.resume"), value="resume"))
         if status not in ("completed", "cancelled"):
             # Each step of a run can be taken back: its receipts, then the materials it holds.
-            opts += [Option(t("inventory.wo_undo_receipt", lot=r.get("sku") or r.get("lot_item_id")),
-                            value=f"undo:{r.get('lot_item_id')}") for r in run.get("receipts") or []]
+            for r in run.get("receipts") or []:
+                lot = r.get("sku") or r.get("lot_item_id")
+                opts.append(Option(t("inventory.wo_undo_receipt", lot=lot), value=f"undo:{r.get('lot_item_id')}",
+                                   data_confirm=t("inventory.wo_confirm_undo_receipt", lot=lot)))
             if any(float(i.get("issued_qty") or 0) > 0 for i in run.get("inputs") or []):
-                opts.append(Option(t("inventory.wo_return"), value="return"))
-            opts.append(Option(t("btn.cancel"), value="cancel"))
+                opts.append(Option(t("inventory.wo_return"), value="return", data_confirm=t("inventory.wo_confirm_return")))
+            opts.append(Option(t("btn.cancel"), value="cancel", data_confirm=t("inventory.wo_confirm_cancel")))
         if status == "completed":
             opts.append(Option(t("btn.reopen"), value="reopen"))
         if len(opts) == 1:  # a cancelled run - no further actions

@@ -38,6 +38,13 @@ def test_an_open_run_offers_to_undo_each_receipt_and_return_its_materials():
     assert "Undo receipt: RING-L1" in html and "Return materials" in html
 
 
+def test_the_steps_that_move_stock_or_end_the_run_ask_first():
+    html = to_xml(_production_block("item:ring", {}, {"runs": [{"id": "mfg:1", "status": "in_progress",
+                                                               "inputs": ISSUED, "receipts": [LOT]}]}, "$"))
+    asks = {o.split('"')[0]: "data-confirm=" in o.split(">")[0] for o in html.split('<option value="')[1:]}
+    assert asks == {"": False, "complete": True, "hold": False, "undo:item:lot1": True, "return": True, "cancel": True}
+
+
 def test_a_run_holding_nothing_offers_no_undo():
     assert _options({"status": "planned", "inputs": [{**ISSUED[0], "issued_qty": 0.0}]}) == ["", "start", "cancel"]
     assert _options({"status": "on_hold", "inputs": ISSUED}) == ["", "resume", "return", "cancel"]

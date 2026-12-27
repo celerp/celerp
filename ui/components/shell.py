@@ -305,10 +305,19 @@ function celerpConfirm(question) {
     actions.lastChild.focus();
   });
 }
+function _restoreSelect(select) {
+  Array.prototype.forEach.call(select.options, function(o) { o.selected = o.defaultSelected; });
+}
+// A dropdown that runs what is picked asks the picked option's own question (data-confirm).
 document.addEventListener('htmx:confirm', function(e) {
-  if (!e.detail.question || e.defaultPrevented) return;
+  var elt = e.detail.elt, picked = elt.tagName === 'SELECT' && elt.selectedOptions[0];
+  var question = e.detail.question || (picked && picked.dataset.confirm);
+  if (!question || e.defaultPrevented) return;
   e.preventDefault();
-  celerpConfirm(e.detail.question).then(function(yes) { if (yes) e.detail.issueRequest(true); });
+  celerpConfirm(question).then(function(yes) {
+    if (yes) e.detail.issueRequest(true);
+    else if (picked) _restoreSelect(elt);
+  });
 });
 function celerpToast(message, type, persist, action) {
   var container = document.getElementById('toast-container');
@@ -370,7 +379,7 @@ document.addEventListener('htmx:afterRequest', function(e) {
       // A refused change made in an always-open control shows the saved value again
       var elt = e.detail.elt;
       if (elt && elt.tagName === 'SELECT') {
-        Array.prototype.forEach.call(elt.options, function(o) { o.selected = o.defaultSelected; });
+        _restoreSelect(elt);
       } else if (elt && (elt.type === 'checkbox' || elt.type === 'radio')) {
         elt.checked = elt.defaultChecked;
       } else if (elt && (elt.tagName === 'INPUT' || elt.tagName === 'TEXTAREA')) {
