@@ -177,6 +177,43 @@ async def test_foreign_currency_payments_in_parts_clear_exactly_what_was_owed(cl
     assert await _books(session, auth, "1111", control, "6960") == {"1111": 0.0, control: sign * 112.11, "6960": 0.0}
 
 
+@pytest.mark.parametrize("doc_type, note_type, action, control", [
+    ("invoice", "credit_note", "apply-to-invoice", "1120"), ("bill", "debit_note", "apply-to-bill", "2110")])
+@pytest.mark.parametrize("documents, notes", [
+    ((101.0,), (50.5, 50.5)), ((50.5, 50.5), (101.0,))])
+@pytest.mark.asyncio
+async def test_credit_notes_in_parts_clear_exactly_what_was_owed(client, session, auth, doc_type, note_type, action,
+                                                                 control, documents, notes):
+    """EUR 101 at 1.11 is 112.11 and EUR 50.50 is 56.06. Two notes of 50.50 on a document of 101
+    clear 56.06 and the 56.05 left, and a note of 101 on two documents of 50.50 gives 56.06 and the
+    56.05 left: the 0.01 between the two sides is an exchange difference. Undoing the second
+    application leaves 0.01 more on the side that was issued in one piece."""
+    sign = 1 if doc_type == "invoice" else -1
+    r = await client.post("/crm/contacts", headers=auth["headers"], json={
+        "name": "Example Trading", "contact_type": "customer" if doc_type == "invoice" else "vendor"})
+    assert r.status_code == 200, r.text
+    shared = {"currency": "EUR", "conversion_rate": 1.11, "contact_id": r.json()["id"]}
+    owed = [await _invoice(client, auth, total, doc_type=doc_type, **shared) for total in documents]
+    credits = [await _invoice(client, auth, total, doc_type=note_type, **shared) for total in notes]
+    issued = sum({101.0: 112.11, 50.5: 56.06}[total] * side
+                 for side, totals in ((1, documents), (-1, notes)) for total in totals)
+    assert await _books(session, auth, control) == {control: pytest.approx(sign * issued)}
+
+    pairs = [(owed[i % len(owed)], credits[i % len(credits)]) for i in range(2)]
+    for target, note in pairs:
+        r = await client.post(f"/docs/{note}/{action}", headers=auth["headers"], json={
+            "target_doc_id": target, "amount": 50.5, "date": "2026-03-05"})
+        assert r.status_code == 200, r.text
+    assert await _books(session, auth, control, "6960") == {control: 0.0, "6960": pytest.approx(sign * issued)}
+    for doc in (*owed, *credits):
+        assert (await _state(session, auth, doc))["amount_outstanding"] == 0.0
+
+    index = (await _state(session, auth, pairs[1][0]))["payments"][-1]["index"]
+    r = await client.post(f"/docs/{pairs[1][0]}/void-payment", headers=auth["headers"], json={"payment_index": index})
+    assert r.status_code == 200, r.text
+    assert await _books(session, auth, control, "6960") == {control: pytest.approx(sign * issued), "6960": 0.0}
+
+
 @pytest.mark.parametrize("when", ["not-a-date", "2026-02-30", ""])
 @pytest.mark.asyncio
 async def test_a_refund_needs_a_real_date(client, session, auth, when):

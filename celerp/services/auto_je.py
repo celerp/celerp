@@ -2213,11 +2213,10 @@ async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, a
                                                settlement_rate=settlement_rate)
     kept = await withheld_payment_line(session, company_id, doc_type,
                                        to_stored_float(to_decimal(ledger_amount) - to_decimal(ledger_cash)))
-    if to_decimal(doc_rate) != 1:
-        rest = await _settling_rest(session, company_id, doc_id, doc_type, ledger_amount, base_currency)
-        if to_decimal(settlement_rate) == to_decimal(doc_rate):
-            bank_amount = to_stored_float(money_total((bank_amount, rest)))
-        ledger_amount = to_stored_float(money_total((ledger_amount, rest)))
+    rest = await _settling_rest(session, company_id, doc_id, _control_role(doc_type), ledger_amount, doc_rate, base_currency)
+    if to_decimal(settlement_rate) == to_decimal(doc_rate):
+        bank_amount = to_stored_float(money_total((bank_amount, rest)))
+    ledger_amount = to_stored_float(money_total((ledger_amount, rest)))
 
     bank_fx = await payment_bank_fx(session, company_id, doc_id, base_currency, cash, settlement_rate)
     control_codes: set[str] = set()
@@ -2261,27 +2260,34 @@ async def settle_cash_basis(session, company_id, user_id, doc_ids: list[str], da
     await cash_basis.settle(session, company_id, user_id, doc_ids, day)
 
 
-async def _open_by_fund(session, company_id, doc_id: str, doc_type: str, settings: dict) -> dict[str | None, Decimal]:
-    """Each fund's open part of the balance a document holds on the account
-    create_for_doc_payment settles; everything under None with funds off."""
-    role = _control_role(doc_type)
+async def _open_by_fund(session, company_id, doc_id: str, role: AccountRole, settings: dict) -> dict[str | None, Decimal]:
+    """Each fund's open part of the balance a document holds on its receivable or payable
+    account (*role*); everything under None with funds off."""
     code = await party_origin(session, company_id, doc_id, role, settings) \
         or (await resolve_many(session, company_id, [role]))[role]
     return {fund: amount for fund, (amount, _, _) in (await fund_open_amounts(session, company_id, doc_id, {code})).items()}
 
 
-async def _settling_rest(session, company_id, doc_id: str, doc_type: str, converted: float, base_currency: str) -> _Dec:
-    """What the payment that settles a document clears beyond (or, below 0, short of) its own
-    *converted* amount. Payments convert one by one, so their cents may not add up to the
-    balance the document posted; the last one takes what is left of it. 0 while the document
-    still owes something, and where the difference is more than that rounding: half a unit of
+async def _settling_rest(session, company_id, doc_id: str, role: AccountRole, converted: float, rate: float,
+                         base_currency: str) -> _Dec:
+    """What the payment or credit note application that settles a document (an invoice, a bill,
+    or the note itself) clears beyond (or, below 0, short of) its own *converted* amount.
+    Each converts on its own, so their cents may not add up to the balance the document posted;
+    the last one takes what is left of it. 0 in the books' own currency (*rate* 1), while the
+    document still has a balance, for a document that posted none of its own (the credit note
+    of a supplier return), and where the difference is more than that rounding: half a unit of
     the books' currency for the document and for each of its payments."""
+    if to_decimal(rate) == 1:
+        return _Dec(0)
     doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
     state = (doc.state or {}) if doc is not None else {}
     if is_owed(state) or not state.get("payments"):
         return _Dec(0)
+    if not (await _doc_bill_recognition_jes(session, company_id, doc_id)
+            or await _doc_receipt_jes(session, company_id, doc_id)):
+        return _Dec(0)
     open_ = money_total((await _open_by_fund(
-        session, company_id, doc_id, doc_type, await current_settings(session, company_id))).values())
+        session, company_id, doc_id, role, await current_settings(session, company_id))).values())
     rest = money_net(open_, converted)
     rounding = _Dec(1).scaleb(-currency_dp(base_currency)) * (len(state["payments"]) + 1) / 2
     return rest if open_ > 0 and abs(rest) <= rounding else _Dec(0)
@@ -2296,7 +2302,7 @@ async def doc_fund_open(session, company_id, doc_id: str, doc_type: str) -> dict
     if not funds_enabled(settings):
         return {}
     return {fund: amount for fund, amount in
-            (await _open_by_fund(session, company_id, doc_id, doc_type, settings)).items() if amount > 0}
+            (await _open_by_fund(session, company_id, doc_id, _control_role(doc_type), settings)).items() if amount > 0}
 
 
 async def _split_as_posted(session, company_id, entries: list[dict], follows: str, codes: set[str], base: str,
@@ -2763,7 +2769,8 @@ async def create_for_cn_application(session, *, company_id, user_id, doc_id: str
     base_currency: company base currency for JE conversion.
     conversion_rate: the note's recognition rate; target_rate: the invoice's rate.
     currency: the currency of the two documents, which ``amount`` is in.
-    The control balances clear at their own rates, with any difference booked as FX.
+    The control balances clear at their own rates, the last application of each in full
+    (_settling_rest), with any difference booked as FX.
     """
     await _create_for_note_application(
         session, company_id=company_id, user_id=user_id, doc_id=doc_id, note_id=note_id, amount=amount,
@@ -2788,8 +2795,11 @@ async def _create_for_note_application(session, *, company_id, user_id, doc_id: 
     on the document's side, a payable debited. With funds in use it settles only what both
     hold open in the same fund (journal_accounts.note_fund_lines), and the entry names the
     note among the records it ``settles``."""
-    note_amount = to_base(to_float(amount), checked_exchange_rate(conversion_rate), base_currency)
-    target_amount = to_base(to_float(amount), checked_exchange_rate(target_rate), base_currency)
+    async def cleared(settled: str, rate: float) -> float:
+        converted = to_base(to_float(amount), checked_exchange_rate(rate), base_currency)
+        return to_stored_float(money_total((converted, await _settling_rest(
+            session, company_id, settled, role, converted, rate, base_currency))))
+    note_amount, target_amount = await cleared(note_id, conversion_rate), await cleared(doc_id, target_rate)
     app_key = f"{kind}_apply_{note_id}:{payment_index}"
     settings = await current_settings(session, company_id)
     doc_account = await party_origin(session, company_id, doc_id, role, settings)
