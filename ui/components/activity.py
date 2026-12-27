@@ -368,6 +368,14 @@ def _price_name(price_type: str) -> str:
     return _field_name(price_type) if label == price_type else label
 
 
+_QUANTITY_EVENTS = ("item.quantity.adjusted", "item.quantity_adjusted")
+
+
+def _reason(data: dict) -> list[str]:
+    """The reason recorded with a change, if any, as the part shown after it."""
+    return [str(data["reason"])[:80]] if data.get("reason") else []
+
+
 def _event_change(data: dict, event_type: str, currency: str | None = None) -> tuple[str, str, str | None, str] | None:
     """(field key, field label, old value, new value) of an event that changes one field by its
     own kind: a move, a status, a quantity or a price. The old value is "" when there was none and None when
@@ -381,7 +389,7 @@ def _event_change(data: dict, event_type: str, currency: str | None = None) -> t
         old = data.get("old_status")
         return ("status", _field_name("status"), display_enum(old, "item_status") if old else None,
                 display_enum(data["new_status"], "item_status"))
-    if event_type in ("item.quantity.adjusted", "item.quantity_adjusted"):
+    if event_type in _QUANTITY_EVENTS:
         old, new = data.get("prior_qty"), data.get("new_qty", data.get("quantity"))
         return None if new is None else ("quantity", _field_name("quantity"), None if old is None else fmt_qty(old), fmt_qty(new))
     if event_type == "item.pricing.set":
@@ -413,7 +421,7 @@ def detail_from_entry(data: dict, event_type: str, currency: str | None = None,
         key, label, old, new = change
         if key == "quantity":
             return " - ".join([t("activity.qty_to", qty=new),
-                               *([str(data["reason"])[:80]] if data.get("reason") else [])])
+                               *_reason(data)])
         if key in ("location_id", "status"):
             return f"{old} → {new}" if old else f"→ {new}"
         if not new:
@@ -421,7 +429,7 @@ def detail_from_entry(data: dict, event_type: str, currency: str | None = None,
         return f"{label} → {new}" if old is None else f"{label}: {old or t('activity.none')} → {new}"
     if event_type == "item.returned_to_supplier":
         return " - ".join([t("activity.qty_lc", qty=fmt_qty(data.get("qty"))),
-                           *([str(data["reason"])[:80]] if data.get("reason") else [])])
+                           *_reason(data)])
     if event_type == "doc.items_returned":
         return str(data.get("notes") or "")[:80]
     if event_type == "item.expired":
@@ -1504,8 +1512,12 @@ def history_rows(ledger: list[dict], *, currency: str | None = None,
         changes = (field_changes(_shown_data(e), event_type, currency, category_names)
                    if not lifecycle or event_type == "item.status.set" else [])
         if changes:
+            content = specs[0][0]
+            if event_type in _QUANTITY_EVENTS and (reason := _reason(_shown_data(e))):
+                # The New column holds the quantity alone, so the reason follows the event.
+                content = " - ".join([content, *reason])
             for n, (key, field, old, new) in enumerate(changes):
-                out.append({**base, "content": specs[0][0], "field_key": key, "field": field, "old": old, "new": new,
+                out.append({**base, "content": content, "field_key": key, "field": field, "old": old, "new": new,
                             "suffix": f"-f{n}" if n else "", "first": n == 0})
             continue
         for content, detail, suffix in specs:

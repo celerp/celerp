@@ -6884,7 +6884,6 @@ def _payment_actions(entity_id: str, p: dict, currency: str, is_operator: bool, 
     """One payment's action cell: the voided badge, or for an operator the void, refund and
     return-to-unmatched forms. Shared by the document's Payments tab and the Payments page."""
     from celerp_docs.doc_constants import CREDIT_APPLICATION_METHODS
-    p_amount = to_decimal(p.get("amount", 0))
     p_method = p.get("method", "")
     money_step = _money_step(currency)
     if p.get("status") == VOIDED:
@@ -6907,7 +6906,7 @@ def _payment_actions(entity_id: str, p: dict, currency: str, is_operator: bool, 
         return Td(Span(t("documents.refund_in_stripe"), cls="text-muted small"))
     if is_operator:
         refund_form = ""
-        p_left = round_money(p_amount, currency) - round_money(p.get("refunded") or 0, currency)
+        p_left = refundable(p, currency)
         if p_method not in CREDIT_APPLICATION_METHODS and p_left > 0:
             refund_form = Details(
                 Summary(t("btn.refund"), cls="btn btn--ghost btn--xs", title=t("documents.refund_this_payment")),
