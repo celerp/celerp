@@ -240,11 +240,12 @@ def outside_vat(invoice: Invoice) -> bool:
 def missing_numbers(invoice: Invoice) -> list[str]:
     """The tax numbers a receiver needs that ``invoice`` does not state: the seller's, which every
     VAT category but O asks for (BR-S-02 and its siblings) and which a plain identifier replaces
-    only outside VAT (BR-CO-26), and the buyer's under reverse charge (BR-AE-02)."""
+    only outside VAT (BR-CO-26), and the buyer's under reverse charge (BR-AE-02) and on a supply to
+    another EU country (BR-IC-02)."""
     categories = {s.category for s in invoice.tax_subtotals}
     seller = invoice.seller.tax_id or (invoice.seller.plain_id if categories <= {"O"} else None)
     return [*(["seller_tax_id"] if not seller else []),
-            *(["buyer_tax_id"] if "AE" in categories and not invoice.buyer.tax_id else [])]
+            *(["buyer_tax_id"] if categories & {"AE", "K"} and not invoice.buyer.tax_id else [])]
 
 
 def mixes_out_of_scope(invoice: Invoice) -> bool:

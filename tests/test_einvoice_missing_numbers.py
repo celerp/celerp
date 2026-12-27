@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 """A file that leaves out a tax number its receiver needs is still given, and the document's page
 says which number is missing and where to add it: the seller's (BR-CO-26, BR-S-02) and, under
-reverse charge, the buyer's (BR-AE-02). A company number kept under Other goes in the file as
+reverse charge or on goods sold to another EU country, the buyer's (BR-AE-02, BR-IC-02). A company number kept under Other goes in the file as
 the plain identifier (BT-29), which is all an invoice outside VAT asks for."""
 from __future__ import annotations
 
@@ -48,6 +48,8 @@ async def _page(auth, did: str) -> str:
     ("reverse_charge", [NIF], None, ["buyer_tax_id"]),
     ("reverse_charge", [NIF], [NIF], []),
     ("reverse_charge", [], None, ["seller_tax_id", "buyer_tax_id"]),
+    ("self_assessed_import", [NIF], None, ["buyer_tax_id"]),
+    ("self_assessed_import", [NIF], [NIF], []),
 ])
 async def test_the_page_names_each_number_the_file_lacks_and_the_file_is_given(
         client, session, category, company, customer, missing):

@@ -59,14 +59,21 @@ def _address_parts(record) -> dict:
     return parts
 
 
+# A country whose name is also a state's, to the country that state is in: Georgia.
+_NAMED_AS_STATE_OF = {"GE": "US"}
+
+
 def _split_country(text: str, home: str) -> tuple[str, str]:
     """``text`` without the country its last part names, and that country's code ("" when it
     names none). Two letters there are a country only after a postal code, as a US address ends in
-    its state, and Georgia is the state for a party at home in the United States."""
+    its state, and so is a name a state shares (_NAMED_AS_STATE_OF) for a party whose own country
+    is not known; for one at home in that state's country it is the state."""
     *lines, last = [part.strip() for part in re.split(r"[,\n]+", text) if part.strip()] or [""]
     code = country_code(last)
     after_postal_code = bool(lines) and len(lines[-1]) <= 10 and any(c.isdigit() for c in lines[-1])
-    if not code or (len(last) == 2 and not after_postal_code) or (code == "GE" and home == "US"):
+    state_of = _NAMED_AS_STATE_OF.get(code)
+    may_be_state = len(last) == 2 or (state_of and not home)
+    if not code or (may_be_state and not after_postal_code) or (state_of and home == state_of):
         return ", ".join([*lines, last]), ""
     return ", ".join(lines), code
 

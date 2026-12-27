@@ -104,6 +104,23 @@ async def test_a_missing_country_is_asked_for_and_adding_it_lets_the_issued_invo
     assert read.buyer.line1 == printed
 
 
+async def test_a_country_that_reads_as_a_state_goes_out_once_the_customers_address_names_it(client):
+    """Tbilisi, Georgia is held as Atlanta, Georgia is; the country kept with the customer settles it."""
+    auth, customer = await _demo(client)
+    await _address(client, auth, await _own_contact(client, auth), SELLER)
+    await _address(client, auth, customer, {"line1": "5 Rustaveli Ave, Tbilisi, Georgia"})
+    did = await _issued(client, auth, customer)
+    r = await _file(client, auth, did, "ubl")
+    assert (r.status_code, r.json()["detail"]["message_key"]) == (422, "exchange.err_no_buyer_country"), r.text
+
+    address = ok(await client.get(f"/crm/contacts/{customer}", headers=auth["headers"]))["addresses"][-1]
+    ok(await client.patch(f"/crm/contacts/{customer}/addresses/{address['address_id']}", headers=auth["headers"],
+                          json={"country": "Georgia"}))
+    r = await _file(client, auth, did, "ubl")
+    assert r.status_code == 200, r.text
+    assert ubl.read(r.content).buyer.country == "GE"
+
+
 async def test_a_received_file_books_the_address_it_states_and_one_without_is_still_read(client):
     from celerp.exchange.en16931 import to_document
 
@@ -137,6 +154,15 @@ async def test_a_received_file_books_the_address_it_states_and_one_without_is_st
     ("1 Market St, San Francisco, CA", [], "US", {"line1": "1 Market St, San Francisco, CA", "country": "US"}),
     ("1 Market St, San Francisco, CA", [], None, {"line1": "1 Market St, San Francisco, CA"}),
     ("9 Peach St, Atlanta, Georgia", [], "US", {"line1": "9 Peach St, Atlanta, Georgia", "country": "US"}),
+    ("9 Peach St, Atlanta, Georgia", [], None, {"line1": "9 Peach St, Atlanta, Georgia"}),
+    ("9 Peach St, Atlanta, Georgia, 30303", [], None, {"line1": "9 Peach St, Atlanta, Georgia, 30303"}),
+    ("9 Peach St, Atlanta, Georgia", [{"text": "9 Peach St, Atlanta, Georgia", "country": "US"}], None,
+     {"line1": "9 Peach St, Atlanta, Georgia", "country": "US"}),
+    # Georgia the country: after a postal code, or where the party's own address is there.
+    ("5 Rustaveli Ave, Tbilisi, 0108, Georgia", [], None, {"line1": "5 Rustaveli Ave, Tbilisi, 0108", "country": "GE"}),
+    ("5 Rustaveli Ave, Tbilisi, Georgia", [{"line1": "1 Main St", "country": "Georgia"}], None,
+     {"line1": "5 Rustaveli Ave, Tbilisi", "country": "GE"}),
+    ("5 Rustaveli Ave, Tbilisi, Georgia", [SELLER], None, {"line1": "5 Rustaveli Ave, Tbilisi", "country": "GE"}),
     # Never guessed: a country written that is none, or nothing to go by.
     ("Calle Mayor 1, Madrid", [{"line1": "Calle Mayor 1", "city": "Madrid", "country": "Atlantis"}], "ES",
      {"line1": "Calle Mayor 1", "city": "Madrid"}),

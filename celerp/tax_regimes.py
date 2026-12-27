@@ -78,10 +78,11 @@ def country_name(value: str, lang: str | None = None) -> str:
     return value if name == key else name
 
 
-# Names people write for a country that neither ISO's list nor the catalogs spell that way.
+# Names people write for a country that neither ISO's list nor the catalogs spell that way,
+# compared without case (_country_key).
 _COUNTRY_ALIASES = {
-    "UK": "GB", "Great Britain": "GB", "England": "GB", "Scotland": "GB", "Wales": "GB", "Northern Ireland": "GB",
-    "EL": "GR", "USA": "US", "U.S.A.": "US", "United States of America": "US", "UAE": "AE",
+    "uk": "GB", "Great Britain": "GB", "England": "GB", "Scotland": "GB", "Wales": "GB", "Northern Ireland": "GB",
+    "el": "GR", "USA": "US", "U.S.A.": "US", "United States of America": "US", "UAE": "AE",
     "The Netherlands": "NL", "Holland": "NL", "Republic of Korea": "KR", "North Korea": "KP",
     "Russian Federation": "RU", "Viet Nam": "VN", "Myanmar": "MM", "Eswatini": "SZ", "Cabo Verde": "CV",
     "Ivory Coast": "CI", "Congo": "CG", "Central African Republic": "CF", "Timor-Leste": "TL", "Samoa": "WS",
