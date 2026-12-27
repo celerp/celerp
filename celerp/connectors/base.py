@@ -409,7 +409,8 @@ class IssueRefused(Exception):
 
 class GovernedChange(Exception):
     """A platform changed an order whose invoice is issued under a tax authority obligation and
-    the change was not recorded: ``detail`` says what a person does next. ``signature`` names
+    the change was not recorded, or sent an invoice under the number of another one here
+    (``doc_id``): ``detail`` says what a person does next. ``signature`` names
     the order state only a person reconciles (a refund, a changed order); ``payment`` is what
     the platform reports paid when its payment waits (the authority's answer, a deposit
     account) and a later run records."""

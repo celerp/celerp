@@ -47,7 +47,7 @@ async def test_accounting_connectors_skip_excluded_invoices_without_affecting_sh
 
     state = {"doc_type": "invoice", "ref_id": "INV-77", "status": "final", "total": 85,
              "line_items": [], "accounting_sync_excluded": True}
-    row = SimpleNamespace(entity_id="doc:INV-77", state=state)
+    row = SimpleNamespace(entity_id="doc:INV-77", state=state, settings={})
     class Items:
         def scalars(self): return self
         def all(self): return [row]

@@ -323,6 +323,131 @@ async def test_a_discount_removed_in_quickbooks_is_removed_here(use_test_session
     assert money_from_lines({**st, "tax": 0}, "USD")["total"] == 90.0
 
 
+async def _held_back(session, name: str, **changes) -> str:
+    """A company with INV-9 issued here to Acme, 100 and 20 of tax, which no sync sends."""
+    from celerp.events.engine import emit_event
+
+    cid = await _seed_company(session, name)
+    await emit_event(
+        session, company_id=cid, entity_id="doc:native-9", entity_type="doc", event_type="doc.created",
+        data={"doc_type": "invoice", "ref_id": "INV-9", "status": "open", "currency": "USD", "contact_name": "Acme",
+              "subtotal": 100.0, "tax": 20.0, "total": 120.0, "amount_outstanding": 120.0,
+              "line_items": [{"name": "Goods", "quantity": 1, "unit_price": 100.0, "line_total": 100.0}], **changes},
+        actor_id=None, location_id=None, source="api", idempotency_key="native-9", metadata_={},
+    )
+    await session.commit()
+    return str(cid)
+
+
+def _entered_there(service: str, *, net=100.0, customer="Acme", currency="USD", **changes) -> dict:
+    """INV-9 as a person enters it in the accounting system, with its tax of 20."""
+    if service == "xero":
+        return {"InvoiceID": "31", "InvoiceNumber": "INV-9", "Type": "ACCREC", "Status": "AUTHORISED",
+                "Total": net + 20, "TotalTax": 20.0, "AmountDue": net + 20, "CurrencyCode": currency,
+                "LineAmountTypes": "Exclusive", "Contact": {"ContactID": "c-1", "Name": customer},
+                "LineItems": [{"Description": "Goods", "Quantity": 1, "UnitAmount": net, "LineAmount": net,
+                               "TaxAmount": 20.0}], **changes}
+    return {"Id": "31", "DocNumber": "INV-9", "Balance": net + 20, "TotalAmt": net + 20,
+            "CurrencyRef": {"value": currency}, "GlobalTaxCalculation": "TaxExcluded",
+            "TxnTaxDetail": {"TotalTax": 20.0}, "CustomerRef": {"value": "1", "name": customer},
+            "Line": [{"DetailType": "SalesItemLineDetail", "Amount": net, "Description": "Goods",
+                      "SalesItemLineDetail": {"Qty": 1, "UnitPrice": net}}], **changes}
+
+
+async def _pull(monkeypatch, cid: str, service: str, invoice: dict, attention=None):
+    """The service's own invoice sync, which reads ``invoice`` there."""
+    from celerp.connectors.base import ConnectorContext
+
+    if service == "xero":
+        from celerp.connectors.xero import XeroConnector as Connector
+        monkeypatch.setattr(Connector, "_paginate", AsyncMock(return_value=[invoice]))
+    else:
+        from celerp.connectors.quickbooks import QuickBooksConnector as Connector
+        monkeypatch.setattr("celerp.connectors.quickbooks._query", AsyncMock(return_value=[invoice]))
+    return await Connector().sync_orders(
+        ConnectorContext(company_id=cid, access_token="t", store_handle="1"), attention=attention)
+
+
+async def _invoices(session, cid: str) -> dict:
+    return dict((await session.execute(text(
+        "SELECT entity_id, state FROM projections WHERE company_id = :c AND entity_type = 'doc'"), {"c": cid})).all())
+
+
+_BOTH = pytest.mark.parametrize("service", ["xero", "quickbooks"])
+
+
+@pytest.mark.asyncio
+@_BOTH
+@pytest.mark.parametrize("changes", [{}, {"accounting_sync_excluded": True}], ids=["listed", "excluded"])
+async def test_an_unsent_invoice_entered_by_hand_there_is_the_one_here(use_test_session, monkeypatch, service, changes):
+    session = use_test_session
+    cid = await _held_back(session, "HeldOnce", **changes)
+    for _ in range(2):
+        result = await _pull(monkeypatch, cid, service, _entered_there(service))
+        assert (result.created, result.errors, result.attention) == (0, None, [])
+    from celerp_docs.doc_service import list_unsynced_invoices
+    assert await list_unsynced_invoices(cid, service) == []  # and the next sync out names it no more
+    docs = await _invoices(session, cid)
+    assert list(docs) == ["doc:native-9"]
+    assert docs["doc:native-9"][f"{service}_invoice_id"] == "31"
+    assert (docs["doc:native-9"]["total"], docs["doc:native-9"]["amount_outstanding"]) == (120.0, 120.0)
+
+
+@pytest.mark.asyncio
+@_BOTH
+@pytest.mark.parametrize("other, theirs", [
+    ({"net": 90.0}, "USD 110.00 (Acme)"), ({"customer": "Bolt"}, "USD 120.00 (Bolt)"),
+    ({"currency": "EUR"}, "EUR 120.00 (Acme)"),
+], ids=["total", "customer", "currency"])
+async def test_an_invoice_that_only_shares_an_unsent_number_is_named_to_a_person(
+        use_test_session, monkeypatch, service, other, theirs):
+    session = use_test_session
+    cid = await _held_back(session, "SameNumber")
+    invoice = _entered_there(service, **other)
+    result = await _pull(monkeypatch, cid, service, invoice)
+    assert result.errors is None
+    [entry] = result.attention
+    assert entry["doc_id"] == "doc:native-9" and entry["signature"]
+    assert theirs in str(entry["reason"]) and "USD 120.00 (Acme)" in str(entry["reason"]), entry
+    # The same state again is the same entry, which a person can close.
+    [again] = (await _pull(monkeypatch, cid, service, invoice, result.attention)).attention
+    assert again["signature"] == entry["signature"]
+    docs = await _invoices(session, cid)
+    assert len(docs) == 2 and not docs["doc:native-9"].get(f"{service}_invoice_id")
+
+
+@pytest.mark.asyncio
+@_BOTH
+async def test_the_second_copy_of_a_sale_stays_void_once_voided(use_test_session, monkeypatch, service):
+    from celerp.events.engine import emit_event
+
+    session = use_test_session
+    cid = await _held_back(session, "VoidedCopy")
+    first = await _pull(monkeypatch, cid, service, _entered_there(service, net=90.0))
+    [copy] = [e for e in await _invoices(session, cid) if e != "doc:native-9"]
+    await emit_event(
+        session, company_id=uuid.UUID(cid), entity_id=copy, entity_type="doc", event_type="doc.voided", data={},
+        actor_id=None, location_id=None, source="api", idempotency_key="void-copy", metadata_={})
+    await session.commit()
+    # Even once its total there is put right.
+    result = await _pull(monkeypatch, cid, service, _entered_there(service), first.attention)
+    assert (result.created, result.errors, result.attention) == (0, None, [])
+    docs = await _invoices(session, cid)
+    assert docs[copy]["status"] == "void" and docs["doc:native-9"]["status"] == "open"
+
+
+@pytest.mark.asyncio
+@_BOTH
+async def test_an_invoice_voided_there_is_not_taken_for_the_unsent_one(use_test_session, monkeypatch, service):
+    session = use_test_session
+    cid = await _held_back(session, "VoidThere")
+    voided = _entered_there(service, Status="VOIDED") if service == "xero" else _entered_there(
+        service, TotalAmt=0, Balance=0, TxnTaxDetail={"TotalTax": 0}, Line=[])
+    result = await _pull(monkeypatch, cid, service, voided)
+    assert result.errors is None and "twice" not in str(result.attention)
+    assert not (await _invoices(session, cid))["doc:native-9"].get(f"{service}_invoice_id")
+
+
 @pytest.mark.asyncio
 async def test_duplicate_docnumber_does_not_collapse(use_test_session):
     """Two DIFFERENT invoices that share a DocNumber (QB allows it) must stay two
