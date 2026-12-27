@@ -3601,6 +3601,24 @@ class TestListsTableStatus:
         assert ">Finalized<" in r.content.decode()
 
 
+class TestListPageTitle:
+
+    @pytest.mark.asyncio
+    async def test_a_transfer_page_title_names_a_transfer(self, ui_client):
+        transfer = {
+            "entity_id": "list:TRF-1", "ref_id": "TRF-1", "list_type": "transfer", "status": "draft",
+            "issue_date": "2026-10-24", "currency": "USD", "total": 0, "line_items": [],
+        }
+        ui_client.cookies.update(_authed())
+        with (
+            patch("ui.api_client.get_list", new=AsyncMock(return_value=transfer)),
+            patch("ui.api_client.get_list_page", create=True, new=_list_page_stub(transfer)),
+        ):
+            r = await ui_client.get("/lists/list:TRF-1")
+        assert r.status_code == 200
+        assert "<title>Transfer Order TRF-1 - Celerp</title>" in r.content.decode()
+
+
 class TestConvertedQuotationDetail:
 
     @pytest.mark.asyncio
