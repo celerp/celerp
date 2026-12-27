@@ -63,6 +63,7 @@ from celerp.services.account_roles import (
 from celerp.services.business_time import business_date_of, company_today
 from celerp.services.record_quantities import sent_out_by
 from celerp.services import doc_asset_lines, recognition
+from celerp.services.doc_balance import is_owed
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.document_lines import line_item_id
 from celerp.services.fulfill import SHIPMENT_EVENTS
@@ -2119,19 +2120,11 @@ async def _settlement_accounts(session, company_id, *, doc_id: str, control: Acc
     return await _with_fx_difference(session, company_id, entries)
 
 
-def payment_amounts(*, amount: float, base_currency: str, doc_rate: float, settlement_rate: float,
-                    already_given_back: float = 0.0) -> tuple[float, float]:
-    """What *amount* of a payment moves on its receivable or payable (at *doc_rate*) and
-    on its bank (at *settlement_rate*), after *already_given_back* of it was given back.
-    Each side is what the running total converts to, less what *already_given_back*
-    converts to, so the pieces of a payment add up to exactly what it posted, in
-    whatever order they are given back and restored."""
-    def _piece(rate: float) -> float:
-        rate = checked_exchange_rate(rate)
-        before = to_decimal(to_base(already_given_back, rate, base_currency))
-        return to_stored_float(to_decimal(to_base(to_decimal(already_given_back) + to_decimal(amount), rate, base_currency)) - before)
-
-    return _piece(doc_rate), _piece(settlement_rate)
+def payment_amounts(*, amount: float, base_currency: str, doc_rate: float, settlement_rate: float) -> tuple[float, float]:
+    """What *amount* of a payment converts to on its receivable or payable (at *doc_rate*)
+    and on its bank (at *settlement_rate*)."""
+    return (to_base(amount, checked_exchange_rate(doc_rate), base_currency),
+            to_base(amount, checked_exchange_rate(settlement_rate), base_currency))
 
 
 def bank_fx_fields(bank_fx: tuple[str, float, float] | None, *, outflow: bool) -> dict:
@@ -2232,6 +2225,11 @@ async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, a
                                                settlement_rate=settlement_rate)
     kept = await withheld_payment_line(session, company_id, doc_type,
                                        to_stored_float(to_decimal(ledger_amount) - to_decimal(ledger_cash)))
+    if to_decimal(doc_rate) != 1:
+        rest = await _settling_rest(session, company_id, doc_id, doc_type, ledger_amount, base_currency)
+        if to_decimal(settlement_rate) == to_decimal(doc_rate):
+            bank_amount = to_stored_float(money_total((bank_amount, rest)))
+        ledger_amount = to_stored_float(money_total((ledger_amount, rest)))
 
     bank_fx = await payment_bank_fx(session, company_id, doc_id, base_currency, cash, settlement_rate)
     control_codes: set[str] = set()
@@ -2275,6 +2273,32 @@ async def settle_cash_basis(session, company_id, user_id, doc_ids: list[str], da
     await cash_basis.settle(session, company_id, user_id, doc_ids, day)
 
 
+async def _open_by_fund(session, company_id, doc_id: str, doc_type: str, settings: dict) -> dict[str | None, Decimal]:
+    """Each fund's open part of the balance a document holds on the account
+    create_for_doc_payment settles; everything under None with funds off."""
+    role = _control_role(doc_type)
+    code = await party_origin(session, company_id, doc_id, role, settings) \
+        or (await resolve_many(session, company_id, [role]))[role]
+    return {fund: amount for fund, (amount, _, _) in (await fund_open_amounts(session, company_id, doc_id, {code})).items()}
+
+
+async def _settling_rest(session, company_id, doc_id: str, doc_type: str, converted: float, base_currency: str) -> _Dec:
+    """What the payment that settles a document clears beyond (or, below 0, short of) its own
+    *converted* amount. Payments convert one by one, so their cents may not add up to the
+    balance the document posted; the last one takes what is left of it. 0 while the document
+    still owes something, and where the difference is more than that rounding: half a unit of
+    the books' currency for the document and for each of its payments."""
+    doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+    state = (doc.state or {}) if doc is not None else {}
+    if is_owed(state) or not state.get("payments"):
+        return _Dec(0)
+    open_ = money_total((await _open_by_fund(
+        session, company_id, doc_id, doc_type, await current_settings(session, company_id))).values())
+    rest = money_net(open_, converted)
+    rounding = _Dec(1).scaleb(-currency_dp(base_currency)) * (len(state["payments"]) + 1) / 2
+    return rest if open_ > 0 and abs(rest) <= rounding else _Dec(0)
+
+
 async def doc_fund_open(session, company_id, doc_id: str, doc_type: str) -> dict[str | None, Decimal]:
     """Each fund's open part (None: the unrestricted group's), in the books' currency, of the
     receivable or payable a document still holds, as its next payment splits it
@@ -2283,11 +2307,8 @@ async def doc_fund_open(session, company_id, doc_id: str, doc_type: str) -> dict
     settings = await current_settings(session, company_id)
     if not funds_enabled(settings):
         return {}
-    role = _control_role(doc_type)
-    code = await party_origin(session, company_id, doc_id, role, settings) \
-        or (await resolve_many(session, company_id, [role]))[role]
-    return {fund: amount for fund, (amount, _, _) in (await fund_open_amounts(session, company_id, doc_id, {code})).items()
-            if amount > 0}
+    return {fund: amount for fund, amount in
+            (await _open_by_fund(session, company_id, doc_id, doc_type, settings)).items() if amount > 0}
 
 
 async def _split_as_posted(session, company_id, entries: list[dict], follows: str, codes: set[str], base: str,
@@ -2593,20 +2614,22 @@ def _reversal_template(entry: dict) -> dict:
 async def payment_return_entries(session, company_id, *, doc_id: str, payment_index: int, doc_type: str,
                                  bank_account_code: str | None, amount: float, already_given_back: float,
                                  base_currency: str, doc_rate: float, settlement_rate: float,
-                                 withheld: bool = False) -> list[dict]:
+                                 final: bool, withheld: bool = False) -> list[dict]:
     """The balanced lines that give back *amount* of a payment's cash after
-    *already_given_back* of it was given back (``payment_amounts``), on the accounts the
+    *already_given_back* of it was given back, on the accounts the
     payment's own entry posted to - its bank, its receivable or payable, and its exchange
     difference - never on what the company's roles point at today. A payment with no entry
     of its own (recorded before automatic entries existed) gives back on its document's
     origin account and *bank_account_code*. A restored piece posts these lines swapped.
 
+    Each side is what the running total given back comes to, less what *already_given_back*
+    came to: its conversion (``payment_amounts``), or with *final* (nothing of the payment is
+    left after this piece) all the payment posted. So the pieces add up to exactly what it
+    posted, in whatever order they are given back and restored.
+
     The tax the payer withheld never moved through the bank, so a refund leaves it; with
     *withheld* (a void) its lines are reversed as posted (WITHHELD_PAYMENT_ROLES) and the
     receivable or payable gives that much back too."""
-    ledger_amount, bank_amount = payment_amounts(
-        amount=amount, base_currency=base_currency, doc_rate=doc_rate, settlement_rate=settlement_rate,
-        already_given_back=already_given_back)
     outflow = doc_type in _PURCHASE_TYPES or doc_type == "credit_note"
     bank_fx = await payment_bank_fx(session, company_id, doc_id, base_currency, amount, settlement_rate)
 
@@ -2619,6 +2642,29 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
                  for e in kept] if withheld else []
     ledger_kept = to_stored_float(money_total(side for e in kept_back
                                               for side in (e.get("debit") or 0, e.get("credit") or 0)))
+    # One line per account: a payment split by fund wrote each of its lines once per fund.
+    distinct = list({(e["account"], tuple(e.get("account_roles") or ())): e for e in posted[::-1]}.values())
+    distinct = sorted(distinct, key=posted.index)
+    # The payment's entry is [control, bank] for an outflow and [bank, control] for
+    # a receipt, then its exchange difference, if any.
+    control_entry, bank_entry = (distinct[:2] if outflow else distinct[1::-1]) if len(distinct) > 1 else (None, None)
+    whole = None
+    if control_entry is not None:
+        withheld_posted = money_total(e.get(side) or 0 for e in kept for side in SIDES)
+        cleared, moved = (money_total(share for _, share in posted_fund_shares(posted, {e["account"]}))
+                          for e in (control_entry, bank_entry))
+        whole = (money_net(cleared, withheld_posted), moved)
+
+    def given(total: Decimal, all_of_it: bool = False) -> tuple[Decimal, Decimal]:
+        """What giving back *total* of the payment's cash comes to on its two sides."""
+        if all_of_it and whole is not None:
+            return whole
+        converted = tuple(to_decimal(side) for side in payment_amounts(
+            amount=to_stored_float(total), base_currency=base_currency, doc_rate=doc_rate, settlement_rate=settlement_rate))
+        return converted if whole is None else (min(converted[0], whole[0]), min(converted[1], whole[1]))
+    before = given(to_decimal(already_given_back))
+    after = given(to_decimal(already_given_back) + to_decimal(amount), final)
+    ledger_amount, bank_amount = (to_stored_float(money_net(a, b)) for a, b in zip(after, before))
 
     def entries_for(control, bank):
         bank_line = bank if isinstance(bank, dict) else {"account": bank}
@@ -2626,16 +2672,10 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
                              to_stored_float(to_decimal(ledger_amount) + to_decimal(ledger_kept)), bank_amount,
                              returning=True, bank_fx=bank_fx(bank_line["account"])) + kept_back
 
-    # One line per account: a payment split by fund wrote each of its lines once per fund.
-    distinct = list({(e["account"], tuple(e.get("account_roles") or ())): e for e in posted[::-1]}.values())
-    distinct = sorted(distinct, key=posted.index)
-    if len(distinct) < 2:
+    if control_entry is None:
         return await _settlement_accounts(
             session, company_id, doc_id=doc_id, control=_control_role(doc_type), bank=bank_account_code,
             entries_for=entries_for)
-    # The payment's entry is [control, bank] for an outflow and [bank, control] for
-    # a receipt, then its exchange difference, if any.
-    control_entry, bank_entry = (distinct[0], distinct[1]) if outflow else (distinct[1], distinct[0])
     control_template = _reversal_template(control_entry)
 
     def control_line(debit=0.0, credit=0.0):
@@ -2654,20 +2694,18 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
     # part of the payment exactly and none pays a fund in.
     shares = posted_fund_shares(posted, {control_entry["account"]})
 
-    def taken(given_back: float) -> list:
-        ledger = payment_amounts(amount=given_back, base_currency=base_currency, doc_rate=doc_rate,
-                                 settlement_rate=settlement_rate)[0] if given_back else 0
+    def taken(ledger: Decimal) -> list:
         return booked_shares([Booked(share, 1) for _, share in shares], ledger, base_currency) if shares else []
     if kept_back:
         # A void gives back each fund's whole part, the withheld share with it.
-        pieces = [share - before for (_, share), before in zip(shares, taken(already_given_back))]
+        pieces = [share - before for (_, share), before in zip(shares, taken(before[0]))]
     else:
-        pieces = [after - before for after, before in zip(taken(already_given_back + amount), taken(already_given_back))]
+        pieces = [now - earlier for now, earlier in zip(taken(after[0]), taken(before[0]))]
     return copy_fund_split(entries, [(fund, piece) for (fund, _), piece in zip(shares, pieces) if piece],
                            base_currency, paid_id)
 
 
-async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, payment_index: int, amount: float, bank_account_code: str | None, doc_type: str = "invoice", refund_date: str | None = None, base_currency: str = "USD", doc_rate: float, settlement_rate: float, refund_number: int | None = None, already_given_back: float = 0.0, withheld: bool = False, source_key: str | None = None) -> None:
+async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, payment_index: int, amount: float, bank_account_code: str | None, doc_type: str = "invoice", refund_date: str | None = None, base_currency: str = "USD", doc_rate: float, settlement_rate: float, refund_number: int | None = None, already_given_back: float = 0.0, final: bool = True, withheld: bool = False, source_key: str | None = None) -> None:
     """Reverse a payment JE, or the refunded share of it, by creating a counter-entry.
 
     The counter-entry posts to the accounts the payment's own entry posted to - its
@@ -2689,6 +2727,7 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
     already_given_back: how much of the payment earlier refunds reversed. Each piece
         reverses what the payment's total so far converts to, less what the earlier pieces
         did, so the pieces add up to exactly what the payment posted. Both count cash only.
+    final: whether nothing of the payment is left after this piece, as after a void.
     withheld: the payment had tax withheld from it, which a void reverses too
         (payment_return_entries).
     source_key: the idempotency key of the refund's event, kept on the entry so a reader
@@ -2706,7 +2745,8 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
     entries = await payment_return_entries(
         session, company_id, doc_id=doc_id, payment_index=payment_index, doc_type=doc_type,
         bank_account_code=bank_account_code, amount=amount, already_given_back=already_given_back,
-        base_currency=base_currency, doc_rate=doc_rate, settlement_rate=settlement_rate, withheld=withheld,
+        base_currency=base_currency, doc_rate=doc_rate, settlement_rate=settlement_rate,
+        final=final, withheld=withheld,
     )
     await _emit_auto_posted_je(
         session,

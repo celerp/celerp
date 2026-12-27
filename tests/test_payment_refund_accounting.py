@@ -151,6 +151,32 @@ async def test_giving_back_a_foreign_currency_payment_in_pieces_leaves_nothing_b
     assert await _books(session, auth, "1111", "1120", "6960") == {"1111": 0.0, "1120": 110.5, "6960": 0.0}
 
 
+@pytest.mark.parametrize("doc_type, control", [("invoice", "1120"), ("bill", "2110")])
+@pytest.mark.parametrize("undo", ["void", "refund", "refund_in_pieces"])
+@pytest.mark.parametrize("rate, bank, fx", [(1.20, 121.20, 9.09), (1.11, 112.11, 0.0)])
+@pytest.mark.asyncio
+async def test_foreign_currency_payments_in_parts_clear_exactly_what_was_owed(client, session, auth, doc_type, control,
+                                                                              undo, rate, bank, fx):
+    """EUR 101 issued at 1.11 is 112.11. The first 50.50 clears 56.06 of it and the second, which
+    settles it, the 56.05 left. Received at 1.20 that is 121.20 of cash and 9.09 of exchange
+    difference; at the document's own rate no difference arises. Giving both payments back leaves
+    112.11 owed again and nothing else."""
+    sign = 1 if doc_type == "invoice" else -1
+    doc = await _invoice(client, auth, 101.0, doc_type=doc_type, currency="EUR", conversion_rate=1.11)
+    assert await _books(session, auth, control) == {control: sign * 112.11}
+    paid = [await _pay(client, session, auth, doc, 50.5, conversion_rate=rate) for _ in range(2)]
+    assert await _books(session, auth, "1111", control, "6960") == {"1111": sign * bank, control: 0.0, "6960": -sign * fx}
+
+    for index in paid:
+        if undo == "void":
+            r = await client.post(f"/docs/{doc}/void-payment", headers=auth["headers"], json={"payment_index": index})
+            assert r.status_code == 200, r.text
+        for amount in {"refund": (50.5,), "refund_in_pieces": (20.0, 30.5)}.get(undo, ()):
+            r = await _refund(client, doc, auth, payment_index=index, amount=amount)
+            assert r.status_code == 200, r.text
+    assert await _books(session, auth, "1111", control, "6960") == {"1111": 0.0, control: sign * 112.11, "6960": 0.0}
+
+
 @pytest.mark.parametrize("when", ["not-a-date", "2026-02-30", ""])
 @pytest.mark.asyncio
 async def test_a_refund_needs_a_real_date(client, session, auth, when):

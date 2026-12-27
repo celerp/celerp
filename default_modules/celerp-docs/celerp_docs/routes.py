@@ -5261,6 +5261,7 @@ async def apply_payment_refund(session, company_id, entity_id: str, row: Project
         )
     refund_number = int(payment.get("refund_count", 0))
     given_back = to_float(payment.get("refunded") or 0)
+    final = amount_d == refundable(payment, currency)
     refund_data = {**data, "amount": to_stored_float(amount_d), "currency": currency, "refund_date": refund_date,
                    "payment_index": payment.get("index"), "method": data.get("method") or payment.get("method"),
                    "refund_number": refund_number}
@@ -5279,7 +5280,7 @@ async def apply_payment_refund(session, company_id, entity_id: str, row: Project
         bank_account_code=books.bank_account, doc_type=row.state.get("doc_type", "invoice"),
         refund_date=refund_date, base_currency=books.base_currency,
         doc_rate=books.doc_rate, settlement_rate=books.settlement_rate,
-        refund_number=refund_number, already_given_back=given_back, source_key=idempotency_key,
+        refund_number=refund_number, already_given_back=given_back, final=final, source_key=idempotency_key,
     )
     return entry
 
@@ -5300,6 +5301,7 @@ async def reverse_payment_refund(session, company_id, entity_id: str, row: Proje
     index, number = payment.get("index"), refund["refund_number"]
     amount = to_decimal(refund["amount"])
     left_given_back = to_stored_float(to_decimal(payment.get("refunded") or 0) - amount)
+    was_whole = refundable(payment, str(row.state.get("currency") or "USD").upper()) <= 0
     entry = await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc",
         event_type="doc.payment.refund_reversed",
@@ -5316,7 +5318,7 @@ async def reverse_payment_refund(session, company_id, entity_id: str, row: Proje
         session, company_id, doc_id=entity_id, payment_index=index,
         doc_type=row.state.get("doc_type", "invoice"), bank_account_code=books.bank_account,
         amount=to_stored_float(amount),
-        already_given_back=left_given_back,
+        already_given_back=left_given_back, final=was_whole,
         base_currency=books.base_currency, doc_rate=books.doc_rate, settlement_rate=books.settlement_rate,
     )
     await auto_je._emit_auto_posted_je(
