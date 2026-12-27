@@ -127,7 +127,7 @@ NON_JOURNAL_EMITTERS: dict[str, str] = {
     "celerp.services.reconciled_marks:_emit": "callers pass only sys.reconciled_mark.marked / .unmarked literals",
     "celerp_accounting.funds:_emit": "callers pass only fund.* literals",
     "celerp_accounting.donors:_send_statement.begin": "constant STATEMENT_SENT (crm.contact.statement_sent) on the donor contact",
-    "celerp_connectors.routes:set_item_sync": "literals shop.sync.enabled / shop.sync.disabled",
+    "celerp_connectors.routes:_set_shopify_sync": "literals shop.sync.enabled / shop.sync.disabled",
     "celerp_contacts.routes:merge_contacts_service": "f-string ending .updated",
     "celerp_contacts.services:create_crm_entity": "f-string crm.<type>.created on entity crm",
     "celerp_contacts.services:import_contact_records": "refuses every record whose event_type is not crm.contact.created",

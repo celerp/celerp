@@ -1627,9 +1627,31 @@ async def start_first_sync(
     first_sync.error = None
     if config.webhook_secret:
         await mark_webhooks_dirty(session, config)
+    if connector_name == "shopify":
+        # A Shopify item sends its stock only once its sync is on: the person just approved these.
+        from celerp.services.company_lock import lock_projections
+
+        for item in (await lock_projections(session, company_id, list(preview.reviewed_stock))).values():
+            await _set_shopify_sync(session, company_id, item, True, user.id)
     await session.commit()
     _spawn_first_sync(company_id, connector_name)
     return {"ok": True}
+
+
+async def _set_shopify_sync(session: AsyncSession, company_id, item, on: bool, actor_id) -> bool:
+    """Turn an item's outbound Shopify sync on or off; False when it already is. The caller
+    holds the Shopify fence (emit_event)."""
+    import uuid
+
+    from celerp.events.engine import emit_event
+
+    if bool(item.is_sync_to_shopify) == on:
+        return False
+    await emit_event(session, company_id=company_id, entity_id=item.entity_id, entity_type="item",
+                     event_type="shop.sync.enabled" if on else "shop.sync.disabled", data={},
+                     actor_id=actor_id, location_id=None, source="connector_ui",
+                     idempotency_key=str(uuid.uuid4()), metadata_={})
+    return True
 
 
 def _spawn_first_sync(company_id, connector_name: str) -> None:
@@ -1855,7 +1877,6 @@ async def set_item_sync(
     store_change = connector_name == "woocommerce" and payload.action in ("publish", "unpublish")
     async with _products_work(session, company_id, connector_name,
                               "item_publish" if store_change else "item_flags") as ex:
-        from celerp.events.engine import emit_event
         from celerp.connectors.product_links import external_link_for_state
         from celerp_inventory.services import resolve_catalog_anchor_for_item, set_external_link_state
         from celerp.accounting_roles import catalog_refusal
@@ -1887,12 +1908,7 @@ async def set_item_sync(
                     errors.append(row_refusal(state.get("sku") or anchor_id,
                                               catalog_refusal("connectors.err_item_not_linked_shopify")))
                     continue
-                if bool(anchor.is_sync_to_shopify) == desired: continue
-                await emit_event(session, company_id=company_id, entity_id=anchor_id, entity_type="item",
-                    event_type="shop.sync.enabled" if desired else "shop.sync.disabled", data={},
-                    actor_id=user.id, location_id=None, source="connector_ui",
-                    idempotency_key=str(__import__("uuid").uuid4()), metadata_={})
-                updated += 1
+                updated += await _set_shopify_sync(session, company_id, anchor, desired, user.id)
             await session.commit()
         elif action in ("stop", "resume"):
             for anchor_id, anchor in anchors.items():

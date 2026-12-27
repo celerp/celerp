@@ -101,7 +101,7 @@ ROWS: dict[str, tuple[str, str]] = {
     f"{_ACC}/statement_lines.py::post_entry": ("LOCAL-JE", "a user's own entry"),
     "default_modules/celerp-admin/celerp_admin/routes.py::_check_inverted_doc_dates": (
         "LOCAL", "the integrity doctor correcting dates on stored lines"),
-    **_many("default_modules/celerp-connectors/celerp_connectors/routes.py", "set_item_sync", "NON-LINE"),
+    **_many("default_modules/celerp-connectors/celerp_connectors/routes.py", "_set_shopify_sync", "NON-LINE"),
     **_many("default_modules/celerp-contacts/celerp_contacts/routes.py", "merge_contacts_service", "NON-LINE"),
     **_many("default_modules/celerp-contacts/celerp_contacts/services.py", "import_contact_records create_crm_entity",
             "NON-LINE"),
