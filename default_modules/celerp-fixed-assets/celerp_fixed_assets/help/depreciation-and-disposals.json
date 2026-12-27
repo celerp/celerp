@@ -6,7 +6,7 @@
   "routes": ["/fixed-assets/runs", "/fixed-assets/move", "/fixed-assets/dispose", "/fixed-assets/assets/{entity_id}/dispose", "/fixed-assets/assets/{entity_id}/move", "/fixed-assets/assets/{entity_id}/sell", "/fixed-assets/runs/{month}"],
   "permission": "manage_accounting",
   "order": 2,
-  "checked": "2710c7b8ac2679059dda986b8c790cde0fc64c88afe3a27cf14bab0ce6aa0c2c",
+  "checked": "3390c56f5715bade317e41604e29e8e72282eb5111c25ddd34d2c01bda503c41",
   "steps": [
     {
       "text": "Open {runs} to run a month's depreciation; each run shows its journal before it posts.",
