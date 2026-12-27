@@ -12074,6 +12074,7 @@ async function celerpCsvImport(input, entityId) {
         source_ref = None
 
     _is_sub_template = doc_type in ("subscription_invoice", "subscription_po")
+    valid_until = Div(Div(t("doc.valid_until"), cls="form-label"), _cell("valid_until", doc.get("valid_until")), cls="form-group") if doc_type == "quotation" else ""
 
     return Div(
         list_type_selector,
@@ -12206,10 +12207,10 @@ async function celerpCsvImport(input, entityId) {
         ),
         # Totals + optional quotation valid-until
         Div(
-            Div(Div(t("doc.valid_until"), cls="form-label"), _cell("valid_until", doc.get("valid_until")), cls="form-group") if doc_type == "quotation" else "",
+            valid_until,
             total_panel,
             cls="doc-section doc-section--totals",
-        ) if total_panel or doc_type == "quotation" else "",
+        ) if valid_until or total_panel else "",
         # Payment section (invoices, bills, credit notes - not drafts/voids)
         _payment_section(doc, bank_accounts=bank_accounts, is_operator=_can_pay, targets=note_targets, tz=tz,
                          chart_accounts=chart_accounts, fund_open=fund_open),
