@@ -777,11 +777,12 @@ function initCombobox(wrap) {
       return;
     }
     if (val.indexOf('__scope__') === 0) comboScopeSearch = {name: fieldName, text: input.value};
-    // Show human-readable label in the visible input; store actual value in hidden
-    input.value = label;
+    // Show human-readable label in the visible input; store actual value in hidden. The
+    // empty choice shows as the placeholder, as the server renders it.
+    input.value = val ? label : '';
     if (hidden) hidden.value = val;
     committedValue = val;
-    committedLabel = label;
+    committedLabel = input.value;
     updateRecordLink();
     list.classList.remove('open');
     currentOpts().forEach(function(o) { o.classList.remove('focused'); });

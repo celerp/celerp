@@ -635,6 +635,48 @@ def test_u35_enter_a_bill_stands_below_its_hint_and_clear_of_the_kind_buttons(pa
     assert k["x"] - (opening["x"] + opening["width"]) >= 4, (opening, k)
 
 
+def test_the_add_asset_form_keeps_what_was_typed_and_shows_its_refusal_in_view(page: Page, fresh_company):
+    c = fresh_company
+    _started(c)
+    page.set_viewport_size({"width": 1280, "height": 560})
+    page.goto("/fixed-assets/assets/new")
+    picker = page.locator(".combobox-wrap:has(input[name=class_id])")
+    # Typing in an unset picker searches for the typed text alone.
+    picker.locator(".combobox-input").click()
+    page.keyboard.type("Vehic")
+    expect(picker.locator(".combobox-input")).to_have_value("Vehic")
+    picker.locator(".combobox-option:visible", has_text="Vehicles").click()
+    page.locator("input[name=name]").fill("Delivery van")
+    page.locator("input[name=available_date]").fill("2026-03-15")
+    page.locator("input[name=cost]").fill("900")
+
+    # Another way in keeps the fields both forms have, and the typed values stay out of the address.
+    page.get_by_role("link", name="Contributed or acquired without a bill").click()
+    expect(page.locator("input[name=credit_account]")).to_have_count(1)
+    expect(page.locator("input[name=kind]")).to_have_value("contributed")
+    expect(page.locator("input[name=name]")).to_have_value("Delivery van")
+    expect(page.locator("input[name=available_date]")).to_have_value("2026-03-15")
+    expect(page.locator("input[name=cost]")).to_have_value("900")
+    expect(picker.locator(".combobox-input")).to_have_value("Vehicles")
+    expect(picker.locator("input[name=class_id]")).to_have_value(_classes(c)["Vehicles"]["id"])
+    assert "900" not in page.url and "van" not in page.url
+    # The kept picker still works.
+    picker.locator(".combobox-input").fill("Comp")
+    picker.locator(".combobox-option:visible", has_text="Computer").first.click()
+    expect(picker.locator("input[name=class_id]")).not_to_have_value(_classes(c)["Vehicles"]["id"])
+
+    # A date inside the managed periods is refused for an asset already in the accounts: the
+    # refusal is brought into view.
+    page.get_by_role("link", name="Already in my accounts").click()
+    expect(page.locator("input[name=accumulated_depreciation]")).to_have_count(1)
+    assert "kind=opening" in page.url
+    review = page.get_by_role("button", name="Review", exact=True)
+    review.evaluate("b => b.scrollIntoView({block: 'end'})")
+    review.click()
+    refusal = page.locator("#fa-preview .flash--error")
+    expect(refusal).to_be_in_viewport(ratio=1)
+
+
 def _details(page: Page, table: str, text: str):
     """Open a row's details with its labelled button and return the row it opens."""
     button = page.locator(f"{table} tbody tr", has_text=text).first.get_by_role("button", name="Details")

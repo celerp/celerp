@@ -821,6 +821,8 @@ def searchable_select(
     ]
     selected = list(values or [])
     label_by_value = {val: lbl for val, lbl in normalized}
+    # The empty choice is shown as the placeholder, so typing never adds to its text.
+    placeholder = label_by_value.get("") or placeholder
     # Current label for display
     if multiple:
         if len(selected) == 1:
@@ -830,7 +832,7 @@ def searchable_select(
         else:
             display_label = ""
     else:
-        display_label = next((lbl for val, lbl in normalized if val == value), value)
+        display_label = label_by_value.get(value, value) if value else ""
 
     def _opt_cls(val: str) -> str:
         # "__"-prefixed values are action options (add-new, scope toggles): pinned so they

@@ -330,9 +330,9 @@ def _account_options(chart: list[dict], keep: str = "") -> list[tuple[str, str]]
 _STACK = "flex-col gap-md"
 
 
-def _field(label: str, control: FT, hint: str | None = None) -> FT:
+def _field(label: str, control: FT, hint: str | None = None, **attrs) -> FT:
     return Div(Label(label, cls="form-label"), control, *( [P(hint, cls="form-hint")] if hint else []),
-               cls="form-group")
+               cls="form-group", **attrs)
 
 
 def _input(name: str, value="", type_: str = "text", **attrs) -> FT:
@@ -702,11 +702,12 @@ def _run_assets_table(assets: list[dict], currency: str) -> FT:
 def _op_form(action: str, *fields: FT, review_label: str | None = None, actions: tuple = ()) -> FT:
     """A two-step operation form: Review fills the form's own #fa-preview, Confirm (inside it)
     does it. Targets are relative, so a page can carry several of these forms. ``actions`` sit
-    beside Review."""
+    beside Review. Each answer is brought into view, since it lands below the fields."""
     return Form(*fields, operation_key_input(),
                 _step(action, "review", review_label or t("fixed_assets.review"), "btn btn--primary",
                       "next #fa-preview", *actions),
                 Div(id="fa-preview"),
+                hx_on__after_settle="this.querySelector('#fa-preview')?.scrollIntoView({block: 'nearest'});",
                 onsubmit="return false;", cls=f"settings-card {_STACK}")
 
 
@@ -1882,13 +1883,18 @@ def _class_select(classes: list[dict], value: str = "") -> FT:
 
 
 def _asset_fields(kind: str, classes: list[dict], chart: list[dict], *, with_name: bool = True) -> list[FT]:
+    """The fields of one kind. A field other kinds share is kept, with what is typed in it, when
+    :func:`_kind_tabs` changes the kind."""
+    def shared(name: str, label: str, control: FT) -> FT:
+        return _field(label, control, id=f"fa-field-{name}", hx_preserve="true")
+
     fields = []
     if with_name:
-        fields.append(_field(t("fixed_assets.name"), _input("name", required=True)))
-    fields.append(_field(t("fixed_assets.class"), _class_select(classes)))
+        fields.append(shared("name", t("fixed_assets.name"), _input("name", required=True)))
+    fields.append(shared("class", t("fixed_assets.class"), _class_select(classes)))
     if kind != "physical":
-        fields += [_field(t("fixed_assets.available_date"), _input("available_date", type_="date")),
-                   _field(t("fixed_assets.cost"), _input("cost", type_="number", step="any", min="0"))]
+        fields += [shared("date", t("fixed_assets.available_date"), _input("available_date", type_="date")),
+                   shared("cost", t("fixed_assets.cost"), _input("cost", type_="number", step="any", min="0"))]
     if kind == "opening":
         fields += [_field(t("fixed_assets.accumulated_depreciation"),
                           _input("accumulated_depreciation", "0", type_="number", step="any", min="0")),
@@ -1901,15 +1907,19 @@ def _asset_fields(kind: str, classes: list[dict], chart: list[dict], *, with_nam
     return fields
 
 
-def _tabs(base: str, param: str, current: str, choices, label_prefix: str, **query) -> FT:
+def _tabs(base: str, param: str, current: str, choices, label_prefix: str, *, attrs: dict | None = None,
+          **query) -> FT:
     """One button per choice, the current one highlighted, each passing its choice (after ``query``) in the URL."""
-    return Div(*[A(t(f"{label_prefix}.{c}"), href=safe_url(f"{base}?{urlencode({**query, param: c})}"),
+    return Div(*[A(t(f"{label_prefix}.{c}"), href=safe_url(f"{base}?{urlencode({**query, param: c})}"), **(attrs or {}),
                    cls="btn btn--sm " + ("btn--primary" if c == current else "btn--secondary")) for c in choices],
                cls="flex-row flex-wrap gap-sm mb-md")
 
 
 def _kind_tabs(base: str, kind: str, kinds: tuple[str, ...]) -> FT:
-    return _tabs(base, "kind", kind, kinds, "fixed_assets.kind")
+    """The kinds an asset can be added as. A click swaps the enclosing #fa-kind in place."""
+    return _tabs(base, "kind", kind, kinds, "fixed_assets.kind", attrs={
+        "hx_boost": "true", "hx_target": "#fa-kind", "hx_select": "#fa-kind", "hx_swap": "outerHTML show:none",
+        "hx_replace_url": "true"})
 
 
 # ── Corrections ──────────────────────────────────────────────────────────────
@@ -2516,7 +2526,7 @@ def setup_ui_routes(app) -> None:
                            cls="btn btn--sm btn--secondary write-only"), cls="mb-md")
                 if kind == "contributed" else "")
         return await _page(request, crumbs, page_header(t("fixed_assets.add_asset")),
-                           _kind_tabs("/fixed-assets/assets/new", kind, kinds), bill, form,
+                           Div(_kind_tabs("/fixed-assets/assets/new", kind, kinds), bill, form, id="fa-kind"),
                            title_key="fixed_assets.add_asset")
 
     @app.get("/fixed-assets/assets/{asset_id}")
@@ -2568,7 +2578,7 @@ def setup_ui_routes(app) -> None:
                          _op_form("financial-details", Input(type="hidden", name="asset_id", value=asset_id),
                                   Input(type="hidden", name="kind", value=kind),
                                   *_asset_fields(kind, classes, chart, with_name=False)),
-                         cls="detail-card section-card")]
+                         cls="detail-card section-card", id="fa-kind")]
         if asset.get("status") == "active":
             from celerp_fixed_assets.calc import rules
 
