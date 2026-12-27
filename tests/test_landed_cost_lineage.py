@@ -163,6 +163,7 @@ _SPREADERS = {
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
     (_AJE, "_returned_pending"): "a supplier return's cash-basis tax over the accounts it is due on, by what the returned lines charged there",
     ("celerp/compliance/returns.py", "_to_books"): "a document's booked tax on each tax account over the return rows that post to it",
+    ("celerp/compliance/returns.py", "_payment_rows"): "the tax withheld on one payment, as its entry booked it, over the codes withheld",
     ("celerp/compliance/returns.py", "_adjustments"): "a document's later tax movement on a tax account over its own tax lines that post to it",
     ("celerp/compliance/returns.py", "give"): "_adjustments' one spread: movement naming a document line over that line's rows on the role, the rest over the lines on the role when they all place alike",
     ("celerp/compliance/returns.py", "_rerated"): "the tax a re-rated credit note's earlier issue entries moved in the period beyond its rows, over the note's lines on the role by their rate difference",

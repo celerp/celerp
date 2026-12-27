@@ -311,6 +311,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     due_date = (doc.get("due_date") or "")[:10]
     reference = str(doc.get("reference") or "")
     valid_until = str(doc.get("valid_until") or "")[:10]
+    is_transfer = list_type == "transfer"  # moves goods between the company's own places: no money
     is_quotation = doc_type == "quotation" or list_type == "quotation"
     currency = doc.get("currency") or "USD"
 
@@ -432,15 +433,20 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                 _ident_cell(li),
                 Td(Div(*_desc_parts)),
                 Td(qty_label(li), cls="r"),
-                Td(fmt_rate(price, currency), cls="r"),
-                *([] if not has_disc else [Td(f"{to_decimal(disc_pct).normalize():f}%" if disc_pct else "", cls="r")]),
-                Td(_line_amount(li), cls="r"),
+                *([] if is_transfer else [
+                    Td(fmt_rate(price, currency), cls="r"),
+                    *([] if not has_disc else [Td(f"{to_decimal(disc_pct).normalize():f}%" if disc_pct else "", cls="r")]),
+                    Td(_line_amount(li), cls="r"),
+                ]),
             ))
 
         headers = Tr(
-            Th(_ident_header), Th(tr("th.description")), Th(tr("th.qty"), cls="r"), Th(tr("th.unit_price"), cls="r"),
-            *([] if not has_disc else [Th(tr("print.disc_pct"), cls="r")]),
-            Th(tr("label.amount"), cls="r"),
+            Th(_ident_header), Th(tr("th.description")), Th(tr("th.qty"), cls="r"),
+            *([] if is_transfer else [
+                Th(tr("th.unit_price"), cls="r"),
+                *([] if not has_disc else [Th(tr("print.disc_pct"), cls="r")]),
+                Th(tr("label.amount"), cls="r"),
+            ]),
         )
 
     subtotal = doc.get("subtotal") or 0
@@ -454,7 +460,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     terms_text = doc.get("terms_text") or ""
     customer_note = doc.get("customer_note") or ""
 
-    if ship_layout == "delivery_note":
+    if ship_layout == "delivery_note" or is_transfer:
         totals_section = None  # no money on the paper that travels with the goods
     elif ship_layout == "commercial_invoice":
         # FedEx-style totals band: packages, net + gross weight, declared value.
@@ -626,6 +632,11 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             ),
         ) if ship_to_address else None
         parties_section = Div(vendor_box, bill_to_box, ship_to_box, cls="dp-parties")
+    elif is_transfer:
+        parties_section = Div(*[
+            Div(P(tr(label), cls="dp-party-label"), P(doc.get(place) or "--", cls="dp-party-name"))
+            for label, place in (("field.from_location_id", "from_location"), ("field.to_location_id", "to_location"))
+        ], cls="dp-parties")
     else:
         # Sales docs: Bill To = the contact (customer); a list names its party per type, and a
         # list type without a customer prints none.

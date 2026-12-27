@@ -145,6 +145,16 @@ async def test_receive_moves_the_goods_to_the_transfers_destination_and_complete
     assert r.status_code == 409 and r.json()["detail"]["message_key"] == "documents.err_transfer_received"
 
 
+async def test_a_transfer_names_its_places_for_the_print_before_and_after_it_is_received(session, client, auth):
+    here, there = await _location(client, auth, "Vault"), await _location(client, auth, "Showroom")
+    tr = await _transfer(client, auth, await _lot(client, auth, 5, here), 5, there)
+    in_transit = await _ok(client, auth, "GET", f"/lists/{tr}")
+    await _ok(client, auth, "POST", f"/lists/{tr}/move", {})
+    received = await _ok(client, auth, "GET", f"/lists/{tr}")
+    for state in (in_transit, received):
+        assert (state["from_location"], state["to_location"]) == ("Vault", "Showroom")
+
+
 async def test_a_transfer_issued_without_a_destination_is_still_received(session, client, auth):
     """Transfers issued by an earlier version name no destination and hold nothing."""
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")

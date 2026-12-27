@@ -9964,16 +9964,14 @@ async def list_lists(
     unit_map = build_unit_map(await read_company_units(session, company_id)) if items else {}
 
     stock_rows = any(r.list_type in LIST_TYPES_WITHOUT_CUSTOMER for r in rows)
-    names = {str(loc_id): name for loc_id, name in (await session.execute(
-        select(Location.id, Location.name).where(Location.company_id == company_id))).all()} if stock_rows else {}
+    names = await _location_names(session, company_id) if stock_rows else {}
 
     def _places(r) -> dict:
         """Where a stock list's goods are, or left, and where a transfer takes them, by name."""
         if r.list_type not in LIST_TYPES_WITHOUT_CUSTOMER:
             return {}
         origins = goods_locations({"location_id": r.location_id, "result": r.result}, [line for line, _ in r.weight_lines or []], items)
-        return {"from_location": ", ".join(names[o] for o in origins if o in names) or None,
-                "to_location": names.get(r.to_location_id)}
+        return _named_places(names, origins, r.to_location_id)
 
     out = [{
         **{name: getattr(r, name) for name in columns},
@@ -10113,7 +10111,10 @@ async def get_list(
 ) -> dict:
     row = await _get_list(session, company_id, entity_id)
     state = await _fill_list_issue_date(session, company_id, entity_id, row.state)
-    return shown_state(state, settings, role) | {"id": row.entity_id, "version": row.version,
+    places = _named_places(
+        await _location_names(session, company_id), await _list_goods_locations(session, company_id, entity_id, state),
+        state.get("to_location_id")) if state.get("list_type") in LIST_TYPES_WITHOUT_CUSTOMER else {}
+    return shown_state(state, settings, role) | places | {"id": row.entity_id, "version": row.version,
                     "line_holds": await _line_holds(session, company_id, entity_id),
                     "document_language": document_language(state, await _doc_contact_state(session, company_id, state),
                                                            settings)}
@@ -10191,6 +10192,17 @@ async def get_list_page(
     return {"list": header, "items": items, "total": total, "version": head.version,
             "item_meta": item_meta, "line_holds": await _line_holds(session, company_id, entity_id),
             "goods_locations": await _list_goods_locations(session, company_id, entity_id, header)}
+
+
+async def _location_names(session: AsyncSession, company_id) -> dict[str, str]:
+    return {str(loc_id): name for loc_id, name in (await session.execute(
+        select(Location.id, Location.name).where(Location.company_id == company_id))).all()}
+
+
+def _named_places(names: dict[str, str], origins: list[str], to_location_id: str | None) -> dict:
+    """Where a stock list's goods are, or left, and where a transfer takes them, by name."""
+    return {"from_location": ", ".join(names[o] for o in origins if o in names) or None,
+            "to_location": names.get(to_location_id)}
 
 
 async def _list_goods_locations(session: AsyncSession, company_id, entity_id: str, header: dict) -> list[str]:
