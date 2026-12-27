@@ -40,15 +40,16 @@ from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, FundView, document_meta as fund_document_meta, editor as fund_editor, line_cell as fund_line_cell, save_answer as fund_save_answer, set_all as fund_set_all, shows_funds
 from ui.components.pack_fields import add_pack_field_routes, pack_fields_card, pack_fields_state
 from ui.components.table import search_bar, search_results, EMPTY, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown
+from celerp.services.auto_je import bill_line_charges
 from celerp.services.background import spawn_background
 from celerp.services.payments import STRIPE
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
 from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance, sent_unissued
-from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
-from celerp.services.money import (currency_dp, document_line_amount, money_text, money_total, own_currency, rate_dp, round_money,
-                                   round_rate, to_decimal, to_float)
+from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES, bill_not_issued, receivable
+from celerp.services.money import (allocate_pro_rata, currency_dp, document_line_amount, money_text, money_total, own_currency, rate_dp, require_line_amount, round_money,
+                                   round_rate, to_decimal, to_float, to_stored_float)
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, is_cost_list_name, line_price_list, resolve_price
 from celerp.tax_regimes import (charged, default_line_taxes, doc_side, holds_tax, item_line_taxes, legacy_line_taxes, line_tax,
                                 line_tax_unset, matching_tax, outdated_tax_holders, set_new_line_taxes, tax_day, tax_entries,
@@ -301,9 +302,40 @@ def _credited_lines(lines: list[dict]) -> list[dict]:
              **({"source_line_id": li["line_id"]} if li.get("line_id") else {})} for li in lines]
 
 
-def _carried_inputs(li: dict) -> list:
+def _credited_charges(bill: dict) -> dict:
+    """The charges of an issued ``bill`` as the lines and money inputs of a vendor credit memo for
+    it. Goods go back through Return items, so their lines are left out. The memo is taxed as the
+    bill is and discounted by the charges' share of the bill's discount, as the bill booked it
+    (bill_line_charges): a line below 0 is part of that discount, so it is no line of the memo."""
+    from celerp_docs.doc_money import unrated_tax
+    currency = own_currency(bill, "USD")
+    lines, discounts, taxes = [], [], []
+    for li, (charge, discount, tax) in zip(bill.get("line_items") or [], bill_line_charges(bill)):
+        if line_receive_kind(li) == "stock" or charge <= 0:
+            continue
+        lines.append(li)
+        # The line's own amount, which holds its tax on a tax-inclusive bill, in the parts the
+        # bill took off and charged.
+        off, _ = allocate_pro_rata(require_line_amount(li, currency), [discount, charge - discount], currency)
+        discounts.append(off)
+        taxes.append(tax)
+    return {
+        "line_items": _credited_lines(lines),
+        "discount": to_stored_float(money_total(discounts)),
+        "discount_type": "flat",
+        "doc_taxes": bill.get("doc_taxes") or [],
+        "prices_include_tax": bool(bill.get("prices_include_tax")),
+        **({"tax_rate": bill["tax_rate"]} if bill.get("tax_rate") else {}),
+        # A tax amount no rate explains is shared over the lines, never computed again.
+        **({"tax": to_stored_float(money_total(taxes))} if unrated_tax(bill) else {}),
+    }
+
+
+def _carried_inputs(li: dict, doc_type: str) -> list:
+    # A vendor credit memo shows neither the type nor the account of the charge it credits.
+    keys = _CARRIED_LINE_KEYS + (("receive_as", "account_code") if doc_type == "debit_note" else ())
     return [Input(type="hidden", value=_json.dumps(li[k]), data_carry=k)
-            for k in _CARRIED_LINE_KEYS if li.get(k) not in (None, "", False)]
+            for k in keys if li.get(k) not in (None, "", False)]
 
 
 def _writeoff_carry_input(line_id: str, field: str, value, oob: bool = False) -> FT:
@@ -4033,8 +4065,7 @@ def setup_routes(app):
                 return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{cn_id}"})
             elif action == "create-supplier-credit-note":
                 # A draft supplier credit note against this bill, for a price or charge the
-                # supplier gives back, taxed as the bill is taxed as a whole. It takes the bill's
-                # charges; goods go back through Return items, so their lines are left out.
+                # supplier gives back, filled with the bill's charges (_credited_charges).
                 source = await api.get_doc(token, entity_id)
                 if (named := uncomputable_tax({"doc_taxes": source.get("doc_taxes")})) is not None:
                     return _action_error(unreadable_tax_refusal(named, source).detail)
@@ -4044,9 +4075,7 @@ def setup_routes(app):
                     "contact_id": source.get("contact_id"),
                     "currency": source.get("currency"),
                     "conversion_rate": source.get("conversion_rate"),
-                    "line_items": _credited_lines(
-                        [li for li in source.get("line_items") or [] if line_receive_kind(li) != "stock"]),
-                    "doc_taxes": source.get("doc_taxes") or [],
+                    **_credited_charges(source),
                 })
                 note_id = result.get("entity_id") or result.get("id", "")
                 return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{note_id}"})
@@ -7562,7 +7591,7 @@ def _line_action_submit(label: str, cls: str, **attrs) -> FT:
     return Button(label, type="submit", cls=cls, onclick="if(event.detail>1)event.preventDefault()", **attrs)
 
 
-def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, show_fulfill: bool = False, is_inbound: bool = False, inbound_line_items: list | None = None, locations: list | None = None, scan_marks: bool = False, show_reserve: bool = False, show_release: bool = False, can_delete: bool = True, unit_map: dict | None = None, item_meta_map: dict | None = None, draw_panel: FT | None = None, show_back_to_memo: bool = False) -> FT:
+def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, show_fulfill: bool = False, is_inbound: bool = False, inbound_line_items: list | None = None, locations: list | None = None, scan_marks: bool = False, show_reserve: bool = False, show_release: bool = False, can_delete: bool = True, unit_map: dict | None = None, item_meta_map: dict | None = None, draw_panel: FT | None = None, show_back_to_memo: bool = False, can_receive: bool = True) -> FT:
     """Bulk action toolbar for line items. Hidden until JS detects 1+ checked rows.
     labels_only=True: finalized docs - only Print Labels action, no delete.
     can_delete=False: the line structure is locked (a counting audit), so no Delete selected.
@@ -7571,6 +7600,7 @@ def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, s
     show_release=True: add Set as available alone, for a draft that may still hold stock
     (a draft cannot reserve, but gives back what it holds).
     is_inbound=True: show Receive Goods / Return Goods for the selected lines' quantities.
+    can_receive=False: a bill not issued yet gives goods back but takes none in.
     unit_map: the company units, so each quantity field steps by what its unit allows.
     item_meta_map: the lines' item measures, so a return row offers the weight and pieces its item keeps.
     draw_panel: a live memo's Invoice selected panel (_draw_panel), offered as an action.
@@ -7607,7 +7637,7 @@ def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, s
         ]
         if labels_action:
             options.append(Option(t("doc.print_labels"), value="mod:labels_print-bulk"))
-        if show_fulfill:
+        if show_fulfill and can_receive:
             options.append(Option(_fulfill_label, value="li-fulfill"))
         if show_reserve:
             options.append(Option(_reserve_label, value="li-reserve"))
@@ -8291,7 +8321,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     action_btns_right = []
     action_btns_print = []
     if _is_vendor_doc and not is_draft and role_has_permission(_s, role, "fulfill_documents"):
-        action_btns_left += _goods_buttons(line_items, status in RECEIVABLE_STATUSES[doc_type])
+        action_btns_left += _goods_buttons(line_items, receivable(doc))
     _credit = {"invoice": ("create-credit-note", "btn.create_credit_note", "documents.tip_create_credit_note"),
                "bill": ("create-supplier-credit-note", "btn.create_supplier_credit_note",
                         "documents.tip_create_supplier_credit_note")}.get(doc_type)
@@ -9225,7 +9255,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                    None if pol["customs"] else Input(type="hidden", value=li.get("hs_code", "") or "", data_name="hs_code"),
                    Input(type="hidden", value=li_entity_id, data_name="entity_id"),
                    Input(type="hidden", value=li.get("line_id") or "", data_name="line_id"),
-                   *_carried_inputs(li),
+                   *_carried_inputs(li, doc_type),
                    *([_writeoff_carry_input(li.get("line_id") or "", _f, li.get(_f)) for _f in sorted(_WRITEOFF_FIELDS)]
                      if pol["writeoff_editable"] else []),
                    Input(type="hidden", value=li_allow_splitting, data_name="allow_splitting"),
@@ -11779,7 +11809,7 @@ async function celerpCsvImport(input, entityId) {
         _fin_total = line_total if line_total is not None else len(line_items)
         _fin_pager = _list_line_pager(entity_id, line_offset, line_limit, _fin_total) if is_list else None
         lines_section = Div(
-            _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, is_inbound=_is_vendor_doc, inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
+            _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, is_inbound=_is_vendor_doc, can_receive=not bill_not_issued(doc), inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
             (fund_set_all(_fv) if _fv else None),
             Table(
                 Thead(Tr(*_thead_base)),

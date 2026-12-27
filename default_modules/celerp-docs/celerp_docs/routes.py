@@ -111,7 +111,7 @@ from celerp_contacts.references import (
 from celerp.output.document_context import postal_address, prepare_document_output, primary_address
 from celerp.output.doc_print import fmt_money
 from celerp_docs.doc_constants import WRITEOFF_ACCOUNT_TYPES, INBOUND_DOC_TYPES, DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DRAFT_REVERT_STATUSES, LEGACY_CONTACT_FIELDS, LIFECYCLE_OWNED_FIELDS, NON_FINANCIAL_DOC_TYPES, SCHEDULE_OWNED_FIELDS, SCHEDULE_REMOVED_FIELDS, SCHEDULE_TERM_FIELDS, RESERVABLE_DOC_STATUSES, REVERTIBLE_STATUSES, SALES_PRICED_DOC_TYPES, SUPPLIER_RETURN_STATUSES, CREDIT_APPLICATION_METHODS, CONVERTIBLE_STATUSES, LINE_REFUSAL_NEXT, LINE_SKIP_REASONS, outcome_shown, TOTAL_POSTED_DOC_TYPES
-from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SPENT_STATUSES, RECEIVABLE_STATUSES, sent_out_by
+from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SPENT_STATUSES, bill_not_issued, receivable, sent_out_by
 from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, canonical_doc_type, credited_amount, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance, payment_status, sent_unissued, unsettled
 from celerp.services.list_behavior import (
     DRAFT, FINALIZED, CLOSED, VOID, DEFAULT_LIST_TYPE, LIST_TYPES, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES, ScanBehavior,
@@ -6344,14 +6344,12 @@ def _refuse_receipt_when_not_open(state: dict) -> None:
 
     A bill not yet issued books nothing, so goods received on it would sit on no entry. That
     includes a draft an earlier release already received goods on."""
-    if state.get("doc_type") == "bill" and (
-            state.get("status") == "draft"
-            or (state.get("pre_receipt_status") == "draft" and not state.get("finalized"))):
+    if bill_not_issued(state):
         raise HTTPException(status_code=409, detail=refusal(
             "docs.receive_draft_bill",
             "This bill is still a draft, so it has not booked these goods. "
             "Finalize the bill first, then receive them."))
-    if state.get("status") not in RECEIVABLE_STATUSES.get(state.get("doc_type"), frozenset()):
+    if not receivable(state):
         raise HTTPException(status_code=409, detail=refusal(
             "docs.receive_not_open",
             "This document is not open for receiving, so no goods can be received on it."))
