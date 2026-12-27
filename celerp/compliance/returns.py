@@ -340,9 +340,12 @@ def _issued(doc: dict) -> bool:
 
 def _in_flight(doc: dict, ret: Return) -> bool:
     """Whether a governed document was sent to the tax authority on a tax day of the period and
-    is not in the books: the authority has not answered it, or accepted it and its posting was
-    refused. Its taxes join the period's once it posts."""
-    if not doc.get("legal_facts") or doc.get("finalized"):
+    the books do not stand as the authority's answer leaves it: the authority has not answered its
+    issue, or accepted it and its posting was refused, so its taxes join the period's once it
+    posts; or it cancelled the document and the void in the books was refused, so its taxes leave
+    the period's once it is voided."""
+    facts = doc.get("legal_facts")
+    if not facts or (doc.get("finalized") and not facts.get("void_refused")):
         return False
     day = tax_day({**doc, **(doc.get("statutory_issue") or {})}, ret.settings.get("timezone")).isoformat()
     return ret.start <= day <= ret.end
@@ -916,8 +919,9 @@ def _no_box(ret: Return, refs: list[str], step: str) -> dict:
 
 def _unfileable(ret: Return, figures: dict) -> dict | None:
     """Why the figures cannot be submitted, as the refusal's detail; None when they can. The one
-    evaluation a filing and an amendment read (``_filing_refused``): an invoice of the period sent to the tax authority and not in the books (the figures leave it
-    out and the filing would lock its day), a line left unclassified, an issued document whose tax
+    evaluation a filing and an amendment read (``_filing_refused``): an invoice of the period sent to the
+    tax authority whose answer the books do not follow yet (``_in_flight``: the figures would change
+    once they do, and the filing would lock its day), a line left unclassified, an issued document whose tax
     never reached the books (``unposted``: its rows are not placed), boxes that do not add up to
     the tax accounts (_unreconciled) or a line that reaches no box (_unboxed), naming each record
     whose tax reaches no box and its way out."""
