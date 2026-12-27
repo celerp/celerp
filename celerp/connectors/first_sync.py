@@ -32,6 +32,7 @@ from ui.i18n import t
 class FirstSyncPreview:
     directions: dict
     orders_from: date  # the day the person reviewed, which Start saves
+    store: str | None = None  # the store it was read from, which Start binds (bind_reviewed_store)
     # Each list is newest first by when the platform (or Celerp) last changed it.
     matches: list[dict] = field(default_factory=list)     # store products Celerp has by SKU
     new: list[dict] = field(default_factory=list)         # store products new to Celerp
@@ -206,7 +207,7 @@ async def build_preview(
     platform. The directions are read as the full map Start saves, so the same choices
     give the same version however they were named."""
     directions = validate_directions(connector, directions)
-    preview = FirstSyncPreview(directions=directions, orders_from=orders_from)
+    preview = FirstSyncPreview(directions=directions, orders_from=orders_from, store=ctx.store_handle)
     runs = {key: flow.runs(SyncDirection(directions[key])) for key, flow in connector.entity_flows.items()}
     syncs = {sync for each in runs.values() for sync in each}
     tables = set()

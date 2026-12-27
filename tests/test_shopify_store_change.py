@@ -164,3 +164,41 @@ async def test_a_running_sync_keeps_the_store_until_it_ends(store_owner, real_en
     assert (during.status_code, state) == (204, "completed")
     assert after.headers.get("HX-Refresh") == "true"
     assert await _started_over(real_engine, store_owner.cid) == ("pending", None, False)
+
+
+async def test_a_started_first_sync_never_imports_another_store_than_the_one_reviewed(
+        store_owner, real_engine, monkeypatch):
+    """Celerp stops right after Start. Before it runs again the reviewed store is unlinked
+    in Shopify and another one linked: nothing of the other store is imported with the
+    choices made for the first, and its own first sync waits for review."""
+    from unittest.mock import AsyncMock
+
+    from celerp.connectors import first_sync, sync_runner
+    from celerp.connectors.execution import ExecutionRefused
+    from celerp.connectors.ownership import bound_store
+    from celerp.connectors.sync_runner import execute_first_sync
+    from celerp.db import get_session_ctx
+
+    monkeypatch.setattr(first_sync, "_preview_products", AsyncMock())
+    monkeypatch.setattr("celerp.connectors.webhook_reconcile.reconcile_webhooks", AsyncMock())
+    monkeypatch.setattr("celerp_connectors.routes._spawn_first_sync", lambda *_a: None)
+    imported = AsyncMock()
+    monkeypatch.setattr(sync_runner, "run_sync", imported)
+    with respx.mock(assert_all_called=False) as mock:
+        _cloud(mock)
+        await connected(store_owner.cid, "shopify", {"products": "inbound"}, first_sync="pending")
+        _store_token(mock, SHOP)
+        page = await store_owner.ui.get("/settings/connectors/shopify/first-sync")
+        version = re.search(r'name="preview_version" value="([0-9a-f]{64})"', page.text)
+        assert version, page.text
+        r = await store_owner.ui.post("/settings/connectors/shopify/first-sync", headers={"HX-Request": "true"},
+                                      data={"match": "keep", "preview_version": version[1]})
+        assert r.status_code == 204, r.text
+        async with get_session_ctx() as session:
+            reviewed = await bound_store(session, store_owner.cid, "shopify")
+        _store_token(mock, OTHER)
+        with pytest.raises(ExecutionRefused):
+            await execute_first_sync(store_owner.cid, "shopify")
+    assert imported.await_count == 0
+    assert reviewed == SHOP
+    assert await _first_state(real_engine, store_owner.cid) == "pending"

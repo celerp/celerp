@@ -1575,7 +1575,8 @@ async def start_first_sync(
 
     from celerp import connectors
     from celerp.connectors.base import DirectionError, entity_allowed, validate_directions
-    from celerp.connectors.ownership import ConnectorOwnershipError, lock_connector_operation
+    from celerp.connectors.ownership import (
+        ConnectorOwnershipError, bind_reviewed_store, lock_connector_operation)
     from celerp.connectors.webhook_reconcile import mark_webhooks_dirty
     from celerp.models.import_batch import ImportBatch
 
@@ -1611,6 +1612,7 @@ async def start_first_sync(
         raise HTTPException(status_code=409, detail=t("connectors.err_preview_changed", service=connector.display_name))
 
     now = datetime.now(timezone.utc)
+    await bind_reviewed_store(session, company_id, connector, preview.store)
     config.entity_directions = directions
     config.orders_from = preview.orders_from  # the day the person reviewed, never a second default
     batch_id = None

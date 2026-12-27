@@ -713,6 +713,14 @@ def _follows_store(connector) -> bool:
     return not connector.store_scoped_ids and connector.reviewed_first_sync
 
 
+async def bind_reviewed_store(session: AsyncSession, company_id, connector, store_handle: str | None) -> None:
+    """Record the store whose first sync the person reviewed as it starts, so a run that
+    then finds another store linked starts over (follow_linked_store) and never imports it
+    with those choices. The caller holds the connection's lock and commits."""
+    if _follows_store(connector) and store_handle:
+        await _record_store(session, company_id, connector.name, store_handle)
+
+
 async def linked_store_replaced(session: AsyncSession, company_id, connector, store_handle: str | None) -> bool:
     """Whether ``store_handle``, the store linked now, is another than the one the
     connection has synced with (an unlocked read)."""
