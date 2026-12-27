@@ -9,7 +9,7 @@ import uuid
 import pytest
 
 from mfg_runs import complete, product, run
-from test_cost_restatement import _item, _state
+from test_cost_restatement import _item, _sell, _state
 
 pytestmark = pytest.mark.asyncio
 
@@ -63,3 +63,24 @@ async def test_output_follows_earlier_output_only_while_it_is_in_one_place(clien
     assert await _where(session, auth, second) == shelf
     await _move(client, auth, second, store)
     assert await _where(session, auth, await _make(client, session, auth, item)) == main
+
+
+async def test_a_sold_lot_does_not_choose_where_the_next_one_goes(client, session, auth):
+    main = await _location(client, auth, default=True)
+    dispatch = await _location(client, auth)
+    item = await product(client, auth, [(await _item(client, auth, 10.0, qty=10), 1)])
+    first = await _make(client, session, auth, item)
+    await _move(client, auth, first, dispatch)
+    await _sell(client, session, auth, first)
+    assert await _where(session, auth, await _make(client, session, auth, item)) == main
+
+
+async def test_a_sold_lot_elsewhere_does_not_hide_the_one_place_stock_is(client, session, auth):
+    await _location(client, auth, default=True)
+    dispatch, shelf = await _location(client, auth), await _location(client, auth)
+    item = await product(client, auth, [(await _item(client, auth, 10.0, qty=10), 1)])
+    first, second = await _make(client, session, auth, item), await _make(client, session, auth, item)
+    await _move(client, auth, first, dispatch)
+    await _sell(client, session, auth, first)
+    await _move(client, auth, second, shelf)
+    assert await _where(session, auth, await _make(client, session, auth, item)) == shelf

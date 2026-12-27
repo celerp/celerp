@@ -68,6 +68,7 @@ from celerp.services.lot_origin import (
     held_value,
     is_stock_type,
     period_open,
+    ready_to_ship,
     refuse_draft,
     value_moved,
 )
@@ -518,7 +519,7 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
                      "Output was already received from this run, so its materials cannot be returned. "
                      "Undo the receipts first.")
     from celerp_inventory.projections import is_item_available
-    from celerp_inventory.services import carve_cost, topped_up_cost
+    from celerp_inventory.services import carve_cost, goods_cost_empty, goods_cost_known, topped_up_cost
 
     values: dict[str, Decimal] = {}
     for line in wanted:
@@ -570,9 +571,13 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
             continue
         landed = money_total(to_decimal(v or 0) for v in (s.get("landed_costs") or {}).values())
         target = befores[item_id] + value
-        # The lot takes back exactly the value issued; whether its goods cost is known
-        # follows the one top-up rule (topped_up_cost).
-        known = {k: v for k, v in topped_up_cost(s, to_stored_float(value)).items() if k == GOODS_COST_UNKNOWN}
+        # The lot takes back exactly the value issued. Its goods cost is unknown when the units
+        # coming back left with an unknown one, or it still holds units of unknown cost; else
+        # the one top-up rule says (topped_up_cost).
+        if inputs[item_id].get(GOODS_COST_UNKNOWN) or not (goods_cost_empty(s) or goods_cost_known(s)):
+            known = {GOODS_COST_UNKNOWN: True}
+        else:
+            known = {k: v for k, v in topped_up_cost(s, to_stored_float(value)).items() if k == GOODS_COST_UNKNOWN}
         await op.emit(item_id, "item", "item.quantity.adjusted",
                       {**adjusted, "cost_base": to_stored_float(target - landed, what="field.cost_total"), **known},
                       f"mfg:{op.order_id}:return:{rk}:{item_id}", metadata={_ORDER_MARK: op.order_id})
@@ -634,7 +639,8 @@ async def _output_location(op: _Op, item_id: str, product: dict) -> str | None:
     lots = (await op.session.execute(select(Projection.state).where(
         Projection.company_id == op.company_id, Projection.entity_type == "item",
         Projection.state["parent_item_id"].as_string() == item_id))).scalars()
-    places = {s["location_id"] for s in lots if s.get("location_id") and float(s.get("quantity") or 0) > EPS}
+    places = {s["location_id"] for s in lots
+              if ready_to_ship(s) and s.get("location_id") and float(s.get("quantity") or 0) > EPS}
     if len(places) == 1:
         return places.pop()
     default = default_location((await op.session.execute(
