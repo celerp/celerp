@@ -4963,6 +4963,7 @@
   "setup.currency_required": "Pilih mata uang untuk melanjutkan.",
   "setup.finish_title": "Selesaikan penyiapan perusahaan Anda",
   "setup.finish_failed": "Penyiapan tidak dapat diselesaikan. Pilih lagi jenis bisnis dan mata uang.",
+  "setup.update_ready_hint": "Anda dapat menginstal pembaruan sekarang atau melanjutkan penyiapan di bawah. Jika Anda menginstalnya sekarang, isian Anda di halaman ini tidak akan disimpan.",
   "setup.finish_later": "Selesaikan nanti",
   "setup.open_dashboard": "Buka dasbor",
   "setup.still_starting": "Celerp masih dalam proses memulai. Waktu berjalan: {time}",

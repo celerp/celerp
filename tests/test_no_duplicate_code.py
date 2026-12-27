@@ -423,6 +423,7 @@ ALLOWED_DUPLICATES = {
            'ui/routes/settings_connectors.py::_status_badge_for x3',
            'ui/routes/settings_connectors.py::_sync_complete_toast',
            'ui/routes/settings_connectors_first_sync.py::first_sync_summary_card',
+           'ui/routes/setup.py::setup_routes._company_page',
            'ui/routes/setup.py::setup_routes.company_setup_page',
            'ui/routes/subscriptions.py::<module> x2',
            'ui/routes/subscriptions.py::_send_button',

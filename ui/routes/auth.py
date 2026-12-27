@@ -28,7 +28,9 @@ from ui.api_client import start_company as api_start_company
 from ui.api_client import my_companies as api_my_companies
 from ui.api_client import get_company as api_get_company
 from ui.api_client import migration_staged_run as api_migration_staged_run
-from ui.components.shell import auth_shell, client_scripts, flash, landing_path, page_title, sign_in_fields
+from ui.components.shell import (
+    auth_shell, client_scripts, flash, landing_path, page_title, sign_in_fields, update_notice,
+)
 from ui.components.branding import logo
 from ui.config import COOKIE_NAME, REFRESH_COOKIE_NAME, set_session_cookies, clear_session_cookies, get_role, get_token
 from ui.i18n import t, get_lang
@@ -715,6 +717,7 @@ async def _setup_page(request: Request, values: dict, *, code_required: bool,
     from ui.components.start_options import supported_sources
     return auth_shell(
         *client_scripts(get_lang(request), request),
+        *update_notice(),
         _setup_form(values, errors=errors or {}, setup_code_required=code_required,
                     sources=await supported_sources()),
         title=t("page.setup"),

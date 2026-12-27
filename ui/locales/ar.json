@@ -4963,6 +4963,7 @@
   "setup.currency_required": "اختر عملة للمتابعة.",
   "setup.finish_title": "أكمل إعداد شركتك",
   "setup.finish_failed": "تعذر إكمال الإعداد. اختر نوع العمل والعملة مرة أخرى.",
+  "setup.update_ready_hint": "يمكنك تثبيت التحديث الآن أو متابعة الإعداد أدناه. إذا ثبّته الآن، فلن يُحتفظ بما كتبته في هذه الصفحة.",
   "setup.finish_later": "الإكمال لاحقًا",
   "setup.open_dashboard": "فتح لوحة القيادة",
   "setup.still_starting": "لا يزال Celerp قيد التشغيل. الوقت المنقضي: {time}",

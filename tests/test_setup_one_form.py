@@ -245,7 +245,7 @@ async def test_setup_apply_failure_lands_on_retry_page(ui_client):
     assert page.status_code == 200
     html = page.text
     assert "could not be finished" in html
-    form = re.search(r'<form[^>]*action="/setup/company"[^>]*>.*?</form>', html, re.S).group(0)
+    form = re.search(r'<form[^>]*action="/setup/company\?failed=1"[^>]*>.*?</form>', html, re.S).group(0)
     assert _visible_input_names(form) == {"vertical", "currency", "country"}
 
 

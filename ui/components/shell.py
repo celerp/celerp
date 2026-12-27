@@ -1490,10 +1490,19 @@ document.addEventListener('DOMContentLoaded', function() {
     });
   }
 
-  /* ── Update status card ───────────────────────────────────────────── */
+});
+"""
+
+# The update status card, on the pages with the notifications panel and in the notice on the
+# first setup pages (update_notice).
+_UPDATE_CARD_JS = """
+document.addEventListener('DOMContentLoaded', function() {
   function initUpdateCard() {
     var card = document.getElementById('update-status-card');
     if (!card) return;
+    // On a setup page only the desktop app reports updates: nobody is signed in there.
+    var notice = card.closest('.update-notice');
+    if (notice && !window.celerp) return;
 
     var versionEl = card.querySelector('.update-card__version');
     var stateEl = card.querySelector('.update-card__state');
@@ -1590,6 +1599,11 @@ document.addEventListener('DOMContentLoaded', function() {
         setInstallerLink(s.status === 'error' ? s.releaseUrl : '');
         setHelpLink(s.status === 'error' && s.failure === 'verify');
         setLog(s.log);
+        if (notice) {
+          // Once shown it stays, so an install that fails says so there.
+          if (s.status === 'downloaded') notice.hidden = false;
+          return;
+        }
         window.celerpSetUpdateBell(s.status === 'downloading' || s.status === 'downloaded'
                                    || (s.status === 'error' && s.downloadFailed));
       }
@@ -2286,8 +2300,8 @@ def _update_text_key(key: str) -> str:
 def _shell_js_i18n(lang: str = "en") -> dict:
     """Translated strings the static JS bundle needs (R2): resolved here at render
     time and handed to the client as a single config object, never spliced into
-    the JS source. Read by _CLIENT_JS, _NOTIFICATION_JS, _STAR_CTA_JS and
-    _LIST_HINT_JS; the config is injected by client_scripts, before any of them."""
+    the JS source. Read by _CLIENT_JS, _NOTIFICATION_JS, _UPDATE_CARD_JS,
+    _STAR_CTA_JS and _LIST_HINT_JS; the config is injected by client_scripts, before any of them."""
     return {
         "copied": t("shell.copied", lang),
         "comboPickOrAdd": t("shell.combo_pick_or_add", lang),
@@ -2479,6 +2493,7 @@ def _shell_document(*content, nav: FT, title: str = "Celerp", companies: list[di
         Script(_POLL_CONTROLLER_JS),
         Script(_BACKUP_BANNER_JS),
         Script(_NOTIFICATION_JS),
+        Script(_UPDATE_CARD_JS),
         Script(_USER_MENU_JS),
         Script(_BUG_LINK_JS),
         Script(_STAR_CTA_JS),
@@ -2739,55 +2754,7 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
                 Div(id="notif-list", cls="notif-panel__list"),
                 Button(t("btn.mark_all_read"), cls="notif-panel__mark-all", type="button",
                        onclick="markAllNotifRead()"),
-                Div(
-                    Div(
-                        Span("", cls="update-card__version"),
-                        Span("", cls="update-card__state"),
-                        cls="update-card__info",
-                    ),
-                    Div(
-                        # Progress bar (hidden until download starts)
-                        Div(
-                            Div(cls="update-card__progress-fill"),
-                            cls="update-card__progress-bar",
-                            style="display:none;",
-                        ),
-                        # Scrolling log (hidden until first log line)
-                        Pre(cls="update-card__log", style="display:none;"),
-                        # Shown when an update fails, linking that version's release page.
-                        A(t("btn.download_installer"), href="https://github.com/celerp/celerp/releases/latest",
-                          target="_blank", rel="noopener noreferrer", cls="update-card__installer-link",
-                          style="display:none;"),
-                        # Shown instead when the download failed its security check.
-                        A(t("shell.update_get_help"), href="https://github.com/celerp/celerp/issues",
-                          target="_blank", rel="noopener noreferrer", cls="update-card__help-link",
-                          style="display:none;"),
-                        Button(t("btn.check_for_updates"), cls="update-card__check-btn", type="button"),
-                        Span("", cls="update-card__release"),
-                        Button(t("btn.restart_to_install"), cls="update-card__restart-btn", type="button",
-                               data_confirm=t(_update_text_key("shell.update_restart_confirm")),
-                               style="display:none;"),
-                        Label(
-                            Input(type="checkbox", cls="update-card__auto-input"),
-                            Span(t("shell.update_auto_label")),
-                            cls="update-card__auto",
-                            style="display:none;",
-                        ),
-                        Div(
-                            Code("pip install --upgrade celerp", cls="update-card__cmd"),
-                            Button(t("btn.copy"), cls="update-card__copy-btn", type="button"),
-                            cls="update-card__upgrade-cmd",
-                            # The pip command is shown for these reasons only.
-                            data_reasons=" ".join(("unsupervised", *PIP_BLOCKERS)),
-                            style="display:none;",
-                        ),
-                        A(t("msg.releases"), href="https://github.com/celerp/celerp/releases",
-                          target="_blank", rel="noopener noreferrer", cls="update-card__releases-link"),
-                        cls="update-card__actions",
-                    ),
-                    id="update-status-card",
-                    cls="update-status-card",
-                ),
+                _update_card(),
                 id="notif-panel",
                 cls="notif-panel",
                 style="display:none;",
@@ -3199,6 +3166,70 @@ def _sidebar(active: str, lang: str = "en", role: str = "owner", request=None, s
         Script(_SIDEBAR_JS),
         id="sidebar",
         cls="sidebar",
+    )
+
+
+def _update_card() -> FT:
+    """The update status card, filled in by _UPDATE_CARD_JS. One per page."""
+    return Div(
+        Div(
+            Span("", cls="update-card__version"),
+            Span("", cls="update-card__state"),
+            cls="update-card__info",
+        ),
+        Div(
+            # Progress bar (hidden until download starts)
+            Div(
+                Div(cls="update-card__progress-fill"),
+                cls="update-card__progress-bar",
+                style="display:none;",
+            ),
+            # Scrolling log (hidden until first log line)
+            Pre(cls="update-card__log", style="display:none;"),
+            # Shown when an update fails, linking that version's release page.
+            A(t("btn.download_installer"), href="https://github.com/celerp/celerp/releases/latest",
+              target="_blank", rel="noopener noreferrer", cls="update-card__installer-link",
+              style="display:none;"),
+            # Shown instead when the download failed its security check.
+            A(t("shell.update_get_help"), href="https://github.com/celerp/celerp/issues",
+              target="_blank", rel="noopener noreferrer", cls="update-card__help-link",
+              style="display:none;"),
+            Button(t("btn.check_for_updates"), cls="update-card__check-btn", type="button"),
+            Span("", cls="update-card__release"),
+            Button(t("btn.restart_to_install"), cls="update-card__restart-btn", type="button",
+                   data_confirm=t(_update_text_key("shell.update_restart_confirm")),
+                   style="display:none;"),
+            Label(
+                Input(type="checkbox", cls="update-card__auto-input"),
+                Span(t("shell.update_auto_label")),
+                cls="update-card__auto",
+                style="display:none;",
+            ),
+            Div(
+                Code("pip install --upgrade celerp", cls="update-card__cmd"),
+                Button(t("btn.copy"), cls="update-card__copy-btn", type="button"),
+                cls="update-card__upgrade-cmd",
+                # The pip command is shown for these reasons only.
+                data_reasons=" ".join(("unsupervised", *PIP_BLOCKERS)),
+                style="display:none;",
+            ),
+            A(t("msg.releases"), href="https://github.com/celerp/celerp/releases",
+              target="_blank", rel="noopener noreferrer", cls="update-card__releases-link"),
+            cls="update-card__actions",
+        ),
+        id="update-status-card",
+        cls="update-status-card",
+    )
+
+
+def update_notice() -> tuple[FT, FT]:
+    """The update status card above a first setup form, which has no notifications panel. It is
+    hidden until the desktop app has an update ready to install, and the form works with or
+    without it. Its page needs client_scripts."""
+    return (
+        Div(_update_card(), P(t("setup.update_ready_hint"), cls="update-notice__hint"),
+            cls="update-notice", hidden=True),
+        Script(_UPDATE_CARD_JS),
     )
 
 

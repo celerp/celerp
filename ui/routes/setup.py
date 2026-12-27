@@ -26,7 +26,7 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
-from ui.components.shell import auth_shell, client_scripts, flash, page_title
+from ui.components.shell import auth_shell, client_scripts, flash, page_title, update_notice
 from ui.components.currency import currency_options
 from ui.components.table import searchable_select
 from celerp.config import listed_modules
@@ -247,9 +247,12 @@ def company_choice_script() -> FT:
 def setup_routes(app):
 
     def _company_page(request: Request, values: dict, error: str | None = None):
+        # After a first setup that failed, an update that is ready may be the repair.
+        failed = bool(request.query_params.get("failed"))
         return auth_shell(
             *client_scripts(get_lang(request), request),
-            _company_setup_form(values, error=error),
+            *(update_notice() if failed else ()),
+            _company_setup_form(values, error=error, failed=failed),
             title=page_title("setup.finish_title"),
         )
 
@@ -448,7 +451,7 @@ def setup_routes(app):
 # Components
 # ---------------------------------------------------------------------------
 
-def _company_setup_form(values: dict, error: str | None = None) -> FT:
+def _company_setup_form(values: dict, error: str | None = None, failed: bool = False) -> FT:
     """The retry page: only the choices setup still needs. Reached when the last
     step of first-run setup failed, from the dashboard banner, or after adding a
     company."""
@@ -464,7 +467,7 @@ def _company_setup_form(values: dict, error: str | None = None) -> FT:
                                    values.get("country", "")),
             Button(t("btn.continue"), type="submit", cls="btn btn--primary btn--full"),
             P(A(t("setup.finish_later"), href="/dashboard", cls="auth-link"), cls="auth-alt-action"),
-            method="post", action="/setup/company", cls="auth-form",
+            method="post", action="/setup/company" + ("?failed=1" if failed else ""), cls="auth-form",
         ),
         company_choice_script(),
         cls="auth-card",

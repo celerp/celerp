@@ -4963,6 +4963,7 @@
   "setup.currency_required": "Scegli una valuta per continuare.",
   "setup.finish_title": "Completa la configurazione dell'azienda",
   "setup.finish_failed": "Non è stato possibile completare la configurazione. Scegli di nuovo tipo di attività e valuta.",
+  "setup.update_ready_hint": "Puoi installare l'aggiornamento ora o continuare la configurazione qui sotto. Se lo installi ora, ciò che hai scritto in questa pagina non verrà conservato.",
   "setup.finish_later": "Completa più tardi",
   "setup.open_dashboard": "Apri la dashboard",
   "setup.still_starting": "Celerp si sta ancora avviando. Tempo trascorso: {time}",

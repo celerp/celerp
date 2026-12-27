@@ -5065,6 +5065,7 @@
   "setup.currency_required": "Choose a currency to continue.",
   "setup.finish_title": "Finish setting up your company",
   "setup.finish_failed": "Setup could not be finished. Choose your business type and currency again.",
+  "setup.update_ready_hint": "You can install the update now or continue with setup below. If you install it now, what you typed on this page is not kept.",
   "setup.finish_later": "Finish later",
   "setup.open_dashboard": "Open the dashboard",
   "setup.still_starting": "Celerp is still starting. Time so far: {time}",

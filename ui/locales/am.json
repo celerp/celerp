@@ -4963,6 +4963,7 @@
   "setup.currency_required": "ለመቀጠል ምንዛሬ ይምረጡ።",
   "setup.finish_title": "የኩባንያዎን ማዋቀር ያጠናቅቁ",
   "setup.finish_failed": "ማዋቀሩ ሊጠናቀቅ አልቻለም። የንግድ አይነትና ምንዛሬን እንደገና ይምረጡ።",
+  "setup.update_ready_hint": "ዝማኔውን አሁን መጫን ወይም ከታች ማዋቀሩን መቀጠል ይችላሉ። አሁን ከጫኑት፣ በዚህ ገጽ ላይ የጻፉት አይቀመጥም።",
   "setup.finish_later": "በኋላ አጠናቅቅ",
   "setup.open_dashboard": "ዳሽቦርድ ክፈት",
   "setup.still_starting": "Celerp አሁንም በመጀመር ላይ ነው። እስካሁን የፈጀው ጊዜ፦ {time}",

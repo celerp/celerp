@@ -4963,6 +4963,7 @@
   "setup.currency_required": "Chọn tiền tệ để tiếp tục.",
   "setup.finish_title": "Hoàn tất thiết lập công ty",
   "setup.finish_failed": "Không thể hoàn tất thiết lập. Hãy chọn lại loại hình kinh doanh và tiền tệ.",
+  "setup.update_ready_hint": "Bạn có thể cài đặt bản cập nhật ngay hoặc tiếp tục thiết lập bên dưới. Nếu cài đặt ngay, những gì bạn đã nhập trên trang này sẽ không được giữ lại.",
   "setup.finish_later": "Hoàn tất sau",
   "setup.open_dashboard": "Mở trang tổng quan",
   "setup.still_starting": "Celerp vẫn đang khởi động. Thời gian đã trôi qua: {time}",

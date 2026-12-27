@@ -4963,6 +4963,7 @@
   "setup.currency_required": "Choisissez une devise pour continuer.",
   "setup.finish_title": "Terminez la configuration de votre entreprise",
   "setup.finish_failed": "La configuration n'a pas pu être terminée. Choisissez à nouveau le type d'entreprise et la devise.",
+  "setup.update_ready_hint": "Vous pouvez installer la mise à jour maintenant ou poursuivre la configuration ci-dessous. Si vous l'installez maintenant, ce que vous avez saisi sur cette page ne sera pas conservé.",
   "setup.finish_later": "Terminer plus tard",
   "setup.open_dashboard": "Ouvrir le tableau de bord",
   "setup.still_starting": "Celerp est encore en cours de démarrage. Temps écoulé : {time}",

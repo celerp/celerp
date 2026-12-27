@@ -3188,6 +3188,19 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
   padding: 0.75rem 1rem;
   font-size: 0.82rem;
 }
+/* The card above a first setup form instead of in the notifications panel. */
+.update-notice {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  background: var(--c-bg2);
+  border: 1px solid var(--c-blue-border);
+  border-radius: var(--radius);
+}
+.update-notice .update-status-card { border-top: 0; padding: 0; }
+/* The state says enough there: no download bar and no updater log. */
+.update-notice .update-card__progress-bar,
+.update-notice .update-card__log { display: none !important; }
+.update-notice__hint { font-size: 0.82rem; color: var(--c-text2); margin: 0.5rem 0 0; }
 .update-card__info {
   display: flex;
   flex-direction: column;

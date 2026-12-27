@@ -4963,6 +4963,7 @@
   "setup.currency_required": "続行するには通貨を選択してください。",
   "setup.finish_title": "会社の設定を完了する",
   "setup.finish_failed": "設定を完了できませんでした。業種と通貨をもう一度選択してください。",
+  "setup.update_ready_hint": "今すぐ更新をインストールするか、下で設定を続けることができます。今すぐインストールすると、このページに入力した内容は保持されません。",
   "setup.finish_later": "後で完了する",
   "setup.open_dashboard": "ダッシュボードを開く",
   "setup.still_starting": "Celerp はまだ起動中です。経過時間: {time}",

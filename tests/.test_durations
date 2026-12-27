@@ -42740,5 +42740,10 @@
     "tests/test_browser/test_activating_page.py::test_activating_page_error_on_failed_module[chromium]": 11.280291409115307,
     "tests/test_browser/test_activating_page.py::test_activating_page_long_start_is_not_a_failure[chromium-down]": 7.380724712042138,
     "tests/test_browser/test_activating_page.py::test_activating_page_long_start_is_not_a_failure[chromium-loading]": 6.097621996072121,
-    "tests/test_browser/test_first_run.py::test_activating_page_shows_failure_and_retry_when_a_module_did_not_start[chromium]": 22.642477999906987
+    "tests/test_browser/test_first_run.py::test_activating_page_shows_failure_and_retry_when_a_module_did_not_start[chromium]": 22.642477999906987,
+    "tests/test_setup_business_type.py::TestSetupRender::test_only_a_failed_first_setup_carries_the_update_notice": 5.981873003998771,
+    "tests/test_browser/test_first_run.py::test_a_ready_update_is_offered_on_the_setup_form": 28.47961573896464,
+    "tests/test_browser/test_first_run.py::test_setup_goes_on_without_an_update_to_offer[check-failed]": 1.5666872059227899,
+    "tests/test_browser/test_first_run.py::test_setup_goes_on_without_an_update_to_offer[check-never-answers]": 30.090801383950748,
+    "tests/test_browser/test_first_run.py::test_setup_goes_on_without_an_update_to_offer[no-update]": 32.10677595494781
 }

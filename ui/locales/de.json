@@ -4963,6 +4963,7 @@
   "setup.currency_required": "Wählen Sie eine Währung, um fortzufahren.",
   "setup.finish_title": "Einrichtung Ihrer Firma abschließen",
   "setup.finish_failed": "Die Einrichtung konnte nicht abgeschlossen werden. Wählen Sie Unternehmenstyp und Währung erneut.",
+  "setup.update_ready_hint": "Sie können das Update jetzt installieren oder die Einrichtung unten fortsetzen. Wenn Sie es jetzt installieren, bleiben Ihre Eingaben auf dieser Seite nicht erhalten.",
   "setup.finish_later": "Später abschließen",
   "setup.open_dashboard": "Dashboard öffnen",
   "setup.still_starting": "Celerp wird noch gestartet. Bisherige Dauer: {time}",
