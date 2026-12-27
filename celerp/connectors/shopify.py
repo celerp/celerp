@@ -612,7 +612,8 @@ class ShopifyConnector(ConnectorBase):
         unchanged item sends nothing. The price goes to the item's own variant; the title
         and description belong to the product and go only from an item that is its
         product's one default variant, so a variant's name never retitles the product its
-        siblings share. Images go after the fields (_push_media) and never replace the
+        siblings share. Each change is recorded on the link as soon as Shopify takes it, so one
+        that fails later never loses it. Images go after the fields (_push_media) and never replace the
         product's other media; an image Shopify refuses or cannot process waits on a person
         with Shopify's reason and never holds back the fields."""
         from celerp.services.field_fingerprints import LINK_KEY, fingerprint, goes_out
@@ -640,6 +641,11 @@ class ShopifyConnector(ConnectorBase):
                 values = {"name": item.get("name") or None, "description": item.get("description") or None,
                           "sale_price": item.get("sale_price") if item.get("shopify_variant_id") else None}
                 send = {k: v for k, v in values.items() if v is not None and goes_out(link, k, v)}
+
+                async def taken(*names: str) -> None:
+                    agreed.update({k: fingerprint(send[k]) for k in names if k in send})
+                    await _upsert.record_link_push(ctx, self.name, item, link, {LINK_KEY: agreed})
+
                 try:
                     if {"name", "description"} & set(send):
                         product = (await self._graphql(ctx, client, _PRODUCT_SHAPE, {"id": product_gid}))["product"]
@@ -654,6 +660,7 @@ class ShopifyConnector(ConnectorBase):
                         data = await self._graphql(ctx, client, _PRODUCT_UPDATE, {"product": fields})
                         if refused := _user_errors(data["productUpdate"]):
                             raise ValueError(refused)
+                        await taken("name", "description")
                     if "sale_price" in send:
                         data = await self._graphql(ctx, client, _VARIANT_PRICES, {
                             "productId": product_gid,
@@ -661,10 +668,10 @@ class ShopifyConnector(ConnectorBase):
                                           "price": str(send["sale_price"])}]})
                         if refused := _user_errors(data["productVariantsBulkUpdate"]):
                             raise ValueError(refused)
+                        await taken("sale_price")
                 except Exception as exc:
                     errors.append(stored_line(exc, self.name, f"Product {product_id}"))
                     continue
-                agreed.update({k: fingerprint(v) for k, v in send.items()})
 
                 media = await self._push_media(ctx, client, item, item.get("files") or [], link, product_gid,
                                                label, attention)
@@ -672,7 +679,8 @@ class ShopifyConnector(ConnectorBase):
                     result.skipped += 1
                     continue
                 try:
-                    await _upsert.record_link_push(ctx, self.name, item, link, {LINK_KEY: agreed, **media})
+                    if media:
+                        await _upsert.record_link_push(ctx, self.name, item, link, media)
                 except Exception as exc:
                     errors.append(stored_line(exc, self.name, f"Product {product_id}"))
                     continue
@@ -764,8 +772,10 @@ class ShopifyConnector(ConnectorBase):
         for file, image in zip(new, images):
             fid = file["id"]
             # Recorded before the request: a reply that never comes leaves the file to be found.
+            # The images done so far go with it: they have just left the pending ones.
             pending[fid] = ""
-            await _upsert.record_link_push(ctx, self.name, item, link, {"media_pending": dict(pending)})
+            await _upsert.record_link_push(ctx, self.name, item, link,
+                                           {"media_ids": dict(media_ids), "media_pending": dict(pending)})
             before_pending = dict(pending)
             try:
                 data = (await self._graphql(ctx, client, _FILE_CREATE, {"input": [{

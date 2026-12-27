@@ -25,13 +25,18 @@ _STORE = "test-store.myshopify.com"
 _OUT = {"products": "outbound", "stock": "off", "orders": "off", "customers": "off"}
 
 
+class Stopped(BaseException):
+    """Celerp stops in the middle of a push, so nothing after this point runs."""
+
+
 class Store:
     """One Shopify product, its media and the store's files. ``media`` lists the product's
     media gids in the store's order; ``files`` holds every file by gid with its filename,
     status and the products that use it. ``ready_after`` is the status read at which a new
     file is READY (0: ready at once, 1: at the first look after its creation); ``fail`` names filenames whose
     processing fails; ``lose_create`` drops the reply of the next file creation after the
-    store made the file."""
+    store made the file; ``refuse_price`` refuses the next price; ``stop_at`` is an (operation,
+    how many times it was sent) at which Celerp stops before the store takes it."""
 
     def __init__(self, product_id: str, *, title: str, single: bool, media: list[tuple[str, str]]):
         self.product = f"gid://shopify/Product/{product_id}"
@@ -44,6 +49,8 @@ class Store:
         self.ready_after = 0
         self.fail: set[str] = set()
         self.lose_create = False
+        self.refuse_price = False
+        self.stop_at: tuple[str, int] | None = None
         self.sent: list[str] = []
         for gid, kind in media:
             self.files[gid] = {"filename": gid.rsplit("/", 1)[-1], "status": "READY", "kind": kind,
@@ -68,6 +75,8 @@ class Store:
                                     "fileUpdate", "files(", "hasOnlyDefaultVariant", "node(")
                   if name in query)
         self.sent.append(op)
+        if self.stop_at == (op, self.sent.count(op)):
+            raise Stopped
         if op == "productSet":  # replaces the product's whole media list: never wanted
             self.media = [f["id"] for f in v["input"].get("files", []) if "id" in f]
             return httpx.Response(200, json={"data": {"productSet": {"product": {
@@ -81,6 +90,10 @@ class Store:
             self.description = p.get("descriptionHtml", self.description)
             return httpx.Response(200, json={"data": {"productUpdate": {
                 "product": {"id": self.product}, "userErrors": []}}})
+        if op == "productVariantsBulkUpdate" and self.refuse_price:
+            self.refuse_price = False
+            return httpx.Response(200, json={"data": {"productVariantsBulkUpdate": {
+                "userErrors": [{"message": "Price is not allowed"}]}}})
         if op == "productVariantsBulkUpdate":
             for variant in v["variants"]:
                 self.prices[variant["id"]] = variant["price"]
@@ -328,6 +341,65 @@ async def test_a_single_variant_products_renamed_item_retitles_it(connector_sess
     sent = len(store.sent)
     assert not (await _push(ctx, store)).errors
     assert store.sent[sent:] == []
+
+
+@pytest.mark.usefixtures("inside_execution", "shared")
+@pytest.mark.parametrize("stops", [False, True], ids=["price refused", "Celerp stops at the price"])
+@pytest.mark.asyncio
+async def test_a_title_the_store_took_is_remembered_when_the_price_after_it_fails(connector_session, stops):
+    """The store took the new title and the price after it did not go through. The person puts
+    the old title back and corrects the price: the next run sends both, so the store shows what
+    Celerp shows."""
+    from celerp.connectors.ownership import lock_connector_key
+    from celerp.events.engine import emit_event
+
+    session = connector_session
+    store = Store("810", title="Cup", single=True, media=_MERCHANT)
+    cid, ctx = await _company(session, "PushHalf", [dict(
+        entity_id="item:h", product_id="810", variant_id="8101", sku="H-1", name="Mug", sale_price=12,
+        agreed={"sku": "H-1", "name": "Cup", "sale_price": 10})])
+    if stops:
+        store.stop_at = ("productVariantsBulkUpdate", 1)
+        with pytest.raises(Stopped):
+            await _push(ctx, store)
+    else:
+        store.refuse_price = True
+        assert "Price is not allowed" in (await _push(ctx, store)).errors[0]
+    assert store.title == "Mug" and store.prices == {}
+
+    await lock_connector_key(session, "shopify")
+    await emit_event(session, company_id=cid, entity_id="item:h", entity_type="item", event_type="item.updated",
+                     data={"fields_changed": {"name": {"old": "Mug", "new": "Cup"},
+                                              "sale_price": {"old": 12, "new": 11}}},
+                     actor_id=None, location_id=None, source="api", idempotency_key="restore:h", metadata_={})
+    await session.commit()
+    assert not (await _push(ctx, store)).errors
+
+    assert store.title == "Cup"
+    assert store.prices == {"gid://shopify/ProductVariant/8101": "11"}
+
+
+@pytest.mark.usefixtures("inside_execution", "shared")
+@pytest.mark.asyncio
+async def test_an_image_added_before_a_stop_is_never_added_again(connector_session):
+    """The first of two new images is on the product when Celerp stops at the second: the next
+    run adds only the second, and the store holds one copy of each."""
+    session = connector_session
+    store = Store("811", title="Bowl", single=True, media=_MERCHANT)
+    cid, ctx = await _company(session, "PushStopped", [dict(
+        entity_id="item:b", product_id="811", variant_id="8111", sku="B-1", name="Bowl",
+        agreed={"sku": "B-1", "name": "Bowl"}, files=[_image("fone", hero=True), _image("ftwo")])])
+    store.stop_at = ("fileCreate", 2)
+    with pytest.raises(Stopped):
+        await _push(ctx, store)
+    assert len(store.media) == len(_MERCHANT) + 1
+
+    result = await _push(ctx, store)
+
+    assert not result.errors and not result.attention
+    assert sorted(store.files[m]["filename"] for m in store.media if m not in dict(_MERCHANT)) == [
+        "celerp-image-fone.jpg", "celerp-image-ftwo.jpg"]
+    assert sorted(_link(await item_state(session, cid, "item:b"))["media_ids"]) == ["fone", "ftwo"]
 
 
 @pytest.mark.usefixtures("inside_execution", "shared")
