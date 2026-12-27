@@ -608,3 +608,24 @@ async def test_an_undone_shipment_leaves_the_goods_at_the_location_they_left(cli
     [back] = r.json()["reverted"]
     assert (await _state(session, auth, back))["status"] == "available"
     assert await _location_of(session, auth, back) == place
+
+
+async def test_sold_inventory_leaves_out_the_units_a_customer_returned(client, session, auth):
+    """1 of 3 sold units comes back: Sold Inventory shows the 2 still sold, their cost and
+    their price; undoing the return shows all 3 again."""
+    sku = f"RNET-{uuid.uuid4().hex[:4]}"
+    lot, inv = await _sold(client, auth, sku, 3, 30.0)
+
+    async def sold_view() -> tuple:
+        body = (await client.get("/items", headers=auth["headers"], params={"status": "sold", "sku": sku})).json()
+        [row] = body["items"]
+        assert row["id"] == lot
+        return row["quantity"], float(row["cost_total"]), float(body["sold_total"])
+
+    assert await sold_view() == (3, 30.0, 120.0)
+    cn = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, cn, sku, 1)).status_code == 200
+    assert await sold_view() == (2, 20.0, 80.0)
+    undone = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+    assert undone.status_code == 200, undone.text
+    assert await sold_view() == (3, 30.0, 120.0)

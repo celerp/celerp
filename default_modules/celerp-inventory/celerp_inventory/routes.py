@@ -1486,8 +1486,17 @@ async def query_items(
 
     # Attach the realized sale price to each sold row (not a cost, so not cost-gated).
     sold_result = [r for r in result if str(r.get("status") or "").lower() == "sold"] if sold_scoped else []
+    # A sold row stands for the units still sold: what a customer returned is off its
+    # quantity and, in proportion, off its cost, so the totals below read net of returns.
+    from celerp.services.fulfill import returned_from
+    came_back = await returned_from(session, company_id, sorted(r["id"] for r in sold_result)) if sold_result else {}
     for r in sold_result:
         r["sold_price"] = sold_price.get(r.get("id"))
+        back, sent = came_back.get(r["id"], (Decimal(0),))[0], to_decimal(r.get("quantity"), tolerant=True)
+        if back and sent:
+            r["quantity"] = to_float(sent - back)
+            if r.get("cost_total") is not None:
+                r["cost_total"] = to_float(round_basis(to_decimal(r["cost_total"]) * (sent - back) / sent))
 
     # Totals of the final filtered set, so they describe exactly the rows `total` counts,
     # on every page and for any combination of filters.
