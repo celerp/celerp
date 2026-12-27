@@ -519,8 +519,8 @@ class S3Backend:
         async with s3_client(self._endpoint, self._access_key, self._secret_key) as client:
             await client.delete_object(Bucket=self._bucket, Key=f"attachments/{company_id}/{name}")
 
-    async def copy_missing(self, dest: Path) -> None:
-        """Copy every company's files into *dest*, as <company_id>/<name>, except those
+    async def copy_missing(self, dest: Path, companies: set[str]) -> None:
+        """Copy the files of *companies* into *dest*, as <company_id>/<name>, except those
         already there or in the local attachment folder. Raises when any cannot be read."""
         local = LocalBackend()._root
         async with s3_client(self._endpoint, self._access_key, self._secret_key) as client:
@@ -531,6 +531,8 @@ class S3Backend:
                     parts = key.split("/")[1:]
                     if len(parts) != 2 or not all(map(is_plain_name, parts)):
                         continue  # not a file this backend stored
+                    if parts[0] not in companies:
+                        continue
                     target = dest.joinpath(*parts)
                     if target.exists() or local.joinpath(*parts).exists():
                         continue
@@ -603,15 +605,26 @@ class CloudFilesUnreadable(RuntimeError):
     """The files kept in cloud storage could not be copied for a backup."""
 
 
+async def _companies_here() -> set[str]:
+    """The ids of the companies in this database."""
+    from sqlalchemy import select
+
+    from celerp.db import get_session_ctx
+    from celerp.models.company import Company
+    async with get_session_ctx() as session:
+        return {str(cid) for cid in await session.scalars(select(Company.id))}
+
+
 async def copy_cloud_files(dest: Path) -> str | None:
-    """Copy the files kept in cloud storage that *dest* does not hold yet, for a backup.
+    """Copy the files kept in cloud storage that *dest* does not hold yet, for a backup:
+    those of the companies in this database, as other installations may share the storage.
     Returns the start of the URLs records keep for them (restored files are local:
     ``LOCAL_URL_PREFIX``), or None when files are only stored locally."""
     if not files_in_cloud():
         return None
-    backend = get_backend()
+    backend, companies = get_backend(), await _companies_here()
     try:
-        await backend.copy_missing(dest)
+        await backend.copy_missing(dest, companies)
     except Exception as exc:
         if getattr(exc, "errno", None) == errno.ENOSPC:
             raise

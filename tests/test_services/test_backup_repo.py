@@ -26,6 +26,7 @@ import shutil
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PosixPath, PureWindowsPath
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
 
@@ -234,13 +235,15 @@ async def test_attachments_kept_in_s3_are_in_the_backup(fake_repo, monkeypatch):
     (att / "a").mkdir()
     (att / "a" / "old.pdf").write_bytes(b"LOCAL")
     bucket = _Bucket(monkeypatch, {"attachments/a/old.pdf": b"LOCAL", "attachments/a/one.pdf": b"ONE",
-                                   "attachments/b/two.pdf": b"TWO", "other/notes.txt": b"NOT OURS"})
+                                   "attachments/b/two.pdf": b"TWO", "other/notes.txt": b"NOT OURS",
+                                   "attachments/c/another-installation.pdf": b"NOT OURS"})
 
     def _added_meanwhile():
         if is_active():
             bucket.objects["attachments/b/three.pdf"] = b"THREE"
 
     bucket.on_list = _added_meanwhile
+    monkeypatch.setattr("celerp.services.attachments._companies_here", AsyncMock(return_value={"a", "b"}))
     result = await backup_repo.run_snapshot()
 
     assert result.ok, result.error

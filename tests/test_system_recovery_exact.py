@@ -954,6 +954,22 @@ async def _s3_company(rec, monkeypatch, real_engine):
     return cid, settings, _Bucket(monkeypatch, {f"attachments/{cid}/scan.pdf": b"PDF-BYTES"})
 
 
+async def test_a_backup_holds_the_s3_attachments_of_its_own_companies_only(rec, monkeypatch, real_engine):
+    """Two installations keep their attachments in the same S3 storage: the backup of one reads
+    and holds the files of its own companies only."""
+    from celerp.services import backup_export
+    cid, _, bucket = await _s3_company(rec, monkeypatch, real_engine)
+    other = f"attachments/{uuid.uuid4()}/scan.pdf"
+    bucket.objects[other] = b"OTHER-INSTALLATION"
+    source = await backup_export.export_full()
+    try:
+        held = {n for n in _members(source) if n.startswith("attachments/")}
+    finally:
+        source.unlink(missing_ok=True)
+    assert held == {f"attachments/{cid}/scan.pdf", f"attachments/{cid}/older.pdf"}
+    assert other not in bucket.read
+
+
 async def _restored_settings(real_engine) -> dict:
     from sqlalchemy import text
     async with real_engine.connect() as conn:
