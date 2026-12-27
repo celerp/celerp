@@ -230,6 +230,9 @@
     "query:q": "Optional search text used to filter companies in the firm's view.",
     "query:sync": "Optional accountant synchronization status used to filter companies."
   },
+  "GET /backup/export": {
+    "query:cloud_files": "Whether to include the attachments kept in cloud storage. When false, the backup is made without them, and its file name and contents say so."
+  },
   "GET /backup/export/{backup_id}": {
     "path:backup_id": "Identifier of the backup snapshot."
   },

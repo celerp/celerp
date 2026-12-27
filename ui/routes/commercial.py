@@ -27,7 +27,7 @@ from ui.api_client import APIError
 from ui.components.shell import auth_shell, page_title, refusal_line
 from ui.config import get_token as _token
 from ui.i18n import t
-from ui.components.encode import html_response
+from ui.components.encode import html_response, safe_url
 
 # The direct-checkout paths on the trusted Celerp handoff host that take a
 # handoff token. A destination outside these (the Enterprise route, a partner
@@ -65,7 +65,7 @@ def _checkout_page(title_key: str, *content, back: str):
             Div(
                 H1(t(title_key), cls="auth-title"),
                 *content,
-                P(A(t("stars.back_to_celerp"), href=back, cls="auth-link"), cls="auth-alt-action"),
+                P(A(t("stars.back_to_celerp"), href=safe_url(back), cls="auth-link"), cls="auth-alt-action"),
                 cls="auth-header",
             ),
             cls="auth-card",
@@ -76,7 +76,7 @@ def _checkout_page(title_key: str, *content, back: str):
 
 def _public_checkout(public_url: str, hint: str) -> tuple:
     return (P(hint, cls="auth-subtitle"),
-            A(t("commercial.checkout_public"), href=public_url, cls="btn btn--secondary mt-md"))
+            A(t("commercial.checkout_public"), href=safe_url(public_url), cls="btn btn--secondary mt-md"))
 
 
 def _checkout_failed_page(error: APIError, retry_url: str, public_url: str | None):
@@ -86,7 +86,7 @@ def _checkout_failed_page(error: APIError, retry_url: str, public_url: str | Non
     return _checkout_page(
         "commercial.checkout_unavailable_title",
         P(refusal_line(error), cls="auth-subtitle"),
-        A(t("btn.try_again"), href=retry_url, cls="btn btn--primary mt-md"),
+        A(t("btn.try_again"), href=safe_url(retry_url), cls="btn btn--primary mt-md"),
         *(_public_checkout(public_url, hint) if public_url else ()),
         back="/settings/cloud")
 

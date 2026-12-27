@@ -46,7 +46,10 @@ from celerp.modules.boundary import needs_modules
 from ui.i18n import t
 from decimal import Decimal
 
-from celerp.services.money import CURRENCY, document_line_amount, document_line_unit, round_money, to_decimal, to_float
+from celerp.services.money import (
+    CURRENCY, document_line_amount, document_line_unit, rate_dp, round_money, round_places, to_decimal, to_float,
+    to_stored_float,
+)
 
 log = logging.getLogger(__name__)
 
@@ -417,19 +420,20 @@ class QuickBooksConnector(ConnectorBase):
                         # QuickBooks holds no line discount, so the price is the one after it. It refuses
                         # a line that does not multiply out to its amount, so such a line goes as one.
                         price = document_line_unit(line, currency) if line.get("discount_pct") else line.get("unit_price", 0)
-                        if round_money(to_decimal(price or 0) * to_decimal(quantity), currency) != amount:
+                        price = round_places(price or 0, rate_dp(currency))
+                        if round_money(price * to_decimal(quantity), currency) != amount:
                             quantity, price = 1.0, amount
                         priced.append((line, amount, quantity, price))
                     line_items = [
                         {
                             "DetailType": "SalesItemLineDetail",
-                            "Amount": to_float(amount),
+                            "Amount": to_stored_float(amount, posted=True),
                             "Description": line.get("description", ""),
                             "SalesItemLineDetail": {
                                 "ItemRef": {"value": item},
                                 **({"TaxCodeRef": {"value": "NON"}} if us else {}),
                                 "Qty": quantity,
-                                "UnitPrice": to_float(price),
+                                "UnitPrice": to_stored_float(price, posted=True),
                             },
                         }
                         for line, amount, quantity, price in priced

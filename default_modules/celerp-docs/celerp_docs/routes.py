@@ -15931,10 +15931,10 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
         cqf = float(cq)
         if item is not None and abs(cqf - live) < 1e-9:
             continue
-        started = l.get("on_hand")
+        on_hand = l.get("on_hand")
         if (item is None or (item.state.get("status") or "available") != "available"
                 or (audit_location and item_location != audit_location)
-                or (started is not None and abs(float(started) - live) >= 1e-9)):
+                or (on_hand is not None and abs(float(on_hand) - live) >= 1e-9)):
             not_adjusted.append(str(l.get("sku") or l.get("name") or item_id))
             continue
         adjustment = {"new_qty": cqf, "reason": "audit", "source_list_id": entity_id, "prior_qty": live,

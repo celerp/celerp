@@ -1074,7 +1074,15 @@ jobs:
             $p = Update
             while (-not $p.HasExited -and (& $count) -lt 50) { Start-Sleep -Milliseconds 50 }
             if ($p.HasExited) { Fail "the update finished (exit $($p.ExitCode)) before the disk could fill $phase" }
-            for ($i = 0; $i -lt 5; $i++) { try { Fill "$vol\filler-$i.bin" 1MB } catch { } }
+            # Setup is still writing, so part of the free space read can be gone before the file
+            # is made. fsutil then refuses, and the space is read again until the disk is full.
+            $full = $false
+            for ($i = 0; -not $full -and -not $p.HasExited; $i++) {
+              $free = (Get-PSDrive $vol.TrimEnd(":")).Free
+              if ($free -gt 1MB) { fsutil file createnew "$vol\filler-$i.bin" ($free - 1MB) | Out-Null }
+              $full = $free -le 1MB -or $LASTEXITCODE -eq 0
+            }
+            if (-not $full) { Fail "the disk was not filled $phase`: the update finished first (exit $($p.ExitCode))" }
             if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id -Force; Fail "update with the disk full $phase was still running after 600 s" }
             if ($p.ExitCode -ne 2) { Fail "update with the disk full $phase exited $($p.ExitCode) (want 2)" }
             Unchanged "an update with the disk full $phase"

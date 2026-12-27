@@ -3543,9 +3543,9 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         counted = c.quantity if parent_is_pieces_unit else c.attributes.get("pieces")
         return None if counted is None else _to_int_pieces(counted)
 
-    def _less(before, part, places: int = 10):
+    def _less(quantity, taken, places: int = 10):
         """What is left of a measure: unknown once a part's is."""
-        return None if before is None or part is None else round(before - part, places)
+        return None if quantity is None or taken is None else round(quantity - taken, places)
 
     # Per-child history descriptors with sequential mother deltas (one row per child).
     children_detail: list[dict] = []

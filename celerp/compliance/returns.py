@@ -457,7 +457,7 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
             amount = rate_tax(bases[n], rate, dcur, bool(doc.get("prices_include_tax")))
             held[n] = [{"rate": to_stored_float(rate), "amount": to_stored_float(amount)}]
             if doc.get("prices_include_tax"):
-                bases[n] -= amount
+                bases[n] = money_net(bases[n], amount)
     return [(n, *source) for n, source in enumerate(zip(names, bases, held))]
 
 

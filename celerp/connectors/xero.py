@@ -44,7 +44,7 @@ from celerp.connectors.base import (
 import celerp.connectors.upsert as _upsert
 from celerp.modules.boundary import needs_modules
 from ui.i18n import t
-from celerp.services.money import CURRENCY, document_line_amount, round_money, to_decimal, to_float
+from celerp.services.money import CURRENCY, document_line_amount, round_money, round_places, to_decimal, to_float, to_stored_float
 
 if TYPE_CHECKING:
     from celerp.connectors.outbound_queue import OutboundOperation
@@ -81,10 +81,10 @@ def _invoice_request(inv: dict) -> dict:
     currency = inv.get(CURRENCY)
 
     def item(line: dict) -> dict:
-        amount = to_float(document_line_amount(line, currency) or 0)
+        amount = to_stored_float(document_line_amount(line, currency) or 0, posted=True)
         quantity, price = float(line.get("quantity", 1)), to_float(line.get("unit_price", 0))
         discount = to_float(line["discount_pct"]) if line.get("discount_pct") else 0
-        charged = to_decimal(quantity) * round(to_decimal(price), _UNIT_DP) * (100 - to_decimal(discount)) / 100
+        charged = to_decimal(quantity) * round_places(price, _UNIT_DP) * (100 - to_decimal(discount)) / 100
         if round_money(charged, currency) != to_decimal(amount):
             quantity, price, discount = 1.0, amount, 0
         return {"Description": line.get("description", ""), "Quantity": quantity, "UnitAmount": price,
