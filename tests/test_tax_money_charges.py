@@ -126,6 +126,22 @@ async def test_shipping_taxed_main_supply_code(client, session):
     assert _moved(before, await roles(session, auth))["tax_output"] == -7.7
 
 
+@pytest.mark.parametrize("inclusive, goods", [(False, 100.0), (True, 120.0)])
+@pytest.mark.parametrize("shipping_code, tax, total", [(None, 20.0, 130.0), ("Zero", 20.0, 130.0), ("VAT", 22.0, 132.0)])
+async def test_shipping_taxes_leave_the_header_rate_on_the_goods(client, session, inclusive, goods, shipping_code, tax, total):
+    """Goods of 100 at a header rate of 20% charge 20 whatever the shipping of 10 is taxed at."""
+    auth = await company(session)
+    saved = await codes(client, auth, [code("VAT", 20), code("Zero", 0, category="zero")])
+    taxes = [{"code_id": saved[shipping_code]["id"]}] if shipping_code else []
+    inv = await get(client, auth, await doc(client, auth, "invoice", [line(goods)], shipping=10.0, tax_rate=20,
+                                            prices_include_tax=inclusive, shipping_taxes=taxes))
+    assert (inv["subtotal"], inv["tax"], inv["total"]) == (100.0, tax, total)
+    r = await patch_doc(client, auth, inv["id"], "shipping", 20.0)
+    assert r.status_code == 200, r.text
+    again = await get(client, auth, inv["id"])
+    assert (again["tax"], again["total"]) == ((24.0, 144.0) if shipping_code == "VAT" else (20.0, 140.0))
+
+
 async def test_a_document_sent_with_its_totals_computes_each_coded_tax_from_its_line(client, session):
     """A tax named by its code carries no amount of its own: a document created with its totals, as
     a booked received document is, still has each such tax computed from its line, so the lines'

@@ -803,10 +803,12 @@ def _derived_money(state: dict, lines: list[dict], currency: str, *, keep_unrate
         withheld = money_total((withheld, kept))
         result["doc_taxes"] = resolved_doc_taxes
         tax_total = line_tax_total + doc_tax_total
-    elif has_line_tax or shipping_taxes:
+    elif has_line_tax:
         tax_total = line_tax_total
     elif to_decimal(state.get("tax_rate", 0) or 0):
         tax_total = rate_tax(taxable, to_decimal(state.get("tax_rate", 0) or 0), currency, inclusive)
+    elif shipping_taxes:
+        tax_total = line_tax_total
     elif stored is not None and _has_rate(stored):
         tax_total = to_decimal(0)
     else:
