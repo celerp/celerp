@@ -536,7 +536,7 @@ _PICKER_START_PAGES = 5
 # Lists constants
 # ---------------------------------------------------------------------------
 from celerp.services.list_behavior import (
-    behavior as _list_behavior, status_key as _list_status_key, list_fact, goods_locations, SUPPLIER_DOC_TYPES,
+    behavior as _list_behavior, status_key as _list_status_key, list_fact, SUPPLIER_DOC_TYPES,
     LIST_TYPES_WITHOUT_CUSTOMER,
     LIST_TYPES as _REG_LIST_TYPES, LIST_STATUSES as _LIST_STATUSES, DRAFT as _LD, FINALIZED as _LF, CLOSED as _LC,
 )
@@ -5481,6 +5481,7 @@ def setup_routes(app):
         lst = resp.get("list", {}) or {}
         lst["line_items"] = resp.get("items", []) or []
         lst["line_holds"] = resp.get("line_holds") or {}
+        lst["goods_locations"] = resp.get("goods_locations") or []
         _line_total = resp.get("total", len(lst["line_items"]))
 
         # Inject doc_type so _doc_detail() treats it as a list
@@ -6599,11 +6600,11 @@ async def _list_cell_value(token: str, lst: dict, field: str):
     return lst.get(field)
 
 
-def _stock_list_places(doc: dict, item_meta: dict, locations: list[dict] | None) -> list[FT]:
+def _stock_list_places(doc: dict, locations: list[dict] | None) -> list[FT]:
     """Where a stock list's goods are: a transfer's From and To, or the Location of the others."""
     names = dict(_location_options(locations))
     is_transfer = doc.get("list_type") == "transfer"
-    origins = goods_locations(doc, doc.get("line_items") or [], item_meta)
+    origins = doc.get("goods_locations") or []
     cells = [Div(Div(t("field.from_location_id" if is_transfer else "field.location"), cls="meta-label"),
                  Div(", ".join(names[o] for o in origins if o in names) or EMPTY, cls="meta-value"), cls="meta-cell")]
     if is_transfer:
@@ -12125,7 +12126,7 @@ async function celerpCsvImport(input, entityId) {
             Div(Div(t("label.reference") + ":" if is_stock_list or doc_type in ("purchase_order", "bill", "consignment_in", "debit_note")
                     else t("doc.reference"), cls="meta-label"),
                 _cell("reference", doc.get("reference")), cls="meta-cell"),
-            *((*_stock_list_places(doc, item_meta_map or {}, locations),
+            *((*_stock_list_places(doc, locations),
                Div(Div(t("doc.status"), cls="meta-label"), _status_field, *_slot_badges, cls="meta-cell"))
               if is_stock_list else ()),
             (fund_document_meta(_fv) if _fv and doc.get("origin") else ""),

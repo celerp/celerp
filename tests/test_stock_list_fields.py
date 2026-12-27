@@ -22,7 +22,7 @@ _LOCATIONS = [{"id": "loc-1", "name": "Bangkok"}, {"id": "loc-2", "name": "Chian
 def _page(list_type: str, **state) -> str:
     i18n.set_lang("en")
     return to_xml(_doc_detail(
-        {"entity_id": "list:L-1", "doc_type": "list", "list_type": list_type, "status": "draft",
+        {"entity_id": "list:L-1", "doc_type": "list", "list_type": list_type, "status": "draft", "goods_locations": ["loc-1"],
          "line_items": [{"item_id": "item:1", "name": "Lot", "quantity": 1}], **state},
         item_meta_map={"item:1": {"location_id": "loc-1"}}, locations=_LOCATIONS, role="owner"))
 
@@ -108,3 +108,21 @@ def test_an_adjusted_count_names_the_lots_it_left():
     said = "Not adjusted: A-1, A-2. Their stock changed after this count was started"
     assert said in _page("audit", status="closed", result="stock_adjusted", not_adjusted=["A-1", "A-2"])
     assert "Not adjusted" not in _page("audit", status="closed", result="stock_adjusted", not_adjusted=[])
+
+
+async def test_where_the_goods_are_does_not_depend_on_the_page_of_lines(session, client, auth):
+    """A long transfer shows its lines a page at a time: From names every place the goods leave
+    on each page, before and after they are received."""
+    places = [await _location(client, auth, name) for name in ("Here", "There", "Away")]
+    lots = [await _lot(client, auth, 1, place) for place in places[:2]]
+    tr = (await _ok(client, auth, "POST", "/lists", {
+        "list_type": "transfer", "to_location_id": places[2],
+        "line_items": [{"item_id": lot, "quantity": 1} for lot in lots]}))["id"]
+
+    async def shown() -> list:
+        return [(await client.get(f"/lists/{tr}/page", headers=auth["headers"], params={"offset": i, "limit": 1}))
+                .json()["goods_locations"] for i in range(2)]
+    assert await shown() == [places[:2]] * 2
+    await _ok(client, auth, "POST", f"/lists/{tr}/finalize", {})
+    await _ok(client, auth, "POST", f"/lists/{tr}/move", {})
+    assert await shown() == [places[:2]] * 2

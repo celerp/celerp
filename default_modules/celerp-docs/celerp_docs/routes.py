@@ -10134,7 +10134,28 @@ async def get_list_page(
         if saved is not None and eid:
             item_meta[eid] = {**item_meta.get(eid, {}), **saved, "id": eid}
     return {"list": header, "items": items, "total": total, "version": head.version,
-            "item_meta": item_meta, "line_holds": await _line_holds(session, company_id, entity_id)}
+            "item_meta": item_meta, "line_holds": await _line_holds(session, company_id, entity_id),
+            "goods_locations": await _list_goods_locations(session, company_id, entity_id, header)}
+
+
+async def _list_goods_locations(session: AsyncSession, company_id, entity_id: str, header: dict) -> list[str]:
+    """Where a stock list's goods are, or left, read from every line whatever page is shown."""
+    if header.get("list_type") not in LIST_TYPES_WITHOUT_CUSTOMER:
+        return []
+    rows = (await session.execute(
+        text("""
+            SELECT line ->> 'from_location_id' AS origin, item.entity_id, item.state ->> 'location_id' AS location_id
+            FROM projections AS list
+            CROSS JOIN LATERAL json_array_elements(list.state -> 'line_items') WITH ORDINALITY AS l(line, pos)
+            LEFT JOIN projections AS item ON item.company_id = list.company_id AND item.entity_type = 'item'
+                AND item.entity_id = COALESCE(NULLIF(line ->> 'item_id', ''), line ->> 'entity_id')
+            WHERE list.company_id = :cid AND list.entity_id = :eid
+            ORDER BY pos
+        """),
+        {"cid": str(company_id), "eid": entity_id},
+    )).all()
+    return goods_locations(header, [{"from_location_id": r.origin, "item_id": r.entity_id} for r in rows],
+                           {r.entity_id: {"location_id": r.location_id} for r in rows if r.entity_id})
 
 
 async def _page_item_meta(session: AsyncSession, company_id, page_items: list[dict]) -> dict:

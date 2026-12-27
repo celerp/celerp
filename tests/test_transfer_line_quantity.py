@@ -167,9 +167,8 @@ async def test_the_page_shows_from_and_to_and_asks_for_a_missing_destination():
 
     def page(**state):
         return to_xml(_doc_detail(
-            {"entity_id": "list:TRF-1", "doc_type": "list", "list_type": "transfer",
+            {"entity_id": "list:TRF-1", "doc_type": "list", "list_type": "transfer", "goods_locations": ["loc-1"],
              "line_items": [{"item_id": "item:1", "name": "Lot", "quantity": 1}], **state},
-            item_meta_map={"item:1": {"location_id": "loc-1"}},
             locations=[{"id": "loc-1", "name": "Bangkok"}, {"id": "loc-2", "name": "Chiang Mai"}], role="owner"))
 
     draft = page(status="draft", to_location_id="loc-2")
