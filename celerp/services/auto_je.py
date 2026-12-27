@@ -80,7 +80,7 @@ from celerp.services.lot_origin import (
     booked_value, held_value, in_stock, is_stock_type, left_since_added, placed_automatically, recorded_not_placed,
     recorded_value, value_moved,
 )
-from celerp.services.money import AMOUNT_PREFIXES, LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, split_to_base, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import AMOUNT_PREFIXES, CURRENCY, LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, split_to_base, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
@@ -2282,7 +2282,7 @@ async def _settling_rest(session, company_id, doc_id: str, role: AccountRole, co
     of the books' currency for the document and for each of its payments."""
     doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
     state = (doc.state or {}) if doc is not None else {}
-    if str(state.get("currency") or base_currency).upper() == base_currency.upper() or not state.get("payments"):
+    if str(state.get(CURRENCY) or base_currency).upper() == base_currency.upper() or not state.get("payments"):
         return _Dec(0)
     if not (await _doc_bill_recognition_jes(session, company_id, doc_id)
             or await _doc_receipt_jes(session, company_id, doc_id)):
@@ -2600,7 +2600,7 @@ async def post_dispute_adjustment(
 
 def _reversal_template(entry: dict) -> dict:
     """A line on the same account, with the same role snapshot, as ``entry``."""
-    out = {"account": entry["account"], "debit": 0.0, "credit": 0.0}
+    out = {"account": entry.get("account"), "debit": 0.0, "credit": 0.0}
     if entry.get("account_roles") is not None:
         out["account_roles"] = list(entry["account_roles"])
     return out
@@ -2644,19 +2644,21 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
     # a receipt, then its exchange difference, if any. A line that moved nothing was not
     # written (_emit_auto_posted_je): the one that is there is told by its side, and the other
     # gives nothing back, so it needs no account.
+    settings = await current_settings(session, company_id)
     difference_entry = distinct[2] if len(distinct) > 2 else next(
-        (e for e in distinct if set(e.get("account_roles") or ()) & FX_DIFFERENCE_ROLES), None)
+        (e for e in distinct if FX_DIFFERENCE_ROLES.intersection(line_roles(settings, e))), None)
     settling = [e for e in distinct if e is not difference_entry]
     if original is not None and len(settling) < 2:
-        control_side = "debit" if outflow else "credit"
+        debit, credit = SIDES
+        control_side = debit if outflow else credit
         control_entry, bank_entry = (
             next((e for e in settling if any(e.get(prefix + control_side) for prefix in AMOUNT_PREFIXES) == is_control),
-                 {"account": None}) for is_control in (True, False))
+                 {}) for is_control in (True, False))
     else:
         control_entry, bank_entry = (settling if outflow else settling[::-1]) if settling else (None, None)
     whole, shares = None, []
     if control_entry is not None:
-        shares, moved = (posted_fund_shares(posted, {e["account"]}) for e in (control_entry, bank_entry))
+        shares, moved = (posted_fund_shares(posted, {e.get("account")}) for e in (control_entry, bank_entry))
         withheld_posted = money_total(e.get(side) or 0 for e in kept for side in SIDES)
         whole = (money_net(money_total(share for _, share in shares), withheld_posted),
                  money_total(share for _, share in moved))
@@ -2692,7 +2694,7 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
         entries = await _with_fx_difference(session, company_id, entries)
     else:
         entries = _balanced_with_fx_difference(entries, difference)
-    if not funds_enabled(await current_settings(session, company_id)):
+    if not funds_enabled(settings):
         return entries
     # Each fund gets back its running share of what the pieces so far and this one take off
     # the control line, less what the earlier pieces took (rule V; booked_shares, so a fund's
