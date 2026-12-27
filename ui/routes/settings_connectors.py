@@ -1413,9 +1413,11 @@ def _shopify_form(path: str, field: str, placeholder: str, label: str) -> FT:
                 hx_disabled_elt="find button", cls="settings-action-group")
 
 
-def _shopify_follow(trigger: str) -> FT:
-    """On *trigger*, the whole page comes back with what the store linked now needs next."""
-    return Div(hx_post=f"{SETTINGS_PAGE}/follow", hx_trigger=trigger, hx_swap="none")
+def _shopify_follow(on_return: bool = False) -> FT:
+    """The whole page comes back with what the store linked now needs next: at once, or
+    *on_return* to this window."""
+    return Div(hx_post=f"{SETTINGS_PAGE}/follow", hx_trigger="focus from:window" if on_return else "load",
+               hx_swap="none")
 
 
 def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "", claim_held: bool = False) -> FT:
@@ -1432,7 +1434,7 @@ def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "", claim_he
                    P(Strong(view["shop"])),
                    P(f"{t('field.scopes', lang)}: {', '.join(view.get('scopes') or []) or '--'}"),
                    # Another store was linked in Shopify: the page comes back with its first sync to review.
-                   _shopify_follow("load") if view.get("other_store") else "",
+                   _shopify_follow() if view.get("other_store") else "",
                    _shopify_button(t("connectors.shopify_unlink", lang), "unlink"))
     else:
         name = _local_connector_entry("shopify")["name"]
@@ -2477,7 +2479,7 @@ def setup_routes(app):
         return Div(Script(call("celerpOpen", url, "_blank", "noopener")) if url.startswith("https://admin.shopify.com/") else "",
                    P(t("connectors.shopify_paste_code", lang)), P(Strong(answer.get("code") or "")),
                    # The code is used in Shopify: coming back from there shows the linked store.
-                   _shopify_follow("focus from:window"),
+                   _shopify_follow(on_return=True),
                    cls="flash flash--info")
 
     async def _link(token, code, lang):
@@ -2487,7 +2489,7 @@ def setup_routes(app):
             await shopify_link_redeem(token, code)
         except APIError as exc:  # the store may be linked all the same, when only the answer was lost
             refusal = _shopify_refusal(exc, lang)
-        return Div(refusal, _shopify_follow("load"))
+        return Div(refusal, _shopify_follow())
 
     async def _unlink(token, _value, _lang):
         from ui.api_client import shopify_unlink
