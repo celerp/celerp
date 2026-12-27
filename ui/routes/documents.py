@@ -12115,6 +12115,9 @@ async function celerpCsvImport(input, entityId) {
         _tax_version_notice(doc, company_taxes or [], tz) or "",
         Div(Span(icon("info"), cls="info-banner-icon"), Span(t("documents.transfer_issue_again")), cls="info-banner")
         if is_draft and list_type == "transfer" and doc.get("issue_again") else "",
+        Div(Span(icon("alert-triangle"), cls="info-banner-icon"),
+            Span(t("documents.count_not_adjusted", items=", ".join(doc["not_adjusted"]))), cls="info-banner")
+        if doc.get("result") == "stock_adjusted" and doc.get("not_adjusted") else "",
         # Online-payment discovery: one muted line under the action row on an
         # unpaid, sendable invoice when payments are not connected. Dismissable
         # for good via localStorage (server state never sees the dismissal).

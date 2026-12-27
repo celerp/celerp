@@ -425,7 +425,7 @@ PINNED = {
     "default_modules/celerp-docs/celerp_docs/periodic.py": "e962e6ff1ab48cbe",
     "default_modules/celerp-docs/celerp_docs/received.py": "6a74e57eacb05d82",
     "default_modules/celerp-docs/celerp_docs/record_copy.py": "bec19ba0dc7b0b0c",
-    "default_modules/celerp-docs/celerp_docs/routes.py": "a014aac64197f026",
+    "default_modules/celerp-docs/celerp_docs/routes.py": "e0061fa35ef611c1",
     "default_modules/celerp-docs/celerp_docs/routes_payments.py": "66354ae6256527fd",
     "default_modules/celerp-docs/celerp_docs/routes_share.py": "ac41947632a5ec4f",
     "default_modules/celerp-docs/celerp_docs/search.py": "0f6a88560891e25b",

@@ -15705,7 +15705,9 @@ async def adjust_audit(
 
 
 async def adjust_audit_record(entity_id: str, company_id: str, user, session: AsyncSession, *, commit: bool = True) -> dict:
-    """Apply a finalized audit against fresh, locked inventory state."""
+    """Apply a finalized audit against fresh, locked inventory state. A counted lot whose stock is
+    no longer what the count started from (sold, moved, held or adjusted since) is left as it is
+    and named in ``not_adjusted``: its count would put back goods that left."""
     from celerp.services import auto_je
 
     at = datetime.now(timezone.utc).isoformat()  # one business day for the whole adjustment
@@ -15748,6 +15750,7 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
     over_by: dict[str, Decimal] = {}
     adjusted = 0
     skipped = 0
+    not_adjusted: list[str] = []
     for l in lines:
         cq = l.get("counted_qty")
         if cq is None:
@@ -15756,15 +15759,15 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
         item_id = str(l.get("item_id") or "")
         item = locked.get(item_id)
         item_location = str(item.location_id or item.state.get("location_id") or "") if item else ""
-        if (item is None or (item.state.get("status") or "available") != "available"
-                or (audit_location and item_location != audit_location)):
-            raise HTTPException(
-                status_code=409,
-                detail=t("documents.err_value_changed_after_audit_was_finalized", value=l.get('sku') or item_id or 'Item'),
-            )
-        live = float(item.state.get("quantity") or 0)
+        live = float(item.state.get("quantity") or 0) if item else 0.0
         cqf = float(cq)
-        if abs(cqf - live) < 1e-9:
+        if item is not None and abs(cqf - live) < 1e-9:
+            continue
+        started = l.get("on_hand")
+        if (item is None or (item.state.get("status") or "available") != "available"
+                or (audit_location and item_location != audit_location)
+                or (started is not None and abs(float(started) - live) >= 1e-9)):
+            not_adjusted.append(str(l.get("sku") or l.get("name") or item_id))
             continue
         adjustment = {"new_qty": cqf, "reason": "audit", "source_list_id": entity_id, "prior_qty": live,
                       **cost_kept(item.state, cqf, currency)}
@@ -15802,11 +15805,12 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
         shrinkage=shrink_by, overage=over_by, cycle=cycle, recorded=at,
     )
     await _emit_list(session, company_id, entity_id, "list.closed",
-                     {"result": "stock_adjusted", "line_items": lines, "adjust_count": cycle + 1}, user)
+                     {"result": "stock_adjusted", "line_items": lines, "adjust_count": cycle + 1,
+                      "not_adjusted": not_adjusted}, user)
     if commit:
         await session.commit()
     return {
-        "adjusted": adjusted, "skipped": skipped,
+        "adjusted": adjusted, "skipped": skipped, "not_adjusted": not_adjusted,
         "shrinkage_value": money_text(shrink_val, currency),
         "overage_value": money_text(over_val, currency),
     }

@@ -102,3 +102,9 @@ def test_a_transfer_to_issue_again_says_what_to_do():
     said = "The goods on this transfer are not held yet. Check where they are going, then issue it."
     assert said in _page("transfer", issue_again=True)
     assert said not in _page("transfer") and said not in _page("quotation", issue_again=True)
+
+
+def test_an_adjusted_count_names_the_lots_it_left():
+    said = "Not adjusted: A-1, A-2. Their stock changed after this count was started"
+    assert said in _page("audit", status="closed", result="stock_adjusted", not_adjusted=["A-1", "A-2"])
+    assert "Not adjusted" not in _page("audit", status="closed", result="stock_adjusted", not_adjusted=[])
