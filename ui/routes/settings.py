@@ -2147,7 +2147,10 @@ def setup_routes(app):
         try:
             url = await api.get_billing_portal_url(token)
         except APIError as e:
-            return await base_shell(error_flash(e), nav_active="web-access", request=request)
+            return await base_shell(
+                Div(error_flash(e), A(t("btn.back"), href="/settings/cloud", cls="btn btn--outline"),
+                    cls="billing-unavailable"),
+                nav_active="web-access", request=request)
         return RedirectResponse(url, status_code=302)
 
     def _relay_base() -> str:
@@ -4518,8 +4521,7 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
                       tier: str | None = None, token_bound: bool = False,
                       entitlement_known: bool = False,
                       entitled: bool | None = None,
-                      disconnected: bool = False,
-                      is_install_owner: bool = False) -> FT:
+                      disconnected: bool = False) -> FT:
     """Celerp Connect settings tab.
 
     relay_status: caller-supplied (cross-process split); falls back to local get_client().
@@ -4533,11 +4535,9 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
     On an inactive transport it counts as account-bound only together with an
     authoritative entitlement; credential presence alone is not authentication
     proof. A known Free account intentionally remains inactive without a tunnel.
-    is_install_owner: a confirmed installation owner; only they can open billing.
     """
     from celerp.config import settings as _cfg, ensure_instance_id
     from celerp.gateway.client import get_client
-    from celerp.gateway.state import get_commercial_mode
     gw = get_client()
 
     if disconnected:
@@ -4564,9 +4564,6 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
             hx_sync="#cloud-relay-tab:drop",
         ),
         P(t("settings.disconnect_keeps_billing"), cls="settings-hint") if tier != "free" else "",
-        _manage_subscription_link()
-        if is_install_owner and tier != "free" and get_commercial_mode() == "celerp_direct"
-        else "",
         cls="settings-section-offset",
     )
 

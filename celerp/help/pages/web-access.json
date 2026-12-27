@@ -18,7 +18,7 @@
   ],
   "permission": "manage_integrations",
   "order": 2,
-  "checked": "5f7d5ad378a622bed479e1241781fbb25598ab27df5e371e7bb4ae30ccb3112b",
+  "checked": "318365dfe0c96dd2d349a9419f90ced4c1c521725acde963592127e3aae52ea6",
   "steps": [
     {
       "text": "{get} opens the Celerp Connect page, which lists what the subscription adds, such as {backup} and {web}, and takes you to checkout.",

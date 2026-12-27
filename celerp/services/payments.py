@@ -3538,15 +3538,18 @@ async def disconnect() -> dict | None:
 
 async def billing_portal_url() -> str | None:
     """Stripe Billing Portal URL for the merchant's Celerp subscription (cancel,
-    change card, invoices). None if the relay is unreachable or no billing
-    account is linked to this instance."""
+    change card, invoices). None if the portal cannot be opened right now; a 404
+    refusal when this account has no subscription."""
+    from fastapi import HTTPException
     from celerp.services.cloud_entitlement import authenticated_request
     try:
         response = await authenticated_request("POST", "/billing/portal", json={})
     except Exception as exc:
         log.warning("billing portal request failed: %s", exc)
         return None
-    if response is None or response.status_code != 200:
+    if response is None or response.status_code == 404:
+        raise HTTPException(status_code=404, detail=t("error.no_subscription"))
+    if response.status_code != 200:
         return None
     data = response.json()
     return data.get("portal_url") if isinstance(data, dict) else None

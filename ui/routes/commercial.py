@@ -28,7 +28,6 @@ from ui.components.shell import auth_shell, page_title, refusal_line
 from ui.config import get_token as _token
 from ui.i18n import t
 from ui.components.encode import html_response
-from ui.security import owner_refusal
 
 # The direct-checkout paths on the trusted Celerp handoff host that take a
 # handoff token. A destination outside these (the Enterprise route, a partner
@@ -57,30 +56,50 @@ def _is_direct_checkout(destination: str) -> bool:
     return parsed.hostname == trusted_host and parsed.path in _DIRECT_CHECKOUT_PATHS
 
 
-def _checkout_failed_page(error: APIError, retry_url: str, public_url: str | None):
-    """Shown when no handoff token could be had: why, the same checkout again, the public
-    checkout when there is one for this purchase, and the way back to Remote Access.
-
-    Renders through the standard app shell (auth_shell) and the same auth-card
-    error pattern as ui/routes/auth.py::_api_error_page."""
-    public = [
-        P(t("commercial.checkout_public_hint", already_subscribed=t("page.already_subscribed")), cls="auth-subtitle"),
-        A(t("commercial.checkout_public"), href=public_url, cls="btn btn--secondary mt-md"),
-    ] if public_url else []
-    return auth_shell(
+def _checkout_page(title_key: str, *content, back: str):
+    """A page in place of the checkout: *content*, then the way back. Renders through the
+    standard app shell (auth_shell) and the same auth-card pattern as
+    ui/routes/auth.py::_api_error_page."""
+    return html_response(auth_shell(
         Div(
             Div(
-                H1(t("commercial.checkout_unavailable_title"), cls="auth-title"),
-                P(refusal_line(error), cls="auth-subtitle"),
-                A(t("btn.try_again"), href=retry_url, cls="btn btn--primary mt-md"),
-                *public,
-                P(A(t("stars.back_to_celerp"), href="/settings/cloud", cls="auth-link"), cls="auth-alt-action"),
+                H1(t(title_key), cls="auth-title"),
+                *content,
+                P(A(t("stars.back_to_celerp"), href=back, cls="auth-link"), cls="auth-alt-action"),
                 cls="auth-header",
             ),
             cls="auth-card",
         ),
-        title=page_title("commercial.checkout_unavailable_title"),
-    )
+        title=page_title(title_key),
+    ))
+
+
+def _public_checkout(public_url: str, hint: str) -> tuple:
+    return (P(hint, cls="auth-subtitle"),
+            A(t("commercial.checkout_public"), href=public_url, cls="btn btn--secondary mt-md"))
+
+
+def _checkout_failed_page(error: APIError, retry_url: str, public_url: str | None):
+    """Shown when no handoff token could be had: why, the same checkout again, the public
+    checkout when there is one for this purchase, and the way back to Remote Access."""
+    hint = t("commercial.checkout_public_hint", link_subscription=t("btn.link_subscription"))
+    return _checkout_page(
+        "commercial.checkout_unavailable_title",
+        P(refusal_line(error), cls="auth-subtitle"),
+        A(t("btn.try_again"), href=retry_url, cls="btn btn--primary mt-md"),
+        *(_public_checkout(public_url, hint) if public_url else ()),
+        back="/settings/cloud")
+
+
+def _ask_owner_page(public_url: str | None):
+    """Shown to anyone but the installation owner: who links the plan, said before they pay,
+    then the public checkout when there is one for this purchase. The way back is the start
+    page, because not everyone here may open Remote Access."""
+    return _checkout_page(
+        "commercial.ask_owner_title",
+        *(_public_checkout(public_url, t("commercial.owner_links_plan")) if public_url
+          else (P(t("commercial.owner_buys_credits"), cls="auth-subtitle"),)),
+        back="/")
 
 
 def _append_token(url: str, token: str) -> str:
@@ -96,8 +115,9 @@ def setup_routes(app):
         """Click-time commercial handoff. Resolves the destination through the
         commercial policy, then opens a direct celerp.com checkout for this
         installation's account, the public checkout when it has none yet, or a
-        partner or Enterprise destination token-free. No app session bounces to
-        login (mirrors ``/stars/claim``)."""
+        partner or Enterprise destination token-free. Anyone but the installation
+        owner reads who links the plan first. No app session bounces to login
+        (mirrors ``/stars/claim``)."""
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
@@ -114,16 +134,18 @@ def setup_routes(app):
         if not _is_direct_checkout(destination):
             return RedirectResponse(destination, status_code=302)
 
-        if refused := await owner_refusal(request):
-            return refused
         public_url = build_public_acquisition_url(sku or "cloud")
+        # Credits belong to a plan this account already has, so a top-up that cannot go on
+        # never points at the public page, which would sell a second one.
+        offered_url = public_url if intent == "subscribe" else None
+        # Only a confirmed "no": when the check fails, asking for the token fails as well and
+        # that page says why.
+        if await api.installation_owner(token) is False:
+            return _ask_owner_page(offered_url)
         try:
             handoff = await api.get_checkout_handoff(token, intent)
         except APIError as e:
-            # Credits belong to a plan this account already has, so a failed top-up
-            # never points at the public page, which would sell a second one.
-            return html_response(_checkout_failed_page(
-                e, f"{request.url.path}?{request.url.query}", public_url if intent == "subscribe" else None))
+            return _checkout_failed_page(e, f"{request.url.path}?{request.url.query}", offered_url)
         if not handoff["handoff_token"]:
             return RedirectResponse(public_url, status_code=302)
         # The token is bound to the account's own id, which this process may hold an older copy of.

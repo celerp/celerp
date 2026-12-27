@@ -26,6 +26,7 @@ from ui.routes.settings import (
     _check_permission,
     _token,
     _cloud_relay_tab,
+    _manage_subscription_link,
     claim_notice_text,
 )
 from ui.routes.settings_general import _section_breadcrumb
@@ -125,6 +126,18 @@ def _can_claim_partner(request: Request) -> bool:
     partner-managed install already has one."""
     from celerp.gateway.state import get_commercial_mode
     return _is_owner_admin(request) and get_commercial_mode() != "partner_managed"
+
+
+async def _manage_subscription(token: str, token_bound: bool) -> FT | str:
+    """The way to billing for the installation owner of a saved account that Celerp bills.
+    Disconnecting or a lost connection does not stop billing, so the connection state has
+    no say, and the link stays outside the connection card that those changes replace."""
+    import ui.api_client as api
+    from celerp.gateway.state import get_commercial_mode
+    if (token_bound and get_commercial_mode() != "partner_managed"
+            and await api.installation_owner(token)):
+        return P(_manage_subscription_link())
+    return ""
 
 
 async def _partner_tab(token: str, token_bound: bool, lang: str) -> FT:
@@ -929,8 +942,7 @@ def setup_routes(app):
         return _cloud_relay_tab(
             relay_status=relay_status, public_url=public_url,
             tier=tier, token_bound=token_bound, entitlement_known=known,
-            entitled=entitled, disconnected=disconnected,
-            is_install_owner=bool(await api.installation_owner(token)))
+            entitled=entitled, disconnected=disconnected)
 
     @app.get("/settings/cloud")
     async def settings_cloud_page(request: Request):
@@ -972,7 +984,8 @@ def setup_routes(app):
                 content = await _partner_tab(token, token_bound, lang)
             else:
                 tab = "status"
-                content = _value_prop_page(iid, lang=lang, catalog=catalog)
+                content = Div(await _manage_subscription(token, token_bound),
+                              _value_prop_page(iid, lang=lang, catalog=catalog))
             return await base_shell(
                 _section_breadcrumb(t("settings_cloud.web_access", lang)),
                 page_header(t("settings_cloud.web_access", lang)),
@@ -1014,14 +1027,13 @@ def setup_routes(app):
             # no public_url and no backup entitlement, so the summary card is omitted
             # entirely rather than showing scheduler/pending state for a plan that
             # never runs backups.
-            parts = []
+            parts = [await _manage_subscription(token, token_bound)]
             if grace_notice is not None:
                 parts.append(grace_notice)
             parts.append(_cloud_relay_tab(
                 relay_status=relay_status, public_url=public_url, tier=tier,
                 token_bound=token_bound, entitlement_known=entitlement_known,
-                entitled=entitled, disconnected=disconnected,
-                is_install_owner=bool(await _api.installation_owner(token))))
+                entitled=entitled, disconnected=disconnected))
             backup_card = _backup_summary_card(gw_ok=gw_ok and bool(public_url), backup_data=backup_data)
             if backup_card is not None:
                 parts.append(backup_card)

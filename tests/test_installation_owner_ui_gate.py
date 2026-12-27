@@ -32,8 +32,6 @@ ROUTES = [
     ("POST", "/modules/marketplace-download", {"data": {"id": "acme"}}),
     ("POST", "/modules/marketplace-install", {"data": {"slug": "acme", "ref": "mp_" + "0" * 32}}),
     ("GET", "/settings/billing-portal", {}),
-    ("GET", "/commercial/checkout?intent=subscribe&sku=cloud", {}),
-    ("GET", "/commercial/checkout?intent=topup&sku=ai", {}),
     ("POST", "/settings/cloud-activate", {}),
     ("POST", "/settings/cloud-send-otp", {"data": {"claim_email": "a@example.com"}}),
     ("POST", "/settings/cloud-claim", {"data": {"claim_email": "a@example.com", "otp": "123456"}}),
