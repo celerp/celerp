@@ -346,11 +346,12 @@ def setup_routes(app):
         all_modules: list[dict] = r.json()
         requested_set = set(requested)
         relevant = [m for m in all_modules if m["name"] in requested_set]
+        # A requested module Celerp has no folder for can never start: named among the ones
+        # that did not, never left out of the count.
+        found = {m["name"] for m in relevant}
+        relevant += [{"name": name, "load_error": "not installed"} for name in requested if name not in found]
         loaded_count = sum(1 for m in relevant if m.get("running"))
 
-        # Compare against modules actually found on disk (relevant), not all
-        # requested names.  A requested name that doesn't exist as a directory
-        # should never block the activation page.
         settled = all(m.get("running") or m.get("load_error") for m in relevant)
         if not requested or not settled:
             phase = "loading"

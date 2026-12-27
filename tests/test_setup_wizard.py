@@ -386,6 +386,29 @@ class TestSetupActivatingStatus:
         assert r.json()["phase"] == phase
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("installed", [[], ["celerp-inventory"]])
+    async def test_a_chosen_module_that_is_not_installed_is_named_as_not_started(self, ui_client, installed):
+        """A module folder that is missing or could not be read is not "all modules loaded"."""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = [
+            {"name": n, "label": n, "running": True, "load_error": None} for n in installed]
+
+        ui_client.cookies.update(_authed())
+        enabled = ["celerp-inventory", "celerp-contacts"]
+        with patch("celerp.config.read_config", return_value={"modules": {"enabled": enabled}}):
+            with patch("ui.api_client._LocalAsyncClient") as mock_cls:
+                mock_inst = AsyncMock()
+                mock_inst.get = AsyncMock(return_value=mock_resp)
+                mock_cls.return_value.__aenter__ = AsyncMock(return_value=mock_inst)
+                mock_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+                r = await ui_client.get("/setup/activating-status")
+        data = r.json()
+        assert data["phase"] == "incomplete"
+        assert (data["loaded"], data["requested"]) == (len(installed), 2)
+        assert {m["name"] for m in data["modules"] if not m["running"]} == set(enabled) - set(installed)
+
+    @pytest.mark.asyncio
     async def test_returns_ready_when_all_modules_running(self, ui_client):
         """When all requested modules are running, phase=ready."""
         modules_payload = [
