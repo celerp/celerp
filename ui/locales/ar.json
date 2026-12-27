@@ -1099,7 +1099,6 @@
   "msg.here_are_some_things_i_can_do": "وهنا بعض الأشياء التي يمكنني القيام بها",
   "msg.import_more": "استيراد المزيد",
   "msg.import_number_shared": "{number}: يوجد {count} سجلات تحمل هذا الرقم بالفعل، لذلك لم يتم استيراد هذا الصف. امنحها أرقامًا مختلفة ثم استورده مرة أخرى.",
-  "msg.local_install_no_usage_limits": "التثبيت المحلي – لا حدود للاستخدام.",
   "msg.memory_cleared": "تم مسح الذاكرة.",
   "msg.monthly_limit": "الحد الشهري",
   "msg.need_more_topup_credits_never_expire": "هل تحتاج إلى المزيد؟ لا تنتهي صلاحية الاعتمادات الإضافية أبدًا:",

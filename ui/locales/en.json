@@ -1347,7 +1347,6 @@
   "msg.import_more": "Import more",
   "msg.import_number_shared": "{number}: {count} records already have this number, so this row was not imported. Give them different numbers, then import it again.",
   "msg.line_item_identifier_hint": "How line items identify the piece they refer to. Applies to invoices, memos, purchase documents, lists, and printed or shared copies. Barcode identifies the exact physical piece; SKU is the product type.",
-  "msg.local_install_no_usage_limits": "Local install — no usage limits.",
   "msg.memory_cleared": "Memory cleared.",
   "msg.monthly_limit": "Monthly limit",
   "msg.need_more_topup_credits_never_expire": "Need more? Top-up credits never expire:",
