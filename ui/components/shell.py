@@ -591,6 +591,9 @@ function placeFieldPopup(panel, anchor, limit) {
   panel.style.bottom=up?(vh-r.top+2)+'px':'auto';
   panel.style.left=Math.max(gap,Math.min(r.left,vw-gap-panel.offsetWidth))+'px';
 }
+// Text typed in a box when its "search wider" option was picked: the server sends the box
+// again with the wider list, and initCombobox searches that list for the same text.
+var comboScopeSearch = null;
 function initCombobox(wrap) {
   var input = wrap.querySelector('.combobox-input');
   var list = wrap.querySelector('.combobox-list');
@@ -773,6 +776,7 @@ function initCombobox(wrap) {
       toggleOpt(opt, val, label);
       return;
     }
+    if (val.indexOf('__scope__') === 0) comboScopeSearch = {name: fieldName, text: input.value};
     // Show human-readable label in the visible input; store actual value in hidden
     input.value = label;
     if (hidden) hidden.value = val;
@@ -960,6 +964,14 @@ function initCombobox(wrap) {
     wrap.addEventListener('htmx:afterSwap', function(e) {
       if (e.target === list) markSelected();
     });
+  }
+  if (comboScopeSearch && comboScopeSearch.name === fieldName) {
+    var typed = comboScopeSearch.text;
+    comboScopeSearch = null;
+    input.focus();
+    input.value = typed;
+    filterOpts(typed);
+    showList();
   }
 }
 document.addEventListener('DOMContentLoaded', function() {
