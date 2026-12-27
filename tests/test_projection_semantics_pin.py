@@ -415,7 +415,7 @@ PINNED = {
     "default_modules/celerp-docs/celerp_docs/consignment_buy.py": "fd964bb7c8febc68",
     "default_modules/celerp-docs/celerp_docs/doc_constants.py": "c9bd5c1d35f1620f",
     "default_modules/celerp-docs/celerp_docs/doc_email.py": "c966742ba2095989",
-    "default_modules/celerp-docs/celerp_docs/doc_money.py": "32e2d2631c198633",
+    "default_modules/celerp-docs/celerp_docs/doc_money.py": "73d9d0aaabcd4eb2",
     "default_modules/celerp-docs/celerp_docs/doc_projections.py": "e111de794da30890",
     "default_modules/celerp-docs/celerp_docs/doc_service.py": "7a6b86b66f3f3854",
     "default_modules/celerp-docs/celerp_docs/historical_lots.py": "a552fb968fe58d32",

@@ -466,7 +466,7 @@ def drawn_line_money(memo_line: dict, n, take_lines: list[dict], currency: str) 
     *take_lines* are the unreturned take lines of this memo line (memo_draws). The draw that
     brings them to the line's whole quantity, all taken at the line's present amount, takes the
     remainder, so the drawn amounts sum to the memo line's amount exactly; every other draw is
-    its share of that amount, rounded once. Units set as available never change the quantity,
+    its share of that amount (allocate_pro_rata). Units set as available never change the quantity,
     so later draws stay proportional.
     """
     amount = line_amount(memo_line, currency)
@@ -475,9 +475,10 @@ def drawn_line_money(memo_line: dict, n, take_lines: list[dict], currency: str) 
     taken = sum((to_decimal(ln["quantity"]) for ln in take_lines), to_decimal(0))
     if taken + n == quantity and all(to_decimal(ln["memo_line_amount"]) == amount for ln in take_lines):
         return amount - money_total(ln["memo_amount"] for ln in take_lines)
-    if not quantity:
+    if n <= 0 or quantity <= 0:
         return to_decimal(0)
-    return round_money(amount * n / quantity, currency)
+    times = n // quantity + 1  # of the line, so that more units out than it bills still are a share
+    return allocate_pro_rata(amount * times, [n, quantity * times - n], currency)[0]
 
 
 def memo_fixed_amounts(state: dict, out_by_line: dict[str, float]) -> dict:

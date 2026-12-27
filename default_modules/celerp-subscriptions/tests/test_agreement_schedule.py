@@ -253,6 +253,7 @@ async def test_generate_all_due_preview_counts_match_run(client, session, monkey
     assert empty["total"] == 0 and empty["next_bill_date"] == "2026-04-01"
 
 
+@pytest.mark.timeout(180)  # 120 agreements made and billed: 30 s alone, past the usual minute on a busy machine
 async def test_generate_all_due_batch_bound_and_partial_failure(client, session, monkeypatch):
     from celerp_subscriptions import billing
 
