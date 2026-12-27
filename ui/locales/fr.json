@@ -4882,6 +4882,7 @@
   "inventory.search_sold": "Rechercher dans le stock vendu",
   "inventory.search_archived": "Rechercher dans le stock archivé",
   "inventory.search_deleted": "Rechercher les articles supprimés",
+  "inventory.all_but_past": "Tous sauf vendus, expirés et archivés",
   "inventory.search_all": "Rechercher dans tout le stock",
   "inventory.search_expired": "Rechercher dans le stock expiré",
   "inventory.search_memo_out": "Rechercher dans le stock en consignation sortante",

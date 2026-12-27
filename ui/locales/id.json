@@ -4882,6 +4882,7 @@
   "inventory.search_sold": "Cari persediaan terjual",
   "inventory.search_archived": "Cari persediaan yang diarsipkan",
   "inventory.search_deleted": "Cari barang yang dihapus",
+  "inventory.all_but_past": "Semua kecuali terjual, kedaluwarsa, dan diarsipkan",
   "inventory.search_all": "Cari semua persediaan",
   "inventory.search_expired": "Cari persediaan kedaluwarsa",
   "inventory.search_memo_out": "Cari persediaan konsinyasi keluar",

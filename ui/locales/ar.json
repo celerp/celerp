@@ -4882,6 +4882,7 @@
   "inventory.search_sold": "البحث في المخزون المباع",
   "inventory.search_archived": "البحث في المخزون المؤرشف",
   "inventory.search_deleted": "البحث في الأصناف المحذوفة",
+  "inventory.all_but_past": "الكل ما عدا المباع والمنتهي والمؤرشف",
   "inventory.search_all": "البحث في كل المخزون",
   "inventory.search_expired": "البحث في المخزون منتهي الصلاحية",
   "inventory.search_memo_out": "البحث في المخزون في الشحنة الصادرة",

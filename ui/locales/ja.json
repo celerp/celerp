@@ -4882,6 +4882,7 @@
   "inventory.search_sold": "売却済みの在庫を検索",
   "inventory.search_archived": "アーカイブ済みの在庫を検索",
   "inventory.search_deleted": "削除済みの品目を検索",
+  "inventory.all_but_past": "売却済み・期限切れ・アーカイブを除くすべて",
   "inventory.search_all": "すべての在庫を検索",
   "inventory.search_expired": "期限切れの在庫を検索",
   "inventory.search_memo_out": "受託出荷中の在庫を検索",

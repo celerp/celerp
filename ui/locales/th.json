@@ -4882,6 +4882,7 @@
   "inventory.search_sold": "ค้นหาสินค้าคงคลังที่ขายแล้ว",
   "inventory.search_archived": "ค้นหาสินค้าคงคลังที่เก็บถาวร",
   "inventory.search_deleted": "ค้นหาสินค้าที่ลบแล้ว",
+  "inventory.all_but_past": "ทั้งหมด ยกเว้นขายแล้ว หมดอายุ และเก็บถาวร",
   "inventory.search_all": "ค้นหาสินค้าคงคลังทั้งหมด",
   "inventory.search_expired": "ค้นหาสินค้าคงคลังที่หมดอายุ",
   "inventory.search_memo_out": "ค้นหาสินค้าคงคลังที่ฝากขายออก",

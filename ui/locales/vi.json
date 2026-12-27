@@ -4882,6 +4882,7 @@
   "inventory.search_sold": "Tìm kiếm hàng tồn kho đã bán",
   "inventory.search_archived": "Tìm kiếm hàng tồn kho đã lưu trữ",
   "inventory.search_deleted": "Tìm mặt hàng đã xóa",
+  "inventory.all_but_past": "Tất cả trừ đã bán, hết hạn và đã lưu trữ",
   "inventory.search_all": "Tìm kiếm tất cả hàng tồn kho",
   "inventory.search_expired": "Tìm kiếm hàng tồn kho hết hạn",
   "inventory.search_memo_out": "Tìm kiếm hàng tồn kho ký gửi xuất",

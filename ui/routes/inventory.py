@@ -1289,7 +1289,7 @@ async def _inventory_content(
 
     category_counts = valuation.get("category_counts", {})
     total_scoped = valuation.get("total_scoped_count", sum(category_counts.values()))
-    count_by_status = valuation.get("count_by_status", {})
+    card_counts = valuation.get("card_counts", {})
     active_cat = p.get("category", "")
     eff_schema, visible_cols, table_args = _inventory_table(
         p, items, schema, cat_schemas, col_prefs, company, locations, units,
@@ -1307,7 +1307,7 @@ async def _inventory_content(
         _category_tabs(category_counts, p, total_scoped=total_scoped, label_map=category_label_map),
         _inventory_type_tabs(p),
         _valuation_bar(aggregates, currency, lang),
-        _inventory_status_cards(count_by_status, p.get("status", ""), vertical, p, lang=lang,
+        _inventory_status_cards(card_counts, p.get("status", ""), vertical, p, lang=lang, listed=total_scoped,
                                 sold_total=sold_total, sold_total_missing=sold_total_missing,
                                 currency=currency),
         _bulk_toolbar(locations, p, total_items, settings=_settings, role=role,
@@ -5378,6 +5378,9 @@ _DEFAULT_STATUS_TABS: list[tuple[str, str]] = [
     ("archived", "chip.archived"), ("deleted", "chip.deleted"), ("all", "doc.all"),
 ]
 
+# The name of each status some vertical has a tab for.
+_STATUS_LABEL_KEYS: dict[str, str] = {s: key for tabs in _VERTICAL_STATUS_TABS.values() for s, key in tabs if s}
+
 # Status card definitions (status_key, label_key, color) per vertical; the label
 # key is resolved with t() at render so the active request language wins.
 _VERTICAL_STATUS_CARDS: dict[str, list[tuple[str, str, str]]] = {
@@ -5438,13 +5441,13 @@ def _vertical_status_card_defs(vertical: str) -> list[tuple[str, str, str]]:
     return _VERTICAL_STATUS_CARDS.get(vertical, _DEFAULT_STATUS_CARDS)
 
 
-def _inventory_status_cards(count_by_status: dict, active_status: str, vertical: str = "", p: dict | None = None, lang: str = "en",
-                            sold_total: float | None = None, sold_total_missing: int = 0, currency: str | None = None) -> FT:
-    """Status cards driven by backend count_by_status dict (scoped to active category/status filter).
+def _inventory_status_cards(card_counts: dict, active_status: str, vertical: str = "", p: dict | None = None, lang: str = "en",
+                            listed: int = 0, sold_total: float | None = None, sold_total_missing: int = 0,
+                            currency: str | None = None) -> FT:
+    """Status cards driven by the backend card_counts: each card counts the list it opens.
 
-    When a specific status filter is active (sold/archived/etc.), shows a single
-    'All' card with the total count for that filtered view instead of the
-    available/reserved breakdown (which would all be 0 and is meaningless).
+    The cards stay while any status is open. A chosen status without a card of its own (sold,
+    archived, several at once) is added as the last card, with the ``listed`` row count.
     On the sold view that card also carries the realized money total of the
     whole filtered set (sold_total) and says how many rows have no price.
     """
@@ -5453,25 +5456,17 @@ def _inventory_status_cards(count_by_status: dict, active_status: str, vertical:
     base_state = {k: v for k, v in _base_state(p or {}).items() if k not in ("status", "skus", "tax_codes", "q")}
     base_url = "/inventory" + (f"?{urlencode(base_state)}" if base_state else "")
 
-    # When viewing a specific hidden/archived status, the available/reserved card
-    # defs are irrelevant. Show a single total card instead.
-    _HIDDEN = {"sold", "archived", "merged", "expired", "disposed"}
-    if active_status and active_status not in ("", "all"):
-        total = sum(count_by_status.values())
-        label = t("chip.total", lang)
+    cards = [
+        {"label": t(label_key, lang), "count": card_counts.get(key, 0), "status": key, "color": color}
+        for key, label_key, color in _vertical_status_card_defs(vertical)
+    ]
+    if active_status and active_status not in {c["status"] for c in cards}:
+        label = t(_STATUS_LABEL_KEYS.get(active_status, "chip.total"), lang)
         if sold_total is not None and sold_total_missing:
             label += " (" + t("inventory.sold_without_price", lang, n=sold_total_missing) + ")"
-        card = {"label": label, "count": total, "status": active_status, "color": "gray"}
-        if sold_total is not None:
-            card["total"] = sold_total
-        return status_cards([card], base_url, active_status, currency=currency)
-
-    _CARD_DEFS = _vertical_status_card_defs(vertical)
-    cards = [
-        {"label": t(label_key, lang), "count": count_by_status.get(key, 0), "status": key, "color": color}
-        for key, label_key, color in _CARD_DEFS
-    ]
-    return status_cards(cards, base_url, active_status or None)
+        cards.append({"label": label, "count": listed, "total": sold_total, "status": active_status, "color": "gray"})
+    return status_cards(cards, base_url, active_status or None, total_override=card_counts.get("", 0),
+                        currency=currency, all_label=t("inventory.all_but_past", lang))
 
 
 def _inventory_empty_state(p: dict, settings: dict, role: str) -> FT:

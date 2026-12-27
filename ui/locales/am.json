@@ -4882,6 +4882,7 @@
   "inventory.search_sold": "የተሸጠ ክምችት ፈልግ",
   "inventory.search_archived": "ማህደር የተደረገ ክምችት ፈልግ",
   "inventory.search_deleted": "የተሰረዙ እቃዎችን ፈልግ",
+  "inventory.all_but_past": "ከተሸጡ፣ ጊዜያቸው ካለፈ እና ማህደር ከተደረጉ በስተቀር ሁሉም",
   "inventory.search_all": "ሁሉንም ክምችት ፈልግ",
   "inventory.search_expired": "ጊዜው ያለፈበት ክምችት ፈልግ",
   "inventory.search_memo_out": "በወጪ አደራ ያለ ክምችት ፈልግ",

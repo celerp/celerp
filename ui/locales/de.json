@@ -4882,6 +4882,7 @@
   "inventory.search_sold": "Verkauften Bestand durchsuchen",
   "inventory.search_archived": "Archivierten Bestand durchsuchen",
   "inventory.search_deleted": "Gelöschte Artikel durchsuchen",
+  "inventory.all_but_past": "Alle außer verkauft, abgelaufen und archiviert",
   "inventory.search_all": "Gesamten Bestand durchsuchen",
   "inventory.search_expired": "Abgelaufenen Bestand durchsuchen",
   "inventory.search_memo_out": "Bestand in Kommission ausgehend durchsuchen",

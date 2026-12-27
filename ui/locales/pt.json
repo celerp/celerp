@@ -4882,6 +4882,7 @@
   "inventory.search_sold": "Pesquisar estoque vendido",
   "inventory.search_archived": "Pesquisar estoque arquivado",
   "inventory.search_deleted": "Pesquisar itens excluídos",
+  "inventory.all_but_past": "Todos exceto vendidos, expirados e arquivados",
   "inventory.search_all": "Pesquisar todo o estoque",
   "inventory.search_expired": "Pesquisar estoque expirado",
   "inventory.search_memo_out": "Pesquisar estoque em consignação enviada",
