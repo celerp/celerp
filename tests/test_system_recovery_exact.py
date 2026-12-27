@@ -868,11 +868,12 @@ async def test_recovery_schema_reconcile_failure_reported(rec, tmp_path, monkeyp
 
 async def test_recovery_real_database_replaces_installation(tmp_path, monkeypatch, code_config, real_engine,
                                                             real_client):
-    """A real dump restored through System Recovery replaces the whole database, and a
-    session from before the recovery no longer signs in."""
+    """The signed-in owner restores a cloud backup over the running installation: the whole
+    database is replaced without waiting on the owner's own request, and a session from
+    before the recovery no longer signs in."""
     from sqlalchemy import text
 
-    from celerp.services import backup_export, backup_import
+    from celerp.services import backup_export
     _set_enabled(["celerp-inventory"])
     rec = _Recovery(tmp_path, monkeypatch, real_database=True)
     user = await owner(real_engine)
@@ -882,10 +883,13 @@ async def test_recovery_real_database_replaces_installation(tmp_path, monkeypatc
     try:
         await company(real_engine, user, "Beta Trading", "beta")
         assert (await real_client.get("/companies/me", headers=auth(tok))).status_code == 200
-        result = await backup_import.run_recovery(source)
+        rec.cloud(source, tmp_path)
+        # A restore that has to wait for the request that started it fails here, not after minutes.
+        monkeypatch.setenv("PGOPTIONS", "-c lock_timeout=5s")
+        r = await real_client.post("/backup/restore/snap-1", headers=auth(tok))
     finally:
         source.unlink(missing_ok=True)
-    assert result.ok is True, result.error
+    assert "Database restored from the recovery point." in r.text, r.text
     async with real_engine.connect() as conn:
         names = {r[0] for r in await conn.execute(text("SELECT name FROM companies"))}
     assert names == {"Alpha Trading"}

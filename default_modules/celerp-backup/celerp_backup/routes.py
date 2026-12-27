@@ -243,9 +243,12 @@ async def list_backups(request: Request):
 
 
 @router.post("/restore/{backup_id}", openapi_extra=agent_excluded("company"))
-async def restore_backup(backup_id: str):
+async def restore_backup(backup_id: str, session: AsyncSession = Depends(get_session)):
     """Restore a cloud snapshot (database + files) via the canonical importer."""
     from celerp.services import backup_repo
+
+    # The owner check read the database; left open, it holds the tables the restore replaces.
+    await session.close()
     result = await backup_repo.restore_snapshot(backup_id)
     return _recovery_response(result, t("system_recovery.restored"))
 
