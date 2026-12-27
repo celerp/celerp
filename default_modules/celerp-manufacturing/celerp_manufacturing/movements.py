@@ -272,6 +272,11 @@ def _require_open(state: dict, action: str) -> None:
                      status=state.get("status"), action=action)
 
 
+def _require_not_on_hold(state: dict) -> None:
+    if state.get("status") == "on_hold":
+        raise refuse(409, "run_on_hold", "This run is on hold. Resume it before receiving its output or completing it.")
+
+
 def _require_one_output(state: dict) -> None:
     """A run expects exactly one product at a quantity above zero. Only an older release
     stored one otherwise (none, at zero or below, or several), and nothing says what it makes
@@ -511,18 +516,19 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
         raise refuse(409, "return_after_receipt",
                      "Output was already received from this run, so its materials cannot be returned. "
                      "Undo the receipts first.")
+    from celerp_inventory.projections import is_item_available
+    from celerp_inventory.services import carve_cost, topped_up_cost
+
     values: dict[str, Decimal] = {}
     for line in wanted:
         inp = inputs[line["item_id"]]
         if "issued_value" not in inp:
             raise _reconcile()
         issued_qty, recorded = float(inp.get("issued_qty") or 0), to_decimal(inp["issued_value"])
-        values[line["item_id"]] = (recorded if line["quantity"] >= issued_qty - EPS
-                                   else round_money(recorded * to_decimal(line["quantity"]) / to_decimal(issued_qty),
-                                                    op.currency))
+        values[line["item_id"]] = (recorded if line["quantity"] >= issued_qty - EPS else round_money(
+            carve_cost({"quantity": issued_qty, "cost_base": recorded}, line["quantity"], op.currency).part_goods,
+            op.currency))
 
-    from celerp_inventory.projections import is_item_available
-    from celerp_inventory.services import topped_up_cost
 
     rows = await lock_projections(op.session, op.company_id, list(values))
     # Value each lot holds on the books before the return; None for one an older release let
@@ -581,8 +587,13 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
         returned.append({**line, "value": str(value)})
     await op.post(f"return:{rk}", f"Components returned from production run {op.ref}", wip_code, -total,
                   debits)
+    # With every component back, an in progress run is planned again; a run on hold stays on hold.
+    given_back = {line["item_id"]: line["quantity"] for line in wanted}
+    emptied = state.get("status") == "in_progress" and all(
+        float(i.get("issued_qty") or 0) - given_back.get(i.get("item_id"), 0.0) <= EPS for i in state.get("inputs", []))
     await op.emit_run("mfg.order.returned", {
-        "items": returned, "returned_by": str(op.user_id), "value": str(total), "request": request},
+        "items": returned, "returned_by": str(op.user_id), "value": str(total), "request": request,
+        **({"status": "planned"} if emptied else {})},
         f"mfg:{op.order_id}:return:{rk}")
     return {"returned": returned, "value": str(total)}
 
@@ -603,6 +614,7 @@ async def receive(session: AsyncSession, company_id, user_id, order_id: str, qua
         return {"received": stored.data.get("quantity"), "lot_item_id": stored.data.get("lot_item_id")}
     run = await _run(op)
     _require_open(run.state, "received into")
+    _require_not_on_hold(run.state)
     await _require_executable_shape(op, run.state)
     _require_settled(op, run.state)
     qty = outstanding_output(run.state) if quantity is None else float(quantity)
@@ -701,6 +713,7 @@ async def complete(session: AsyncSession, company_id, user_id, order_id: str, pa
         return {"status": "completed"}
     run = await _run(op)
     _require_open(run.state, "completed")
+    _require_not_on_hold(run.state)
     await _require_executable_shape(op, run.state)
     _require_settled(op, run.state)
     wasted, names = await _waste_request(op, run.state, payload)

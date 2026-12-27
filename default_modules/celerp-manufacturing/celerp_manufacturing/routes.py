@@ -1192,9 +1192,15 @@ async def _bulk_run_action(session: AsyncSession, company_id, user_id, run_ids: 
                 elif action == "cancel":
                     await movements.cancel(session, company_id, user_id, run_id, None, rk, at=at)
                 elif action == "issue":
-                    await movements.issue(session, company_id, user_id, run_id, None, rk, at=at)
+                    moved = await movements.issue(session, company_id, user_id, run_id, None, rk, at=at)
+                    if not moved["issued"]:
+                        raise movements.refuse(409, "nothing_to_issue",
+                                               "Nothing to issue: this run already has all its components.")
                 elif action == "return":
-                    await movements.return_materials(session, company_id, user_id, run_id, None, rk, at=at)
+                    moved = await movements.return_materials(session, company_id, user_id, run_id, None, rk, at=at)
+                    if not moved["returned"]:
+                        raise movements.refuse(409, "nothing_to_return",
+                                               "Nothing to return: no components are issued to this run.")
                 elif action == "complete":
                     await movements.complete(session, company_id, user_id, run_id, {}, rk, at=at)
             done.append(run_id)
