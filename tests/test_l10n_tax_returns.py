@@ -73,16 +73,18 @@ async def _issued(client, auth, doc_type: str, lines: list[dict], on: str, **fie
 
 
 async def _old_invoice(session, auth, on: str, ref: str = "OLD-1", currency: str = "EUR") -> str:
-    """An issued invoice carried from before tax codes: its 7% tax has no code and no category,
-    and the entry that version posted credits it to the output tax account on its issue day."""
+    """An issued invoice carried from before tax codes, 1250 less a discount of 250: its 7% tax
+    has no code, no category and no base, and the entry that version posted credits it to the
+    output tax account on its issue day."""
     from celerp.services.auto_je import _emit_auto_posted_je
 
     doc_id = f"doc:{ref}"
     await _emit_doc(session, auth, doc_id, {
         "doc_type": "invoice", "status": "final", "ref_id": ref, "contact_name": "Buyer", "issue_date": on,
-        "currency": currency, "subtotal": 1000.0, "tax": 70.0, "total": 1070.0, "amount_paid": 0.0,
+        "currency": currency, "subtotal": 1250.0, "discount": 250.0, "discount_type": "flat",
+        "discount_amount": 250.0, "tax": 70.0, "total": 1070.0, "amount_paid": 0.0,
         "amount_outstanding": 1070.0,
-        "line_items": [{"description": "Service", "quantity": 1, "unit_price": 1000.0, "line_total": 1000.0,
+        "line_items": [{"description": "Service", "quantity": 1, "unit_price": 1250.0, "line_total": 1250.0,
                         "taxes": [_old_tax("Old VAT 7%", 7.0, 0)]}]})
     await _emit_auto_posted_je(
         session, company_id=auth["company_id"], user_id=auth["user_id"], je_id=f"je:auto:{doc_id}:fin",
@@ -771,18 +773,27 @@ async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
     assert ret["reconciliation"]["tax_input"] == {"boxes": 6.0, "excluded": 0.0, "settled": 0.0, "ledger": 6.0}
 
 
-@pytest.mark.parametrize("discount_type, discount", [("percentage", 10.0), ("flat", 200.0)])
-async def test_return_boxes_hold_the_discounted_base_of_each_rate(client, session, zz_modules, discount_type, discount):
-    """A header discount of 10% (or 200 flat) on 1000 at 12% beside 1000 exempt: each box holds the
-    base its tax was charged on, 900 each, the 12% box 108 of tax, and the boxes reconcile to the
-    108 the ledger posted."""
+@pytest.mark.parametrize("prices, discount, vat, exempt", [
+    # 10% (or 200 flat) off 1000 at 12% and 1000 exempt: 900 each.
+    ((1000.0, 1000.0), {"discount": 10.0, "discount_type": "percentage"}, (900.0, 108.0), (900.0, 0.0)),
+    ((1000.0, 1000.0), {"discount": 200.0, "discount_type": "flat"}, (900.0, 108.0), (900.0, 0.0)),
+    # A discount of fewer cents than lines: the bases still add up to the lines less the discount.
+    ((100.0, 100.0, 1.0), {"discount": 0.01, "discount_type": "flat"}, (199.99, 24.0), (1.0, 0.0)),
+    ((*[100.0] * 100, 0.0), {"discount": 0.5, "discount_type": "flat"}, (9999.5, 1200.0), (0.0, 0.0)),
+    # A line that takes 100 off shares the discount too: 1000 - 100 - 90 = 810.
+    ((1000.0, -100.0, 0.0), {"discount": 10.0, "discount_type": "percentage"}, (810.0, 97.2), (0.0, 0.0)),
+])
+async def test_return_boxes_hold_the_discounted_base_of_each_rate(client, session, zz_modules, prices, discount, vat, exempt):
+    """A header discount over lines at 12% and a last line that is exempt: each box holds the base
+    its tax was charged on, and the boxes reconcile to the tax the ledger posted."""
     auth, c = await _ph(client, session)
-    await _issued(client, auth, "invoice", [line(1000.0, c["vat"]), line(1000.0, c["exempt"])], day(),
-                  discount=discount, discount_type=discount_type)
+    *taxed, last = prices
+    await _issued(client, auth, "invoice", [*(line(price, c["vat"]) for price in taxed), line(last, c["exempt"])], day(),
+                  **discount)
     ret = await _prepare(client, auth, "2550Q", period("zzPH"))
-    assert _box(ret, "31A") == (900.0, 108.0)
-    assert _box(ret, "32A") == (900.0, 0.0)
-    assert ret["reconciliation"]["tax_output"] == {"boxes": 108.0, "excluded": 0.0, "settled": 0.0, "ledger": 108.0}
+    assert _box(ret, "31A") == vat
+    assert _box(ret, "32A") == exempt
+    assert ret["reconciliation"]["tax_output"] == {"boxes": vat[1], "excluded": 0.0, "settled": 0.0, "ledger": vat[1]}
 
 
 async def test_return_places_shipping_and_document_tax(client, session, zz_modules):

@@ -461,14 +461,20 @@ def _line_amount(line: dict, currency: str) -> Decimal:
 
 
 def discounted_line_amounts(lines: list, discount_amount, currency: str) -> list[Decimal]:
-    """Each line's amount less its share of the header discount ``discount_amount``: every line by
-    the same ratio of the discount to the subtotal, unrounded (a tax rounds the base it takes). The
-    one spread of the header discount over the lines (document_money; the e-invoice states each
-    VAT group's allowance from it); an entry that is no line is 0."""
+    """Each line's amount less its share of the header discount ``discount_amount``: in proportion
+    to the lines' amounts and to the currency's smallest unit (allocate_pro_rata), so they add up
+    to the subtotal less the discount exactly. The lines that take money off share it beside those
+    that add it. The one spread of the header discount over the lines (document_money; the
+    e-invoice states each VAT group's allowance from it); an entry that is no line is 0."""
     amounts = [_line_amount(line, currency) if isinstance(line, dict) else to_decimal(0) for line in lines]
-    subtotal = round_money(money_total(amounts), currency)
-    ratio = (subtotal - to_decimal(discount_amount)) / subtotal if subtotal > 0 else to_decimal(1)
-    return [amount * ratio for amount in amounts]
+    subtotal, discount = round_money(money_total(amounts), currency), to_decimal(discount_amount)
+    if subtotal <= 0 or not discount:
+        return amounts
+    added, taken = ([max(sign * amount, to_decimal(0)) for amount in amounts] for sign in (1, -1))
+    off = round_money(money_total(taken) * (subtotal - discount) / subtotal, currency)
+    less = allocate_pro_rata(off, taken, currency) if any(taken) else taken
+    return [money_net(more, part) for more, part in
+            zip(allocate_pro_rata(subtotal - discount + off, added, currency), less, strict=True)]
 
 
 def _fraction(entries: list) -> Decimal:
