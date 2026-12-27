@@ -911,11 +911,14 @@ async def _emit_work_order(session, company_id, actor_id, item_id: str, item_sta
     return order_id
 
 
-def _reserve(row: dict, qty: float) -> None:
-    """Count ``qty`` more in progress for a Production Planning row, as the board would show once
-    a run for it exists: what is left to make, and each document's pegged shortfall."""
-    row["in_progress"] += qty
-    _peg(row)
+def _reserve(rows: dict[str, dict], run_state: dict) -> None:
+    """Count what a new run is still to give, its product and each extra, in progress on the
+    Production Planning ``rows`` (by product), as the board would show once the run exists: what
+    is left to make, and each document's pegged shortfall."""
+    for item_id, units in outputs_to_receive(run_state):
+        if item_id in rows:
+            rows[item_id]["in_progress"] += units
+            _peg(rows[item_id])
 
 
 def _line_source(doc: dict) -> dict:
@@ -984,8 +987,8 @@ async def _once(session: AsyncSession, company_id, user_id, action: str, payload
 async def make_selected(session: AsyncSession, company_id, user_id, lines: list[WorkOrderLineRef],
                         complete: bool, operation: str) -> dict:
     """Make selected: the shortfall is judged under the company lock, from demand and supply
-    as they stand once any other Make selected has finished, and each run made counts as
-    supply for the lines after it. Each selected line makes at most one run per action
+    as they stand once any other Make selected has finished, and each run made counts,
+    extras included, as supply for the lines after it. Each selected line makes at most one run per action
     ``operation``: the same action sent again returns the runs it made. The caller commits."""
     selected = list(dict.fromkeys((ln.item_id, ln.doc_id) for ln in lines))
     if not selected:
@@ -1013,19 +1016,21 @@ async def make_selected(session: AsyncSession, company_id, user_id, lines: list[
             created.append({"item_id": item_id, "doc_id": doc_id, "run_id": made.entity_id, "quantity": qty})
             continue
         row, st = rows.get(item_id), states.get(item_id)
-        if not row or not is_manufacturable(st):
+        if not is_manufacturable(st):
             skipped.append({"item_id": item_id, "doc_id": doc_id, "reason": "not manufacturable"})
             continue
-        doc = next((d for d in row["docs"] if d.get("doc_id") == doc_id), None) if doc_id else None
-        qty = to_float((doc.get("shortfall") if doc else row.get("to_make")) or 0)
+        # An order that no longer asks for the product is never made from what other orders are short.
+        doc = docs.get((item_id, doc_id))
+        qty = to_float(doc["shortfall"] if doc else row["to_make"] if row and not doc_id else 0)
         if qty <= 0:
             skipped.append({"item_id": item_id, "doc_id": doc_id, "reason": "nothing to make"})
             continue
         order_id = await _emit_work_order(session, company_id, user_id, item_id, st, qty,
                                           _line_source(doc) if doc else None, key=key, request=request)
+        run = await session.get(Projection, {"company_id": company_id, "entity_id": order_id})
+        _reserve(rows, run.state)
         if complete:
             await movements.complete(session, company_id, user_id, order_id, {}, key, at=at, quantity=qty)
-        _reserve(row, qty)
         created.append({"item_id": item_id, "doc_id": doc_id, "run_id": order_id, "quantity": qty})
     return {"created": created, "skipped": skipped}
 

@@ -12,7 +12,8 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from mfg_runs import complete, issue, product, receive, reopen, run, undo_receipt
-from test_cost_restatement import _item
+from test_co_products import press, put_recipe
+from test_cost_restatement import _item, _sell
 from test_ui_mfg_operation_keys import _app, _token
 
 pytestmark = pytest.mark.asyncio
@@ -145,6 +146,67 @@ async def test_goods_made_to_stock_do_not_close_a_production_order(client, sessi
     assert (await complete(client, auth, order)).status_code == 200
     row = await _board(client, auth, made)
     assert (row["demand"], row["on_hand"], row["to_make"]) == (5, 5, 0)
+
+
+async def _make_all(client, auth, lines: list[tuple[str, str]], key: str, complete: bool = True) -> dict:
+    r = await client.post("/manufacturing/to-make/make", headers=auth["headers"], json={
+        "lines": [{"item_id": i, "doc_id": d} for i, d in lines], "complete": complete, "idempotency_key": key})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _runs(client, auth, item: str) -> list[dict]:
+    rows = (await client.get("/manufacturing", headers=auth["headers"])).json()["items"]
+    return [r for r in rows if r["output_item_id"] == item]
+
+
+async def _oil_and_cake(client, auth) -> tuple[str, str, str]:
+    """Oil whose recipe also makes two cake each, the cake's own recipe, and a production
+    order for 10 oil and 20 cake."""
+    seed, oil, cake = await press(client, auth)
+    assert (await put_recipe(client, auth, cake, [(seed, 1)], None)).status_code == 200
+    doc = (await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "production_order", "line_items": [
+            {"item_id": oil, "quantity": 10, "unit_price": 0},
+            {"item_id": cake, "quantity": 20, "unit_price": 0}]})).json()["id"]
+    r = await client.post(f"/docs/{doc}/finalize", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    return oil, cake, doc
+
+
+@pytest.mark.parametrize("sold", [False, True])
+async def test_an_order_already_made_is_skipped_not_made_for_another_order(client, session, auth, sold):
+    made = await _made(client, auth)
+    done = await _production_order(client, auth, made, 2)
+    other = await _production_order(client, auth, made, 8)
+    first = await _make_all(client, auth, [(made, done)], "planner-1")
+    assert [c["quantity"] for c in first["created"]] == [2]
+    if sold:
+        lot = (await _runs(client, auth, made))[0]["received_lots"][0]
+        await _sell(client, session, auth, lot)
+
+    late = await _make_all(client, auth, [(made, done)], "planner-2")
+    assert late["created"] == []
+    assert [(s["doc_id"], s["reason"]) for s in late["skipped"]] == [(done, "nothing to make")]
+    assert len(await _runs(client, auth, made)) == 1
+    assert [d["doc_id"] for d in (await _board(client, auth, made))["docs"]] == [other]
+
+
+async def test_an_order_already_made_with_nothing_else_open_is_skipped_as_nothing_to_make(client, session, auth):
+    made = await _made(client, auth)
+    done = await _production_order(client, auth, made, 2)
+    await _make_all(client, auth, [(made, done)], "planner-1")
+    late = await _make_all(client, auth, [(made, done)], "planner-2")
+    assert (late["created"], late["skipped"][0]["reason"]) == ([], "nothing to make")
+
+
+@pytest.mark.parametrize("complete", [False, True])
+async def test_an_extra_made_earlier_in_the_same_action_counts_for_the_next_line(client, session, auth, complete):
+    oil, cake, doc = await _oil_and_cake(client, auth)
+    out = await _make_all(client, auth, [(oil, doc), (cake, doc)], "both", complete)
+    assert [(c["item_id"], c["quantity"]) for c in out["created"]] == [(oil, 10)]
+    assert [(s["item_id"], s["reason"]) for s in out["skipped"]] == [(cake, "nothing to make")]
+    assert await _runs(client, auth, cake) == []
 
 
 def _can(html: str, value: str) -> set[str]:
