@@ -404,7 +404,7 @@ PINNED = {
     "default_modules/celerp-backup/celerp_backup/routes.py": "0884fb6429403e2a",
     "default_modules/celerp-backup/celerp_backup/setup.py": "36630f1a1f70d68b",
     "default_modules/celerp-connectors/celerp_connectors/__init__.py": "3543b4693a36a109",
-    "default_modules/celerp-connectors/celerp_connectors/routes.py": "1689f6c0586c39bb",
+    "default_modules/celerp-connectors/celerp_connectors/routes.py": "67d8dff912dcf411",
     "default_modules/celerp-contacts/celerp_contacts/__init__.py": "5c04595997820c90",
     "default_modules/celerp-contacts/celerp_contacts/migration_sink.py": "b16e585945c54bb9",
     "default_modules/celerp-contacts/celerp_contacts/projections.py": "f5eaefb4477a953d",

@@ -906,14 +906,13 @@ async def _refuse_unless_shopify_is_ours(session: AsyncSession, company_id: str)
     """This company's standing on the Shopify connection here (owned or none), refused
     (409) when another company owns it or ownership is unclear."""
     from celerp.connectors.ownership import (
-        OWNERSHIP_NONE, OWNERSHIP_OWNED, ConnectorOwnershipError, connector_ownership_state)
+        OWNERSHIP_NONE, OWNERSHIP_OWNED, connector_ownership_state)
     from celerp.connectors.registry import service_name
     from celerp.connectors.shopify_compliance import SHOPIFY
 
     state = await connector_ownership_state(session, company_id, SHOPIFY)
     if state not in (OWNERSHIP_OWNED, OWNERSHIP_NONE):
-        exc = ConnectorOwnershipError(t("error.connector_other_company", service=service_name(SHOPIFY)))
-        raise HTTPException(status_code=409, detail=refusal_detail(exc))
+        raise HTTPException(status_code=409, detail=t("error.connector_other_company", service=service_name(SHOPIFY)))
     return state
 
 
