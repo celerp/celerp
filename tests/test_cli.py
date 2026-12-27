@@ -945,6 +945,26 @@ def test_module_install_meeting_a_busy_company_says_no_company_got_the_modules(t
         "turned on for any company. Try again in a minute.")
 
 
+def test_module_install_finds_an_imported_module(tmp_config, valid_cfg, tmp_path, monkeypatch):
+    """A module imported into the data folder is installed, so it can be turned on by name."""
+    from celerp.modules.registry import is_installed
+
+    monkeypatch.setenv("MODULE_DIR", "")
+    folder = tmp_path / "data" / "modules" / "acme-labels"
+    folder.mkdir(parents=True)
+    (folder / "__init__.py").write_text('PLUGIN_MANIFEST = {"name": "acme-labels", "version": "1.0.0"}\n')
+    _write_config(valid_cfg)
+
+    async def _enable(_db_url, names):
+        assert [n for n in names if not is_installed(n)] == []
+        return 1
+
+    with patch("celerp.cli.ensure_database"), patch("celerp.cli._enable_for_every_company", _enable), \
+         patch("celerp.migrations.compatibility.mutating_scope", MagicMock()):
+        result = CliRunner().invoke(main, ["module", "install", "acme-labels"])
+    assert result.exit_code == 0, result.output
+
+
 # ── celerp module list ────────────────────────────────────────────────────────
 
 def test_module_list_shows_imported_and_built_in_modules(tmp_config, valid_cfg, tmp_path, monkeypatch):

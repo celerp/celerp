@@ -1690,6 +1690,7 @@ def module_install(names: tuple[str, ...]) -> None:
         click.echo("Not initialized. Run `celerp init` first.", err=True)
         sys.exit(1)
 
+    os.environ["MODULE_DIR"] = _config_to_env(cfg)["MODULE_DIR"]
     ensure_database(cfg)
     from celerp.migrations.compatibility import mutating_scope
     db_url = cfg["database"]["url"]
