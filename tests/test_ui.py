@@ -382,6 +382,40 @@ class TestAuthRouting:
         assert "/setup" in r.headers.get("location", "")
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("status,detail_key", [
+        (503, "error.recovery_incomplete"), (500, "error.err_service_not_ready")])
+    @pytest.mark.parametrize("path", ["/login", "/setup"])
+    async def test_an_api_that_answers_with_an_error_is_not_an_empty_installation(
+            self, ui_client, path, status, detail_key):
+        """An error answer says nothing about who is set up: the page names what the API
+        said and offers Try again, never the Create workspace form or a way to it."""
+        import httpx
+
+        def failing(*a, **k):
+            return httpx.AsyncClient(base_url="http://api", transport=httpx.MockTransport(
+                lambda request: httpx.Response(status, json={"detail": t(detail_key)})))
+
+        with patch("ui.api_client._anon_client", new=failing):
+            r = await ui_client.get(path)
+        assert r.status_code == 200, r.headers.get("location")
+        assert t(detail_key) in html.unescape(r.text)
+        assert t("page.api_unavailable") in html.unescape(r.text)
+        assert 'id="setup-form"' not in r.text
+
+    @pytest.mark.asyncio
+    async def test_a_session_the_api_refuses_goes_to_sign_in(self, ui_client):
+        """Whether anyone is set up is /login's question, so an API that cannot answer it
+        leaves the user on that page, not on an error."""
+        from ui.api_client import APIError
+
+        ui_client.cookies.update(_authed())
+        with patch("ui.routes.auth.api_get_company", new=AsyncMock(side_effect=APIError(401, "expired"))), \
+                patch("ui.api_client._anon_client", side_effect=AssertionError("asked by /login only")):
+            r = await ui_client.get("/")
+        assert r.status_code == 302
+        assert r.headers["location"] == "/login"
+
+    @pytest.mark.asyncio
     async def test_setup_page_renders_when_not_bootstrapped(self, ui_client):
         """GET /setup → renders setup form when not yet bootstrapped.
 

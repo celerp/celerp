@@ -370,17 +370,16 @@ def setup_routes(app):
     @app.get("/")
     async def root(request: Request):
         token = request.cookies.get(COOKIE_NAME)
+        # /login goes on to /setup when nobody is set up.
         if not token:
-            bootstrapped = await bootstrap_status()
-            return RedirectResponse("/setup" if not bootstrapped else "/login", status_code=302)
+            return RedirectResponse("/login", status_code=302)
         # Validate token - stale cookies (e.g. after init --force) must not
         # skip setup when the DB has been wiped.
         try:
             co = await api_get_company(token)
         except APIError as e:
             if e.status == 401:
-                bootstrapped = await bootstrap_status()
-                resp = RedirectResponse("/setup" if not bootstrapped else "/login", status_code=302)
+                resp = RedirectResponse("/login", status_code=302)
                 clear_session_cookies(resp, request)
                 return resp
             elif e.status == 404:
