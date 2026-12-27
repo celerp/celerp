@@ -8,7 +8,7 @@ import re
 from celerp.localization import applied_pack
 from celerp.localization.identity import document_day, printed_identity
 from celerp.localization.language import document_language
-from celerp.tax_regimes import country_code, country_name
+from celerp.tax_regimes import country_code, country_name, two_letters
 
 
 def _company_value(company: dict, key: str):
@@ -72,7 +72,7 @@ def _split_country(text: str, home: str) -> tuple[str, str]:
     code = country_code(last)
     after_postal_code = bool(lines) and len(lines[-1]) <= 10 and any(c.isdigit() for c in lines[-1])
     state_of = _NAMED_AS_STATE_OF.get(code)
-    may_be_state = len(last) == 2 or (state_of and not home)
+    may_be_state = two_letters(last) or (state_of and not home)
     if not code or (may_be_state and not after_postal_code) or (state_of and home == state_of):
         return ", ".join([*lines, last]), ""
     return ", ".join(lines), code

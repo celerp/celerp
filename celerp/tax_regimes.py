@@ -81,25 +81,29 @@ def country_name(value: str, lang: str | None = None) -> str:
 # Names people write for a country that neither ISO's list nor the catalogs spell that way,
 # compared without case (_country_key).
 _COUNTRY_ALIASES = {
-    "uk": "GB", "Great Britain": "GB", "England": "GB", "Scotland": "GB", "Wales": "GB", "Northern Ireland": "GB",
-    "el": "GR", "USA": "US", "U.S.A.": "US", "United States of America": "US", "UAE": "AE",
+    "Great Britain": "GB", "England": "GB", "Scotland": "GB", "Wales": "GB", "Northern Ireland": "GB",
+    "USA": "US", "United States of America": "US", "UAE": "AE",
     "The Netherlands": "NL", "Holland": "NL", "Republic of Korea": "KR", "North Korea": "KP",
     "Russian Federation": "RU", "Viet Nam": "VN", "Myanmar": "MM", "Eswatini": "SZ", "Cabo Verde": "CV",
     "Ivory Coast": "CI", "Congo": "CG", "Central African Republic": "CF", "Timor-Leste": "TL", "Samoa": "WS",
     "Saint Vincent and the Grenadines": "VC", "Kosovo": "XK",
 }
 
+# Two-letter codes in use for a country that are not its ISO code.
+_CODE_ALIASES = {"UK": "GB", "EL": "GR"}
+
 
 def _country_key(name: str) -> str:
-    """A country's name as it is compared: no accents or case, "and" for "&", "Saint" for "St"."""
+    """A country's name as it is compared: no accents, case or full stops, "and" for
+    "&", "Saint" for "St"."""
     plain = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
-    words = plain.casefold().replace("&", " and ").replace("\u2019", "'").split()
-    return " ".join("saint" if word in ("st", "st.") else word for word in words)
+    words = plain.casefold().replace("&", " and ").replace("\u2019", "'").replace(".", "").split()
+    return " ".join("saint" if word == "st" else word for word in words)
 
 
 @lru_cache(maxsize=1)
 def _countries() -> dict[str, str]:
-    """Every ISO 3166-1 code and country name, as compared (_country_key), to its code: ISO's
+    """Every country code in capitals and name as compared (_country_key), to its code: ISO 3166-1's
     list as the timezone data carries it, the catalogs' names in every language, and the aliases."""
     from ui.i18n import available_langs, t
 
@@ -111,13 +115,21 @@ def _countries() -> dict[str, str]:
             if (name := t(f"country.{code}", lang)) != f"country.{code}":
                 names[_country_key(name)] = code
     names |= {_country_key(name): code for name, code in _COUNTRY_ALIASES.items()}
-    return names | {code.casefold(): code for code in iso}
+    return names | {code: code for code in {*iso, *names.values()}} | _CODE_ALIASES
+
+
+def two_letters(value: str) -> str:
+    """``value`` in capitals when it is written as a two-letter code, in plain letters with or
+    without full stops ("uk", "U.K."), else "": a name of two letters with an accent (Áo) is none."""
+    letters = value.replace(".", "").strip()
+    return letters.upper() if len(letters) == 2 and letters.isascii() and letters.isalpha() else ""
 
 
 def country_code(value: str | None) -> str:
     """The ISO 3166-1 alpha-2 code of the country ``value`` names, by its code or by its name in
     any catalog language, else "" (country_name the other way round)."""
-    return _countries().get(_country_key(str(value or "")), "")
+    value = str(value or "")
+    return _countries().get(two_letters(value) or _country_key(value), "")
 
 
 def country_names(codes, lang: str | None = None) -> str:

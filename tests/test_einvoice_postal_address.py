@@ -163,6 +163,9 @@ async def test_a_received_file_books_the_address_it_states_and_one_without_is_st
     ("5 Rustaveli Ave, Tbilisi, Georgia", [{"line1": "1 Main St", "country": "Georgia"}], None,
      {"line1": "5 Rustaveli Ave, Tbilisi", "country": "GE"}),
     ("5 Rustaveli Ave, Tbilisi, Georgia", [SELLER], None, {"line1": "5 Rustaveli Ave, Tbilisi", "country": "GE"}),
+    # Two letters are a state's only when they are written as a code, with stops or without.
+    ("Ringstrasse 1, Wien, Áo", [], None, {"line1": "Ringstrasse 1, Wien", "country": "AT"}),
+    ("1 Main St, Los Angeles, C.A.", [], "US", {"line1": "1 Main St, Los Angeles, C.A.", "country": "US"}),
     # Never guessed: a country written that is none, or nothing to go by.
     ("Calle Mayor 1, Madrid", [{"line1": "Calle Mayor 1", "city": "Madrid", "country": "Atlantis"}], "ES",
      {"line1": "Calle Mayor 1", "city": "Madrid"}),
@@ -178,3 +181,15 @@ def test_a_country_is_known_by_its_code_and_its_name_in_any_language():
     assert [name for name in COUNTRIES if not country_code(name)] == []
     assert [country_code(v) for v in ("de", "Deutschland", "UK", "St. Lucia", "Österreich", "ประเทศไทย", "zzES", "", None)] \
         == ["DE", "DE", "GB", "LC", "AT", "TH", "", "", ""]
+    assert [country_code(v) for v in ("U.K.", "u.s.", "U.S.A.", "U.A.E.", "el", "Ao", "bi", "Él")] \
+        == ["GB", "US", "US", "AE", "GR", "AO", "BI", ""]
+
+
+def test_every_country_name_shown_is_read_as_that_country():
+    """In every language, also where a name without its accents is another country's code:
+    Áo is Austria in Vietnamese and AO is Angola."""
+    from celerp.tax_regimes import _countries, country_name
+    from ui.i18n import available_langs
+
+    shown = {(lang, code): country_name(code, lang) for lang in available_langs() for code in set(_countries().values())}
+    assert {(key, name, country_code(name)) for key, name in shown.items() if country_code(name) != key[1]} == set()
