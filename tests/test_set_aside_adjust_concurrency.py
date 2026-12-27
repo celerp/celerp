@@ -19,7 +19,7 @@ from celerp.services import auto_je
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "default_modules" / "celerp-docs" / "tests"))
 from test_cogs_lifecycle_concurrency import _lot, _outcome, emit_event
 from test_helpers import remove_company
-from test_memo_lifecycle_concurrency import _factory, _seed_company
+from test_memo_lifecycle_concurrency import _barcode, _factory, _seed_company, _seed_item
 
 
 async def _net(factory, company_id, account):
@@ -91,5 +91,27 @@ async def test_adjust_racing_finalize_gives_up_cost_once(_db_engine, monkeypatch
         async with factory() as s:
             qty = (await s.get(Projection, {"company_id": company_id, "entity_id": lot})).state.get("quantity")
         assert round(cogs + writeoff, 2) == 100.0, (adjusted, finalized, cogs, writeoff, qty)
+    finally:
+        await remove_company(factory, company_id, user_id)
+
+
+@pytest.mark.asyncio
+async def test_two_returns_at_once_both_count(_db_engine):
+    from celerp_inventory.routes import AdjustBody, adjust_item
+
+    factory = _factory(_db_engine)
+    company_id, user_id, user = await _seed_company(factory)
+    try:
+        lot = await _seed_item(factory, company_id, user, sku="RV-RACE", name="Lot", qty=10, barcode=_barcode())
+
+        async def back(qty):
+            async with factory() as s:
+                await adjust_item(lot, AdjustBody(returned_qty=qty), company_id=company_id, _=None, user=user,
+                                  session=s)
+
+        await asyncio.wait_for(asyncio.gather(back(3), back(4)), timeout=30)
+        async with factory() as s:
+            row = await s.get(Projection, {"company_id": company_id, "entity_id": lot})
+            assert row.state["quantity"] == 3
     finally:
         await remove_company(factory, company_id, user_id)

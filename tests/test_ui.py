@@ -6764,8 +6764,7 @@ class TestItemReturnToVendor:
     async def test_rtv_success_redirects(self, ui_client):
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value={"quantity": 10.0})),
-            patch("ui.api_client.adjust_item", new=AsyncMock(return_value={"event_id": "e1"})),
+            patch("ui.api_client.return_item_to_vendor", new=AsyncMock(return_value={"event_id": "e1"})),
         ):
             r = await ui_client.post(
                 "/api/items/gc:123/return-to-vendor",
@@ -6775,22 +6774,21 @@ class TestItemReturnToVendor:
         assert r.headers.get("HX-Redirect") == "/inventory/gc:123"
 
     @pytest.mark.asyncio
-    async def test_rtv_reduces_quantity_correctly(self, ui_client):
-        """return-to-vendor adjusts item to current_qty - returned_qty."""
+    async def test_rtv_sends_the_quantity_and_the_reason(self, ui_client):
+        """The typed quantity and reason reach the return."""
         captured = {}
-        async def _mock_adjust(token, entity_id, new_qty):
-            captured["new_qty"] = new_qty
+        async def _mock_return(token, entity_id, quantity, reason, **key):
+            captured.update(quantity=quantity, reason=reason, **key)
             return {"event_id": "e1"}
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value={"quantity": 10.0})),
-            patch("ui.api_client.adjust_item", new=_mock_adjust),
+            patch("ui.api_client.return_item_to_vendor", new=_mock_return),
         ):
             await ui_client.post(
                 "/api/items/gc:123/return-to-vendor",
-                data={"quantity": "3"},
+                data={"quantity": "3", "reason": "Damaged", "idempotency_key": "k1"},
             )
-        assert captured["new_qty"] == 7.0
+        assert captured == {"quantity": 3.0, "reason": "Damaged", "idempotency_key": "k1"}
 
     @pytest.mark.asyncio
     async def test_rtv_zero_quantity_returns_error(self, ui_client):
@@ -6817,8 +6815,7 @@ class TestItemReturnToVendor:
         from ui.api_client import APIError
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value={"quantity": 10.0})),
-            patch("ui.api_client.adjust_item", new=AsyncMock(side_effect=APIError(400, "cannot return"))),
+            patch("ui.api_client.return_item_to_vendor", new=AsyncMock(side_effect=APIError(400, "cannot return"))),
         ):
             r = await ui_client.post(
                 "/api/items/gc:123/return-to-vendor",
@@ -16043,19 +16040,19 @@ class TestProFormaLabel:
     def test_status_label_proforma_for_draft_invoice(self):
         """When doc_type='invoice' and status='draft', label is 'Pro Forma'."""
         from ui.routes.documents import _doc_status_label
-        assert _doc_status_label("invoice", "draft") == "Pro Forma"
+        assert _doc_status_label({"doc_type": "invoice", "status": "draft"}) == "Pro Forma"
 
     def test_status_label_draft_for_non_invoice(self):
         """Other doc types still show 'Draft' for draft status."""
         from ui.routes.documents import _doc_status_label
         for dt in ("credit_note", "memo", "receipt"):
-            assert _doc_status_label(dt, "draft") == "Draft", f"{dt} should show Draft"
+            assert _doc_status_label({"doc_type": dt, "status": "draft"}) == "Draft", f"{dt} should show Draft"
 
     def test_status_label_is_the_catalog_label(self):
         """Every other status reads from the doc_status catalog, not the raw slug."""
         from ui.routes.documents import _doc_status_label
-        assert _doc_status_label("invoice", "partial") == "Partially Paid"
-        assert _doc_status_label("bill", "partially_received") == "Partially Received"
+        assert _doc_status_label({"doc_type": "invoice", "status": "partial"}) == "Partially Paid"
+        assert _doc_status_label({"doc_type": "bill", "status": "partially_received"}) == "Partially Received"
 
     def test_invoice_status_cards_include_proforma(self):
         """Invoice status cards show Pro Forma, All Issued, Awaiting Payment, Overdue, Paid, Void.

@@ -90,10 +90,11 @@ def test_create_credit_note_button_on_paid_invoice(page: Page, ui_server: str, a
 
 
 # ---------------------------------------------------------------------------
-# CN-04: Create Credit Memo button NOT on final (unpaid) invoice
+# CN-04: an open (unpaid) invoice is credited from its own page
 # ---------------------------------------------------------------------------
-def test_create_credit_note_button_absent_on_final_invoice(page: Page, ui_server: str, api):
-    """CN-04: 'Create Credit Memo' button must NOT appear on final (unpaid) invoices."""
+def test_an_open_invoice_is_credited_and_owes_less(page: Page, ui_server: str, api):
+    """CN-04: 'Create Credit Memo' on an unpaid invoice opens a credit memo for it, and
+    issuing that memo takes its amount off what the invoice owes."""
     inv_r = api.post("/docs", json={
         "doc_type": "invoice", "contact_id": "contact:test",
         "line_items": [{"name": "Item", "quantity": 1, "unit_price": 50}],
@@ -103,8 +104,14 @@ def test_create_credit_note_button_absent_on_final_invoice(page: Page, ui_server
     api.post(f"/docs/{inv_id}/finalize")
 
     page.goto(f"{ui_server}/docs/{inv_id}", wait_until="domcontentloaded")
-    btn = page.locator("button", has_text="Create Credit Memo")
-    expect(btn).to_have_count(0)
+    page.locator("button", has_text="Create Credit Memo").click()
+    page.wait_for_url(lambda url: "/docs/" in url and inv_id not in url)
+    cn_id = page.url.rsplit("/docs/", 1)[1]
+    cn = api.get(f"/docs/{cn_id}").json()
+    assert (cn["doc_type"], cn["original_doc_id"]) == ("credit_note", inv_id)
+    issued = api.post(f"/docs/{cn_id}/finalize")
+    assert issued.status_code == 200, issued.text
+    assert float(api.get(f"/docs/{inv_id}").json()["amount_outstanding"]) == 0
 
 
 # ---------------------------------------------------------------------------
@@ -180,9 +187,29 @@ def test_receive_return_badge_after_submission(page: Page, ui_server: str, api):
     # page.screenshot(path="/mnt/storage/agent_storage/celerp/screenshots/cn-flow/07-cn-after-receive-return.png", full_page=True)
 
     # After receive-return, the Revert Return Stock button appears (GDR undo)
-    # and receiving more goods folds away under Receive more goods
+    # and, with everything credited back, only another product is offered, folded away
     revert_btn = page.locator("button", has_text="Revert Return Stock")
     expect(revert_btn).to_be_visible()
 
-    expect(page.locator("summary", has_text="Receive more goods")).to_be_visible()
+    expect(page.locator("summary", has_text="Another product that came back")).to_be_visible()
     expect(page.locator("button", has_text="Receive Returns")).to_be_hidden()
+
+
+def test_the_credit_and_refund_forms_read_like_the_payment_form(page: Page, ui_server: str, api):
+    """The document picker shows its whole prompt, and Apply and Refund are as wide as their words."""
+    cn_id = _create_finalized_cn(api, _create_paid_invoice(api, sku="W-FORM"), sku="W-FORM")
+    page.goto(f"{ui_server}/docs/{cn_id}", wait_until="domcontentloaded")
+    forms = page.locator(".payment-form-section form")
+    expect(forms).to_have_count(2)
+    sizes = page.evaluate("""() => {
+        const forms = [...document.querySelectorAll('.payment-form-section form')];
+        const box = forms[0].querySelector('.combobox-input');
+        const pen = document.createElement('canvas').getContext('2d'), style = getComputedStyle(box);
+        pen.font = style.font;
+        return {buttons: forms.map(f => [f.querySelector('button[type=submit]').offsetWidth, f.offsetWidth]),
+                prompt: pen.measureText(box.placeholder).width,
+                room: box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)};
+    }""")
+    assert sizes["room"] > 0, "the form is on screen"
+    assert sizes["prompt"] <= sizes["room"], sizes
+    assert all(button < form / 2 for button, form in sizes["buttons"]), sizes

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from functools import partial
 
-from celerp.services.doc_balance import amount_due
+from celerp.services.doc_balance import amount_due, credit_memo_status
 from celerp.services.money import round_money
 from celerp.tax_regimes import doc_tax_lists, tax_entries, tax_summary
 
@@ -98,7 +98,7 @@ def status_label(doc: dict) -> str:
     """The document's status as it prints, in the document's language ("" with none)."""
     from ui.i18n import t_or
 
-    status = doc.get("status") or ""
+    status = credit_memo_status(doc)
     return t_or(f"enum.doc_status.{status}", status.replace("_", " ").title(),
                 lang=doc.get("document_language")) if status else ""
 

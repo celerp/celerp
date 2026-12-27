@@ -11,6 +11,7 @@ from fasthtml.common import *
 from ui.i18n import t, t_or, field_label
 from ui.components.encode import call, EVENT, html_response, js_value, safe_url, THIS
 from ui.components.icons import icon
+from celerp.services.doc_balance import credit_memo_status
 from celerp.services.field_schema import MIXED_VALUE
 from celerp.services.units import plain_number
 # Canonical definitions live with the shared document renderer; re-exported
@@ -97,14 +98,15 @@ _DEFAULT_COL_WIDTHS: dict[str, int] = {  # px
 _DOC_STATUS_SHOWN_AS = {("invoice", "final"): "awaiting_payment", ("invoice", "draft"): "pro_forma"}
 
 
-def doc_status_shown(doc_type: str | None, status: str | None) -> str:
+def doc_status_shown(doc: dict) -> str:
     """The status a document reads as on screen (badge label and colour)."""
-    return _DOC_STATUS_SHOWN_AS.get((doc_type or "", status or ""), status or "")
+    status = credit_memo_status(doc)
+    return _DOC_STATUS_SHOWN_AS.get((doc.get("doc_type") or "", status), status)
 
 
-def doc_status_badge(doc_type: str | None, status: str | None) -> str | FT:
+def doc_status_badge(doc: dict) -> str | FT:
     """A document's status badge, in the user's language."""
-    return format_value(doc_status_shown(doc_type, status), "badge", domain="doc_status")
+    return format_value(doc_status_shown(doc), "badge", domain="doc_status")
 
 
 def format_value(v, fmt: str = "text", currency: str | None = None, domain: str | None = None) -> str | FT:
@@ -768,7 +770,7 @@ def party_options(contacts: list[dict]) -> list[tuple[str, str]]:
 
 def searchable_select(
     name: str,
-    options: list[str | tuple[str, str]],
+    options: list[str | tuple[str, ...]],
     value: str = "",
     placeholder: str = "",
     cls_extra: str = "",
@@ -789,7 +791,8 @@ def searchable_select(
     Renders a visible text input + hidden value input + floating option list.
     Works with the initCombobox() JS in shell.py (no build step).
 
-    options: list of strings OR list of (value, label) tuples.
+    options: list of strings OR list of (value, label) tuples. A third element is the text
+        typing searches in place of the label.
     allow_custom: if True, user can type a value not in the list (saved as-is).
     custom_hint: the note shown when typed text still matches several options, for a box
         whose custom values follow a rule; defaults to offering Enter to add the text as typed.
@@ -849,7 +852,9 @@ def searchable_select(
             for val, label in normalized
         ]
     else:
-        opt_els = [Div(label, cls=_opt_cls(val), data_value=val, role="option") for val, label in normalized]
+        searched = {o[0]: o[2] for o in options if not isinstance(o, str) and len(o) > 2}
+        opt_els = [Div(label, cls=_opt_cls(val), data_value=val, role="option", data_search=searched.get(val))
+                   for val, label in normalized]
     opt_els.append(Div(t("msg.no_results"), cls="combobox-option combobox-option--empty", style="display:none"))
 
     record_type = record_type or ({"contact_id": "contact", "customer_id": "contact", "supplier_id": "contact",

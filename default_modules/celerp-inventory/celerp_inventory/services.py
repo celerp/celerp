@@ -4530,6 +4530,47 @@ def new_item_amounts(data: dict, unit_map: dict[str, dict]) -> dict:
     return resolve_item_amounts({}, {k: data[k] for k in ("sell_by", "quantity", "weight") if k in data}, unit_map)
 
 
+async def _standing_receipt(session: AsyncSession, company_id, doc_id: str | None, lot_id: str) -> str | None:
+    """The purchase document that holds the receipt ``doc_id`` made of ``lot_id``: the document
+    itself, or the bill it was converted to. None once that receipt was undone."""
+    from celerp.services.list_behavior import PURCHASE_DOC_TYPES
+
+    seen: set[str] = set()
+    while doc_id and doc_id not in seen:
+        seen.add(doc_id)
+        row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+        state = (row.state or {}) if row is not None and row.entity_type == "doc" else {}
+        if state.get("status") == "converted":
+            doc_id = state.get("converted_to")
+            continue
+        lots = {*(state.get("received_item_ids") or []),
+                *(x.get("item_id") for x in state.get("received_items") or [])}
+        return doc_id if state.get("doc_type") in PURCHASE_DOC_TYPES and lot_id in lots else None
+    return None
+
+
+async def receiving_document(session: AsyncSession, company_id, lot_id: str) -> str | None:
+    """The purchase document the goods of ``lot_id`` stand on: the one whose receipt brought them
+    in, or brought in the lot they were split off or that a customer returned them from. None when
+    no document did, or when several added to the same lot: which of them a return belongs to is
+    then read off the document, not guessed. A lot a transform made holds other goods."""
+    seen: set[str] = set()
+    while lot_id and lot_id not in seen:
+        seen.add(lot_id)
+        named = (await session.execute(select(LedgerEntry.metadata_["source_doc"].as_string()).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == lot_id,
+            LedgerEntry.event_type.in_(("item.created", "item.quantity.adjusted"))).distinct())).scalars().all()
+        docs = {await _standing_receipt(session, company_id, d, lot_id) for d in named} - {None}
+        if docs:
+            return docs.pop() if len(docs) == 1 else None
+        row = await session.get(Projection, {"company_id": company_id, "entity_id": lot_id})
+        state = (row.state or {}) if row is not None else {}
+        if state.get("transformed_from"):
+            return None
+        lot_id = str(state.get("split_from") or state.get("returned_from") or "")
+    return None
+
+
 async def adjust_item_quantity(
     session: AsyncSession,
     company_id,

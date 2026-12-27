@@ -1264,7 +1264,7 @@ def _outcome_text(outcome: dict, lang: str = "en") -> tuple[bool, str]:
 _LABEL_KEYS = {
     "authority_reference": "documents.authority_reference",
     "doc_type": "label.document_type", "extra": "documents.receive_as_extra", "contact_type": "label.contact_type", "line_items": "th.items",
-    "together": "settings_accounting.bank_currency_together",
+    "together": "settings_accounting.bank_currency_together", "returned_qty": "field.quantity_returned",
     "unit_price": "th.unit_price", "line_total": "th.total", "subtotal": "label.subtotal",
     "tax": "label.tax", "notes": "label.notes", "note": "label.notes", "file_ids": "label.files",
     "account_code": "label.account", "kind": "th.type", "amount": "label.amount", "date": "th.date",

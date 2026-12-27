@@ -935,10 +935,10 @@ input[type="number"] { text-align: right; }
 .doc-lines th.col-checkbox,    .doc-lines td.col-checkbox    { width: 36px;  padding: 0 4px; text-align: center; }
 .doc-lines th.col-item-status, .doc-lines td.col-item-status { width: 160px; }
 .doc-lines th.col-shipped-label, .doc-lines td.col-shipped-label { width: 120px; }
-.doc-lines th.col-sku,         .doc-lines td.col-sku         { width: 96px;  }
-.doc-lines th.col-desc,        .doc-lines td.col-desc        { width: 257px; }
-.doc-lines th.col-cat,         .doc-lines td.col-cat         { width: 60px;  }
-.doc-lines th.col-type,        .doc-lines td.col-type        { width: 55px;  }
+.doc-lines th.col-sku,         .doc-lines td.col-sku         { width: 144px; }
+.doc-lines th.col-desc,        .doc-lines td.col-desc        { width: 196px; }
+.doc-lines th.col-cat,         .doc-lines td.col-cat         { width: 104px; }
+.doc-lines th.col-type,        .doc-lines td.col-type        { width: 74px;  }
 .doc-lines th.col-qty,         .doc-lines td.col-qty         { width: 80px;  text-align: right; }
 .doc-lines th.col-pcs,         .doc-lines td.col-pcs         { width: 45px;  text-align: right; }
 .doc-lines th.col-weight,      .doc-lines td.col-weight      { width: 45px;  text-align: right; }
@@ -1033,7 +1033,7 @@ input[type="number"] { text-align: right; }
 /* Wide enough for a tax's whole name in its select ("Sin impuestos", "GST 18%"). */
 .doc-lines th.col-tax,         .doc-lines td.col-tax         { width: 110px; text-align: right; }
 /* An account reads "code name": wide enough for the usual name, and a long one wraps rather than clips. */
-.doc-lines th.col-account,     .doc-lines td.col-account     { width: 160px; }
+.doc-lines th.col-account,     .doc-lines td.col-account     { width: 122px; }
 .doc-lines td.col-account { white-space: normal; overflow-wrap: anywhere; }
 .doc-lines td.col-account select { width: 100%; }
 .doc-lines th.col-fund,        .doc-lines td.col-fund        { width: 180px; }
@@ -1670,13 +1670,15 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .filter-actions .btn { height: var(--control-h); }
 .filter-actions [hidden] { display: none; }
 
+/* ─── Summary figure that needs attention ─────────────────────────────── */
+.doc-summary-alert { color: var(--c-red); }
+
 /* ─── List page layout (GEN-012) ──────────────────────────────────────────
    Header with a summary line, then the status cards, the filter panel and the table. */
 .list-page .page-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .list-page .page-title { font-size: 22px; }
 .list-page .page-subtitle { font-size: 13px; color: var(--c-text2); }
 .list-page .doc-summary-item + .doc-summary-item::before { content: "\00b7"; margin: 0 8px; }
-.list-page .doc-summary-alert { color: var(--c-red); }
 
 /* ─── Empty state CTA ─────────────────────────────────────────────────── */
 .empty-state-cta {
@@ -2119,7 +2121,7 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .doc-actions-right details { display: inline-flex; align-items: center; }
 /* Header actions behind a confirm (Close, Revert to Draft, Void) line up with plain buttons. */
 .doc-actions .void-section { margin-top: 0; }
-.doc-inventory-action { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.doc-inventory-action { display: flex; margin-bottom: 8px; }
 
 /* Metadata bar: one row of equal columns at top, however many cells it has */
 .doc-meta-bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; border: 1px solid var(--c-border); border-radius: 6px; overflow: hidden; margin-bottom: 16px; }
@@ -2564,6 +2566,7 @@ th.cell--right { text-align: right !important; }
 .payment-form-section { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--c-border); }
 .payment-form-section .form-row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: end; }
 .payment-form-section .form-group { flex: 1; min-width: 140px; max-width: 220px; }
+.payment-form-section .form-group:has(.combobox-wrap) { flex: 2; min-width: 240px; max-width: none; }
 .payment-form-section .form-card { padding: 0; border: none; background: none; }
 /* A subheading sits a step below the section title it belongs to. */
 .form-subtitle { font-size: 13px; font-weight: 600; margin-bottom: 0.5rem; }

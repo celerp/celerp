@@ -87,3 +87,18 @@ def test_account_combobox_select_updates_hidden(page, bill_page_url):
     first_opt.click()
     page.wait_for_timeout(200)
     assert hidden.input_value() == opt_value, f"Hidden input not updated: expected {opt_value}, got {hidden.input_value()}"
+
+
+def test_fixed_picker_enter_ignores_filtered_focus(page, ui_server, bill_page_url):
+    """Enter never commits an option the typed text has hidden, on a fixed list."""
+    page.goto(f"{ui_server}/accounting/journal/new", wait_until="domcontentloaded")
+    wrap = page.locator(".combobox-wrap:has(input[type=hidden][name*=account])").first
+    inp, hidden = wrap.locator(".combobox-input"), wrap.locator("input[type=hidden]")
+    inp.click()
+    page.wait_for_selector(".combobox-list.open", timeout=3000)
+    inp.press("ArrowDown")
+    focused = page.locator(".combobox-option.focused").get_attribute("data-value")
+    assert focused and focused != "1130"
+    inp.fill("1130")
+    inp.press("Enter")
+    assert hidden.input_value() == "1130"

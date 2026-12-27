@@ -49,6 +49,7 @@ from .services import (
     BatchImportRequest,
     BatchImportResult,
     adjust_item_quantity,
+    receiving_document,
     ImportPlan,
     ImportRejected,
     allocate_internal_codes,
@@ -114,7 +115,7 @@ from ui.i18n import category_label, field_label, item_status_label, price_list_l
 from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_refusal, shown_net_weight, settings_units, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
-from celerp.services.money import money_text, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
+from celerp.services.money import money_net, money_text, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
 from celerp.schemas.numbers import FiniteFloat, WholeCount
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
                                           thumbnail_file_id, writable_off)
@@ -427,8 +428,18 @@ class TransformBody(BaseModel):
 
 
 class AdjustBody(BaseModel):
-    new_qty: FiniteFloat
+    """The quantity on hand after the change, or the quantity sent back to the supplier, which is
+    taken off what is on hand when the change is written."""
+    new_qty: FiniteFloat | None = None
+    returned_qty: FiniteFloat | None = Field(default=None, gt=0)
+    reason: str | None = None
     idempotency_key: str | None = None
+
+    @model_validator(mode="after")
+    def _one_quantity(self):
+        if (self.new_qty is None) == (self.returned_qty is None):
+            raise ValueError("Give new_qty or returned_qty, one of the two.")
+        return self
 
 
 class PriceBody(BaseModel):
@@ -1338,15 +1349,14 @@ async def query_items(
     # the document that sold it (status_doc_id). A realized sale price is not a cost, so
     # (like the memo value below) it is not gated by view_inventory_costs. Computed here
     # over the loaded rows; attached to the result dicts after visibility rebuild.
-    sold_scoped = can_see_docs and "sold" in {s.strip().lower() for s in (f.status or "").split(",")}
+    sold_view = "sold" in {s.strip().lower() for s in (f.status or "").split(",")}
+    sold_states = {r.entity_id: r.state for r in rows
+                   if sold_view and str((r.state or {}).get("status") or "").lower() == "sold"}
+    sold_scoped = can_see_docs and sold_view
     sold_price: dict[str, float | None] = {}
     if sold_scoped:
         from celerp.services.holdings import sold_prices
-        sold_rows = [r for r in rows if str((r.state or {}).get("status") or "").lower() == "sold"]
-        sold_doc_ids = {
-            str((r.state or {}).get("status_doc_id"))
-            for r in sold_rows if (r.state or {}).get("status_doc_id")
-        }
+        sold_doc_ids = {str(state["status_doc_id"]) for state in sold_states.values() if state.get("status_doc_id")}
         if sold_doc_ids:
             sold_docs = (
                 await session.execute(
@@ -1358,7 +1368,7 @@ async def query_items(
                 )
             ).scalars().all()
             sold_price = sold_prices(
-                [(r.entity_id, r.state) for r in sold_rows],
+                sold_states.items(),
                 [(d.entity_id, d.state) for d in sold_docs],
                 base_currency,
             )
@@ -1397,6 +1407,25 @@ async def query_items(
     # mirroring the detail endpoint, so a category-scoped restriction is honored and a
     # null/unresolved category falls back to the base item schema.
     result, item_field_sets = await strip_field_visibility(session, company_id, role, result)
+
+    # A sold row stands for the units still sold, in every role's view and before any search
+    # reads it: what a customer returned is off its quantity, and its cost is what the sale
+    # booked less what the returns booked back. Only a field the role may see is changed.
+    sold_ids = sorted(r["id"] for r in result if r["id"] in sold_states)
+    if sold_ids:
+        from celerp.services.fulfill import returned_from, sale_relieved
+        came_back = {lot: back for lot, back in (await returned_from(session, company_id, sold_ids)).items() if back[0]}
+        relieved = await sale_relieved(
+            session, company_id, {lot: sold_states[lot] for lot in came_back}, base_currency,
+        ) if came_back and can_see_costs else {}
+        for r in result:
+            if r["id"] not in came_back:
+                continue
+            units, booked = came_back[r["id"]]
+            if r.get("quantity") is not None:
+                r["quantity"] = to_float(to_decimal(r["quantity"]) - units)
+            if r["id"] in relieved and (r.get("cost_total") is not None or r.get("cost_price") is not None):
+                r["cost_total"] = to_stored_float(money_net(relieved[r["id"]], booked))
 
     # category / inventory_type / location_id are schema fields a role may be denied, so
     # they filter over the visibility-stripped dicts: a denied role sees the key absent
@@ -2306,6 +2335,8 @@ async def get_item(entity_id: str, company_id=Depends(get_current_company_id), r
         can_author_drafts=role_has_permission(settings, role, "edit_inventory"),
     )
     result = filtered[0]
+    if source_doc := await receiving_document(session, company_id, entity_id):
+        result["source_doc"] = source_doc
     result["_version"] = row.version  # sent back by a cost editor as the version it opened on
     if (str(row.state.get("status") or "").lower() == "sold" and row.state.get("status_doc_id")
             and role_has_permission(settings, role, "view_documents")):
@@ -3293,10 +3324,12 @@ async def split_preview(
         "weight_decimals": weight_decimals,
         "has_weight": parent_weight is not None,
         "has_pieces": parent_pieces is not None,
-        "cannot_split": (decimals == 0 and parent_qty <= 1),
+        "cannot_split": not splitting_allowed(parent.state) or (decimals == 0 and parent_qty <= 1),
         "weight_unit_names": weight_unit_names,
     }
 
+    if not splitting_allowed(parent.state):
+        result["reason"] = t("inventory.err_allow_splitting_set_no_item_change")
     if parent_weight is not None:
         result["parent_weight"] = parent_weight
     if parent_pieces is not None:
@@ -3804,7 +3837,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
                           child_pieces: int | None = None,
                           child_cost_base: float | None = None,
                           landed_of: str | None = None,
-                          landed_part: dict[str, float] | None = None) -> tuple[str, str]:
+                          landed_part: dict[str, float] | None = None,
+                          reason: str | None = None) -> tuple[str, str]:
     """Split one child of ``child_qty`` off ``parent_proj`` -> ``(child_eid, child_sku)``.
 
     The child keeps the parent SKU (same product; a distinct lot by barcode / entity_id)
@@ -3813,6 +3847,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
     each landed pool by quantity (only bill ``landed_of``'s for goods going back to its
     supplier, and a pool named in ``landed_part`` by the amount named), the two sides always
     adding back to the whole.
+
+    ``reason`` is what the user typed for it, kept in the lot's history.
 
     ``action`` names what the user is doing (a key of line_measures.splitting_off): a lot
     whose Allow Splitting is off refuses any part smaller than the whole with HTTP 409,
@@ -4030,7 +4066,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
     await emit_event(session, company_id=company_id, entity_id=entity_id, entity_type="item",
                      event_type="item.split",
                      data={"child_ids": [child_eid], "child_skus": [child_sku], "quantities": [child_qty],
-                           "parent_sku": parent_sku or "", "children_detail": [child_detail]},
+                           "parent_sku": parent_sku or "", "children_detail": [child_detail],
+                           **({"reason": reason} if reason else {})},
                      actor_id=user_id, location_id=None, source="fulfill_split",
                      idempotency_key=str(uuid.uuid4()), metadata_={})
     return child_eid, child_sku
@@ -5130,8 +5167,19 @@ async def undo_merge(entity_id: str, company_id=Depends(get_current_company_id),
 
 @router.post("/{entity_id}/adjust", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory", "x-celerp-agent-key": "idempotency_key"}, summary="Adjust the quantity of an inventory item, such as after a count or damage.")
 async def adjust_item(entity_id: str, payload: AdjustBody, company_id=Depends(get_current_company_id), _: None = require_permission("adjust_inventory"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
+    data = payload.model_dump(exclude_none=True, exclude={"returned_qty"})
+    if payload.returned_qty is not None:
+        row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
+        done = await find_event_by_idempotency(session, company_id, payload.idempotency_key)
+        if done is not None and (done.entity_id, done.event_type) == (entity_id, "item.quantity.adjusted"):
+            return {"event_id": done.id}
+        on_hand = to_decimal((row.state if row else {}).get("quantity") or 0)
+        if to_decimal(payload.returned_qty) > on_hand:
+            raise HTTPException(status_code=422, detail=t(
+                "inventory.total_exceeds_available", total=f"{payload.returned_qty:g}", available=f"{on_hand:g}"))
+        data["new_qty"] = float(on_hand - to_decimal(payload.returned_qty))
     entry = await adjust_item_quantity(
-        session, company_id, user.id, entity_id, payload.model_dump(exclude_none=True),
+        session, company_id, user.id, entity_id, data,
         source="api", idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
     )
     await session.commit()

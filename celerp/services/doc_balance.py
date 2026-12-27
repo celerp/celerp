@@ -12,6 +12,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from celerp.services.money import money_net, round_money, to_decimal
+from celerp.tax_regimes import NOTE_TYPES
 
 # Older keys a document may carry a displayed value under (imported documents store their
 # number, dates and amounts this way). A field that is missing or empty is read from its first
@@ -117,9 +118,47 @@ def amount_due(state: dict) -> Decimal:
 CREDITED_DOC_TYPES = frozenset({"invoice", "credit_note"})
 
 
+def sent_unissued(state: dict) -> bool:
+    """A document sent before it was issued. Emailing an issued one also leaves it at "sent", so
+    the durable ``finalized`` flag decides; an invoice issued before that flag existed is known by
+    its real number, which a pro forma (PF) does not have yet."""
+    if state.get("status") != "sent" or state.get("finalized"):
+        return False
+    number = str(state.get("ref_id") or state.get("doc_number") or "") if state.get("doc_type") == "invoice" else ""
+    return not number or number.upper().startswith("PF")
+
+
 def credited_amount(state: dict) -> Decimal:
     """What an issued credit note settled between itself and the invoice it credits."""
     return to_decimal(state.get("credited", 0) or 0) if state.get("doc_type") in CREDITED_DOC_TYPES else Decimal(0)
+
+
+def payment_status(state: dict, paid: Decimal, outstanding: Decimal) -> str:
+    """Paid once nothing is owed; partial while a payment or an issued credit note
+    (``credited``) has settled part of it; otherwise final."""
+    if outstanding == 0:
+        return "paid"
+    return "partial" if paid > 0 or credited_amount(state) > 0 else "final"
+
+
+_CREDIT_MEMO_STATUSES = {"final": "open", "partial": "partly_applied"}
+
+
+def credit_memo_status(doc: dict) -> str:
+    """The status a credit memo or vendor credit memo reads as: how much of its credit was used,
+    not what was paid. A settled one is refunded when all its credit went back as money, applied
+    when any of it settled a document. Emailing an issued one says nothing about its credit, so
+    it reads as its balance stands."""
+    status = doc.get("status") or ""
+    if doc.get("doc_type") not in NOTE_TYPES:
+        return status
+    if status == "sent" and not sent_unissued(doc) and (balance := outstanding_balance(doc)) is not None:
+        status = payment_status(doc, to_decimal(doc.get("amount_paid") or 0), balance)
+    if status != "paid":
+        return _CREDIT_MEMO_STATUSES.get(status, status)
+    applied = credited_amount(doc) > 0 or any(
+        p.get("method") == "applied" and p.get("status", "active") == "active" for p in doc.get("payments") or [])
+    return "applied" if applied else "refunded"
 
 
 def payment_balances(state: dict, paid) -> tuple[Decimal, Decimal]:

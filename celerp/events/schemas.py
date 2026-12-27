@@ -259,6 +259,7 @@ class ItemReturnedToSupplier(BaseModel):
     # the whole lot, or the part carved off for it; source_doc_id is the receiving document.
     source_doc_id: str
     qty: FiniteFloat
+    reason: str | None = None
     # Present on consigned goods only: they stop being held on consignment.
     consignment_flag: str | None = None
 
@@ -285,6 +286,7 @@ class ItemSplit(BaseModel):
     # the remainder is only derived, so no false anomaly is asserted. Worked out from the weight
     # the lot holds, so it is kept as stored (LineFigure).
     delta: LineFigure | None = None
+    reason: str | None = None
 
 
 class ItemSplitFrom(BaseModel):

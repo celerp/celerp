@@ -87,7 +87,7 @@ from celerp.services.pick import (
 )
 from celerp.services.units import is_non_stock_line, line_receive_kind
 from celerp.services.withholding_correction import FIX as WITHHOLDING_FIX
-from celerp.tax_regimes import (cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax,
+from celerp.tax_regimes import (NOTE_TYPES, cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax,
                                 self_assessed, tax_entries, withheld_on_document)
 from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
 from sqlalchemy import select as _select
@@ -2257,7 +2257,7 @@ async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, a
         je_id=f"je:auto:{doc_id}:pay:{paid_key}", record_id=doc_id,
         idem_create=je_idempotency_key(doc_id, f"invoice.paid:{paid_key}", "c"),
         idem_posted=je_idempotency_key(doc_id, f"invoice.paid:{paid_key}", "p"),
-        memo=f"Auto JE for {doc_id} payment",
+        memo=f"Auto JE for {doc_id} {'refund' if doc_type in NOTE_TYPES else 'payment'}",
         ts=payment_date,
         currency=base_currency.upper(),
         entries=entries,

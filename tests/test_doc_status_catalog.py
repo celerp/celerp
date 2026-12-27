@@ -4,7 +4,7 @@
 locale, so no status falls back to English title case on the page title or the badge.
 
 The status universe is read from the code that writes it: every literal the document
-projection assigns to ``current["status"]`` or returns as a derived status, the status sets
+projection assigns to ``current["status"]``, every status the projection or the balance rules derive, the status sets
 the balance and line rules key on, and every badge token a list can render."""
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from celerp.services.list_behavior import LIST_STATUSES, LIST_TYPES, status_key
 from ui import i18n
 
 _PROJECTIONS = Path(__file__).resolve().parents[1] / "default_modules/celerp-docs/celerp_docs/doc_projections.py"
+_BALANCE = Path(doc_balance.__file__)
 _DERIVED_STATUS_FUNCS = {"payment_status", "_status_without_receipts"}
 
 
@@ -34,9 +35,8 @@ def _literals(node: ast.AST | None) -> set[str]:
 
 
 def _projected_statuses() -> set[str]:
-    tree = ast.parse(_PROJECTIONS.read_text())
     found: set[str] = set()
-    for node in ast.walk(tree):
+    for node in (n for source in (_PROJECTIONS, _BALANCE) for n in ast.walk(ast.parse(source.read_text()))):
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if (isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name)

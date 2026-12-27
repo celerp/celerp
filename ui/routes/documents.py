@@ -29,8 +29,8 @@ from celerp.downloads import content_disposition
 from celerp.exchange.en16931 import TYPE_CODES as EINVOICE_TYPE_CODES
 from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_line, csv_unquote_rows
 from celerp.services.units import (
-    DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, is_non_stock_line, line_receive_kind, plain_number,
-    quantity_step, sum_quantities, unit_decimals,
+    DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, line_receive_kind, plain_number,
+    quantity_step, unit_decimals,
 )
 from celerp.services.line_measures import identifier_backfill, item_measure_meta, line_identifier, line_label, line_name, measure_locks, measure_sublines, qty_label, resolve_line_measures, splitting_allowed
 from ui.components.shell import base_shell, page_header, toast_header, page_title
@@ -41,15 +41,15 @@ from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, Fund
 from ui.components.pack_fields import add_pack_field_routes, pack_fields_card, pack_fields_state
 from ui.components.table import search_bar, search_results, EMPTY, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown
 from celerp.services.background import spawn_background
-from celerp.services.payments import STRIPE, VOIDED
+from celerp.services.payments import STRIPE, VOIDED, refundable
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
 from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
-from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance
-from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
-from celerp.services.money import (currency_dp, document_line_amount, money_text, money_total, own_currency, rate_dp, round_money,
-                                   round_rate, to_decimal, to_float)
-from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
+from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance, sent_unissued
+from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES, bill_not_issued, receivable
+from celerp.services.money import (allocate_pro_rata, currency_dp, document_line_amount, money_text, money_total, own_currency, rate_dp, require_line_amount, round_money,
+                                   round_rate, to_decimal, to_float, to_stored_float)
+from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, is_cost_list_name, line_price_list, resolve_price
 from celerp.tax_regimes import (charged, default_line_taxes, doc_side, holds_tax, item_line_taxes, legacy_line_taxes, line_tax,
                                 line_tax_unset, matching_tax, outdated_tax_holders, set_new_line_taxes, tax_day, tax_entries,
                                 tax_holder_name, tax_summary, tax_text, taxes_for, taxes_in_force, taxes_on)
@@ -294,9 +294,48 @@ _CARRIED_LINE_KEYS = ("source_line_id", "asset_id", "asset_returned")
 _NOT_CREDITED_LINE_KEYS = ("id", "line_total", "line_id", "origin", "fund_choice", "fund_id")
 
 
-def _carried_inputs(li: dict) -> list:
+def _credited_lines(lines: list[dict]) -> list[dict]:
+    """``lines`` of an issued document as the lines of a credit note for it, each naming the
+    line it credits."""
+    return [{**{k: v for k, v in li.items() if k not in _NOT_CREDITED_LINE_KEYS},
+             **({"source_line_id": li["line_id"]} if li.get("line_id") else {})} for li in lines]
+
+
+def _credited_charges(bill: dict) -> dict:
+    """The charges of an issued ``bill`` as the lines and money inputs of a vendor credit memo for
+    it. Goods go back through Return items, so their lines are left out. The memo is taxed as the
+    bill is and discounted by the charges' share of the bill's discount, as the bill booked it
+    (bill_line_charges): a line below 0 is part of that discount, so it is no line of the memo."""
+    from celerp.services.auto_je import bill_line_charges
+    from celerp_docs.doc_money import unrated_tax
+    currency = own_currency(bill, "USD")
+    lines, discounts, taxes = [], [], []
+    for li, (charge, discount, tax) in zip(bill.get("line_items") or [], bill_line_charges(bill)):
+        if line_receive_kind(li) == "stock" or charge <= 0:
+            continue
+        lines.append(li)
+        # The line's own amount, which holds its tax on a tax-inclusive bill, in the parts the
+        # bill took off and charged.
+        off, _ = allocate_pro_rata(require_line_amount(li, currency), [discount, charge - discount], currency)
+        discounts.append(off)
+        taxes.append(tax)
+    return {
+        "line_items": _credited_lines(lines),
+        "discount": to_stored_float(money_total(discounts)),
+        "discount_type": "flat",
+        "doc_taxes": bill.get("doc_taxes") or [],
+        "prices_include_tax": bool(bill.get("prices_include_tax")),
+        **({"tax_rate": bill["tax_rate"]} if bill.get("tax_rate") else {}),
+        # A tax amount no rate explains is shared over the lines, never computed again.
+        **({"tax": to_stored_float(money_total(taxes))} if unrated_tax(bill) else {}),
+    }
+
+
+def _carried_inputs(li: dict, doc_type: str) -> list:
+    # A vendor credit memo shows neither the type nor the account of the charge it credits.
+    keys = _CARRIED_LINE_KEYS + (("receive_as", "account_code") if doc_type == "debit_note" else ())
     return [Input(type="hidden", value=_json.dumps(li[k]), data_carry=k)
-            for k in _CARRIED_LINE_KEYS if li.get(k) not in (None, "", False)]
+            for k in keys if li.get(k) not in (None, "", False)]
 
 
 def _writeoff_carry_input(line_id: str, field: str, value, oob: bool = False) -> FT:
@@ -547,9 +586,9 @@ def _list_status_label(state: dict) -> str:
     return display_enum(_list_status_key(state), "doc_status")
 
 
-def _doc_status_label(doc_type: str, status: str) -> str:
+def _doc_status_label(doc: dict) -> str:
     """A document's status in the user's language, as its badge reads."""
-    return display_enum(doc_status_shown(doc_type, status), "doc_status")
+    return display_enum(doc_status_shown(doc), "doc_status")
 # Selectable list types come straight from the behaviour registry (one source — adding a type
 # there surfaces it here automatically).
 _LIST_TYPES = list(_REG_LIST_TYPES)
@@ -1520,34 +1559,13 @@ def _return_box_id(entity_id) -> str:
     return f"receive-return-{str(entity_id).replace(':', '-')}"
 
 
-def _customer_return_rows(doc: dict) -> list[dict]:
-    """What a credit memo's receive box offers: each stocked line, at the memo's quantity less
-    what came back of its SKU already (earlier lines first), so an ordinary return needs
-    nothing typed and a second visit offers only the rest."""
-    from decimal import Decimal
-    back: dict[str, Decimal] = {}
-    for got in doc.get("return_received_items") or []:
-        back[got.get("sku") or ""] = sum_quantities((back.get(got.get("sku") or "", 0), got.get("quantity")))
-    rows: list[dict] = []
-    for li in doc.get("line_items") or []:
-        sku = li.get("sku") or ""
-        if not sku or is_non_stock_line(li.get("inventory_type"), li.get("sell_by")):
-            continue
-        quantity = sum_quantities((li.get("quantity"),))
-        taken = min(quantity, back.get(sku, Decimal(0)))
-        back[sku] = back.get(sku, Decimal(0)) - taken
-        rows.append({"sku": sku, "item_id": li.get("item_id") or "", "name": li.get("name") or sku,
-                     "unit": li.get("unit") or "", "quantity": plain_number(quantity - taken)})
-    return rows
-
-
 def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, value_for: frozenset = frozenset(),
                                    notice: str | dict | None = None, confirm_extra: bool = False,
                                    operation_key: str = ""):
     """The receive box of a finalized credit memo, when celerp-inventory is installed.
 
-    Each stocked line has its own quantity field, at what the memo credits less what came
-    back already (_customer_return_rows); the user changes it to what actually came back, leaves it at
+    Each lot still to come back has its own quantity field, at what the server offers for it
+    (the memo's return_offer), so an ordinary return needs nothing typed; the user changes it to what actually came back, leaves it at
     0 for goods that did not, and adds a product the memo does not name. Receiving never
     changes the memo. ``rows`` keeps what the user entered when the server asks for more:
     a value per unit for the SKUs in ``value_for`` (goods with no sale or stock to take a cost
@@ -1567,12 +1585,20 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
     entity_id = doc.get("entity_id") or doc.get("id") or ""
     cid_safe = _return_box_id(entity_id)
     received = doc.get("return_received_items") or []
-    rows = _customer_return_rows(doc) if rows is None else rows
+    offer = {r["item_id"]: r for r in doc.get("return_offer") or [] if r["item_id"]}
+    rows = doc.get("return_offer") or [] if rows is None else rows
+    skus = [row.get("sku") for row in rows]
+
+    def product_label(row: dict) -> str:
+        # Two lots of one product are told apart by where they left from and their barcode.
+        lot = offer.get(row.get("item_id")) or {}
+        label = row["name"] if row["name"] == row["sku"] else f"{row['name']} ({row['sku']})"
+        return " · ".join(filter(None, (label, lot.get("location"),
+                                        lot.get("barcode") if skus.count(row["sku"]) > 1 else "")))
 
     def row_fields(i: int, row: dict) -> Div:
         # A memo line shows its product; a product the memo does not name is picked by its SKU.
-        product = ([Span(row["name"] if row["name"] == row["sku"] else f"{row['name']} ({row['sku']})",
-                         cls="receive-row__label"),
+        product = ([Span(product_label(row), cls="receive-row__label"),
                     Input(type="hidden", name=f"items[{i}][sku]", value=row["sku"])] if row.get("name") else
                    [searchable_select(f"items[{i}][sku]", [], value=row.get("sku") or "",
                                       placeholder=t("documents.receive_other_product"),
@@ -1586,7 +1612,8 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
         return Div(*product,
                    *([Input(type="hidden", name=f"items[{i}][item_id]", value=row["item_id"])] if row.get("item_id") else []),
                    _line_number_field(row.get("unit") or "", name=f"items[{i}][quantity]", min="0", step="any",
-                                      value=row.get("quantity") or "", style="width:6em;", cls="li-qty-input"),
+                                      value=row.get("quantity") or "", style="width:6em;", cls="li-qty-input",
+                                      placeholder=t("label.quantity"), aria_label=t("label.quantity")),
                    *value, cls="receive-row inline-form-row")
 
     if all(row.get("name") for row in rows):
@@ -1604,8 +1631,9 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
                **({"name": "extra", "value": "1"} if confirm_extra else {})),
         **target,
     )
+    heading = H4(t("documents.returned_goods"), cls="form-subtitle")
     if not received:
-        return Div(form, id=cid_safe)
+        return Div(heading, form, id=cid_safe)
     got = Ul(*[Li(f"{r.get('name') or r.get('sku')}: {plain_number(r.get('quantity'))}",
                   *([" ", Span(t("documents.received_no_sale"), cls="text-muted")] if r.get("no_sale") else []))
                for r in received], cls="receive-return__got")
@@ -1627,7 +1655,11 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
         hx_target=f"#{cid_safe}",
         hx_swap="outerHTML",
     )
-    return Div(got, *excess, undo_form, Details(Summary(t("documents.receive_more")), form, open=bool(notice)), id=cid_safe)
+    # Once every credited unit is back, only a product the memo does not name is left to receive.
+    more = any(to_decimal(row.get("quantity") or 0) > 0 for row in rows)
+    return Div(heading, got, *excess, undo_form,
+               Details(Summary(t("documents.receive_more" if more else "documents.receive_other_product")), form,
+                       open=bool(notice)), id=cid_safe)
 
 
 def _doc_section_url(doc_type: str) -> str:
@@ -1859,7 +1891,7 @@ def _send_to_option_list(items: list[dict], kind: str) -> FT:
                 Input(type="radio", name="target_id", value=eid, cls="send-to-radio"),
                 Span(label, cls="send-to-ref"),
                 Span(contact, cls="send-to-contact") if contact else None,
-                doc_status_badge(d.get("doc_type"), status) if status else None,
+                doc_status_badge(d) if status else None,
                 cls="send-to-option",
             )
         )
@@ -3006,7 +3038,7 @@ def setup_routes(app):
                     _payments_on = await api.get_payments_enabled(token)
                 except Exception:
                     pass
-        status_label = _doc_status_label(doc_type, status)
+        status_label = _doc_status_label(doc)
         type_label = _doc_singular_label(doc_type)
         section_label = _doc_section_label(doc_type)
         section_url = _doc_section_url(doc_type)
@@ -4013,23 +4045,23 @@ def setup_routes(app):
             elif action == "create-credit-note":
                 # Fetch source invoice and pre-populate CN with its line items (negated quantities)
                 # and its taxes: one it cannot carry is refused by name, never left off the note.
-                # Each line names the invoice line it credits (_NOT_CREDITED_LINE_KEYS).
+                # Each line names the invoice line it credits (_NOT_CREDITED_LINE_KEYS), and what
+                # else the invoice's total is worked out from comes with them. An invoice that says
+                # nothing of its shipping taxes or tax-inclusive prices has neither.
+                from celerp_docs.doc_money import CONVERSION_KEYS
                 source = await api.get_doc(token, entity_id)
                 if (named := uncomputable_tax(source)) is not None:
                     return _action_error(unreadable_tax_refusal(named, source).detail)
-                line_items = [
-                    {**{k: v for k, v in li.items() if k not in _NOT_CREDITED_LINE_KEYS},
-                     **({"source_line_id": li["line_id"]} if li.get("line_id") else {})}
-                    for li in (source.get("line_items") or [])
-                ]
+                line_items = _credited_lines(source.get("line_items") or [])
                 cn_payload = {
                     "doc_type": "credit_note",
                     "original_doc_id": entity_id,
                     "contact_id": source.get("contact_id"),
                     "line_items": line_items,
-                    "doc_taxes": source.get("doc_taxes") or [],
+                    "shipping_taxes": [],
+                    "prices_include_tax": False,
+                    **{k: source[k] for k in CONVERSION_KEYS if source.get(k) is not None},
                     "subtotal": source.get("subtotal") or 0,
-                    "tax": source.get("tax") or 0,
                     "total": source.get("total") or 0,
                 }
                 result = await api.create_doc(token, cn_payload)
@@ -4037,8 +4069,7 @@ def setup_routes(app):
                 return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{cn_id}"})
             elif action == "create-supplier-credit-note":
                 # A draft supplier credit note against this bill, for a price or charge the
-                # supplier gives back, taxed as the bill is taxed as a whole. Goods go back
-                # through Return items, so no lines are copied.
+                # supplier gives back, filled with the bill's charges (_credited_charges).
                 source = await api.get_doc(token, entity_id)
                 if (named := uncomputable_tax({"doc_taxes": source.get("doc_taxes")})) is not None:
                     return _action_error(unreadable_tax_refusal(named, source).detail)
@@ -4048,8 +4079,7 @@ def setup_routes(app):
                     "contact_id": source.get("contact_id"),
                     "currency": source.get("currency"),
                     "conversion_rate": source.get("conversion_rate"),
-                    "line_items": [],
-                    "doc_taxes": source.get("doc_taxes") or [],
+                    **_credited_charges(source),
                 })
                 note_id = result.get("entity_id") or result.get("id", "")
                 return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{note_id}"})
@@ -4547,7 +4577,7 @@ def setup_routes(app):
 
         # Fetch all docs and extract payments
         try:
-            docs_resp = await api.list_docs(token, {"limit": 5000, "exclude_status": "draft"})
+            docs_resp = await api.list_docs(token, {"exclude_status": "draft"})
             all_docs = docs_resp.get("items", []) if isinstance(docs_resp, dict) else docs_resp
         except APIError as e:
             if e.status == 401:
@@ -4566,29 +4596,34 @@ def setup_routes(app):
             for p in (d.get("payments") or []):
                 if p.get("status") == "deleted":
                     continue
-                payments_list.append({
+                direction = _payment_direction(doc_type, p.get("method", ""))
+                cash = refundable({**p, "refunded": 0}, doc_currency)
+                paid = {
                     "doc_id": eid,
                     "doc_number": doc_number,
-                    "doc_type": doc_type,
+                    "direction": direction,
                     "contact_name": contact_name,
                     "contact_id": contact_id,
                     "date": p.get("payment_date") or (p.get("recorded_at") or "")[:10],
                     "method": p.get("method", ""),
                     "bank_account": p.get("bank_account", ""),
                     "reference": p.get("reference") or "",
-                    "amount": to_float(p.get("amount", 0)),
+                    "amount": cash,
                     "status": p.get("status", "active"),
                     "currency": doc_currency,
                     "index": p.get("index", 0),
                     "payment": p,
                     "doc_void": d.get("status") == "void",
-                })
+                }
+                payments_list.append(paid)
+                # Money given back in full went the other way, on the day of the refund.
+                if direction and paid["status"] == "active" and p.get("refunded") and refundable(p, doc_currency) <= 0:
+                    payments_list.append({**paid, "refund": True, "date": p.get("refund_date") or paid["date"],
+                                          "direction": "sent" if direction == "received" else "received"})
 
         # Apply filters
-        if tab == "received":
-            payments_list = [p for p in payments_list if p["doc_type"] in ("invoice", "credit_note")]
-        elif tab == "sent":
-            payments_list = [p for p in payments_list if p["doc_type"] in ("bill", "purchase_order")]
+        if tab in ("received", "sent"):
+            payments_list = [p for p in payments_list if p["direction"] == tab]
         elif tab == "voided":
             payments_list = [p for p in payments_list if p["status"] == VOIDED]
 
@@ -4610,8 +4645,8 @@ def setup_routes(app):
 
         # Summary cards
         active_payments = [p for p in payments_list if p["status"] == "active"]
-        total_received = money_total(p["amount"] for p in active_payments if p["doc_type"] in ("invoice", "credit_note"))
-        total_sent = money_total(p["amount"] for p in active_payments if p["doc_type"] in ("bill", "purchase_order"))
+        total_received = money_total(p["amount"] for p in active_payments if p["direction"] == "received")
+        total_sent = money_total(p["amount"] for p in active_payments if p["direction"] == "sent")
 
         # Build tabs
         tab_cls = lambda t: f"category-tab {'category-tab--active' if tab == t else ''}"
@@ -4629,7 +4664,8 @@ def setup_routes(app):
         summary_bar = Div(
             Span(t("documents.received_total", amount=fmt_money(total_received, currency)), cls="val-chip"),
             Span(t("documents.sent_total", amount=fmt_money(total_sent, currency)), cls="val-chip"),
-            Span(t("documents.net_total", amount=fmt_money(total_received - total_sent, currency)), cls="val-chip val-chip--alert"),
+            Span(t("documents.net_total", amount=fmt_money(total_received - total_sent, currency)),
+                 cls="val-chip val-chip--alert" if total_received < total_sent else "val-chip"),
             cls="valuation-bar",
         )
 
@@ -4690,9 +4726,9 @@ def setup_routes(app):
                 Td(fmt_money(p["amount"], row_currency), cls="cell--number"),
                 Td(
                     Span(t("doc.voided"), cls="badge badge--void") if voided
-                    else Span(t("th.active"), cls="badge badge--active"),
+                    else Span(t("pay.refund_applied") if p.get("refund") else t("th.active"), cls="badge badge--active"),
                 ),
-                Td() if voided or p["doc_void"]
+                Td() if voided or p["doc_void"] or p.get("refund")
                 else _payment_actions(p["doc_id"], p["payment"], row_currency, can_pay, today),
                 cls=row_cls,
             )
@@ -4987,7 +5023,7 @@ def setup_routes(app):
                 return _action_error(e)
             sku = (data.get("params") or {}).get("sku") or ""
             for row in rows:
-                memo_line = next((r for r in _customer_return_rows(doc) if r["sku"] == row["sku"]), None)
+                memo_line = next((li for li in doc.get("line_items") or [] if li.get("sku") == row["sku"]), None)
                 row.update(name=row.get("name") or (memo_line or {}).get("name") or "",
                            unit=(memo_line or {}).get("unit") or "")
             return _render_receive_return_section(
@@ -6267,7 +6303,7 @@ def _doc_table(
             Td(format_value(issue_date, "date")),
             *([Td(format_value(d.get("_updated_at"), "date"))] if is_drafts_view else [Td(format_value(due_date, "date"))]),
             *money_tds,
-            Td(doc_status_badge(d.get("doc_type"), d.get("status"))),
+            Td(doc_status_badge(d)),
             Td(t("documents.accounting_sync_excluded") if d.get("accounting_sync_excluded")
                else t("documents.accounting_sync_included")),
             id=f"doc-{eid}",
@@ -6532,8 +6568,11 @@ async def _contact_picker(token: str, *, resource: str, entity_id: str, field: s
     )
 
 
-def _li_field_display_cell(entity_id: str, li_index: str, field: str, value: str) -> FT:
-    """Finalized line-item cell: double-click to edit description or account_code."""
+def _li_field_display_cell(entity_id: str, li_index: str, field: str, value: str, locked: bool = False) -> FT:
+    """Finalized line-item cell: double-click to edit description or account_code; locked shows
+    the value alone."""
+    if locked:
+        return Div(format_value(value or None))
     cell_id = f"li-{li_index}-{field}"
     return Div(
         format_value(value or None),
@@ -6626,24 +6665,27 @@ def _stock_list_places(doc: dict, locations: list[dict] | None) -> list[FT]:
     if is_transfer:
         cells.append(Div(Div(t("field.to_location_id") + ":", cls="meta-label"),
                          _doc_display_cell(doc.get("entity_id") or doc.get("id"), "to_location_id",
-                                           names.get(doc.get("to_location_id")), "list"), cls="meta-cell"))
+                                           names.get(doc.get("to_location_id")), "list",
+                                           locked=doc.get("status") == "void"), cls="meta-cell"))
     return cells
 
 
-def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "") -> FT:
+def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "", locked: bool = False) -> FT:
+    """A field's value, opening its editor on click; locked shows the value alone."""
     _prefix = "/lists" if doc_type == "list" else "/docs"
     # Status is a state-machine field; transitions happen via lifecycle buttons only.
     if field == "status":
         return Div(
-            doc_status_badge(doc_type, value),
+            doc_status_badge({"doc_type": doc_type, "status": value}),
             cls="editable-cell",
         )
     return Div(
         format_value(value, "badge" if field in {"purchase_kind"} else ("money" if field in {"total_amount", "tax_amount", "outstanding_balance"} else "date" if field in {"issue_date", "due_date"} else "text")),
-        hx_get=f"{_prefix}/{entity_id}/field/{field}/edit",
-        hx_target="this", hx_swap="outerHTML", hx_trigger="click",
-        title=t("documents.click_to_edit"),
-        cls="editable-cell",
+        **({"cls": "editable-cell editable-cell--locked"} if locked else {
+            "hx_get": f"{_prefix}/{entity_id}/field/{field}/edit",
+            "hx_target": "this", "hx_swap": "outerHTML", "hx_trigger": "click",
+            "title": t("documents.click_to_edit"),
+            "cls": "editable-cell"}),
     )
 
 
@@ -6688,6 +6730,17 @@ _NOTE_TARGETS: dict[str, dict] = {
                    "target_label": "label.vendor_bill", "apply_path": "apply-supplier-credit",
                    "refund_title": "page.refund_from_supplier"},
 }
+
+
+# Which way the money of a payment on each document type went. On a credit memo that is its refund.
+_PAYMENT_DIRECTION = {"invoice": "received", "debit_note": "received",
+                      "bill": "sent", "purchase_order": "sent", "credit_note": "sent"}
+
+
+def _payment_direction(doc_type: str, method: str) -> str | None:
+    """"received" or "sent"; None for a credit applied to a document, which moves no money."""
+    from celerp_docs.doc_constants import CREDIT_APPLICATION_METHODS
+    return None if method in CREDIT_APPLICATION_METHODS else _PAYMENT_DIRECTION.get(doc_type)
 
 
 async def _credit_target_options(token: str, note: dict, q: str = "", limit: int = 30) -> list[dict]:
@@ -7036,7 +7089,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
                             cls="form-row",
                         ),
                         operation_key_input(),
-                        Button(t("btn.apply"), type="submit", cls="btn btn--primary btn--sm"),
+                        Div(Button(t("btn.apply"), type="submit", cls="btn btn--primary btn--sm"), cls="form-actions"),
                         hx_post=f"/docs/{entity_id}/{note['apply_path']}",
                         hx_swap="none",
                         cls="form-card",
@@ -7071,7 +7124,7 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
                             cls="form-row",
                         ),
                         operation_key_input(),
-                        Button(t("btn.refund"), type="submit", cls="btn btn--secondary btn--sm"),
+                        Div(Button(t("btn.refund"), type="submit", cls="btn btn--secondary btn--sm"), cls="form-actions"),
                         hx_post=f"/docs/{entity_id}/refund-credit", hx_swap="none", cls="form-card",
                     ),
                     cls="payment-form-section",
@@ -7159,7 +7212,7 @@ def _shipment_fields(doc: dict, entity_id: str, is_draft: bool) -> list:
 
     def _text_cell(field: str) -> FT:
         return Div(Div(t(f"doc.{field}"), cls="form-label"),
-                   _doc_display_cell(entity_id, field, doc.get(field), "list"), cls="form-group")
+                   _doc_display_cell(entity_id, field, doc.get(field), "list", locked=doc.get("status") == "void"), cls="form-group")
 
     rows = [
         _text_cell("carrier"),
@@ -7436,6 +7489,24 @@ def _receive_remaining(line: dict) -> float:
     return max(0.0, float(line.get("quantity") or 0) - float(line.get("quantity_received") or 0))
 
 
+def _returnable(line: dict) -> float:
+    return float(line.get("returnable_quantity") or 0)
+
+
+def _goods_buttons(line_items: list, receivable: bool) -> list:
+    """Receive Goods and Return Goods beside a purchase document's other buttons, each only
+    while a line has goods for it. A click picks those lines and opens the line toolbar's own
+    form for them (celerpLineAction), so there is one way goods come in and go back."""
+    return [
+        Button(t(label), type="button", cls="btn btn--secondary btn--sm", data_line_action=action,
+               onclick="celerpLineAction(this.dataset.lineAction)")
+        for label, action, shown in (
+            ("doc.receive_goods", "li-fulfill", receivable and any(_receive_remaining(li) > 1e-9 for li in line_items)),
+            ("documents.return_goods", "li-revert", any(_returnable(li) > 1e-9 for li in line_items)),
+        ) if shown
+    ]
+
+
 def _receive_rows(line_items: list, unit_map: dict) -> list:
     """Receive Goods rows: a line still awaiting goods offers what it awaits, in its purchase unit."""
     return _line_action_rows(
@@ -7534,7 +7605,7 @@ def _return_rows(line_items: list, unit_map: dict, item_meta_map: dict) -> list:
     from instead, and says what holds the rest."""
     return _line_action_rows(
         line_items,
-        lambda li: float(li.get("returnable_quantity") or 0),
+        _returnable,
         lambda li: li.get("unit") or "",
         t("documents.nothing_to_return"),
         unit_map,
@@ -7587,7 +7658,7 @@ def _line_action_submit(label: str, cls: str, **attrs) -> FT:
     return Button(label, type="submit", cls=cls, onclick="if(event.detail>1)event.preventDefault()", **attrs)
 
 
-def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, show_fulfill: bool = False, is_inbound: bool = False, inbound_line_items: list | None = None, locations: list | None = None, scan_marks: bool = False, show_reserve: bool = False, show_release: bool = False, can_delete: bool = True, unit_map: dict | None = None, item_meta_map: dict | None = None, draw_panel: FT | None = None, show_back_to_memo: bool = False) -> FT:
+def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, show_fulfill: bool = False, is_inbound: bool = False, inbound_line_items: list | None = None, locations: list | None = None, scan_marks: bool = False, show_reserve: bool = False, show_release: bool = False, can_delete: bool = True, unit_map: dict | None = None, item_meta_map: dict | None = None, draw_panel: FT | None = None, show_back_to_memo: bool = False, can_receive: bool = True) -> FT:
     """Bulk action toolbar for line items. Hidden until JS detects 1+ checked rows.
     labels_only=True: finalized docs - only Print Labels action, no delete.
     can_delete=False: the line structure is locked (a counting audit), so no Delete selected.
@@ -7596,6 +7667,7 @@ def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, s
     show_release=True: add Set as available alone, for a draft that may still hold stock
     (a draft cannot reserve, but gives back what it holds).
     is_inbound=True: show Receive Goods / Return Goods for the selected lines' quantities.
+    can_receive=False: a bill not issued yet gives goods back but takes none in.
     unit_map: the company units, so each quantity field steps by what its unit allows.
     item_meta_map: the lines' item measures, so a return row offers the weight and pieces its item keeps.
     draw_panel: a live memo's Invoice selected panel (_draw_panel), offered as an action.
@@ -7632,7 +7704,7 @@ def _li_bulk_toolbar(entity_id: str, is_list: bool, labels_only: bool = False, s
         ]
         if labels_action:
             options.append(Option(t("doc.print_labels"), value="mod:labels_print-bulk"))
-        if show_fulfill:
+        if show_fulfill and can_receive:
             options.append(Option(_fulfill_label, value="li-fulfill"))
         if show_reserve:
             options.append(Option(_reserve_label, value="li-reserve"))
@@ -8238,7 +8310,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         (persist_then_post), otherwise it posts directly."""
         if can_edit_lines:
             return {"onsubmit" if form else "onclick": as_js(persist_then_post(url, confirm, form))}
-        return {"hx_post": url, "hx_swap": "none", **({"hx_confirm": confirm} if confirm else {})}
+        return {"hx_post": url, "hx_swap": "none", "hx_disabled_elt": "find button" if form else "this",
+                **({"hx_confirm": confirm} if confirm else {})}
 
     can_count_audit = pol["audit"] and status == _LF and _can_edit
     is_editable = can_edit_lines or can_count_audit
@@ -8262,8 +8335,9 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     _memo_self = (entity_id, ref) if doc_type == "memo" else None
 
     def _cell(field: str, value) -> FT:
-        """Editable display cell, routing to the correct /docs/ or /lists/ URL."""
-        return _doc_display_cell(entity_id, field, value, doc_type)
+        """Editable display cell, routing to the correct /docs/ or /lists/ URL; a void document
+        only shows its values."""
+        return _doc_display_cell(entity_id, field, value, doc_type, locked=status == "void")
 
     contact_value = _resolve_contact_display(doc, "contact_id")
     issue_date_value = _pick("issue_date", "created_at")
@@ -8313,24 +8387,15 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     action_btns_left = []
     action_btns_right = []
     action_btns_print = []
-    if doc_type == "invoice" and status in ("partial", "paid"):
+    if _is_vendor_doc and not is_draft and role_has_permission(_s, role, "fulfill_documents"):
+        action_btns_left += _goods_buttons(line_items, receivable(doc))
+    _credit = {"invoice": ("create-credit-note", "btn.create_credit_note", "documents.tip_create_credit_note"),
+               "bill": ("create-supplier-credit-note", "btn.create_supplier_credit_note",
+                        "documents.tip_create_supplier_credit_note")}.get(doc_type)
+    if _credit and status not in ("draft", "void") and not (doc_type == "invoice" and sent_unissued(doc)):
         action_btns_left.append(
-            Button(t("btn.create_credit_note"),
-                hx_post=f"/docs/{entity_id}/action/create-credit-note",
-                hx_swap="none",
-                cls="btn btn--secondary btn--sm",
-                title=t("documents.tip_create_credit_note"),
-            )
-        )
-    if doc_type == "bill" and status not in ("draft", "void"):
-        action_btns_left.append(
-            Button(t("btn.create_supplier_credit_note"),
-                hx_post=f"/docs/{entity_id}/action/create-supplier-credit-note",
-                hx_swap="none",
-                cls="btn btn--secondary btn--sm",
-                title=t("documents.tip_create_supplier_credit_note"),
-            )
-        )
+            Button(t(_credit[1]), hx_post=f"/docs/{entity_id}/action/{_credit[0]}", hx_swap="none",
+                   cls="btn btn--secondary btn--sm", title=t(_credit[2])))
     if doc_type == "invoice" and status in ("sent", "final", "partial", "awaiting_payment"):
         pass  # Payment section is now a separate component rendered below
     if doc_type == "quotation" and status not in ("void", "converted"):
@@ -8459,21 +8524,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         action_btns_left.append(Button(t("btn.duplicate"), **_on_lines(f"/lists/{entity_id}/action/duplicate"),
                                        cls="btn btn--secondary",
                                        title=t("documents.tip_duplicate_list")))
-    # The Issue button shows only for an un-issued document. "sent" is
-    # ambiguous: a draft can be marked-sent (still un-issued) OR a finalized doc
-    # can be emailed, which overwrites its status to "sent". Distinguish via the
-    # durable `finalized` flag, with a fallback for invoices finalized before
-    # that flag existed (a real, non-proforma number). A "draft" is never
-    # issued - including a reverted invoice that keeps its INV number.
-    _inv_ref = str(doc.get("ref_id") or doc.get("doc_number") or "") if doc_type == "invoice" else ""
-    _sent_but_unissued = (
-        status == "sent"
-        and not doc.get("finalized")
-        and not (_inv_ref and not _inv_ref.upper().startswith("PF"))
-    )
+    # The Issue button shows only for an un-issued document: a draft (including a reverted
+    # invoice that keeps its INV number) or one sent before it was issued.
     _received_po = (doc_type == "purchase_order" and not doc.get("finalized")
                     and status in _GOODS_STATUSES)
-    if not is_list and (status == "draft" or _sent_but_unissued or _received_po):
+    if not is_list and (status == "draft" or sent_unissued(doc) or _received_po):
         _finalize_labels = {
             "invoice": t("documents.finalize_label_invoice"),
             "purchase_order": t("documents.finalize_label_purchase_order"),
@@ -8856,11 +8911,17 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 pass
 
     # --- Price list bar (positioned in line items section) ---
-    _pl_names = [pl.get("name", "") for pl in (price_lists or []) if pl.get("name")]
     _current_pl = doc.get("price_list") or ""
+    # A document the customer reads offers no cost list; a draft already priced at cost still names it.
+    _customer_doc = not list_type or _list_sendable
+    _pl_names = [name for pl in (price_lists or []) if (name := pl.get("name"))
+                 and not (_customer_doc and is_cost_list_name(name) and name != _current_pl)]
     if pol["no_money"]:
         _pl_bar = ""  # No-money types carry no pricing.
-    elif doc_type in ("purchase_order", "bill"):
+    elif doc_type == "debit_note" and is_draft:
+        # Said while the lines are filled in, not first when the note is issued.
+        _pl_bar = P(t("documents.tip_create_supplier_credit_note"), cls="text-muted")
+    elif doc_type in SUPPLIER_DOC_TYPES:
         _pl_bar = ""  # Vendor docs use cost price, not price lists
     elif is_draft and _pl_names:
         _pl_select = Select(
@@ -9264,7 +9325,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                    None if pol["customs"] else Input(type="hidden", value=li.get("hs_code", "") or "", data_name="hs_code"),
                    Input(type="hidden", value=li_entity_id, data_name="entity_id"),
                    Input(type="hidden", value=li.get("line_id") or "", data_name="line_id"),
-                   *_carried_inputs(li),
+                   *_carried_inputs(li, doc_type),
                    *([_writeoff_carry_input(li.get("line_id") or "", _f, li.get(_f)) for _f in sorted(_WRITEOFF_FIELDS)]
                      if pol["writeoff_editable"] else []),
                    Input(type="hidden", value=li_allow_splitting, data_name="allow_splitting"),
@@ -11105,21 +11166,38 @@ function _celerpLinesUnsaved() {
    elsewhere is refused with the server's own message. It is posted only when all of it is
    stored: a rows save that fails or is refused, one already on its way included, shows its own
    message, and a line edit still unsaved (a line cell save that failed or was refused leaves
-   its edit or its error showing) says the lines are unsaved; nothing is sent. */
+   its edit or its error showing) says the lines are unsaved; nothing is sent. Its button is
+   disabled until the answer, and stays so while an answer that leaves the page opens the next. */
 async function _celerpPostOnLines(ev, url, question, form) {
     ev.preventDefault();
+    const button = ev.submitter || ev.currentTarget;
     const failures = window._celerpLineSaveFailures;
     if (question && !(await celerpConfirm(question))) return;
-    await _celerpLineCellsSaved();
-    clearTimeout(_celerpSaveTimer);
-    _celerpSaveTimer = null;
-    if (!(await _celerpPersist())) return;
-    if (window._celerpLineSaveFailures !== failures) return;
-    if (_celerpLinesUnsaved()) {
-        _celerpSaveRefused(_L.lines_unsaved);
-        return;
+    let leaves = false;
+    const answered = (e) => {
+        const xhr = e.detail.xhr;
+        if (e.detail.pathInfo?.requestPath === url && xhr)
+            leaves = !!(xhr.getResponseHeader('HX-Redirect') || xhr.getResponseHeader('HX-Refresh'));
+    };
+    document.addEventListener('htmx:afterRequest', answered);
+    button.disabled = true;
+    try {
+        await _celerpLineCellsSaved();
+        clearTimeout(_celerpSaveTimer);
+        _celerpSaveTimer = null;
+        if (!(await _celerpPersist())) return;
+        if (window._celerpLineSaveFailures !== failures) return;
+        if (_celerpLinesUnsaved()) {
+            _celerpSaveRefused(_L.lines_unsaved);
+            return;
+        }
+        await htmx.ajax('POST', url, form ? {source: form, swap: 'none'} : {swap: 'none'});
+    } finally {
+        document.removeEventListener('htmx:afterRequest', answered);
+        button.disabled = leaves;
+        // Back can show this page again as it was left.
+        if (leaves) window.addEventListener('pagehide', () => { button.disabled = false; }, {once: true});
     }
-    htmx.ajax('POST', url, form ? {source: form, swap: 'none'} : {swap: 'none'});
 }
 /* Swap to another page of the same draft list. Paging must never silently drop unsaved
    edits: a dirty page saves first, and a failed save (including a stale-version conflict)
@@ -11586,7 +11664,7 @@ async function celerpCsvImport(input, entityId) {
             and bool(line_items)
             and (doc_type != "purchase_order" or (
                 role_has_permission(settings or {}, role, "fulfill_documents")
-                and any(_receive_remaining(line) > 1e-9 for line in line_items)
+                and any(_receive_remaining(line) > 1e-9 or _returnable(line) > 1e-9 for line in line_items)
             ))
         )
         _fin_show_fulfill = _fulfillable_status or _inbound_receivable
@@ -11686,7 +11764,8 @@ async function celerpCsvImport(input, entityId) {
             )
             cells += [
                 _sku_cell,
-                Td(_li_field_display_cell(entity_id, str(idx), "description", li.get("description") or li.get("name") or ""),
+                Td(_li_field_display_cell(entity_id, str(idx), "description", li.get("description") or li.get("name") or "",
+                                          locked=status == "void"),
                    *_desc_extra, cls="col-desc"),
             ]
             if _is_vendor_doc:
@@ -11717,7 +11796,8 @@ async function celerpCsvImport(input, entityId) {
             if doc_type in ("purchase_order", "bill"):
                 acct_code = li.get("account_code") or ""
                 acct_display = _acct_map.get(acct_code) or acct_code or ""
-                cells.append(Td(_li_field_display_cell(entity_id, str(idx), "account_code", acct_display), title=acct_display, cls="col-account"))
+                cells.append(Td(_li_field_display_cell(entity_id, str(idx), "account_code", acct_display,
+                                                       locked=status == "void"), title=acct_display, cls="col-account"))
             if _fv:
                 cells.append(Td(fund_line_cell(_fv, li), cls="col-fund"))
             cells.append(Td(format_value(line_total, "money", currency), cls="cell--number col-total"))
@@ -11773,7 +11853,7 @@ async function celerpCsvImport(input, entityId) {
         _fin_total = line_total if line_total is not None else len(line_items)
         _fin_pager = _list_line_pager(entity_id, line_offset, line_limit, _fin_total) if is_list else None
         lines_section = Div(
-            _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, is_inbound=_is_vendor_doc, inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
+            _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, is_inbound=_is_vendor_doc, can_receive=not bill_not_issued(doc), inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
             (fund_set_all(_fv) if _fv else None),
             Table(
                 Thead(Tr(*_thead_base)),
@@ -11842,6 +11922,20 @@ async function celerpCsvImport(input, entityId) {
     if(table) table.querySelectorAll('.li-return-qty').forEach(function(el){
       el.style.display=(action==='li-revert')?'':'none';
     });
+  };
+  // A document button for a line action: picks the lines that have something for it.
+  window.celerpLineAction=function(action){
+    var form=action==='li-revert'?revertBtn:fulfillBtn;
+    if(!form||!table||!sel) return;
+    table.querySelectorAll('.li-select').forEach(function(cb){
+      cb.checked=!!form.querySelector('fieldset.receive-row[data-line-index="'+cb.getAttribute('data-line-index')+'"] .li-qty-input');
+    });
+    _update();
+    sel.value=action;
+    window.liBulkActionSelected(action);
+    form.scrollIntoView({block:'center'});
+    var first=form.querySelector('fieldset.receive-row:enabled .li-qty-input');
+    if(first) first.focus();
   };
   window.liBulkLabelsConfirmed=function(){
     var ids=[], left=[];
@@ -12068,7 +12162,7 @@ async function celerpCsvImport(input, entityId) {
     # Adjusted / ...), matching the page title, not the raw spine enum. Status is lifecycle-driven,
     # so it is read-only here for lists.
     _status_field = P(_list_status_label(doc), cls="meta-value") if is_list else (
-        doc_status_badge(doc_type, status) if doc_type == "purchase_order" else _cell("status", status))
+        doc_status_badge(doc))
     _contact_rows.append(Div(Div(t("doc.status"), cls="form-label"), _status_field, *_slot_badges, cls="form-group"))
     # A converted quotation points at the document it became.
     _converted_to = list_fact(doc, "converted_to") if is_list else None
@@ -12164,7 +12258,7 @@ async function celerpCsvImport(input, entityId) {
         ),
         pack_fields_card(f"/docs/{doc.get('id') or doc.get('entity_id')}", "document", settings or {},
                          doc.get("attributes"), doc.get("field_messages"),
-                         read_only=not role_has_permission(settings or {}, role, "edit_documents")),
+                         read_only=status == "void" or not role_has_permission(settings or {}, role, "edit_documents")),
         # Company (left) + Contact/Ship To (right, stacked)
         "" if is_stock_list else Div(
             Div(
@@ -12172,6 +12266,7 @@ async function celerpCsvImport(input, entityId) {
                 Div(Div(t("doc.company"), cls="form-label"), _cell("company_name", doc.get("company_name") or "--"), cls="form-group"),
                 Div(
                     Div(t("doc.address"), cls="form-label"),
+                    _cell("company_address", unwrap_address(doc.get("company_address")) or "--") if status == "void" else
                     _company_address_picker(entity_id, doc.get("company_address") or "", company_locations or []),
                     cls="form-group",
                 ),
@@ -12187,7 +12282,7 @@ async function celerpCsvImport(input, entityId) {
                     Div(Span(icon("truck"), cls="section-icon"), H3(t("page.ship_to"), cls="section-title"), cls="section-header"),
                     Div(Div(t("doc.address"), cls="form-label"),
                         _cell("contact_shipping_address", doc.get("contact_shipping_address") or "--")
-                        if not is_draft and not is_list else
+                        if status == "void" or (not is_draft and not is_list) else
                         _ship_to_picker(entity_id, doc.get("contact_shipping_address") or "", locations or [], is_list)
                         if _is_vendor_doc else
                         (_contact_ship_to_picker(entity_id, doc.get("contact_shipping_address") or "", contact_shipping_addresses or [], doc.get("contact_id") or "")

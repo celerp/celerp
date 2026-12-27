@@ -412,12 +412,18 @@ def detail_from_entry(data: dict, event_type: str, currency: str | None = None,
     if change := _event_change(data, event_type, currency):
         key, label, old, new = change
         if key == "quantity":
-            return t("activity.qty_to", qty=new)
+            return " - ".join([t("activity.qty_to", qty=new),
+                               *([str(data["reason"])[:80]] if data.get("reason") else [])])
         if key in ("location_id", "status"):
             return f"{old} → {new}" if old else f"→ {new}"
         if not new:
             return label
         return f"{label} → {new}" if old is None else f"{label}: {old or t('activity.none')} → {new}"
+    if event_type == "item.returned_to_supplier":
+        return " - ".join([t("activity.qty_lc", qty=fmt_qty(data.get("qty"))),
+                           *([str(data["reason"])[:80]] if data.get("reason") else [])])
+    if event_type == "doc.items_returned":
+        return str(data.get("notes") or "")[:80]
     if event_type == "item.expired":
         reason = data.get("reason", "")
         return str(reason)[:60] if reason else ""
@@ -1099,7 +1105,8 @@ def _lifecycle_rows_spec(e: dict, currency: str | None = None,
                 f"{t('activity.item_split')} - {psku} → ",
                 _item_link(c.get("child_id"), str(c.get("child_sku") or ""), c.get("origin_event_id")),
             )
-            specs.append((content, _qpw_delta(c, currency), f"-{i}"))
+            detail = [_qpw_delta(c, currency), str(data.get("reason") or "")[:80]]
+            specs.append((content, " - ".join(filter(None, detail)), f"-{i}"))
         delta_line = _delta_detail(data)
         if delta_line is not None:
             specs.append((Span(f"{t('activity.item_split')} - {psku}"), delta_line, "-delta"))

@@ -3390,6 +3390,18 @@ async def adjust_item(token: str, entity_id: str, new_qty: float) -> dict:
         return _raise(await c.post(f"/items/{entity_id}/adjust", json={"new_qty": new_qty})).json()
 
 
+async def return_item_to_vendor(token: str, entity_id: str, quantity: float, reason: str | None, **key) -> dict:
+    """Send goods back to the supplier: on the document that brought them in, or, when no one
+    document did, by taking them off the quantity on hand."""
+    source_doc = (await get_item(token, entity_id)).get("source_doc")
+    if source_doc:
+        return await return_goods(token, source_doc, {
+            "items": [{"item_id": entity_id, "quantity_returned": quantity}], "notes": reason, **key})
+    async with _api_client(token) as c:
+        return _raise(await c.post(f"/items/{entity_id}/adjust",
+                                   json={"returned_qty": quantity, "reason": reason, **key})).json()
+
+
 async def transfer_item(token: str, entity_id: str, location_id: str) -> dict:
     async with _api_client(token) as c:
         return _raise(await c.post(f"/items/{entity_id}/transfer", json={"to_location_id": location_id})).json()

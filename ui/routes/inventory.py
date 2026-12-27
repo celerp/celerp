@@ -29,7 +29,7 @@ from ui.api_client import APIError, _flatten_item_attrs, error_message
 from ui.components.cards import section_card, section_header
 from ui.components.item_fields import LEGACY_CORE_KEYS, core_field_key, item_detail_schema
 from ui.components.files import files_error, files_section as _shared_files_section, files_session_expired
-from ui.components.operation_key import kept_operation_key, operation_key_vals, required_operation_key
+from ui.components.operation_key import kept_operation_key, operation_key_input, operation_key_vals, required_operation_key, submitted_operation_key
 from ui.components.shell import base_shell, minimal_shell, module_active, page_header, search_help, toast_header, page_title
 from ui.components.list_page import filter_field, filter_panel, list_page_header
 from ui.components.encode import (
@@ -69,6 +69,7 @@ from celerp.output.doc_print import fmt_rate, input_money, input_rate
 from ui.i18n import t, t_or, get_lang, is_rtl, field_label, price_list_label, category_label, category_labels, refusal_text, doc_type_label
 from celerp.services.units import format_qty, is_weight_unit, is_pieces_unit, plain_number
 from celerp.services.line_measures import FULL, proposed_sell_qty, splitting_allowed, stored_sell_qty
+from celerp_inventory.projections import is_item_available
 from celerp_inventory.services import (
     COST_REVIEW_FILTER,
     apply_source_semantics,
@@ -3764,7 +3765,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return Div(P(str(e.detail), cls="flash flash--warning"))
 
         if preview.get("cannot_split"):
-            return Div(P(t("inventory.cannot_split_one_piece"), cls="flash flash--warning"))
+            return Div(P(preview.get("reason") or t("inventory.cannot_split_one_piece"), cls="flash flash--warning"))
 
         return _split_table_form(
             preview,
@@ -4595,13 +4596,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         if qty <= 0:
             return Div(Span(t("inv.quantity_must_be_greater_than_0"), cls="flash flash--error"), id="item-action-error")
         try:
-            # Reduce item quantity
-            item = await api.get_item(token, entity_id)
-            current_qty = float(item.get("quantity", 0) or 0)
-            new_qty = max(0.0, current_qty - qty)
-            await api.adjust_item(token, entity_id, new_qty)
-            # Log the return event on the item
-            # Note: the source doc tracking for returns will be enhanced in future
+            await api.return_item_to_vendor(token, entity_id, qty, reason, **submitted_operation_key(form))
         except APIError as e:
             return Div(Span(str(e.detail), cls="flash flash--error"), id="item-action-error")
         return Response("", status_code=204, headers={"HX-Redirect": f"/inventory/{entity_id}"})
@@ -8515,13 +8510,17 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
 
     # Return to Vendor (conditional)
     rtv_card = ""
-    if item.get("consignment_flag") == "in" or item.get("source_doc"):
+    on_item_alone = (is_item_available(item) and current_qty > 0
+                     and role_has_permission(settings or {}, role, "adjust_inventory"))
+    if item.get("consignment_flag") == "in" or item.get("source_doc") or on_item_alone:
         rtv_card = Div(
             Form(
+                operation_key_input(),
                 Strong(t("inv.u21a9_return_to_vendor"), cls="action-card-title"),
                 Div(
                     Input(type="number", name="quantity", value=str(current_qty),
                           step="any", min="0", max=str(current_qty), cls="form-input form-input--sm"),
+                    Input(type="text", name="reason", placeholder=t("inventory.ph_reason"), cls="form-input form-input--sm"),
                     Button(t("btn.go"), type="submit", cls="btn btn--danger btn--xs"),
                     cls="action-card-row",
                 ),
