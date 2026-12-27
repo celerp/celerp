@@ -3310,7 +3310,8 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
                     or (replay.metadata_ or {}).get("split_request") != request_digest):
                 raise HTTPException(status_code=409, detail=_split_key_reused())
             return {"event_id": replay.id, "children": [
-                {"id": eid, "sku": sku} for eid, sku in zip(replay.data["child_ids"], replay.data["child_skus"])]}
+                {"id": eid, "sku": sku} for eid, sku in zip(replay.data["child_ids"], replay.data["child_skus"])],
+                "notices": (replay.metadata_ or {}).get("notices") or []}
     # Every record the split writes is keyed from the request key, so the key covers the whole split.
     split_key = payload.idempotency_key or str(uuid.uuid4())
     if parent is None or not is_item_available(parent.state):
@@ -3360,12 +3361,17 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     weight_unit_cfg = unit_map.get(parent_weight_unit) or {}
     weight_decimals = weight_unit_cfg.get("decimals", 2)
 
+    def _child_weight(c) -> float | None:
+        return c.weight if c.weight is not None else c.quantity if parent_is_weight_unit else None
+
     children = payload.children
     if len(children) < 1:
         raise HTTPException(status_code=422, detail=t("inventory.err_split_no_children"))
 
     # Validate each child quantity and weight
     for child in children:
+        if child.quantity <= 0:
+            raise HTTPException(status_code=422, detail=t("inv.split_quantity_must_be_greater_than_0"))
         validate_quantity(child.quantity, decimals)
         if child.weight is not None and child.weight < 0:
             raise HTTPException(status_code=422, detail=t("inventory.err_split_weight_negative"))
@@ -3375,6 +3381,9 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
                                             unit_map, _field_name)
         if weight_refusal:
             raise HTTPException(status_code=422, detail=weight_refusal)
+        # Goods weigh something: the split form's untouched 0 says the child was not weighed.
+        if child.weight == 0:
+            child.weight = None
 
     # Validate total <= parent qty (100% consumption allowed - parent will be archived)
     total_child_qty = sum(c.quantity for c in children)
@@ -3383,6 +3392,24 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
             status_code=422,
             detail=t("inventory.err_split_qty_over", total=f"{total_child_qty:g}", available=f"{parent_qty:g}"),
         )
+    total_child_weight = sum(w for c in children if (w := _child_weight(c)) is not None)
+    if parent_weight is not None and round(total_child_weight, 10) > round(parent_weight, 10):
+        raise HTTPException(
+            status_code=422,
+            detail=t("inventory.err_split_weight_over", total=f"{total_child_weight:g}",
+                     available=f"{parent_weight:g}", unit=parent_weight_unit),
+        )
+    # What the mother weighs once every child is weighed. With one unweighed it is unknown until
+    # she is weighed, and a mother weight that leaves that child none is the split form's own
+    # sum, not a measurement.
+    derived_mother_weight: float | None = None
+    mother_weight = payload.mother_weight
+    if parent_weight is not None:
+        rest = round(parent_weight - total_child_weight, weight_decimals)
+        if all(_child_weight(c) is not None for c in children):
+            derived_mother_weight = rest
+        elif mother_weight is not None and round(mother_weight, weight_decimals) == rest:
+            mother_weight = None
     # Normalise: top-level pieces field → attributes so all downstream reads are uniform
     # A child's count is stored as the whole count conservation reads (_to_int_pieces).
     for child in children:
@@ -3390,6 +3417,8 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
             child.attributes = {**child.attributes, "pieces": child.pieces}
         if child.attributes.get("pieces") is not None:
             child.attributes = {**child.attributes, "pieces": _to_int_pieces(child.attributes["pieces"])}
+            if child.attributes["pieces"] < 0:
+                raise HTTPException(status_code=422, detail=catalog_refusal("inventory.split_pieces_not_whole"))
 
     # Pieces conservation: if parent has pieces, validate and compute mother
     _pieces_float = _read_pieces(parent.state)
@@ -3448,10 +3477,13 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         remaining = {"quantity": round(parent_qty - sum(x.quantity for x in children[:len(carves)]), 10),
                      "cost_base": carve.rest_goods, "landed_costs": carve.rest_landed, **unknown}
 
-    def _child_weight(c) -> float | None:
-        if c.weight is not None:
-            return c.weight
-        return c.quantity if parent_is_weight_unit else None
+    def _child_pieces(c) -> int | None:
+        counted = c.quantity if parent_is_pieces_unit else c.attributes.get("pieces")
+        return None if counted is None else _to_int_pieces(counted)
+
+    def _less(before, part, places: int = 10):
+        """What is left of a measure: unknown once a part's is."""
+        return None if before is None or part is None else round(before - part, places)
 
     # Per-child history descriptors with sequential mother deltas (one row per child).
     children_detail: list[dict] = []
@@ -3505,7 +3537,7 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         )
 
         # Origin marker on the child: "Split from <mother>" — the child's first history entry.
-        ch_pieces = _to_int_pieces(child.attributes.get("pieces", 0)) if parent_pieces is not None else None
+        ch_pieces = _child_pieces(child) if parent_pieces is not None else None
         ch_weight = _child_weight(child) if parent_weight is not None else None
         origin = await emit_event(
             session,
@@ -3538,11 +3570,11 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         running_qty = detail["qty_after"]
         if parent_pieces is not None:
             detail["pieces_before"] = running_pieces
-            running_pieces = (running_pieces or 0) - (ch_pieces or 0)
+            running_pieces = _less(running_pieces, ch_pieces)
             detail["pieces_after"] = running_pieces
         if parent_weight is not None:
             detail["weight_before"] = running_weight
-            running_weight = round((running_weight or 0) - (ch_weight or 0), weight_decimals)
+            running_weight = _less(running_weight, ch_weight, weight_decimals)
             detail["weight_after"] = running_weight
         if carves[i].rest_goods is not None:
             detail["cost_before"] = round_basis(
@@ -3582,11 +3614,7 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
                 metadata_={"reason": "from_split"},
             )
 
-    total_child_weight = sum(w for c in payload.children if (w := _child_weight(c)) is not None)
     derived_parent_qty = round(parent_qty - total_child_qty, 10)
-    derived_mother_weight = (
-        round(parent_weight - total_child_weight, weight_decimals) if parent_weight is not None else None
-    )
     # A hand-set mother amount (a re-weigh) that diverges from the server-derived
     # remainder is a gated amount edit (edit_inventory_amounts). The derived pass-through
     # (the bulk preview posts the derived value) and the split itself stay on
@@ -3596,10 +3624,10 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
             raise HTTPException(status_code=422, detail=t("inventory.err_remaining_qty_negative"))
         if round(mother_qty, 10) != derived_parent_qty and not role_has_permission(settings, role, "edit_inventory_amounts"):
             raise missing_permission("edit_inventory_amounts")
-    if payload.mother_weight is not None and not parent_is_weight_unit:
-        if payload.mother_weight < 0:
+    if mother_weight is not None and not parent_is_weight_unit:
+        if mother_weight < 0:
             raise HTTPException(status_code=422, detail=t("inventory.err_remaining_weight_negative"))
-        if (derived_mother_weight is None or round(payload.mother_weight, weight_decimals) != derived_mother_weight) and not role_has_permission(settings, role, "edit_inventory_amounts"):
+        if (derived_mother_weight is None or round(mother_weight, weight_decimals) != derived_mother_weight) and not role_has_permission(settings, role, "edit_inventory_amounts"):
             raise missing_permission("edit_inventory_amounts")
     # Clamp sub-epsilon residuals from float subtraction to an exact zero (a submitted
     # negative override was rejected above, never silently zeroed).
@@ -3635,11 +3663,10 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         if parent_is_pieces_unit:
             # Pieces track quantity for a piece-unit item.
             computed_mother_pieces = _to_int_pieces(new_parent_qty)
-        elif any(c.attributes.get("pieces") is not None for c in children):
-            total_child_pieces = sum(_to_int_pieces(c.attributes.get("pieces", 0)) for c in children)
+        elif all(_child_pieces(c) is not None for c in children):
             computed_mother_pieces = parent_pieces - total_child_pieces
         else:
-            # No per-pile counts were given, so how the pieces divide is unknown.
+            # A pile was not counted, so how the pieces divide is unknown.
             # Clear the mother's count rather than keeping the full total, which
             # would duplicate it against children that carry none (issue #223).
             clear_mother_pieces = True
@@ -3647,15 +3674,19 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     computed_mother_weight: float | None = None
     if parent_is_weight_unit:
         pass   # the quantity events above carry her weight (engine._seal_net_weight)
-    elif payload.mother_weight is not None:
+    elif mother_weight is not None:
         # User explicitly re-weighed the mother parcel — use that value directly.
-        computed_mother_weight = round(payload.mother_weight, weight_decimals)
-    elif parent_weight is not None:
+        computed_mother_weight = round(mother_weight, weight_decimals)
+    else:
         computed_mother_weight = derived_mother_weight
+    # A child was not weighed, so neither side's weight is known: the lot shows none until it is.
+    clear_mother_weight = parent_weight is not None and computed_mother_weight is None and not parent_is_weight_unit
+    notices = [catalog_refusal("inventory.split_rest_unweighed", sku=parent_sku or "")] if (
+        clear_mother_weight and new_parent_qty > 0) else []
 
-    if computed_mother_weight is not None or computed_mother_pieces is not None or clear_mother_pieces:
+    if clear_mother_weight or computed_mother_weight is not None or computed_mother_pieces is not None or clear_mother_pieces:
         fields_changed: dict[str, dict] = {}
-        if computed_mother_weight is not None:
+        if clear_mother_weight or computed_mother_weight is not None:
             fields_changed["weight"] = {"old": parent.state.get("weight"), "new": computed_mother_weight}
         if computed_mother_pieces is not None or clear_mother_pieces:
             new_attrs = dict(parent_attrs)
@@ -3699,8 +3730,8 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     # every child carries a weight; otherwise None (honest degradation, no false anomaly).
     if new_parent_qty == 0:
         measured_remaining: float | None = 0.0
-    elif payload.mother_weight is not None:
-        measured_remaining = round(payload.mother_weight, weight_decimals)
+    elif mother_weight is not None:
+        measured_remaining = round(mother_weight, weight_decimals)
     else:
         measured_remaining = None
     if parent_weight is not None and measured_remaining is not None and all(c.weight is not None for c in payload.children):
@@ -3728,13 +3759,14 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         location_id=None,
         source="api",
         idempotency_key=split_key,
-        metadata_={"split_request": request_digest},
+        metadata_={"split_request": request_digest, **({"notices": notices} if notices else {})},
     )
 
     await session.commit()
     return {
         "event_id": entry.id,
         "children": [{"id": eid, "sku": sku} for eid, sku in zip(child_eids, child_skus)],
+        "notices": notices,
     }
 
 
@@ -4033,6 +4065,8 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         raise HTTPException(status_code=422, detail=t("inventory.err_transform_qty"))
     if not payload.child_category.strip():
         raise HTTPException(status_code=422, detail=t("inventory.err_transform_category"))
+    if payload.child_weight is not None and payload.child_weight < 0:
+        raise HTTPException(status_code=422, detail=t("inventory.err_split_weight_negative"))
 
     # Validate child_sell_by against company unit map (consistent with split/patch flows)
     _transform_units = await _get_company_units(session, company_id)
@@ -4087,6 +4121,12 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     parent_net_weight = _parent_net_weight(parent.state, _transform_unit_map)
     parent_weight_unit = item_net_weight(parent.state, _transform_unit_map)[1]
 
+    # The new product's own count: its quantity when sold by the piece, else the one given. The
+    # mother's count is never carried over.
+    child_pieces = (int(payload.child_quantity)
+                    if is_pieces_unit(payload.child_sell_by, _transform_unit_map)
+                    and payload.child_quantity == int(payload.child_quantity) else payload.child_pieces)
+
     child_eid = f"item:{uuid.uuid4()}"
     # Lock the code namespace so a concurrent allocator cannot mint the same barcode.
     child_barcode = (await allocate_internal_codes(session, company_id))[0]
@@ -4101,7 +4141,7 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         "sell_by": payload.child_sell_by,
         "category": payload.child_category,
         "status": "available",
-        "attributes": {**parent_attrs},
+        "attributes": {k: v for k, v in parent_attrs.items() if k != "pieces"},
         "barcode": child_barcode,
     })
     if child_landed:
@@ -4113,8 +4153,8 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         child_data["weight"] = payload.child_weight
     if payload.child_weight_unit:
         child_data["weight_unit"] = payload.child_weight_unit
-    if payload.child_pieces is not None:
-        child_data["attributes"] = {**child_data["attributes"], "pieces": payload.child_pieces}
+    if child_pieces is not None:
+        child_data["attributes"]["pieces"] = child_pieces
     # Sold by a weight unit, the child stores its quantity as its net weight in that unit (the
     # event writer), never a unit inherited from the mother. The submitted child weight still
     # measures the yield against the mother in the transform record below.
@@ -4173,7 +4213,7 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
             "parent_sku": parent.state.get("sku") or "",
             "qty": payload.child_quantity,
             "category": payload.child_category,
-            "pieces": payload.child_pieces,
+            "pieces": child_pieces,
             "weight": payload.child_weight,
         },
         actor_id=user.id,

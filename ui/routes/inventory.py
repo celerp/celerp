@@ -3858,16 +3858,19 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             split_payload["mother_weight"] = mother_weight_override
 
         try:
-            await api.split_item(token, eid, split_payload)
+            result = await api.split_item(token, eid, split_payload)
         except APIError as e:
             return Div(P(str(e.detail), cls="flash flash--error"), id="bulk-action-result")
 
+        notice = refusal_text(result.get("notices") or [])
         remaining_qty = mother_qty_override if mother_qty_override is not None else (current_qty - child_qty)
         exact_skus = f"{quote(orig_sku)},{quote(child_sku)}"
         return _bulk_destructive_success(
             request,
             t("inventory.split_success", orig=orig_sku, remaining=remaining_qty, child=child_sku, child_qty=child_qty),
             f"?skus={exact_skus}&status=all",
+            kind="warning" if notice else "success",
+            notice=notice,
         )
 
     @app.get("/api/items/bulk/transform-preview")

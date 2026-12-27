@@ -21517,6 +21517,23 @@ async def test_transform_handler_raises_a_setting_not_carried_over_as_a_toast_th
     assert _bulk_toast(r) == {"message": t("inventory.transformed", parent="P-1", child="C-1"), "type": "success"}
 
 
+@pytest.mark.asyncio
+async def test_split_handler_raises_an_unknown_weight_left_as_a_toast_that_stays(ui_client):
+    """A split whose new item was not weighed says the weight left is unknown, in a toast that stays."""
+    import json as _json
+    notice = {"message": "x", "message_key": "inventory.split_rest_unweighed", "params": {"sku": "P-1"}}
+    item = {"id": "item:1", "sku": "P-1", "quantity": 10, "weight": 100, "status": "available", "sell_by": "piece"}
+    ui_client.cookies.update(_authed())
+    with patch("ui.api_client.get_item", new=AsyncMock(return_value=item)), \
+            patch("ui.api_client.split_item", new=AsyncMock(return_value={"children": [], "notices": [notice]})):
+        r = await ui_client.post("/api/items/bulk/split", data={
+            "entity_id": "item:1", "child_sku": "P-1", "child_qty": "3", "child_weight": "0"})
+    assert r.status_code == 200
+    toast = _json.loads(r.headers["HX-Trigger"])["celerpToast"]
+    assert "The weight left in P-1 is now unknown" in toast["message"], toast
+    assert toast["persist"] is True and toast["type"] == "warning"
+
+
 def test_reserved_badge_renders():
     """A reserved item status maps to the Reserved badge, not the '-' fallthrough."""
     from ui.routes.documents import _STATUS_BADGE
