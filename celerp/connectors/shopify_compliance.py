@@ -89,11 +89,19 @@ async def _holding_companies(customer: dict, shop: str, orders=()) -> dict[str, 
 ERASED_CUSTOMERS = "erased_shopify_customers"
 
 
-async def erased_customers(session) -> list[str]:
-    """The registered erased customers' Shopify ids."""
+async def erased_customers(session, *, create: bool = False) -> list[str]:
+    """The registered erased customers' Shopify ids, locked until the caller's transaction
+    ends. ``create`` locks them even before the first erasure is recorded (customer_erased)."""
     from celerp.services.runtime_state import lock_runtime_state
-    row = await lock_runtime_state(session, create=False)
+    row = await lock_runtime_state(session, create=create)
     return list(((row.value if row is not None else None) or {}).get(ERASED_CUSTOMERS, []))
+
+
+async def customer_erased(session, customer_id) -> bool:
+    """Whether the customer was erased on this installation, asked in the transaction that
+    writes their contact, before its other locks: an erasure arriving now records the customer
+    after that transaction ends, then finds the contact it wrote."""
+    return str(customer_id) in await erased_customers(session, create=True)
 
 
 async def record_erased(session, customer_ids) -> None:
@@ -108,6 +116,13 @@ async def record_erased(session, customer_ids) -> None:
     known = set(value.get(ERASED_CUSTOMERS, []))
     if not ids <= known:
         row.value = {**value, ERASED_CUSTOMERS: sorted(known | ids)}
+
+
+async def _register(customer_ids) -> None:
+    from celerp.db import SessionLocal
+    async with SessionLocal() as session:
+        await record_erased(session, customer_ids)
+        await session.commit()
 
 
 async def _erase(company_id: str, customers: list[str]) -> bool:
@@ -246,18 +261,21 @@ async def receive_compliance(payload: dict) -> bool:
         done = True
         request = (data.get("data_request") or {}).get("id") or "--"
         orders = (data.get("orders_requested") or []) if topic == "customers/data_request" else []
-        for company_id, customers in (await _holding_companies(customer, shop, orders)).items():
+        erasure = topic == "customers/redact"
+        if erasure and customer.get("id") is not None:
+            # Before the lookup and whoever holds them: an import still running holds them only later.
+            await _register([customer["id"]])
+        holding = await _holding_companies(customer, shop, orders)
+        if erasure:
+            await _register({held for customers in holding.values() for held in customers})
+        for company_id, customers in holding.items():
             try:
-                if topic == "customers/data_request":
+                if not erasure:
                     for held in customers:
                         await upsert.shopify_customer_contacts(company_id, held)
                     await _tell(company_id, "notice.shopify_data_request", {"shop": shop, "request": request},
                                 _export_link(customers, orders))
                 else:
-                    from celerp.db import SessionLocal
-                    async with SessionLocal() as session:
-                        await record_erased(session, customers)
-                        await session.commit()
                     # While Contacts is off the request stays unacknowledged, so it comes again.
                     done = await _erase(company_id, customers) and done
             except ModuleRefused:

@@ -375,6 +375,49 @@ async def test_data_request_naming_an_imported_order_notifies_its_company(store_
     assert "#1001" in await _export(store_owner, link)
 
 
+async def test_an_erasure_of_a_customer_no_company_holds_yet_keeps_a_later_import_out(store_owner, real_engine):
+    """A customer page read from Shopify before the erasure can be written after it. The
+    erased customer is recorded although no company held them, so the page brings in the
+    others and leaves the erased one out."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    assert len(await _deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []})) == 1
+    assert await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP) == "noop"
+    other = {**CUSTOMER, "id": 7002, "email": "bea@example.com"}
+    assert await upsert_contact_from_shopify(store_owner.cid, other, store=SHOP) == "created"
+    assert [c.get("email") for c in await _held(real_engine, store_owner.cid)] == ["bea@example.com"]
+
+
+async def test_erasure_during_import_keeps_customer_out(store_owner, real_engine, monkeypatch):
+    """The erasure arrives while the import is writing the customer and has not committed:
+    whichever finishes first, nothing of the customer is left."""
+    import asyncio
+
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+    from celerp.events import engine as events
+
+    writing, go_on = asyncio.Event(), asyncio.Event()
+    write = events.connector_upsert
+
+    async def paused(*args, **kwargs):
+        outcome = await write(*args, **kwargs)
+        writing.set()
+        await go_on.wait()
+        return outcome
+
+    monkeypatch.setattr(events, "connector_upsert", paused)
+    importing = asyncio.create_task(upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP))
+    await asyncio.wait_for(writing.wait(), 20)
+    erasing = asyncio.create_task(_deliver("customers/redact", {"customer": {"id": 7001}, "orders_to_redact": []}))
+    # An erasure that does not wait for the import finishes here, having found no contact.
+    await asyncio.wait({erasing}, timeout=2)
+    go_on.set()
+    await asyncio.wait_for(importing, 20)
+    assert len(await asyncio.wait_for(erasing, 20)) == 1
+    [held] = await _held(real_engine, store_owner.cid)
+    _holds_none(json.dumps(held))
+
+
 async def test_a_customer_request_naming_only_an_email_is_matched_by_the_email(store_owner, real_engine):
     """The cloud sends a customer's id or email: a request with the email alone reaches the
     contacts imported with that email, in any letter case, and leaves another customer's be."""

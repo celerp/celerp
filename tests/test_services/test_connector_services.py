@@ -49,6 +49,7 @@ def _patch_upsert(outcome="created"):
     with patch("celerp.db.SessionLocal", return_value=_mock_session_ctx()), \
          patch("celerp.events.engine.connector_upsert", new=_fake), \
          patch("celerp_contacts.services._contact_states", new=AsyncMock(return_value={})), \
+         patch("celerp.connectors.shopify_compliance.customer_erased", new=AsyncMock(return_value=False)), \
          patch("celerp_inventory.services.current_settings", new=AsyncMock(return_value={})):
         yield captured
 

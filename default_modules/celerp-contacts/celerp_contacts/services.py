@@ -254,7 +254,7 @@ async def create_crm_entity(session, company_id: str, entity_type: str, data: di
 async def upsert_contact_from_shopify(company_id: str, customer: dict, *, store: str) -> str:
     """
     Create or update a CRM contact from a Shopify customer dict imported from ``store``.
-    Returns "created", "updated", or "noop".
+    Returns "created", "updated", or "noop" (also for a customer erased at Shopify's request).
 
     Idempotency key: shopify:customer:{customer_id}
     Maps: id, email, first_name, last_name, phone → CelERP contact fields, and the store
@@ -277,7 +277,7 @@ async def upsert_contact_from_shopify(company_id: str, customer: dict, *, store:
             "country": addr.get("country"),
         },
     }
-    outcome, _ = await _emit_contact(company_id, idem_key, data)
+    outcome, _ = await _emit_contact(company_id, idem_key, data, shopify_customer=customer["id"])
     return outcome
 
 
@@ -430,18 +430,23 @@ async def _contact_states(session, company_id, idem_key: str) -> dict:
 
 
 async def _emit_contact(company_id: str, idem_key: str, data: dict,
-                        on_create: dict | None = None) -> tuple[str, str]:
+                        on_create: dict | None = None, shopify_customer=None) -> tuple[str, str]:
     """Shared contact create-or-update of a platform's record, as (outcome, entity_id): drop
     None fields, then upsert (content-based dedup, resolved to the contact's stable idem_key);
     outcome "created", "updated" or "noop". ``on_create`` holds what only a new contact is
     given (connector_upsert), so the same record met again is the same content. A contact a person merged into another is followed
     (live_successor): the change lands on the contact they kept, its attributes kept beside the
-    platform's, through the contact import's own writer. One they deleted refuses the record."""
+    platform's, through the contact import's own writer. One they deleted refuses the record.
+    ``shopify_customer`` is the record's Shopify customer id: one Shopify had erased is not
+    written again (customer_erased)."""
+    from celerp.connectors.shopify_compliance import customer_erased
     from celerp.db import SessionLocal
     from celerp.events.engine import connector_upsert
 
     data = {k: v for k, v in data.items() if v is not None}
     async with SessionLocal() as session:
+        if shopify_customer is not None and await customer_erased(session, shopify_customer):
+            return "noop", f"contact:{idem_key}"
         states = await _contact_states(session, company_id, idem_key)
         keyed = next(iter(states), None)
         try:
