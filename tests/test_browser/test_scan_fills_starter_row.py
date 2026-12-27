@@ -104,3 +104,19 @@ def test_long_scan_refusal_fits_phone(page, ui_server, api):
     assert code in status.inner_text()
     assert status.locator('svg[data-status-icon="x"]').is_visible()
     assert page.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+@pytest.mark.parametrize("doc_type, price", [("invoice", "3.50"), ("purchase_order", "0.90")])
+def test_a_scanned_line_shows_its_price_and_the_total_without_a_reload(page, ui_server, api, doc_type, price):
+    sku = f"TOT-{uuid.uuid4().hex[:6].upper()}"
+    r = api.post("/items", json={"status": "available", "sku": sku, "name": "Total", "sell_by": "piece",
+                                 "quantity": 5, "cost_price": 0.9, "retail_price": 3.5})
+    assert r.status_code in {200, 201}, r.text
+    doc_id = api.post("/docs", json={"doc_type": doc_type, "status": "draft"}).json()["id"]
+    page.goto(f"{ui_server}/docs/{doc_id}", wait_until="domcontentloaded")
+
+    _scan(page, sku)
+
+    assert _row_skus(page) == [sku]
+    assert float(page.locator('#line-body [data-name="unit_price"]').input_value()) == float(price)
+    assert price in page.locator("#doc-total").inner_text()

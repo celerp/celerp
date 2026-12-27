@@ -49,7 +49,7 @@ from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, 
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
 from celerp.services.money import (currency_dp, document_line_amount, money_text, money_total, own_currency, rate_dp, round_money,
                                    round_rate, to_decimal, to_float)
-from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, line_price_list, resolve_price
+from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, is_cost_list_name, line_price_list, resolve_price
 from celerp.tax_regimes import (charged, default_line_taxes, doc_side, holds_tax, item_line_taxes, legacy_line_taxes, line_tax,
                                 line_tax_unset, matching_tax, outdated_tax_holders, set_new_line_taxes, tax_day, tax_entries,
                                 tax_holder_name, tax_summary, tax_text, taxes_for, taxes_in_force, taxes_on)
@@ -8794,11 +8794,14 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 pass
 
     # --- Price list bar (positioned in line items section) ---
-    _pl_names = [pl.get("name", "") for pl in (price_lists or []) if pl.get("name")]
     _current_pl = doc.get("price_list") or ""
+    # A document the customer reads offers no cost list; a draft already priced at cost still names it.
+    _customer_doc = doc_type != "list" or (doc.get("list_type") or "quotation") == "quotation"
+    _pl_names = [name for pl in (price_lists or []) if (name := pl.get("name"))
+                 and not (_customer_doc and is_cost_list_name(name) and name != _current_pl)]
     if pol["no_money"]:
         _pl_bar = ""  # No-money types carry no pricing.
-    elif doc_type in ("purchase_order", "bill"):
+    elif doc_type in SUPPLIER_DOC_TYPES:
         _pl_bar = ""  # Vendor docs use cost price, not price lists
     elif is_draft and _pl_names:
         _pl_select = Select(
