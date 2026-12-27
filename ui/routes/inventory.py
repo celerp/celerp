@@ -205,12 +205,6 @@ function _updateSplitTotals(form) {
     var cp = _sumInputs(form, '[name="child_pieces"]') + _sumInputs(form, '.child-pieces-display');
     piecesTotal.textContent = String(mp + cp);
   }
-  // Sync hidden inputs so form submission carries mother weight for server override.
-  var mwHidden = form.querySelector('[name="mother_weight"]');
-  if (mwHidden) {
-    var mwDisp = form.querySelector('.mother-weight-display');
-    if (mwDisp) mwHidden.value = mwDisp.textContent.trim();
-  }
   _updateSplitDelta(form);
 }
 function splitRecalc(form) {
@@ -218,13 +212,13 @@ function splitRecalc(form) {
   // from parentQty minus the sum of all children (unless the mother is user-owned), keep
   // the mother weight/pieces displays in step, then refresh totals and delta.
   if (!form) return;
+  var weightDecimals = parseInt(form.dataset.weightDecimals || '2', 10);
+  var sellByType = form.dataset.sellByType;
   if (form.dataset.motherEdited !== 'true') {
     var parentQty = parseFloat(form.dataset.parentQty || '0');
     var decimals = parseInt(form.dataset.unitDecimals || '0', 10);
-    var weightDecimals = parseInt(form.dataset.weightDecimals || '2', 10);
     var motherQty = Math.max(0, parentQty - _sumInputs(form, '[name="child_qty"]'));
     _setMotherQty(form, motherQty, decimals);
-    var sellByType = form.dataset.sellByType;
     // The sell-by dimension IS the qty, so its mother display mirrors the derived mother qty.
     if (sellByType === 'weight') {
       var mwSell = form.querySelector('.mother-weight-display');
@@ -233,21 +227,22 @@ function splitRecalc(form) {
       var mpSell = form.querySelector('.mother-pieces-display');
       if (mpSell) mpSell.textContent = String(Math.round(motherQty));
     }
-    // Any dimension that is NOT the sell-by unit is independent: derive its mother display from
-    // that dimension's own parent total minus the sum of its children so it stays live too.
-    if (sellByType !== 'weight') {
-      var parentWeight = parseFloat(form.dataset.parentWeight);
-      if (!isNaN(parentWeight)) {
-        var mwd = form.querySelector('.mother-weight-display');
-        if (mwd) mwd.textContent = Math.max(0, parentWeight - _sumInputs(form, '[name="child_weight"]')).toFixed(weightDecimals);
-      }
+  }
+  // Any dimension that is NOT the sell-by unit is independent: derive its mother display from
+  // that dimension's own parent total minus the sum of its children, as the split does, also
+  // when the mother qty was counted.
+  if (sellByType !== 'weight') {
+    var parentWeight = parseFloat(form.dataset.parentWeight);
+    if (!isNaN(parentWeight)) {
+      var mwd = form.querySelector('.mother-weight-display');
+      if (mwd) mwd.textContent = Math.max(0, parentWeight - _sumInputs(form, '[name="child_weight"]')).toFixed(weightDecimals);
     }
-    if (sellByType !== 'pieces') {
-      var parentPieces = parseFloat(form.dataset.parentPieces);
-      if (!isNaN(parentPieces)) {
-        var mpd = form.querySelector('.mother-pieces-display');
-        if (mpd) mpd.textContent = String(Math.round(Math.max(0, parentPieces - _sumInputs(form, '[name="child_pieces"]'))));
-      }
+  }
+  if (sellByType !== 'pieces') {
+    var parentPieces = parseFloat(form.dataset.parentPieces);
+    if (!isNaN(parentPieces)) {
+      var mpd = form.querySelector('.mother-pieces-display');
+      if (mpd) mpd.textContent = String(Math.round(Math.max(0, parentPieces - _sumInputs(form, '[name="child_pieces"]'))));
     }
   }
   _updateSplitTotals(form);
@@ -322,6 +317,8 @@ function bulkSplitMotherQtyChanged(input) {
   var form = input.closest('form');
   if (!form) return;
   form.dataset.motherEdited = 'true';
+  // Only a counted qty is sent: an untouched one is worked out from the stock at the split.
+  input.name = 'mother_qty';
   var decimals = parseInt(form.dataset.unitDecimals || '0', 10);
   var epsilon = decimals > 0 ? Math.pow(10, -decimals) : 1;
   var motherQty = Math.max(epsilon, parseFloat(input.value) || epsilon);
@@ -607,7 +604,7 @@ def _split_table_form(preview: dict, *, action: str, target: str, form_id: str,
     mother_row = _parcel_row(
         t("inventory.mother"),
         _sp_static_td(preview["parent_sku"]),
-        Td(Input(type="number", name="mother_qty", value=fmt.format(preview["parent_qty"]),
+        Td(Input(type="number", value=fmt.format(preview["parent_qty"]),
                  step=str(10 ** -decimals if decimals > 0 else 1), min="0",
                  cls="form-input form-input--xs sp-input sp-input--qty mother-qty-input",
                  onchange="bulkSplitMotherQtyChanged(this)", onkeydown=esc, **_mother_qty_dw), cls="sp-td sp-td--num"),
@@ -726,13 +723,6 @@ def _split_table_form(preview: dict, *, action: str, target: str, form_id: str,
 
     return Form(
         *([Input(type="hidden", name="entity_id", value=entity_id)] if entity_id is not None else []),
-        # mother_weight hidden: tracks the mother-weight-display span value so JS can submit
-        # it; _updateSplitTotals keeps it in sync after every change.
-        *(
-            [Input(type="hidden", name="mother_weight",
-                   value=wfmt.format(preview.get("parent_weight") or 0))]
-            if show_weight else []
-        ),
         P(t_or("inventory.split_no_weight", "No net weight is recorded for this item."), cls="form-hint") if not has_weight and sell_by_type != "weight" else None,
         Table(
             Thead(Tr(*headers)),
@@ -3826,14 +3816,13 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         child_sku = child_sku_input or orig_sku   # display value for the message / filter below
 
         # Optional weight/pieces overrides from preview form
-        # mother_qty/mother_weight: present when user manually edited the mother parcel in the preview.
+        # mother_qty: present when the user counted the mother parcel in the preview.
         # Pass through to API so the server uses the user's value directly rather than computing
         # parent_qty - child_qty (which would ignore the user's explicit override).
         try:
             child_weight = _opt_float_field(form, "child_weight")
             child_pieces = _opt_float_field(form, "child_pieces")
             mother_qty_override = _opt_float_field(form, "mother_qty")
-            mother_weight_override = _opt_float_field(form, "mother_weight")
         except ValueError as refused:
             return Div(P(api.typed_refusal(refused, t("inventory.invalid_numeric_input")), cls="flash flash--warning"), id="bulk-action-result")
 
@@ -3854,8 +3843,6 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         split_payload: dict = {"children": [child]}
         if mother_qty_override is not None:
             split_payload["mother_qty"] = mother_qty_override
-        if mother_weight_override is not None:
-            split_payload["mother_weight"] = mother_weight_override
 
         try:
             result = await api.split_item(token, eid, split_payload)
@@ -4741,18 +4728,15 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                     except ValueError as refused:
                         return Span(api.typed_refusal(refused, t("inventory.invalid_numeric_input")), cls="flash flash--error", id="item-action-error")
             children.append(child)
-        # mother_qty/mother_weight: present when the user edited the mother parcel directly.
+        # mother_qty: present when the user counted the mother parcel.
         # Forward so the server uses the explicit value rather than deriving parent - children.
         split_payload: dict = {"children": children}
         try:
             mother_qty_override = _opt_float_field(form, "mother_qty")
-            mother_weight_override = _opt_float_field(form, "mother_weight")
         except ValueError as refused:
             return Span(api.typed_refusal(refused, t("inventory.invalid_numeric_input")), cls="flash flash--error", id="item-action-error")
         if mother_qty_override is not None:
             split_payload["mother_qty"] = mother_qty_override
-        if mother_weight_override is not None:
-            split_payload["mother_weight"] = mother_weight_override
         try:
             result = await api.split_item(token, entity_id, split_payload)
         except APIError as e:

@@ -312,3 +312,34 @@ def test_split_ui_06_ct_item_fractional_weight_end_to_end(page, ui_server, api, 
     assert abs(float(child.get("quantity") or 0) - 1.5) < 0.01, (
         f"Child quantity={child.get('quantity')}, expected 1.5"
     )
+
+
+@pytest.mark.parametrize("counted, left", [(None, 5), ("6", 6)], ids=["untouched", "counted"])
+@pytest.mark.parametrize("door", ["item_page", "bulk"])
+def test_a_form_opened_before_another_split_takes_only_its_own_pieces(page, ui_server, api, door, counted, left):
+    """10 pieces: a form asking for 3 is still open when 2 are split off elsewhere. 5 remain with
+    the mother, unless the person counted her pieces and typed the count."""
+    r = api.post("/items", json={"status": "available", "sku": f"SPLIT-UX-OPEN-{door}-{left}", "name": "Open Split Form Item",
+                                 "sell_by": "piece", "quantity": 10.0, "weight": 100.0, "weight_unit": "gram"})
+    assert r.status_code in {200, 201}, r.text
+    item_id = r.json()["id"]
+    if door == "bulk":
+        _open_split_panel(page, ui_server, item_id)
+        form = page.locator("#bulk-split-preview form")
+    else:
+        page.goto(f"{ui_server}/inventory/{item_id}", wait_until="domcontentloaded")
+        form = page.locator("form[data-validates-split]").first
+    form.locator('[name="child_qty"]').fill("3")
+    form.locator('[name="child_qty"]').dispatch_event("change")
+    form.locator('[name="child_weight"]').fill("30")
+    if counted:
+        form.locator(".mother-qty-input").fill(counted)
+
+    other = api.post(f"/items/{item_id}/split", json={"children": [{"quantity": 2, "weight": 20}]})
+    assert other.status_code == 200, other.text
+    with page.expect_response(lambda resp: resp.request.method == "POST" and "split" in resp.url) as sent:
+        form.locator(".sp-confirm-btn").click()
+    assert sent.value.status < 300
+
+    mother = api.get(f"/items/{item_id}").json()
+    assert (float(mother["quantity"]), float(mother["weight"])) == (left, 50)

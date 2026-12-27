@@ -7978,7 +7978,8 @@ class TestBulkActionsPhase1to5:
                 "/api/items/bulk/split-preview?entity_id=item%3A4&qty=3",
             )
         html = r.text
-        assert 'type="number"' not in html.split('name="mother_weight"')[1].split('>')[0] if 'name="mother_weight"' in html else True, "mother_weight must not be a visible editable input"
+        assert 'name="mother_weight"' not in html, "the mother weight is worked out by the split, never sent"
+        assert 'name="mother_qty"' not in html, "an untouched mother qty is not a count"
         assert "mother-weight-display" in html, "mother-weight-display span must be present"
         # splitRecalcMotherWeight must appear only on child_weight (not bidirectional)
         assert html.count("splitRecalcMotherWeight(this)") == 1
@@ -18084,7 +18085,8 @@ class TestSplitMotherWeightStatic:
                 "/api/items/bulk/split-preview?entity_id=item%3A10&qty=3",
             )
         html = r.text
-        assert 'type="number"' not in html.split('name="mother_weight"')[1].split('>')[0] if 'name="mother_weight"' in html else True, "mother_weight must not be a visible editable input"
+        assert 'name="mother_weight"' not in html, "the mother weight is worked out by the split, never sent"
+        assert 'name="mother_qty"' not in html, "an untouched mother qty is not a count"
         assert "mother-weight-display" in html, "mother-weight-display span must be present"
 
     def test_split_weight_js_clamps_child(self):
@@ -19675,8 +19677,8 @@ class TestItemDetailSplit:
         assert all("sku" not in c for c in children)
 
     @pytest.mark.asyncio
-    async def test_split_inline_forwards_mother_weight(self, ui_client):
-        """J3: posting child_qty + a hand-set mother_weight forwards mother_weight in the
+    async def test_split_inline_forwards_a_counted_mother_qty(self, ui_client):
+        """J3: posting child_qty + a hand-set mother_qty forwards mother_qty in the
         split payload."""
         captured = {}
 
@@ -19690,12 +19692,12 @@ class TestItemDetailSplit:
              patch("ui.api_client.split_item", new=_capture_split):
             r = await ui_client.post(
                 "/api/items/item:p/split-inline",
-                data={"child_qty": ["3"], "mother_weight": "6"},
+                data={"child_qty": ["3"], "mother_qty": "6"},
             )
 
         assert r.status_code in (200, 204), r.text
         assert captured.get("payload"), "split_item was not called"
-        assert captured["payload"].get("mother_weight") == 6.0
+        assert captured["payload"].get("mother_qty") == 6.0
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("path, form", [
@@ -19721,14 +19723,14 @@ class TestItemDetailSplit:
 
     @pytest.mark.asyncio
     async def test_split_inline_diverging_mother_denied_without_amount_perm(self, ui_client):
-        """J3/security: when the server rejects a diverging mother_weight with 403, its
+        """J3/security: when the server rejects a diverging mother_qty with 403, its
         detail is flashed in #item-action-error. This is only reachable because the handler
-        now forwards mother_weight."""
+        now forwards mother_qty."""
         from ui.api_client import APIError
 
         async def _deny_split(token, eid, payload):
-            assert "mother_weight" in payload, "mother_weight must be forwarded to reach the 403"
-            raise APIError(403, "Setting the split weight requires the inventory amounts permission")
+            assert "mother_qty" in payload, "mother_qty must be forwarded to reach the 403"
+            raise APIError(403, "Setting the split quantity requires the inventory amounts permission")
 
         ui_client.cookies.update(_authed(role="staff"))
         with patch("ui.api_client.get_item", new=AsyncMock(return_value={
@@ -19736,7 +19738,7 @@ class TestItemDetailSplit:
              patch("ui.api_client.split_item", new=_deny_split):
             r = await ui_client.post(
                 "/api/items/item:p/split-inline",
-                data={"child_qty": ["3"], "mother_weight": "9"},
+                data={"child_qty": ["3"], "mother_qty": "9"},
             )
 
         assert r.status_code == 200, r.text

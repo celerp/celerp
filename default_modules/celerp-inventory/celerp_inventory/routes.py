@@ -3400,8 +3400,8 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
                      available=f"{parent_weight:g}", unit=parent_weight_unit),
         )
     # What the mother weighs once every child is weighed. With one unweighed it is unknown until
-    # she is weighed, and a mother weight that leaves that child none is the split form's own
-    # sum, not a measurement.
+    # she is weighed, and a mother weight that leaves that child none is a sum, not a
+    # measurement.
     derived_mother_weight: float | None = None
     mother_weight = payload.mother_weight
     if parent_weight is not None:
@@ -3616,8 +3616,8 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
 
     derived_parent_qty = round(parent_qty - total_child_qty, 10)
     # A hand-set mother amount (a re-weigh) that diverges from the server-derived
-    # remainder is a gated amount edit (edit_inventory_amounts). The derived pass-through
-    # (the bulk preview posts the derived value) and the split itself stay on
+    # remainder is a gated amount edit (edit_inventory_amounts). An amount equal to
+    # the remainder and the split itself stay on
     # edit_inventory, so an operator can always split without the amount permission.
     if mother_qty is not None:
         if mother_qty < 0:
