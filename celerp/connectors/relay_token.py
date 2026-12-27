@@ -181,8 +181,8 @@ async def store_api_key(connector_name: str, consumer_key: str, consumer_secret:
         raise RelayStoreError(r.status_code)
 
 
-async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
-    """The relay's answer at /tokens/<connector>/<endpoint>. None when the relay answers that
+async def _relay_read(connector_name: str, path: str) -> dict | None:
+    """The relay's answer about a connector at ``path``. None when the relay answers that
     the connection is missing or must be authorized again; ConnectorUpgradeRequired when it
     serves the connector only to a newer Celerp; ConnectRequired when Connect has ended for a
     connector that pauses then; StoreSyncRefused when it holds the connection but refuses
@@ -197,7 +197,7 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as c:
-            r = await c.get(f"{relay_http_url()}/tokens/{connector_name}/{endpoint}",
+            r = await c.get(f"{relay_http_url()}{path}",
                             headers=await relay_auth_headers(c))
     except RuntimeError as exc:  # no credential, or the relay refused it
         raise RelaySignedOut(f"relay refused this installation for {connector_name}") from exc
@@ -241,7 +241,17 @@ async def account_context(connector_name: str) -> dict | None:
     or not this company owns the connection yet (turning it on reads it first): its
     ``store_handle`` and ``display_name``, the name None when the platform could not say it
     now. None when the relay holds no such account; the refusals of _relay_read."""
-    return await _relay_read(connector_name, "context")
+    return await _relay_read(connector_name, f"/tokens/{connector_name}/context")
+
+
+async def linked_shopify_store() -> str | None:
+    """The Shopify store the relay links this installation to now, whether or not it may sync
+    yet; None when the relay says it links none. An answer that does not say which is
+    RelayUnavailable, beside the refusals of _relay_read."""
+    link = await _relay_read("shopify", "/shopify/link")
+    if not isinstance(link, dict) or "shop" not in link:
+        raise RelayUnavailable("the relay did not say which Shopify store is linked")
+    return link["shop"]
 
 
 if TYPE_CHECKING:
@@ -283,7 +293,8 @@ async def fetch_context(
         return None
     relay_calls = connector_name in _RELAY_CALL_CONNECTORS
     try:
-        data = await _relay_read(connector_name, "context" if relay_calls else "access-token")
+        data = await _relay_read(
+            connector_name, f"/tokens/{connector_name}/{'context' if relay_calls else 'access-token'}")
     except ConnectRequired:
         await _note_connect(company_id, connector_name, lapsed=True)
         raise

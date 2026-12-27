@@ -48,7 +48,7 @@ async def test_free_celerp_relay_read_signs_in(monkeypatch):
         _cloud(mock)
         mock.get(f"{_relay()}/tokens/shopify/access-token").mock(side_effect=_signed_in(
             httpx.Response(200, json={"platform": "shopify", "access_token": "shpat_x", "store_handle": SHOP})))
-        data = await relay_token._relay_read("shopify", "access-token")
+        data = await relay_token._relay_read("shopify", "/tokens/shopify/access-token")
     assert data["access_token"] == "shpat_x"
 
 

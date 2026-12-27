@@ -305,19 +305,19 @@ async def _store_customers(shop: str) -> dict[str, list[str]]:
 async def _erase_store_customers(shop: str) -> tuple[set[str], bool]:
     """Erase what the ended store's customers gave from every company holding it: the companies
     erased from, and whether it is done. Nothing is erased while the store is the one linked
-    now (it was installed again), and it is not done while the relay cannot say which one is.
-    The customers are not registered as erased (record_erased): the erasure ends with the
-    uninstall, and a store that comes back imports its customers again."""
+    now (it was installed again), whether or not it may sync yet, and it is not done while the
+    relay cannot say which one is. The customers are not registered as erased (record_erased):
+    the erasure ends with the uninstall, and a store that comes back imports its customers
+    again."""
     from celerp.connectors import relay_token
     holding = await _store_customers(shop)
     if not holding:
         return set(), True
     try:
-        linked = await relay_token.account_context(SHOPIFY)
-    except (relay_token.RelayUnavailable, relay_token.ConnectRequired, relay_token.StoreSyncRefused,
-            relay_token.ConnectorUpgradeRequired):
+        linked = await relay_token.linked_shopify_store()
+    except (relay_token.RelayUnavailable, relay_token.StoreSyncRefused, relay_token.ConnectorUpgradeRequired):
         return set(), False
-    if linked is not None and shop_key(linked.get("store_handle") or "") == shop_key(shop):
+    if linked is not None and shop_key(linked) == shop_key(shop):
         return set(), True
     erased = {company_id for company_id, customers in holding.items() if await _erase(company_id, customers)}
     return erased, len(erased) == len(holding)
