@@ -45,10 +45,11 @@ from ui.i18n import t
 log = logging.getLogger(__name__)
 
 
-def _members() -> list[tuple[str, Path]]:
-    """(arcname, path) for every backed-up file, in the local export's layout."""
+def _members(cloud_files: Path) -> list[tuple[str, Path]]:
+    """(arcname, path) for every backed-up file, in the local export's layout: the local
+    files and *cloud_files*, the copy of the attachments kept in cloud storage."""
     from celerp.services.backup_export import archive_members, restore_roots
-    return archive_members(restore_roots().values())
+    return archive_members([*restore_roots().values(), cloud_files])
 
 
 def _hash_file(path: Path) -> tuple[str, int]:
@@ -137,6 +138,7 @@ async def run_snapshot(label: str | None = None) -> BackupResult:
 
     try:
         from celerp.services import backup_export
+        from celerp.services.attachments import copy_cloud_files
         from celerp.services.backup_state import writes_paused
 
         key = _parse_key(settings.backup_encryption_key)
@@ -151,6 +153,10 @@ async def run_snapshot(label: str | None = None) -> BackupResult:
                 uploaded += sizes[h]
 
         with disk_full_as_error(), tempfile.TemporaryDirectory() as work:
+            # Attachments kept in cloud storage are copied while people work, then the few
+            # added meanwhile once writes are paused.
+            cloud_files = Path(work) / "attachments"
+            await copy_cloud_files(cloud_files)
             # Pause writes for the clean point; blocking work runs off the event loop so
             # reads stay served throughout.
             with writes_paused():
@@ -158,14 +164,16 @@ async def run_snapshot(label: str | None = None) -> BackupResult:
                 dump = Path(work) / "database.dump"
                 await asyncio.to_thread(dump_database, settings.database_url, dump)
                 db_hash, _ = await asyncio.to_thread(_hash_file, dump)
+                cloud_url = await copy_cloud_files(cloud_files)
                 files = []  # manifest entries
                 by_hash: dict[str, Path] = {db_hash: dump}
-                for arcname, path in _members():
+                for arcname, path in _members(cloud_files):
                     fhash, size = await asyncio.to_thread(_hash_file, path)
                     files.append({"path": arcname, "hash": fhash, "size": size})
                     by_hash.setdefault(fhash, path)
 
-                manifest = {"meta": await backup_export.archive_meta(), "db_dump": db_hash, "files": files}
+                meta = {**await backup_export.archive_meta(), "cloud_attachments_url": cloud_url}
+                manifest = {"meta": meta, "db_dump": db_hash, "files": files}
                 manifest_path = Path(work) / "manifest.json"
                 manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
                 manifest_hash, _ = _hash_file(manifest_path)

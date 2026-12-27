@@ -66,6 +66,9 @@ class ImportMeta:
     # backups (pre-2026-06-04). Used by the install pass to surface
     # missing modules to the user before they reach a broken dashboard.
     enabled_modules: list[str] = field(default_factory=list)
+    # The start of the URLs recorded for attachments that were kept in cloud storage and
+    # are among the backup's files; None when there were none.
+    cloud_attachments_url: str | None = None
 
 
 def _pg_major(version_text: str | None) -> int | None:
@@ -138,6 +141,7 @@ def validate_archive(path: Path) -> ImportMeta:
         pg_version=meta_data.get("pg_version", "unknown"),
         created_at=meta_data.get("created_at", "unknown"),
         enabled_modules=modules,
+        cloud_attachments_url=meta_data.get("cloud_attachments_url"),
     )
 
     # PostgreSQL forward-compatibility: pg_restore cannot read a backup made by a NEWER
@@ -955,6 +959,35 @@ def _keep_for_retry(prepared: PreparedRecovery) -> Path:
     return kept
 
 
+async def _use_restored_attachments(session, cloud_url: str) -> None:
+    """Point every record of an attachment that was kept in cloud storage at the file the
+    backup restores into the local folder: the storage may be gone, or belong to another
+    computer's settings. *cloud_url* is the start of the recorded URLs. A stop part way
+    repeats the whole recovery."""
+    import sqlalchemy as sa
+
+    from celerp.services.attachments import LOCAL_URL_PREFIX
+
+    columns = (await session.execute(sa.text(
+        "SELECT c.table_name, c.column_name, c.data_type FROM information_schema.columns c "
+        "JOIN information_schema.tables t USING (table_schema, table_name) "
+        "WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE' "
+        "AND c.is_generated = 'NEVER' "
+        "AND c.data_type IN ('json', 'jsonb', 'text', 'character varying')"))).all()
+    quote = session.get_bind().dialect.identifier_preparer.quote
+    for table, column, kind in columns:
+        name = quote(column)
+        holding = f"WHERE strpos(CAST({name} AS text), :cloud) > 0"
+        if not await session.scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {quote(table)} {holding})"),
+                                    {"cloud": cloud_url}):
+            continue
+        await session.execute(
+            sa.text(f"UPDATE {quote(table)} SET {name} = CAST(replace(CAST({name} AS text), :cloud, :local) AS {kind}) "
+                    f"{holding}"),
+            {"cloud": cloud_url, "local": LOCAL_URL_PREFIX})
+        await session.commit()  # rows of one table are held at a time
+
+
 async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], bool]:
     """Replace the database, file roots and enabled modules with *prepared*'s.
 
@@ -980,6 +1013,8 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     await _reconcile_schema()
     async with get_session_ctx() as session:
         await _clear_restored_connector_state(session)
+        if prepared.meta.cloud_attachments_url:
+            await _use_restored_attachments(session, prepared.meta.cloud_attachments_url)
         # The restored companies take online payments again, closings from before the
         # restore can no longer finish, companies it did not bring back stay closed, and
         # every payment it ever recorded is delivered again.

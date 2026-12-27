@@ -935,6 +935,39 @@ async def test_streamed_export_round_trips_through_recovery(tmp_path, monkeypatc
     assert attachment.read_bytes() == body
 
 
+async def test_attachments_kept_in_s3_open_after_a_restore_without_that_storage(
+        tmp_path, monkeypatch, code_config, real_engine):
+    """A backup made where attachments are kept in S3 storage is restored on a computer that
+    has no such storage: the records lead to the restored files, and nothing else changes."""
+    from sqlalchemy import text
+
+    from celerp.services import attachments, backup_export, backup_import
+    _set_enabled(["celerp-inventory"])
+    rec = _Recovery(tmp_path, monkeypatch, real_database=True)
+    cloud = "https://s3.example.test/files/attachments/"
+    cid = await company(real_engine, await owner(real_engine), "Alpha Trading", "alpha")
+    settings = {"logo": f"{cloud}{cid}/scan.pdf", "site": "https://s3.example.test/other/scan.pdf", "note": "50% 'ok'"}
+    async with real_engine.begin() as conn:
+        await conn.execute(text("UPDATE companies SET settings = CAST(:s AS json)"), {"s": json.dumps(settings)})
+    stored = rec.data / "static" / "attachments" / str(cid) / "scan.pdf"
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(b"PDF-BYTES")
+    meta = {**await backup_export.archive_meta(), "cloud_attachments_url": cloud}
+    monkeypatch.setattr(backup_export, "archive_meta", AsyncMock(return_value=meta))
+    source = await backup_export.export_full()
+    try:
+        stored.unlink()
+        result = await backup_import.run_recovery(source)
+    finally:
+        source.unlink(missing_ok=True)
+
+    assert result.ok is True, result.error
+    async with real_engine.connect() as conn:
+        restored = (await conn.execute(text("SELECT settings FROM companies"))).scalar_one()
+    assert {k: restored[k] for k in ("site", "note")} == {k: settings[k] for k in ("site", "note")}
+    assert await attachments.read_company_file(cid, restored["logo"], 100) == b"PDF-BYTES"
+
+
 async def _recovery_of_a_real_dump(tmp_path, monkeypatch, real_engine, history: str | None):
     """System Recovery of a real dump taken while the database's migration history is
     `history` (None: no history, as a database built without migrations has), before a

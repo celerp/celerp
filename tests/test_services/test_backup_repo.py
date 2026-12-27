@@ -17,6 +17,8 @@ Covers:
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
 import json
 import os
 import secrets
@@ -193,6 +195,76 @@ async def test_snapshot_round_trip_brings_every_file_back(fake_repo, monkeypatch
     assert prepared.meta.created_at == "2026-06-25T00:00:00Z"
     assert (prepared.root / "database.dump").read_bytes() == b"PGDUMP-CUSTOM-FORMAT"
     assert (prepared.root / "files" / "attachments" / "a" / "doc.pdf").read_bytes() == b"PDF-BYTES"
+
+
+class _Bucket:
+    """S3 storage holding *objects*, listed a page of one at a time."""
+
+    def __init__(self, monkeypatch, objects: dict[str, bytes]):
+        from celerp.services import attachments
+        self.objects, self.read, self.on_list = dict(objects), [], lambda: None
+        monkeypatch.setattr(attachments, "s3_client", lambda *_: contextlib.nullcontext(self))
+        monkeypatch.setattr(attachments, "_backend",
+                            attachments.S3Backend("https://s3.example.test", "files", "k", "s"))
+
+    async def list_objects_v2(self, Bucket, Prefix, ContinuationToken="0"):
+        self.on_list()
+        keys, at = sorted(k for k in self.objects if k.startswith(Prefix)), int(ContinuationToken)
+        return {"Contents": [{"Key": k} for k in keys[at:at + 1]], "IsTruncated": at + 1 < len(keys),
+                "NextContinuationToken": str(at + 1)}
+
+    async def get_object(self, Bucket, Key):
+        self.read.append(Key)
+        stream = io.BytesIO(self.objects[Key])
+
+        class _Body:
+            async def read(self, n):
+                return stream.read(n)
+
+        return {"Body": contextlib.nullcontext(_Body())}
+
+
+@pytest.mark.asyncio
+async def test_attachments_kept_in_s3_are_in_the_backup(fake_repo, monkeypatch):
+    """Files in S3 storage are backed up with the local ones, one added while the others
+    are copied too, each read once and none that is already on this computer."""
+    from celerp.services.backup_state import is_active
+
+    store, snapshots, _, att = fake_repo
+    (att / "a").mkdir()
+    (att / "a" / "old.pdf").write_bytes(b"LOCAL")
+    bucket = _Bucket(monkeypatch, {"attachments/a/old.pdf": b"LOCAL", "attachments/a/one.pdf": b"ONE",
+                                   "attachments/b/two.pdf": b"TWO", "other/notes.txt": b"NOT OURS"})
+
+    def _added_meanwhile():
+        if is_active():
+            bucket.objects["attachments/b/three.pdf"] = b"THREE"
+
+    bucket.on_list = _added_meanwhile
+    result = await backup_repo.run_snapshot()
+
+    assert result.ok, result.error
+    manifest = json.loads(store[snapshots[0]["manifest_hash"]])
+    assert {f["path"]: store[f["hash"]] for f in manifest["files"]} == {
+        "attachments/a/old.pdf": b"LOCAL", "attachments/a/one.pdf": b"ONE",
+        "attachments/b/two.pdf": b"TWO", "attachments/b/three.pdf": b"THREE"}
+    assert manifest["meta"]["cloud_attachments_url"] == "https://s3.example.test/files/attachments/"
+    assert sorted(bucket.read) == ["attachments/a/one.pdf", "attachments/b/three.pdf", "attachments/b/two.pdf"]
+
+
+@pytest.mark.asyncio
+async def test_a_backup_that_cannot_read_the_s3_attachments_is_not_reported_as_made(fake_repo, monkeypatch):
+    _, snapshots, _, _ = fake_repo
+    bucket = _Bucket(monkeypatch, {"attachments/a/one.pdf": b"ONE"})
+
+    def _unreachable():
+        raise OSError("storage unavailable")
+
+    bucket.on_list = _unreachable
+    result = await backup_repo.run_snapshot()
+
+    assert result.ok is False and "S3 storage" in result.error
+    assert snapshots == []
 
 
 @pytest.mark.asyncio
