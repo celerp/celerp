@@ -217,3 +217,20 @@ def test_contact_snapshot_address_precedence():
         {"address_type": "billing", "line1": "1 Main St", "city": "Springfield", "is_default": True},
     ]}
     assert "1 Main St" in contact_snapshot(structured, {}, date(2026, 1, 1))["contact_billing_address"]
+
+
+@pytest.mark.asyncio
+async def test_a_field_is_saved_against_the_version_the_page_loaded(ui_client):
+    """Red statement: picking a transfer's To gave the page the newest version, so its next line
+    save overwrote lines another person had changed since."""
+    ui_client.cookies.update(_authed())
+    with (
+        patch("ui.api_client.get_company", new=_company()),
+        patch("ui.api_client.get_list", new=AsyncMock(return_value=_list("transfer"))),
+        patch("ui.api_client.get_locations", new=AsyncMock(return_value={"items": [{"id": "loc-2", "name": "There"}]})),
+        patch("ui.api_client.patch_list", new=AsyncMock(return_value={"version": 11})) as mock_patch,
+    ):
+        editor = (await ui_client.get("/lists/list:Q-1/field/to_location_id/edit")).text
+        await ui_client.patch("/lists/list:Q-1/field/to_location_id", data={"value": "loc-2", "expected_version": "10"})
+    assert """_celerpPatchListField(this,"/lists/list:Q-1/field/to_location_id",true)""" in editor
+    assert mock_patch.await_args.kwargs == {"expected_version": 10}

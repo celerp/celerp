@@ -5632,8 +5632,8 @@ def setup_routes(app):
         elif field == "to_location_id":
             input_el = Div(searchable_select(
                 "value", _location_options((await api.get_locations(token)).get("items", [])), value=value,
-                placeholder=t("documents.search_location"), autofocus=True, hx_patch=patch_url,
-                hx_target="closest .editable-cell", hx_swap="outerHTML", hx_trigger="change"), onkeydown=esc_js)
+                placeholder=t("documents.search_location"), autofocus=True,
+                onchange=call("_celerpPatchListField", THIS, patch_url, True)), onkeydown=esc_js)
         elif field == "status":
             # Status is lifecycle-driven (finalize / terminal actions), not freely set; this branch
             # only survives for any legacy cell that still mounts it. Offer the uniform spine.
@@ -5693,7 +5693,7 @@ def setup_routes(app):
             # Customer details and repriced lines change together - re-render the page.
             return _R("", status_code=204, headers={"HX-Redirect": f"/lists/{entity_id}"})
         try:
-            result = await api.patch_list(token, entity_id, {field: value})
+            result = await api.patch_list(token, entity_id, {field: value}, expected_version=_form_version(form))
             lst = await api.get_list(token, entity_id)
         except APIError as e:
             return _action_error(e)
