@@ -61,6 +61,9 @@ class _Stubs:
         self.restart_system = AsyncMock(return_value={})
         # The first person to set up Celerp is its installation owner.
         self.installation_owner = AsyncMock(return_value=True)
+        self.localization_preview = AsyncMock(return_value={"fingerprint": "f1", "diff": {}})
+        self.localization_confirm = AsyncMock(return_value={"operation_id": "op1"})
+        self.localization_undo = AsyncMock(return_value={"kept": []})
         self.get_company = AsyncMock(return_value=company or {"id": "c1", "settings": {}})
         self.migration_sources = AsyncMock(return_value=_SOURCES if sources is None else sources)
         if isinstance(sources, Exception):
@@ -79,6 +82,9 @@ class _Stubs:
             ("ui.api_client.set_business_type", self.set_business_type),
             ("ui.api_client.restart_system", self.restart_system),
             ("ui.api_client.installation_owner", self.installation_owner),
+            ("ui.api_client.localization_preview", self.localization_preview),
+            ("ui.api_client.localization_confirm", self.localization_confirm),
+            ("ui.api_client.localization_undo", self.localization_undo),
             ("ui.api_client.get_company", self.get_company),
             ("ui.api_client.migration_sources", self.migration_sources),
         ):
@@ -265,6 +271,32 @@ async def test_retry_page_with_type_already_set_redirects_and_applies_nothing(ui
     assert posted.status_code == 302 and posted.headers["location"] == "/dashboard"
     s.set_business_type.assert_not_awaited()
     s.patch_company.assert_not_awaited()
+
+
+_CUT_OFF = {"id": "c1", "currency": "INR", "settings": {
+    "vertical": "blank", "country": "IN", "enabled_modules": ["celerp-inventory", "celerp-docs"],
+    "localization": {"country": "IN", "operation_id": "op-in"}}}
+
+
+def _listed(names):
+    return patch("ui.routes.setup.listed_modules", return_value=names)
+
+
+@pytest.mark.asyncio
+async def test_retry_page_stays_open_until_every_chosen_module_is_on_the_list(ui_client):
+    """A business type is stored, but its modules never reached the list the next start loads."""
+    ui_client.cookies.update(_authed())
+    with _Stubs(company=_CUT_OFF, business_type_result={"restart_required": True}) as s:
+        with _listed(["celerp-inventory"]):
+            page = await ui_client.get("/setup/company?failed=1")
+            posted = await ui_client.post("/setup/company", data={"vertical": "blank", "currency": "INR",
+                                                                  "country": "IN"})
+        with _listed(["celerp-docs", "celerp-inventory", "celerp-labels"]):
+            finished = await ui_client.get("/setup/company?failed=1")
+    assert page.status_code == 200 and "could not be finished" in page.text
+    s.set_business_type.assert_awaited_once()
+    assert posted.headers["location"] == "/setup/activating"
+    assert finished.headers["location"] == "/dashboard"
 
 
 # ── A2: additional options ───────────────────────────────────────────────────

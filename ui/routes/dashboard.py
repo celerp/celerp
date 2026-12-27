@@ -25,7 +25,7 @@ from ui.components.tax_upgrade import tax_upgrade_links
 from celerp.services.permissions import role_has_permission as _role_has_permission
 from ui.routes.company_backup import SETTINGS as _RESTORE
 from ui.routes.migrations import COMPANY as _MIGRATE
-from ui.routes.setup import has_business_type
+from ui.routes.setup import setup_finished
 from urllib.parse import urlencode as _urlencode
 from ui.components.encode import js_value, raw_html, safe_url
 from decimal import Decimal
@@ -1068,9 +1068,9 @@ async def _getting_started_card(token: str, settings: dict, role: str) -> FT | N
 
 
 def _finish_setup_banner(company: dict, settings: dict, role: str) -> FT | str:
-    """A company left without a business type (setup stopped after the account was
-    made) points the one person who can set it at the retry page, until they close it."""
-    if (has_business_type(company) or settings.get("finish_setup_dismissed")
+    """A company whose setup stopped after the account was made points the one person who
+    can finish it at the retry page, until they close it."""
+    if (setup_finished(company) or settings.get("finish_setup_dismissed")
             or not _role_has_permission(settings, role, "manage_company_lifecycle")):
         return ""
     return Div(Span(icon("info"), cls="info-banner-icon"),

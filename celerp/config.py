@@ -758,10 +758,15 @@ def pinned_modules() -> list[str] | None:
     return [n.strip() for n in pinned.split(",") if n.strip()]
 
 
+def listed_modules() -> list[str]:
+    """The config file's enabled list."""
+    return list(read_config().get("modules", {}).get("enabled") or [])
+
+
 def installation_modules() -> list[str]:
     """The modules this installation loads on its next start."""
     pinned = pinned_modules()
-    return pinned if pinned is not None else list(read_config().get("modules", {}).get("enabled") or [])
+    return pinned if pinned is not None else listed_modules()
 
 
 def replace_enabled_modules(names: list[str]) -> bool:

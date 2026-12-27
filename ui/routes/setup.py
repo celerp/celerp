@@ -6,7 +6,7 @@
 Flow:
     /setup              -> the workspace form (ui/routes/auth.py); one POST creates the
                            owner and company and applies everything below
-    /setup/company      -> the same choices for a company that has no business type yet:
+    /setup/company      -> the same choices for a company whose setup is not finished:
                            a new company, or a first-run setup whose last step failed
     /setup/activating   -> waits for the business type's modules, then opens the dashboard
     /setup/cloud        -> optional cloud offer, reachable by direct link
@@ -29,6 +29,8 @@ from ui.api_client import APIError
 from ui.components.shell import auth_shell, client_scripts, flash, page_title
 from ui.components.currency import currency_options
 from ui.components.table import searchable_select
+from celerp.config import listed_modules
+from celerp.modules.registry import get_enabled
 from celerp.services.business_time import business_timezone
 from celerp.services.currencies import CURRENCY_CODES
 from ui.config import COOKIE_NAME
@@ -130,8 +132,17 @@ async def apply_company_setup(token: str, currency: str, timezone: str, vertical
     return "/setup/activating"
 
 
-def has_business_type(company: dict) -> bool:
-    return bool(company.get("vertical") or (company.get("settings") or {}).get("vertical"))
+def setup_finished(company: dict) -> bool:
+    """The company has a business type, and every module chosen for it is on the list the next
+    start loads: a setup cut off between the two is offered again."""
+    settings = company.get("settings") or {}
+    if not (company.get("vertical") or settings.get("vertical")):
+        return False
+    try:
+        listed = listed_modules()
+    except (OSError, ValueError):
+        return True  # a file that cannot be read now shows nothing missing
+    return get_enabled(settings) <= set(listed)
 
 
 def company_choice_fields(currency: str, vertical: str, country: str) -> list:
@@ -245,8 +256,8 @@ def setup_routes(app):
             company = await api.get_company(token)
         except APIError:
             company = {}
-        # Safe to reopen: a company that already has a business type is set up.
-        if has_business_type(company):
+        # Safe to reopen: a company whose setup finished goes to its dashboard.
+        if setup_finished(company):
             return RedirectResponse("/dashboard", status_code=302)
         error = t("setup.finish_failed") if request.query_params.get("failed") else None
         return _company_page(request, {"currency": company.get("currency") or ""}, error=error)
@@ -260,7 +271,7 @@ def setup_routes(app):
             company = await api.get_company(token)
         except APIError:
             company = {}
-        if has_business_type(company):
+        if setup_finished(company):
             return RedirectResponse("/dashboard", status_code=302)
         form = await request.form()
         # Every failure rerenders from what the user submitted, so no choice is lost.

@@ -485,6 +485,13 @@ async def _serve(_app: FastAPI, held):
                     await enable_starter_modules(_starter_sess)
             except Exception:
                 logging.getLogger(__name__).exception("Enabling the starter modules failed (non-fatal)")
+            # The list then takes in any module a company chose that it lacks.
+            try:
+                from celerp.modules.registry import reconcile_load_set
+                async with _StarterSession() as _load_set_sess:
+                    await reconcile_load_set(_load_set_sess)
+            except Exception:
+                logging.getLogger(__name__).exception("Reconciling the module list failed (non-fatal)")
             # Fetch the free verdict of every installed celerp- module that has
             # none, in the background while online, so it loads later without
             # the relay.

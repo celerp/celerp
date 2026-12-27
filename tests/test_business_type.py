@@ -493,6 +493,34 @@ async def test_retry_after_failed_db_step_still_requires_restart(client, monkeyp
     assert (await _settings(client, h))["vertical"] == "gemstones"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recovery", ["next-start", "retry"])
+async def test_a_module_list_not_saved_after_the_choice_committed_is_put_right(client, session, monkeypatch, recovery):
+    """The company's choices commit and then the config file cannot be written (disk full). The
+    next start loads every module the company chose, and so does submitting setup again. A module
+    already on the list stays."""
+    from celerp.config import replace_enabled_modules
+    from celerp.modules.registry import reconcile_load_set
+
+    monkeypatch.setenv("MODULE_DIR", _DEFAULT_MODULES)
+    monkeypatch.delenv("ENABLED_MODULES", raising=False)
+    h = await _owner(client)
+    replace_enabled_modules(["celerp-labels"])
+    with patch("celerp.config.replace_enabled_modules", side_effect=OSError(28, "No space left on device")):
+        with pytest.raises(OSError):
+            await _set(client, h, "gemstones")
+    chosen = set((await _settings(client, h))["enabled_modules"])
+    listed = lambda: set(read_config()["modules"]["enabled"])
+    assert "celerp-docs" in chosen and "celerp-docs" not in listed()
+
+    if recovery == "next-start":
+        await reconcile_load_set(session)
+        assert "celerp-labels" in listed()
+    else:
+        assert (await _set(client, h, "gemstones")).json()["restart_required"] is True
+    assert chosen <= listed()
+
+
 # Turned off for one company, a module still runs for another; the first company's records keep
 # their meaning, so its units check still counts them. Documents is turned off with every module
 # that needs it.
