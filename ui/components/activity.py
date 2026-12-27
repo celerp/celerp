@@ -370,9 +370,9 @@ def _price_name(price_type: str) -> str:
 
 def _event_change(data: dict, event_type: str, currency: str | None = None) -> tuple[str, str, str | None, str] | None:
     """(field key, field label, old value, new value) of an event that changes one field by its
-    own kind: a move, a status or a price. The old value is "" when there was none and None when
+    own kind: a move, a status, a quantity or a price. The old value is "" when there was none and None when
     the entry does not say; the new value is "" for a price change naming none.
-    The whole is None for any other event, or a move or status naming no new value."""
+    The whole is None for any other event, or a move, status or quantity naming no new value."""
     if event_type == "item.transferred":
         to = data.get("to_location_name") or data.get("to_location_id") or data.get("location_name") or data.get("location_id")
         frm = data.get("from_location_name") or data.get("from_location_id")
@@ -381,6 +381,9 @@ def _event_change(data: dict, event_type: str, currency: str | None = None) -> t
         old = data.get("old_status")
         return ("status", _field_name("status"), display_enum(old, "item_status") if old else None,
                 display_enum(data["new_status"], "item_status"))
+    if event_type in ("item.quantity.adjusted", "item.quantity_adjusted"):
+        old, new = data.get("prior_qty"), data.get("new_qty", data.get("quantity"))
+        return None if new is None else ("quantity", _field_name("quantity"), None if old is None else fmt_qty(old), fmt_qty(new))
     if event_type == "item.pricing.set":
         key, old, new = data.get("price_type", ""), data.get("old_price"), data.get("new_price")
         # An entry without old_price was recorded before the replaced value was kept.
@@ -406,14 +409,10 @@ def detail_from_entry(data: dict, event_type: str, currency: str | None = None,
             return summary
         # fields_changed was present but all entries were noise (empty→empty etc.)
         # Fall through to event-type-specific detail - no generic "Updated" fallback.
-    if event_type in ("item.quantity.adjusted", "item.quantity_adjusted"):
-        new_qty = data.get("new_qty")
-        if new_qty is None:
-            new_qty = data.get("quantity")
-        if new_qty is not None:
-            return t("activity.qty_to", qty=fmt_qty(new_qty))
     if change := _event_change(data, event_type, currency):
         key, label, old, new = change
+        if key == "quantity":
+            return t("activity.qty_to", qty=new)
         if key in ("location_id", "status"):
             return f"{old} → {new}" if old else f"→ {new}"
         if not new:

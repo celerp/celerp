@@ -312,7 +312,7 @@ PINNED = {
     "celerp/services/journal_accounts.py": "814e922109c6a9aa",
     "celerp/services/journal_reversals.py": "4fd4a2bdd17556dd",
     "celerp/services/landed_cost.py": "3ee71f2126c71922",
-    "celerp/services/ledger_display.py": "d60f16fb87ff84cf",
+    "celerp/services/ledger_display.py": "0aab28eae70b6ab6",
     "celerp/services/ledger_rows.py": "ceb30ff176001f9d",
     "celerp/services/ledger_sources.py": "3eadd4c12f95a3ee",
     "celerp/services/line_measures.py": "f2ca0fd4d5331e2f",

@@ -51,6 +51,22 @@ async def test_status_and_location_changes_show_field_old_and_new(client):
 
 
 @pytest.mark.asyncio
+async def test_a_counted_quantity_shows_old_and_new_and_is_found_by_field(client):
+    h, vault, _shop, item = await _setup(client)
+    lst = (await client.post("/lists", json={"list_type": "audit", "location_id": vault, "line_items": [
+        {"item_id": item, "name": "Rice", "sku": "HR-1", "quantity": 5, "counted_qty": 3}]}, headers=h)).json()["id"]
+    for step in ("finalize", "adjust"):
+        r = await client.post(f"/lists/{lst}/{step}", json={}, headers=h)
+        assert r.status_code == 200, r.text
+    assert (await client.post(f"/items/{item}/adjust", json={"new_qty": 2}, headers=h)).status_code == 200
+    rows = history_rows(await _history(client, h, item))
+    # An adjustment that did not record the quantity it replaced says so instead of guessing it.
+    assert sorted(_change(rows, "Quantity")) == [("--", "2"), ("5", "3")]
+    assert "quantity" in (await client.get("/ledger/facets", params={"entity_id": item}, headers=h)).json()["fields"]
+    assert {e["event_type"] for e in await _history(client, h, item, field="quantity")} == {"item.quantity.adjusted"}
+
+
+@pytest.mark.asyncio
 async def test_a_received_transfer_names_its_locations_everywhere(client):
     h, _vault, shop, item = await _setup(client)
     lst = (await client.post("/lists", json={"list_type": "transfer", "to_location_id": shop, "line_items": [

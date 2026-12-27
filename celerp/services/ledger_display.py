@@ -160,7 +160,7 @@ async def actor_choices(makers, session) -> list[dict]:
 
 
 # The field an event changes by its own kind, where its data lists no changed fields.
-EVENT_FIELDS = {"item.status.set": "status", "item.transferred": "location_id"}
+EVENT_FIELDS = {"item.status.set": "status", "item.transferred": "location_id", "item.quantity.adjusted": "quantity"}
 
 
 def map_location_ids(value, name, key: str = ""):
