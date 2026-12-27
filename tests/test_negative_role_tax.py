@@ -417,7 +417,9 @@ async def test_a_contact_whose_prices_take_the_tax_below_zero_is_refused_when_cr
     auth = await company(session, "USD")
     ids = await _codes(client, auth, "sales")
     buyer = await contact(client, auth, "Buyer", "customer")
-    body = {**_body("invoice", await _priced_lines(client, auth, ids, net), "USD"), "contact_id": buyer}
+    lines = await _priced_lines(client, auth, ids, net)
+    del lines[0]["unit_price"]  # a price typed on the line would be kept
+    body = {**_body("invoice", lines, "USD"), "contact_id": buyer}
     r = await client.post("/docs", headers=auth["headers"], json=body)
     if net == "below":
         _refused(r)
