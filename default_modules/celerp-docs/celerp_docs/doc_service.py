@@ -323,7 +323,7 @@ def _invoice_for_push(entity_id: str, state: dict) -> dict:
         "ref_id": state.get("ref_id") or state.get("doc_number"),
         "line_items": state.get("line_items") or [],
         "total": state.get("total"),
-        "currency": state.get("currency"),
+        CURRENCY: state.get(CURRENCY),
         "customer_name": state.get("customer_name"),
         "customer_external_id": state.get("customer_external_id"),
         "issued": (state.get("status") or "draft") not in UNISSUED_STATUSES,

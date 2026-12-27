@@ -230,6 +230,8 @@ _BOOKED_READERS = {
     ("celerp/services/fulfill.py", "returned_cost"): "a lot's relief over the units that come back",
     ("celerp/services/lot_origin.py", "_value_by_fund"): "a bill's landed cost on a lot moved to another stock account, over the funds recorded to hold it there",
     ("celerp/services/landed_cost.py", "landed_received"): "what is left of a bill's charge over a receipt's parcels",
+    ("celerp/services/line_taxes.py", "discounted_line_amounts"): "a document's lines less its header discount, by what each line charges",
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "_quickbooks_lines_net_of_tax"): "a QuickBooks invoice's total without its tax, over the lines and discount whose prices hold it",
     (_DOCS, "return_consignment_items"): "a bill line's charge over its units sent back to the supplier",
     (_INV, "restated_return"): "a lot's cost corrections over the goods going back to the supplier, shrinkage booked the other way",
     (_DOCS, "_freight_since_receipt"): "a bill's landed cost sent back, off the other lots of the lineage by what each holds",

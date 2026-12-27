@@ -43,7 +43,7 @@ from celerp.connectors.base import (
 )
 import celerp.connectors.upsert as _upsert
 from celerp.modules.boundary import needs_modules
-from celerp.services.money import document_line_amount, to_decimal, to_float
+from celerp.services.money import CURRENCY, document_line_amount, to_decimal, to_float
 
 if TYPE_CHECKING:
     from celerp.connectors.outbound_queue import OutboundOperation
@@ -82,7 +82,7 @@ def _invoice_request(inv: dict) -> dict:
                     "Quantity": float(line.get("quantity", 1)),
                     "UnitAmount": to_float(line.get("unit_price", 0)),
                     **({"DiscountRate": to_float(line["discount_pct"])} if line.get("discount_pct") else {}),
-                    "LineAmount": to_float(document_line_amount(line, inv.get("currency")) or 0),
+                    "LineAmount": to_float(document_line_amount(line, inv.get(CURRENCY)) or 0),
                 }
                 for line in (inv.get("line_items") or [])
             ],
