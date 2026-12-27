@@ -106,3 +106,15 @@ async def test_a_figure_no_float_keeps_is_refused_naming_it_as_typed(owner_ui):
         "2026-10-05", bank["chart_account_code"], "99999999999999.99", uuid.uuid4().hex))
     body = html.unescape(page.text)
     assert t("money.err_amount_unstorable", amount="99999999999999.99", digits=MONEY_DIGITS) in body, body
+
+
+@pytest.mark.parametrize("period", [{}, {"date_from": "2026-01-01", "date_to": "2026-12-31"}])
+async def test_a_back_dated_entry_is_on_the_journal_the_save_lands_on(owner_ui, period):
+    """An entry dated before the period on screen, or in an earlier fiscal year with no period
+    chosen, is on the page the save opens, which opens at that entry."""
+    bank = await _bank(owner_ui.api)
+    saved = await owner_ui.post("/accounting/journal/new", data={
+        **_form("2023-02-03", bank["chart_account_code"], "10", uuid.uuid4().hex), **period})
+    assert saved.status_code == 303, saved.text
+    url, anchor = saved.headers["location"].split("#")
+    assert f'id="{anchor}"' in (await owner_ui.get(url)).text

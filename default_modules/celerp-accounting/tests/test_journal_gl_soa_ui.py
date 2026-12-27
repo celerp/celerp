@@ -735,7 +735,7 @@ async def test_je_form_submit_sends_line_fx_only_when_a_currency_is_chosen(ui_cl
         "account_0": "1111", "debit_0": "10", "credit_0": "",
         "account_1": "4100", "debit_1": "", "credit_1": "10",
     }
-    with patch("ui.api_client.create_journal_entry", new=AsyncMock(return_value={})) as m:
+    with patch("ui.api_client.create_journal_entry", new=AsyncMock(return_value={"je_id": "je:manual:x"})) as m:
         await _post(ui_client, "/accounting/journal/new", {
             **base, "currency_0": "USD", "rate_0": "35"})
         entries = m.call_args[0][1]["entries"]
@@ -743,7 +743,7 @@ async def test_je_form_submit_sends_line_fx_only_when_a_currency_is_chosen(ui_cl
         assert "currency" not in entries[1] and "rate" not in entries[1]
         assert "fx" not in m.call_args[0][1]
 
-    with patch("ui.api_client.create_journal_entry", new=AsyncMock(return_value={})) as m:
+    with patch("ui.api_client.create_journal_entry", new=AsyncMock(return_value={"je_id": "je:manual:x"})) as m:
         await _post(ui_client, "/accounting/journal/new", {**base, "idempotency_token": "tok-fx-2"})
         entries = m.call_args[0][1]["entries"]
         assert all("currency" not in e and "rate" not in e for e in entries)
@@ -754,7 +754,7 @@ async def test_je_form_carries_a_different_currency_on_each_line(ui_client):
     """Two currencies in one entry is the case the per-line columns exist for."""
     from unittest.mock import AsyncMock, patch
 
-    with patch("ui.api_client.create_journal_entry", new=AsyncMock(return_value={})) as m:
+    with patch("ui.api_client.create_journal_entry", new=AsyncMock(return_value={"je_id": "je:manual:x"})) as m:
         await _post(ui_client, "/accounting/journal/new", {
             "ts": "2026-03-01", "memo": "m", "idempotency_token": "tok-fx-mixed",
             "account_0": "1111", "debit_0": "100", "credit_0": "",
@@ -772,7 +772,7 @@ async def test_je_form_leaves_a_line_currency_to_the_journal_boundary(ui_client)
     the message an imported journal gets."""
     from unittest.mock import AsyncMock, patch
 
-    with patch("ui.api_client.create_journal_entry", new=AsyncMock(return_value={})) as m:
+    with patch("ui.api_client.create_journal_entry", new=AsyncMock(return_value={"je_id": "je:manual:x"})) as m:
         await _post(ui_client, "/accounting/journal/new", {
             "ts": "2026-03-01", "memo": "m", "idempotency_token": "tok-fx-3",
             "account_0": "1111", "debit_0": "10", "credit_0": "",
@@ -787,7 +787,7 @@ async def test_je_form_leaves_a_line_currency_to_the_journal_boundary(ui_client)
 async def test_je_form_refuses_a_rate_that_is_not_a_number(ui_client):
     from unittest.mock import AsyncMock, patch
 
-    with patch("ui.api_client.create_journal_entry", new=AsyncMock(return_value={})) as m:
+    with patch("ui.api_client.create_journal_entry", new=AsyncMock(return_value={"je_id": "je:manual:x"})) as m:
         r = await _post(ui_client, "/accounting/journal/new", {
             "ts": "2026-03-01", "memo": "m", "idempotency_token": "tok-fx-4",
             "account_0": "1111", "debit_0": "10", "credit_0": "",

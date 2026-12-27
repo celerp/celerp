@@ -33,7 +33,7 @@ from ui.components.report_kit import (
 )
 from ui.components.journal import (
     journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar,
-    journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle,
+    entry_url, journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle,
     FUND_CHANGE_PATH, JOURNAL_TABLE_ID, journal_rows, journal_table, journal_url, journal_void_toast,
 )
 from ui.components.table import (
@@ -319,21 +319,24 @@ def setup_routes(app):
 
         if error is None:
             try:
-                await api.create_journal_entry(token, {
+                posted = await api.create_journal_entry(token, {
                     "ts": ts,
                     "memo": memo,
                     "entries": entries,
                     "idempotency_token": idem_token,
                 })
-                # Land on the journal with the entry guaranteed visible: keep the
-                # filter the user came from, widened to include the posted date.
-                if ts:
+                # Land on the journal at the entry: keep the period the user came
+                # from, widened to include the posted date. With no period the journal
+                # would open on this fiscal year, so it opens on the entry's own date.
+                if ts and not (d_from or d_to):
+                    d_from = d_to = ts
+                elif ts:
                     if d_from and ts < d_from:
                         d_from = ts
                     if d_to and ts > d_to:
                         d_to = ts
                 return RedirectResponse(
-                    journal_url(d_from, d_to),
+                    entry_url(posted["je_id"], d_from, d_to),
                     status_code=303)
             except APIError as e:
                 api.raise_if_signed_out(e)
