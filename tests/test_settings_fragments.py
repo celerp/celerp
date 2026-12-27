@@ -439,6 +439,33 @@ def test_cloud_tab_active_shows_account_view():
     assert "cloud-disconnect" in html
 
 
+def _paid_tab_html(monkeypatch, *, tier="cloud", owner=True, mode="celerp_direct", relay_status="active", entitled=True):
+    from fasthtml.common import to_xml
+    from ui.routes.settings import _cloud_relay_tab
+    monkeypatch.setattr("celerp.gateway.state.get_commercial_mode", lambda: mode)
+    return to_xml(_cloud_relay_tab(
+        relay_status=relay_status, public_url="", tier=tier, token_bound=True,
+        entitlement_known=True, entitled=entitled, is_install_owner=owner))
+
+
+@pytest.mark.parametrize("relay_status", ["inactive", "active", "error"])
+@pytest.mark.parametrize("entitled", [True, False])
+def test_cloud_tab_paid_owner_can_manage_the_subscription(monkeypatch, relay_status, entitled):
+    """Every paid account, past due included, reaches billing from this page."""
+    html = _paid_tab_html(monkeypatch, relay_status=relay_status, entitled=entitled)
+    assert 'href="/settings/billing-portal"' in html
+    assert "Disconnecting does not change your subscription or billing." in html
+
+
+@pytest.mark.parametrize("case", [
+    {"tier": "free", "entitled": False}, {"owner": False}, {"mode": "partner_managed"}])
+def test_cloud_tab_billing_link_only_where_it_works(monkeypatch, case):
+    """No subscription, not the installation owner, or billed through a partner: no link."""
+    html = _paid_tab_html(monkeypatch, **case)
+    assert "cloud-disconnect" in html
+    assert "/settings/billing-portal" not in html
+
+
 @pytest.mark.parametrize("relay_status", ["inactive", "active", "error"])
 def test_cloud_tab_lapsed_paid_always_offers_subscription_recovery(relay_status):
     """Authoritative but non-entitled paid state must never be a Disconnect-only dead end."""

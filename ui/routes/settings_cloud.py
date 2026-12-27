@@ -926,7 +926,8 @@ def setup_routes(app):
         return _cloud_relay_tab(
             relay_status=relay_status, public_url=public_url,
             tier=tier, token_bound=token_bound, entitlement_known=known,
-            entitled=entitled, disconnected=disconnected)
+            entitled=entitled, disconnected=disconnected,
+            is_install_owner=bool(await api.installation_owner(token)))
 
     @app.get("/settings/cloud")
     async def settings_cloud_page(request: Request):
@@ -1016,7 +1017,8 @@ def setup_routes(app):
             parts.append(_cloud_relay_tab(
                 relay_status=relay_status, public_url=public_url, tier=tier,
                 token_bound=token_bound, entitlement_known=entitlement_known,
-                entitled=entitled, disconnected=disconnected))
+                entitled=entitled, disconnected=disconnected,
+                is_install_owner=bool(await _api.installation_owner(token))))
             backup_card = _backup_summary_card(gw_ok=gw_ok and bool(public_url), backup_data=backup_data)
             if backup_card is not None:
                 parts.append(backup_card)

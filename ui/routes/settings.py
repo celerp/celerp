@@ -2128,7 +2128,7 @@ def setup_routes(app):
                 Br(),
                 Span(t("settings.cloud_status_email_usage", email_used=email_used, email_quota=email_quota), cls="settings-hint"),
                 Br(),
-                A(t("settings.manage_subscription"), href="/settings/billing-portal", target="_blank", cls="auth-link"),
+                _manage_subscription_link(),
                 cls="cloud-status-connected",
             )
         return _cloud_relay_unconnected(iid)
@@ -4498,11 +4498,16 @@ def _tos_acceptance_card(required_version: str) -> FT:
     )
 
 
+def _manage_subscription_link() -> FT:
+    return A(t("settings.manage_subscription"), href="/settings/billing-portal", target="_blank", cls="auth-link")
+
+
 def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = None,
                       tier: str | None = None, token_bound: bool = False,
                       entitlement_known: bool = False,
                       entitled: bool | None = None,
-                      disconnected: bool = False) -> FT:
+                      disconnected: bool = False,
+                      is_install_owner: bool = False) -> FT:
     """Celerp Connect settings tab.
 
     relay_status: caller-supplied (cross-process split); falls back to local get_client().
@@ -4516,9 +4521,11 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
     On an inactive transport it counts as account-bound only together with an
     authoritative entitlement; credential presence alone is not authentication
     proof. A known Free account intentionally remains inactive without a tunnel.
+    is_install_owner: a confirmed installation owner; only they can open billing.
     """
     from celerp.config import settings as _cfg, ensure_instance_id
     from celerp.gateway.client import get_client
+    from celerp.gateway.state import get_commercial_mode
     gw = get_client()
 
     if disconnected:
@@ -4544,6 +4551,10 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
             hx_disabled_elt="this",
             hx_sync="#cloud-relay-tab:drop",
         ),
+        P(t("settings.disconnect_keeps_billing"), cls="settings-hint") if tier != "free" else "",
+        _manage_subscription_link()
+        if is_install_owner and tier != "free" and get_commercial_mode() == "celerp_direct"
+        else "",
         cls="settings-section-offset",
     )
 
