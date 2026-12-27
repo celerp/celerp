@@ -189,7 +189,7 @@ async def list_contacts(
     return {"items": items, "total": await count_contacts(session, company_id, q, **filters)}
 
 
-@router.get("/contacts/shopify-privacy-export", dependencies=[require_permission("view_contacts"), require_permission("import_export_data")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": SHOPIFY_EXPORT_PAGE}, summary="Download what this company holds for a Shopify customer who asked the store for their data.")
+@router.get("/contacts/shopify-privacy-export", dependencies=[require_permission("view_contacts"), require_permission("import_export_data"), require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": SHOPIFY_EXPORT_PAGE}, summary="Download what this company holds for a Shopify customer who asked the store for their data.")
 async def shopify_privacy_export(
     company_id: str = Depends(get_current_company_id),
     customer: list[str] = Query(default=[], description="A customer the Shopify data request names, by Shopify customer id or email; repeat for each."),

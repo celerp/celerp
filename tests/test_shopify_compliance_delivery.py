@@ -10,6 +10,7 @@ Each delivery is acknowledged once handled.
 These run on the real database, through the app's own sessions."""
 from __future__ import annotations
 
+import json
 import uuid
 
 import pytest
@@ -333,6 +334,29 @@ async def test_a_data_request_is_a_download_of_what_is_held_and_its_notice_names
     # A second request for the same customer is a notice of its own.
     await _deliver("customers/data_request", {"customer": {"id": 7001}, "data_request": {"id": 9004}})
     assert len(await _requests(real_engine, store_owner.cid)) == 2
+
+
+async def test_privacy_export_needs_view_documents(store_owner, real_engine):
+    """The download holds the orders the request names, so a manager from whom viewing
+    documents was taken away is refused it; the same manager with it gets the file."""
+    from company_backup_support import member, owner, token
+
+    user = await owner(real_engine, email="privacy-manager@example.com", name="Manager")
+    await member(real_engine, user, uuid.UUID(store_owner.cid), "manager")
+    headers = {"Authorization": f"Bearer {await token(real_engine, user, store_owner.cid, 'manager')}"}
+
+    async def _status(grants: dict) -> int:
+        async with maker(real_engine)() as s:
+            await s.execute(sa.text("UPDATE companies SET settings = (settings::jsonb || jsonb_build_object("
+                                    "'role_grants', CAST(:g AS jsonb)))::json WHERE id = :c"),
+                            {"g": json.dumps(grants), "c": store_owner.cid})
+            await s.commit()
+        r = await store_owner.api.get("/crm/contacts/shopify-privacy-export",
+                                      params={"customer": "7001", "order": "5001"}, headers=headers)
+        return r.status_code
+
+    assert await _status({}) == 200
+    assert await _status({"view_documents": ["admin", "owner"]}) == 403
 
 
 async def test_data_request_naming_an_imported_order_notifies_its_company(store_owner, real_engine):
