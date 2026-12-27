@@ -157,6 +157,17 @@ async def test_add_an_opening_asset_by_hand(owner_ui):
     assert t("fixed_assets.movement.opening") in page.text and t("fixed_assets.origin.opening") in page.text
 
 
+async def test_an_opening_review_shows_what_was_already_written_off(owner_ui):
+    await _demo(owner_ui)
+    await _start(owner_ui)
+    vehicles = next(c for c in (await owner_ui.api.get(f"{API}/classes")).json()["items"] if c["name"] == "Vehicles")
+    review = (await _review(owner_ui, "add-asset", {
+        "kind": "opening", "name": "Forklift", "class_id": vehicles["id"], "available_date": "2020-01-01",
+        "cost": "10000", "accumulated_depreciation": "3000", "accumulated_impairment": "500"})).text
+    for label, amount in (("accumulated_depreciation", "3,000.00"), ("accumulated_impairment", "500.00")):
+        assert re.search(rf">{t(f'fixed_assets.{label}')}</th>\s*<td[^>]*>[^<]*{amount}", review), review
+
+
 async def test_a_review_whose_figures_changed_is_refused_on_confirm(owner_ui):
     await _demo(owner_ui)
     await _start(owner_ui)
@@ -338,11 +349,15 @@ async def test_forms_open_on_the_companys_today_not_the_servers(owner_ui):
 async def test_runs_page_reviews_posts_and_reverses_a_run(owner_ui):
     await _demo(owner_ui)
     await owner_ui.post("/fixed-assets/start")
-    empty = await owner_ui.get("/fixed-assets/runs")
-    assert empty.status_code == 200 and t("fixed_assets.runs_empty") in empty.text
-    assert "fixed_assets." not in empty.text, "every label on the page reads as words"
+    unset = await owner_ui.get("/fixed-assets/runs")
+    assert unset.status_code == 200 and 'id="fa-first-period"' in unset.text
+    assert 'name="back" value="/fixed-assets/runs"' in unset.text, "confirming the month comes back here"
+    assert 'name="month"' not in unset.text and t("fixed_assets.runs_empty") not in unset.text, "no month can be run yet"
 
     await _managed_car(owner_ui)
+    empty = await owner_ui.get("/fixed-assets/runs")
+    assert 'name="month"' in empty.text and t("fixed_assets.runs_empty") in empty.text
+    assert "fixed_assets." not in empty.text, "every label on the page reads as words"
     review = await owner_ui.post("/fixed-assets/op/run/review",
                                  data={"month": "2026-09", "idempotency_key": str(uuid.uuid4())})
     assert "2026-08" in review.text and "2026-09" in review.text and "6400" in review.text

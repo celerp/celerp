@@ -475,6 +475,8 @@ def _preview(action: str, result: dict, currency: str) -> FT:
     if registers := result.get("registers"):
         parts.append(_detail_table([(t("fixed_assets.class"), registers["class"]),
                                     (t("fixed_assets.available_date"), registers["available_date"]),
+                                    *[(t(f"fixed_assets.{k}"), _money_td(registers[k], currency))
+                                      for k in OPENING_AMOUNTS if k in registers],
                                     *_policy_rows(registers["policy"])]))
     if result.get("classification"):
         parts += _correction_preview(result, currency)
@@ -1858,10 +1860,6 @@ def _last_year(setup: dict) -> int:
     return date.fromisoformat(setup["today"]).year - 1
 
 
-def _last_month(today: date) -> str:
-    return f"{today.year - 1}-12" if today.month == 1 else f"{today.year}-{today.month - 1:02d}"
-
-
 def _runs_table(items: list[dict], currency: str) -> FT:
     rows = [Tr(Td(A(r["month"], href=f"/fixed-assets/runs/{r['month']}")),
                Td(t(f"fixed_assets.run_status.{r['status']}")), _money_td(r.get("total"), currency)) for r in items]
@@ -1883,23 +1881,21 @@ def _class_select(classes: list[dict], value: str = "") -> FT:
 
 
 def _asset_fields(kind: str, classes: list[dict], chart: list[dict], *, with_name: bool = True) -> list[FT]:
-    """The fields of one kind. A field other kinds share is kept, with what is typed in it, when
-    :func:`_kind_tabs` changes the kind."""
-    def shared(name: str, label: str, control: FT) -> FT:
-        return _field(label, control, id=f"fa-field-{name}", hx_preserve="true")
+    """The fields of one kind. A shared field is kept, with what is typed in it, when
+    :func:`_kind_tabs` changes the kind; a kind that does not use it (``shown`` False) holds it out of sight."""
+    def shared(name: str, label: str, control: FT, shown: bool = True) -> FT:
+        field = _field(label, control, id=f"fa-field-{name}", hx_preserve="true")
+        return field if shown else Div(field, hidden=True)
 
     fields = []
     if with_name:
         fields.append(shared("name", t("fixed_assets.name"), _input("name", required=True)))
     fields.append(shared("class", t("fixed_assets.class"), _class_select(classes)))
-    if kind != "physical":
-        fields += [shared("date", t("fixed_assets.available_date"), _input("available_date", type_="date")),
-                   shared("cost", t("fixed_assets.cost"), _input("cost", type_="number", step="any", min="0"))]
-    if kind == "opening":
-        fields += [_field(t("fixed_assets.accumulated_depreciation"),
-                          _input("accumulated_depreciation", "0", type_="number", step="any", min="0")),
-                   _field(t("fixed_assets.accumulated_impairment"),
-                          _input("accumulated_impairment", "0", type_="number", step="any", min="0"))]
+    financial, opening = kind != "physical", kind == "opening"
+    fields += [shared("date", t("fixed_assets.available_date"), _input("available_date", type_="date"), financial),
+               shared("cost", t("fixed_assets.cost"), _input("cost", type_="number", step="any", min="0"), financial),
+               *[shared(name, t(f"fixed_assets.{name}"), _input(name, "0", type_="number", step="any", min="0"), opening)
+                 for name in OPENING_AMOUNTS[1:]]]
     if kind == "contributed":
         fields.append(_field(t("fixed_assets.credit_account"),
                              _picker("credit_account", _account_options(chart), label=t("fixed_assets.credit_account")),
@@ -2808,8 +2804,12 @@ def setup_ui_routes(app) -> None:
             return await _refused(request, e, "fixed_assets.runs_title")
         crumbs = breadcrumbs([(t("fixed_assets.title"), "/fixed-assets"), (t("fixed_assets.runs_title"), None)])
         items = listed["items"]
-        # None until the first managed period is confirmed.
-        upcoming = listed["next"] or {"month": _last_month(date.fromisoformat(setup["today"])), "opens": None}
+        upcoming = listed["next"]
+        if upcoming is None:
+            # No month can be run until the first managed period is confirmed.
+            return await _page(request, crumbs, page_header(t("fixed_assets.runs_title")),
+                               _first_period_card(setup["first_period"], back=request.url.path),
+                               title_key="fixed_assets.runs_title")
         closed = (Div(refusal_text({"message": "", "message_key": "fixed_assets.err_no_month_to_run", "params": upcoming}),
                       cls="flash flash--info", id="fa-run-opens")
                   if upcoming["opens"] else "")

@@ -668,13 +668,33 @@ def test_the_add_asset_form_keeps_what_was_typed_and_shows_its_refusal_in_view(p
     # A date inside the managed periods is refused for an asset already in the accounts: the
     # refusal is brought into view.
     page.get_by_role("link", name="Already in my accounts").click()
-    expect(page.locator("input[name=accumulated_depreciation]")).to_have_count(1)
-    assert "kind=opening" in page.url
+    expect(page.locator("input[name=accumulated_depreciation]")).to_be_visible()
+    expect(page).to_have_url(re.compile("kind=opening"))
     review = page.get_by_role("button", name="Review", exact=True)
     review.evaluate("b => b.scrollIntoView({block: 'end'})")
     review.click()
     refusal = page.locator("#fa-preview .flash--error")
     expect(refusal).to_be_in_viewport(ratio=1)
+
+
+def test_changing_how_an_asset_came_in_and_back_keeps_its_opening_balances(page: Page, fresh_company):
+    _started(fresh_company)
+    page.goto("/fixed-assets/assets/new")
+    values = {"available_date": "2020-01-01", "cost": "10000", "accumulated_depreciation": "3000",
+              "accumulated_impairment": "500"}
+    for name, value in values.items():
+        page.locator(f"input[name={name}]").fill(value)
+    for other, kind, hidden in (("Contributed or acquired without a bill", "contributed", 2),
+                                ("Physical record only", "physical", 4)):
+        page.get_by_role("link", name=other).click()
+        expect(page.locator("input[name=kind]")).to_have_value(kind)
+        for name in list(values)[-hidden:]:
+            expect(page.locator(f"input[name={name}]")).to_be_hidden()
+        page.get_by_role("link", name="Already in my accounts").click()
+        expect(page.locator("input[name=kind]")).to_have_value("opening")
+        for name, value in values.items():
+            expect(page.locator(f"input[name={name}]")).to_be_visible()
+            expect(page.locator(f"input[name={name}]")).to_have_value(value)
 
 
 def _details(page: Page, table: str, text: str):

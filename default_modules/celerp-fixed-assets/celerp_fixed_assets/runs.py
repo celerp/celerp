@@ -28,6 +28,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from celerp.accounting_roles import catalog_refusal, refused
+from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.business_time import business_today, company_today
 from celerp.services.money import books_currency, money_text, money_total, round_money, to_decimal
@@ -85,12 +86,13 @@ def _month(value, refusal: str = "fixed_assets.err_month_yyyy_mm") -> int:
 class Books:
     """Everything a run is planned from, read under the company lock."""
 
-    def __init__(self, settings: dict, records: dict, journals: dict):
+    def __init__(self, settings: dict, records: dict, journals: dict, cycles: dict):
         self.settings = settings
         self.currency = books_currency(settings)
         self.fa = setup.settings_of(settings)
         self.records = records  # month index -> run record
         self.journals = journals  # month index -> {cycle: journal state}
+        self.cycles = cycles  # month index -> the last cycle posted, reversed since or not
         lock = settings.get("lock_date")
         self.lock = date.fromisoformat(lock) if lock else None
         self.first = month_index(date.fromisoformat(self.fa["first_managed_period"]))
@@ -111,7 +113,7 @@ class Books:
         return (cycle, cycles[cycle]) if cycles[cycle].get("status") == "posted" else None
 
     def next_cycle(self, index: int) -> int:
-        return max(int((self.records.get(index) or {}).get("cycle") or 0), *(self.journals.get(index) or {0: None})) + 1
+        return max(self.cycles.get(index, 0), *(self.journals.get(index) or {0: None})) + 1
 
 
 async def _books(session, company_id) -> Books:
@@ -132,7 +134,13 @@ async def _books(session, company_id) -> Books:
             state = states[state["replaced_by"]]
         month, cycle = entity_id.removeprefix(_JOURNAL).split(":")
         journals.setdefault(parse_period(month), {})[int(cycle)] = {"id": entity_id, **state}
-    return Books(settings, records, journals)
+    # Read from the ledger: preparing a month again replaces its record, and a month may post no journal.
+    cycles: dict[int, int] = {}
+    for data in (await session.execute(select(LedgerEntry.data).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.event_type == "fa.run.posted"))).scalars():
+        k = parse_period(data["month"])
+        cycles[k] = max(cycles.get(k, 0), int(data.get("cycle") or 0))
+    return Books(settings, records, journals, cycles)
 
 
 async def _ledger_basis(session, company_id, books: Books) -> list:
