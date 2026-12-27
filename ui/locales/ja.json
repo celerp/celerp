@@ -6695,6 +6695,7 @@
   "connectors.attention_push_customer": "{service} に送信されませんでした。顧客が {service} の顧客とリンクされていません。同じ番号、顧客、合計で {service} に入力すると、次回の同期で両方がリンクされます。すでに {service} にある場合や、請求書が Celerp に送信されない設定の場合は、「書類」で選択して「会計同期から除外」を選んでください。",
   "connectors.attention_push_total": "{service} に送信されませんでした。明細、割引、送料の合計は {sum} ですが、請求書の合計は {total} です。同じ番号、顧客、合計で {service} に入力すると、次回の同期で両方がリンクされます。すでに {service} にある場合や、請求書が Celerp に送信されない設定の場合は、「書類」で選択して「会計同期から除外」を選んでください。",
   "connectors.attention_same_number": "請求書 {number} が「書類」に2件あります。{service} からの {theirs} と、ここで作成した {ours} です。同じ売上の場合は、1回だけ計上されるようにどちらかを無効化してから、「照合済みにする」を選択してください。別々の売上の場合は、「照合済みにする」を選択してください。",
+  "connectors.attention_with_tax": "{amount}（うち税 {tax}）",
   "connectors.attention_unreviewed": "この商品は最初の同期のプレビュー後に{service}またはCelerpで変更されたため、最初の同期では変更していません。次回の同期でほかの商品と同じように取り込まれます。",
   "connectors.attention_conflict": "Celerp と {service} の両方で変更されています: {fields}。選択するまでは Celerp の値が維持されます。",
   "connectors.conflict_field_sku": "SKU",

@@ -7,7 +7,7 @@ from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.events.types import EventType
 from celerp.services.money import (
     CURRENCY, allocate_pro_rata, books_currency, document_discount_amount, document_line_amount, money_text,
-    money_total, to_decimal, to_float, to_stored_float,
+    money_total, round_money, to_decimal, to_float, to_stored_float,
 )
 from celerp.services.doc_balance import doc_tax
 from celerp.services.payments import CREATED_FIELD, STRIPE, VOIDED
@@ -1579,14 +1579,18 @@ def _plain(name: str) -> str:
 
 
 def _is_same_sale(held: dict, data: dict, customer_id: str, customer_name: str) -> bool:
-    """Whether an accounting system's invoice ``data`` states the currency and total of the ``held``
-    invoice that has its number, and no other customer: by the id both know, else by name."""
+    """Whether an accounting system's invoice ``data`` states the currency, total and tax of the
+    ``held`` invoice that has its number, and no other customer: by the id both know, else by name."""
     if customer_id and held["customer_external_id"]:
         same = customer_id == held["customer_external_id"]
     else:
         same = not (customer_name and held["customer_names"]) or _plain(customer_name) in held["customer_names"]
     return (same and (data[CURRENCY] or held[CURRENCY]) == held[CURRENCY]
-            and to_decimal(data["total"]) == to_decimal(held["total"] or 0))
+            and to_decimal(data["total"]) == to_decimal(held["total"] or 0) and _same_tax(held, data))
+
+
+def _same_tax(held: dict, data: dict) -> bool:
+    return round_money(data["tax"], held[CURRENCY]) == round_money(held["tax"], held[CURRENCY])
 
 
 async def _void_or_tell(session, row, idem_key: str, service: str) -> str:
@@ -1655,11 +1659,13 @@ async def _import_invoice(company_id: str, data: dict, platform: str, customer: 
             origin="accounting_system", platform=platform, refunded=refunded,
         )
     if held:
-        def told(currency, total, name) -> str:
-            return f"{currency} {money_text(total or 0, currency)}" + (f" ({name})" if name else "")
+        def told(currency, invoice, name) -> str | dict:
+            amount = f"{currency} {money_text(invoice['total'] or 0, currency)}" + (f" ({name})" if name else "")
+            return amount if _same_tax(held, data) else catalog_refusal(
+                "connectors.attention_with_tax", amount=amount, tax=f"{currency} {money_text(invoice['tax'], currency)}")
 
-        theirs = told(data[CURRENCY] or held[CURRENCY], data["total"], customer_name)
-        ours = told(held[CURRENCY], held["total"], held["customer_name"])
+        theirs = told(data[CURRENCY] or held[CURRENCY], data, customer_name)
+        ours = told(held[CURRENCY], held, held["customer_name"])
         raise GovernedChange(
             catalog_refusal("connectors.attention_same_number", number=data["ref_id"], theirs=theirs, ours=ours,
                             service=connector(platform).display_name),

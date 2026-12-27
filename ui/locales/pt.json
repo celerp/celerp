@@ -6695,6 +6695,7 @@
   "connectors.attention_push_customer": "Não foi enviada para {service}: o cliente não está ligado a um cliente de lá. Registe-a em {service} com o mesmo número, cliente e total, e a próxima sincronização liga as duas. Se já lá estiver ou se {service} não enviar faturas para o Celerp, selecione-a em Documentos e escolha \"Excluir da sincronização contabilística\".",
   "connectors.attention_push_total": "Não foi enviada para {service}: as linhas, o desconto e o envio somam {sum}, mas o total é {total}. Registe-a em {service} com o mesmo número, cliente e total, e a próxima sincronização liga as duas. Se já lá estiver ou se {service} não enviar faturas para o Celerp, selecione-a em Documentos e escolha \"Excluir da sincronização contabilística\".",
   "connectors.attention_same_number": "A fatura {number} está agora duas vezes em Documentos: {theirs} de {service} e {ours} criada aqui. Se forem a mesma venda, anule uma delas para que conte uma só vez e depois selecione \"Marcar como conciliado\". Se forem duas vendas, selecione \"Marcar como conciliado\".",
+  "connectors.attention_with_tax": "{amount}, dos quais {tax} são imposto",
   "connectors.attention_unreviewed": "Este produto mudou no {service} ou no Celerp depois da pré-visualização da primeira sincronização, por isso a primeira sincronização não o alterou. A próxima sincronização o trará como qualquer outro produto.",
   "connectors.attention_conflict": "Alterado no Celerp e em {service}: {fields}. O Celerp manteve seus valores até você decidir.",
   "connectors.conflict_field_sku": "SKU",

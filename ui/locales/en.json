@@ -6808,6 +6808,7 @@
   "connectors.attention_push_customer": "It was not sent to {service}: its customer is not linked to a customer there. Enter it in {service} with the same number, customer and total, and the next sync links the two. If it is already there or {service} does not send invoices to Celerp, select it in Documents and choose Exclude from accounting sync.",
   "connectors.attention_push_total": "It was not sent to {service}: its lines, discount and shipping come to {sum}, but its total is {total}. Enter it in {service} with the same number, customer and total, and the next sync links the two. If it is already there or {service} does not send invoices to Celerp, select it in Documents and choose Exclude from accounting sync.",
   "connectors.attention_same_number": "Invoice {number} is now in Documents twice: {theirs} from {service}, and {ours} created here. If they are the same sale, void one of them so that it counts once, then select Mark reconciled. If they are two sales, select Mark reconciled.",
+  "connectors.attention_with_tax": "{amount}, of which {tax} is tax",
   "connectors.attention_unreviewed": "This product changed in {service} or Celerp after the first sync's preview, so the first sync left it alone. The next sync brings it in like any other product.",
   "connectors.attention_conflict": "Changed in both Celerp and {service}: {fields}. Celerp kept its values until you choose.",
   "connectors.conflict_field_sku": "SKU",

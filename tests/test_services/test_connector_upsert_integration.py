@@ -434,6 +434,28 @@ async def test_an_invoice_that_only_shares_an_unsent_number_is_named_to_a_person
 
 @pytest.mark.asyncio
 @_BOTH
+async def test_an_invoice_with_the_same_total_and_another_tax_is_named_with_both_taxes(
+        use_test_session, monkeypatch, service):
+    session = use_test_session
+    cid = await _held_back(session, "OtherTax")
+    tax = {"TotalTax": 0.0} if service == "xero" else {"TxnTaxDetail": {"TotalTax": 0.0}}
+    invoice = _entered_there(service, net=120.0, **tax)
+    invoice.update({"Total": 120.0, "AmountDue": 120.0} if service == "xero" else {"TotalAmt": 120.0, "Balance": 120.0})
+    if service == "xero":
+        invoice["LineItems"][0]["TaxAmount"] = 0.0
+    result = await _pull(monkeypatch, cid, service, invoice)
+    assert result.errors is None
+    [entry] = result.attention
+    assert "USD 120.00 (Acme), of which USD 0.00 is tax" in str(entry["reason"]), entry
+    assert "USD 120.00 (Acme), of which USD 20.00 is tax" in str(entry["reason"]), entry
+    [again] = (await _pull(monkeypatch, cid, service, invoice, result.attention)).attention
+    assert again["signature"] == entry["signature"]
+    docs = await _invoices(session, cid)
+    assert len(docs) == 2 and not docs["doc:native-9"].get(f"{service}_invoice_id")
+
+
+@pytest.mark.asyncio
+@_BOTH
 async def test_the_second_copy_of_a_sale_stays_void_once_voided(use_test_session, monkeypatch, service):
     from celerp.events.engine import emit_event
 

@@ -6695,6 +6695,7 @@
   "connectors.attention_push_customer": "ወደ {service} አልተላከም፦ ደንበኛው እዚያ ካለ ደንበኛ ጋር አልተገናኘም። ከተመሳሳይ ቁጥር፣ ደንበኛ እና ጠቅላላ ጋር በ{service} ውስጥ ያስገቡት፤ ቀጣዩ ማመሳሰል ሁለቱን ያገናኛቸዋል። አስቀድሞ እዚያ ካለ ወይም {service} ደረሰኞችን ወደ Celerp የማይልክ ከሆነ፣ በሰነዶች ውስጥ መርጠው «ከሂሳብ ማመሳሰል አስወግድ»ን ይምረጡ።",
   "connectors.attention_push_total": "ወደ {service} አልተላከም፦ መስመሮቹ፣ ቅናሹ እና ማጓጓዣው በድምሩ {sum} ሲሆኑ ጠቅላላው ግን {total} ነው። ከተመሳሳይ ቁጥር፣ ደንበኛ እና ጠቅላላ ጋር በ{service} ውስጥ ያስገቡት፤ ቀጣዩ ማመሳሰል ሁለቱን ያገናኛቸዋል። አስቀድሞ እዚያ ካለ ወይም {service} ደረሰኞችን ወደ Celerp የማይልክ ከሆነ፣ በሰነዶች ውስጥ መርጠው «ከሂሳብ ማመሳሰል አስወግድ»ን ይምረጡ።",
   "connectors.attention_same_number": "ደረሰኝ {number} አሁን በሰነዶች ውስጥ ሁለት ጊዜ አለ፦ {theirs} ከ{service} የመጣ፣ እና {ours} እዚህ የተፈጠረ። አንድ ሽያጭ ከሆኑ፣ አንዴ ብቻ እንዲቆጠር አንዱን ውድቅ ያድርጉ፣ ከዚያ «እንደተስማማ ምልክት አድርግ»ን ይምረጡ። ሁለት ሽያጮች ከሆኑ «እንደተስማማ ምልክት አድርግ»ን ይምረጡ።",
+  "connectors.attention_with_tax": "{amount}፣ ከዚህ ውስጥ {tax} ግብር",
   "connectors.attention_unreviewed": "ይህ ምርት ከመጀመሪያው ማመሳሰል ቅድመ እይታ በኋላ በ{service} ወይም በCelerp ተቀይሯል፣ ስለዚህ የመጀመሪያው ማመሳሰል አልነካውም። የሚቀጥለው ማመሳሰል እንደማንኛውም ምርት ያስገባዋል።",
   "connectors.attention_conflict": "በCelerp እና በ{service} ሁለቱም ተለውጠዋል፦ {fields}። እርስዎ እስኪመርጡ ድረስ Celerp የራሱን እሴቶች ያቆያል።",
   "connectors.conflict_field_sku": "SKU",
