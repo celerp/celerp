@@ -107,3 +107,24 @@ async def test_a_price_below_zero_is_stated_as_a_quantity_below_zero(client, fmt
     # Our own import books the file at the same total.
     from celerp_docs.routes_share import einvoice_document
     assert D(str(einvoice_document(read)["total"])) == read.total
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+async def test_a_part_paid_discounted_invoice_with_tax_in_its_prices_states_the_invoices_own_figures(client, fmt):
+    """120 and a line taking 12 off, both holding 20%, beside 100 exempt, less 10%: 97.20 is 81 and
+    16.20 of tax, 90 is exempt, so 187.20 in all and 100 still due once 87.20 is paid."""
+    auth, customer, ids = await _company(client)
+    did = await doc(client, auth, "invoice", [line(120.0, ids["VAT20"]), line(-12.0, ids["VAT20"]),
+                                              line(100.0, ids["Exempt, Article 132"])],
+                    contact_id=customer, prices_include_tax=True, discount=10.0, discount_type="percentage")
+    await finalized(client, auth, did)
+    await pay(client, auth, did, 87.2)
+    read, _ = await _read(client, auth, did, fmt)
+    assert {(s.category, s.rate): (s.taxable, s.tax) for s in read.tax_subtotals} == {
+        ("S", 20): (81, D("16.2")), ("E", 0): (90, 0)}
+    assert [(row.quantity, row.net) for row in read.lines] == [(1, 100), (-1, -10), (1, 100)]
+    assert (read.line_total, read.allowance_total, read.tax_exclusive) == (190, 19, 171)
+    shown = ok(await client.get(f"/docs/{did}", headers=auth["headers"]))
+    assert (read.total, read.tax_total, read.prepaid, read.payable) == tuple(
+        D(str(shown[key])) for key in ("total", "tax", "amount_paid", "amount_outstanding")) == (
+        D("187.2"), D("16.2"), D("87.2"), 100)
