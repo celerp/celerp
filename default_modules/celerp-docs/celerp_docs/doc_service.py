@@ -31,11 +31,13 @@ def _line_total(li_total, qty: float, unit_price: float, currency: str | None) -
     return _amt(base, currency)
 
 
-def _net_of_tax(line: dict, net) -> None:
+def _net_of_tax(line: dict, net, currency: str | None) -> None:
     """Restate a mapped line whose platform price holds its tax at ``net``, without it."""
+    from celerp.services.money import round_rate
+
     line["line_total"] = to_stored_float(net)
     if line["quantity"]:
-        line["unit_price"] = to_stored_float(net / to_decimal(line["quantity"]))
+        line["unit_price"] = to_stored_float(round_rate(net / to_decimal(line["quantity"]), currency or ""))
 
 
 def _quickbooks_lines_net_of_tax(invoice: dict, lines: list[dict], total: float, tax: float, currency):
@@ -53,7 +55,7 @@ def _quickbooks_lines_net_of_tax(invoice: dict, lines: list[dict], total: float,
         return discounts
     *nets, discount = booked_shares([Booked(part, 1) for part in parts], money_net(total, tax), currency or "")
     for line, net in zip(lines, nets):
-        _net_of_tax(line, net)
+        _net_of_tax(line, net, currency)
     return -discount
 
 
@@ -1727,7 +1729,7 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
             "line_total": line_total,
         })
         if invoice.get("LineAmountTypes") == "Inclusive" and (tax := _amt(li.get("TaxAmount") or 0, currency)):
-            _net_of_tax(line_items[-1], to_decimal(line_total) - to_decimal(tax))
+            _net_of_tax(line_items[-1], to_decimal(line_total) - to_decimal(tax), currency)
     total = _amt(invoice.get("Total"), currency)
     due = to_decimal(invoice.get("AmountDue"), tolerant=True)
     amount_due = _amt(due if due is not None else (total if status == "open" else 0.0), currency)

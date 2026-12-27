@@ -492,6 +492,39 @@ async def test_reimport_with_changed_data_updates_the_doc(use_test_session):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("service", ["xero", "quickbooks"])
+@pytest.mark.parametrize("currency, total, tax, net, unit_price", [
+    ("JPY", 1000.0, 91.0, 909.0, 129.8571),
+    ("USD", 100.0, 16.67, 83.33, 11.904286),
+    ("KWD", 10.0, 1.667, 8.333, 1.1904286),
+])
+async def test_tax_inclusive_invoice_whose_net_does_not_divide_evenly(
+        use_test_session, service, currency, total, tax, net, unit_price):
+    """Seven units at a price holding its tax: the unit price without it is rounded, the line's total is exact."""
+    session = use_test_session
+    cid = await _seed_company(session, "Uneven")
+    inv = {
+        "xero": {
+            "InvoiceID": "i7", "InvoiceNumber": "X-7", "Status": "AUTHORISED", "Total": total, "TotalTax": tax,
+            "AmountDue": total, "CurrencyCode": currency, "LineAmountTypes": "Inclusive",
+            "LineItems": [{"Description": "Goods", "Quantity": 7, "UnitAmount": round(total / 7, 4),
+                           "LineAmount": total, "TaxAmount": tax}]},
+        "quickbooks": {
+            "Id": "i7", "DocNumber": "Q-7", "Balance": total, "TotalAmt": total, "CurrencyRef": {"value": currency},
+            "GlobalTaxCalculation": "TaxInclusive", "TxnTaxDetail": {"TotalTax": tax},
+            "Line": [{"DetailType": "SalesItemLineDetail", "Amount": total, "Description": "Goods",
+                      "SalesItemLineDetail": {"Qty": 7, "UnitPrice": total / 7}}]},
+    }[service]
+    upsert = getattr(u, f"upsert_invoice_from_{service}")
+    assert await upsert(str(cid), inv) == "created"
+    st = await _state(session, cid, f"{service}:invoice:i7")
+    assert (st["total"], st["tax"]) == (total, tax)
+    assert [(li["quantity"], li["unit_price"], li["line_total"]) for li in st["line_items"]] == [(7, unit_price, net)]
+    assert await upsert(str(cid), inv) == "noop"
+    assert await _state(session, cid, f"{service}:invoice:i7") == st
+
+
+@pytest.mark.asyncio
 async def test_line_totals_are_decimal_quantized(use_test_session):
     """P11: money amounts go through Decimal quantization — no 0.30000000000000004."""
     session = use_test_session
