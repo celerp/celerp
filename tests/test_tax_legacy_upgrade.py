@@ -8,7 +8,9 @@ undone. The upgrade tells the company what it changed until an admin dismisses t
 every new tax route checks the user's role and the company the record belongs to."""
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 import pytest
 from sqlalchemy import select
@@ -17,10 +19,11 @@ from celerp.models.projections import Projection
 from l10n_compliance_support import zz_modules  # noqa: F401 (fixture)
 from tax_legacy_support import (ledger_rows, old_bill, old_contact, old_invoice, old_item, old_shape_company,
                                 upgrade, upgrade_identities)
-from tax_money_support import (_key, doc, finalized, get, line, ok, pay, post, rebuild_divergence, role_funds,
+from tax_money_support import (ISSUE, _key, doc, finalized, get, line, ok, pay, post, rebuild_divergence, role_funds,
                                roles, unbalanced_entries)
 from l10n_b_support import ui
 from test_company_settings_owners import _user_with_role
+from test_helpers import save_taxes
 
 _CORRECTIONS = "/settings/taxes/withholding-corrections"
 
@@ -402,6 +405,87 @@ async def test_upgrade_keeps_the_seeded_country_and_dated_rows(client, session):
     assert (kept["id"], kept["category"]) == ("kept-1", "standard")
     assert [(v["rate"], v["valid_from"], v["valid_to"]) for v in kept["versions"]] == [
         (7.0, None, "2026-12-31"), (8.0, "2027-01-01", None)]
+
+
+# The tax settings v2.10.0's own settings API stored, and the total it gave a new invoice and a new
+# bill of one 100.00 line starting with that company's default taxes.
+_V2100 = json.loads((Path(__file__).parent / "fixtures" / "v2100_tax_settings.json").read_text(encoding="utf-8"))
+
+
+async def _new_total(client, auth, settings: dict, doc_type: str) -> float:
+    """The total of a new document of one 100.00 line carrying the company's default taxes."""
+    from celerp.tax_regimes import default_line_taxes, side_taxes, tax_day
+
+    taxes = default_line_taxes(side_taxes(settings, doc_type), doc_type, tax_day({"issue_date": ISSUE}), doc=None)
+    new = await doc(client, auth, doc_type, [
+        {"description": "Service", "quantity": 1, "unit_price": 100, "taxes": taxes}], currency="USD")
+    return (await get(client, auth, new))["total"]
+
+
+@pytest.mark.parametrize("case", list(_V2100))
+async def test_a_company_v2100_wrote_charges_the_same_tax_after_the_upgrade(client, session, case):
+    """Whatever tax list v2.10.0 stored, the company upgrades, keeps every tax with its full name,
+    description and rate, charges a new invoice and a new bill what v2.10.0 charged, and can save
+    its lists again."""
+    from celerp.services.company_lock import locked_company
+    from celerp.tax_regimes import purchasing_taxes, sales_taxes
+
+    stored, totals = _V2100[case]["settings"], _V2100[case]["totals"]
+    auth = await old_shape_company(session)
+    row = await locked_company(session, auth["company_id"])
+    row.settings = {**{k: v for k, v in row.settings.items() if k not in ("taxes", "purchasing_taxes")}, **stored}
+    await session.commit()
+    await upgrade(session, auth)
+
+    settings = await _settings(client, auth)
+    assert {kind: await _new_total(client, auth, settings, kind) for kind in totals} == totals
+    old_sales = stored["taxes"]
+    for old, new, side in ((old_sales, sales_taxes(settings), "sales"),
+                           (stored.get("purchasing_taxes", old_sales), purchasing_taxes(settings), "purchase")):
+        assert [(t["rate"], t["description"]) for t in old] == [
+            (t["versions"][0]["rate"], t["description"]) for t in new]
+        assert all(t["name"].startswith(o["name"]) for o, t in zip(old, new))
+        assert (await save_taxes(client, auth["headers"], new, side)).status_code == 200
+
+
+async def test_a_company_that_never_stored_a_tax_list_upgrades_with_its_bills(client, session):
+    """It keeps reading the generic list, whose rows hold no id, and its withholding still moves."""
+    from celerp.services.company_lock import locked_company
+
+    auth = await old_shape_company(session)
+    row = await locked_company(session, auth["company_id"])
+    row.settings = {k: v for k, v in row.settings.items() if k not in ("taxes", "purchasing_taxes")}
+    await session.commit()
+    bill = await old_bill(session, auth)
+    await upgrade(session, auth)
+
+    settings = await _settings(client, auth)
+    assert "taxes" not in settings and "purchasing_taxes" not in settings
+    state = await get(client, auth, bill)
+    assert (state["withheld"], state["total"], state["amount_outstanding"]) == (30.0, 1070.0, 1040.0)
+
+
+async def test_a_reference_by_name_follows_its_tax_through_the_upgrade(client, session):
+    """An item naming a tax keeps it: the first tax of that name, which is the one a name meant,
+    also when the name is long and when purchases use the sales list."""
+    from celerp.services.company_lock import locked_company
+
+    auth = await old_shape_company(session)
+    name = "V" * 65
+    row = await locked_company(session, auth["company_id"])
+    row.settings = {**{k: v for k, v in row.settings.items() if k != "purchasing_taxes"}, "taxes": [
+        {"name": name, "rate": 7.0}, {"name": "VAT", "rate": 5.0}, {"name": "VAT", "rate": 7.0, "is_default": True},
+        {"name": "VAT 7%", "rate": 1.0}]}
+    await session.commit()
+    item = await old_item(client, auth, "OLD-1", [name, "VAT", "VAT 7%"])
+    notice = await upgrade(session, auth)
+
+    taxes = (await _settings(client, auth))["taxes"]
+    assert [(t["name"], t["versions"][0]["rate"], t["is_default"]) for t in taxes] == [
+        (name, 7.0, False), ("VAT", 5.0, False), ("VAT 7% (2)", 7.0, True), ("VAT 7%", 1.0, False)]
+    state = (await session.get(Projection, (auth["company_id"], item))).state
+    assert state["tax_codes"] == [taxes[0]["id"], taxes[1]["id"], taxes[3]["id"]]
+    assert notice["unmatched_item_tax_codes"] == 0 and notice["codes_without_category"] == 4
 
 
 async def test_upgrade_notice_lists_migration_outcomes(client, session):

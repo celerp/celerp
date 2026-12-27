@@ -47,36 +47,47 @@ def _pack_category(pack: dict | None, name: str, rate: float):
     return None
 
 
-def _code_row(company_id, side: str, raw: dict, pack: dict | None) -> dict:
-    """One list row of the earlier shape as a TaxCode row. A row already holding versions is
-    kept as it is."""
+def _code_row(company_id, side: str, raw: dict, name: str, pack: dict | None) -> dict:
+    """One list row of the earlier shape as a TaxCode row named ``name``. A row already holding
+    versions is kept as it is. The earlier version stored any text as the side and charged a row
+    whose side it did not know on no new line, so such a row serves both sides and is no default."""
     from celerp.localization.taxcodes import TaxCode
+    from celerp.tax_regimes import TAX_TYPES
     if "versions" in raw:
         return dict(raw)
     row = {k: v for k, v in raw.items() if k in TaxCode.model_fields}
     rate = float(raw.get("rate") or 0)
-    row["id"] = raw.get("id") or _code_id(company_id, side, raw["name"])
+    row["name"] = name
+    row["id"] = raw.get("id") or _code_id(company_id, side, name)
+    if (row.get("tax_type") or "both") not in TAX_TYPES:
+        row.update(tax_type="both", is_default=False)
     if rate < 0:
         row.update(category="withholding", withholding_point="document")
         rate = -rate
     else:
-        row["category"] = _pack_category(pack, raw["name"], rate)
+        row["category"] = _pack_category(pack, raw.get("name"), rate)
     row["versions"] = [{"rate": rate}]
     return row
 
 
 def _tax_list(company_id, side: str, rows: list[dict], pack: dict | None) -> list[dict]:
-    """The stored list as normalized_list stores it. A blank name, or a name an earlier row
-    already holds, was never reachable by name in the earlier version (every lookup found the
-    first): such rows are left out."""
+    """The stored list as normalized_list stores it, every row kept. A name finds the first row
+    holding it, as in the earlier version; a later row of that name, or a row with a blank one, was
+    still charged when it was a default, so it stays under a name of its own: the name and the rate,
+    numbered when another row holds that too."""
     from celerp.localization.taxcodes import normalized_list
     from celerp.tax_regimes import tax_name_key
-    seen, kept = set(), []
-    for raw in rows or ():
-        key = tax_name_key(raw.get("name"))
-        if key and key not in seen:
-            seen.add(key)
-            kept.append(_code_row(company_id, side, raw, pack))
+    held = {tax_name_key(raw.get("name")) for raw in rows}
+    seen, kept = {""}, []
+    for raw in rows:
+        name = str(raw.get("name") or "")
+        if tax_name_key(name) in seen and "versions" not in raw:
+            base = name = f"{name.strip()} {abs(float(raw.get('rate') or 0)):g}%".strip()
+            number = 2
+            while tax_name_key(name) in seen | held:
+                name, number = f"{base} ({number})", number + 1
+        seen.add(tax_name_key(name))
+        kept.append(_code_row(company_id, side, raw, name, pack))
     return normalized_list(kept)
 
 
@@ -100,7 +111,9 @@ def _default_country(conn, company_id) -> str:
 
 
 def _settings(conn, company_id, settings: dict) -> dict:
-    """The company's settings in the new shape (lists, localization, country, roles)."""
+    """The company's settings in the new shape (lists, localization, country, roles). A tax list
+    never stored stays that way, so it is still read from the sales list or the generic one
+    (sales_taxes, purchasing_taxes)."""
     from celerp.accounting_roles import chart_from_elsewhere
     from celerp.localization import packs
     from celerp.services.account_roles import reconciled_settings
@@ -108,7 +121,8 @@ def _settings(conn, company_id, settings: dict) -> dict:
     seeded = out.pop("taxes_seeded_for", None)
     pack = packs().get(seeded) if seeded else None
     for side, key in _LIST_KEYS.items():
-        out[key] = _tax_list(company_id, side, out.get(key) or [], pack)
+        if out.get(key) is not None:
+            out[key] = _tax_list(company_id, side, out[key], pack)
     if seeded and not out.get("localization"):
         out["localization"] = {"country": seeded}
     if not out.get("country") and (country := _default_country(conn, company_id)):
@@ -125,10 +139,10 @@ def _doc_change(state: dict, settings: dict) -> dict:
     the rate. A negative ``tax_rate`` beside taxes that charge in its place becomes the rate
     they charge. Empty when the document holds none."""
     from celerp.services.money import document_line_amount, money_total, round_money, to_decimal, to_stored_float
-    from celerp.tax_regimes import charged, doc_side, doc_tax_lists, doc_tax_rates, rate_tax, tax_entries, tax_name_key
-    side = doc_side(state.get("doc_type"))
-    codes = settings.get(_LIST_KEYS[side]) or ()
-    ids = {tax_name_key(c["name"]): c["id"] for c in codes}
+    from celerp.tax_regimes import (charged, doc_tax_lists, doc_tax_rates, rate_tax, side_taxes, tax_entries,
+                                    tax_name_key)
+    codes = side_taxes(settings, state.get("doc_type"))
+    ids = {tax_name_key(c["name"]): c.get("id") for c in codes}
     currency = str(state.get("currency") or "USD")
     inclusive = bool(state.get("prices_include_tax"))
     held = to_decimal(0)
@@ -158,7 +172,7 @@ def _doc_change(state: dict, settings: dict) -> dict:
         name = code["name"] if code else f"{-float(rate):g}%"
         return {"code": name, "rate": -float(rate), "amount": to_stored_float(amount), "order": 0,
                 "is_compound": False, "label": name, "category": "withholding", "withholding_point": "document",
-                "code_id": code["id"] if code else None}
+                "code_id": code.get("id") if code else None}
 
     *line_lists, shipping_taxes, doc_taxes = doc_tax_lists(state)
     *line_rates, header_rate = (to_decimal(rate or 0) for rate in doc_tax_rates(state))
@@ -289,7 +303,7 @@ def upgrade_connection(conn, company_id) -> dict:
             moved.setdefault(entity_type, []).append((state, change))
     awaiting = sum(bool(change.get("legacy_wht_entry")) for _state, change in moved.get("doc", ()))
     unmatched = sum(_unmatched_count({**state, **change}, settings) for state, change in moved.get("item", ()))
-    lists = (*settings["taxes"], *settings["purchasing_taxes"])
+    lists = [code for key in _LIST_KEYS.values() for code in settings.get(key) or ()]
     settings["upgrade_notice"] = notice = {
         "country_missing": not settings.get("country"),
         "codes_without_category": sum(1 for c in lists if c["category"] is None),
