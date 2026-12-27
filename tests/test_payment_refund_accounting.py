@@ -177,6 +177,60 @@ async def test_foreign_currency_payments_in_parts_clear_exactly_what_was_owed(cl
     assert await _books(session, auth, "1111", control, "6960") == {"1111": 0.0, control: sign * 112.11, "6960": 0.0}
 
 
+@pytest.mark.parametrize("doc_type, control", [("invoice", "1120"), ("bill", "2110")])
+@pytest.mark.parametrize("undo", ["void", "refund"])
+@pytest.mark.parametrize("currency, rate, total, parts, paid_at, owed, bank", [
+    ("JPY", 0.006879, 18.0, (17.0, 1.0), 0.006879, 0.12, 0.12),
+    ("JPY", 0.006879, 18.0, (17.0, 1.0), 0.008, 0.12, 0.15),
+    ("JPY", 0.006879, 18.0, (1.0, 17.0), 0.004, 0.12, 0.07),
+    ("JPY", 0.006879, 5.0, (1.0,) * 5, 0.006879, 0.03, 0.03),
+    ("KWD", 1.0, 87.094, (34.628, 52.466), 1.0, 87.09, 87.09),
+    ("KWD", 1.0, 87.094, (34.628, 52.466), 1.3, 87.09, 113.23),
+])
+@pytest.mark.asyncio
+async def test_a_payment_worth_less_than_a_cent_leaves_nothing_owed(client, session, auth, doc_type, control, undo,
+                                                                    currency, rate, total, parts, paid_at, owed, bank):
+    """JPY 18 at 0.006879 is 0.12. The first 17 clear all of it (0.1169), so the last 1, 0.01 on its
+    own, clears nothing. KWD 87.094 at 1 is 87.09: 34.63 and the 52.46 left, not 52.47. Paid at another
+    rate the bank moves the cash (0.14 and 0.01; 0.00 and 0.07; 45.02 and 68.21) and the rest is an
+    exchange difference. Giving the payments back leaves what was owed."""
+    sign = 1 if doc_type == "invoice" else -1
+    doc = await _invoice(client, auth, total, doc_type=doc_type, currency=currency, conversion_rate=rate)
+    assert await _books(session, auth, control) == {control: sign * owed}
+    paid = [await _pay(client, session, auth, doc, part, conversion_rate=paid_at) for part in parts]
+    assert (await _state(session, auth, doc))["amount_outstanding"] == 0.0
+    assert await _books(session, auth, "1111", control, "6960") == {
+        "1111": sign * bank, control: 0.0, "6960": pytest.approx(sign * (owed - bank))}
+
+    for index, part in zip(paid, parts):
+        r = await _refund(client, doc, auth, payment_index=index, amount=part) if undo == "refund" else \
+            await client.post(f"/docs/{doc}/void-payment", headers=auth["headers"], json={"payment_index": index})
+        assert r.status_code == 200, r.text
+    assert await _books(session, auth, "1111", control, "6960") == {"1111": 0.0, control: sign * owed, "6960": 0.0}
+
+
+@pytest.mark.parametrize("doc_type, note_type, action, control", [
+    ("invoice", "credit_note", "apply-to-invoice", "1120"), ("bill", "debit_note", "apply-to-bill", "2110")])
+@pytest.mark.asyncio
+async def test_a_credit_worth_less_than_a_cent_leaves_nothing_owed(client, session, auth, doc_type, note_type, action,
+                                                                   control):
+    """JPY 18 at 0.006879 is 0.12, credited by notes of 17 (0.12) and 1 (0.01). The first clears all
+    of the document and the second nothing more, so its own 0.01 is an exchange difference."""
+    sign = 1 if doc_type == "invoice" else -1
+    r = await client.post("/crm/contacts", headers=auth["headers"], json={
+        "name": "Example Trading", "contact_type": "customer" if doc_type == "invoice" else "vendor"})
+    assert r.status_code == 200, r.text
+    shared = {"currency": "JPY", "conversion_rate": 0.006879, "contact_id": r.json()["id"]}
+    doc = await _invoice(client, auth, 18.0, doc_type=doc_type, **shared)
+    for total in (17.0, 1.0):
+        note = await _invoice(client, auth, total, doc_type=note_type, **shared)
+        r = await client.post(f"/docs/{note}/{action}", headers=auth["headers"], json={
+            "target_doc_id": doc, "amount": total, "date": "2026-03-05"})
+        assert r.status_code == 200, r.text
+    assert (await _state(session, auth, doc))["amount_outstanding"] == 0.0
+    assert await _books(session, auth, control, "6960") == {control: 0.0, "6960": pytest.approx(sign * -0.01)}
+
+
 @pytest.mark.parametrize("doc_type, note_type, action, control", [
     ("invoice", "credit_note", "apply-to-invoice", "1120"), ("bill", "debit_note", "apply-to-bill", "2110")])
 @pytest.mark.parametrize("documents, notes", [

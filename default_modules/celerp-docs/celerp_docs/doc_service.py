@@ -320,6 +320,11 @@ def _imported_invoice_markers() -> tuple[str, ...]:
     return tuple(c.imported_doc_marker for c in all_connectors() if c.imported_doc_marker)
 
 
+def _unlinked(state: dict, platform: str) -> bool:
+    """Whether an invoice was made in Celerp and ``platform`` holds none known to be it."""
+    return not any(state.get(m) for m in (*_imported_invoice_markers(), f"{platform}_invoice_id"))
+
+
 def _invoice_for_push(entity_id: str, state: dict, books: str) -> dict:
     """An invoice as the outbound pushes read it. ``issued``: it is owed, so it may be sent;
     a draft or a void one never is. One that names no currency is in the ``books``' own."""
@@ -366,12 +371,10 @@ async def list_unsynced_invoices(company_id: str, platform: str) -> list[dict]:
                 Projection.state["doc_type"].as_string() == "invoice",
             )
         )).scalars().all()
-    markers = _imported_invoice_markers()
     return [
         push
         for r in rows
-        if not any((st := r.state or {}).get(m) for m in markers)
-        and not st.get(f"{platform}_invoice_id")
+        if _unlinked(st := r.state or {}, platform)
         and not (platform in {"quickbooks", "xero", "celerp"} and st.get("accounting_sync_excluded"))
         and (push := _invoice_for_push(r.entity_id, st, books))["issued"]
     ]
@@ -1527,6 +1530,103 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
         return "updated" if changed else "noop"
 
 
+async def _held_invoice(session, company_id: str, data: dict, platform: str) -> dict | None:
+    """The invoice made here under the number of ``platform``'s invoice ``data`` that was held back
+    from ``platform`` for a person to enter there (push_hold), as the pushes read it, with the
+    ``customer_names`` it goes by. None when no such invoice is here."""
+    import uuid
+
+    from sqlalchemy import literal, select
+
+    from celerp.connectors.upsert import push_hold
+    from celerp.models.company import Company
+    from celerp.models.projections import NUMBER_SHOWN, Projection, canonical_number, strip_number
+
+    cid = uuid.UUID(str(company_id))
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_type == "doc",
+        Projection.state["doc_type"].as_string() == "invoice",
+        NUMBER_SHOWN == canonical_number(literal(strip_number(data["ref_id"])))))).scalars().all()
+    books = books_currency((await session.get(Company, cid)).settings or {})
+    for row in rows:
+        state = row.state or {}
+        held = _invoice_for_push(row.entity_id, state, books)
+        if not (held["issued"] and _unlinked(state, platform) and push_hold(held, platform)):
+            continue
+        contact = await session.get(Projection, (cid, state.get("contact_id") or ""))
+        party = (contact.state or {}) if contact is not None else {}
+        names = [str(n) for n in (
+            state.get("contact_name"), party.get("name"), party.get("company_name"),
+            state.get("contact_company_name"), held["customer_name"]) if n]
+        return {**held, "customer_name": next(iter(names), ""), "customer_names": {_plain(n) for n in names},
+                "customer_external_id": (party.get("attributes") or {}).get(f"{platform}_id")
+                or held["customer_external_id"]}
+    return None
+
+
+def _plain(name: str) -> str:
+    """A customer's name as two systems compare it."""
+    return " ".join(name.split()).casefold()
+
+
+def _is_same_sale(held: dict, data: dict, customer_id: str, customer_name: str) -> bool:
+    """Whether an accounting system's invoice ``data`` states the currency and total of the ``held``
+    invoice that has its number, and no other customer: by the id both know, else by name."""
+    if customer_id and held["customer_external_id"]:
+        same = customer_id == held["customer_external_id"]
+    else:
+        same = not (customer_name and held["customer_names"]) or _plain(customer_name) in held["customer_names"]
+    return (same and (data[CURRENCY] or held[CURRENCY]) == held[CURRENCY]
+            and to_decimal(data["total"]) == to_decimal(held["total"] or 0))
+
+
+async def _import_invoice(company_id: str, data: dict, platform: str, customer: tuple, *, void: bool,
+                          operation: str | None, refunded=None) -> str:
+    """Create or update the document of an accounting system's invoice, ``customer`` its (id, name)
+    there. One entered there by hand for an invoice held back here (_held_invoice), with its
+    currency, its total and no other customer, is that invoice: it is linked as a pushed one is.
+    One that only shares the number is imported, and a person is told of both (GovernedChange).
+    An imported invoice voided here stays void: its platform's later changes do not bring it back."""
+    import hashlib
+    import uuid
+
+    from celerp.connectors import get as connector
+    from celerp.connectors.base import GovernedChange
+    from celerp.db import SessionLocal
+    from celerp.events.engine import _connector_entity_id
+    from celerp.models.projections import Projection
+
+    field = f"{platform}_invoice_id"
+    idem_key = f"{SYNCED_INVOICE_KEYS[platform]}{data[field]}"
+    async with SessionLocal() as session:
+        known, own = await _connector_entity_id(session, company_id, "doc", idem_key, (field, data[field]))
+        row = await session.get(Projection, (uuid.UUID(str(company_id)), known)) if known and not own else None
+        if row is not None and (row.state or {}).get("status") == "void":
+            return "noop"
+        held = None if own or void else await _held_invoice(session, company_id, data, platform)
+    customer_id, customer_name = (str(part or "") for part in customer)
+    if held and not known and _is_same_sale(held, data, customer_id, customer_name):
+        await mark_doc_pushed(company_id, held["entity_id"], platform, data[field])
+        return "updated"
+    async with SessionLocal() as session:
+        # An invoice Celerp pushed carries this id already; the import leaves it as is.
+        outcome = await _emit_doc(
+            session, company_id, data, idem_key, external_identity=(field, data[field]), operation=operation,
+            origin="accounting_system", platform=platform, refunded=refunded,
+        )
+    if held:
+        def told(currency, total, name) -> str:
+            return f"{currency} {money_text(total or 0, currency)}" + (f" ({name})" if name else "")
+
+        theirs = told(data[CURRENCY] or held[CURRENCY], data["total"], customer_name)
+        ours = told(held[CURRENCY], held["total"], held["customer_name"])
+        raise GovernedChange(
+            catalog_refusal("connectors.attention_same_number", number=data["ref_id"], theirs=theirs, ours=ours,
+                            service=connector(platform).display_name),
+            doc_id=held["entity_id"], signature=hashlib.sha256(f"{idem_key} {theirs} {ours}".encode()).hexdigest())
+    return outcome
+
+
 async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operation: str | None = None) -> str:
     """
     Create/update a doc (invoice) from a QuickBooks Invoice dict.
@@ -1544,54 +1644,50 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
       Invoice.TotalAmt                -> total
       Invoice.Balance                 -> amount_outstanding
     """
-    from celerp.db import SessionLocal
+    ref_id = str(invoice.get("DocNumber") or f"quickbooks-{invoice['Id']}")
+    currency = (invoice.get("CurrencyRef") or {}).get("value")
+    balance = _amt(invoice.get("Balance"), currency)
+    status = "closed" if balance == 0 else "open"
 
-    idem_key = f"{SYNCED_INVOICE_KEYS['quickbooks']}{invoice['Id']}"
+    line_items = []
+    for line in invoice.get("Line", []):
+        if line.get("DetailType") != "SalesItemLineDetail":
+            continue  # a subtotal row; a discount row is the document's discount, below
+        detail = line.get("SalesItemLineDetail") or {}
+        qty = (q if (q := to_float(detail.get("Qty"), tolerant=True)) is not None else 1)
+        unit_price = (to_float(detail.get("UnitPrice"), tolerant=True) or 0.0)
+        line_total = _line_total(line.get("Amount"), qty, unit_price, currency)
+        line_items.append({
+            "name": line.get("Description", ""),
+            "quantity": qty,
+            "unit_price": unit_price,
+            "line_total": line_total,
+        })
+    total = _amt(invoice.get("TotalAmt"), currency)
+    tax = _amt((invoice.get("TxnTaxDetail") or {}).get("TotalTax") or 0, currency)
+    discount = _amt(_quickbooks_lines_net_of_tax(invoice, line_items, total, tax, currency), currency)
 
-    async with SessionLocal() as session:
-        ref_id = str(invoice.get("DocNumber") or f"quickbooks-{invoice['Id']}")
-        currency = (invoice.get("CurrencyRef") or {}).get("value")
-        balance = _amt(invoice.get("Balance"), currency)
-        status = "closed" if balance == 0 else "open"
-
-        line_items = []
-        for line in invoice.get("Line", []):
-            if line.get("DetailType") != "SalesItemLineDetail":
-                continue  # a subtotal row; a discount row is the document's discount, below
-            detail = line.get("SalesItemLineDetail") or {}
-            qty = (q if (q := to_float(detail.get("Qty"), tolerant=True)) is not None else 1)
-            unit_price = (to_float(detail.get("UnitPrice"), tolerant=True) or 0.0)
-            line_total = _line_total(line.get("Amount"), qty, unit_price, currency)
-            line_items.append({
-                "name": line.get("Description", ""),
-                "quantity": qty,
-                "unit_price": unit_price,
-                "line_total": line_total,
-            })
-        total = _amt(invoice.get("TotalAmt"), currency)
-        tax = _amt((invoice.get("TxnTaxDetail") or {}).get("TotalTax") or 0, currency)
-        discount = _amt(_quickbooks_lines_net_of_tax(invoice, line_items, total, tax, currency), currency)
-
-        data = {
-            "doc_type": "invoice",
-            "ref_id": ref_id,
-            **_issued_on(str(invoice.get("TxnDate") or "")[:10]),
-            "status": status,
-            "line_items": line_items,
-            **({"discount": discount, "discount_type": "flat", "discount_amount": discount} if discount else {}),
-            "tax": tax,
-            "total": total,
-            "amount_outstanding": balance,
-            "currency": currency,
-            "conversion_rate": _source_rate(invoice.get("ExchangeRate")),
-            "quickbooks_invoice_id": str(invoice["Id"]),
-        }
-        # An invoice Celerp pushed carries this id already; the import leaves it as is.
-        return await _emit_doc(
-            session, company_id, data, idem_key,
-            external_identity=("quickbooks_invoice_id", str(invoice["Id"])), operation=operation,
-            origin="accounting_system", platform="quickbooks",
-        )
+    data = {
+        "doc_type": "invoice",
+        "ref_id": ref_id,
+        **_issued_on(str(invoice.get("TxnDate") or "")[:10]),
+        "status": status,
+        "line_items": line_items,
+        # Stated at 0 too: a field left out keeps what the last sync stored.
+        "discount": discount,
+        "discount_type": "flat",
+        "discount_amount": discount,
+        "tax": tax,
+        "total": total,
+        "amount_outstanding": balance,
+        "currency": currency,
+        "conversion_rate": _source_rate(invoice.get("ExchangeRate")),
+        "quickbooks_invoice_id": str(invoice["Id"]),
+    }
+    customer = invoice.get("CustomerRef") or {}
+    # QuickBooks keeps a voided invoice with a total of 0.
+    return await _import_invoice(company_id, data, "quickbooks", (customer.get("value"), customer.get("name")),
+                                 void=not total, operation=operation)
 
 
 async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: str | None = None) -> str:
@@ -1609,57 +1705,50 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
       Invoice.Total           -> total
       Invoice.AmountDue       -> amount_outstanding
     """
-    from celerp.db import SessionLocal
-
     def _xero_day(value) -> str:
         from celerp.connectors.xero import _xero_when
 
         when = _xero_when(value)
         return when.date().isoformat() if when else ""
 
-    idem_key = f"{SYNCED_INVOICE_KEYS['xero']}{invoice['InvoiceID']}"
+    ref_id = str(invoice.get("InvoiceNumber") or f"xero-{invoice['InvoiceID']}")
+    currency = invoice.get("CurrencyCode")
+    status = "closed" if invoice.get("Status") == "PAID" else "open"
 
-    async with SessionLocal() as session:
-        ref_id = str(invoice.get("InvoiceNumber") or f"xero-{invoice['InvoiceID']}")
-        currency = invoice.get("CurrencyCode")
-        status = "closed" if invoice.get("Status") == "PAID" else "open"
+    line_items = []
+    for li in invoice.get("LineItems", []):
+        qty = (q if (q := to_float(li.get("Quantity"), tolerant=True)) is not None else 1)
+        unit_price = (to_float(li.get("UnitAmount"), tolerant=True) or 0.0)
+        line_total = _line_total(li.get("LineAmount"), qty, unit_price, currency)
+        line_items.append({
+            "name": li.get("Description", ""),
+            "quantity": qty,
+            "unit_price": unit_price,
+            "line_total": line_total,
+        })
+        if invoice.get("LineAmountTypes") == "Inclusive" and (tax := _amt(li.get("TaxAmount") or 0, currency)):
+            _net_of_tax(line_items[-1], to_decimal(line_total) - to_decimal(tax))
+    total = _amt(invoice.get("Total"), currency)
+    due = to_decimal(invoice.get("AmountDue"), tolerant=True)
+    amount_due = _amt(due if due is not None else (total if status == "open" else 0.0), currency)
 
-        line_items = []
-        for li in invoice.get("LineItems", []):
-            qty = (q if (q := to_float(li.get("Quantity"), tolerant=True)) is not None else 1)
-            unit_price = (to_float(li.get("UnitAmount"), tolerant=True) or 0.0)
-            line_total = _line_total(li.get("LineAmount"), qty, unit_price, currency)
-            line_items.append({
-                "name": li.get("Description", ""),
-                "quantity": qty,
-                "unit_price": unit_price,
-                "line_total": line_total,
-            })
-            if invoice.get("LineAmountTypes") == "Inclusive" and (tax := _amt(li.get("TaxAmount") or 0, currency)):
-                _net_of_tax(line_items[-1], to_decimal(line_total) - to_decimal(tax))
-        total = _amt(invoice.get("Total"), currency)
-        due = to_decimal(invoice.get("AmountDue"), tolerant=True)
-        amount_due = _amt(due if due is not None else (total if status == "open" else 0.0), currency)
-
-        data = {
-            "doc_type": "invoice",
-            "ref_id": ref_id,
-            **_issued_on(_xero_day(invoice.get("DateString") or invoice.get("Date"))),
-            "status": status,
-            "line_items": line_items,
-            "tax": _amt(invoice.get("TotalTax") or 0, currency),
-            "total": total,
-            "amount_outstanding": amount_due,
-            "currency": currency,
-            "conversion_rate": _source_rate(invoice.get("CurrencyRate"), invert=True),
-            "xero_invoice_id": str(invoice["InvoiceID"]),
-        }
-        # An invoice Celerp pushed carries this id already; the import leaves it as is.
-        return await _emit_doc(
-            session, company_id, data, idem_key,
-            external_identity=("xero_invoice_id", str(invoice["InvoiceID"])), operation=operation,
-            origin="accounting_system", platform="xero", refunded=to_float(invoice.get("AmountCredited"), tolerant=True) or None,
-        )
+    data = {
+        "doc_type": "invoice",
+        "ref_id": ref_id,
+        **_issued_on(_xero_day(invoice.get("DateString") or invoice.get("Date"))),
+        "status": status,
+        "line_items": line_items,
+        "tax": _amt(invoice.get("TotalTax") or 0, currency),
+        "total": total,
+        "amount_outstanding": amount_due,
+        "currency": currency,
+        "conversion_rate": _source_rate(invoice.get("CurrencyRate"), invert=True),
+        "xero_invoice_id": str(invoice["InvoiceID"]),
+    }
+    contact = invoice.get("Contact") or {}
+    return await _import_invoice(company_id, data, "xero", (contact.get("ContactID"), contact.get("Name")),
+                                 void=invoice.get("Status") in ("VOIDED", "DELETED"), operation=operation,
+                                 refunded=to_float(invoice.get("AmountCredited"), tolerant=True) or None)
 
 
 class StripeListed(Refused):
