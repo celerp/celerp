@@ -193,3 +193,23 @@ def test_receive_return_badge_after_submission(page: Page, ui_server: str, api):
 
     expect(page.locator("summary", has_text="Another product that came back")).to_be_visible()
     expect(page.locator("button", has_text="Receive Returns")).to_be_hidden()
+
+
+def test_the_credit_and_refund_forms_read_like_the_payment_form(page: Page, ui_server: str, api):
+    """The document picker shows its whole prompt, and Apply and Refund are as wide as their words."""
+    cn_id = _create_finalized_cn(api, _create_paid_invoice(api, sku="W-FORM"), sku="W-FORM")
+    page.goto(f"{ui_server}/docs/{cn_id}", wait_until="domcontentloaded")
+    forms = page.locator(".payment-form-section form")
+    expect(forms).to_have_count(2)
+    sizes = page.evaluate("""() => {
+        const forms = [...document.querySelectorAll('.payment-form-section form')];
+        const box = forms[0].querySelector('.combobox-input');
+        const pen = document.createElement('canvas').getContext('2d'), style = getComputedStyle(box);
+        pen.font = style.font;
+        return {buttons: forms.map(f => [f.querySelector('button[type=submit]').offsetWidth, f.offsetWidth]),
+                prompt: pen.measureText(box.placeholder).width,
+                room: box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)};
+    }""")
+    assert sizes["room"] > 0, "the form is on screen"
+    assert sizes["prompt"] <= sizes["room"], sizes
+    assert all(button < form / 2 for button, form in sizes["buttons"]), sizes
