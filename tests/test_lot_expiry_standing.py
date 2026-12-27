@@ -151,6 +151,56 @@ async def test_an_archived_lot_past_its_date_stays_under_archived(session, clien
     assert await _expired_count(client, auth) == before, "the Expired card counted the archived lot"
 
 
+@pytest.mark.asyncio
+async def test_every_status_card_counts_the_list_it_opens_whatever_status_is_open(session, client, auth):
+    """Red statement: with a lot under Expired, the inventory page's Expired card showed 0."""
+    today = await company_today(session, auth["company_id"])
+    await _lot(client, auth, today, -3, "CardPast")
+    await _lot(client, auth, today, 60, "CardLater")
+    for opened in ("", "status=expired", "status=archived", "status=all"):
+        cards = (await _ok(client, auth, "GET", f"/items/valuation?{opened}"))["card_counts"]
+        assert cards["expired"] >= 1 and cards["available"] >= 1, (opened, cards)
+        assert cards == {s: len(await _listed(client, auth, f"status={s}" if s else "")) for s in cards}, opened
+
+
+@pytest.mark.parametrize("opened, last, count", [("expired", "Drafts", "0"), ("sold", "Sold", "7"),
+                                                 ("available,reserved", "Total", "7")])
+def test_the_status_cards_stay_while_a_status_is_open(opened, last, count):
+    """Red statement: opening a status replaced every card with one Total card."""
+    import re
+
+    from fasthtml.common import to_xml
+
+    from ui.routes.inventory import _inventory_status_cards
+
+    html = to_xml(_inventory_status_cards({"": 5, "available": 4, "reserved": 1, "expired": 1}, opened,
+                                          "food_beverage", listed=7))
+    cards = re.findall(r'class="(status-card status-card--[^"]+)".*?card-label">([^<]+)<.*?card-count">([^<]+)<', html, re.S)
+    assert [c[1:] for c in cards[:5]] == [
+        ("All except sold, expired and archived", "5"), ("Available", "4"), ("Reserved", "1"), ("Expired", "1"), ("Drafts", "0")]
+    assert cards[-1][1:] == (last, count)
+    assert len([c for c in cards if "status-card--active" in c[0]]) == 1, cards
+
+
+def test_a_status_card_opens_the_items_it_counted():
+    """A card counts the rows of the current search and filters, so its link keeps them all."""
+    import html as _html
+    import re
+    from urllib.parse import parse_qs, urlsplit
+
+    from fasthtml.common import to_xml
+
+    from ui.routes.inventory import _inventory_status_cards
+
+    found = {"q": "Rice", "skus": "RICE-1,RICE-2", "tax_codes": "VAT7", "status": "reserved", "category": "Food"}
+    page = to_xml(_inventory_status_cards({"": 1, "available": 1}, "reserved", "", found))
+    links = [_html.unescape(h) for h in re.findall(r'href="([^"]+)"', page)]
+    assert any("status=available" in link for link in links)
+    for link in links:
+        kept = {k: v[0] for k, v in parse_qs(urlsplit(link).query).items() if k != "status"}
+        assert kept == {k: v for k, v in found.items() if k != "status"}, link
+
+
 async def _writes_off(client, auth, lot: str) -> bool:
     """Whether the Expired tab's write-off of the whole lot goes through."""
     r = await client.post("/lists/writeoff", headers=auth["headers"], json={"entity_ids": [lot]})

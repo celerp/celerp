@@ -897,9 +897,9 @@ async def test_list_revert_only_from_finalized(client):
 
 
 @pytest.mark.asyncio
-async def test_transfer_move_relocates_items_and_stays_finalized(client):
-    """A finalized transfer's 'Move all to <location>' relocates every line item (via the inventory
-    item.transferred event) and stays finalized so it can be moved again (repeatable, no close)."""
+async def test_receiving_a_transfer_relocates_items_and_completes_it(client):
+    """Receiving a finalized transfer relocates every line item (via the inventory
+    item.transferred event) and closes the transfer as received."""
     token = await _register(client)
     h = _h(token)
     loc_a = (await client.post("/companies/me/locations", headers=h, json={"name": "A", "type": "warehouse"})).json()["id"]
@@ -907,7 +907,7 @@ async def test_transfer_move_relocates_items_and_stays_finalized(client):
     it = (await client.post("/items", headers=h, json={
         "status": "available", "sku": "MV1", "name": "Mover", "sell_by": "piece", "quantity": 5, "location_id": loc_a})).json()["id"]
     eid = (await client.post("/lists", headers=h, json={
-        "list_type": "transfer", "line_items": [{"item_id": it, "sku": "MV1", "name": "Mover", "quantity": 5}]})).json()["id"]
+        "list_type": "transfer", "to_location_id": loc_b, "line_items": [{"item_id": it, "sku": "MV1", "name": "Mover", "quantity": 5}]})).json()["id"]
 
     # Move before Issue -> 409 (must finalize first).
     assert (await client.post(f"/lists/{eid}/move", headers=h, json={"to_location_id": loc_b})).status_code == 409
@@ -915,10 +915,8 @@ async def test_transfer_move_relocates_items_and_stays_finalized(client):
     r = await client.post(f"/lists/{eid}/move", headers=h, json={"to_location_id": loc_b})
     assert r.status_code == 200 and r.json()["moved"] == 1
     assert (await client.get(f"/items/{it}", headers=h)).json()["location_id"] == loc_b
-    # Repeatable: still finalized, can move again.
-    assert (await client.get(f"/lists/{eid}", headers=h)).json()["status"] == "finalized"
-    assert (await client.post(f"/lists/{eid}/move", headers=h, json={"to_location_id": loc_a})).status_code == 200
-    assert (await client.get(f"/items/{it}", headers=h)).json()["location_id"] == loc_a
+    done = (await client.get(f"/lists/{eid}", headers=h)).json()
+    assert (done["status"], done["result"]) == ("closed", "received")
 
 
 @pytest.mark.asyncio
@@ -942,7 +940,7 @@ async def test_change_type_while_issued(client):
     it = (await client.post("/items", headers=h, json={"status": "available", "sku": "CT1", "name": "W", "sell_by": "piece", "quantity": 12, "location_id": loc})).json()["id"]
 
     eid = (await client.post("/lists", headers=h, json={
-        "list_type": "transfer", "line_items": [{"item_id": it, "sku": "CT1", "name": "W", "quantity": 3}]})).json()["id"]
+        "list_type": "transfer", "to_location_id": loc, "line_items": [{"item_id": it, "sku": "CT1", "name": "W", "quantity": 12}]})).json()["id"]
     await client.post(f"/lists/{eid}/finalize", headers=h)
 
     # Issued transfer -> quotation: type changes, status stays finalized.
@@ -1027,7 +1025,8 @@ class TestListIndexStatusLabel:
     @pytest.mark.asyncio
     async def test_finalized_transfer_is_in_transit_and_audit_is_counting(self, client):
         token = await _register(client)
-        transfer = await _create_list(client, token, list_type="transfer", line_items=[], subtotal=0, total=0)
+        there = (await client.post("/companies/me/locations", headers=_h(token), json={"name": "B", "type": "warehouse"})).json()["id"]
+        transfer = await _create_list(client, token, list_type="transfer", to_location_id=there, line_items=[], subtotal=0, total=0)
         audit = await _create_list(client, token, list_type="audit", line_items=[], subtotal=0, total=0)
         for eid in (transfer, audit):
             assert (await client.post(f"/lists/{eid}/finalize", headers=_h(token))).status_code == 200

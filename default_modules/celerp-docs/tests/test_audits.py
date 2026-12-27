@@ -1005,3 +1005,38 @@ async def test_change_type_to_audit_keeps_unlinked_line_on_hand(client):
     assert r.status_code == 200, r.text
     loose = [l for l in (await _state(client, t, audit))["line_items"] if l.get("name") == "Loose bin"]
     assert loose and loose[0]["on_hand"] == 4.0, loose
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["quantity", "transfer", "location"])
+async def test_a_lot_changed_after_the_count_is_left_and_named_while_the_rest_adjusts(client, change):
+    """Red statement: goods split off for a transfer after the count came back as new stock, and one
+    lot that had moved stopped the whole count."""
+    t = await _register(client)
+    loc, other = await _location(client, t), await _location(client, t, "Other")
+    a = await _item(client, t, "CHG1", loc=loc, qty=10, cost_total=100, barcode="3101")
+    b = await _item(client, t, "CHG2", loc=loc, qty=5, cost_total=50, barcode="3102")
+    audit = (await _audit(client, t, loc))["id"]
+    await _finalize(client, t, audit)
+    for item, counted in ((a, 10 if change != "location" else 9), (b, 4)):
+        assert (await client.patch(f"/lists/{audit}/line/{item}", headers=_h(t),
+                                   json={"counted_qty": counted})).status_code == 200
+    if change == "quantity":
+        assert (await client.post(f"/items/{a}/adjust", headers=_h(t), json={"new_qty": 8})).status_code == 200
+    elif change == "location":
+        assert (await client.post(f"/items/{a}/transfer", headers=_h(t),
+                                  json={"to_location_id": other})).status_code == 200
+    else:
+        tr = (await client.post("/lists", headers=_h(t), json={
+            "list_type": "transfer", "to_location_id": other,
+            "line_items": [{"item_id": a, "sku": "CHG1", "name": "Lot", "quantity": 2}]})).json()["id"]
+        assert (await client.post(f"/lists/{tr}/finalize", headers=_h(t))).status_code == 200
+
+    r = await client.post(f"/lists/{audit}/adjust", headers=_h(t))
+    assert r.status_code == 200, r.text
+    assert (r.json()["adjusted"], r.json()["not_adjusted"]) == (1, ["CHG1"])
+    assert (r.json()["shrinkage_value"], r.json()["overage_value"]) == ("10.00", "0.00")
+    left = (await client.get(f"/items/{a}", headers=_h(t))).json()["quantity"]
+    assert left == (10 if change == "location" else 8)
+    assert (await client.get(f"/items/{b}", headers=_h(t))).json()["quantity"] == 4
+    assert (await _state(client, t, audit))["not_adjusted"] == ["CHG1"]

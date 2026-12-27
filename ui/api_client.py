@@ -3208,9 +3208,11 @@ async def set_writeoff_line(token: str, entity_id: str, *, line_id: str | None =
         return _raise(await c.post(f"/lists/{entity_id}/writeoff-line", json=body)).json()
 
 
-async def move_transfer(token: str, entity_id: str, to_location_id: str) -> dict:
+async def move_transfer(token: str, entity_id: str, to_location_id: str | None = None,
+                        expected_version: int | None = None) -> dict:
     async with _api_client(token) as c:
-        return _raise(await c.post(f"/lists/{entity_id}/move", json={"to_location_id": to_location_id})).json()
+        return _raise(await c.post(f"/lists/{entity_id}/move", json={
+            "to_location_id": to_location_id, "expected_version": expected_version})).json()
 
 
 async def set_scanned(token: str, entity_id: str, line_ids: list[str], scanned: bool = True) -> dict:

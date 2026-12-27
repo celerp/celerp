@@ -49,6 +49,11 @@ def entry_anchor(je_id: str) -> str:
     return f"je-{je_id}"
 
 
+def entry_url(je_id: str, d_from: str = "", d_to: str = "") -> str:
+    """The journal over the period, opened at the entry ``je_id``."""
+    return f"{journal_url(d_from, d_to)}#{quote_plus(entry_anchor(je_id), safe=':')}"
+
+
 def journal_filters(request) -> dict:
     """The filters a request is asking for, blanks dropped.
 
@@ -335,7 +340,7 @@ def _void_badge(row: dict) -> FT | None:
         reason = row.get("void_reason") or ""
         return Span(f"{t('doc.voided')}: {reason}" if reason else t("doc.voided"), cls="badge badge--void")
     if reversal := row.get("reversed_by"):
-        target = f"{journal_url(reversal['ts'], reversal['ts'])}#{quote_plus(entry_anchor(reversal['je_id']), safe=':')}"
+        target = entry_url(reversal["je_id"], reversal["ts"], reversal["ts"])
         return Span(f"{t('doc.voided')}: ", A(t("acct.reversed_by_entry", date=reversal["ts"]), href=safe_url(target)),
                     cls="badge badge--void")
     return None

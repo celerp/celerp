@@ -1241,10 +1241,26 @@ def _in_categories(result: list[dict], category: str | None) -> list[dict]:
     return [r for r in result if str(r.get("category") or "") in cats] if cats else result
 
 
+def _in_status(result: list[dict], status: str | None) -> list[dict]:
+    """The rows a ``?status=`` value lists. None leaves out the hidden statuses; "all" lists every
+    status but deleted; "archived" takes in merged and expired; a comma-separated value matches any
+    (column-filter multi-select)."""
+    from .search import without_deleted
+
+    if status == "all":
+        return without_deleted(result)
+    if not status:
+        return [r for r in result if str(r.get("status") or "").lower() not in HIDDEN_STATUSES]
+    wanted = _ARCHIVED_GROUP if status == "archived" else {s.strip().lower() for s in status.split(",") if s.strip()}
+    return [r for r in result if str(r.get("status") or "").lower() in wanted]
+
+
 async def query_items(
     session: AsyncSession, company_id, role: str, f: ItemListFilters, attr_filters: list[tuple[str, set[str]]],
+    *, every_status: bool = False,
 ) -> dict:
     """The filtered, ordered item set for ``f`` with its facets and totals, before pagination.
+    ``every_status`` leaves the status filter to the caller (_in_status).
     Shared by list_items (which pages ``items``) and the CSV export (which never does)."""
     from celerp.services.reorder import is_below_reorder
     from celerp.services.business_time import company_today
@@ -1257,7 +1273,6 @@ async def query_items(
         load_item_rows,
         parse_item_query,
         strip_field_visibility,
-        without_deleted,
     )
     # Load + flatten is the shared front of the search pipeline (single-sourced in
     # celerp_inventory.search). The projection set is read once here and reused:
@@ -1285,19 +1300,8 @@ async def query_items(
         if standing is not None and standing.expired and writable_off(state) and not document_held(state):
             r["status"] = "expired"
 
-    # Status filtering: default excludes hidden statuses; "all" shows every status but deleted; "archived" expands
-    # to include merged/expired; a comma-separated value matches any (column-filter multi-select).
-    status_set = {s.strip().lower() for s in f.status.split(",") if s.strip()} if (f.status and "," in f.status) else None
-    if f.status == "all":
-        result = without_deleted(result)
-    elif status_set:
-        result = [r for r in result if str(r.get("status") or "").lower() in status_set]
-    elif f.status == "archived":
-        result = [r for r in result if str(r.get("status") or "").lower() in _ARCHIVED_GROUP]
-    elif f.status:
-        result = [r for r in result if str(r.get("status") or "").lower() == f.status.lower()]
-    else:
-        result = [r for r in result if str(r.get("status") or "").lower() not in HIDDEN_STATUSES]
+    if not every_status:
+        result = _in_status(result, f.status)
 
     # Contact-scoped holdings: memo out to a customer, or consignment in from a supplier.
     # Membership is derived from that contact's docs (celerp.services.holdings), and is
@@ -1334,7 +1338,7 @@ async def query_items(
     # the document that sold it (status_doc_id). A realized sale price is not a cost, so
     # (like the memo value below) it is not gated by view_inventory_costs. Computed here
     # over the loaded rows; attached to the result dicts after visibility rebuild.
-    sold_scoped = can_see_docs and "sold" in (status_set or {str(f.status).lower()} if f.status else set())
+    sold_scoped = can_see_docs and "sold" in {s.strip().lower() for s in (f.status or "").split(",")}
     sold_price: dict[str, float | None] = {}
     if sold_scoped:
         from celerp.services.holdings import sold_prices
@@ -1598,6 +1602,9 @@ async def get_valuation(
     Takes the item list's filters and counts exactly the rows the list returns for them
     (query_items): total_scoped_count and count_by_status over those rows, and
     category_counts (the category tab bar) over the same rows before ?category=.
+    card_counts (the status cards) leaves out the status filter itself, so every card keeps
+    its count while one is open: per status, the rows ?status= lists for it, and under ""
+    the rows listed with no status chosen.
     The value totals and active_item_count cover the owned, stocked, non-draft rows
     among them.
     """
@@ -1605,7 +1612,8 @@ async def get_valuation(
     # describe the rows the list shows for the same filters. The category tabs leave
     # out the category filter itself, so every tab keeps its count while one is open.
     unscoped = replace(filters, category=None, sort=None, dir="desc")
-    listed = (await query_items(session, company_id, role, unscoped, attr_filters))["items"]
+    every = (await query_items(session, company_id, role, unscoped, attr_filters, every_status=True))["items"]
+    listed = _in_status(every, filters.status)
     category_counts: dict[str, int] = {}
     for r in listed:
         row_cat = str(r.get("category") or "")
@@ -1616,6 +1624,8 @@ async def get_valuation(
     for r in shown:
         row_status = str(r.get("status") or "").lower()
         count_by_status[row_status] = count_by_status.get(row_status, 0) + 1
+    in_category = _in_categories(every, filters.category)
+    card_counts = {s: len(_in_status(in_category, s)) for s in {"", *(str(r.get("status") or "").lower() for r in in_category)}}
 
     # Money: of the rows shown, only owned stocked goods past draft carry stock value.
     shown_ids = {r.get("id") for r in shown}
@@ -1673,6 +1683,7 @@ async def get_valuation(
         # not (some items may have no category and won't appear in category_counts)
         "total_scoped_count": len(shown),
         "count_by_status": count_by_status,
+        "card_counts": card_counts,
     }
     if show_cost:
         result["cost_total"] = money_text(price_totals.get("Cost", Decimal(0)), currency)

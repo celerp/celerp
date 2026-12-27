@@ -388,7 +388,7 @@ async def test_a_list_that_is_not_a_shipping_document_keeps_its_lines_as_written
         quote = await _list(client, auth, "quotation", item_id)
         await _issue(client, auth, quote)
     if path == "retype":
-        r = await client.post(f"/lists/{quote}/change-type", headers=auth["headers"], json={"list_type": "transfer"})
+        r = await client.post(f"/lists/{quote}/change-type", headers=auth["headers"], json={"list_type": "writeoff"})
         assert r.status_code == 200, r.text
     if path == "startup":
         await _reset_marker(session)

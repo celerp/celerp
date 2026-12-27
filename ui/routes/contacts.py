@@ -833,7 +833,6 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
     _can_edit = role_has_permission(_settings, _role, "edit_contacts")
     _can_import_export = role_has_permission(_settings, _role, "import_export_data")
     _bulk_cfg = {
-        "selectedTpl": t("label.n_selected"),
         "confirmDelete": t("contacts.confirm_bulk_delete"),
         "deletedTpl": t("contacts.deleted_count"),
         "deleteFailed": t("contacts.delete_failed"),
@@ -863,7 +862,7 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
     var toolbar = document.getElementById('contact-bulk-toolbar');
     var countEl = document.getElementById('contact-bulk-count');
     var clearBtn = document.getElementById('contact-bulk-clear-btn');
-    if (countEl) countEl.textContent = CFG.selectedTpl.replace('{n}', n);
+    if (countEl && n > 0) countEl.textContent = CelerpSelection.label();
     if (toolbar) toolbar.classList.toggle('is-active', n > 0);
     if (clearBtn) clearBtn.style.display = n > 0 ? '' : 'none';
   }

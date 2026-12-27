@@ -252,7 +252,7 @@ def _enrich_line_meta(line_items: list[dict], item_meta: dict | None,
     for eid, item in item_meta.items():
         if not item:
             continue
-        item_meta_map[eid] = item_measure_meta(item, unit_map)
+        item_meta_map[eid] = {**item_measure_meta(item, unit_map), "location_id": item.get("location_id")}
         if item.get("status"):
             item_status_map[eid] = item["status"]
             if _sdoc := _status_doc(item):
@@ -537,6 +537,7 @@ _PICKER_START_PAGES = 5
 # ---------------------------------------------------------------------------
 from celerp.services.list_behavior import (
     behavior as _list_behavior, status_key as _list_status_key, list_fact, SUPPLIER_DOC_TYPES,
+    LIST_TYPES_WITHOUT_CUSTOMER,
     LIST_TYPES as _REG_LIST_TYPES, LIST_STATUSES as _LIST_STATUSES, DRAFT as _LD, FINALIZED as _LF, CLOSED as _LC,
 )
 
@@ -5254,7 +5255,7 @@ def setup_routes(app):
                 _lists_content(state, lists, filtered_total, page, per_page, lang, date_from, date_to),
                 cls="list-page",
             ),
-            title=page_title("page.lists"),
+            title=f"{_lists_page_heading(list_type, lang)} - Celerp",
             nav_active="lists",
             request=request,
         )
@@ -5493,6 +5494,7 @@ def setup_routes(app):
         lst = resp.get("list", {}) or {}
         lst["line_items"] = resp.get("items", []) or []
         lst["line_holds"] = resp.get("line_holds") or {}
+        lst["goods_locations"] = resp.get("goods_locations") or []
         _line_total = resp.get("total", len(lst["line_items"]))
 
         # Inject doc_type so _doc_detail() treats it as a list
@@ -5549,7 +5551,7 @@ def setup_routes(app):
         ref = lst.get("ref_id") or entity_id
         status_label = _list_status_label(lst)
         type_name = list_type_label(lst.get("list_type"))
-        # Locations feed the transfer "Move all to" dropdown; relay state gates the quotation Send
+        # Locations name a transfer's From and To; relay state gates the quotation Send
         # modal (same as documents).
         try:
             _list_locations = (await api.get_locations(token)).get("items", [])
@@ -5596,7 +5598,7 @@ def setup_routes(app):
             page_header(f"{type_name} - {status_label} {ref}"),
             *([_total_notice] if _total_notice is not None else []),
             _detail,
-            title=f"{t('documents.doc_list')} {ref} - Celerp",
+            title=f"{type_name} {ref} - Celerp",
             nav_active="lists",
             request=request,
         )
@@ -5641,6 +5643,11 @@ def setup_routes(app):
                 token, resource="list", entity_id=entity_id, field=field,
                 value=str(lst.get("contact_id") or ""), contact_type="customer",
             )
+        elif field == "to_location_id":
+            input_el = Div(searchable_select(
+                "value", _location_options((await api.get_locations(token)).get("items", [])), value=value,
+                placeholder=t("documents.search_location"), autofocus=True,
+                onchange=call("_celerpPatchListField", THIS, patch_url, True)), onkeydown=esc_js)
         elif field == "status":
             # Status is lifecycle-driven (finalize / terminal actions), not freely set; this branch
             # only survives for any legacy cell that still mounts it. Offer the uniform spine.
@@ -5669,8 +5676,7 @@ def setup_routes(app):
             lst = await api.get_list(token, entity_id)
         except APIError as e:
             return P(error_message(e), cls="cell-error")
-        value = _resolve_contact_display(lst, field) if field == "contact_id" else lst.get(field)
-        return _doc_display_cell(entity_id, field, value, "list")
+        return _doc_display_cell(entity_id, field, await _list_cell_value(token, lst, field), "list")
 
     @app.patch("/lists/{entity_id}/field/{field}")
     async def list_field_patch(request: Request, entity_id: str, field: str):
@@ -5701,11 +5707,11 @@ def setup_routes(app):
             # Customer details and repriced lines change together - re-render the page.
             return _R("", status_code=204, headers={"HX-Redirect": f"/lists/{entity_id}"})
         try:
-            result = await api.patch_list(token, entity_id, {field: value})
+            result = await api.patch_list(token, entity_id, {field: value}, expected_version=_form_version(form))
             lst = await api.get_list(token, entity_id)
         except APIError as e:
             return _action_error(e)
-        cell = _doc_display_cell(entity_id, field, lst.get(field), "list")
+        cell = _doc_display_cell(entity_id, field, await _list_cell_value(token, lst, field), "list")
         return html_response(cell, headers={"HX-Trigger": _json.dumps({
                 "celerpListVersion": {"version": result.get("version")},
             })})
@@ -5786,10 +5792,8 @@ def setup_routes(app):
                 result = await api.convert_list(token, entity_id, "memo")
                 return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{result['target_doc_id']}"})
             elif action == "move":
-                to_loc = str(form.get("to_location_id", "")).strip()
-                if not to_loc:
-                    return _action_error(t("documents.pick_destination_location"))
-                await api.move_transfer(token, entity_id, to_loc)
+                await api.move_transfer(token, entity_id, str(form.get("to_location_id", "")).strip() or None,
+                                        expected_version=_form_version(form))
             elif action == "send":
                 sent_to = str(form.get("sent_to", "")).strip()
                 if not sent_to:  # no relay recipient -> point at relay setup (mirrors docs)
@@ -6594,6 +6598,33 @@ def _writeoff_static_cell(field: str, value, acct_labels: dict | None = None) ->
         disp = (acct_labels or {}).get(value, value) if value else None
         return Td(str(disp) if disp else "--", cls=col)
     return Td(str(value) if value not in (None, "") else "--", cls=col)
+
+
+def _location_options(locations: list[dict] | None) -> list[tuple[str, str]]:
+    return [(str(loc.get("id") or ""), loc.get("name") or "") for loc in locations or []]
+
+
+async def _list_cell_value(token: str, lst: dict, field: str):
+    """What a List's click-to-edit cell shows for ``field``: a name where the List stores an id."""
+    if field == "contact_id":
+        return _resolve_contact_display(lst, field)
+    if field == "to_location_id" and lst.get(field):
+        return dict(_location_options((await api.get_locations(token)).get("items", []))).get(lst[field])
+    return lst.get(field)
+
+
+def _stock_list_places(doc: dict, locations: list[dict] | None) -> list[FT]:
+    """Where a stock list's goods are: a transfer's From and To, or the Location of the others."""
+    names = dict(_location_options(locations))
+    is_transfer = doc.get("list_type") == "transfer"
+    origins = doc.get("goods_locations") or []
+    cells = [Div(Div(t("field.from_location_id" if is_transfer else "field.location") + ":", cls="meta-label"),
+                 Div(", ".join(names[o] for o in origins if o in names) or EMPTY, cls="meta-value"), cls="meta-cell")]
+    if is_transfer:
+        cells.append(Div(Div(t("field.to_location_id") + ":", cls="meta-label"),
+                         _doc_display_cell(doc.get("entity_id") or doc.get("id"), "to_location_id",
+                                           names.get(doc.get("to_location_id")), "list"), cls="meta-cell"))
+    return cells
 
 
 def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "") -> FT:
@@ -8384,14 +8415,15 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 # not in this top toolbar — keeps count-then-adjust together.
                 pass
             elif list_type == "transfer":
-                # Move every item on the transfer to a chosen location (repeatable — stays finalized).
-                _move_opts = [Option(t("documents.move_all_to"), value="", disabled=True, selected=True)] + [
-                    Option(_l.get("name", ""), value=_l.get("id", "")) for _l in (locations or [])]
+                # Receive moves the goods to the destination and completes the transfer. One issued
+                # without a destination asks for it here.
                 action_btns_left.append(Form(
-                    Select(*_move_opts, name="to_location_id", cls="form-input form-input--sm",
-                           required=True, onchange="if(this.value)this.closest('form').requestSubmit()"),
-                    Button(t("documents.move"), type="submit", cls="btn btn--primary btn--sm"),
+                    None if doc.get("to_location_id") else searchable_select(
+                        "to_location_id", _location_options(locations), placeholder=t("field.to_location_id")),
+                    Hidden(name="expected_version", value=str(doc.get("version") or "")),
+                    Button(t("doc.receive_goods"), type="submit", cls="btn btn--primary"),
                     hx_post=f"/lists/{entity_id}/action/move", hx_swap="none", cls="inline-form-row",
+                    hx_disabled_elt="find button",
                 ))
             elif list_type == "quotation":
                 # Convert is the quote's terminal (closes); Send / Mark-as-sent come from _can_send.
@@ -9526,10 +9558,6 @@ if (!window._celerpEntityVersionListener) {
     };
     document.body.addEventListener('celerpListVersion', window._celerpEntityVersionListener);
 }
-// One ordering point for draft List mutations that advance the same projection version.
-// The server remains the concurrency authority across tabs; this queue only prevents this
-// page from racing its own line saves, header patches, and repricing requests.
-window._celerpMutationTail = window._celerpMutationTail || Promise.resolve(true);
 // Local line revisions distinguish unsaved DOM edits from a merely stale server
 // version (for example after a scan response is lost). A save only acknowledges
 // the revision it actually serialized; edits made while it is in flight stay dirty.
@@ -9538,30 +9566,6 @@ window._celerpSavedLineRevision = 0;
 window._celerpLineSaveFailures = 0;
 function _celerpLinesDirty() {
     return window._celerpLineRevision !== window._celerpSavedLineRevision;
-}
-function _celerpMutate(run) {
-    const next = window._celerpMutationTail.then(run, run);
-    window._celerpMutationTail = next.then(() => true, () => false);
-    return next;
-}
-function _celerpPatchListField(input, url, persistFirst=false) {
-    const value = input.value;
-    const cell = input.closest('.editable-cell');
-    const target = cell || input;
-    const swap = cell ? 'outerHTML' : 'none';
-    return _celerpMutate(async () => {
-        // ESC may replace an inline editor before a delayed blur runs. Never save a detached control.
-        if (!input.isConnected || !target.isConnected) return false;
-        if (persistFirst) {
-            clearTimeout(_celerpSaveTimer);
-            _celerpSaveTimer = null;
-            const ok = await _celerpPersistOnce();
-            if (!ok) return false;
-        }
-        await htmx.ajax('PATCH', url, {target: target, swap: swap,
-            values: {value: value, expected_version: window._celerpEntityVersion}});
-        return true;
-    }).catch(() => false);
 }
 /* Stored-array position of the first rendered row. A list renders one bounded page
    of lines, so a save overwrites exactly the positions this page occupies and leaves
@@ -11582,13 +11586,15 @@ async function celerpCsvImport(input, entityId) {
         )
         _fin_show_fulfill = _fulfillable_status or _inbound_receivable
         # Reservable surface (manual reservation): an invoice/memo in a reservable status, OR a
-        # finalized list of any type. Reserve/Release are ledger-neutral, so a list qualifies
+        # finalized list of any type but a transfer, whose goods are held until it is received.
+        # Reserve/Release are ledger-neutral, so a list qualifies
         # with no fulfil capability - unlike Set as shipped, which stays invoice/memo only.
         # (Draft lists reserve too - handled on the draft branch, not here.)
         _doc_reservable = _line_acts.reserve and _stocked_lines
         _list_reservable = (
             is_list
             and status == _LF
+            and list_type != "transfer"
             and bool(line_items)
         )
         _fin_show_reserve = _doc_reservable or _list_reservable
@@ -11597,7 +11603,7 @@ async function celerpCsvImport(input, entityId) {
                            if doc_type == "memo" and status in MEMO_DRAW_STATUSES else None)
         _fin_show_bulk = (_fin_labels_active or _fin_show_fulfill or _fin_show_reserve
                           or _fin_draw_panel is not None) and bool(line_items)
-        _show_item_status = (doc_type in _FULFILLABLE_DOC_TYPES or _inbound_receivable or _fin_show_reserve) and bool(line_items)
+        _show_item_status = (doc_type in _FULFILLABLE_DOC_TYPES or _inbound_receivable or (is_list and status == _LF)) and bool(line_items)
         # Memo lines carry a derived shipped-state label (Returned / Not shipped /
         # On Memo / Sold) computed by the backend get_doc from the event log and the
         # item's live status; render it in a read-only cell beside the status badge.
@@ -12036,6 +12042,10 @@ async function celerpCsvImport(input, entityId) {
         "debit_note": t("documents.party_vendor"),
     }.get(doc_type, t("label.contact"))
 
+    # Transfers, stock counts and write-offs have no customer: no parties and no commissions, and
+    # their location and status sit in the bar above the lines.
+    is_stock_list = list_type in LIST_TYPES_WITHOUT_CUSTOMER
+
     # Build contact detail rows - hide payment terms/outstanding for lists
     _contact_rows: list = [
         Div(Span(icon("user"), cls="section-icon"), H3(contact_label, cls="section-title"), cls="section-header"),
@@ -12079,6 +12089,7 @@ async function celerpCsvImport(input, entityId) {
         source_ref = None
 
     _is_sub_template = doc_type in ("subscription_invoice", "subscription_po")
+    valid_until = Div(Div(t("doc.valid_until"), cls="form-label"), _cell("valid_until", doc.get("valid_until")), cls="form-group") if doc_type == "quotation" else ""
 
     return Div(
         list_type_selector,
@@ -12094,6 +12105,11 @@ async function celerpCsvImport(input, entityId) {
         ) if (action_btns_left or action_btns_right or action_btns_print) else "",
         _tax_version_notice(doc, company_taxes or [], tz) or "",
         _einvoice_missing_notice(doc) or "",
+        Div(Span(icon("info"), cls="info-banner-icon"), Span(t("documents.transfer_issue_again")), cls="info-banner")
+        if is_draft and list_type == "transfer" and doc.get("issue_again") else "",
+        Div(Span(icon("alert-triangle"), cls="info-banner-icon"),
+            Span(t("documents.count_not_adjusted", items=", ".join(doc["not_adjusted"]))), cls="info-banner")
+        if doc.get("result") == "stock_adjusted" and doc.get("not_adjusted") else "",
         # Online-payment discovery: one muted line under the action row on an
         # unpaid, sendable invoice when payments are not connected. Dismissable
         # for good via localStorage (server state never sees the dismissal).
@@ -12122,10 +12138,14 @@ async function celerpCsvImport(input, entityId) {
                 Div(t("documents.converted_from", ref=source_ref), cls="meta-value meta-value--muted")
                 if source_ref else None,
                 cls="meta-cell"),
-            # Sales documents carry the customer's reference; purchasing ones the vendor's own.
-            Div(Div(t("label.reference") + ":" if doc_type in ("purchase_order", "bill", "consignment_in", "debit_note")
+            # Sales documents carry the customer's reference; purchasing ones the vendor's own;
+            # a stock list just a reference.
+            Div(Div(t("label.reference") + ":" if is_stock_list or doc_type in ("purchase_order", "bill", "consignment_in", "debit_note")
                     else t("doc.reference"), cls="meta-label"),
                 _cell("reference", doc.get("reference")), cls="meta-cell"),
+            *((*_stock_list_places(doc, locations),
+               Div(Div(t("doc.status"), cls="meta-label"), _status_field, *_slot_badges, cls="meta-cell"))
+              if is_stock_list else ()),
             (fund_document_meta(_fv) if _fv and doc.get("origin") else ""),
             (Div(Div(t("doc.original_label", doc_type=doc_type_label(original.get("doc_type", ""))), cls="meta-label"),
                  A(original.get("ref_id") or original.get("doc_number") or doc["original_doc_id"],
@@ -12141,7 +12161,7 @@ async function celerpCsvImport(input, entityId) {
                          doc.get("attributes"), doc.get("field_messages"),
                          read_only=not role_has_permission(settings or {}, role, "edit_documents")),
         # Company (left) + Contact/Ship To (right, stacked)
-        Div(
+        "" if is_stock_list else Div(
             Div(
                 Div(Span(icon("building"), cls="section-icon"), H3(t("page.from"), cls="section-title"), cls="section-header"),
                 Div(Div(t("doc.company"), cls="form-label"), _cell("company_name", doc.get("company_name") or "--"), cls="form-group"),
@@ -12203,10 +12223,10 @@ async function celerpCsvImport(input, entityId) {
         ),
         # Totals + optional quotation valid-until
         Div(
-            Div(Div(t("doc.valid_until"), cls="form-label"), _cell("valid_until", doc.get("valid_until")), cls="form-group") if doc_type == "quotation" else "",
+            valid_until,
             total_panel,
             cls="doc-section doc-section--totals",
-        ),
+        ) if valid_until or total_panel else "",
         # Payment section (invoices, bills, credit notes - not drafts/voids)
         _payment_section(doc, bank_accounts=bank_accounts, is_operator=_can_pay, targets=note_targets, tz=tz,
                          chart_accounts=chart_accounts, fund_open=fund_open),
@@ -12248,7 +12268,7 @@ async function celerpCsvImport(input, entityId) {
         Details(
             Summary(
                 H2(t("page.additional_internal_information"), cls="internal-section-title"),
-                P(t("doc.this_will_not_be_seen_by_your_clients"), cls="internal-section-sub"),
+                "" if is_stock_list else P(t("doc.this_will_not_be_seen_by_your_clients"), cls="internal-section-sub"),
             ),
             Div(
                 Div(
@@ -12267,7 +12287,7 @@ async function celerpCsvImport(input, entityId) {
                     cls="doc-section doc-section--half",
                     id=f"notes-section-{_safe_id(entity_id)}",
                 ),
-                Div(
+                "" if is_stock_list else Div(
                     Div(Span(icon("handshake"), cls="section-icon"), H3(t("page.sales_commissions"), cls="section-title"), cls="section-header"),
                     P(t("doc.commission_agent_and_fee_for_this_document_agent_m"), cls="section-hint"),
                     Div(Div(t("doc.commission_agent"), cls="form-label"), _cell("commission_contact_id", _resolve_contact_display(doc, "commission_contact_id")), cls="form-group"),
@@ -12610,6 +12630,10 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
 
     # The Weight column shows only when some list on the page has a weighed line.
     show_weight = any(d.get("has_weight") for d in lists)
+    # A page of one stock type names its locations; stock lists have no customer and no amount.
+    stock_page = list_type in LIST_TYPES_WITHOUT_CUSTOMER
+    places = {"transfer": (("field.from", "from_location"), ("field.to", "to_location"))}.get(
+        list_type, (("th.location", "from_location"),)) if stock_page else (("th.customer", "customer"),)
 
     def _row(d: dict) -> FT:
         eid = d.get("entity_id") or d.get("id", "")
@@ -12624,11 +12648,13 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
         return Tr(
             Td(A(ref, href=f"/lists/{eid}", cls="table-link")),
             Td(format_value(d.get("list_type"), "badge")),
-            Td(format_value(d.get("customer"))),
+            *(Td(format_value(d.get(key))) for _, key in places),
             Td(format_value(d.get("date"), "date")),
             Td(count_cell, cls="cell--number"),
             *((Td(weight_cell, cls="cell--number"),) if show_weight else ()),
-            Td(format_value(d.get("total"), "money"), cls="cell--number"),
+            *(() if stock_page else (
+                Td(EMPTY if d.get("list_type") in LIST_TYPES_WITHOUT_CUSTOMER else format_value(d.get("total"), "money"),
+                   cls="cell--number"),)),
             # The label the list's own page shows (_list_status_label), computed by the index.
             Td(format_value(d.get("status_label") or d.get("status"), "badge", domain="doc_status")),
             cls="data-row",
@@ -12636,9 +12662,10 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
 
     return Table(
         Thead(Tr(
-            Th(t("th.ref")), Th(t("th.doc_type")), Th(t("th.customer")),
+            Th(t("th.ref")), Th(t("th.doc_type")), *(Th(t(key)) for key, _ in places),
             Th(t("label.issue_date")), Th(t("th.items"), cls="cell--number"),
-            *((Th(t("th.weight"), cls="cell--number"),) if show_weight else ()), Th(t("label.amount"), cls="cell--number"),
+            *((Th(t("th.weight"), cls="cell--number"),) if show_weight else ()),
+            *(() if stock_page else (Th(t("label.amount"), cls="cell--number"),)),
             Th(t("th.status")),
         )),
         Tbody(*[_row(d) for d in lists]),

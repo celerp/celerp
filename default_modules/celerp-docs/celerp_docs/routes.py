@@ -115,7 +115,8 @@ from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SP
 from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, canonical_doc_type, credited_amount, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance, settles_on_invoice, unsettled
 from celerp.services.list_behavior import (
     DRAFT, FINALIZED, CLOSED, VOID, DEFAULT_LIST_TYPE, LIST_TYPES, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES, ScanBehavior,
-    behavior, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
+    LINE_NAME_FIELDS, behavior, goods_locations, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
+    LIST_TYPES_WITHOUT_CUSTOMER,
 )
 from celerp.services.shipping import (
     INCOTERMS_2020, ITEM_AT_ISSUE, REASONS_FOR_EXPORT, customs_backfill, issued_item, item_at_issue)
@@ -9933,6 +9934,7 @@ async def list_lists(
         "SELECT jsonb_build_object('item_id', COALESCE(elem ->> 'item_id', elem ->> 'entity_id'), "
         "'quantity', elem -> 'quantity', 'unit', elem -> 'unit', 'sell_by', elem -> 'sell_by', "
         "'weight', elem -> 'weight', 'weight_unit', elem -> 'weight_unit', "
+        "'from_location_id', elem -> 'from_location_id', "
         f"'{ITEM_AT_ISSUE}', elem -> '{ITEM_AT_ISSUE}') AS line, COUNT(*) AS n "
         "FROM json_array_elements(projections.state -> 'line_items') AS elem GROUP BY 1) AS lw)",
         type_=_sa.JSON,
@@ -9945,7 +9947,8 @@ async def list_lists(
             weight_lines.label("weight_lines"),
             Projection.state["customs_saved"].as_boolean().label("customs_saved"),
             # What status_key reads beyond the columns above; only the page's rows carry them, the CSV never does.
-            *(Projection.state[key].as_string().label(key) for key in _LIST_STATUS_KEY_FIELDS),
+            *(Projection.state[key].as_string().label(key)
+              for key in (*_LIST_STATUS_KEY_FIELDS, "location_id", "to_location_id")),
         )
         .where(*base_where)
         # Descending newest-first with the unique entity_id tiebreak so equal-date rows have a
@@ -9960,8 +9963,21 @@ async def list_lists(
     items = await _page_item_meta(session, company_id, lines) if lines else {}
     unit_map = build_unit_map(await read_company_units(session, company_id)) if items else {}
 
+    stock_rows = any(r.list_type in LIST_TYPES_WITHOUT_CUSTOMER for r in rows)
+    names = {str(loc_id): name for loc_id, name in (await session.execute(
+        select(Location.id, Location.name).where(Location.company_id == company_id))).all()} if stock_rows else {}
+
+    def _places(r) -> dict:
+        """Where a stock list's goods are, or left, and where a transfer takes them, by name."""
+        if r.list_type not in LIST_TYPES_WITHOUT_CUSTOMER:
+            return {}
+        origins = goods_locations({"location_id": r.location_id, "result": r.result}, [line for line, _ in r.weight_lines or []], items)
+        return {"from_location": ", ".join(names[o] for o in origins if o in names) or None,
+                "to_location": names.get(r.to_location_id)}
+
     out = [{
         **{name: getattr(r, name) for name in columns},
+        **_places(r),
         "item_count": r.item_count,
         **_list_weight(r.weight_lines or [], {"status": r.status, "customs_saved": r.customs_saved},
                        items, unit_map),
@@ -10173,7 +10189,28 @@ async def get_list_page(
         if saved is not None and eid:
             item_meta[eid] = {**item_meta.get(eid, {}), **saved, "id": eid}
     return {"list": header, "items": items, "total": total, "version": head.version,
-            "item_meta": item_meta, "line_holds": await _line_holds(session, company_id, entity_id)}
+            "item_meta": item_meta, "line_holds": await _line_holds(session, company_id, entity_id),
+            "goods_locations": await _list_goods_locations(session, company_id, entity_id, header)}
+
+
+async def _list_goods_locations(session: AsyncSession, company_id, entity_id: str, header: dict) -> list[str]:
+    """Where a stock list's goods are, or left, read from every line whatever page is shown."""
+    if header.get("list_type") not in LIST_TYPES_WITHOUT_CUSTOMER:
+        return []
+    rows = (await session.execute(
+        text("""
+            SELECT line ->> 'from_location_id' AS origin, item.entity_id, item.state ->> 'location_id' AS location_id
+            FROM projections AS list
+            CROSS JOIN LATERAL json_array_elements(list.state -> 'line_items') WITH ORDINALITY AS l(line, pos)
+            LEFT JOIN projections AS item ON item.company_id = list.company_id AND item.entity_type = 'item'
+                AND item.entity_id = COALESCE(NULLIF(line ->> 'item_id', ''), line ->> 'entity_id')
+            WHERE list.company_id = :cid AND list.entity_id = :eid
+            ORDER BY pos
+        """),
+        {"cid": str(company_id), "eid": entity_id},
+    )).all()
+    return goods_locations(header, [{"from_location_id": r.origin, "item_id": r.entity_id} for r in rows],
+                           {r.entity_id: {"location_id": r.location_id} for r in rows if r.entity_id})
 
 
 async def _page_item_meta(session: AsyncSession, company_id, page_items: list[dict]) -> dict:
@@ -10944,6 +10981,55 @@ async def finalize_list(
     return await finalize_list_record(entity_id, company_id, user, session, commit=True)
 
 
+def _refuse_transit_release(row: Projection) -> None:
+    """Refuse to free lines of an issued transfer: its goods are on the way until it is received."""
+    if row.state.get("list_type") == "transfer" and row.state.get("status") == FINALIZED:
+        raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_transfer_release"))
+
+
+def _refuse_held_elsewhere(lots, owner_id: str) -> None:
+    """Refuse a transfer whose goods another document holds or shipped, naming the goods and it."""
+    from celerp_inventory.routes import document_held
+    _refuse_unavailable([_unavailable(lot, owner_id) for lot in lots
+                         if document_held(lot.state) and lot.state.get("status_doc_id") != owner_id])
+
+
+def _refuse_transfer_over(lines: list[dict], lots: dict[str, Projection], *, issuing: bool = False) -> None:
+    """Refuse transfer lines that together ask for more than one of ``lots`` can give. A line
+    naming no quantity asks for the whole lot. Its reserved units stay behind when a part is
+    moved, and are not free to issue at all."""
+    asked: dict[str, float] = {}
+    for line in lines:
+        lot = lots.get(str(line_item_id(line) or ""))
+        if lot is not None:
+            qty = line.get("quantity")
+            live = float(lot.state.get("quantity") or 0)
+            asked[lot.entity_id] = round(asked.get(lot.entity_id, 0.0) + (live if qty is None else float(qty)), 10)
+    for lot_id, total in asked.items():
+        live = float(lots[lot_id].state.get("quantity") or 0)
+        if issuing or total < live - 1e-9:
+            live = max(0.0, live - float(lots[lot_id].state.get("reserved_quantity") or 0))
+        if total > live + 1e-9:
+            raise HTTPException(status_code=422, detail=t(
+                "documents.err_transfer_qty_over", name=lots[lot_id].state.get("sku") or lot_id,
+                total=f"{total:g}", live=f"{live:g}"))
+
+
+async def _hold_transfer_lines(session, row: Projection, user) -> None:
+    """Reserve the goods of a transfer being issued, so nothing else can sell them on the way.
+    Goods another document holds refuse the issue; goods nothing can sell (expired, archived)
+    keep their status. Does not commit."""
+    lines = row.state.get("line_items") or []
+    locked, _by_line = await _line_stock(session, row.company_id, row.entity_id, lines, list(range(len(lines))))
+    stocked = {i: lot for i in range(len(lines)) if (lot := _stock_line(lines, i, locked)) is not None}
+    _refuse_held_elsewhere({lot.entity_id: lot for lot in stocked.values()}.values(), row.entity_id)
+    free = {i: lot for i, lot in stocked.items() if _unavailable(lot, row.entity_id) is None}
+    _refuse_transfer_over([lines[i] for i in free], {lot.entity_id: lot for lot in free.values()}, issuing=True)
+    if free:
+        await _reserve_lines_impl(row, row.entity_id, "reserved", list(free), user, session,
+                                  may_acquire=True, commit=False)
+
+
 async def finalize_list_record(entity_id: str, company_id: str, user, session: AsyncSession, *, commit: bool = True) -> dict:
     """Lock a draft list (draft -> finalized). The single draft->open transition for every type.
 
@@ -10959,6 +11045,10 @@ async def finalize_list_record(entity_id: str, company_id: str, user, session: A
         raise HTTPException(status_code=409, detail=t("documents.err_list_not_finalizable"))
     refuse_unset_line_tax(state.get("line_items"))
     lt = state.get("list_type") or DEFAULT_LIST_TYPE
+    if lt == "transfer":
+        if not state.get("to_location_id"):
+            raise HTTPException(status_code=422, detail=t("documents.err_transfer_destination"))
+        await _hold_transfer_lines(session, row, user)
     milestone = behavior(lt).finalize_milestone
     now = datetime.now(timezone.utc).isoformat()
     data: dict = {"status": FINALIZED, "finalized_at": now}
@@ -11010,10 +11100,14 @@ async def reserve_list_lines(
     # these items either sees the reservation or is seen by it.
     row = await _get_list_for_update(session, company_id, entity_id)
     may_acquire = row.state.get("status") in (DRAFT, FINALIZED)
-    return await _line_action(
-        session, company_id, user, row, "reserve", body,
-        lambda indices: _reserve_lines_impl(row, entity_id, body.new_status, indices, user, session,
-                                            may_acquire=may_acquire, commit=False))
+
+    async def run(indices: list[int]) -> dict:
+        if body.new_status == "available":
+            _refuse_transit_release(row)
+        return await _reserve_lines_impl(row, entity_id, body.new_status, indices, user, session,
+                                         may_acquire=may_acquire, commit=False)
+
+    return await _line_action(session, company_id, user, row, "reserve", body, run)
 
 
 @lists_router.post("/{entity_id}/set-available", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key"}, summary="Set chosen lines of a list as available again, giving back what they hold.")
@@ -11036,6 +11130,7 @@ async def set_list_lines_available(
     row = await _get_list_for_update(session, company_id, entity_id)
 
     async def run(indices: list[int]) -> dict:
+        _refuse_transit_release(row)
         line_items = row.state.get("line_items", [])
         locked, by_line = await _line_stock(session, company_id, entity_id, line_items, indices)
         shipped: dict[str, list[str]] = {}
@@ -11075,6 +11170,8 @@ async def revert_list_to_draft(
     event_data: dict = {"status": DRAFT, "reverted_by": str(user.id)}
     if payload.reason:
         event_data["reason"] = payload.reason
+    if row.state.get("list_type") == "transfer":
+        await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
     entry = await _emit_list(session, company_id, entity_id, "list.reverted", event_data, user)
     await session.commit()
     return {"event_id": entry.id}
@@ -11832,6 +11929,15 @@ def _carve_measures(line: dict, lot_state: dict, qty: float, unit_map: dict, *, 
             "child_pieces": qty if is_pieces_unit(sell_by, unit_map) else None}
 
 
+async def _point_line_at(session, company_id, line: dict, item_id: str) -> None:
+    """Bind ``line`` to a part split off its lot. A barcode the line carries becomes the part's
+    own: the lot's code finds the goods left behind."""
+    line["entity_id"] = line["item_id"] = item_id
+    if line.get("barcode"):
+        part = await session.get(Projection, {"company_id": uuid.UUID(str(company_id)), "entity_id": item_id})
+        line["barcode"] = part.state.get("barcode")
+
+
 async def _apply_split_plan(
     session, *, company_id, uid, owner: Projection, splits: list[dict], source: str, action: str,
 ) -> list[str]:
@@ -11865,9 +11971,8 @@ async def _apply_split_plan(
         children.append(child_eid)
         if split.get("line") is not None:
             li = new_lines[split["line"]]
-            li["entity_id"] = child_eid
-            li["item_id"] = child_eid
             li["sku"] = child_sku
+            await _point_line_at(session, company_id, li, child_eid)
             retargeted = True
     if retargeted:
         await emit_event(
@@ -12022,6 +12127,8 @@ async def _lock_item_sku_lots(
     needs that lock, and taking it after these item row locks would invert the canonical
     order (see lock_item_code_namespace).
     """
+    from celerp.services.pick import in_recorded_order
+
     ids = {eid for eid in item_ids if eid}
     if not ids:
         return {}
@@ -12045,7 +12152,7 @@ async def _lock_item_sku_lots(
     rows = (await session.execute(
         (query.with_for_update() if lock else query).execution_options(populate_existing=True)
     )).scalars().all()
-    locked = {row.entity_id: row for row in rows}
+    locked = {row.entity_id: row for row in await in_recorded_order(session, company_id, rows)}
     for eid in ids:
         if eid not in locked:
             raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_stock_changed"))
@@ -15038,11 +15145,6 @@ def _locked_manifest_failure(code: str, item: Projection | None, lines: list[dic
     return "not_on_audit", f"{code}: not on this audit{_sku_note(code, item)}"
 
 
-# What a locked audit line records about its physical item. Refreshed from the item at lock time;
-# counts, comments and any other line field are left as the user set them.
-_AUDIT_IDENTITY_FIELDS = ("sku", "name", "barcode")
-
-
 async def customs_snapshot(session: AsyncSession, company_id: str, lines: list[dict]) -> dict:
     """The fields an issued customs document saves: copies of ``lines`` with each linked line's
     customs codes (HS code, country of origin) filled from its item where the line has none, the
@@ -15063,7 +15165,12 @@ async def customs_snapshot(session: AsyncSession, company_id: str, lines: list[d
 
 async def _issued_import_data(session: AsyncSession, company_id: str, data: dict) -> dict:
     """An imported list as it is stored: an issued customs list keeps its items' codes, as Issue
-    would have given it. A draft takes them at Issue."""
+    would have given it. A draft takes them at Issue. An issued transfer holds no goods here, so it
+    comes in as a draft marked to be issued again; one that had already moved them is received."""
+    if data.get("list_type") == "transfer" and data.get("status") == FINALIZED:
+        if moved_to := data.get("moved_to_location_id"):
+            return {**data, "status": CLOSED, "result": "received", "to_location_id": moved_to}
+        return {**data, "status": DRAFT, "issue_again": True}
     if (data.get("status") or DRAFT) == DRAFT or not behavior(data.get("list_type") or DEFAULT_LIST_TYPE).customs:
         return data
     return {**data, **await customs_snapshot(session, company_id, data.get("line_items") or [])}
@@ -15090,7 +15197,8 @@ async def _lock_audit_lines(session: AsyncSession, company_id: str, lines: list[
         if item is None:
             l["on_hand"] = float(l.get("on_hand") or 0) if keep_unlinked_on_hand else 0.0
             continue
-        l.update({f: item.state.get(f) for f in _AUDIT_IDENTITY_FIELDS})
+        # Counts, comments and any other line field are left as the user set them.
+        l.update({f: item.state.get(f) for f in LINE_NAME_FIELDS})
         l["on_hand"] = float(item.state.get("quantity") or 0)
 
 
@@ -15368,7 +15476,7 @@ async def _apply_scan_run(session: AsyncSession, company_id: str, entity_id: str
             continue
         lot, on_hand, reason, label = ((None, 0, "unknown_code", _unknown_code_detail(code))
                                        if res is None or not res.matches
-                                       else _scan_lot(code, res, sb, settings, entity_id, legacy))
+                                       else await _scan_lot(session, company_id, code, res, sb, settings, entity_id, legacy))
         if lot is None:
             if locked and reason == "unknown_code":
                 reason, label = _locked_manifest_failure(code, None, lines)
@@ -15479,8 +15587,8 @@ def _whole_piece(item_state: dict | None) -> bool:
     return is_stock_type(item_state or {}) and not splitting_allowed(item_state or {})
 
 
-def _scan_lot(code: str, res, sb: ScanBehavior, settings: dict, entity_id: str,
-              legacy: str | None) -> tuple[Projection | None, float, str | None, str | None]:
+async def _scan_lot(session, company_id, code: str, res, sb: ScanBehavior, settings: dict, entity_id: str,
+                    legacy: str | None) -> tuple[Projection | None, float, str | None, str | None]:
     """The one lot a resolved code places on a document and the quantity its line takes, as
     (lot, quantity, reason, label); reason and label name why no lot was placed.
 
@@ -15494,7 +15602,7 @@ def _scan_lot(code: str, res, sb: ScanBehavior, settings: dict, entity_id: str,
     A list names its lot outright (single): a product code matching several lots is ambiguous."""
     from celerp_inventory.projections import held_elsewhere
     from celerp_inventory.services import HIDDEN_STATUSES
-    from celerp.services.pick import consolidate_sales_lots
+    from celerp.services.pick import consolidate_sales_lots, in_recorded_order
 
     def status(m):
         return str((m.state or {}).get("status") or "").lower()
@@ -15521,7 +15629,8 @@ def _scan_lot(code: str, res, sb: ScanBehavior, settings: dict, entity_id: str,
     free = [m for m in stock if not held_elsewhere(m.state or {}, entity_id, None, legacy)]
     stock = free or stock
     # The pick-order representative carries the quantity of every lot it stands for.
-    picked = [{**(m.state or {}), "entity_id": m.entity_id, "created_at": m.created_at} for m in stock]
+    picked = [{**(m.state or {}), "entity_id": m.entity_id, "created_at": m.created_at}
+              for m in await in_recorded_order(session, company_id, stock)]
     if sb.lots == "consolidate":
         picked = consolidate_sales_lots(picked, settings)
     if len(picked) > 1:
@@ -15683,7 +15792,9 @@ async def adjust_audit(
 
 
 async def adjust_audit_record(entity_id: str, company_id: str, user, session: AsyncSession, *, commit: bool = True) -> dict:
-    """Apply a finalized audit against fresh, locked inventory state."""
+    """Apply a finalized audit against fresh, locked inventory state. A counted lot whose stock is
+    no longer what the count started from (sold, moved, held or adjusted since) is left as it is
+    and named in ``not_adjusted``: its count would put back goods that left."""
     from celerp.services import auto_je
 
     at = datetime.now(timezone.utc).isoformat()  # one business day for the whole adjustment
@@ -15726,6 +15837,7 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
     over_by: dict[str, Decimal] = {}
     adjusted = 0
     skipped = 0
+    not_adjusted: list[str] = []
     for l in lines:
         cq = l.get("counted_qty")
         if cq is None:
@@ -15734,15 +15846,15 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
         item_id = str(l.get("item_id") or "")
         item = locked.get(item_id)
         item_location = str(item.location_id or item.state.get("location_id") or "") if item else ""
-        if (item is None or (item.state.get("status") or "available") != "available"
-                or (audit_location and item_location != audit_location)):
-            raise HTTPException(
-                status_code=409,
-                detail=t("documents.err_value_changed_after_audit_was_finalized", value=l.get('sku') or item_id or 'Item'),
-            )
-        live = float(item.state.get("quantity") or 0)
+        live = float(item.state.get("quantity") or 0) if item else 0.0
         cqf = float(cq)
-        if abs(cqf - live) < 1e-9:
+        if item is not None and abs(cqf - live) < 1e-9:
+            continue
+        started = l.get("on_hand")
+        if (item is None or (item.state.get("status") or "available") != "available"
+                or (audit_location and item_location != audit_location)
+                or (started is not None and abs(float(started) - live) >= 1e-9)):
+            not_adjusted.append(str(l.get("sku") or l.get("name") or item_id))
             continue
         adjustment = {"new_qty": cqf, "reason": "audit", "source_list_id": entity_id, "prior_qty": live,
                       **cost_kept(item.state, cqf, currency)}
@@ -15780,11 +15892,12 @@ async def adjust_audit_record(entity_id: str, company_id: str, user, session: As
         shrinkage=shrink_by, overage=over_by, cycle=cycle, recorded=at,
     )
     await _emit_list(session, company_id, entity_id, "list.closed",
-                     {"result": "stock_adjusted", "line_items": lines, "adjust_count": cycle + 1}, user)
+                     {"result": "stock_adjusted", "line_items": lines, "adjust_count": cycle + 1,
+                      "not_adjusted": not_adjusted}, user)
     if commit:
         await session.commit()
     return {
-        "adjusted": adjusted, "skipped": skipped,
+        "adjusted": adjusted, "skipped": skipped, "not_adjusted": not_adjusted,
         "shrinkage_value": money_text(shrink_val, currency),
         "overage_value": money_text(over_val, currency),
     }
@@ -16286,7 +16399,8 @@ async def change_list_type(
     baseline that the audit's own finalize would have captured, so variance/Adjust stay correct.
     Closed/void lists are terminal — duplicate instead. A draft whose new type draws another
     counter takes that counter's number, so its number reads as its type's; an issued list
-    keeps the number it was issued under."""
+    keeps the number it was issued under. An issued list made a transfer goes back to draft
+    first: issuing a transfer names its destination and holds its goods, which it has not done."""
     company = await locked_company(session, company_id)
     row = await _get_list_for_update(session, company_id, entity_id)
     state = row.state
@@ -16301,6 +16415,12 @@ async def change_list_type(
         # A write-off finalizes without Issue's check, so a finalized list may still hold a "--"
         # line that a re-type would issue.
         refuse_unset_line_tax(state.get("line_items"), state)
+        if state.get("list_type") == "transfer" and new_type != "transfer":
+            await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
+        elif new_type == "transfer" and state.get("list_type") != "transfer":
+            await _emit_list(session, company_id, entity_id, "list.reverted",
+                             {"status": DRAFT, "reverted_by": str(user.id), "issue_again": True}, user)
+            status = DRAFT
     fields: dict = {"list_type": new_type}
     counter = list_sequence_key(new_type, company.settings)
     if status == DRAFT and counter != list_sequence_key(state.get("list_type"), company.settings):
@@ -16377,7 +16497,8 @@ async def unmark_list_sent(
 
 
 class ListMoveBody(BaseModel):
-    to_location_id: str
+    to_location_id: str | None = None  # the transfer's own destination when not given
+    expected_version: int | None = None  # the version of the transfer the person received it from
 
 
 @lists_router.post("/{entity_id}/move", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Move the quantity on each line of a finalized transfer list to its destination location.")
@@ -16386,22 +16507,31 @@ async def move_transfer(
     company_id=Depends(get_current_company_id), _: None = require_permission("edit_documents"), user=Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Transfer action: relocate what each line of a finalized transfer states to one location, by
+    """Receive a finalized transfer: relocate what each line states to the destination, by
     emitting the inventory `item.transferred` event per line (stock is owned by inventory; docs only
     emits the event). A line for the whole lot (or naming no quantity) moves the lot itself; a line
     below it splits that part off with the shared split primitive, which keeps the lot's expiry and
     unit cost, and moves the part; lines asking for more than the lot holds are refused. The line
-    records what it moved, so the transfer stays finalized and moving it again moves the same goods."""
+    records what it moved, the goods held in transit become available there, and the transfer is
+    closed as received. A repeated request answers the same and records nothing more."""
     from celerp.services.lot_origin import RETIRED
-    from celerp_inventory.routes import _kept, document_held, split_off_child
+    from celerp_inventory.routes import _build_transfer_data, _kept, document_held, split_off_child
 
     await lock_company(session, company_id)  # before the list row lock (lock order)
     row = await _get_list_for_update(session, company_id, entity_id)
     if (row.state.get("list_type") or "") != "transfer":
         raise HTTPException(status_code=409, detail=t("documents.err_transfer_only"))
+    to_location_id = payload.to_location_id or row.state.get("to_location_id")
+    if row.state.get("status") == CLOSED:
+        if to_location_id != row.state.get("to_location_id"):
+            raise HTTPException(status_code=409, detail=t("documents.err_transfer_received"))
+        return {"moved": sum(1 for l in row.state.get("line_items") or [] if l.get("moved_entity_id")),
+                "to_location_id": to_location_id}
     if row.state.get("status") != FINALIZED:
         raise HTTPException(status_code=409, detail=t("documents.err_issue_transfer_before_moving_its_items"))
-    if not payload.to_location_id:
+    if payload.expected_version is not None and row.version != payload.expected_version:
+        raise _stale_doc("documents.err_list_changed")
+    if not to_location_id:
         raise HTTPException(status_code=422, detail=t("documents.err_transfer_destination"))
     lines = [dict(l) for l in (row.state.get("line_items") or [])]
     # Lines not moved yet take their quantity from the lot, read locked (entity_id order, as the
@@ -16415,17 +16545,8 @@ async def move_transfer(
         )).scalars().all()
     } if want else {}
     remaining = {eid: float(p.state.get("quantity") or 0) for eid, p in locked.items()}
-    asked: dict[str, float] = {}
-    for l in first:
-        item_id = l.get("item_id") or l.get("entity_id")
-        if item_id in remaining:
-            qty = l.get("quantity")
-            asked[item_id] = round(asked.get(item_id, 0.0) + (remaining[item_id] if qty is None else float(qty)), 10)
-    for item_id, total in asked.items():
-        if total > remaining[item_id] + 1e-9:
-            name = locked[item_id].state.get("sku") or item_id
-            raise HTTPException(status_code=422, detail=t(
-                "documents.err_transfer_qty_over", name=name, total=f"{total:g}", live=f"{remaining[item_id]:g}"))
+    _refuse_held_elsewhere(locked.values(), entity_id)
+    _refuse_transfer_over(first, locked)
     moved = 0
     for l in lines:
         lot = l.get("item_id") or l.get("entity_id")
@@ -16465,20 +16586,25 @@ async def move_transfer(
                         actor_id=user.id, location_id=None, source="transfer",
                         idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
                     )
+                await _point_line_at(session, company_id, l, goods)
             remaining[lot] = round(remaining[lot] - qty, 10)
-        await emit_event(
-            session, company_id=company_id, entity_id=goods, entity_type="item",
-            event_type="item.transferred", data={"to_location_id": str(payload.to_location_id)},
-            actor_id=user.id, location_id=payload.to_location_id, source="transfer",
-            idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
-        )
+        move = await _build_transfer_data(session, company_id, goods, to_location_id)
+        if move["from_location_id"] != move["to_location_id"]:
+            await emit_event(
+                session, company_id=company_id, entity_id=goods, entity_type="item",
+                event_type="item.transferred", data=move,
+                actor_id=user.id, location_id=to_location_id, source="transfer",
+                idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
+            )
+        l["from_location_id"] = move["from_location_id"]
         l["moved_entity_id"] = goods
         moved += 1
-    await _set_list_fields(session, company_id, entity_id, user,
-                           {"line_items": lines, "moved_to_location_id": payload.to_location_id,
-                            "moved_at": datetime.now(timezone.utc).isoformat()})
+    await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
+    await _emit_list(session, company_id, entity_id, "list.closed",
+                     {"result": "received", "line_items": lines, "to_location_id": to_location_id,
+                      "moved_at": datetime.now(timezone.utc).isoformat()}, user)
     await session.commit()
-    return {"moved": moved, "to_location_id": payload.to_location_id}
+    return {"moved": moved, "to_location_id": to_location_id}
 
 
 

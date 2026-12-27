@@ -46,6 +46,20 @@ def test_bulk_bar_shows_once_a_row_is_ticked(page, ui_server, lists_with_rows):
     expect(page.locator("#bulk-toolbar")).to_be_visible()
 
 
+def test_the_bar_names_selected_rows_the_list_does_not_show(page, ui_server, bulk_items):
+    """A selection outlives a change of view. The bar says which selected rows are not listed,
+    since an action from it acts on them too, and says nothing extra while they all are."""
+    _tick_two(page, ui_server, bulk_items)
+    count = page.locator("#bulk-count")
+    expect(count).to_have_text("2 selected")
+    page.goto(f"{ui_server}/inventory?q={bulk_items}-1&status=all", wait_until="load")
+    htmx_idle(page)
+    expect(page.locator("input.row-select:checked")).to_have_count(1)
+    expect(count).to_have_text(f"2 selected (1 not shown here: {bulk_items}-2)")
+    page.locator("#bulk-clear-btn").click()
+    expect(page.locator("#bulk-toolbar")).to_be_hidden()
+
+
 # ── After an action, its outcome is on screen ────────────────────────────────────────────
 # Every bulk action of the item list, with what its form sends beside the ticked rows, the
 # API call its outcome comes from and that call's answer when it works. A selection the

@@ -175,6 +175,18 @@ def test_list_type_field_shows_select(page: Page, ui_server: str, api):
     _no_crash(page, "post-list-type-check")
 
 
+def test_an_issued_lists_type_can_be_changed_on_its_page(page: Page, ui_server: str, api):
+    """Choosing another type on an issued list changes it: the page comes back as that type."""
+    eid = _create_list(api, "quotation")
+    r = api.post(f"/lists/{eid}/finalize")
+    assert r.status_code == 200, r.text
+    page.goto(f"{ui_server}/lists/{eid}", wait_until="domcontentloaded")
+    with page.expect_response(lambda r: r.url.endswith("/field/list_type"), timeout=5000):
+        page.locator(".list-type-bar select").select_option("writeoff")
+    assert api.get(f"/lists/{eid}").json()["list_type"] == "writeoff"
+    expect(page.locator(".list-type-bar select")).to_have_value("writeoff")
+
+
 # ── LA-09: Link Expiry shows date input ───────────────────────────────────────
 
 def test_link_expiry_shows_date_input(page: Page, ui_server: str, api):
