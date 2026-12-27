@@ -1018,7 +1018,7 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
         # The restored companies take online payments again, closings from before the
         # restore can no longer finish, companies it did not bring back stay closed, and
         # every payment it ever recorded is delivered again.
-        payments.record_recovery(session, (await session.scalars(sa.select(Company.id))).all())
+        await payments.record_recovery(session, (await session.scalars(sa.select(Company.id))).all())
         # Backups without module metadata take the set from every restored company.
         modules = prepared.meta.enabled_modules or await load_set(session)
         # No session from before the replacement stays valid; this also

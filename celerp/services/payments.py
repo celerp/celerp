@@ -3379,13 +3379,17 @@ async def report_recoveries(session) -> int | None:
             return None
         recovery.generation = generation
         await session.commit()
-    return await session.scalar(select(func.max(PaymentRecovery.generation))) or 0
+    # Books an earlier version restored may still hold another computer's higher generations.
+    return await session.scalar(select(PaymentRecovery.generation).order_by(
+        PaymentRecovery.created_at.desc()).limit(1)) or 0
 
 
-def record_recovery(session, company_ids: list) -> None:
+async def record_recovery(session, company_ids: list) -> None:
     """Record, in the restore's own transaction, that a System Recovery restore brought
     back *company_ids*; ``report_recoveries`` tells Celerp Connect, which delivers again
-    every payment the installation ever recorded."""
+    every payment the installation ever recorded. The restores the backup itself lists
+    may be another computer's, and this one covers every company, so they are dropped."""
+    await session.execute(delete(PaymentRecovery))
     session.add(PaymentRecovery(recovery_id=uuid.uuid4(), company_ids=sorted(str(c) for c in company_ids)))
 
 

@@ -41,9 +41,9 @@ class PaymentRecovery(Base):
     back. Celerp Connect answers with the installation's new payment generation: closing
     requests from before the restore can no longer close payments for good, and the
     restored companies take payments again. Until Cloud has answered (``generation``
-    is None) no company's payments can be closed. Rows restored from an older backup
-    keep their generations; the latest generation is the current one. Cloud
-    delivers again every payment the installation ever recorded, so none is lost
+    is None) no company's payments can be closed. The generation of the latest restore
+    is the current one: a restore drops the rows its backup held, which may be another
+    computer's. Cloud delivers again every payment the installation ever recorded, so none is lost
     with the restore, and confirms the restore once they are recorded again."""
 
     __tablename__ = "payment_recoveries"
