@@ -42894,5 +42894,7 @@
     "tests/test_shopify_sync_free_celerp.py::test_free_celerp_linked_store_reaches_first_sync": 0.687746623181738,
     "tests/test_shopify_sync_free_celerp.py::test_free_celerp_relay_read_signs_in": 0.015182185918092728,
     "tests/test_shopify_sync_free_celerp.py::test_free_celerp_scheduled_sync_asks_the_relay": 0.013544864021241665,
-    "tests/test_shopify_sync_free_celerp.py::test_free_celerp_woocommerce_keeps_the_connect_paywall": 0.13969685113988817
+    "tests/test_shopify_sync_free_celerp.py::test_free_celerp_woocommerce_keeps_the_connect_paywall": 0.13969685113988817,
+    "tests/test_browser/test_help_capture.py::test_help_capture_every_page[chromium-connectors.accountant-access]": 28.134824574925005,
+    "tests/test_browser/test_help_capture.py::test_help_capture_every_page[chromium-connectors.connect-store]": 7.469285476836376
 }
