@@ -282,6 +282,64 @@ async def test_first_sync_order_after_product_read_draws_stock(db):
     assert await _sellable(db, cid, root) == 8
 
 
+@pytest.mark.parametrize("later_page", ["products", "variants"])
+async def test_order_during_product_read_draws_once(db, later_page):
+    """An order placed after the read began but before the page holding its variant was read is
+    already left out of the figure that page gave: importing it leaves Celerp at the store's
+    figure."""
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock, patch
+
+    import httpx
+    import respx
+
+    from celerp.connectors.base import ConnectorContext
+    from celerp.connectors.product_links import external_link_for_state
+    from celerp.connectors.shopify import ShopifyConnector
+    from celerp.models.projections import Projection
+    from connector_test_support import _GQL_NODES, _page, shopify_graphql_url
+
+    def product(pid: int, variant: int, sku: str) -> dict:
+        return _GQL_NODES["products"]({"id": pid, "title": sku, "variants": [
+            {"id": variant, "sku": sku, "title": "Default Title", "price": "10.00",
+             "inventory_quantity": 6, "inventory_management": "shopify"}]})
+
+    placed: list[datetime] = []
+    more = {"hasNextPage": True, "endCursor": "next"}
+    first, tee = product(700, 7001, "CUP"), product(701, 7011, "TEE-S")
+    if later_page == "variants":
+        tee_variants = tee["variants"]
+        tee["variants"] = {"nodes": first["variants"]["nodes"], "pageInfo": more}
+
+    async def store(request):
+        variables = json.loads(request.content)["variables"]
+        if not variables.get("after"):
+            node = first if later_page == "products" else tee
+            return httpx.Response(200, json={"data": {"products": {
+                "nodes": [node], "pageInfo": more if later_page == "products" else {"hasNextPage": False}}}})
+        await asyncio.sleep(0.01)
+        placed.append(datetime.now(timezone.utc))  # the shopper buys 2 of the 8: this page reads 6
+        await asyncio.sleep(0.01)
+        return httpx.Response(200, json={"data": {"products": _page([tee])} if later_page == "products"
+                                         else {"node": {"variants": tee_variants}}})
+
+    cid = await seed_company(db, "ShopReadRace")
+    ctx = ConnectorContext(company_id=str(cid), access_token="shpat_x", store_handle="pull-store.myshopify.com")
+    with respx.mock(assert_all_called=False) as mock, \
+            patch("celerp.connectors.shopify.pull_store_files", new_callable=AsyncMock):
+        mock.post(shopify_graphql_url("pull-store")).mock(side_effect=store)
+        result = await ShopifyConnector().sync_products(ctx)
+    assert result.created == 2 and len(placed) == 1, result
+    db.expire_all()
+    [root] = [p.entity_id for p in (await db.execute(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_type == "item"))).scalars()
+        if str(external_link_for_state(p.state, "shopify").get("variant_id")) == "7011"]
+
+    assert await _import(cid, _order(created_at=_at(placed[0], 0))) == []
+    assert await _sellable(db, cid, root) == 6
+
+
 async def _doc_state(session, cid) -> dict:
     from celerp.models.projections import Projection
 

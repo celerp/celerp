@@ -82,11 +82,22 @@ def shop_key(handle: str | None) -> str:
     return s.rstrip("/").removesuffix(".myshopify.com")
 
 
+_THROTTLE_RETRIES = 5
+
+
 def _next_page(connection: dict, variables: dict) -> dict | None:
     """The variables that read the page after *connection*, or None after its last page."""
     info = connection["pageInfo"]
     return {**variables, "after": info["endCursor"]} if info.get("hasNextPage") else None
-_THROTTLE_RETRIES = 5
+
+
+def _read_now(connection: dict) -> dict:
+    """*connection* with each of its nodes marked with the time its page was read (``readAt``):
+    an order placed up to then is counted in a stock figure the page gave, a later one is not."""
+    now = datetime.now(timezone.utc).isoformat()
+    for node in connection["nodes"]:
+        node["readAt"] = now
+    return connection
 
 
 def _when(value) -> datetime | None:
@@ -184,7 +195,7 @@ class ShopifyConnector(ConnectorBase):
         connection (in the node, or in each entry of one of its lists) read to its end."""
         async with RateLimitedClient(require_execution=True) as client:
             async def ask(variables: dict) -> tuple[list, dict | None]:
-                page = (await self._graphql(ctx, client, conn.query, variables))[conn.root]
+                page = _read_now((await self._graphql(ctx, client, conn.query, variables))[conn.root])
                 for node in page["nodes"]:
                     for nested in conn.nested:
                         await self._read_rest_of(ctx, client, node, nested)
@@ -200,7 +211,8 @@ class ShopifyConnector(ConnectorBase):
         inner = node[nested.field]
 
         async def ask(variables: dict) -> tuple[list, dict | None]:
-            more = ((await self._graphql(ctx, client, nested.page_query, variables)).get("node") or {})[nested.field]
+            more = _read_now(
+                ((await self._graphql(ctx, client, nested.page_query, variables)).get("node") or {})[nested.field])
             return more["nodes"], _next_page(more, variables)
 
         first = _next_page(inner, {"id": node["id"]})
@@ -237,9 +249,6 @@ class ShopifyConnector(ConnectorBase):
         if first_sync is not None:
             since = None
 
-        # Taken before the read, so an order placed while it runs draws rather than being
-        # taken as counted in the figures read (an order counted twice is not shown).
-        read_at = datetime.now(timezone.utc).isoformat()
         try:
             products = await self._store_products(ctx, since)
         except (httpx.HTTPStatusError, ValueError) as exc:
@@ -258,7 +267,7 @@ class ShopifyConnector(ConnectorBase):
                 sale_price=remote.price,
                 quantity=float(remote.extra["inventory_quantity"] or 0),
                 seed_quantity=remote.extra["inventory_management"] == "shopify",
-                read_at=read_at,
+                read_at=remote.extra["read_at"],
             )
             if entity_id is None:
                 continue
@@ -297,7 +306,7 @@ class ShopifyConnector(ConnectorBase):
                     stock_at=variant.get("stock_at") or {},
                     extra={"inventory_quantity": variant.get("inventory_quantity"),
                            "inventory_management": variant.get("inventory_management"),
-                           "product": product},
+                           "read_at": variant["read_at"], "product": product},
                 ))
         return out
 
@@ -923,7 +932,7 @@ def _product_record(node: dict) -> dict:
             "price": v.get("price"), "updated_at": v.get("updatedAt"),
             "inventory_quantity": v.get("inventoryQuantity"),
             "inventory_management": "shopify" if (v.get("inventoryItem") or {}).get("tracked") else None,
-            "stock_at": _stocked_at(v.get("inventoryItem")),
+            "stock_at": _stocked_at(v.get("inventoryItem")), "read_at": v.get("readAt") or node.get("readAt"),
         } for v in node["variants"]["nodes"]],
     }
 
