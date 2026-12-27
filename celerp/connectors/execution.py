@@ -1079,10 +1079,11 @@ async def forget_first_sync(session, company_ids, connector: str) -> None:
     acquire, takeover or release (1.4), so no fence ever meets a delete, and a later
     connection's execution takes them over. One statement per owner, in id order, so each
     names one company (a legacy record names the instance id alone)."""
+    from celerp.models.connector_first_sync import ConnectorFirstSync
+
     for company_id in sorted(set(map(str, company_ids))):
-        await session.execute(sa.text(
-            "DELETE FROM connector_first_syncs WHERE connector = :k AND company_id = :c"
-        ), {"k": connector, "c": company_id})
+        await session.execute(sa.delete(ConnectorFirstSync).where(
+            ConnectorFirstSync.connector == connector, ConnectorFirstSync.company_id == company_id))
 
 
 async def store_context(company_id, connector: str):
@@ -1141,8 +1142,12 @@ async def connector_execution(
 
     ``admission_wait`` bounds the wait for a free slot (None waits; 0 only tries);
     AdmissionBusy when none frees. ExecutionBusy when a resource is held,
-    ExecutionRefused when `eligible` refuses, LeaseLost when the lease ends early."""
+    ExecutionRefused when `eligible` refuses, LeaseLost when the lease ends early. A
+    connection that finds another store linked refuses this work and, once its lease is
+    released, starts over with that store (ownership.follow_linked_store)."""
     from celerp import connectors
+    from celerp.connectors.ownership import ConnectorStoreReplacedError, follow_linked_store
+    from celerp.db import get_session_ctx
 
     if isinstance(connector, str):
         connector = connectors.get(connector)
@@ -1191,6 +1196,10 @@ async def connector_execution(
                 await _release_all(ex)
             except Exception as exc:  # the lease expires on its own after TTL
                 log.warning("releasing the %s lease failed: %s", connector_name, exc)
+    except ConnectorStoreReplacedError as exc:
+        async with get_session_ctx() as session:
+            await follow_linked_store(session, company_id, connector, ex.ctx.store_handle)
+        raise ExecutionRefused("first_sync_not_started") from exc
     finally:
         slots.release()
 

@@ -1426,6 +1426,9 @@ def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "", claim_he
                    if refused is not None else "",
                    P(Strong(view["shop"])),
                    P(f"{t('field.scopes', lang)}: {', '.join(view.get('scopes') or []) or '--'}"),
+                   # Another store was linked in Shopify: the page comes back with its first sync to review.
+                   Div(hx_post=f"{SETTINGS_PAGE}/follow", hx_trigger="load", hx_swap="none")
+                   if view.get("other_store") else "",
                    _shopify_button(t("connectors.shopify_unlink", lang), "unlink"))
     else:
         name = _local_connector_entry("shopify")["name"]
@@ -2489,6 +2492,22 @@ def setup_routes(app):
         if (r := await _check_permission(request, "manage_integrations")):
             return r
         return await _shopify_view(token, _request_company_id(request), get_lang(request))
+
+    @app.post(f"{SETTINGS_PAGE}/follow")
+    async def shopify_follow(request: Request):
+        """The page met another store than the connection's: it starts over, then the page is
+        shown again. While it cannot yet, the page stays as it is."""
+        from starlette.responses import Response
+
+        from ui.api_client import APIError, shopify_link_follow
+        if (r := await _check_permission(request, "manage_integrations")):
+            return r
+        try:
+            replaced = (await shopify_link_follow(_token(request) or "")).get("other_store")
+        except APIError as exc:
+            log.info("the Shopify store was not followed: %s", exc)
+            replaced = True
+        return Response(status_code=204) if replaced else Response(headers={"HX-Refresh": "true"})
 
     @app.get(f"{SETTINGS_PAGE}/privacy-export")
     async def shopify_privacy_export_download(request: Request):

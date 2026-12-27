@@ -876,8 +876,10 @@ async def _claim_shopify_then(session: AsyncSession, company_id: str, method: st
     """The company claims the Shopify connection here (first sync waiting for review, old
     product links history), then the link call; the claim is kept only when the call
     succeeds, so a refused call connects nothing and a claim refused spends no code."""
+    from celerp import connectors
     from celerp.connectors.base import SyncFrequency
-    from celerp.connectors.ownership import ConnectorOwnershipError, claim_connector_ownership
+    from celerp.connectors.ownership import (
+        ConnectorOwnershipError, claim_connector_ownership, follow_linked_store)
     from celerp.connectors.shopify_compliance import SHOPIFY
 
     try:
@@ -896,6 +898,7 @@ async def _claim_shopify_then(session: AsyncSession, company_id: str, method: st
         await session.rollback()
         raise
     await session.commit()
+    await follow_linked_store(session, company_id, connectors.get(SHOPIFY), answer.get("shop"))
     return answer
 
 
@@ -930,8 +933,40 @@ async def shopify_link(
     _: None = require_permission("manage_integrations"),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
+    return await _shopify_link_view(session, company_id)
+
+
+async def _shopify_link_view(session: AsyncSession, company_id: str) -> dict:
+    """The link as Celerp Connect has it, and whether it names another store than the one
+    the company's connection has synced with (``other_store``)."""
+    from celerp import connectors
+    from celerp.connectors.ownership import linked_store_replaced
+    from celerp.connectors.shopify_compliance import SHOPIFY
+
     await _refuse_unless_shopify_is_ours(session, company_id)
-    return await _shopify_link_call("GET", "/shopify/link")
+    view = await _shopify_link_call("GET", "/shopify/link")
+    return {**view, "other_store": await linked_store_replaced(
+        session, company_id, connectors.get(SHOPIFY), view.get("shop"))}
+
+
+@open_router.post("/shopify/link/follow", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Start the Shopify connection over with the store linked now, when it is another store: its first sync waits for review.")
+async def shopify_link_follow(
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """The link, after the connection followed it. ``other_store`` stays true while a sync
+    runs or the old product links cannot become history yet."""
+    from celerp import connectors
+    from celerp.connectors.ownership import follow_linked_store, linked_store_replaced
+    from celerp.connectors.shopify_compliance import SHOPIFY
+
+    view = await _shopify_link_view(session, company_id)
+    if not view["other_store"]:
+        return view
+    connector = connectors.get(SHOPIFY)
+    await follow_linked_store(session, company_id, connector, view["shop"])
+    return {**view, "other_store": await linked_store_replaced(session, company_id, connector, view["shop"])}
 
 
 @open_router.post("/shopify/link/codes", openapi_extra=agent_excluded("secret"))

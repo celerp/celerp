@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from contextlib import asynccontextmanager
 
@@ -16,6 +17,8 @@ from celerp.models.company import Company
 from celerp.models.connector_config import ConnectorConfig
 from celerp.services.company_lock import lock_company, note, noted
 from ui.i18n import t
+
+log = logging.getLogger(__name__)
 
 
 class ConnectorOwnershipError(RuntimeError):
@@ -32,6 +35,10 @@ class ConnectorBusyError(ConnectorOwnershipError):
 
 class ConnectorStoreChangedError(ConnectorOwnershipError):
     """The store differs from the one this company's imported records came from."""
+
+
+class ConnectorStoreReplacedError(RuntimeError):
+    """Another store was linked in the store's own admin: the connection starts over with it."""
 
 
 class ConnectorStoreUncheckedError(ConnectorStoreChangedError):
@@ -673,9 +680,20 @@ async def ensure_store_bound(company_id, connector, ctx) -> bool:
     """Bind the connection's store before any store work runs (connector_execution).
     A bound connection is only read. Otherwise the samples are read, the store is asked
     with no transaction open, and a short transaction binds it under the company lock,
-    making no network call there. True when this call bound it."""
+    making no network call there. True when this call bound it. A connection that follows
+    its store (_follows_store) is bound with no proof, and refused when bound to another."""
     from celerp.db import get_session_ctx
 
+    if _follows_store(connector) and ctx.store_handle:
+        async with get_session_ctx() as session:
+            await _lock_active_company(session, company_id, connector.name)
+            bound = await bound_store(session, company_id, connector.name)
+            if bound is None:
+                await _record_store(session, company_id, connector.name, ctx.store_handle)
+                await session.commit()
+            elif bound != ctx.store_handle:
+                raise ConnectorStoreReplacedError(ctx.store_handle)
+        return bound is None
     if not connector.store_scoped_ids or not ctx.store_handle:
         return False
     async with get_session_ctx() as session:
@@ -689,6 +707,55 @@ async def ensure_store_bound(company_id, connector, ctx) -> bool:
     return True
 
 
+def _follows_store(connector) -> bool:
+    """Whether the connection's store can be changed in the store's own admin: records are
+    not numbered per store, so another store is no error, but its first sync is reviewed."""
+    return not connector.store_scoped_ids and connector.reviewed_first_sync
+
+
+async def linked_store_replaced(session: AsyncSession, company_id, connector, store_handle: str | None) -> bool:
+    """Whether ``store_handle``, the store linked now, is another than the one the
+    connection has synced with (an unlocked read)."""
+    if not _follows_store(connector) or not store_handle:
+        return False
+    return await bound_store(session, company_id, connector.name) not in (None, store_handle)
+
+
+async def follow_linked_store(session: AsyncSession, company_id, connector, store_handle: str | None) -> None:
+    """Start a connection over when another store was linked (linked_store_replaced), its
+    settings kept: the first sync waits for review, old product links become history,
+    queued work goes and every cursor resets, as a disconnect ends them. The next sync
+    binds the store. Runs as ``session``'s own transaction, committed here. While one of
+    the connection's syncs runs, or its links cannot become history yet, nothing changes:
+    the next sync or page meets the store again."""
+    from celerp.connectors.execution import forget_first_sync, refuse_live_execution
+    from celerp.connectors.outbound_queue import release_connector_queue
+    from celerp.connectors.product_links import detach_product_links
+    from celerp.models.connector_source import ConnectorSource
+    from celerp.modules.boundary import ModuleRefused
+
+    if not await linked_store_replaced(session, company_id, connector, store_handle):
+        return
+    company_id, name, legacy_id = str(company_id), connector.name, ensure_instance_id()
+    try:
+        config = await lock_connector_operation(session, company_id, name, require_owner=True, exclusive=True)
+        if not await linked_store_replaced(session, company_id, connector, store_handle):
+            return
+        await refuse_live_execution(session, company_id, name)
+        await forget_first_sync(session, {company_id, legacy_id}, name)
+        config.orders_from = None  # the day the old store's first sync was reviewed with
+        await _ensure_first_sync(session, company_id, legacy_id, name, config)
+        await detach_product_links(session, company_id, name)
+        await release_connector_queue(session, company_id, name)
+        record_connector_reset(session, company_id, name)
+        (await session.get(ConnectorSource, (str(uuid.UUID(company_id)), name))).config_id = None
+        await session.commit()
+    except (ConnectorOwnershipError, ModuleRefused) as exc:
+        log.info("the %s connection keeps its store for now: %s", name, exc)
+    finally:
+        await session.rollback()
+
+
 async def bind_connector_store(session: AsyncSession, company_id, connector, ctx, *, proven: list[str]) -> None:
     """Tie a company's imported records from one connector to the store they
     came from. Stores that number orders, customers and products per store
@@ -697,15 +764,10 @@ async def bind_connector_store(session: AsyncSession, company_id, connector, ctx
     ``prove_store`` confirmed. Under the company lock the sample is read again and
     must be the same; no network call is made here. Each new connection is
     checked once, even when the store address is unchanged. Caller commits."""
-    from datetime import datetime, timezone
-
-    from celerp.models.connector_source import ConnectorSource
-
     store_handle = ctx.store_handle
     if not connector.store_scoped_ids or not store_handle:
         return
     await _lock_active_company(session, company_id, connector.name)
-    key = (str(uuid.UUID(str(company_id))), connector.name)
     if await _bound(session, company_id, connector, store_handle):
         return
     samples, _ = await _store_samples(session, company_id, connector)
@@ -713,10 +775,20 @@ async def bind_connector_store(session: AsyncSession, company_id, connector, ctx
         raise ConnectorStoreUncheckedError(
             t("error.store_unchecked", store=store_handle, service=connector.display_name)
         )
+    await _record_store(session, company_id, connector.name, store_handle)
+
+
+async def _record_store(session: AsyncSession, company_id, connector_name: str, store_handle: str) -> None:
+    """Make ``store_handle`` the store the company's current connection is bound to."""
+    from datetime import datetime, timezone
+
+    from celerp.models.connector_source import ConnectorSource
+
+    key = (str(uuid.UUID(str(company_id))), connector_name)
     source = await session.get(ConnectorSource, key)
     config_id = await session.scalar(sa.select(ConnectorConfig.id).where(
         ConnectorConfig.company_id == key[0],
-        ConnectorConfig.connector == connector.name,
+        ConnectorConfig.connector == connector_name,
     ))
 
     now = datetime.now(timezone.utc)

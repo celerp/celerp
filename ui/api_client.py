@@ -4821,6 +4821,12 @@ async def shopify_link_redeem(token: str, code: str) -> dict:
                                    json={"code": code})).json()
 
 
+async def shopify_link_follow(token: str) -> dict:
+    """POST /connectors/shopify/link/follow - start over with another store linked in Shopify."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/connectors/shopify/link/follow")).json()
+
+
 async def shopify_privacy_export(token: str, params: list[tuple[str, str]]) -> bytes:
     """GET /crm/contacts/shopify-privacy-export - what the company holds for a Shopify customer, as CSV."""
     async with _api_client(token) as c:
