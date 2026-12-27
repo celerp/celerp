@@ -18689,6 +18689,16 @@ class TestBackupRoutes:
         assert [k["cloud_files"] for k in asked] == [True, False]
 
     @pytest.mark.asyncio
+    async def test_a_cloud_backup_that_cannot_be_downloaded_says_why_with_a_way_back(self, ui_client):
+        import ui.api_client as _api
+
+        with patch.object(_api, "export_backup", AsyncMock(side_effect=_api.APIError(422, "Snapshot is gone."))):
+            async with ui_client as c:
+                c.cookies.update({"celerp_token": make_test_token(role="owner")})
+                r = await c.get("/backup/export/snap-1")
+        assert "Snapshot is gone." in r.text and 'href="/settings/system-recovery"' in r.text
+
+    @pytest.mark.asyncio
     async def test_backup_import_relays_failure_not_false_success(self, ui_client):
         """A failed restore must surface the real error, not a hardcoded "imported".
 

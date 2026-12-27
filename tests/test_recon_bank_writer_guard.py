@@ -195,6 +195,7 @@ _BANK_WRITERS: dict[tuple[str, str], str] = {
     ("default_modules/celerp-accounting/celerp_accounting/stripe_payouts.py", "record_stripe_balance_move"):
         "_bank_entries",
     ("celerp/services/auto_je.py", "create_for_doc_payment"): "payment_bank_fx",
+    ("celerp/services/auto_je.py", "payment_return_entries"): "payment_bank_fx",
     ("celerp/services/auto_je.py", "void_for_doc_payment"): "payment_return_entries -> payment_bank_fx",
     ("default_modules/celerp-docs/celerp_docs/routes.py", "reverse_payment_refund"):
         "payment_return_entries -> payment_bank_fx",

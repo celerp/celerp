@@ -3,10 +3,10 @@
   "title": "Backing up or restoring without the cloud",
   "summary": "Download a full installation backup to your own disk, or load one back in, with no subscription needed.",
   "keywords": ["local backup", "export", "import", "restore", "installation", "system recovery"],
-  "routes": ["/settings/system-recovery"],
+  "routes": ["/settings/system-recovery", "/backup/export", "/backup/export/{backup_id}"],
   "permission": null,
   "order": 2,
-  "checked": "7fe9967d6755f7eac5e3e7bd667117f01a6f5f022bab4683c985ecb8ddc5a4d5",
+  "checked": "a70e8e96b2a8e76dc26c0183e435227fe7287976a22b30cdfbf4582ffdcfafcc",
   "steps": [
     {
       "text": "Open {recovery} from the installation owner's account; its {local} section works with no Celerp Connect subscription.",

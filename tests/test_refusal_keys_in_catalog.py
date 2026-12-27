@@ -327,6 +327,11 @@ _DYNAMIC_KEY_SITES = {
         "older_stock.undo.no_move", "posting.older_stock.never_inventory", "posting.older_stock.no_item",
         "posting.older_stock.not_in_chart",
     ],
+    # celerp_backup/routes.py: export_local repeats the export's own reason, with a link to the
+    # download without the cloud attachments
+    "default_modules/celerp-backup/celerp_backup/routes.py": [
+        "error.backup_cloud_files_unreadable", "error.backup_disk_full",
+    ],
     # celerp/services/module_journals.py: _refuse(status, key, message) wraps refusal(key, ...)
     "celerp/services/module_journals.py": [
         "module_journal.accounting_off", "module_journal.caller", "module_journal.key",

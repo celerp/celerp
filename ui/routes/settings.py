@@ -2881,21 +2881,20 @@ def setup_routes(app):
         resp.headers["HX-Trigger"] = "backupDone"
         return resp
 
-    @app.get("/backup/export")
-    async def backup_export(request: Request):
-        """Stream the full local backup archive (.celerp-backup) to the browser.
+    async def _download_backup(request: Request, backup_id: str | None = None) -> Response:
+        """Stream a backup archive (.celerp-backup) to the browser: a fresh one of this
+        installation, or the cloud snapshot *backup_id*.
 
         Streamed (not buffered) so a multi-GB backup never sits in UI memory and isn't
         bound by the short default timeout; forwarding Content-Length gives the browser a
-        native download progress bar."""
+        native download progress bar. A download that fails opens a page saying why."""
         if refused := await owner_refusal(request):
             return refused
         import ui.api_client as _api
         from ui.streaming import ClosingStreamingResponse
-        token = _token(request)
         try:
             stream, headers = await _api.export_backup(
-                token, cloud_files=request.query_params.get("cloud_files") != "false")
+                _token(request), backup_id=backup_id, cloud_files=request.query_params.get("cloud_files") != "false")
         except _api.APIError as exc:
             way_on = (exc.data or {}).get("params") or {}
             return await base_shell(
@@ -2910,27 +2909,15 @@ def setup_routes(app):
             headers={k.title(): v for k, v in headers.items() if k != "content-type"},
         )
 
+    @app.get("/backup/export")
+    async def backup_export(request: Request):
+        """Download a full local backup."""
+        return await _download_backup(request)
+
     @app.get("/backup/export/{backup_id}")
     async def backup_export_cloud(request: Request, backup_id: str):
-        """Stream a cloud snapshot (rebuilt as .celerp-backup) to the browser.
-
-        Streamed (not buffered) so a multi-GB snapshot never sits in UI memory; the
-        browser's native download manager shows progress via the forwarded Content-Length."""
-        if refused := await owner_refusal(request):
-            return refused
-        import ui.api_client as _api
-        from ui.streaming import ClosingStreamingResponse
-        token = _token(request)
-        try:
-            stream, headers = await _api.export_backup(token, backup_id)
-        except _api.APIError as exc:
-            from fasthtml.common import Div
-            return html_response(Div(str(exc.detail), cls="flash flash--error"))
-        return ClosingStreamingResponse(
-            stream,
-            media_type=inert_media_type(headers.get("content-type")),
-            headers={k.title(): v for k, v in headers.items() if k != "content-type"},
-        )
+        """Download a cloud snapshot, rebuilt as a backup file."""
+        return await _download_backup(request, backup_id)
 
     def _recovery_result(request: Request, r) -> Response:
         """Relay a System Recovery import or restore response from the API.

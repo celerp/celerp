@@ -320,14 +320,6 @@
     },
     {
       "members": [
-        "ui/routes/settings.py::setup_routes.backup_export",
-        "ui/routes/settings.py::setup_routes.backup_export_cloud"
-      ],
-      "keep": "ui/routes/settings.py::setup_routes.backup_export",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
         "ui/routes/settings_accounting.py::_accounting_settings_tabs",
         "ui/routes/settings_contacts.py::_contacts_tabs"
       ],
