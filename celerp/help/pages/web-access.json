@@ -18,7 +18,7 @@
   ],
   "permission": "manage_integrations",
   "order": 2,
-  "checked": "1b19716cc444f05c72f5645f355d10ec9b4f295c21fbdf36ba6f67b2902c7793",
+  "checked": "5f7d5ad378a622bed479e1241781fbb25598ab27df5e371e7bb4ae30ccb3112b",
   "steps": [
     {
       "text": "{get} opens the Celerp Connect page, which lists what the subscription adds, such as {backup} and {web}, and takes you to checkout.",
@@ -40,8 +40,10 @@
       }
     },
     {
-      "text": "Once you subscribe, this page shows Celerp Connect as active with your team's address. To change your card, see your invoices or cancel the subscription, ask the assistant for a link to the billing portal.",
-      "labels": {},
+      "text": "Once you subscribe, this page shows Celerp Connect as active with your team's address. To change your card, see your invoices or cancel the subscription, the installation owner can use {manage}, or ask the assistant for a link to the billing portal.",
+      "labels": {
+        "manage": "settings.manage_subscription"
+      },
       "image": "img/web-access-2.webp",
       "capture": {
         "route": "/settings/cloud",
