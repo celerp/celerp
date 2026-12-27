@@ -1,28 +1,30 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
 
-"""Commercial checkout mint route.
+"""Commercial checkout route.
 
 Hosts /commercial/checkout, the click-time handoff for every in-app subscribe or
 top-up CTA. It resolves the destination through the central commercial policy
-(``build_commercial_handoff``), and for a direct celerp.com checkout it mints a
-single-use handoff token on the relay and 302-bounces the browser to the checkout
-URL with that token appended. Minting at click (not at banner render) starts the
-15-minute token clock at click and avoids a relay round-trip on every render.
+(``build_commercial_handoff``). For a direct celerp.com checkout it asks the API,
+the process that holds the Connect credential, for a single-use handoff token and
+302-bounces the browser to the checkout URL with that token appended. An
+installation with no Celerp account opens the public checkout instead. Asking at
+click (not at banner render) starts the 15-minute token clock at click and avoids a
+relay round-trip on every render.
 
-Only the short-lived single-use handoff token ever rides the URL; the relay bearer
-JWT and every long-lived instance credential stay server-side.
+Only the short-lived single-use handoff token ever rides the URL.
 """
 from __future__ import annotations
 
 from urllib.parse import urlparse
 
-import httpx
 from fasthtml.common import A, Div, H1, P
 from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
-from ui.components.shell import auth_shell, page_title
+import ui.api_client as api
+from ui.api_client import APIError
+from ui.components.shell import auth_shell, page_title, refusal_line
 from ui.config import get_token as _token
 from ui.i18n import t
 from ui.components.encode import html_response
@@ -32,8 +34,6 @@ from ui.components.encode import html_response
 # support URL that happens to contain "/subscribe" in its own path) is not a
 # self-serve Celerp checkout, so no token is minted for it.
 _DIRECT_CHECKOUT_PATHS = ("/subscribe", "/subscribe/topup")
-
-_MINT_TIMEOUT_S = 8.0
 
 
 def _is_direct_checkout(destination: str) -> bool:
@@ -56,27 +56,30 @@ def _is_direct_checkout(destination: str) -> bool:
     return parsed.hostname == trusted_host and parsed.path in _DIRECT_CHECKOUT_PATHS
 
 
-def _mint_failed_page():
-    """Neutral error page shown when the handoff mint could not complete. No
-    redirect and no fabricated checkout URL: the user stays put and can retry.
+def _checkout_failed_page(error: APIError, retry_url: str, public_url: str | None):
+    """Shown when no handoff token could be had: why, the same checkout again, the public
+    checkout when there is one for this purchase, and the way back to Remote Access.
 
     Renders through the standard app shell (auth_shell) and the same auth-card
-    error pattern as ui/routes/auth.py::_api_error_page, rather than a bespoke
-    inline-styled HTML fragment: same wrapper classes, the app stylesheet, and
-    a single clear return action back into Web Access settings."""
-    page = auth_shell(
+    error pattern as ui/routes/auth.py::_api_error_page."""
+    public = [
+        P(t("commercial.checkout_public_hint", already_subscribed=t("page.already_subscribed")), cls="auth-subtitle"),
+        A(t("commercial.checkout_public"), href=public_url, cls="btn btn--secondary mt-md"),
+    ] if public_url else []
+    return auth_shell(
         Div(
             Div(
                 H1(t("commercial.checkout_unavailable_title"), cls="auth-title"),
-                P(t("commercial.checkout_unavailable_body"), cls="auth-subtitle"),
-                A(t("stars.back_to_celerp"), href="/settings/cloud", cls="btn btn--primary mt-md"),
+                P(refusal_line(error), cls="auth-subtitle"),
+                A(t("btn.try_again"), href=retry_url, cls="btn btn--primary mt-md"),
+                *public,
+                P(A(t("stars.back_to_celerp"), href="/settings/cloud", cls="auth-link"), cls="auth-alt-action"),
                 cls="auth-header",
             ),
             cls="auth-card",
         ),
         title=page_title("commercial.checkout_unavailable_title"),
     )
-    return page
 
 
 def _append_token(url: str, token: str) -> str:
@@ -85,61 +88,42 @@ def _append_token(url: str, token: str) -> str:
     return f"{url}{sep}handoff_token={token}"
 
 
-async def _mint_handoff_token(purpose: str) -> str:
-    """Mint a single-use handoff token on the relay for this authenticated
-    instance and the given flow purpose.
-
-    Reuses the app->relay authenticated call pattern (``fetch_relay_bearer``
-    exchanges the instance API key for a short-lived bearer JWT, which gates the
-    relay ``require_instance`` mint endpoint). The relay derives instance_id from
-    the bearer, so the body carries only the purpose. Raises RuntimeError on any
-    non-200 or transport failure so the caller degrades in one place.
-    """
-    from celerp.gateway.state import fetch_relay_bearer, relay_http_url
-
-    async with httpx.AsyncClient(timeout=_MINT_TIMEOUT_S) as client:
-        bearer = await fetch_relay_bearer(client)
-        resp = await client.post(
-            f"{relay_http_url()}/billing/checkout-handoff",
-            json={"purpose": purpose},
-            headers={"Authorization": f"Bearer {bearer}"},
-        )
-    if resp.status_code != 200:
-        raise RuntimeError(f"handoff mint failed ({resp.status_code})")
-    token = resp.json().get("handoff_token")
-    if not token:
-        raise RuntimeError("handoff mint returned no token")
-    return token
-
-
 def setup_routes(app):
 
     @app.get("/commercial/checkout")
     async def commercial_checkout(request: Request):
         """Click-time commercial handoff. Resolves the destination through the
-        commercial policy; mints a single-use handoff token and appends it for a
-        direct celerp.com checkout, or bounces token-free to a partner support or
-        Enterprise destination. No app session bounces to login (mirrors
-        ``/stars/claim``)."""
-        if not _token(request):
+        commercial policy, then opens a direct celerp.com checkout for this
+        installation's account, the public checkout when it has none yet, or a
+        partner or Enterprise destination token-free. No app session bounces to
+        login (mirrors ``/stars/claim``)."""
+        token = _token(request)
+        if not token:
             return RedirectResponse("/login", status_code=302)
 
         from celerp.config import ensure_instance_id
-        from celerp.gateway.state import build_commercial_handoff
+        from celerp.gateway.state import build_commercial_handoff, build_public_acquisition_url
 
         intent = "topup" if request.query_params.get("intent") == "topup" else "subscribe"
         sku = request.query_params.get("sku", "")
 
-        destination = build_commercial_handoff(ensure_instance_id(), intent, sku)
-
         # A partner support URL or the Enterprise route is not a self-serve
-        # checkout, so no token is minted: bounce straight through.
+        # checkout, so no token is asked for: bounce straight through.
+        destination = build_commercial_handoff(ensure_instance_id(), intent, sku)
         if not _is_direct_checkout(destination):
             return RedirectResponse(destination, status_code=302)
 
+        public_url = build_public_acquisition_url(sku or "cloud")
         try:
-            token = await _mint_handoff_token("topup" if intent == "topup" else "subscribe")
-        except (RuntimeError, httpx.HTTPError):
-            return html_response(_mint_failed_page())
-
-        return RedirectResponse(_append_token(destination, token), status_code=302)
+            handoff = await api.get_checkout_handoff(token, intent)
+        except APIError as e:
+            # Credits belong to a plan this account already has, so a failed top-up
+            # never points at the public page, which would sell a second one.
+            return html_response(_checkout_failed_page(
+                e, f"{request.url.path}?{request.url.query}", public_url if intent == "subscribe" else None))
+        if not handoff["handoff_token"]:
+            return RedirectResponse(public_url, status_code=302)
+        # The token is bound to the account's own id, which this process may hold an older copy of.
+        return RedirectResponse(
+            _append_token(build_commercial_handoff(handoff["instance_id"], intent, sku), handoff["handoff_token"]),
+            status_code=302)

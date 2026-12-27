@@ -473,6 +473,8 @@
   "cloud.tab_infrastructure": "Infrastructure",
   "cloud.trial_head": "Essai gratuit de 14 jours sur tous les forfaits",
   "cloud.trial_sub": "Une carte est requise, mais rien n'est débité pendant 14 jours. Annulez pendant l'essai et ne payez rien - nous vous enverrons un e-mail avant la fin.",
+  "commercial.checkout_public": "Commencer sur celerp.com",
+  "commercial.checkout_public_hint": "Si vous n'avez pas encore d'offre, vous pouvez aussi commencer sur celerp.com. Ensuite, choisissez « {already_subscribed} » dans Accès à distance et saisissez la même adresse e-mail pour associer l'offre à cet ordinateur.",
   "commercial.checkout_unavailable_body": "Impossible de démarrer le paiement. Veuillez le rouvrir depuis l'application et réessayer.",
   "commercial.checkout_unavailable_title": "Paiement indisponible",
   "connectors.authorize_error": "Celerp n'a pas pu lancer la connexion à {service}. Vérifiez votre connexion Internet et réessayez.",

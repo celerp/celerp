@@ -473,6 +473,8 @@
   "cloud.tab_infrastructure": "البنية التحتية",
   "cloud.trial_head": "تجربة مجانية لمدة 14 يومًا لجميع الخطط",
   "cloud.trial_sub": "البطاقة مطلوبة، لكن لن يتم خصم أي مبلغ لمدة 14 يومًا. ألغِ خلال الفترة التجريبية ولن تدفع شيئًا - سنرسل لك بريدًا إلكترونيًا قبل انتهائها.",
+  "commercial.checkout_public": "ابدأ من celerp.com",
+  "commercial.checkout_public_hint": "إذا لم تكن لديك خطة بعد، يمكنك أيضًا البدء من celerp.com. بعد ذلك، اختر \"{already_subscribed}\" في الوصول عن بُعد وأدخل البريد الإلكتروني نفسه لربط الخطة بهذا الكمبيوتر.",
   "commercial.checkout_unavailable_body": "تعذّر بدء الدفع. يرجى إعادة فتحه من التطبيق والمحاولة مرة أخرى.",
   "commercial.checkout_unavailable_title": "الدفع غير متاح",
   "connectors.authorize_error": "تعذّر على Celerp بدء الاتصال بـ {service}. تحقق من اتصالك بالإنترنت وحاول مرة أخرى.",

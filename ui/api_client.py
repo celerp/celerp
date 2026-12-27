@@ -4554,6 +4554,13 @@ async def get_billing_portal_url(token: str) -> str:
         return _raise(await c.post("/settings/cloud/billing-portal")).json()["portal_url"]
 
 
+async def get_checkout_handoff(token: str, purpose: str) -> dict:
+    """POST /settings/cloud/checkout-handoff - {instance_id, handoff_token} for the website
+    checkout; both null when this installation has no Celerp account yet."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/settings/cloud/checkout-handoff", json={"purpose": purpose})).json()
+
+
 async def get_backup_active(token: str) -> bool:
     """GET /settings/backup-active - whether a backup is running (writes paused)."""
     async with _api_client(token) as c:

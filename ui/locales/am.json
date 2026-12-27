@@ -482,6 +482,8 @@
   "cloud.tab_infrastructure": "መሠረተ ልማት",
   "cloud.trial_head": "በሁሉም ዕቅዶች ላይ የ14 ቀናት ነጻ ሙከራ",
   "cloud.trial_sub": "ካርድ ያስፈልጋል፣ ነገር ግን ለ14 ቀናት ምንም ክፍያ አይኖርም። በሙከራው ወቅት ይሰርዙ እና ምንም አይክፈሉ - ከማብቃቱ በፊት በኢሜይል እናሳውቅዎታለን።",
+  "commercial.checkout_public": "በ celerp.com ይጀምሩ",
+  "commercial.checkout_public_hint": "እስካሁን እቅድ ከሌለዎት፣ በ celerp.com ላይም መጀመር ይችላሉ። ከዚያ በየርቀት መዳረሻ ውስጥ \"{already_subscribed}\" የሚለውን ይምረጡና እቅዱን ከዚህ ኮምፒውተር ጋር ለማገናኘት ተመሳሳዩን ኢሜይል ያስገቡ።",
   "commercial.checkout_unavailable_body": "ክፍያ መጀመር አልተቻለም። እባክዎ ከመተግበሪያው ውስጥ እንደገና ይክፈቱት እና እንደገና ይሞክሩ።",
   "commercial.checkout_unavailable_title": "ክፍያ አይገኝም",
   "connectors.authorize_error": "Celerp ከ{service} ጋር መገናኘት መጀመር አልቻለም። የበይነመረብ ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።",

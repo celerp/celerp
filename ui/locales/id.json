@@ -473,6 +473,8 @@
   "cloud.tab_infrastructure": "Infrastruktur",
   "cloud.trial_head": "Uji coba gratis 14 hari untuk semua paket",
   "cloud.trial_sub": "Kartu diperlukan, tetapi tidak ada biaya selama 14 hari. Batalkan selama masa uji coba dan tidak membayar apa pun - kami akan mengirim email sebelum masa uji coba berakhir.",
+  "commercial.checkout_public": "Mulai di celerp.com",
+  "commercial.checkout_public_hint": "Jika Anda belum memiliki paket, Anda juga bisa mulai di celerp.com. Setelah itu, pilih \"{already_subscribed}\" di Akses Jarak Jauh dan masukkan email yang sama untuk menautkan paket ke komputer ini.",
   "commercial.checkout_unavailable_body": "Tidak dapat memulai pembayaran. Silakan buka kembali dari aplikasi dan coba lagi.",
   "commercial.checkout_unavailable_title": "Pembayaran tidak tersedia",
   "connectors.authorize_error": "Celerp tidak dapat mulai menghubungkan ke {service}. Periksa koneksi internet Anda lalu coba lagi.",

@@ -473,6 +473,8 @@
   "cloud.tab_infrastructure": "Infrastruttura",
   "cloud.trial_head": "Prova gratuita di 14 giorni su tutti i piani",
   "cloud.trial_sub": "È richiesta una carta, ma non viene addebitato nulla per 14 giorni. Annulla durante la prova e non paghi nulla - ti invieremo un'email prima della scadenza.",
+  "commercial.checkout_public": "Inizia su celerp.com",
+  "commercial.checkout_public_hint": "Se non ha ancora un piano, può iniziare anche su celerp.com. Poi scelga \"{already_subscribed}\" in Accesso remoto e inserisca la stessa email per collegare il piano a questo computer.",
   "commercial.checkout_unavailable_body": "Impossibile avviare il pagamento. Riaprilo dall'app e riprova.",
   "commercial.checkout_unavailable_title": "Pagamento non disponibile",
   "connectors.authorize_error": "Celerp non è riuscito ad avviare la connessione a {service}. Controlla la connessione a Internet e riprova.",

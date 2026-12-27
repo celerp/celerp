@@ -473,6 +473,8 @@
   "cloud.tab_infrastructure": "Infraestrutura",
   "cloud.trial_head": "Teste gratuito de 14 dias em todos os planos",
   "cloud.trial_sub": "É necessário um cartão, mas nada é cobrado por 14 dias. Cancele durante o período de teste e não pague nada - enviaremos um e-mail antes do término.",
+  "commercial.checkout_public": "Começar em celerp.com",
+  "commercial.checkout_public_hint": "Se ainda não tem um plano, também pode começar em celerp.com. Depois, escolha \"{already_subscribed}\" em Acesso remoto e informe o mesmo e-mail para vincular o plano a este computador.",
   "commercial.checkout_unavailable_body": "Não foi possível iniciar o pagamento. Reabra-o pelo aplicativo e tente novamente.",
   "commercial.checkout_unavailable_title": "Pagamento indisponível",
   "connectors.authorize_error": "O Celerp não conseguiu começar a conectar ao {service}. Verifique sua conexão com a internet e tente novamente.",

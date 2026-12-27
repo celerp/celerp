@@ -473,6 +473,8 @@
   "cloud.tab_infrastructure": "インフラ",
   "cloud.trial_head": "全プラン14日間無料トライアル",
   "cloud.trial_sub": "カードの登録が必要ですが、14日間は請求されません。試用期間中に解約すれば料金はかかりません。終了前にメールでお知らせします。",
+  "commercial.checkout_public": "celerp.com で始める",
+  "commercial.checkout_public_hint": "まだプランをお持ちでない場合は、celerp.com から始めることもできます。その後、「リモートアクセス」で「{already_subscribed}」を選び、同じメールアドレスを入力すると、このコンピューターにプランを連携できます。",
   "commercial.checkout_unavailable_body": "決済を開始できませんでした。アプリから開き直して、もう一度お試しください。",
   "commercial.checkout_unavailable_title": "決済を利用できません",
   "connectors.authorize_error": "Celerp は {service} への接続を開始できませんでした。インターネット接続を確認して、もう一度お試しください。",

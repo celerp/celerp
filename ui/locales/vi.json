@@ -473,6 +473,8 @@
   "cloud.tab_infrastructure": "Cơ sở hạ tầng",
   "cloud.trial_head": "Dùng thử miễn phí 14 ngày cho mọi gói",
   "cloud.trial_sub": "Cần có thẻ, nhưng sẽ không bị tính phí trong 14 ngày. Hủy trong thời gian dùng thử và không phải trả gì - chúng tôi sẽ gửi email trước khi kết thúc.",
+  "commercial.checkout_public": "Bắt đầu tại celerp.com",
+  "commercial.checkout_public_hint": "Nếu chưa có gói, bạn cũng có thể bắt đầu tại celerp.com. Sau đó, chọn \"{already_subscribed}\" trong Truy cập từ xa và nhập cùng email để liên kết gói với máy tính này.",
   "commercial.checkout_unavailable_body": "Không thể bắt đầu thanh toán. Vui lòng mở lại từ ứng dụng và thử lại.",
   "commercial.checkout_unavailable_title": "Thanh toán không khả dụng",
   "connectors.authorize_error": "Celerp không thể bắt đầu kết nối với {service}. Hãy kiểm tra kết nối internet rồi thử lại.",

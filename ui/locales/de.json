@@ -473,6 +473,8 @@
   "cloud.tab_infrastructure": "Infrastruktur",
   "cloud.trial_head": "14 Tage kostenlos testen, alle Pläne",
   "cloud.trial_sub": "Eine Karte ist erforderlich, aber 14 Tage lang wird nichts abgebucht. Kündigen Sie während der Testphase und zahlen Sie nichts - wir benachrichtigen Sie per E-Mail, bevor sie endet.",
+  "commercial.checkout_public": "Auf celerp.com beginnen",
+  "commercial.checkout_public_hint": "Wenn Sie noch keinen Tarif haben, können Sie auch auf celerp.com beginnen. Wählen Sie danach unter Fernzugriff \"{already_subscribed}\" und geben Sie dieselbe E-Mail-Adresse ein, um den Tarif mit diesem Computer zu verknüpfen.",
   "commercial.checkout_unavailable_body": "Bezahlvorgang konnte nicht gestartet werden. Bitte öffnen Sie ihn erneut aus der App und versuchen Sie es noch einmal.",
   "commercial.checkout_unavailable_title": "Bezahlvorgang nicht verfügbar",
   "connectors.authorize_error": "Celerp konnte die Verbindung mit {service} nicht starten. Prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.",
