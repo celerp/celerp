@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from test_contact_reference_lifecycle import _NoCommit
 from test_contact_selection import _contact, _doc, _get, _item, _line, _list, _owner, _seed, _select
-from test_helpers import remove_company
+from test_helpers import grant_permission, perm_setup, remove_company
+from celerp.services.permissions import missing_permission_text
 from ui.i18n import refusal_text
 
 
@@ -183,6 +184,58 @@ async def test_prices_chosen_on_create_are_kept(client):
     assert doc["contact_name"] == "Chosen"
     assert (doc["currency"], doc["price_list"]) == ("USD", "Retail")
     assert doc["line_items"][0]["unit_price"] == 100
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resource,kind", [("docs", {"doc_type": "invoice"}), ("lists", {"list_type": "quotation"})])
+async def test_a_price_sent_on_create_is_kept_over_the_contacts_price(client, resource, kind):
+    """A price that is not the item's own is the caller's choice; a line sent without one takes the contact's."""
+    h = await _owner(client)
+    item_id = await _item(client, h)
+    cid = await _contact(client, h, name="Price Buyer", price_list="Wholesale")
+    r = await client.post(f"/{resource}", headers=h, json={
+        **kind, "contact_id": cid,
+        "line_items": [
+            {"item_id": item_id, "sku": "SEL-1", "description": "Agreed", "quantity": 2, "unit_price": 25},
+            {"item_id": item_id, "sku": "SEL-1", "description": "No price", "quantity": 2},
+            {"item_id": item_id, "sku": "SEL-1", "description": "Free", "quantity": 2, "unit_price": 0},
+        ],
+    })
+    assert r.status_code == 200, r.text
+    record = await _get(client, h, resource, r.json()["id"])
+    assert record["price_list"] == "Wholesale"
+    assert [line["unit_price"] for line in record["line_items"]] == [25, 80, 0]
+    if resource == "docs":
+        assert record["total"] == 210
+
+
+@pytest.mark.asyncio
+async def test_a_price_edited_on_a_draft_with_a_contact_is_kept(client):
+    h = await _owner(client)
+    item_id = await _item(client, h)
+    cid = await _contact(client, h, name="Price Buyer", price_list="Wholesale")
+    r = await client.post("/docs", headers=h, json={"doc_type": "invoice", "contact_id": cid, "line_items": [_line(item_id)]})
+    doc = await _get(client, h, "docs", r.json()["id"])
+    r = await client.patch(f"/docs/{doc['id']}", headers=h, json={
+        "fields_changed": {"line_items": {"old": None, "new": [{**doc["line_items"][0], "unit_price": 25, "line_total": 50}]}},
+        "expected_version": doc["version"]})
+    assert r.status_code == 200, r.text
+    doc = await _get(client, h, "docs", doc["id"])
+    assert (doc["line_items"][0]["unit_price"], doc["total"]) == (25, 50)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resource,kind", [("docs", {"doc_type": "invoice"}), ("lists", {"list_type": "quotation"})])
+async def test_a_price_sent_without_permission_is_refused_with_a_message(client, session, resource, kind):
+    ctx = await perm_setup(client, session)
+    admin, operator = ctx["admin_h"], ctx["operator_h"]
+    await grant_permission(client, admin, "set_sales_doc_prices", "manager")
+    item_id = await _item(client, admin)
+    cid = await _contact(client, admin, price_list="Retail")
+    r = await client.post(f"/{resource}", headers=operator, json={
+        **kind, "contact_id": cid, "line_items": [{"item_id": item_id, "sku": "SEL-1", "quantity": 2, "unit_price": 25}]})
+    assert r.status_code == 403, r.text
+    assert refusal_text(r.json()["detail"]) == missing_permission_text("set_sales_doc_prices")
 
 
 # ── Repeated sends ──────────────────────────────────────────────────────────────────

@@ -1115,6 +1115,22 @@ async def _catalog_unit_price(session: AsyncSession, company_id, line: dict, pri
     return resolve_price(flatten_item(proj.state, proj.entity_id, price_config=price_config), base_name)
 
 
+def _is_own_price(price: float, reference: float) -> bool:
+    """Whether a line's unit price is one the caller chose, not its reference price."""
+    return abs(price - reference) > 1e-6
+
+
+async def _own_price_lines(session: AsyncSession, company_id, sent_lines: list[dict]) -> frozenset[int]:
+    """The positions of a create's lines sent with a price that is not the item's catalog price.
+    The price list of the contact named with them does not replace those prices."""
+    price_config = await get_price_config(session, company_id)
+    prices = [to_float(line.get("unit_price"), tolerant=True) for line in sent_lines]
+    return frozenset([
+        i for i, (line, price) in enumerate(zip(sent_lines, prices))
+        if price is not None and _is_own_price(
+            price, await _catalog_unit_price(session, company_id, line, price_config))])
+
+
 async def _assert_sales_line_price_permission(
     session: AsyncSession,
     company_id,
@@ -1150,7 +1166,7 @@ async def _assert_sales_line_price_permission(
             if price_config is None:
                 price_config = await get_price_config(session, company_id)
             reference = await _catalog_unit_price(session, company_id, line, price_config)
-        if abs(incoming - reference) > 1e-6:
+        if _is_own_price(incoming, reference):
             assert_role_permission(settings, role, "set_sales_doc_prices")
 
 
@@ -2386,6 +2402,8 @@ async def create_doc_record(payload: DocCreatePayload, company_id, role: str, se
         data.update(await _contact_selection_values(
             session, company_id, settings, role, data,
             kind="doc", contact_id=payload.contact_id, contact=contact, client_values=data, chosen=chosen,
+            own_prices=await _own_price_lines(
+                session, company_id, [li.model_dump(exclude_unset=True) for li in payload.line_items]),
         ))
         if (contact_currency := data.get("currency")) != created_currency:
             # The contact's currency holds the figures typed into the document, so they must fit it.
@@ -10207,6 +10225,7 @@ async def create_list_record(payload: ListCreatePayload, company_id, role: str, 
         data.update(await _contact_selection_values(
             session, company_id, settings, role, data,
             kind="list", contact_id=payload.contact_id, contact=contact, client_values=data, chosen=chosen,
+            own_prices=await _own_price_lines(session, company_id, payload.line_items),
         ))
     await _validate_list_line_quantities(
         data.get("line_items") or [], session, company_id,
@@ -10389,11 +10408,12 @@ async def _reprice_catalog_lines(
     price_list: str,
     *,
     currency: str | None,
+    own_prices: frozenset[int] = frozenset(),
 ) -> tuple[list, int, list[dict], str]:
     """Canonical whole-entity catalog repricing.
 
     Identity is exact item_id/entity_id only: SKU is display data and may identify
-    many physical lots. Free-text lines are untouched. Missing linked items keep
+    many physical lots. Free-text lines and the positions in *own_prices* are untouched. Missing linked items keep
     their stored snapshot and are reported to the caller. Price-list validation,
     flattening, derived-price resolution, rate rounding, and line-total math live
     here so Docs and Lists cannot drift into separate pricing implementations.
@@ -10422,8 +10442,8 @@ async def _reprice_catalog_lines(
     repriced = 0
     skipped: list[dict] = []
     updated_lines: list = []
-    for stored_line in stored_lines:
-        if not isinstance(stored_line, dict):
+    for position, stored_line in enumerate(stored_lines):
+        if position in own_prices or not isinstance(stored_line, dict):
             updated_lines.append(stored_line)
             continue
         line = dict(stored_line)
@@ -10519,13 +10539,15 @@ async def _contact_selection_values(
     contact: Projection | None,
     client_values: dict,
     chosen: frozenset[str] = frozenset(),
+    own_prices: frozenset[int] = frozenset(),
 ) -> dict:
     """The complete header transition for selecting contact_id on a Document or List.
 
     Returns {field: new value} for the contact, its snapshot, and on drafts the commercial
     defaults, prices and totals that follow from it, all computed from the locked record so
     they are written as one event. Client-sent snapshot fields are ignored for a local
-    contact. Terms named in *chosen* were set by the caller of a create and are kept.
+    contact. Terms named in *chosen* and the line prices at *own_prices*
+    were set by the caller of a create and are kept.
     Raises before anything is written when the contact is the wrong type, its currency
     is invalid, the price list is unknown, or the caller may not set the prices.
     """
@@ -10580,7 +10602,7 @@ async def _contact_selection_values(
         _assert_reprice_access(settings, role, price_list)
         stored_lines = list(state.get("line_items") or [])
         lines, _repriced, _skipped, currency = await _reprice_catalog_lines(
-            session, company_id, stored_lines, price_list, currency=currency,
+            session, company_id, stored_lines, price_list, currency=currency, own_prices=own_prices,
         )
         await _assert_sales_line_price_permission(
             session, company_id, settings, role, lines, dict(enumerate(stored_lines)),
