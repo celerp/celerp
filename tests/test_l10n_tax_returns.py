@@ -1153,6 +1153,30 @@ async def test_unclassified_lines_listed_in_return(client, session, zz_modules):
     assert page.status_code == 200 and "OLD-1" in page.text and f'href="/docs/{old}"' in page.text
 
 
+@pytest.mark.parametrize("inclusive, goods, fields, unclassified, box", [
+    # 100 at the 21% code beside 100 at a bare 5%: 100/21 in the box, 100/5 to classify.
+    (False, [(100.0, "iva", None), (100.0, None, 5.0)], {}, [(1, 100.0, 5.0)], (100.0, 21.0)),
+    # The same lines less a flat 20 off 200: each base is 90, so 18.90 and 4.50.
+    (False, [(100.0, "iva", None), (100.0, None, 5.0)], {"discount": 20.0, "discount_type": "flat"},
+     [(1, 90.0, 4.5)], (90.0, 18.9)),
+    # Prices holding their tax: 121 / 1.21 = 100 and 105 / 1.05 = 100.
+    (True, [(121.0, "iva", None), (105.0, None, 5.0)], {}, [(1, 100.0, 5.0)], (100.0, 21.0)),
+    # A header rate alone: one tax on the document, 5% of 200.
+    (False, [(100.0, None, None), (100.0, None, None)], {"tax_rate": 5.0}, [(3, 200.0, 10.0)], (0.0, 0.0)),
+])
+async def test_a_line_taxed_by_a_bare_rate_is_listed_never_put_in_another_rates_box(
+        client, session, zz_modules, inclusive, goods, fields, unclassified, box):
+    auth, c = await _es(client, session)
+    lines = [{**line(price, *([c[name]] if name else [])), **({"tax_rate": rate} if rate else {})}
+             for price, name, rate in goods]
+    inv = await _issued(client, auth, "invoice", lines, day(), prices_include_tax=inclusive, **fields)
+    assert inv["tax"] == round(box[1] + sum(tax for *_, tax in unclassified), 2), inv
+    ret = await _prepare(client, auth, "303", period("zzES"))
+    assert [(u["line_index"], u["base"], u["tax"]) for u in ret["unclassified"]] == unclassified
+    assert _box(ret, "03") == box
+    assert ret["fileable"] is False
+
+
 async def test_classify_and_exclude_lines(client, session, zz_modules, data_dir):
     from tax_money_support import roles
 

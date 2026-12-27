@@ -429,14 +429,30 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
     """Every tax a document charges as (position, source, base, taxes), from the tax lists its
     entry books (doc_tax_lists): each line at its index, then the shipping and the document
     taxes at the two positions after the last line. A tax holding no base of its own applies to
-    its line's amount, to the shipping, or (a document tax) to the lines' total."""
-    from celerp.tax_regimes import doc_tax_lists
+    its line's amount less its share of the header discount, to the shipping, or (a document tax)
+    to the lines' discounted total. A tax charged from a bare rate, a line's (line_tax_definition)
+    or the header's where nothing else is taxed (document_money), is a tax with no code there, so
+    it is listed to classify and never spread over the other lines' boxes."""
+    from celerp.tax_regimes import doc_tax_lists, rate_tax
+    from celerp_docs.doc_money import discounted_line_amounts, line_has_tax, line_tax_definition
 
-    bases = [require_line_amount(line, dcur) for line in doc.get("line_items") or [] if isinstance(line, dict)]
-    sources = ["line"] * len(bases) + ["shipping", "document"]
-    bases += [to_decimal(doc.get("shipping") or 0), money_total(bases)]
-    return [(n, source, base, tax_entries(taxes))
-            for n, (source, base, taxes) in enumerate(zip(sources, bases, doc_tax_lists(doc)))]
+    lines = [line for line in doc.get("line_items") or [] if isinstance(line, dict)]
+    for line in lines:
+        require_line_amount(line, dcur)
+    amounts = discounted_line_amounts(lines, doc.get("discount_amount") or 0, dcur)
+    names = ["line"] * len(lines) + ["shipping", "document"]
+    bases = [*amounts, to_decimal(doc.get("shipping") or 0), money_total(amounts)]
+    held = [tax_entries(taxes) for taxes in doc_tax_lists(doc)]
+    rates = [*(line_tax_definition(line)[1] for line in lines), 0, 0]
+    if not held[-1] and not any(line_has_tax(line) for line in lines):
+        rates[-1] = to_decimal(doc.get("tax_rate") or 0)
+    for n, rate in enumerate(rates):
+        if rate:
+            amount = rate_tax(bases[n], rate, dcur, bool(doc.get("prices_include_tax")))
+            held[n] = [{"rate": to_stored_float(rate), "amount": to_stored_float(amount)}]
+            if doc.get("prices_include_tax"):
+                bases[n] -= amount
+    return [(n, *source) for n, source in enumerate(zip(names, bases, held))]
 
 
 async def _compute(session, company_id, ret: Return) -> dict:
