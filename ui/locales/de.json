@@ -9618,6 +9618,8 @@
   "exchange.err_no_buyer_country": "Diese Rechnung kann nicht als E-Rechnung gesendet werden: In der Adresse des Kunden fehlt das Land, und jede E-Rechnung muss es angeben. Ergänzen Sie das Land am Ende der Kundenadresse auf der Rechnung und versuchen Sie es erneut.",
   "exchange.err_no_number": "Diese Rechnung kann nicht als E-Rechnung gesendet werden: Sie hat keine Nummer, und jede E-Rechnung muss eine angeben. Geben Sie der Rechnung ihre Nummer und versuchen Sie es erneut.",
   "exchange.err_no_issue_date": "Diese Rechnung kann nicht als E-Rechnung gesendet werden: Sie hat kein Rechnungsdatum, und jede E-Rechnung muss eines angeben. Tragen Sie das Rechnungsdatum in der Rechnung ein und versuchen Sie es erneut.",
+  "exchange.missing_seller_tax_id": "In der E-Rechnungsdatei fehlt die Steuernummer Ihres Unternehmens, daher kann der Empfänger sie ablehnen. Fügen Sie unter Steuernummern in Unternehmensdetails eine Nummer hinzu, die am Datum dieses Dokuments gilt. Hat die Nummer dort den Typ Sonstige, ändern Sie ihn in den Typ, den Ihr Land verwendet. Laden Sie die Datei dann erneut herunter.",
+  "exchange.missing_buyer_tax_id": "In der E-Rechnungsdatei fehlt die Steuernummer des Kunden, die bei der Steuerschuldnerschaft des Leistungsempfängers nötig ist, daher kann der Empfänger sie ablehnen. Geben Sie die USt-IdNr. des Kunden auf dieser Seite im Feld Steuer-ID ein und laden Sie die Datei dann erneut herunter.",
   "doc.download_ubl": "UBL-E-Rechnung",
   "doc.download_ubl_tip": "Dieses Dokument als UBL-E-Rechnungsdatei herunterladen",
   "doc.download_cii": "CII-E-Rechnung",

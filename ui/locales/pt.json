@@ -9618,6 +9618,8 @@
   "exchange.err_no_buyer_country": "Esta fatura não pode ser enviada como fatura eletrónica: o endereço do cliente não indica o país, e toda fatura eletrónica deve indicá-lo. Adicione o país no fim do endereço do cliente na fatura e tente novamente.",
   "exchange.err_no_number": "Esta fatura não pode ser enviada como fatura eletrónica: não tem número, e toda fatura eletrónica deve indicar um. Atribua o número à fatura e tente novamente.",
   "exchange.err_no_issue_date": "Esta fatura não pode ser enviada como fatura eletrónica: não tem data de emissão, e toda fatura eletrónica deve indicar uma. Introduza a data de emissão na fatura e tente novamente.",
+  "exchange.missing_seller_tax_id": "O ficheiro da fatura eletrónica não tem nenhum número fiscal da sua empresa, pelo que o destinatário pode rejeitá-lo. Adicione um número válido na data deste documento em Números fiscais, em Dados da empresa. Se o número que lá está for do tipo Outro, altere-o para o tipo usado no seu país. Depois, transfira o ficheiro novamente.",
+  "exchange.missing_buyer_tax_id": "O ficheiro da fatura eletrónica não tem nenhum número fiscal do cliente, e a autoliquidação exige um, pelo que o destinatário pode rejeitá-lo. Introduza o número de IVA do cliente no campo ID fiscal desta página e transfira o ficheiro novamente.",
   "doc.download_ubl": "Fatura eletrônica UBL",
   "doc.download_ubl_tip": "Baixar este documento como arquivo de fatura eletrônica UBL",
   "doc.download_cii": "Fatura eletrônica CII",

@@ -9618,6 +9618,8 @@
   "exchange.err_no_buyer_country": "Không thể gửi hóa đơn này dưới dạng hóa đơn điện tử: địa chỉ của khách hàng không ghi quốc gia, và mọi hóa đơn điện tử phải ghi quốc gia. Hãy thêm quốc gia vào cuối địa chỉ khách hàng trên hóa đơn rồi thử lại.",
   "exchange.err_no_number": "Không thể gửi hóa đơn này dưới dạng hóa đơn điện tử: hóa đơn không có số, và mọi hóa đơn điện tử phải ghi số. Hãy đặt số cho hóa đơn rồi thử lại.",
   "exchange.err_no_issue_date": "Không thể gửi hóa đơn này dưới dạng hóa đơn điện tử: hóa đơn không có ngày phát hành, và mọi hóa đơn điện tử phải ghi ngày này. Hãy nhập ngày phát hành trên hóa đơn rồi thử lại.",
+  "exchange.missing_seller_tax_id": "Tệp hóa đơn điện tử không có mã số thuế của công ty bạn, nên người nhận có thể từ chối tệp. Hãy thêm mã số có hiệu lực vào ngày của chứng từ này trong mục Mã số thuế ở Thông tin công ty. Nếu mã số ở đó thuộc loại Khác, hãy đổi sang loại mà quốc gia của bạn sử dụng. Sau đó tải lại tệp.",
+  "exchange.missing_buyer_tax_id": "Tệp hóa đơn điện tử không có mã số thuế của khách hàng, trong khi cơ chế chuyển nghĩa vụ nộp thuế yêu cầu phải có, nên người nhận có thể từ chối tệp. Hãy nhập mã số VAT của khách hàng vào ô Mã số thuế trên trang này rồi tải lại tệp.",
   "doc.download_ubl": "Hóa đơn điện tử UBL",
   "doc.download_ubl_tip": "Tải tài liệu này dưới dạng tệp hóa đơn điện tử UBL",
   "doc.download_cii": "Hóa đơn điện tử CII",

@@ -96,6 +96,7 @@ class Party:
     postal_code: str = ""  # BT-38 / BT-53
     state: str = ""  # BT-39 / BT-54
     country: str = ""  # BT-40 / BT-55, ISO 3166-1 alpha-2
+    plain_id: str | None = None  # BT-29, a seller's number of no tax type, when it has no tax_id
 
 
 @dataclass(frozen=True)
@@ -234,6 +235,16 @@ def outside_vat(invoice: Invoice) -> bool:
     """Whether ``invoice`` is out of the scope of VAT (O), so it states no VAT identifier (BR-O-02
     to BR-O-04): the writers give each party's number as its plain identifier (BT-29, BT-46)."""
     return any(s.category == "O" for s in invoice.tax_subtotals)
+
+
+def missing_numbers(invoice: Invoice) -> list[str]:
+    """The tax numbers a receiver needs that ``invoice`` does not state: the seller's, which every
+    VAT category but O asks for (BR-S-02 and its siblings) and which a plain identifier replaces
+    only outside VAT (BR-CO-26), and the buyer's under reverse charge (BR-AE-02)."""
+    categories = {s.category for s in invoice.tax_subtotals}
+    seller = invoice.seller.tax_id or (invoice.seller.plain_id if categories <= {"O"} else None)
+    return [*(["seller_tax_id"] if not seller else []),
+            *(["buyer_tax_id"] if "AE" in categories and not invoice.buyer.tax_id else [])]
 
 
 def mixes_out_of_scope(invoice: Invoice) -> bool:
@@ -428,6 +439,7 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
     stored = doc_value(doc, "total")
     total = tax_exclusive + tax_total if stored in (None, "") else money(stored)
     type_code = TYPE_CODES[doc["doc_type"]]
+    seller_id, plain_id = doc.get("company_tax_id") or None, doc.get("company_plain_id") or None
     prepaid = money(doc.get("amount_paid"))
     due_date = (str(doc.get("due_date"))[:10] if doc.get("due_date") else None) if type_code == INVOICE else None
     exempt = ", ".join(dict.fromkeys(str(tx.get("code") or "") for taxes in doc_tax_lists(doc)
@@ -435,8 +447,8 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
     return Invoice(
         number=str(doc.get("ref_id") or doc.get("doc_number") or ""),
         issue_date=str(doc.get("issue_date") or "")[:10], type_code=type_code, currency=currency,
-        seller=Party(str(doc.get("company_name") or ""), doc.get("company_tax_id") or None,
-                     **(doc.get("company_postal") or {})),
+        seller=Party(str(doc.get("company_name") or ""), seller_id, **(doc.get("company_postal") or {}),
+                     plain_id=plain_id if not seller_id and plain_id and _readable_id(plain_id) else None),
         buyer=Party(str(doc.get("contact_company_name") or doc.get("contact_name") or ""),
                     doc.get("contact_tax_id") or None, **(doc.get("contact_postal") or {})),
         lines=tuple(lines),
@@ -507,6 +519,11 @@ def amount(text: str | None, term: str) -> Decimal:
     if not within_money_limit(value):
         raise Unreadable("past_money_limit", term=term)
     return value
+
+
+def _readable_id(value: str) -> bool:
+    """Whether our import takes ``value`` as a seller's number: one short line of text."""
+    return len(value) <= _MAX_SELLER_ID and all(ord(c) >= 32 for c in value)
 
 
 def number(value: Decimal) -> str:
@@ -585,7 +602,7 @@ def check(invoice: Invoice) -> None:
         if len(party.name) > _MAX_PARTY:
             raise Unreadable("too_long", term=term, max=_MAX_PARTY)
     seller_id = invoice.seller.tax_id
-    if seller_id is not None and (len(seller_id) > _MAX_SELLER_ID or any(ord(c) < 32 for c in seller_id)):
+    if seller_id is not None and not _readable_id(seller_id):
         raise Unreadable("seller_id", max=_MAX_SELLER_ID)
     stated = [("BT-151", line.category, "BT-152", line.rate) for line in invoice.lines]
     stated += [("BT-102", a.category, "BT-103", a.rate) if a.charge else ("BT-95", a.category, "BT-96", a.rate)

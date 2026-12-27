@@ -43,7 +43,7 @@ from celerp_docs.doc_money import DOC_MONEY_INPUTS, DOC_TOTAL_FIELDS, LIST_TOTAL
 from celerp_docs.doc_projections import RESTORE_POINT, UNISSUED_STATUSES, list_lines_and_totals, payment_status
 from celerp_docs.line_bodies import LineItem, WriteoffLineBody
 from celerp_docs.record_copy import conversion_of, copy_of
-from celerp.localization.identity import document_day
+from celerp.localization.identity import OTHER, document_day, identity_number
 from celerp.compliance.guard import legal_facts, pre_issue_refusal, refuse_issued_change
 from celerp.compliance.obligation import doc_branch, governs
 from celerp.services.periods import CalendarError
@@ -2020,6 +2020,8 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
         doc["field_messages"] = pack_field_messages("document", attributes, settings)
     # The language it prints and is emailed in: kept from Issue, read live on a draft.
     doc["document_language"] = document_language(doc, await _doc_contact_state(session, company_id, doc), settings)
+    if missing := await _einvoice_missing(session, company_id, doc):
+        doc["einvoice_missing"] = missing
     # Payments Stripe reported are refunded or reversed in Stripe, never here.
     if held := await stripe_payment_indexes(session, company_id, entity_id, doc.get("payments") or []):
         doc["payments"] = [p | {"held_by": STRIPE} if p.get("index") in held else p for p in doc["payments"]]
@@ -2142,6 +2144,9 @@ async def _prepared_doc(session: AsyncSession, company_id, doc: dict) -> tuple[d
     doc = prepare_document_output(
         doc, company=company, self_contact=self_contact, contact=contact,
     )
+    # What an e-invoice states as the seller's plain identifier when no number of the country's type is in force.
+    doc["company_plain_id"] = identity_number(self_contact.get("tax_ids") or settings.get("tax_ids"), OTHER,
+                                              document_day(doc.get("issue_date"), settings))
     doc["company_postal"], doc["contact_postal"] = await _postal_addresses(
         session, company_id, doc, settings, self_contact, contact)
     return doc, company
@@ -2204,6 +2209,20 @@ async def get_doc_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": content_disposition("inline", filename)},
     )
+
+
+async def _einvoice_missing(session: AsyncSession, company_id, doc: dict) -> list[str]:
+    """The tax numbers the e-invoice file of an issued ``doc`` leaves out (missing_numbers); none
+    for a document that has no file: a draft, another type, or one the download refuses."""
+    from celerp.exchange.en16931 import TYPE_CODES, exported, missing_numbers
+    if doc.get("doc_type") not in TYPE_CODES or doc.get("status") in UNISSUED_STATUSES:
+        return []
+    prepared, _ = await _prepared_doc(session, company_id, doc)
+    try:
+        return missing_numbers(exported(prepared, doc["id"]))
+    except Exception:
+        # The download says why no file can be written; the document still opens.
+        return []
 
 
 async def _exchanged(session: AsyncSession, company_id, entity_id: str, writer, profile: str | None,

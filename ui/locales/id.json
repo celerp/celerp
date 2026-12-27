@@ -9618,6 +9618,8 @@
   "exchange.err_no_buyer_country": "Faktur ini tidak dapat dikirim sebagai e-faktur: alamat pelanggan tidak menyebutkan negara, dan setiap e-faktur wajib mencantumkannya. Tambahkan negara di akhir alamat pelanggan pada faktur, lalu coba lagi.",
   "exchange.err_no_number": "Faktur ini tidak dapat dikirim sebagai e-faktur: faktur tidak memiliki nomor, dan setiap e-faktur wajib mencantumkannya. Beri nomor pada faktur, lalu coba lagi.",
   "exchange.err_no_issue_date": "Faktur ini tidak dapat dikirim sebagai e-faktur: faktur tidak memiliki tanggal terbit, dan setiap e-faktur wajib mencantumkannya. Isi tanggal terbit pada faktur, lalu coba lagi.",
+  "exchange.missing_seller_tax_id": "Berkas e-faktur tidak memuat nomor pajak perusahaan Anda, sehingga penerima dapat menolaknya. Tambahkan nomor yang berlaku pada tanggal dokumen ini di bagian Nomor pajak pada Detail Perusahaan. Jika nomor di sana berjenis Lainnya, ubah ke jenis yang digunakan negara Anda. Lalu unduh kembali berkasnya.",
+  "exchange.missing_buyer_tax_id": "Berkas e-faktur tidak memuat nomor pajak pelanggan, padahal reverse charge memerlukannya, sehingga penerima dapat menolaknya. Isi nomor PPN pelanggan di kolom Nomor Pajak pada halaman ini, lalu unduh kembali berkasnya.",
   "doc.download_ubl": "Faktur elektronik UBL",
   "doc.download_ubl_tip": "Unduh dokumen ini sebagai berkas faktur elektronik UBL",
   "doc.download_cii": "Faktur elektronik CII",

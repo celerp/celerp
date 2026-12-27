@@ -63,8 +63,9 @@ def _allowance_charge(parent: Element, charge: bool, value: Decimal,
 
 def _party(parent: Element, tag: str, party: Party, vat: bool) -> None:
     el = _el(parent, tag)
-    if party.tax_id and not vat:
-        _el(el, "ram:ID", party.tax_id)
+    plain = party.plain_id or (None if vat else party.tax_id)
+    if plain:
+        _el(el, "ram:ID", plain)
     _el(el, "ram:Name", party.name)
     address = _el(el, "ram:PostalTradeAddress")
     for name, value in (("PostcodeCode", party.postal_code), ("LineOne", party.line1), ("LineTwo", party.line2),

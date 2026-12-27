@@ -1222,6 +1222,19 @@ def _tax_version_notice(doc: dict, taxes: list[dict], tz: str | None = None) -> 
                cls="info-banner", id="tax-version-notice")
 
 
+def _einvoice_missing_notice(doc: dict) -> FT | None:
+    """What the document's e-invoice file lacks and where to add it, shown once a file is
+    downloaded: most companies never send one, so it is not said on every invoice."""
+    missing = doc.get("einvoice_missing")
+    if not missing:
+        return None
+    link = (" ", A(t("nav.company_details"), href="/finance/company-details", cls="auth-link"))
+    return Div(*[Div(Span(icon("info"), cls="info-banner-icon"),
+                     Span(t(f"exchange.missing_{number}"), *(link if number == "seller_tax_id" else ())),
+                     cls="info-banner") for number in missing],
+               id="einvoice-missing", hidden=True)
+
+
 def _doc_type_intro(doc_type: str) -> FT:
     key = _DOC_TYPE_INTRO.get(doc_type)
     return Div(Span(icon("info"), cls="info-banner-icon"), Span(t(key)), cls="info-banner") if key else ""
@@ -8721,7 +8734,9 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             # A draft shows the button too; its download answers with the reason it is refused.
             for _fmt in _EINVOICE_SYNTAXES:
                 action_btns_print.append(A(t(f"doc.download_{_fmt}"), href=f"/docs/{entity_id}/{_fmt}.xml",
-                                           cls="btn btn--ghost btn--sm", title=t(f"doc.download_{_fmt}_tip")))
+                                           cls="btn btn--ghost btn--sm", title=t(f"doc.download_{_fmt}_tip"),
+                                           onclick="document.getElementById('einvoice-missing').hidden=false"
+                                           if doc.get("einvoice_missing") else None))
         # CSV line items export/import icons
         action_btns_print.append(
             A(raw_html(_ICON_CSV_EXPORT), href=safe_url(f"{_base}/items/csv"),
@@ -12053,6 +12068,7 @@ async function celerpCsvImport(input, entityId) {
             cls="doc-actions",
         ) if (action_btns_left or action_btns_right or action_btns_print) else "",
         _tax_version_notice(doc, company_taxes or [], tz) or "",
+        _einvoice_missing_notice(doc) or "",
         # Online-payment discovery: one muted line under the action row on an
         # unpaid, sendable invoice when payments are not connected. Dismissable
         # for good via localStorage (server state never sees the dismissal).

@@ -9618,6 +9618,8 @@
   "exchange.err_no_buyer_country": "Questa fattura non può essere inviata come fattura elettronica: l'indirizzo del cliente non indica il paese, e ogni fattura elettronica deve indicarlo. Aggiungi il paese alla fine dell'indirizzo del cliente sulla fattura, poi riprova.",
   "exchange.err_no_number": "Questa fattura non può essere inviata come fattura elettronica: non ha un numero, e ogni fattura elettronica deve indicarne uno. Assegna il numero alla fattura, poi riprova.",
   "exchange.err_no_issue_date": "Questa fattura non può essere inviata come fattura elettronica: non ha una data di emissione, e ogni fattura elettronica deve indicarne una. Inserisci la data di emissione nella fattura, poi riprova.",
+  "exchange.missing_seller_tax_id": "Il file della fattura elettronica non contiene alcun numero fiscale della tua azienda, quindi il destinatario potrebbe rifiutarlo. Aggiungi un numero valido alla data di questo documento in Numeri fiscali, in Dettagli azienda. Se il numero presente è di tipo Altro, cambialo nel tipo usato nel tuo paese. Poi scarica di nuovo il file.",
+  "exchange.missing_buyer_tax_id": "Il file della fattura elettronica non contiene alcun numero fiscale del cliente, richiesto per l'inversione contabile, quindi il destinatario potrebbe rifiutarlo. Inserisci la partita IVA del cliente nel campo Partita IVA di questa pagina, poi scarica di nuovo il file.",
   "doc.download_ubl": "Fattura elettronica UBL",
   "doc.download_ubl_tip": "Scarica il documento come file di fattura elettronica UBL",
   "doc.download_cii": "Fattura elettronica CII",

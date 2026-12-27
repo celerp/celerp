@@ -46,8 +46,9 @@ def _category(parent: Element, tag: str, category: str, rate: Decimal, sub: TaxS
 
 def _party(parent: Element, tag: str, party: Party, vat: bool) -> None:
     el = _cac(_cac(parent, tag), "Party")
-    if party.tax_id and not vat:
-        _cbc(_cac(el, "PartyIdentification"), "ID", party.tax_id)
+    plain = party.plain_id or (None if vat else party.tax_id)
+    if plain:
+        _cbc(_cac(el, "PartyIdentification"), "ID", plain)
     address = _cac(el, "PostalAddress")
     for name, value in (("StreetName", party.line1), ("AdditionalStreetName", party.line2), ("CityName", party.city),
                         ("PostalZone", party.postal_code), ("CountrySubentity", party.state)):

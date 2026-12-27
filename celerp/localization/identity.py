@@ -115,11 +115,16 @@ def document_day(value, settings: dict) -> dt.date:
         return business_today(settings.get("timezone"))
 
 
+def identity_number(rows: list[dict] | None, scheme: str, day: dt.date) -> str:
+    """The number of the row in force on ``day`` under ``scheme``; empty when there is none."""
+    held = identity_on([TaxIdentity.model_validate(r) for r in rows or []], scheme, day)
+    return held.number if held else ""
+
+
 def printed_identity(rows: list[dict] | None, settings: dict, day: dt.date) -> str:
     """The number to print on ``day``: the row in force then under the applied pack's default
     scheme (``other`` when the pack names none); empty when there is none."""
-    held = identity_on([TaxIdentity.model_validate(r) for r in rows or []], default_scheme(settings), day)
-    return held.number if held else ""
+    return identity_number(rows, default_scheme(settings), day)
 
 
 def legacy_identity_row(number: str, country: str | None, settings: dict) -> tuple[dict, bool]:
