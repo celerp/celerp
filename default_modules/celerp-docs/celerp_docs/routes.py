@@ -14077,6 +14077,8 @@ async def receive_return(
             "status": "available",
             "source_doc_id": entity_id,
             "created_at": now,
+            # Back where the lot it came from stands.
+            **({"location_id": ref["location_id"]} if ref.get("location_id") else {}),
         }
 
         # The returned parcel is stock of the sold lot's product.

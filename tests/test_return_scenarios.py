@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from celerp.accounting_roles import VALUED_FROM_KEY
 from celerp.models.ledger import LedgerEntry
+from celerp.models.projections import Projection
 from celerp.services.fulfill import returned_from
 from migration_support import real_client, real_engine  # noqa: F401  (fixtures)
 from stock_books import assert_settled
@@ -18,6 +19,7 @@ from test_cost_follows_goods import _invoice, _ship
 from test_cost_restatement import _set_cost, _state
 from test_credit_and_return_bounds import _cn, _no_sale, _refused, _return
 from test_invoice_unshipped_books import _lot
+from test_landed_cost_lineage import _location
 from test_lot_value_boundary import GAIN, SHRINKAGE, _role
 from test_money_stock_and_contact_invariants import _account_net
 
@@ -44,9 +46,9 @@ async def _net(session, auth, role: str) -> Decimal:
     return Decimal(str(await _account_net(session, auth["company_id"], await _role(session, auth, role)))).quantize(Decimal("0.01"))
 
 
-async def _sold(client, auth, sku: str, qty: float, cost: float) -> tuple[str, str]:
+async def _sold(client, auth, sku: str, qty: float, cost: float, **fields) -> tuple[str, str]:
     """A lot of ``qty`` units costing ``cost`` in all, invoiced at 40 a unit and shipped."""
-    lot = await _lot(client, auth, sku, qty, cost)
+    lot = await _lot(client, auth, sku, qty, cost, **fields)
     inv = await _invoice(client, auth, [(lot, sku, qty)])
     await _ship(client, auth, inv, lot)
     return lot, inv
@@ -574,3 +576,35 @@ async def test_an_undone_receipt_booked_past_its_sale_names_the_rest_on_its_cred
     for je in await _posted(session, auth):
         assert sum(Decimal(str(e.get("debit") or 0)) for e in je["entries"]) == \
             sum(Decimal(str(e.get("credit") or 0)) for e in je["entries"]), je
+
+
+async def _location_of(session, auth, item_id: str) -> str | None:
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": uuid.UUID(str(auth["company_id"])), "entity_id": item_id})
+    return str(row.location_id) if row.location_id else None
+
+
+async def test_returned_goods_come_back_to_the_location_they_left(client, session, auth):
+    """Part of a lot is sold from a warehouse and comes back on a credit note: the returned
+    lot stands in that warehouse."""
+    sku, place = f"RLOC-{uuid.uuid4().hex[:4]}", await _location(client, auth)
+    lot, inv = await _sold(client, auth, sku, 3, 30.0, location_id=place)
+    cn = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    r = await _return(client, auth, cn, sku, 1)
+    assert r.status_code == 200, r.text
+    assert await _location_of(session, auth, lot) == place
+    assert await _location_of(session, auth, r.json()["received_items"][0]["item_id"]) == place
+
+
+async def test_an_undone_shipment_leaves_the_goods_at_the_location_they_left(client, session, auth):
+    """Units carved off a lot to ship, then taken back, stand where that lot stands."""
+    sku, place = f"ULOC-{uuid.uuid4().hex[:4]}", await _location(client, auth)
+    lot = await _lot(client, auth, sku, 5, 50.0, location_id=place)
+    inv = await _invoice(client, auth, [(lot, sku, 2)])
+    await _ship(client, auth, inv, lot)
+    line = (await _state(session, auth, inv))["line_items"][0]["line_id"]
+    r = await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json={"line_ids": [line]})
+    assert r.status_code == 200, r.text
+    [back] = r.json()["reverted"]
+    assert (await _state(session, auth, back))["status"] == "available"
+    assert await _location_of(session, auth, back) == place
