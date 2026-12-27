@@ -103,16 +103,22 @@ def tax_country_options(current: str = "") -> list[tuple[str, str]]:
 
 
 async def apply_company_setup(token: str, currency: str, timezone: str, vertical: str,
-                              country: str) -> str:
+                              country: str, stored: dict | None = None) -> str:
     """Store the currency and timezone, store the country and apply its pack, then apply
     the business type, and return where the user goes next. Raises APIError when a step
     fails; the business type is applied last, so a company without one has not finished
     setup, and applying it again is safe. No country (Other country) keeps the neutral tax
     list. The currency is stored first, so the one chosen stays the books' currency
-    whatever the country's usual one is."""
+    whatever the country's usual one is. `stored` is the settings an earlier try left: the
+    tax list of a country chosen then and not now is taken off again."""
+    stored = stored or {}
     await api.patch_company(token, {"currency": currency, "timezone": setup_timezone(timezone)})
-    if country:
+    applied = stored.get("localization") or {}
+    if applied and applied["country"] != tax_country(country):
+        await api.localization_undo(token, applied["operation_id"])
+    if country or stored.get("country"):
         await api.patch_company(token, {"settings": {"country": tax_country(country)}})
+    if country:
         preview = await api.localization_preview(token)
         await api.localization_confirm(token, preview["fingerprint"], uuid.uuid4().hex)
     result = await api.set_business_type(token, vertical)
@@ -260,7 +266,10 @@ def setup_routes(app):
         if setup_finished(company):
             return RedirectResponse("/dashboard", status_code=302)
         error = t("setup.finish_failed") if request.query_params.get("failed") else None
-        return _company_page(request, {"currency": company.get("currency") or ""}, error=error)
+        settings = company.get("settings") or {}
+        return _company_page(request, {"currency": company.get("currency") or "",
+                                       "vertical": settings.get("vertical") or "",
+                                       "country": settings.get("country") or ""}, error=error)
 
     @app.post("/setup/company")
     async def company_setup_submit(request: Request):
@@ -284,7 +293,8 @@ def setup_routes(app):
             return _company_page(request, values, error=invalid[1])
         try:
             nxt = await apply_company_setup(token, values["currency"], str(form.get("timezone", "")),
-                                            values["vertical"], values["country"])
+                                            values["vertical"], values["country"],
+                                            stored=company.get("settings"))
         except APIError as e:
             return _company_page(request, values, error=e.detail)
         return RedirectResponse(nxt, status_code=302)

@@ -299,6 +299,28 @@ async def test_retry_page_stays_open_until_every_chosen_module_is_on_the_list(ui
     assert finished.headers["location"] == "/dashboard"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chosen", ["", "TH", "IN"])
+async def test_retry_shows_the_stored_choices_and_honours_a_changed_country(ui_client, chosen):
+    """Setup stopped after India was stored and its taxes applied. The page shows India, and
+    another choice takes India and its taxes off again."""
+    ui_client.cookies.update(_authed())
+    company = {**_CUT_OFF, "settings": {k: v for k, v in _CUT_OFF["settings"].items() if k != "vertical"}}
+    with _Stubs(company=company) as s:
+        page = await ui_client.get("/setup/company")
+        r = await ui_client.post("/setup/company", data={"vertical": "blank", "currency": "INR", "country": chosen})
+    assert r.headers["location"] == "/dashboard"
+    assert 'name="country" data-name="country" value="IN"' in page.text
+    assert 'name="currency" data-name="currency" value="INR"' in page.text
+    assert [c.args[1]["settings"]["country"] for c in s.patch_company.await_args_list
+            if "settings" in c.args[1]] == [chosen]
+    if chosen == "IN":
+        s.localization_undo.assert_not_awaited()
+    else:
+        assert [c.args[1] for c in s.localization_undo.await_args_list] == ["op-in"]
+    assert s.localization_confirm.await_count == bool(chosen)
+
+
 # ── A2: additional options ───────────────────────────────────────────────────
 
 @pytest.mark.asyncio
