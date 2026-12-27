@@ -522,7 +522,7 @@ class XeroConnector(ConnectorBase):
             await _upsert.mark_doc_pushed(ctx.company_id, operation.identity, "xero", remote_id)
             # Compared on what the request stated, so one saved before a field was sent still agrees.
             [sent], [now] = state["request"]["Invoices"], _invoice_request(doc)["Invoices"]
-            if not doc["issued"] or doc.get("tax") or any(now[field] != value for field, value in sent.items()):
+            if not doc["issued"] or _upsert.push_hold(doc, self.display_name) or any(now[field] != value for field, value in sent.items()):
                 raise OutboundNeedsReconciliation(
                     f"Xero has invoice {number} as Celerp first sent it, and it has "
                     "changed in Celerp since. Make the two match, then sync again."
