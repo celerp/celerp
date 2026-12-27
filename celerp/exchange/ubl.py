@@ -7,8 +7,8 @@ from decimal import Decimal
 from xml.etree.ElementTree import Element, SubElement, register_namespace, tostring
 
 from celerp.exchange.en16931 import (CREDIT_NOTE, ZERO, AllowanceCharge, Invoice, Line, Party, TaxSubtotal,
-                                     Unreadable, allowance_reason, amount, indicator, mandatory, number, occurrences, parse,
-                                     qualified)
+                                     Unreadable, EXEMPTION_CODES, allowance_reason, amount, indicator, mandatory, number,
+                                     occurrences, outside_vat, parse, qualified)
 
 _CBC = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
 _CAC = "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
@@ -32,15 +32,22 @@ def _cac(parent: Element, tag: str) -> Element:
     return SubElement(parent, f"{{{_CAC}}}{tag}")
 
 
-def _category(parent: Element, tag: str, category: str, rate: Decimal) -> None:
+def _category(parent: Element, tag: str, category: str, rate: Decimal, sub: TaxSubtotal | None = None) -> None:
     el = _cac(parent, tag)
     _cbc(el, "ID", category)
-    _cbc(el, "Percent", rate)
+    if category != "O":  # BR-O-05 to BR-O-07: no rate
+        _cbc(el, "Percent", rate)
+    if sub and category in EXEMPTION_CODES:
+        _cbc(el, "TaxExemptionReasonCode", EXEMPTION_CODES[category])
+    if sub and sub.reason:
+        _cbc(el, "TaxExemptionReason", sub.reason)
     _cbc(_cac(el, "TaxScheme"), "ID", "VAT")
 
 
-def _party(parent: Element, tag: str, party: Party) -> None:
+def _party(parent: Element, tag: str, party: Party, vat: bool) -> None:
     el = _cac(_cac(parent, tag), "Party")
+    if party.tax_id and not vat:
+        _cbc(_cac(el, "PartyIdentification"), "ID", party.tax_id)
     address = _cac(el, "PostalAddress")
     for name, value in (("StreetName", party.line1), ("AdditionalStreetName", party.line2), ("CityName", party.city),
                         ("PostalZone", party.postal_code), ("CountrySubentity", party.state)):
@@ -48,7 +55,7 @@ def _party(parent: Element, tag: str, party: Party) -> None:
             _cbc(address, name, value)
     if party.country:
         _cbc(_cac(address, "Country"), "IdentificationCode", party.country)
-    if party.tax_id:
+    if party.tax_id and vat:
         scheme = _cac(el, "PartyTaxScheme")
         _cbc(scheme, "CompanyID", party.tax_id)
         _cbc(_cac(scheme, "TaxScheme"), "ID", "VAT")
@@ -77,10 +84,13 @@ def write(invoice: Invoice) -> bytes:
         _cbc(root, "DueDate", invoice.due_date)
     _cbc(root, f"{kind}TypeCode", invoice.type_code)
     _cbc(root, "DocumentCurrencyCode", cur)
-    _party(root, "AccountingSupplierParty", invoice.seller)
-    _party(root, "AccountingCustomerParty", invoice.buyer)
+    vat = not outside_vat(invoice)
+    _party(root, "AccountingSupplierParty", invoice.seller, vat)
+    _party(root, "AccountingCustomerParty", invoice.buyer, vat)
     if invoice.due_date and kind == "CreditNote":
         _cbc(_cac(root, "PaymentMeans"), "PaymentDueDate", invoice.due_date)
+    if invoice.payment_terms:
+        _cbc(_cac(root, "PaymentTerms"), "Note", invoice.payment_terms)
     for ac in invoice.allowances:
         _allowance_charge(root, ac.charge, ac.amount, cur, (ac.category, ac.rate))
     total = _cac(root, "TaxTotal")
@@ -89,7 +99,7 @@ def write(invoice: Invoice) -> bytes:
         el = _cac(total, "TaxSubtotal")
         _cbc(el, "TaxableAmount", sub.taxable, currencyID=cur)
         _cbc(el, "TaxAmount", sub.tax, currencyID=cur)
-        _category(el, "TaxCategory", sub.category, sub.rate)
+        _category(el, "TaxCategory", sub.category, sub.rate, sub)
     sums = _cac(root, "LegalMonetaryTotal")
     for tag, value in (("LineExtensionAmount", invoice.line_total), ("TaxExclusiveAmount", invoice.tax_exclusive),
                        ("TaxInclusiveAmount", invoice.total), ("AllowanceTotalAmount", invoice.allowance_total),
@@ -190,7 +200,8 @@ def from_root(root: Element) -> Invoice:
     subtotals = tuple(
         TaxSubtotal(_text(sub, "cac:TaxCategory/cbc:ID") or "",
                     _money(sub, "cac:TaxCategory/cbc:Percent", "BT-119", ZERO),
-                    _money(sub, "cbc:TaxableAmount", "BT-116"), _money(sub, "cbc:TaxAmount", "BT-117"))
+                    _money(sub, "cbc:TaxableAmount", "BT-116"), _money(sub, "cbc:TaxAmount", "BT-117"),
+                    _text(sub, "cac:TaxCategory/cbc:TaxExemptionReason") or "")
         for sub in (_findall(tax_total, "cac:TaxSubtotal") if tax_total is not None else []))
     sums = _find(root, "cac:LegalMonetaryTotal")
     if sums is None:
@@ -206,7 +217,8 @@ def from_root(root: Element) -> Invoice:
         tax_exclusive=_money(sums, "cbc:TaxExclusiveAmount", "BT-109"),
         tax_total=_money(tax_total, "cbc:TaxAmount", "BT-110", ZERO),
         total=_money(sums, "cbc:TaxInclusiveAmount", "BT-112"), payable=_money(sums, "cbc:PayableAmount", "BT-115"),
-        due_date=due, allowance_total=_money(sums, "cbc:AllowanceTotalAmount", "BT-107", ZERO),
+        due_date=due, payment_terms=_text(root, "cac:PaymentTerms/cbc:Note") or None,
+        allowance_total=_money(sums, "cbc:AllowanceTotalAmount", "BT-107", ZERO),
         charge_total=_money(sums, "cbc:ChargeTotalAmount", "BT-108", ZERO),
         prepaid=_money(sums, "cbc:PrepaidAmount", "BT-113", ZERO),
         rounding=_money(sums, "cbc:PayableRoundingAmount", "BT-114", ZERO), allowances=allowances,

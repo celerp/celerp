@@ -26,6 +26,11 @@ _PRICE_PLACES = 6
 # A tax snapshot's category as its VAT category code (UNCL 5305, BT-151).
 _CATEGORY_CODES = {"standard": "S", "reduced": "S", "zero": "Z", "exempt": "E", "out_of_scope": "O",
                    "reverse_charge": "AE", "self_assessed_import": "K"}
+# Why a group is charged no tax, as its code (BT-121, VATEX): BR-AE-10, BR-O-10, BR-IC-10. An
+# exempt group says it in the words of its tax code (BT-120, from_document).
+EXEMPTION_CODES = {"AE": "VATEX-EU-AE", "O": "VATEX-EU-O", "K": "VATEX-EU-IC"}
+# The payment terms (BT-20) of an amount due with neither a due date nor terms (BR-CO-25).
+_NO_DUE_DATE = "No due date stated"
 # The VAT category codes a document can book: a received file stating any other is refused.
 _BOOKABLE = frozenset(_CATEGORY_CODES.values())
 
@@ -121,6 +126,7 @@ class TaxSubtotal:
     rate: Decimal  # BT-119
     taxable: Decimal  # BT-116
     tax: Decimal  # BT-117
+    reason: str = ""  # BT-120
 
 
 @dataclass(frozen=True)
@@ -139,6 +145,7 @@ class Invoice:
     total: Decimal  # BT-112
     payable: Decimal  # BT-115
     due_date: str | None = None  # BT-9
+    payment_terms: str | None = None  # BT-20
     allowance_total: Decimal = ZERO  # BT-107
     charge_total: Decimal = ZERO  # BT-108
     prepaid: Decimal = ZERO  # BT-113
@@ -223,6 +230,12 @@ def allowance_reason(charge: bool, of_document: bool) -> str:
     return "FC" if of_document else "ZZZ"
 
 
+def outside_vat(invoice: Invoice) -> bool:
+    """Whether ``invoice`` is out of the scope of VAT (O), so it states no VAT identifier (BR-O-02
+    to BR-O-04): the writers give each party's number as its plain identifier (BT-29, BT-46)."""
+    return any(s.category == "O" for s in invoice.tax_subtotals)
+
+
 def mixes_out_of_scope(invoice: Invoice) -> bool:
     """Whether ``invoice`` states an out-of-scope (O) VAT group beside another group, which
     EN 16931 does not allow (BR-O-11). Export refuses such an invoice; a received one is still
@@ -305,6 +318,24 @@ def _discount_shares(discount: Decimal, items: list, gross: list[Decimal], curre
     return shares
 
 
+def _payment_terms(doc: dict, due_date: str | None, total: Decimal, prepaid: Decimal, currency: str) -> str | None:
+    """The payment terms (BT-20): the tax withheld on the document and what it leaves to pay, in
+    the document's language, as EN 16931 has no term for it and the amount due (BT-115) is the
+    full one; and for an amount due without a due date (BR-CO-25) the document's own terms, else
+    that no due date is stated."""
+    from celerp.output.layout import withheld_amounts
+    from ui.i18n import t
+
+    terms = []
+    if not due_date and total > prepaid:
+        terms.append(str(doc.get("payment_terms") or _NO_DUE_DATE))
+    if held := withheld_amounts(doc, total, currency):
+        lang = doc.get("document_language")
+        terms += [f"{t(key, lang=lang)}: {number(amount)} {currency}" for key, amount in (
+            ("documents.withheld", held["withheld"]), ("documents.amount_payable", held["payable"] - prepaid))]
+    return ". ".join(terms) or None
+
+
 def from_document(doc: dict, *, received: bool = False) -> Invoice:
     """The EN 16931 invoice of an issued invoice or credit note (``doc`` prepared by
     prepare_document_output): its lines with their VAT category, the header discount and the
@@ -319,12 +350,14 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
     the base whose rate gives the stored tax (_fitted). A self-assessed tax held on the document
     itself (doc_taxes) states the category of every line and of the shipping as one on their own
     taxes does; a tax the document charges there belongs to no line, so the breakdown does not add
-    up to the document's tax and ``exported`` refuses the file. ``received`` reads a received
-    document's groups back as the supplier's file states them (_category), for check_recomputed."""
+    up to the document's tax and ``exported`` refuses the file. What is paid on the document
+    (BT-113) comes off the amount due (BT-115). A line with a price below 0 states its quantity
+    below 0 instead (BR-27). ``received`` reads a received document's groups back as the supplier's
+    file states them (_category), for check_recomputed."""
     from celerp.localization.taxcodes import net_of_included
     from celerp.services.doc_balance import doc_tax, doc_value
     from celerp.services.money import document_line_amount, round_money
-    from celerp.tax_regimes import charged, tax_entries
+    from celerp.tax_regimes import charged, doc_tax_lists, tax_entries
 
     currency = doc.get("currency") or "USD"
 
@@ -339,6 +372,8 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
     lines, groups, allowed = [], {}, {}
     for n, (li, amount, share) in enumerate(zip(items, gross, shares), 1):
         quantity, price = to_decimal(li.get("quantity") or 0), to_decimal(li.get("unit_price") or 0)
+        if price < 0:
+            quantity, price = -quantity, -price
         net, taxable = amount, amount - share
         included = [tx for tx in tax_entries(li.get("taxes")) if tx.get("inclusive")]
         if included:
@@ -358,6 +393,9 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
         for k, (part_category, part_rate, part_tax, part_net, part_taxable) in enumerate(parts):
             part_price = _part_unit_price(price, part_net, amount)
             allowance = money(quantity * part_price) - part_net
+            if allowance < 0 and quantity < 0:
+                # A discount on a line that takes money off is no allowance: the price is net of it.
+                part_price, allowance = round_places(part_net / quantity, _PRICE_PLACES), ZERO
             lines.append(Line(f"{n}.{k}" if k else str(n), quantity, part_net, name, part_category, part_rate,
                               part_price, allowance=allowance if allowance > 0 else None))
             group = groups.setdefault((part_category, part_rate), [ZERO, ZERO])
@@ -390,6 +428,10 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
     stored = doc_value(doc, "total")
     total = tax_exclusive + tax_total if stored in (None, "") else money(stored)
     type_code = TYPE_CODES[doc["doc_type"]]
+    prepaid = money(doc.get("amount_paid"))
+    due_date = (str(doc.get("due_date"))[:10] if doc.get("due_date") else None) if type_code == INVOICE else None
+    exempt = ", ".join(dict.fromkeys(str(tx.get("code") or "") for taxes in doc_tax_lists(doc)
+                                     for tx in tax_entries(taxes) if tx.get("category") == "exempt"))
     return Invoice(
         number=str(doc.get("ref_id") or doc.get("doc_number") or ""),
         issue_date=str(doc.get("issue_date") or "")[:10], type_code=type_code, currency=currency,
@@ -398,10 +440,12 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
         buyer=Party(str(doc.get("contact_company_name") or doc.get("contact_name") or ""),
                     doc.get("contact_tax_id") or None, **(doc.get("contact_postal") or {})),
         lines=tuple(lines),
-        tax_subtotals=tuple(TaxSubtotal(category, rate, money(taxable), money(tax))
+        tax_subtotals=tuple(TaxSubtotal(category, rate, money(taxable), money(tax),
+                                        exempt if category == "E" else "")
                             for (category, rate), (taxable, tax) in groups.items()),
-        line_total=line_total, tax_exclusive=tax_exclusive, tax_total=tax_total, total=total, payable=total,
-        due_date=(str(doc.get("due_date"))[:10] if doc.get("due_date") else None) if type_code == INVOICE else None,
+        line_total=line_total, tax_exclusive=tax_exclusive, tax_total=tax_total, total=total,
+        prepaid=prepaid, payable=total - prepaid, due_date=due_date,
+        payment_terms=_payment_terms(doc, due_date, total, prepaid, currency),
         allowance_total=discount, charge_total=shipping, allowances=tuple(allowances))
 
 
