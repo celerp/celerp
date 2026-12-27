@@ -97,6 +97,8 @@ _CASES = [
       "get_company": _COMPANY, "transfer_install_owner": _refused, "installation_owner": True}, {}),
     ("billing portal", "get", "/settings/billing-portal", None,
      {"get_company": _COMPANY, "get_billing_portal_url": _refused, "installation_owner": True}, {}),
+    ("checkout", "get", "/commercial/checkout?intent=subscribe&sku=cloud", None,
+     {"get_company": _COMPANY, "get_checkout_handoff": _refused, "installation_owner": True}, {}),
     ("side menu, reading the company", "post", "/settings/menu/reset", {}, {"get_company": _refused}, {}),
     ("side menu, saving", "post", "/settings/menu/reset", {},
      {"get_company": _COMPANY, "get_nav_overrides": _refused}, {}),
