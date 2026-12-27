@@ -76,8 +76,8 @@ LIST_BEHAVIOR: dict[str, ListBehavior] = {
     ),
     "transfer": ListBehavior(
         label="Transfer Order", money=False, finalize_label="Issue", finalize_milestone="issued_at",
-        # No closing terminal: a finalized transfer's action is "Move all to <location>", which moves
-        # stock and stays finalized (repeatable). Handled in the UI/route, not as a close.
+        # Issue holds the goods; Receive moves them to the destination and closes the list as
+        # received. It has its own route (/move), so no terminal is declared here.
         terminal=(),
         scan_finalized="noop",
     ),

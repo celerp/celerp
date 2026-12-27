@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """A transfer moves the quantity its line states. A line below the lot's quantity splits that
 part off and moves it, keeping the lot's expiry and unit cost; a line above it is refused with
-the reason; moving the transfer again moves the same part, not a new one."""
+the reason. Issuing needs a destination and holds the goods, so nothing else can sell them on the way."""
 from __future__ import annotations
 
 import uuid
@@ -29,11 +29,58 @@ async def _lot(client, auth, qty: float, location: str, *, splitting: bool = Tru
     return lot
 
 
-async def _transfer(client, auth, lot: str, qty: float) -> str:
-    tr = (await _ok(client, auth, "POST", "/lists", {
-        "list_type": "transfer", "line_items": [{"item_id": lot, "sku": "TR", "name": "Lot", "quantity": qty}]}))["id"]
+async def _draft(client, auth, to: str | None, *lines: dict) -> str:
+    return (await _ok(client, auth, "POST", "/lists", {"list_type": "transfer", "to_location_id": to, "line_items": [
+        {"sku": "TR", "name": "Lot", **line} for line in lines]}))["id"]
+
+
+async def _transfer(client, auth, lot: str, qty: float, to: str) -> str:
+    tr = await _draft(client, auth, to, {"item_id": lot, "quantity": qty})
     await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
     return tr
+
+
+async def _issue(client, auth, tr: str):
+    return await client.post(f"/lists/{tr}/finalize", headers=auth["headers"])
+
+
+async def test_a_transfer_without_a_destination_is_not_issued(session, client, auth):
+    """Red statement: a transfer with no destination was issued and went in transit."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 5, here)
+    tr = await _draft(client, auth, None, {"item_id": lot, "quantity": 5})
+    r = await _issue(client, auth, tr)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["message_key"] == "documents.err_transfer_destination"
+    assert (await _state(session, auth, tr))["status"] == "draft"
+
+    await _ok(client, auth, "PATCH", f"/lists/{tr}", {"fields_changed": {"to_location_id": {"new": there}}})
+    assert (await _issue(client, auth, tr)).status_code == 200
+
+
+@pytest.mark.parametrize("qty", [2, 5])
+async def test_goods_in_transit_are_held_and_a_draft_gives_them_back(session, client, auth, qty):
+    """Red statement: the goods of an issued transfer stayed available, so another document could take them."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 5, here)
+    tr = await _transfer(client, auth, lot, qty, there)
+    [line] = (await _state(session, auth, tr))["line_items"]
+    goods = await _state(session, auth, line["item_id"])
+    assert (goods["status"], goods["status_doc_id"], goods["quantity"], goods["location_id"]) == ("reserved", tr, qty, here)
+    if qty < 5:
+        rest = await _state(session, auth, lot)
+        assert (rest["status"], rest["quantity"]) == ("available", 5 - qty)
+
+    await _ok(client, auth, "POST", f"/lists/{tr}/revert-to-draft", {})
+    assert (await _state(session, auth, line["item_id"]))["status"] == "available"
+
+
+async def test_an_issued_transfer_made_another_type_gives_its_goods_back(session, client, auth):
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 5, here)
+    tr = await _transfer(client, auth, lot, 5, there)
+    await _ok(client, auth, "POST", f"/lists/{tr}/change-type", {"list_type": "quotation"})
+    assert (await _state(session, auth, lot))["status"] == "available"
 
 
 async def _move(client, auth, tr: str, to: str):
@@ -45,7 +92,7 @@ async def test_a_line_below_the_lot_moves_only_its_quantity(session, client, aut
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
     lot = await _lot(client, auth, 50, here)
     before = await _state(session, auth, lot)
-    tr = await _transfer(client, auth, lot, 1)
+    tr = await _transfer(client, auth, lot, 1, there)
 
     r = await _move(client, auth, tr, there)
     assert r.status_code == 200, r.text
@@ -58,12 +105,6 @@ async def test_a_line_below_the_lot_moves_only_its_quantity(session, client, aut
     assert (moved["quantity"], moved["location_id"], moved["expires_at"]) == (1, there, before["expires_at"])
     assert lot_unit_cost(moved) == lot_unit_cost(before)
 
-    # Moving the transfer again moves the same part back, and splits nothing more off.
-    assert (await _move(client, auth, tr, here)).status_code == 200
-    assert (await _state(session, auth, part))["location_id"] == here
-    assert (await _state(session, auth, lot))["quantity"] == 49
-    [line] = (await _state(session, auth, tr))["line_items"]
-    assert line["moved_entity_id"] == part
 
 
 @pytest.mark.parametrize("qty", [1, 5])
@@ -74,7 +115,7 @@ async def test_the_same_move_sent_twice_is_recorded_once(session, client, auth, 
     from celerp.models.ledger import LedgerEntry
 
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
-    tr = await _transfer(client, auth, await _lot(client, auth, 5, here), qty)
+    tr = await _transfer(client, auth, await _lot(client, auth, 5, here), qty, there)
     answers = [await _move(client, auth, tr, there) for _ in range(2)]
     assert [(a.status_code, a.json()["moved"]) for a in answers] == [(200, 1), (200, 1)]
 
@@ -85,7 +126,58 @@ async def test_the_same_move_sent_twice_is_recorded_once(session, client, auth, 
             LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == entity_id,
             LedgerEntry.event_type == event_type))
     assert await count(line["moved_entity_id"], "item.transferred") == 1
-    assert await count(tr, "list.updated") == 1
+    assert await count(tr, "list.closed") == 1
+    assert (await _state(session, auth, line["moved_entity_id"]))["status"] == "available"
+
+
+async def test_receive_moves_the_goods_to_the_transfers_destination_and_completes_it(session, client, auth):
+    """Red statement: after the move the transfer still read In transit, with no step that completes it."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 5, here)
+    tr = await _transfer(client, auth, lot, 5, there)
+    await _ok(client, auth, "POST", f"/lists/{tr}/move", {})
+
+    goods, done = await _state(session, auth, lot), await _state(session, auth, tr)
+    assert (goods["status"], goods["location_id"], goods.get("status_doc_id")) == ("available", there, None)
+    assert (done["status"], done["result"], done["line_items"][0]["from_location_id"]) == ("closed", "received", here)
+
+    r = await _move(client, auth, tr, here)
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "documents.err_transfer_received"
+
+
+async def test_a_transfer_issued_without_a_destination_is_still_received(session, client, auth):
+    """Transfers issued by an earlier version name no destination and hold nothing."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 5, here)
+    tr = (await _ok(client, auth, "POST", "/lists", {
+        "list_type": "quotation", "line_items": [{"item_id": lot, "sku": "TR", "name": "Lot", "quantity": 2}]}))["id"]
+    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
+    await _ok(client, auth, "POST", f"/lists/{tr}/change-type", {"list_type": "transfer"})
+
+    assert (await client.post(f"/lists/{tr}/move", headers=auth["headers"], json={})).status_code == 422
+    assert (await _move(client, auth, tr, there)).status_code == 200
+    done = await _state(session, auth, tr)
+    part = await _state(session, auth, done["line_items"][0]["moved_entity_id"])
+    assert (done["status"], part["quantity"], part["location_id"]) == ("closed", 2, there)
+
+
+async def test_the_page_shows_from_and_to_and_asks_for_a_missing_destination():
+    """Red statement: To Location could not be set on the page, only picked after issuing."""
+    from fasthtml.common import to_xml
+
+    from ui.routes.documents import _doc_detail
+
+    def page(**state):
+        return to_xml(_doc_detail(
+            {"entity_id": "list:TRF-1", "doc_type": "list", "list_type": "transfer",
+             "line_items": [{"item_id": "item:1", "name": "Lot", "quantity": 1}], **state},
+            item_meta_map={"item:1": {"location_id": "loc-1"}},
+            locations=[{"id": "loc-1", "name": "Bangkok"}, {"id": "loc-2", "name": "Chiang Mai"}], role="owner"))
+
+    draft = page(status="draft", to_location_id="loc-2")
+    assert "/field/to_location_id/edit" in draft and "Bangkok" in draft and "Chiang Mai" in draft
+    assert 'name="to_location_id"' not in page(status="finalized", to_location_id="loc-2")
+    assert 'name="to_location_id"' in page(status="finalized")
 
 
 async def test_the_move_form_sends_one_request_per_click():
@@ -97,17 +189,17 @@ async def test_the_move_form_sends_one_request_per_click():
     html = to_xml(_doc_detail(
         {"entity_id": "list:TRF-1", "doc_type": "list", "list_type": "transfer", "status": "finalized", "line_items": []},
         locations=[{"id": "loc-1", "name": "There"}], role="owner"))
-    form = html[:html.index("</form>", html.index('name="to_location_id"'))].rsplit("<form", 1)[1]
-    assert "/action/move" in form and "requestSubmit" not in form
+    form = html[:html.index("</form>", html.index("/action/move"))].rsplit("<form", 1)[1]
+    assert 'name="to_location_id"' in form and "requestSubmit" not in form
     assert 'hx-disabled-elt="find button"' in form
 
 
 async def test_a_line_above_the_lot_is_refused_and_nothing_moves(session, client, auth):
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
     lot = await _lot(client, auth, 5, here)
-    tr = await _transfer(client, auth, lot, 8)
+    tr = await _draft(client, auth, there, {"item_id": lot, "quantity": 8})
 
-    r = await _move(client, auth, tr, there)
+    r = await _issue(client, auth, tr)
     assert r.status_code == 422, r.text
     assert r.json()["detail"]["message_key"] == "documents.err_transfer_qty_over"
     assert (await _state(session, auth, lot))["location_id"] == here
@@ -116,38 +208,35 @@ async def test_a_line_above_the_lot_is_refused_and_nothing_moves(session, client
 async def test_part_of_a_lot_that_may_not_be_split_is_refused_with_the_reason(session, client, auth):
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
     lot = await _lot(client, auth, 5, here, splitting=False)
-    tr = await _transfer(client, auth, lot, 2)
+    tr = await _draft(client, auth, there, {"item_id": lot, "quantity": 2})
 
-    r = await _move(client, auth, tr, there)
+    r = await _issue(client, auth, tr)
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["message_key"] == "lots.splitting_off"
     kept = await _state(session, auth, lot)
     assert (kept["quantity"], kept["location_id"]) == (5, here)
 
 
-async def test_a_refused_part_takes_back_the_lines_moved_before_it(session, client, auth):
-    """An earlier line's move does not survive a later part that may not be split off."""
+async def test_a_refused_part_leaves_the_lines_before_it_free(session, client, auth):
+    """An earlier line's hold does not survive a later part that may not be split off."""
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
-    whole, held = await _lot(client, auth, 3, here), await _lot(client, auth, 5, here, splitting=False)
-    tr = (await _ok(client, auth, "POST", "/lists", {"list_type": "transfer", "line_items": [
-        {"item_id": whole, "sku": "TR", "name": "Lot", "quantity": 3},
-        {"item_id": held, "sku": "TR", "name": "Lot", "quantity": 2}]}))["id"]
-    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
+    whole, unsplit = await _lot(client, auth, 3, here), await _lot(client, auth, 5, here, splitting=False)
+    tr = await _draft(client, auth, there, {"item_id": whole, "quantity": 3}, {"item_id": unsplit, "quantity": 2})
 
-    r = await _move(client, auth, tr, there)
+    r = await _issue(client, auth, tr)
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["message_key"] == "lots.splitting_off"
     await session.rollback()
-    assert (await _state(session, auth, whole))["location_id"] == here
-    kept = await _state(session, auth, held)
-    assert (kept["quantity"], kept["location_id"]) == (5, here)
-    assert not any(l.get("moved_entity_id") for l in (await _state(session, auth, tr))["line_items"])
+    for lot, qty in ((whole, 3), (unsplit, 5)):
+        kept = await _state(session, auth, lot)
+        assert (kept["status"], kept["quantity"], kept["location_id"]) == ("available", qty, here)
+    assert (await _state(session, auth, tr))["status"] == "draft"
 
 
 async def test_a_line_for_the_whole_lot_moves_the_lot_itself(session, client, auth):
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
     lot = await _lot(client, auth, 5, here)
-    tr = await _transfer(client, auth, lot, 5)
+    tr = await _transfer(client, auth, lot, 5, there)
 
     assert (await _move(client, auth, tr, there)).status_code == 200
     moved = await _state(session, auth, lot)
@@ -163,7 +252,7 @@ async def test_part_of_an_expired_lot_arrives_expired_and_still_on_the_books(ses
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
     lot = await _lot(client, auth, 50, here)
     await _ok(client, auth, "POST", f"/items/{lot}/expire")
-    tr = await _transfer(client, auth, lot, 1)
+    tr = await _transfer(client, auth, lot, 1, there)
 
     assert (await _move(client, auth, tr, there)).status_code == 200
     [line] = (await _state(session, auth, tr))["line_items"]
@@ -176,8 +265,7 @@ async def test_two_lines_on_one_lot_move_each_its_own_quantity(session, client, 
     """The first line splits its part off; the second, for what the lot then holds, moves the lot itself."""
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
     lot = await _lot(client, auth, 10, here)
-    tr = (await _ok(client, auth, "POST", "/lists", {"list_type": "transfer", "line_items": [
-        {"item_id": lot, "sku": "TR", "name": "Lot", "quantity": q} for q in (4, 6)]}))["id"]
+    tr = await _draft(client, auth, there, *({"item_id": lot, "quantity": q} for q in (4, 6)))
     await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
 
     assert (await _move(client, auth, tr, there)).status_code == 200
@@ -224,7 +312,7 @@ async def test_part_of_a_lot_off_the_books_or_held_by_a_document_is_refused(sess
     await hold(session, client, auth, lot)
     before = await _state(session, auth, lot)
     assert before["status"] == status
-    tr = await _transfer(client, auth, lot, 3)
+    tr = await _transfer(client, auth, lot, 3, there)
 
     r = await _move(client, auth, tr, there)
     assert r.status_code == 409, f"a line of 3 split a part off a {status} lot: {r.text}"
@@ -245,13 +333,11 @@ async def test_a_part_whose_measures_do_not_fit_the_lot_is_refused_with_the_reas
         "sku": f"TR-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 10, "weight": 10, "sell_by": "kg",
         "cost_total": 100.0, "location_id": here, "allow_splitting": True}))["id"]
     await _ok(client, auth, "POST", "/items/bulk/make-available", {"entity_ids": [lot]})
-    tr = (await _ok(client, auth, "POST", "/lists", {"list_type": "transfer", "line_items": [
-        {"item_id": lot, "sku": "TR", "name": "Lot", "quantity": 3, "weight": 4}]}))["id"]
-    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
+    tr = await _draft(client, auth, there, {"item_id": lot, "quantity": 3, "weight": 4})
 
-    r = await _move(client, auth, tr, there)
+    r = await _issue(client, auth, tr)
     assert r.status_code == 409, f"a line weighing 4 for 3 of a lot sold by weight ended in a server error: {r.text}"
-    assert r.json()["detail"]["message_key"] == "documents.err_transfer_split_failed"
+    assert r.json()["detail"]["message_key"] == "lines.cannot_split"
     await session.rollback()
     kept = await _state(session, auth, lot)
     assert (kept["quantity"], kept["location_id"]) == (10, here)
@@ -264,15 +350,13 @@ async def test_a_part_the_lot_cannot_be_split_into_keeps_the_reason_it_was_refus
         "sku": f"TR-{uuid.uuid4().hex[:6]}", "name": "Lot", "quantity": 10, "weight": 5, "sell_by": "piece",
         "cost_total": 100.0, "location_id": here, "allow_splitting": True}))["id"]
     await _ok(client, auth, "POST", "/items/bulk/make-available", {"entity_ids": [lot]})
-    tr = (await _ok(client, auth, "POST", "/lists", {"list_type": "transfer", "line_items": [
-        {"item_id": lot, "sku": "TR", "name": "Lot", "quantity": 3, "weight": 8}]}))["id"]
-    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
+    tr = await _draft(client, auth, there, {"item_id": lot, "quantity": 3, "weight": 8})
 
-    r = await _move(client, auth, tr, there)
+    r = await _issue(client, auth, tr)
     assert r.status_code == 409, r.text
     detail = r.json()["detail"]
-    assert detail["message_key"] == "documents.err_transfer_split_failed"
-    assert detail["params"]["error"]["message_key"] == "inventory.split_weight_exceeds_lot", detail
+    assert detail["message_key"] == "lines.cannot_split"
+    assert detail["params"]["reason"]["message_key"] == "inventory.split_weight_exceeds_lot", detail
     await session.rollback()
     kept = await _state(session, auth, lot)
     assert (kept["quantity"], kept["location_id"]) == (10, here)

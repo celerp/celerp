@@ -3900,6 +3900,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/routes.py::ReserveLinesRequest',
            'default_modules/celerp-docs/celerp_docs/routes.py::_held_back',
            'default_modules/celerp-docs/celerp_docs/routes.py::_held_lots',
+           'default_modules/celerp-docs/celerp_docs/routes.py::_hold_transfer_lines',
            'default_modules/celerp-docs/celerp_docs/routes.py::_invoiced_elsewhere',
            'default_modules/celerp-docs/celerp_docs/routes.py::_line_holds',
            'default_modules/celerp-docs/celerp_docs/routes.py::_line_stock',

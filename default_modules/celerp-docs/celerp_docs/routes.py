@@ -10885,6 +10885,38 @@ async def finalize_list(
     return await finalize_list_record(entity_id, company_id, user, session, commit=True)
 
 
+def _refuse_transfer_over(lines: list[dict], lots: dict[str, Projection]) -> None:
+    """Refuse transfer lines that together ask for more than one of ``lots`` holds. A line
+    naming no quantity asks for the whole lot."""
+    asked: dict[str, float] = {}
+    for line in lines:
+        lot = lots.get(str(line_item_id(line) or ""))
+        if lot is not None:
+            qty = line.get("quantity")
+            live = float(lot.state.get("quantity") or 0)
+            asked[lot.entity_id] = round(asked.get(lot.entity_id, 0.0) + (live if qty is None else float(qty)), 10)
+    for lot_id, total in asked.items():
+        live = float(lots[lot_id].state.get("quantity") or 0)
+        if total > live + 1e-9:
+            raise HTTPException(status_code=422, detail=t(
+                "documents.err_transfer_qty_over", name=lots[lot_id].state.get("sku") or lot_id,
+                total=f"{total:g}", live=f"{live:g}"))
+
+
+async def _hold_transfer_lines(session, row: Projection, user) -> None:
+    """Reserve the goods of a transfer being issued, so nothing else can sell them on the way.
+    Goods that are not free (expired, archived, held by another document) are nobody's to sell
+    through this transfer and keep their status. Does not commit."""
+    lines = row.state.get("line_items") or []
+    locked, _by_line = await _line_stock(session, row.company_id, row.entity_id, lines, list(range(len(lines))))
+    free = {i: lot for i in range(len(lines)) if (lot := _stock_line(lines, i, locked)) is not None
+            and _unavailable(lot, row.entity_id) is None}
+    _refuse_transfer_over([lines[i] for i in free], {lot.entity_id: lot for lot in free.values()})
+    if free:
+        await _reserve_lines_impl(row, row.entity_id, "reserved", list(free), user, session,
+                                  may_acquire=True, commit=False)
+
+
 async def finalize_list_record(entity_id: str, company_id: str, user, session: AsyncSession, *, commit: bool = True) -> dict:
     """Lock a draft list (draft -> finalized). The single draft->open transition for every type.
 
@@ -10900,6 +10932,10 @@ async def finalize_list_record(entity_id: str, company_id: str, user, session: A
         raise HTTPException(status_code=409, detail=t("documents.err_list_not_finalizable"))
     refuse_unset_line_tax(state.get("line_items"))
     lt = state.get("list_type") or DEFAULT_LIST_TYPE
+    if lt == "transfer":
+        if not state.get("to_location_id"):
+            raise HTTPException(status_code=422, detail=t("documents.err_transfer_destination"))
+        await _hold_transfer_lines(session, row, user)
     milestone = behavior(lt).finalize_milestone
     now = datetime.now(timezone.utc).isoformat()
     data: dict = {"status": FINALIZED, "finalized_at": now}
@@ -11016,6 +11052,8 @@ async def revert_list_to_draft(
     event_data: dict = {"status": DRAFT, "reverted_by": str(user.id)}
     if payload.reason:
         event_data["reason"] = payload.reason
+    if row.state.get("list_type") == "transfer":
+        await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
     entry = await _emit_list(session, company_id, entity_id, "list.reverted", event_data, user)
     await session.commit()
     return {"event_id": entry.id}
@@ -16242,6 +16280,8 @@ async def change_list_type(
         # A write-off finalizes without Issue's check, so a finalized list may still hold a "--"
         # line that a re-type would issue.
         refuse_unset_line_tax(state.get("line_items"), state)
+        if state.get("list_type") == "transfer" and new_type != "transfer":
+            await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
     fields: dict = {"list_type": new_type}
     counter = list_sequence_key(new_type, company.settings)
     if status == DRAFT and counter != list_sequence_key(state.get("list_type"), company.settings):
@@ -16318,7 +16358,7 @@ async def unmark_list_sent(
 
 
 class ListMoveBody(BaseModel):
-    to_location_id: str
+    to_location_id: str | None = None  # the transfer's own destination when not given
 
 
 @lists_router.post("/{entity_id}/move", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Move the quantity on each line of a finalized transfer list to its destination location.")
@@ -16327,13 +16367,13 @@ async def move_transfer(
     company_id=Depends(get_current_company_id), _: None = require_permission("edit_documents"), user=Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Transfer action: relocate what each line of a finalized transfer states to one location, by
+    """Receive a finalized transfer: relocate what each line states to the destination, by
     emitting the inventory `item.transferred` event per line (stock is owned by inventory; docs only
     emits the event). A line for the whole lot (or naming no quantity) moves the lot itself; a line
     below it splits that part off with the shared split primitive, which keeps the lot's expiry and
     unit cost, and moves the part; lines asking for more than the lot holds are refused. The line
-    records what it moved, so the transfer stays finalized and moving it again moves the same goods.
-    Goods already at the destination are left there, so a repeated request records nothing more."""
+    records what it moved, the goods held in transit become available there, and the transfer is
+    closed as received. A repeated request answers the same and records nothing more."""
     from celerp.services.lot_origin import RETIRED
     from celerp_inventory.routes import _kept, document_held, split_off_child
 
@@ -16341,9 +16381,15 @@ async def move_transfer(
     row = await _get_list_for_update(session, company_id, entity_id)
     if (row.state.get("list_type") or "") != "transfer":
         raise HTTPException(status_code=409, detail=t("documents.err_transfer_only"))
+    to_location_id = payload.to_location_id or row.state.get("to_location_id")
+    if row.state.get("status") == CLOSED:
+        if to_location_id != row.state.get("to_location_id"):
+            raise HTTPException(status_code=409, detail=t("documents.err_transfer_received"))
+        return {"moved": sum(1 for l in row.state.get("line_items") or [] if l.get("moved_entity_id")),
+                "to_location_id": to_location_id}
     if row.state.get("status") != FINALIZED:
         raise HTTPException(status_code=409, detail=t("documents.err_issue_transfer_before_moving_its_items"))
-    if not payload.to_location_id:
+    if not to_location_id:
         raise HTTPException(status_code=422, detail=t("documents.err_transfer_destination"))
     lines = [dict(l) for l in (row.state.get("line_items") or [])]
     # Lines not moved yet take their quantity from the lot, read locked (entity_id order, as the
@@ -16357,18 +16403,8 @@ async def move_transfer(
         )).scalars().all()
     } if want else {}
     remaining = {eid: float(p.state.get("quantity") or 0) for eid, p in locked.items()}
-    asked: dict[str, float] = {}
-    for l in first:
-        item_id = l.get("item_id") or l.get("entity_id")
-        if item_id in remaining:
-            qty = l.get("quantity")
-            asked[item_id] = round(asked.get(item_id, 0.0) + (remaining[item_id] if qty is None else float(qty)), 10)
-    for item_id, total in asked.items():
-        if total > remaining[item_id] + 1e-9:
-            name = locked[item_id].state.get("sku") or item_id
-            raise HTTPException(status_code=422, detail=t(
-                "documents.err_transfer_qty_over", name=name, total=f"{total:g}", live=f"{remaining[item_id]:g}"))
-    moved, changed = 0, False
+    _refuse_transfer_over(first, locked)
+    moved = 0
     for l in lines:
         lot = l.get("item_id") or l.get("entity_id")
         goods = l.get("moved_entity_id") or lot
@@ -16410,23 +16446,22 @@ async def move_transfer(
             remaining[lot] = round(remaining[lot] - qty, 10)
         at = await session.scalar(select(Projection.state["location_id"].as_string()).where(
             Projection.company_id == company_id, Projection.entity_id == goods))
-        if at != str(payload.to_location_id):
+        if at != str(to_location_id):
             await emit_event(
                 session, company_id=company_id, entity_id=goods, entity_type="item",
-                event_type="item.transferred", data={"to_location_id": str(payload.to_location_id)},
-                actor_id=user.id, location_id=payload.to_location_id, source="transfer",
+                event_type="item.transferred", data={"to_location_id": str(to_location_id)},
+                actor_id=user.id, location_id=to_location_id, source="transfer",
                 idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
             )
-            changed = True
-        changed = changed or l.get("moved_entity_id") != goods
+            l["from_location_id"] = at
         l["moved_entity_id"] = goods
         moved += 1
-    if changed:
-        await _set_list_fields(session, company_id, entity_id, user,
-                               {"line_items": lines, "moved_to_location_id": payload.to_location_id,
-                                "moved_at": datetime.now(timezone.utc).isoformat()})
+    await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
+    await _emit_list(session, company_id, entity_id, "list.closed",
+                     {"result": "received", "line_items": lines, "to_location_id": to_location_id,
+                      "moved_at": datetime.now(timezone.utc).isoformat()}, user)
     await session.commit()
-    return {"moved": moved, "to_location_id": payload.to_location_id}
+    return {"moved": moved, "to_location_id": to_location_id}
 
 
 

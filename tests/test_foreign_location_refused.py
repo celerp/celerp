@@ -185,7 +185,7 @@ async def test_transfer_list_move_to_another_company_location_is_refused(client,
     own = await _own_location(client, auth)
     item = await _item(client, auth, own)
     r = await client.post("/lists", headers=auth["headers"], json={
-        "list_type": "transfer", "line_items": [{"item_id": item, "name": "Stone", "quantity": 1}]})
+        "list_type": "transfer", "to_location_id": own, "line_items": [{"item_id": item, "name": "Stone", "quantity": 1}]})
     assert r.status_code == 200, r.text
     lid = r.json()["id"]
     r = await client.post(f"/lists/{lid}/finalize", headers=auth["headers"])

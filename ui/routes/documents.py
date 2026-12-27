@@ -252,7 +252,7 @@ def _enrich_line_meta(line_items: list[dict], item_meta: dict | None,
     for eid, item in item_meta.items():
         if not item:
             continue
-        item_meta_map[eid] = item_measure_meta(item, unit_map)
+        item_meta_map[eid] = {**item_measure_meta(item, unit_map), "location_id": item.get("location_id")}
         if item.get("status"):
             item_status_map[eid] = item["status"]
             if _sdoc := _status_doc(item):
@@ -5536,7 +5536,7 @@ def setup_routes(app):
         ref = lst.get("ref_id") or entity_id
         status_label = _list_status_label(lst)
         type_name = list_type_label(lst.get("list_type"))
-        # Locations feed the transfer "Move all to" dropdown; relay state gates the quotation Send
+        # Locations name a transfer's From and To; relay state gates the quotation Send
         # modal (same as documents).
         try:
             _list_locations = (await api.get_locations(token)).get("items", [])
@@ -5628,6 +5628,11 @@ def setup_routes(app):
                 token, resource="list", entity_id=entity_id, field=field,
                 value=str(lst.get("contact_id") or ""), contact_type="customer",
             )
+        elif field == "to_location_id":
+            input_el = Div(searchable_select(
+                "value", _location_options((await api.get_locations(token)).get("items", [])), value=value,
+                placeholder=t("documents.search_location"), autofocus=True, hx_patch=patch_url,
+                hx_target="closest .editable-cell", hx_swap="outerHTML", hx_trigger="change"), onkeydown=esc_js)
         elif field == "status":
             # Status is lifecycle-driven (finalize / terminal actions), not freely set; this branch
             # only survives for any legacy cell that still mounts it. Offer the uniform spine.
@@ -5656,8 +5661,7 @@ def setup_routes(app):
             lst = await api.get_list(token, entity_id)
         except APIError as e:
             return P(error_message(e), cls="cell-error")
-        value = _resolve_contact_display(lst, field) if field == "contact_id" else lst.get(field)
-        return _doc_display_cell(entity_id, field, value, "list")
+        return _doc_display_cell(entity_id, field, await _list_cell_value(token, lst, field), "list")
 
     @app.patch("/lists/{entity_id}/field/{field}")
     async def list_field_patch(request: Request, entity_id: str, field: str):
@@ -5692,7 +5696,7 @@ def setup_routes(app):
             lst = await api.get_list(token, entity_id)
         except APIError as e:
             return _action_error(e)
-        cell = _doc_display_cell(entity_id, field, lst.get(field), "list")
+        cell = _doc_display_cell(entity_id, field, await _list_cell_value(token, lst, field), "list")
         return html_response(cell, headers={"HX-Trigger": _json.dumps({
                 "celerpListVersion": {"version": result.get("version")},
             })})
@@ -5773,10 +5777,7 @@ def setup_routes(app):
                 result = await api.convert_list(token, entity_id, "memo")
                 return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{result['target_doc_id']}"})
             elif action == "move":
-                to_loc = str(form.get("to_location_id", "")).strip()
-                if not to_loc:
-                    return _action_error(t("documents.pick_destination_location"))
-                await api.move_transfer(token, entity_id, to_loc)
+                await api.move_transfer(token, entity_id, str(form.get("to_location_id", "")).strip() or None)
             elif action == "send":
                 sent_to = str(form.get("sent_to", "")).strip()
                 if not sent_to:  # no relay recipient -> point at relay setup (mirrors docs)
@@ -6581,6 +6582,34 @@ def _writeoff_static_cell(field: str, value, acct_labels: dict | None = None) ->
         disp = (acct_labels or {}).get(value, value) if value else None
         return Td(str(disp) if disp else "--", cls=col)
     return Td(str(value) if value not in (None, "") else "--", cls=col)
+
+
+def _location_options(locations: list[dict] | None) -> list[tuple[str, str]]:
+    return [(str(loc.get("id") or ""), loc.get("name") or "") for loc in locations or []]
+
+
+async def _list_cell_value(token: str, lst: dict, field: str):
+    """What a List's click-to-edit cell shows for ``field``: a name where the List stores an id."""
+    if field == "contact_id":
+        return _resolve_contact_display(lst, field)
+    if field == "to_location_id" and lst.get(field):
+        return dict(_location_options((await api.get_locations(token)).get("items", []))).get(lst[field])
+    return lst.get(field)
+
+
+def _transfer_places(doc: dict, item_meta: dict, locations: list[dict] | None) -> tuple[FT, FT]:
+    """A transfer's From and To. From is where the lines' lots are, or were when it was received."""
+    names = dict(_location_options(locations))
+    origins = dict.fromkeys(
+        li.get("from_location_id") or (item_meta.get(li.get("item_id") or li.get("entity_id") or "") or {}).get("location_id")
+        for li in doc.get("line_items") or [])
+    return (
+        Div(Div(t("field.from_location_id"), cls="meta-label"),
+            Div(", ".join(names[o] for o in origins if o in names) or EMPTY, cls="meta-value"), cls="meta-cell"),
+        Div(Div(t("field.to_location_id"), cls="meta-label"),
+            _doc_display_cell(doc.get("entity_id") or doc.get("id"), "to_location_id",
+                              names.get(doc.get("to_location_id")), "list"), cls="meta-cell"),
+    )
 
 
 def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "") -> FT:
@@ -8371,13 +8400,12 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 # not in this top toolbar — keeps count-then-adjust together.
                 pass
             elif list_type == "transfer":
-                # Move every item on the transfer to a chosen location (repeatable — stays finalized).
-                _move_opts = [Option(t("documents.move_all_to"), value="", disabled=True, selected=True)] + [
-                    Option(_l.get("name", ""), value=_l.get("id", "")) for _l in (locations or [])]
+                # Receive moves the goods to the destination and completes the transfer. One issued
+                # without a destination asks for it here.
                 action_btns_left.append(Form(
-                    Select(*_move_opts, name="to_location_id", cls="form-input form-input--sm",
-                           required=True),
-                    Button(t("documents.move"), type="submit", cls="btn btn--primary btn--sm"),
+                    None if doc.get("to_location_id") else searchable_select(
+                        "to_location_id", _location_options(locations), placeholder=t("field.to_location_id")),
+                    Button(t("doc.receive_goods"), type="submit", cls="btn btn--primary"),
                     hx_post=f"/lists/{entity_id}/action/move", hx_swap="none", cls="inline-form-row",
                     hx_disabled_elt="find button",
                 ))
@@ -12111,6 +12139,7 @@ async function celerpCsvImport(input, entityId) {
             Div(Div(t("label.reference") + ":" if doc_type in ("purchase_order", "bill", "consignment_in", "debit_note")
                     else t("doc.reference"), cls="meta-label"),
                 _cell("reference", doc.get("reference")), cls="meta-cell"),
+            *(_transfer_places(doc, item_meta_map or {}, locations) if list_type == "transfer" else ()),
             (fund_document_meta(_fv) if _fv and doc.get("origin") else ""),
             (Div(Div(t("doc.original_label", doc_type=doc_type_label(original.get("doc_type", ""))), cls="meta-label"),
                  A(original.get("ref_id") or original.get("doc_number") or doc["original_doc_id"],
