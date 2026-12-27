@@ -2137,7 +2137,7 @@ def setup_routes(app):
     @app.get("/settings/billing-portal")
     async def billing_portal_redirect(request: Request):
         """Open the Stripe Billing Portal for the Celerp subscription (cancel,
-        change card, invoices). Linked from the Web Access connected-status card."""
+        change card, invoices). Linked from Web Access whatever the connection state."""
         if refused := await owner_refusal(request):
             return refused
         token = _token(request)
