@@ -15080,7 +15080,12 @@ async def customs_snapshot(session: AsyncSession, company_id: str, lines: list[d
 
 async def _issued_import_data(session: AsyncSession, company_id: str, data: dict) -> dict:
     """An imported list as it is stored: an issued customs list keeps its items' codes, as Issue
-    would have given it. A draft takes them at Issue."""
+    would have given it. A draft takes them at Issue. An issued transfer holds no goods here, so it
+    comes in as a draft marked to be issued again; one that had already moved them is received."""
+    if data.get("list_type") == "transfer" and data.get("status") == FINALIZED:
+        if moved_to := data.get("moved_to_location_id"):
+            return {**data, "status": CLOSED, "result": "received", "to_location_id": moved_to}
+        return {**data, "status": DRAFT, "issue_again": True}
     if (data.get("status") or DRAFT) == DRAFT or not behavior(data.get("list_type") or DEFAULT_LIST_TYPE).customs:
         return data
     return {**data, **await customs_snapshot(session, company_id, data.get("line_items") or [])}
@@ -16303,7 +16308,8 @@ async def change_list_type(
     baseline that the audit's own finalize would have captured, so variance/Adjust stay correct.
     Closed/void lists are terminal — duplicate instead. A draft whose new type draws another
     counter takes that counter's number, so its number reads as its type's; an issued list
-    keeps the number it was issued under."""
+    keeps the number it was issued under. An issued list made a transfer goes back to draft
+    first: issuing a transfer names its destination and holds its goods, which it has not done."""
     company = await locked_company(session, company_id)
     row = await _get_list_for_update(session, company_id, entity_id)
     state = row.state
@@ -16320,6 +16326,10 @@ async def change_list_type(
         refuse_unset_line_tax(state.get("line_items"), state)
         if state.get("list_type") == "transfer" and new_type != "transfer":
             await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
+        elif new_type == "transfer" and state.get("list_type") != "transfer":
+            await _emit_list(session, company_id, entity_id, "list.reverted",
+                             {"status": DRAFT, "reverted_by": str(user.id), "issue_again": True}, user)
+            status = DRAFT
     fields: dict = {"list_type": new_type}
     counter = list_sequence_key(new_type, company.settings)
     if status == DRAFT and counter != list_sequence_key(state.get("list_type"), company.settings):

@@ -149,10 +149,8 @@ async def test_a_transfer_issued_without_a_destination_is_still_received(session
     """Transfers issued by an earlier version name no destination and hold nothing."""
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
     lot = await _lot(client, auth, 5, here)
-    tr = (await _ok(client, auth, "POST", "/lists", {
-        "list_type": "quotation", "line_items": [{"item_id": lot, "sku": "TR", "name": "Lot", "quantity": 2}]}))["id"]
-    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
-    await _ok(client, auth, "POST", f"/lists/{tr}/change-type", {"list_type": "transfer"})
+    tr = await _draft(client, auth, None, {"item_id": lot, "quantity": 2})
+    await _issued_by_the_released_version(session, auth, tr)
 
     assert (await client.post(f"/lists/{tr}/move", headers=auth["headers"], json={})).status_code == 422
     assert (await _move(client, auth, tr, there)).status_code == 200
@@ -483,3 +481,35 @@ async def test_a_moved_transfer_the_released_version_reopened_is_not_received():
     assert after(("list.reverted", {"status": "draft"})) == ("draft", None, None)
     assert after(("list.reverted", {}), ("list.finalized", {})) == ("finalized", None, None)
     assert after(("list.updated", {"fields_changed": {"list_type": {"new": "quotation"}}})) == ("finalized", None, None)
+
+
+async def test_an_issued_list_made_a_transfer_is_a_draft_to_issue(session, client, auth):
+    """Red statement: it read In transit with no destination and nothing held."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 5, here)
+    tr = (await _ok(client, auth, "POST", "/lists", {
+        "list_type": "quotation", "line_items": [{"item_id": lot, "sku": "TR", "name": "Lot", "quantity": 5}]}))["id"]
+    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
+    await _ok(client, auth, "POST", f"/lists/{tr}/change-type", {"list_type": "transfer"})
+    state = await _state(session, auth, tr)
+    assert (state["status"], state["issue_again"]) == ("draft", True)
+
+    await _ok(client, auth, "PATCH", f"/lists/{tr}", {"fields_changed": {"to_location_id": {"new": there}}})
+    await _ok(client, auth, "POST", f"/lists/{tr}/finalize")
+    assert not (await _state(session, auth, tr)).get("issue_again")
+    assert (await _state(session, auth, lot))["status_doc_id"] == tr
+
+
+@pytest.mark.parametrize("batch", [False, True])
+async def test_an_imported_issued_transfer_is_a_draft_to_issue(session, client, auth, batch):
+    """Red statement: an imported transfer read In transit with nothing held."""
+    tr = f"list:TRF-{uuid.uuid4().hex[:6]}"
+    record = {"entity_id": tr, "event_type": "list.created", "source": "import", "idempotency_key": str(uuid.uuid4()),
+              "data": {"list_type": "transfer", "status": "finalized", "issued_at": "2026-10-01T00:00:00+00:00",
+                       "line_items": [{"name": "Lot", "quantity": 1}]}}
+    if batch:
+        assert (await _ok(client, auth, "POST", "/lists/import/batch", {"records": [record]}))["created"] == 1
+    else:
+        await _ok(client, auth, "POST", "/lists/import", record)
+    state = await _state(session, auth, tr)
+    assert (state["status"], state["issue_again"], state["issued_at"]) == ("draft", True, "2026-10-01T00:00:00+00:00")

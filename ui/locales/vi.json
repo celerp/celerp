@@ -4745,6 +4745,7 @@
   "documents.err_list_total_status": "Danh sách này đã hoàn tất hoặc bị hủy, nên tổng tiền được giữ nguyên. Danh sách đã hoàn tất giữ tổng tiền của hóa đơn hoặc phiếu ghi nhớ được tạo từ danh sách đó.",
   "documents.err_transfer_only": "Chỉ danh sách chuyển kho mới có thể chuyển hàng giữa các địa điểm.",
   "documents.err_transfer_release": "Hàng này đang trên đường vận chuyển. Hãy nhận hàng, hoặc chuyển phiếu về bản nháp để giải phóng hàng.",
+  "documents.transfer_issue_again": "Hàng trên phiếu chuyển này chưa được giữ. Hãy kiểm tra nơi hàng sẽ đến, rồi phát hành phiếu.",
   "documents.err_transfer_destination": "Hãy chọn địa điểm để chuyển các mặt hàng đến.",
   "documents.err_transfer_received": "Phiếu chuyển kho này đã được nhận. Để chuyển hàng tiếp, hãy nhân bản phiếu và chọn điểm đến khác.",
   "documents.err_transfer_qty_over": "{name}: phiếu chuyển này chuyển {total}, nhưng chỉ có {live} còn trống để chuyển. Hãy giảm số lượng của dòng.",

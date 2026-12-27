@@ -96,3 +96,9 @@ def test_an_issued_transfer_offers_no_way_to_free_its_goods(list_type, offered):
     html = _page(list_type, status="finalized")
     assert ("/set-available" in html or "/reserve-lines" in html) == offered
     assert "col-item-status" in html
+
+
+def test_a_transfer_to_issue_again_says_what_to_do():
+    said = "The goods on this transfer are not held yet. Check where they are going, then issue it."
+    assert said in _page("transfer", issue_again=True)
+    assert said not in _page("transfer") and said not in _page("quotation", issue_again=True)

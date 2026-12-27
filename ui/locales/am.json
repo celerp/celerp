@@ -4745,6 +4745,7 @@
   "documents.err_list_total_status": "ይህ ዝርዝር ተጠናቋል ወይም ተሰርዟል፣ ስለዚህ ጠቅላላ ድምሩ እንዳለ ይቆያል። የተጠናቀቀ ዝርዝር ከእሱ የተዘጋጀውን ደረሰኝ ወይም ሜሞ ጠቅላላ ድምር ይይዛል።",
   "documents.err_transfer_only": "ክምችትን በቦታዎች መካከል ማዛወር የሚችለው የዝውውር ዝርዝር ብቻ ነው።",
   "documents.err_transfer_release": "እነዚህ እቃዎች በመጓጓዝ ላይ ናቸው። ተቀበሏቸው፣ ወይም ነፃ ለማድረግ ዝውውሩን ወደ ረቂቅ ይመልሱ።",
+  "documents.transfer_issue_again": "በዚህ ዝውውር ላይ ያሉት እቃዎች ገና አልተያዙም። ወዴት እንደሚሄዱ ያረጋግጡ፣ ከዚያ ዝውውሩን ያውጡ።",
   "documents.err_transfer_destination": "ዕቃዎቹ የሚዛወሩበትን ቦታ ይምረጡ።",
   "documents.err_transfer_received": "ይህ ዝውውር አስቀድሞ ተቀብሏል። እቃዎቹን ወደ ሌላ ቦታ ለማዛወር ዝውውሩን ያባዙና ሌላ መድረሻ ይምረጡ።",
   "documents.err_transfer_qty_over": "{name}: ይህ ዝውውር {total} ያንቀሳቅሳል፣ ነገር ግን ለማንቀሳቀስ ነፃ የሆኑት {live} ብቻ ናቸው። የመስመሩን ብዛት ይቀንሱ።",

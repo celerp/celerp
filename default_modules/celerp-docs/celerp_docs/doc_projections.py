@@ -765,6 +765,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         # audits, the frozen on-hand snapshot (line_items with l["on_hand"]).
         current.update(data)
         current["status"] = "finalized"
+        current.pop("issue_again", None)
     elif event_type == "list.reverted":
         # finalized -> draft (go back, before any terminal action). Drop finalize milestones so the
         # badge/UX reflect a clean draft again.
@@ -773,6 +774,8 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
             current.pop(k, None)
         if current.get("result") == "received":
             _drop_receipt(current)
+        if data.get("issue_again"):
+            current["issue_again"] = True
     elif event_type == "list.closed":
         # finalized -> closed. The terminal outcome lives in `result`; terminal-specific fields
         # (converted_to / line_items+adjust_count for audit) ride along in data.

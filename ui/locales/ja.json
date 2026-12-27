@@ -4745,6 +4745,7 @@
   "documents.err_list_total_status": "このリストは完了または無効化されているため、合計は変更されません。完了したリストには、そこから作成された請求書またはメモの合計が保持されます。",
   "documents.err_transfer_only": "場所間で在庫を移動できるのは移動リストだけです。",
   "documents.err_transfer_release": "この商品は輸送中です。受け取るか、移動を下書きに戻して解放してください。",
+  "documents.transfer_issue_again": "この移動の商品はまだ確保されていません。移動先を確認してから、発行してください。",
   "documents.err_transfer_destination": "品目の移動先の場所を選んでください。",
   "documents.err_transfer_received": "この在庫移動はすでに受領済みです。商品をさらに移動するには、伝票を複製して別の移動先を選択してください。",
   "documents.err_transfer_qty_over": "{name}: この移動は {total} を移しますが、移動できるのは {live} だけです。明細の数量を減らしてください。",
