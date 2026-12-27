@@ -9,6 +9,7 @@ Covers:
   - round-trip: a snapshot reassembles into a valid .celerp-backup whose database dump
     and files match the originals
   - restore: restore_snapshot feeds the reassembled archive to run_recovery
+  - daily schedule: one automatic backup a day however the computer is used
   - write-pause (#161): emit_event returns 503 while a backup is in progress, and is
     unaffected otherwise
 """
@@ -20,7 +21,9 @@ import json
 import os
 import secrets
 import shutil
+from datetime import datetime, timedelta, timezone
 from pathlib import Path, PosixPath, PureWindowsPath
+from types import SimpleNamespace
 
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
 
@@ -35,6 +38,8 @@ from celerp.services import backup_repo
 
 class _FakeClient:
     """Stands in for the relay HTTP client used by run_snapshot/reassemble."""
+
+    clock = staticmethod(lambda: datetime(2026, 6, 25, tzinfo=timezone.utc))
 
     def __init__(self, store: dict, snapshots: list):
         self._store = store
@@ -54,7 +59,7 @@ class _FakeClient:
             "manifest_hash": json["manifest_hash"],
             "label": json.get("label"),
             "size_bytes": sum(b["size"] for b in json["blobs"]),
-            "created_at": f"2026-06-25T00:0{len(self._snapshots)}:00Z",
+            "created_at": self.clock().isoformat(),
         })
         return _FakeResp({"id": snap_id})
 
@@ -209,6 +214,132 @@ async def test_restore_snapshot_invokes_run_recovery(fake_repo, monkeypatch):
     result = await backup_repo.restore_snapshot(snap_id)
     assert result.ok, result.error
     assert called["path"].endswith(".celerp-backup")
+
+
+# ── daily schedule ────────────────────────────────────────────────────────────
+
+class _Closed(BaseException):
+    """The computer was shut down."""
+
+
+class _Computer:
+    """The scheduler's clock on a computer that is only awake part of the day. A wait
+    counts awake time alone, as it does on a computer that sleeps with its lid closed."""
+
+    def __init__(self, monkeypatch, opens: int, closes: int):
+        from celerp.services import backup_scheduler
+        self.scheduler, self.opens, self.closes = backup_scheduler, opens, closes
+        self.now = datetime(2026, 3, 2, opens, tzinfo=timezone.utc)
+        self.shut_at: datetime | None = None
+        computer = self
+
+        class _Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return computer.now
+
+        monkeypatch.setattr(backup_scheduler, "datetime", _Clock)
+        monkeypatch.setattr(backup_scheduler, "asyncio", SimpleNamespace(sleep=self.sleep))
+        monkeypatch.setattr(_FakeClient, "clock", staticmethod(lambda: self.now))
+
+    async def sleep(self, seconds: float) -> None:
+        left = timedelta(seconds=seconds)
+        while True:
+            closing = self.now.replace(hour=0) + timedelta(hours=self.closes)
+            end = min(closing, self.shut_at or closing)
+            if self.now + left < end:
+                self.now += left
+                return
+            left -= end - self.now
+            self.now = end
+            if self.shut_at and end >= self.shut_at:
+                raise _Closed
+            self.now = self.now.replace(hour=0) + timedelta(days=self.closes < 24, hours=self.opens)
+
+    async def run_until(self, day: int, hour: int) -> None:
+        """Start Celerp now and shut it down at *hour* on *day* of the month."""
+        self.shut_at = datetime(2026, 3, day, hour, tzinfo=timezone.utc)
+        with pytest.raises(_Closed):
+            await self.scheduler._db_backup_loop()
+
+
+def _days(snapshots) -> list[int]:
+    return [datetime.fromisoformat(snap["created_at"]).day for snap in snapshots]
+
+
+@pytest.mark.asyncio
+async def test_a_computer_shut_down_every_night_is_backed_up_every_day(fake_repo, monkeypatch):
+    """The backup missed overnight is made after the next start, and a second start the
+    same day makes no second one."""
+    _store, snapshots, _puts, _att = fake_repo
+    office = _Computer(monkeypatch, opens=8, closes=24)
+    for day in range(2, 9):
+        for opens, closes in ((8, 12), (13, 18)):
+            office.now = datetime(2026, 3, day, opens, tzinfo=timezone.utc)
+            await office.run_until(day, closes)
+    assert _days(snapshots) == [2, 3, 4, 5, 6, 7, 8]
+
+
+@pytest.mark.asyncio
+async def test_a_computer_that_sleeps_every_night_is_backed_up_every_day(fake_repo, monkeypatch):
+    """Celerp stays open while the computer sleeps from 18:00 to 08:00."""
+    _store, snapshots, _puts, _att = fake_repo
+    await _Computer(monkeypatch, opens=8, closes=18).run_until(8, 18)
+    assert _days(snapshots) == [2, 3, 4, 5, 6, 7, 8]
+
+
+@pytest.mark.asyncio
+async def test_a_computer_that_stays_on_is_backed_up_at_the_set_hour(fake_repo, monkeypatch):
+    _store, snapshots, _puts, _att = fake_repo
+    monkeypatch.setattr(settings, "backup_hour", 2)
+    await _Computer(monkeypatch, opens=0, closes=24).run_until(6, 12)
+    assert _days(snapshots) == [2, 3, 4, 5, 6]
+    assert {snap["created_at"][11:16] for snap in snapshots[1:]} == {"02:00"}
+
+
+@pytest.mark.asyncio
+async def test_a_missed_backup_waits_for_a_connection(fake_repo, monkeypatch):
+    """While Celerp Connect cannot be reached it is unknown whether today's backup exists:
+    the failure is shown, and the backup is made once it answers."""
+    _store, snapshots, _puts, _att = fake_repo
+    office = _Computer(monkeypatch, opens=8, closes=24)
+    answers, relay = [], backup_repo._relay
+
+    def _offline_at_first():
+        answers.append(office.now.hour)
+        if office.now.hour < 10:
+            raise RuntimeError("offline")
+        return relay()
+
+    monkeypatch.setattr(backup_repo, "_relay", _offline_at_first)
+    await office.run_until(2, 9)
+    assert office.scheduler.last_db_result().ok is False
+    assert snapshots == []
+    await office.run_until(2, 18)
+    assert office.scheduler.last_db_result().ok is True
+    assert _days(snapshots) == [2]
+
+
+@pytest.mark.asyncio
+async def test_the_database_copy_is_sent_with_writes_allowed(fake_repo, monkeypatch):
+    """Work can be saved again once the copy is made: sending the database, the large part
+    of a daily backup, does not hold anyone up."""
+    from celerp.services.backup_state import is_active
+
+    _store, _snapshots, _puts, att = fake_repo
+    (att / "doc.pdf").write_bytes(b"PDF-BYTES")
+    paused: dict[bytes, bool] = {}
+    put = backup_repo._put_blob
+
+    async def _watched(client, blob_hash, path, key):
+        paused[path.read_bytes()] = is_active()
+        return await put(client, blob_hash, path, key)
+
+    monkeypatch.setattr(backup_repo, "_put_blob", _watched)
+    result = await backup_repo.run_snapshot()
+    assert result.ok, result.error
+    assert paused[b"PGDUMP-CUSTOM-FORMAT"] is False
+    assert paused[b"PDF-BYTES"] is True
 
 
 # ── write-pause (#161) ──────────────────────────────────────────────────────────

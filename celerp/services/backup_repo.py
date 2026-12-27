@@ -141,33 +141,44 @@ async def run_snapshot(label: str | None = None) -> BackupResult:
 
         key = _parse_key(settings.backup_encryption_key)
 
-        # Pause writes for the clean point; blocking work runs off the event loop so
-        # reads stay served throughout.
-        with writes_paused(), disk_full_as_error(), tempfile.TemporaryDirectory() as work:
-            # Hash every member first (streamed) so we only ever upload what's missing.
-            dump = Path(work) / "database.dump"
-            await asyncio.to_thread(dump_database, settings.database_url, dump)
-            db_hash, _ = await asyncio.to_thread(_hash_file, dump)
-            files = []  # manifest entries
-            by_hash: dict[str, Path] = {db_hash: dump}
-            for arcname, path in _members():
-                fhash, size = await asyncio.to_thread(_hash_file, path)
-                files.append({"path": arcname, "hash": fhash, "size": size})
-                by_hash.setdefault(fhash, path)
+        uploaded = 0
+        sizes: dict[str, int] = {}
 
-            manifest = {"meta": await backup_export.archive_meta(), "db_dump": db_hash, "files": files}
-            manifest_path = Path(work) / "manifest.json"
-            manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
-            manifest_hash, _ = _hash_file(manifest_path)
-            by_hash[manifest_hash] = manifest_path
+        async def upload(client: httpx.AsyncClient, hashes: set[str]) -> None:
+            nonlocal uploaded
+            for h in hashes:
+                sizes[h] = await _put_blob(client, h, by_hash[h], key)
+                uploaded += sizes[h]
 
-            uploaded = 0
+        with disk_full_as_error(), tempfile.TemporaryDirectory() as work:
+            # Pause writes for the clean point; blocking work runs off the event loop so
+            # reads stay served throughout.
+            with writes_paused():
+                # Hash every member first (streamed) so we only ever upload what's missing.
+                dump = Path(work) / "database.dump"
+                await asyncio.to_thread(dump_database, settings.database_url, dump)
+                db_hash, _ = await asyncio.to_thread(_hash_file, dump)
+                files = []  # manifest entries
+                by_hash: dict[str, Path] = {db_hash: dump}
+                for arcname, path in _members():
+                    fhash, size = await asyncio.to_thread(_hash_file, path)
+                    files.append({"path": arcname, "hash": fhash, "size": size})
+                    by_hash.setdefault(fhash, path)
+
+                manifest = {"meta": await backup_export.archive_meta(), "db_dump": db_hash, "files": files}
+                manifest_path = Path(work) / "manifest.json"
+                manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
+                manifest_hash, _ = _hash_file(manifest_path)
+                by_hash[manifest_hash] = manifest_path
+
+                async with _relay() as client:
+                    missing = await _missing(client, set(by_hash))
+                    await upload(client, missing - {db_hash, manifest_hash})
+
+            # The dump and the manifest are copies of their own, so writes go on while they
+            # are sent: a snapshot made in working hours holds people up only briefly.
             async with _relay() as client:
-                missing = await _missing(client, set(by_hash))
-                sizes: dict[str, int] = {}
-                for h in missing:
-                    sizes[h] = await _put_blob(client, h, by_hash[h], key)
-                    uploaded += sizes[h]
+                await upload(client, missing & {db_hash, manifest_hash})
 
                 # size matters only for newly-uploaded blobs (quota); the relay keeps
                 # the stored size for blobs it already has, so 1 is a harmless placeholder.
