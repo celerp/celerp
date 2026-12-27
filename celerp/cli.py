@@ -17,7 +17,7 @@ from pathlib import Path
 import click
 
 from celerp.config import config_path as _config_path, read_config as _read_config, write_config as _write_config
-from celerp.db_url import sync_url as _sync_url
+from celerp.db_url import BUNDLED_ENV, sync_url as _sync_url
 from celerp.services.auth import MIN_PASSWORD_LENGTH, validate_password
 from celerp.json_text import SYNC_TEXT, dump_json
 
@@ -511,6 +511,7 @@ def ensure_database(cfg: dict, *, own: bool = False) -> None:
     # Re-derive the URI on every boot rather than trusting the stored one: the
     # unix-socket path lives under a runtime dir that a reboot can relocate.
     db["url"] = embedded_pg.ensure_cluster(config_dir, own=own)
+    os.environ[BUNDLED_ENV] = "1"
     bd = embedded_pg.bin_dir()
     if bd:
         cfg.setdefault("backup", {}).setdefault("pg_bin_dir", bd)
@@ -723,7 +724,7 @@ def _migrate_to_head(db_url: str) -> bool:
     System Recovery left the database to the server, so callers do not report it ready.
     """
     from celerp.services.backup_import import recovery_incomplete
-    if recovery_incomplete():
+    if recovery_incomplete(db_url):
         # The database is mid System Recovery: the server's startup recovery replaces
         # it and brings its schema to head, so a migration here would only run on
         # the half-replaced one.

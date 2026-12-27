@@ -528,9 +528,15 @@ async function startPostgres(dbPort) {
   }
 }
 
+/** Whether the database is the one this app runs, for celerp/db_url.py. */
+function bundledDbEnv() {
+  return { CELERP_DB_BUNDLED: pgInstance ? "1" : "" };
+}
+
 function databaseCommandEnv(dbUrl) {
   return {
     ...process.env,
+    ...bundledDbEnv(),
     // Force UTF-8 file I/O — Windows defaults to cp1252, which crashes on the
     // app's UTF-8 data files (locales, config). Harmless on macOS/Linux.
     PYTHONUTF8: "1",
@@ -746,6 +752,7 @@ function serverEnv(dbUrl, cfg) {
     CONDA_DEFAULT_ENV: undefined,
     PYTHONUTF8: "1",  // UTF-8 file I/O on Windows (cp1252 default crashes on UTF-8 data)
     DATABASE_URL: dbUrl,
+    ...bundledDbEnv(),
     JWT_SECRET: getOrCreateJwtSecret(),
     PYTHONPATH: `${APP_DIR}${path.delimiter}${MODULE_DIR}`,
     MODULE_DIR: MODULE_DIR,

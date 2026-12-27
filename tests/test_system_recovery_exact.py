@@ -1697,6 +1697,7 @@ async def test_migrate_leaves_a_database_under_unfinished_recovery_to_the_recove
     from celerp.services import backup_import
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "database_url", "postgresql+asyncpg://x/y")
     backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", [])
     ran = []
     monkeypatch.setattr(cli, "_run_migrations", lambda url: ran.append(url))
@@ -1713,6 +1714,51 @@ async def test_migrate_leaves_a_database_under_unfinished_recovery_to_the_recove
     assert ran == ["postgresql://x/y"] * 3
 
 
+@pytest.mark.parametrize("started_on, opened, runs", [
+    ("postgresql+asyncpg://u:secret@db.example.test/one", "postgresql+asyncpg://u:secret@db.example.test/one", True),
+    ("postgresql+asyncpg://u:secret@db.example.test/one", "postgresql+asyncpg://v:new@db.example.test:5432/one", True),
+    ("postgresql+asyncpg://u:secret@db.example.test/one", "postgresql+asyncpg://u:secret@db.example.test/two", False),
+    ("postgresql+asyncpg://u:secret@db.example.test/one", "bundled 5433", False),
+    ("bundled 5433", "postgresql+asyncpg://celerp:secret@localhost:5433/celerp", False),
+    ("bundled 5433", "bundled 6120", True)])
+async def test_an_unfinished_recovery_is_finished_only_on_its_own_database(
+        rec, tmp_path, monkeypatch, started_on, opened, runs):
+    """Another database configured before the next start is opened as it is, and the recovery
+    waits for the one it was started on. The bundled database is one database on any port."""
+    from celerp.config import settings
+    from celerp.db_url import BUNDLED_ENV
+    from celerp.services import backup_import
+
+    def _configure(database: str) -> None:
+        port = database.removeprefix("bundled ")
+        monkeypatch.setenv(BUNDLED_ENV, "1" if port != database else "")
+        monkeypatch.setattr(settings, "database_url", database if port == database
+                            else f"postgresql+asyncpg://celerp:secret@localhost:{port}/celerp")
+
+    rec.seed()
+    _configure(started_on)
+    backup_import._mark_recovery_started(_archive(tmp_path / "safety.celerp-backup", SOURCE_FILES), [])
+    marker = backup_import._marker_path().read_text()
+    assert "secret" not in marker
+    _configure(opened)
+    assert backup_import.recovery_incomplete() is runs
+    assert backup_import.recovery_incomplete(settings.database_url) is runs
+    await backup_import.finish_incomplete_recovery()
+    assert rec.restored == ([SOURCE_DUMP] if runs else [])
+    if not runs:
+        assert backup_import._marker_path().read_text() == marker
+        _configure(started_on)
+        assert backup_import.recovery_incomplete() is True
+
+
+def test_a_recovery_recorded_without_its_database_is_unfinished_on_any(tmp_path, monkeypatch):
+    from celerp.config import settings
+    from celerp.services import backup_import
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    backup_import._marker_path().write_text(json.dumps({"target": "safety", "connectors": []}))
+    assert backup_import.recovery_incomplete() is True
+
+
 def test_migrate_does_not_report_done_while_the_recovery_is_unfinished(tmp_path, monkeypatch):
     """`celerp migrate` under an unfinished recovery says the database waits for it and
     stops there, with no "Done" line. It still exits 0: the desktop launcher runs it
@@ -1724,6 +1770,7 @@ def test_migrate_does_not_report_done_while_the_recovery_is_unfinished(tmp_path,
     from celerp.services import backup_import
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "database_url", "postgresql+asyncpg://x/y")
     backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", [])
     monkeypatch.setattr(cli, "_run_migrations", lambda url: pytest.fail("migrated mid recovery"))
 

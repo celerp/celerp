@@ -847,28 +847,41 @@ def _marker_path() -> Path:
     return settings.data_dir / RECOVERY_MARKER
 
 
-def recovery_incomplete() -> bool:
-    """Whether a destructive recovery started and has not finished or been undone.
+def recovery_incomplete(db_url: str | None = None) -> bool:
+    """Whether a destructive recovery of this database (*db_url*, else the configured one)
+    started and has not finished or been undone. One of another database waits for it.
 
     While true the installation serves nothing but its liveness and readiness
     probes: its database, files and modules may not agree, and no session from
     before the replacement may be honoured.
     """
-    return _marker_path().exists()
+    from celerp.config import settings
+    from celerp.db_url import database_name
+    try:
+        started_on = json.loads(_marker_path().read_text()).get("database")
+    except FileNotFoundError:
+        return False
+    except ValueError:
+        return True
+    return started_on in (None, database_name(db_url or settings.database_url))
 
 
 def _mark_recovery_started(target: Path, connectors: list[dict]) -> None:
     """Durably record that the installation is being replaced, what *target* archive
     brings it back to a whole state if the replacement does not finish, and the
     *connectors* whose remote state must be revoked before it is replaced. The marker
-    records this copy's version: an older copy never finishes a newer copy's recovery.
+    records this copy's version: an older copy never finishes a newer copy's recovery;
+    and the database, as only a start on that one may finish it.
     The outcome of an earlier recovery, success or failure, is dropped: what the owner
     reads after signing in is this recovery's."""
+    from celerp.config import settings
+    from celerp.db_url import database_name
     from celerp.migrations.compatibility import running_version
     # A connection an earlier recovery still has to end is this one's to end too.
     current = {e["connector"] for e in connectors}
     connectors = connectors + [e for e in _outstanding_disconnects() if e["connector"] not in current]
-    _write_marker({"target": str(target), "connectors": connectors, "celerp_version": running_version()})
+    _write_marker({"target": str(target), "connectors": connectors, "celerp_version": running_version(),
+                   "database": database_name(settings.database_url)})
     _failure_path().unlink(missing_ok=True)
     _restore_notice_path().unlink(missing_ok=True)
 

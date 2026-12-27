@@ -37,6 +37,8 @@ test("the UI server is given the same data folder as the API server",
     const dataDir = path.join(userData, "celerp-data");
     expect(envs.api.CELERP_DATA_DIR).toBe(dataDir);
     expect(envs.ui.CELERP_DATA_DIR).toBe(dataDir);
+    // No bundled PostgreSQL was started here: the database is one the user runs.
+    expect(envs.api.CELERP_DB_BUNDLED).toBe("");
   });
 
 test("both servers are told they run in the desktop app",
