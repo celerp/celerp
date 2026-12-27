@@ -414,6 +414,11 @@ def s3_client(endpoint: str, access_key: str, secret_key: str):
 _COPY_CHUNK_BYTES = 1024 * 1024
 
 
+def _object_gone(exc: Exception) -> bool:
+    """Whether the storage answered that the object does not exist."""
+    return getattr(exc, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404")
+
+
 class S3Backend:
     """Stores files in S3/R2/DO Spaces/MinIO via aiobotocore."""
 
@@ -472,7 +477,7 @@ class S3Backend:
             try:
                 resp = await client.head_object(Bucket=self._bucket, Key=f"attachments/{company_id}/{name}")
             except Exception as exc:
-                if getattr(exc, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                if _object_gone(exc):
                     return None
                 raise
         return int(resp.get("ContentLength") or 0)
@@ -498,7 +503,7 @@ class S3Backend:
             try:
                 resp = await client.get_object(Bucket=self._bucket, Key=f"attachments/{company_id}/{name}")
             except Exception as exc:
-                if getattr(exc, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                if _object_gone(exc):
                     return None
                 raise
             if int(resp.get("ContentLength") or 0) > max_bytes:
@@ -532,7 +537,7 @@ class S3Backend:
                     try:
                         resp = await client.get_object(Bucket=self._bucket, Key=key)
                     except Exception as exc:
-                        if getattr(exc, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                        if _object_gone(exc):
                             continue  # deleted since it was listed
                         raise
                     target.parent.mkdir(parents=True, exist_ok=True)

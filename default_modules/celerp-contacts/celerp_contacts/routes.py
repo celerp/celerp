@@ -27,7 +27,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.account_roles import current_settings
 from celerp.services.attachments import (
-    attach_file, local_attachment_url_path, remove_attachment, storing, upload_body, uploaded_form,
+    LOCAL_URL_PREFIX, attach_file, local_attachment_url_path, remove_attachment, storing, upload_body, uploaded_form,
 )
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user
 from celerp.services.csv_export import csv_stream
@@ -402,7 +402,7 @@ async def download_contact_file(
     # Legacy records (pre-fix) have no url stored; reconstruct from file_id + filename.
     if not url:
         ext = Path(match.get("filename", "")).suffix
-        url = f"/static/attachments/{company_id}/{file_id}{ext}"
+        url = f"{LOCAL_URL_PREFIX}{company_id}/{file_id}{ext}"
     dest = local_attachment_url_path(str(company_id), url)
     if dest is None:
         raise HTTPException(status_code=404, detail=t("contacts.err_file_missing"))
