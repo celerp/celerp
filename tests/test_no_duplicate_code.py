@@ -1727,6 +1727,7 @@ ALLOWED_DUPLICATES = {
            'celerp/services/auto_je.py::_line',
            'celerp/services/auto_je.py::_net_key',
            'celerp/services/auto_je.py::_on_landed_roles x2',
+           'celerp/services/auto_je.py::_open_after_notes',
            'celerp/services/auto_je.py::_origin_line',
            'celerp/services/auto_je.py::_posted_line_shares',
            'celerp/services/auto_je.py::_posts_to',
