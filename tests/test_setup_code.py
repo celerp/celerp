@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -12,6 +14,7 @@ from click.testing import CliRunner
 
 from celerp.cli import _config_path, _read_config, _write_config, main
 from celerp.config import read_config, write_config
+from celerp.services.bootstrap import clear_setup_code
 
 
 _REG = {"company_name": "C", "email": "a@b.com", "name": "A", "password": "password123"}
@@ -110,6 +113,59 @@ def test_setup_form_shows_code_field_only_when_required():
     from ui.routes.auth import _setup_form
     assert 'name="setup_code"' in to_xml(_setup_form({}, setup_code_required=True))
     assert 'name="setup_code"' not in to_xml(_setup_form({}, setup_code_required=False))
+
+
+_INIT = ["init", "--no-start", "--db-url", "postgresql+asyncpg://celerp:celerp@localhost/celerp"]
+
+
+def _init(args=_INIT):
+    with patch("celerp.cli._test_db", return_value=None), patch("celerp.cli._init_database"):
+        return CliRunner().invoke(main, args)
+
+
+def _assert_code_shown_and_accepted(result):
+    code = (_config_path().parent / "setup-code").read_text().strip()
+    assert result.exit_code == 0, result.output
+    assert f"Setup code: {code}" in result.output
+    assert hashlib.sha256(code.encode()).hexdigest() == _read_config()["auth"]["setup_code_hash"]
+
+
+def test_init_cut_off_while_saving_the_setup_code_can_be_run_again(tmp_config):
+    """A disk that fills up on the setup-code file leaves no config asking for a code nobody has:
+    the same command, run again, finishes the install."""
+    real = Path.write_text
+
+    def disk_full(self, *a, **k):
+        if self.name == "setup-code":
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(self, *a, **k)
+
+    with patch.object(Path, "write_text", disk_full):
+        assert _init().exit_code != 0
+    _assert_code_shown_and_accepted(_init())
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["code-file-kept", "code-file-lost"])
+def test_init_on_an_unclaimed_install_shows_a_working_setup_code(tmp_config, kept):
+    _init()
+    code_file = _config_path().parent / "setup-code"
+    before, jwt = code_file.read_text(), _read_config()["auth"]["jwt_secret"]
+    if not kept:
+        code_file.unlink()
+    result = _init()
+    _assert_code_shown_and_accepted(result)
+    assert (code_file.read_text() == before) is kept
+    assert _read_config()["auth"]["jwt_secret"] == jwt
+    assert "`celerp init --force` to erase all data" in result.output
+
+
+def test_init_on_a_claimed_install_makes_no_setup_code(tmp_config):
+    _init()
+    clear_setup_code()
+    result = _init()
+    assert "Already initialized" in result.output and "Setup code:" not in result.output
+    assert not (_config_path().parent / "setup-code").exists()
+    assert not _read_config()["auth"].get("setup_code_hash")
 
 
 @pytest.mark.asyncio

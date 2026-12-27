@@ -960,6 +960,53 @@ def main() -> None:
     _run_active_release()
 
 
+def _setup_code_file(config_path: Path) -> Path:
+    return config_path.parent / "setup-code"
+
+
+def _setup_code_digest(code: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+def _mint_setup_code(cfg: dict, config_path: Path) -> str:
+    """Save a new setup code and make `cfg` ask for it. The file is written first and the caller
+    saves `cfg` after, so no saved config ever asks for a code that was not kept."""
+    code = secrets.token_hex(16)
+    code_file = _setup_code_file(config_path)
+    code_file.parent.mkdir(parents=True, exist_ok=True)
+    code_file.write_text(code + "\n")
+    code_file.chmod(0o600)
+    cfg["auth"]["setup_code_hash"] = _setup_code_digest(code)
+    return code
+
+
+def _echo_setup_code(code: str, config_path: Path) -> None:
+    click.echo(
+        f"\nSetup code: {code}\n"
+        f"  Enter it on the first-admin page to claim this instance.\n"
+        f"  (also saved to {_setup_code_file(config_path)})\n"
+    )
+
+
+def _show_setup_code_again(config_path: Path) -> None:
+    """While nobody has claimed this install (its config still asks for the code), show the code,
+    replacing one that was lost or does not match."""
+    cfg = _read_config()
+    wanted = cfg.get("auth", {}).get("setup_code_hash")
+    if not wanted:
+        return
+    try:
+        code = _setup_code_file(config_path).read_text().strip()
+    except FileNotFoundError:
+        code = ""
+    if _setup_code_digest(code) != wanted:
+        code = _mint_setup_code(cfg, config_path)
+        _write_config(cfg)
+    _echo_setup_code(code, config_path)
+
+
 @main.command()
 @click.option("--db-url", default=None, help="PostgreSQL connection URL.")
 @click.option("--api-port", default=None, type=int, help="API server port (default 8000).")
@@ -994,7 +1041,8 @@ def init(db_url, api_port, ui_port, cloud_token, force, assume_yes, no_start, wa
 
     if config_path.exists() and not force:
         click.echo(f"Already initialized. Config: {config_path}")
-        click.echo("Run `celerp migrate` to apply updates, or `celerp init --force` to reconfigure.")
+        click.echo("Run `celerp migrate` to apply updates, or `celerp init --force` to erase all data and start again.")
+        _show_setup_code_again(config_path)
         return
 
     from celerp import embedded_pg
@@ -1071,18 +1119,10 @@ def init(db_url, api_port, ui_port, cloud_token, force, assume_yes, no_start, wa
     # The UI listens on every interface, so the first-admin page shouldn't be claimable
     # by whoever reaches it first. Mint a one-time setup code the operator must present.
     # Headless installs (a process manager runs `start`) also keep the API on loopback.
-    import hashlib
-    setup_code = secrets.token_hex(16)
-    cfg["auth"]["setup_code_hash"] = hashlib.sha256(setup_code.encode()).hexdigest()
     if no_start:
         cfg["server"]["headless"] = True
-
-    # Write config
+    setup_code = _mint_setup_code(cfg, config_path)
     _write_config(cfg)
-
-    code_file = config_path.parent / "setup-code"
-    code_file.write_text(setup_code + "\n")
-    code_file.chmod(0o600)
 
     api_port_val = cfg["server"]["api_port"]
     ui_port_val = cfg["server"]["ui_port"]
@@ -1102,11 +1142,7 @@ def init(db_url, api_port, ui_port, cloud_token, force, assume_yes, no_start, wa
             f"  Back us early: {_handoff('/github', medium='cli')}\n"
         )
 
-    click.echo(
-        f"\nSetup code: {setup_code}\n"
-        f"  Enter it on the first-admin page to claim this instance.\n"
-        f"  (also saved to {code_file})\n"
-    )
+    _echo_setup_code(setup_code, config_path)
     if no_start:
         click.echo("Setup complete. Start the servers with: celerp start")
         return
