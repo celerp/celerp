@@ -4572,7 +4572,7 @@ def setup_routes(app):
                 payments_list.append({
                     "doc_id": eid,
                     "doc_number": doc_number,
-                    "doc_type": doc_type,
+                    "direction": _payment_direction(doc_type, p.get("method", "")),
                     "contact_name": contact_name,
                     "contact_id": contact_id,
                     "date": p.get("payment_date") or (p.get("recorded_at") or "")[:10],
@@ -4586,10 +4586,8 @@ def setup_routes(app):
                 })
 
         # Apply filters
-        if tab == "received":
-            payments_list = [p for p in payments_list if p["doc_type"] in ("invoice", "credit_note")]
-        elif tab == "sent":
-            payments_list = [p for p in payments_list if p["doc_type"] in ("bill", "purchase_order")]
+        if tab in ("received", "sent"):
+            payments_list = [p for p in payments_list if p["direction"] == tab]
         elif tab == "voided":
             payments_list = [p for p in payments_list if p["status"] == "voided"]
 
@@ -4611,8 +4609,8 @@ def setup_routes(app):
 
         # Summary cards
         active_payments = [p for p in payments_list if p["status"] == "active"]
-        total_received = money_total(p["amount"] for p in active_payments if p["doc_type"] in ("invoice", "credit_note"))
-        total_sent = money_total(p["amount"] for p in active_payments if p["doc_type"] in ("bill", "purchase_order"))
+        total_received = money_total(p["amount"] for p in active_payments if p["direction"] == "received")
+        total_sent = money_total(p["amount"] for p in active_payments if p["direction"] == "sent")
 
         # Build tabs
         tab_cls = lambda t: f"category-tab {'category-tab--active' if tab == t else ''}"
@@ -6662,6 +6660,17 @@ _NOTE_TARGETS: dict[str, dict] = {
                    "target_label": "label.vendor_bill", "apply_path": "apply-supplier-credit",
                    "refund_title": "page.refund_from_supplier"},
 }
+
+
+# Which way the money of a payment on each document type went. On a credit memo that is its refund.
+_PAYMENT_DIRECTION = {"invoice": "received", "debit_note": "received",
+                      "bill": "sent", "purchase_order": "sent", "credit_note": "sent"}
+
+
+def _payment_direction(doc_type: str, method: str) -> str | None:
+    """"received" or "sent"; None for a credit applied to a document, which moves no money."""
+    from celerp_docs.doc_constants import CREDIT_APPLICATION_METHODS
+    return None if method in CREDIT_APPLICATION_METHODS else _PAYMENT_DIRECTION.get(doc_type)
 
 
 async def _credit_target_options(token: str, note: dict, q: str = "", limit: int = 30) -> list[dict]:
