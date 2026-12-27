@@ -475,7 +475,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
     from the bank, moved to a payable, offset with the other tax account), which settles it. So
     boxes, excluded lines and settlements add up to the movement, and the rows in no box hold
     what they fall short by (_unboxed)."""
-    from celerp.services.auto_je import issue_postings, opening_held_ids, rate_restatements
+    from celerp.services.auto_je import issue_postings, opening_held_ids, rate_restatements, tax_roles
     tz, cur = ret.settings.get("timezone"), ret.currency
     marks = ret.stored.get("marks") or {}
     out: tuple[list, list, list] = ([], [], [])
@@ -522,7 +522,12 @@ async def _compute(session, company_id, ret: Return) -> dict:
         left = _to_books(doc_id, doc, cur, [row for group in rows for row in group], moved)
         if issued:
             rows[0].extend(_rerated(doc_id, doc, restated.get(doc_id), ret, marks, cur, left))
-        if record is None and any(left.values()):
+        # A tax stated only on the document (a synced invoice's) is in no row, so it is read from the
+        # roles its entry books. Its entry posted without it when the invoice was issued before the
+        # tax was known.
+        stated = accrual and doc_id in postings and any(
+            role in (_OUT, _IN) for tax in tax_roles(doc) for role in tax.books)
+        if record is None and (stated or any(left.values())):
             # Tax on a role in the period with no entry behind it: its rows would not reconcile, so
             # none is placed and the filing names the document (_unfileable).
             unposted.append(str(doc.get("ref_id") or doc_id))
