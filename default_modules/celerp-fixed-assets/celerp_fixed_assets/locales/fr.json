@@ -1056,6 +1056,7 @@
   "fixed_assets.err_run_not_reversible": "Le traitement de {month} ne peut plus être annulé.",
   "fixed_assets.err_run_posted": "L'amortissement de {month} a déjà été comptabilisé. Ouvrez le traitement correspondant pour le consulter ou l'annuler.",
   "fixed_assets.err_month_not_ended": "{month} n'est pas encore terminé. Les traitements d'amortissement ne peuvent être exécutés qu'après la fin du mois. Le dernier mois admissible est donc {last}.",
+  "fixed_assets.err_no_month_to_run": "Aucun mois ne peut être traité pour le moment. Le prochain est {month}, qui pourra être traité à partir du {opens}.",
   "fixed_assets.err_import_rows_with_problems": "Corrigez ou excluez d'abord les lignes présentant des erreurs : {rows}.",
   "fixed_assets.err_import_exclude_numbers": "Excluez les lignes en indiquant leur numéro.",
   "fixed_assets.err_import_no_such_row": "La ligne {row} n'existe pas dans ce fichier.",

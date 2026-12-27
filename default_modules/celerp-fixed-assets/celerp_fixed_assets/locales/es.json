@@ -1056,6 +1056,7 @@
   "fixed_assets.err_run_not_reversible": "Ya no se puede revertir la ejecución de {month}.",
   "fixed_assets.err_run_posted": "La depreciación de {month} ya está contabilizada. Abra su ejecución para consultarla o revertirla.",
   "fixed_assets.err_month_not_ended": "{month} aún no ha terminado. La depreciación se ejecuta una vez finalizado el mes, por lo que el último mes que puede procesar es {last}.",
+  "fixed_assets.err_no_month_to_run": "Todavía no se puede procesar ningún mes. El próximo es {month}, que se podrá procesar a partir del {opens}.",
   "fixed_assets.err_import_rows_with_problems": "Primero corrija o excluya las filas con errores: {rows}.",
   "fixed_assets.err_import_exclude_numbers": "Excluya las filas indicando sus números.",
   "fixed_assets.err_import_no_such_row": "La fila {row} no existe en este archivo.",

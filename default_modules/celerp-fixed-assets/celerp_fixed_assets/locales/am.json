@@ -1056,6 +1056,7 @@
   "fixed_assets.err_run_not_reversible": "የ{month} ሂደትን ከአሁን በኋላ መመለስ አይቻልም።",
   "fixed_assets.err_run_posted": "የ{month} የእርጅና ቅናሽ አስቀድሞ ተመዝግቧል። ለማየት ወይም ለመመለስ የሂደቱን መዝገብ ይክፈቱ።",
   "fixed_assets.err_month_not_ended": "{month} ገና አልተጠናቀቀም። የእርጅና ቅናሽ ሂደት የሚካሄደው ወሩ ከተጠናቀቀ በኋላ ብቻ ነው፤ ስለዚህ ሊሰራ የሚችለው የመጨረሻ ወር {last} ነው።",
+  "fixed_assets.err_no_month_to_run": "እስካሁን ሊሰራ የሚችል ወር የለም። ቀጣዩ ወር {month} ሲሆን ከ{opens} ጀምሮ ሊሰራ ይችላል።",
   "fixed_assets.err_import_rows_with_problems": "መጀመሪያ ችግር ያለባቸውን ረድፎች ያስተካክሉ ወይም ያስቀሩ፦ {rows}።",
   "fixed_assets.err_import_exclude_numbers": "የሚያስቀሩአቸውን ረድፎች በረድፍ ቁጥራቸው ይግለጹ።",
   "fixed_assets.err_import_no_such_row": "በዚህ ፋይል ውስጥ ረድፍ {row} የለም።",

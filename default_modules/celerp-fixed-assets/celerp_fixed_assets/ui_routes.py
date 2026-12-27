@@ -2793,21 +2793,26 @@ def setup_ui_routes(app) -> None:
             setup, currency = await _context(token)
             if not setup["started"]:
                 return RedirectResponse("/fixed-assets", status_code=302)
-            items = (await api.fixed_assets_get(token, "/runs"))["items"]
+            listed = await api.fixed_assets_get(token, "/runs")
         except APIError as e:
             return await _refused(request, e, "fixed_assets.runs_title")
         crumbs = breadcrumbs([(t("fixed_assets.title"), "/fixed-assets"), (t("fixed_assets.runs_title"), None)])
+        items = listed["items"]
+        # None until the first managed period is confirmed.
+        upcoming = listed["next"] or {"month": _last_month(date.fromisoformat(setup["today"])), "opens": None}
+        closed = (Div(refusal_text({"message": "", "message_key": "fixed_assets.err_no_month_to_run", "params": upcoming}),
+                      cls="flash flash--info", id="fa-run-opens")
+                  if upcoming["opens"] else "")
         form = _op_form("run", _field(t("fixed_assets.run_through"),
-                                      _month_input("month", _last_month(date.fromisoformat(setup["today"])),
-                                                   required=True),
+                                      _month_input("month", upcoming["month"], required=True),
                                       t("fixed_assets.run_through_hint")))
-        body = _runs_table(items, currency) if items else empty_state_cta(t("fixed_assets.runs_empty"))
+        body = _runs_table(items, currency) if items else "" if closed else empty_state_cta(t("fixed_assets.runs_empty"))
         mode = t(f"fixed_assets.run_mode.{setup['settings']['run_mode']}")
         return await _page(request, crumbs, page_header(t("fixed_assets.runs_title")),
                            P(t("fixed_assets.runs_hint", mode=mode, day=setup["settings"]["run_day"]),
                              " ", A(t("fixed_assets.settings_title"), href="/settings/fixed-assets"),
                              cls="settings-hint"),
-                           form, body, title_key="fixed_assets.runs_title")
+                           closed, form, body, title_key="fixed_assets.runs_title")
 
     @app.get("/fixed-assets/runs/{month}")
     async def run_page(request: Request, month: str):

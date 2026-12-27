@@ -1056,6 +1056,7 @@
   "fixed_assets.err_run_not_reversible": "ไม่สามารถย้อนกลับรอบประมวลผลของ {month} ได้อีกแล้ว",
   "fixed_assets.err_run_posted": "ค่าเสื่อมราคาของ {month} ถูกบันทึกบัญชีแล้ว โปรดเปิดรอบประมวลผลดังกล่าวเพื่อดูหรือย้อนกลับ",
   "fixed_assets.err_month_not_ended": "{month} ยังไม่สิ้นสุด สามารถประมวลผลค่าเสื่อมราคาได้หลังสิ้นเดือนเท่านั้น ดังนั้นเดือนล่าสุดที่ประมวลผลได้คือ {last}",
+  "fixed_assets.err_no_month_to_run": "ยังไม่มีเดือนที่ประมวลผลได้ เดือนถัดไปคือ {month} ซึ่งประมวลผลได้ตั้งแต่วันที่ {opens}",
   "fixed_assets.err_import_rows_with_problems": "โปรดแก้ไขหรือยกเว้นแถวที่มีปัญหาก่อน: แถว {rows}",
   "fixed_assets.err_import_exclude_numbers": "โปรดระบุหมายเลขแถวที่ต้องการยกเว้น",
   "fixed_assets.err_import_no_such_row": "ไม่มีแถว {row} ในไฟล์นี้",

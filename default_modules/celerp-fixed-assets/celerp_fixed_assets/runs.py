@@ -24,7 +24,7 @@ import asyncio
 import calendar
 import logging
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from celerp.accounting_roles import catalog_refusal, refused
@@ -440,6 +440,23 @@ def _lines(items: list[dict]):
     return lines
 
 
+def _next(books: Books, today: date) -> dict:
+    """The month to run through now: the latest one that has ended, with ``opens`` None. When
+    every month that has ended is posted, locked or before the first managed period, the next
+    month that can be run and the day it ``opens``."""
+    ended = month_index(today) - 1
+    month = max(ended, books.next)
+    while books.locked(month):
+        month += 1
+    return {"month": period_label(month),
+            "opens": None if month <= ended else (_end(month) + timedelta(days=1)).isoformat()}
+
+
+async def next_run(session, company_id) -> dict | None:
+    books = await _books_if_started(session, company_id)
+    return _next(books, business_today(books.settings.get("timezone"))) if books else None
+
+
 async def plan_run(session, company_id, month: int, today: date, user_id) -> tuple[dict, dict]:
     """What a run through ``month`` posts, as the preview shows it, and what posting it needs."""
     books = await _books(session, company_id)
@@ -448,12 +465,15 @@ async def plan_run(session, company_id, month: int, today: date, user_id) -> tup
     if books.last is not None and month <= books.last:
         raise refused(409, "fixed_assets.err_run_posted", month=label,
                             href=f"/fixed-assets/runs/{label}", action="fixed_assets.action.open_run")
+    upcoming = _next(books, today)
+    if upcoming["opens"] and (month < books.first or _end(month) >= today):
+        raise setup.refuse("fixed_assets.err_no_month_to_run", **upcoming)
+    last = upcoming["month"]
+    fill = {"field": "month", "value": last, "action": "fixed_assets.action.review_through"}
     if _end(month) >= today:
-        last = period_label(month_index(today) - 1)
-        raise refused(422, "fixed_assets.err_month_not_ended", month=label, last=last,
-                            fill={"field": "month", "value": last, "action": "fixed_assets.action.review_through"})
+        raise refused(422, "fixed_assets.err_month_not_ended", month=label, last=last, fill=fill)
     if month < books.first:
-        raise setup.refuse("fixed_assets.err_run_before_first_period", month=label)
+        raise refused(422, "fixed_assets.err_run_before_first_period", month=label, fill=fill)
     if books.locked(month):
         raise refused(409, "fixed_assets.err_run_month_locked", month=label)
     start = books.next

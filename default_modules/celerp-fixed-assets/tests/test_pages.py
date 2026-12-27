@@ -7,6 +7,7 @@ import html
 import json
 import re
 import uuid
+from datetime import date
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -364,6 +365,20 @@ async def test_runs_page_reviews_posts_and_reverses_a_run(owner_ui):
     assert await _review_and_confirm(owner_ui, "reverse-run", {"month": "2026-09"}) == "/fixed-assets/runs/2026-09"
     runs = {r["month"]: r["status"] for r in (await owner_ui.api.get(f"{API}/runs")).json()["items"]}
     assert runs == {"2026-08": "posted", "2026-09": "reversed"}
+
+
+async def test_runs_page_says_when_the_first_month_opens(owner_ui):
+    await _demo(owner_ui)
+    await owner_ui.post("/fixed-assets/start")
+    today = date.fromisoformat((await owner_ui.api.get(f"{API}/setup")).json()["today"])
+    r = await owner_ui.api.patch(f"{API}/settings", json={"first_managed_period": today.replace(day=1).isoformat()})
+    assert r.status_code == 200, r.text
+    page = (await owner_ui.get("/fixed-assets/runs")).text
+    assert 'id="fa-run-opens"' in page and f'value="{today:%Y-%m}"' in page, page
+    assert t("fixed_assets.runs_empty") not in page, "it asks for a month that has ended, and none can be run"
+    refused = await owner_ui.post("/fixed-assets/op/run/review",
+                                  data={"month": f"{today:%Y-%m}", "idempotency_key": str(uuid.uuid4())})
+    assert "No month can be run yet." in refused.text and "data-field" not in refused.text
 
 
 async def test_asset_page_shows_what_holds_it_and_takes_skips_and_readings(owner_ui):

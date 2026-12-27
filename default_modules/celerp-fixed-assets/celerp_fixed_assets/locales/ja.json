@@ -1056,6 +1056,7 @@
   "fixed_assets.err_run_not_reversible": "{month} の処理は取り消せません。",
   "fixed_assets.err_run_posted": "{month} の減価償却は計上済みです。該当する処理を開くと、内容の確認や取消しができます。",
   "fixed_assets.err_month_not_ended": "{month} はまだ終了していません。減価償却処理は月末後に実行するため、処理できる最後の月は {last} です。",
+  "fixed_assets.err_no_month_to_run": "現在、処理できる月はありません。次の対象月は {month} で、{opens} から処理できます。",
   "fixed_assets.err_import_rows_with_problems": "先に問題のある行を修正するか、取り込み対象から除外してください：{rows}。",
   "fixed_assets.err_import_exclude_numbers": "除外する行は行番号で指定してください。",
   "fixed_assets.err_import_no_such_row": "このファイルに行 {row} はありません。",

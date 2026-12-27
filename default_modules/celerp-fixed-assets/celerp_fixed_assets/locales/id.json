@@ -1056,6 +1056,7 @@
   "fixed_assets.err_run_not_reversible": "Proses untuk {month} tidak dapat dibatalkan lagi.",
   "fixed_assets.err_run_posted": "Penyusutan untuk {month} sudah dibukukan. Buka prosesnya untuk melihat atau membatalkannya.",
   "fixed_assets.err_month_not_ended": "{month} belum berakhir. Penyusutan baru dapat dijalankan setelah akhir bulan, sehingga bulan terakhir yang dapat diproses adalah {last}.",
+  "fixed_assets.err_no_month_to_run": "Belum ada bulan yang dapat diproses. Bulan berikutnya adalah {month}, yang dapat diproses mulai {opens}.",
   "fixed_assets.err_import_rows_with_problems": "Perbaiki atau keluarkan baris yang bermasalah terlebih dahulu: {rows}.",
   "fixed_assets.err_import_exclude_numbers": "Keluarkan baris berdasarkan nomor barisnya.",
   "fixed_assets.err_import_no_such_row": "Tidak ada baris {row} dalam berkas ini.",

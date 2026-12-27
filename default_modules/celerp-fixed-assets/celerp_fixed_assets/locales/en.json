@@ -1056,6 +1056,7 @@
   "fixed_assets.err_run_not_reversible": "The {month} run can no longer be reversed.",
   "fixed_assets.err_run_posted": "Depreciation for {month} is already posted. Open its run to see it or reverse it.",
   "fixed_assets.err_month_not_ended": "{month} has not ended yet. Depreciation runs for a month once it has ended, so the latest you can run through is {last}.",
+  "fixed_assets.err_no_month_to_run": "No month can be run yet. The next one is {month}, which can be run from {opens}.",
   "fixed_assets.err_import_rows_with_problems": "Fix or leave out the rows with problems first: rows {rows}.",
   "fixed_assets.err_import_exclude_numbers": "Leave out rows by their row numbers.",
   "fixed_assets.err_import_no_such_row": "There is no row {row} in this file.",
