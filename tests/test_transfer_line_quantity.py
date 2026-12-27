@@ -442,3 +442,44 @@ async def test_an_issued_transfer_keeps_its_goods_until_it_is_received(session, 
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["message_key"] == "documents.err_transfer_release"
     assert (await _state(session, auth, lot))["status_doc_id"] == tr
+
+
+async def test_a_transfer_the_released_version_moved_is_received_and_never_moves_again(session, client, auth):
+    """Red statement: after the upgrade it read In transit, and Receive took the goods back from
+    where they had gone since."""
+    from celerp.services.company_lock import lock_company
+    from celerp.projections.engine import ProjectionEngine
+
+    here, there, far = [await _location(client, auth, n) for n in ("Here", "There", "Far")]
+    lot = await _lot(client, auth, 1, here)
+    tr = await _draft(client, auth, None, {"item_id": lot, "quantity": 1})
+    await _issued_by_the_released_version(session, auth, tr, moved_to_location_id=there,
+                                          moved_at="2026-10-02T00:00:00+00:00")
+    await _ok(client, auth, "POST", f"/items/{lot}/transfer", {"to_location_id": far})
+    await lock_company(session, auth["company_id"])
+    await ProjectionEngine.rebuild(session, auth["company_id"])
+    await session.commit()
+
+    done = await _state(session, auth, tr)
+    assert (done["status"], done["result"], done["to_location_id"]) == ("closed", "received", there)
+    assert (await _move(client, auth, tr, there)).status_code == 200
+    assert (await _move(client, auth, tr, here)).status_code == 409
+    assert (await _state(session, auth, lot))["location_id"] == far
+    [shown] = (await _ok(client, auth, "GET", "/lists?list_type=transfer"))["items"]
+    assert (shown["from_location"], shown["to_location"]) == (None, "There")
+
+
+async def test_a_moved_transfer_the_released_version_reopened_is_not_received():
+    """The released version could put a moved transfer back to draft, or give it another type."""
+    from celerp_docs.doc_projections import apply_list_event as apply
+
+    def after(*events):
+        state = {"list_type": "transfer", "status": "finalized", "line_items": []}
+        for kind, data in [("list.updated", {"fields_changed": {"moved_to_location_id": {"new": "b"}}}), *events]:
+            state = apply(state, kind, data)
+        return state["status"], state.get("result"), state.get("to_location_id")
+
+    assert after() == ("closed", "received", "b")
+    assert after(("list.reverted", {"status": "draft"})) == ("draft", None, None)
+    assert after(("list.reverted", {}), ("list.finalized", {})) == ("finalized", None, None)
+    assert after(("list.updated", {"fields_changed": {"list_type": {"new": "quotation"}}})) == ("finalized", None, None)

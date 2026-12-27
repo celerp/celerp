@@ -122,9 +122,12 @@ LIST_TYPES_WITHOUT_CUSTOMER: frozenset[str] = frozenset({"transfer", "audit", "w
 
 def goods_locations(state: dict, lines: list[dict], items: dict[str, dict]) -> list[str]:
     """The ids of the locations a stock list's goods are in, or left when it was received: a stock
-    count's own location, else each line's recorded origin or its item's location."""
+    count's own location, else each line's recorded origin or its item's location. The items of
+    a received transfer may have gone on since, so only the recorded origin tells where it began."""
     if state.get("location_id"):
         return [state["location_id"]]
+    if state.get("result") == "received":
+        items = {}
     found = (line.get("from_location_id")
              or (items.get(line.get("item_id") or line.get("entity_id") or "") or {}).get("location_id")
              for line in lines)

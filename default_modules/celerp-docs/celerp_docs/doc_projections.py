@@ -52,6 +52,12 @@ def _legacy_list_totals(state: dict) -> dict:
 RESTORE_POINT = "totals_before_recalc"
 
 
+def _drop_receipt(current: dict) -> None:
+    """Take off a transfer the receipt an earlier version's Move left on it."""
+    for k in ("result", "to_location_id"):
+        current.pop(k, None)
+
+
 def _list_fields(current: dict, event_type: str, data: dict) -> dict:
     """A list with the fields of a list.created or list.updated applied, before its totals."""
     if event_type == "list.created":
@@ -735,6 +741,15 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         current = _apply_list_totals(_list_fields(current, event_type, data), data)
         if event_type == "list.updated":
             current.pop(RESTORE_POINT, None)
+            changed = data.get("fields_changed") or {}
+            if "moved_to_location_id" in changed and current.get("list_type") == "transfer":
+                # An earlier version's Move recorded only where the goods went, on a list left
+                # finalized. That transfer is received; Receive must not move its goods again.
+                current.update(status="closed", result="received", to_location_id=current["moved_to_location_id"])
+            elif "list_type" in changed and current.get("result") == "received":
+                # That version could then give the list another type, which nothing received.
+                current["status"] = "finalized"
+                _drop_receipt(current)
     elif event_type == "list.totals_recalculated":
         # The current rule's totals for a list an earlier version totalled; what it held before
         # stays with it until the user restores it or edits the list.
@@ -756,6 +771,8 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         current["status"] = "draft"
         for k in ("finalized_at", "sent_at", "issued_at", "accepted_at"):
             current.pop(k, None)
+        if current.get("result") == "received":
+            _drop_receipt(current)
     elif event_type == "list.closed":
         # finalized -> closed. The terminal outcome lives in `result`; terminal-specific fields
         # (converted_to / line_items+adjust_count for audit) ride along in data.

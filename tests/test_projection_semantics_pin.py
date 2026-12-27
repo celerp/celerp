@@ -25,7 +25,7 @@ from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
 
 from shipped_sources import CORE_ROOT, MODULE_ROOT, REPO as ROOT, shipped_sources
 
-PINNED_SEMANTICS = 7
+PINNED_SEMANTICS = 8
 PINNED = {
     "celerp/__init__.py": "16cb0fa737b72fb5",
     "celerp/accounting_roles.py": "bb3799671f626416",
@@ -292,7 +292,7 @@ PINNED = {
     "celerp/services/csv_export.py": "d649676167eb110c",
     "celerp/services/currencies.py": "65d34194207e027c",
     "celerp/services/demo.py": "3828bd1e5a568875",
-    "celerp/services/dev_release_guard.py": "0d824ed6f9ef1eb8",
+    "celerp/services/dev_release_guard.py": "fd66f9033144c880",
     "celerp/services/doc_asset_lines.py": "618b841254b0d281",
     "celerp/services/doc_balance.py": "4e01b7f06bd773fa",
     "celerp/services/doc_posting_dependents.py": "8754a8e32c3b906b",
@@ -316,7 +316,7 @@ PINNED = {
     "celerp/services/ledger_rows.py": "ceb30ff176001f9d",
     "celerp/services/ledger_sources.py": "3eadd4c12f95a3ee",
     "celerp/services/line_measures.py": "f2ca0fd4d5331e2f",
-    "celerp/services/list_behavior.py": "c80324a721ba42f3",
+    "celerp/services/list_behavior.py": "1c22ee33505da258",
     "celerp/services/location_default_notice.py": "b30046add2844c80",
     "celerp/services/locations.py": "a592a766a528bbc1",
     "celerp/services/lot_origin.py": "94190e9bf45b3ff4",
@@ -415,7 +415,7 @@ PINNED = {
     "default_modules/celerp-docs/celerp_docs/doc_constants.py": "c9bd5c1d35f1620f",
     "default_modules/celerp-docs/celerp_docs/doc_email.py": "c966742ba2095989",
     "default_modules/celerp-docs/celerp_docs/doc_money.py": "6f7a74077044e6ef",
-    "default_modules/celerp-docs/celerp_docs/doc_projections.py": "e7e350cd9d15a522",
+    "default_modules/celerp-docs/celerp_docs/doc_projections.py": "96c14e38d051b8bd",
     "default_modules/celerp-docs/celerp_docs/doc_service.py": "3893189c2dad6084",
     "default_modules/celerp-docs/celerp_docs/historical_lots.py": "a552fb968fe58d32",
     "default_modules/celerp-docs/celerp_docs/import_service.py": "c142c5b7e0f718ce",
@@ -425,7 +425,7 @@ PINNED = {
     "default_modules/celerp-docs/celerp_docs/periodic.py": "e962e6ff1ab48cbe",
     "default_modules/celerp-docs/celerp_docs/received.py": "6a74e57eacb05d82",
     "default_modules/celerp-docs/celerp_docs/record_copy.py": "bec19ba0dc7b0b0c",
-    "default_modules/celerp-docs/celerp_docs/routes.py": "a2adc09f774fc46d",
+    "default_modules/celerp-docs/celerp_docs/routes.py": "25fd8fbcfafc2607",
     "default_modules/celerp-docs/celerp_docs/routes_payments.py": "66354ae6256527fd",
     "default_modules/celerp-docs/celerp_docs/routes_share.py": "ac41947632a5ec4f",
     "default_modules/celerp-docs/celerp_docs/search.py": "0f6a88560891e25b",

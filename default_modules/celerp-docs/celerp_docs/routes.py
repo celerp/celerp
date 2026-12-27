@@ -9916,7 +9916,7 @@ async def list_lists(
         """Where a stock list's goods are, or left, and where a transfer takes them, by name."""
         if r.list_type not in LIST_TYPES_WITHOUT_CUSTOMER:
             return {}
-        origins = goods_locations({"location_id": r.location_id}, [line for line, _ in r.weight_lines or []], items)
+        origins = goods_locations({"location_id": r.location_id, "result": r.result}, [line for line, _ in r.weight_lines or []], items)
         return {"from_location": ", ".join(names[o] for o in origins if o in names) or None,
                 "to_location": names.get(r.to_location_id)}
 
@@ -16491,7 +16491,7 @@ async def move_transfer(
                 actor_id=user.id, location_id=to_location_id, source="transfer",
                 idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
             )
-            l["from_location_id"] = move["from_location_id"]
+        l["from_location_id"] = move["from_location_id"]
         l["moved_entity_id"] = goods
         moved += 1
     await _release_holds(session, company_id=company_id, uid=user.id, owner=row)
