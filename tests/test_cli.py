@@ -785,6 +785,7 @@ def test_module_entrypoint_help_lists_commands(tmp_path):
     r = _module_run(["--help"], tmp_path / "nope.toml")
     assert r.returncode == 0, r.stderr
     assert "migrate" in r.stdout
+    assert "demo" not in r.stdout
 
 
 def test_module_entrypoint_dispatches_to_subcommand(tmp_path):

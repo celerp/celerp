@@ -44,7 +44,6 @@ celerp init --no-start  # same setup, but exit WITHOUT launching (service-manage
 celerp start            # launch API + UI (e.g. from systemd, after `init --no-start`)
 celerp migrate    # apply pending migrations after an upgrade
 celerp status     # show config, DB connection, migration state
-celerp demo       # seed demo data
 celerp upgrade    # pip install --upgrade celerp + migrate
 ```
 

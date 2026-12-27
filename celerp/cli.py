@@ -1539,24 +1539,6 @@ def status():
 
 
 @main.command()
-def demo():
-    """Seed the database with demo data."""
-    cfg = _read_config()
-    if not cfg:
-        click.echo("Not initialized. Run `celerp init` first.", err=True)
-        sys.exit(1)
-    ensure_database(cfg)
-    env = _config_to_env(cfg)
-    pkg_root = Path(__file__).parent.parent
-    script = pkg_root / "scripts" / "seed_demo.py"
-    if not script.exists():
-        click.echo(f"Demo script not found at {script}", err=True)
-        sys.exit(1)
-    result = subprocess.run([sys.executable, str(script)], env=env)
-    sys.exit(result.returncode)
-
-
-@main.command()
 def upgrade():
     """Upgrade Celerp to the latest version and run migrations.
 
