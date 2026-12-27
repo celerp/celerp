@@ -164,6 +164,16 @@ def is_owed(state: dict) -> bool:
     return balance is not None and round_money(balance, str(state.get("currency") or "USD")) > 0
 
 
+def settles_on_invoice(note: dict, invoice_owes: Decimal, note_owes: Decimal, currency: str) -> Decimal:
+    """What issuing credit note ``note`` settles of its invoice. A note whose source says how
+    much of it went to its invoice (``settles_invoice``: a Stripe credit note's pre-payment part
+    plus what it refunded) settles that much, even where a refund it made has not reached the
+    invoice yet; any other settles as far as the invoice still owes."""
+    settles = note.get("settles_invoice")
+    return min(invoice_owes if settles is None else round_money(to_decimal(settles), currency),
+               note_owes, round_money(note.get("total") or 0, currency))
+
+
 def is_awaiting_payment(doc_type: str | None, status: str | None) -> bool:
     """Whether a document of ``doc_type`` in ``status`` is issued and still awaits payment."""
     return status in AWAITING_PAYMENT_STATUSES.get(doc_type, ())

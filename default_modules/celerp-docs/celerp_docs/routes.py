@@ -112,7 +112,7 @@ from celerp.output.document_context import postal_address, prepare_document_outp
 from celerp.output.doc_print import fmt_money
 from celerp_docs.doc_constants import WRITEOFF_ACCOUNT_TYPES, INBOUND_DOC_TYPES, DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DRAFT_REVERT_STATUSES, LEGACY_CONTACT_FIELDS, LIFECYCLE_OWNED_FIELDS, NON_FINANCIAL_DOC_TYPES, SCHEDULE_OWNED_FIELDS, SCHEDULE_REMOVED_FIELDS, SCHEDULE_TERM_FIELDS, RESERVABLE_DOC_STATUSES, REVERTIBLE_STATUSES, SALES_PRICED_DOC_TYPES, SUPPLIER_RETURN_STATUSES, CREDIT_APPLICATION_METHODS, CONVERTIBLE_STATUSES, LINE_REFUSAL_NEXT, LINE_SKIP_REASONS, outcome_shown, TOTAL_POSTED_DOC_TYPES
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SPENT_STATUSES, RECEIVABLE_STATUSES, sent_out_by
-from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, canonical_doc_type, credited_amount, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance, unsettled
+from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, canonical_doc_type, credited_amount, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance, settles_on_invoice, unsettled
 from celerp.services.list_behavior import (
     DRAFT, FINALIZED, CLOSED, VOID, DEFAULT_LIST_TYPE, LIST_TYPES, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES, ScanBehavior,
     behavior, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
@@ -3519,7 +3519,8 @@ async def complete_finalize(session: AsyncSession, company_id, entity_id: str, a
         if _cn_invoice_state is not None:
             credit_note_currency(_cn_invoice_state, _base_currency, _initial_doc_state.get("currency"),
                                  _initial_doc_state.get("conversion_rate"))
-        await auto_je.create_for_credit_note_finalized(session, company_id=company_id, user_id=_user_id, doc_id=entity_id, doc=_initial_doc_state, base_currency=_base_currency)
+        await auto_je.create_for_credit_note_finalized(session, company_id=company_id, user_id=_user_id, doc_id=entity_id, doc=_initial_doc_state, base_currency=_base_currency,
+                                                        settles=not _held_import)
         if not _held_import:
             # An imported credit note settled what its file says, never what its invoice
             # happens to owe today.
@@ -3770,13 +3771,7 @@ async def _credit_note_owed(session, company_id, user_id, cn_id: str, cn_state: 
     inv = invoice.state or {}
     currency = str(inv.get("currency") or "USD").upper()
     if taking:
-        # A note whose source says how much of it went to its invoice (``settles_invoice``: a
-        # Stripe credit note's pre-payment part plus what it refunded) settles that much,
-        # even where a refund it made has not reached the invoice yet; any other settles as
-        # far as the invoice still owes.
-        settles = cn_now.get("settles_invoice")
-        amount = min(_payable_balance(inv) if settles is None else round_money(to_decimal(settles), currency),
-                     _payable_balance(cn_now), round_money(cn_now.get("total") or 0, currency))
+        amount = settles_on_invoice(cn_now, _payable_balance(inv), _payable_balance(cn_now), currency)
     elif "credit_amount" in (last.metadata_ or {}):
         amount = round_money(to_decimal(last.metadata_["credit_amount"]), currency)
     else:
@@ -4735,7 +4730,7 @@ async def unvoid_doc(entity_id: str, payload: DocUnvoidBody, company_id: str = D
         # Voided before credit notes posted their entry, it posts it now, as issued today.
         _cn_company = await session.get(Company, company_id)
         await auto_je.create_for_credit_note_finalized(
-            session, company_id=company_id, user_id=user.id, doc_id=entity_id, doc=state,
+            session, company_id=company_id, user_id=user.id, doc_id=entity_id, doc=state, settles=True,
             base_currency=(_cn_company.settings or {}).get("currency", "USD") if _cn_company else "USD",
             ts=await auto_je.entry_day(session, company_id))
     # Consigned goods that went back to the consignor while the invoice was void are

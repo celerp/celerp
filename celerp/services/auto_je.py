@@ -63,7 +63,7 @@ from celerp.services.account_roles import (
 from celerp.services.business_time import business_date_of, company_today
 from celerp.services.record_quantities import sent_out_by
 from celerp.services import doc_asset_lines, recognition
-from celerp.services.doc_balance import is_owed
+from celerp.services.doc_balance import amount_due, credited_amount, is_owed, outstanding_balance, settles_on_invoice
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.document_lines import line_item_id
 from celerp.services.fulfill import SHIPMENT_EVENTS
@@ -1466,7 +1466,7 @@ async def _note_with_posted_funds(session, company_id, doc: dict) -> dict:
 
 
 async def _credit_note_lines(session, company_id, doc: dict, base_currency: str, *, day: date | None = None,
-                             releasing: bool = False, doc_id: str = "") -> tuple[list[dict], dict | None, dict, dict] | None:
+                             releasing: bool = False, settles: bool = False, doc_id: str = "") -> tuple[list[dict], dict | None, dict, dict] | None:
     """A credit note's issue lines (Dr revenue and output tax, Cr receivable, each on the
     account its invoice recognized it on), or with *releasing* the same lines the other
     way round, with its line allocations (_asset_split). Revenue goes back
@@ -1493,7 +1493,8 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     account while that account has revenue left, and notes in any order or parts return each
     account and its gifts exactly what the invoice posted. The fourth value is what its entry
     records: its whole credit per account (_REVENUE_SPREAD) and its linked part per account
-    (_REVENUE_LINKED). A release spreads afresh."""
+    (_REVENUE_LINKED). A release spreads afresh. A note that ``settles`` its invoice as it
+    posts takes the last cent of a foreign balance too (_settling_note_rest)."""
     if not books_entry(doc):
         return None
     total, tax, revenue = _sale_totals(doc, base_currency)
@@ -1679,9 +1680,16 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
         entries.append(_line(acc[R.TAX_WITHHELD_CREDIT], R.TAX_WITHHELD_CREDIT,
                              **side(to_stored_float(withheld), False)))
         bases.append(_tax_by_line(doc, withheld_on_document)[0] or HEADER)
-    owed = to_stored_float(to_decimal(total) - withheld)
-    entries.append(_origin_line(settings, ar, R.RECEIVABLE, **side(owed, False)) if ar
-                   else _line(acc[R.RECEIVABLE], R.RECEIVABLE, **side(owed, False)))
+    owed = to_decimal(total) - withheld
+    rest = await _settling_note_rest(session, company_id, original, doc_id, doc, owed, base_currency) if ar and settles else 0
+    owed = to_stored_float(money_total((owed, rest)))
+    receivable = _origin_line(settings, ar, R.RECEIVABLE, **side(owed, False)) if ar \
+        else _line(acc[R.RECEIVABLE], R.RECEIVABLE, **side(owed, False))
+    if rest:
+        *_, fx = await _with_fx_difference(session, company_id, [*entries, receivable])
+        entries.append(fx)
+        bases.append(HEADER)
+    entries.append(receivable)
     entries = _document_fund_legs(settings, carried, entries, [*bases, CONTROL], base_currency)
     return entries, allocations, credits, record
 
@@ -1712,7 +1720,7 @@ async def withdraw_schedule_credits(session, company_id, user_id, doc_id: str, j
 
 async def create_for_credit_note_finalized(session, *, company_id, user_id, doc_id: str, doc: dict,
                                            base_currency: str = "USD", ts: str | None = None,
-                                           memo: str | None = None) -> None:
+                                           memo: str | None = None, settles: bool = False) -> None:
     """Post a credit note issued against an invoice: Dr the revenue the invoice recognized
     the credited lines on and Dr the output tax credited, Cr the receivable on the account
     the invoice recognized it on (party_origin). Cost of goods is not touched here: goods
@@ -1723,7 +1731,7 @@ async def create_for_credit_note_finalized(session, *, company_id, user_id, doc_
     refuse_unissuable_taxes(await current_settings(session, company_id), "credit_note", doc)
     day = ts or finalized_entry_day(doc)
     on = date.fromisoformat(str(day)[:10]) if day else await company_today(session, company_id)
-    built = await _credit_note_lines(session, company_id, doc, base_currency, day=on, doc_id=doc_id)
+    built = await _credit_note_lines(session, company_id, doc, base_currency, day=on, settles=settles, doc_id=doc_id)
     if built:
         entries, allocations, credits, record = built
         cycle_suffix, je_type_key = _finalize_cycle(doc, "credit_note")
@@ -2282,16 +2290,66 @@ async def _settling_rest(session, company_id, doc_id: str, role: AccountRole, co
     of the books' currency for the document and for each of its payments."""
     doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
     state = (doc.state or {}) if doc is not None else {}
-    if str(state.get(CURRENCY) or base_currency).upper() == base_currency.upper() or not state.get("payments"):
+    if str(state.get(CURRENCY) or base_currency).upper() == base_currency.upper() or not (
+            state.get("payments") or credited_amount(state)):
         return _Dec(0)
     if not (await _doc_bill_recognition_jes(session, company_id, doc_id)
             or await _doc_receipt_jes(session, company_id, doc_id)):
         return _Dec(0)
-    open_ = money_total((await _open_by_fund(
-        session, company_id, doc_id, role, await current_settings(session, company_id))).values())
+    open_, parts = await _open_after_notes(session, company_id, doc_id, state, role, base_currency)
     rest = money_net(open_, converted)
-    rounding = _Dec(1).scaleb(-currency_dp(base_currency)) * (len(state["payments"]) + 1) / 2
-    return _Dec(0) if abs(rest) > rounding or (rest > 0 and is_owed(state)) else rest
+    return _Dec(0) if abs(rest) > _rounding(parts, base_currency) or (rest > 0 and is_owed(state)) else rest
+
+
+def _rounding(parts: int, base_currency: str) -> _Dec:
+    """The most a balance settled in ``parts`` can be off for each converting on its own: half a
+    unit of the books' currency for the document and for each of them."""
+    return _Dec(1).scaleb(-currency_dp(base_currency)) * (parts + 1) / 2
+
+
+async def _open_after_notes(session, company_id, doc_id: str, state: dict, role: AccountRole, base_currency: str,
+                            but: str = "") -> tuple[_Dec, int]:
+    """What a document still holds on its receivable or payable, in the books' currency, and in
+    how many parts it was settled so far. The credit notes issued on an invoice (other than
+    ``but``) took theirs off it under entries of their own: all each credited there but what
+    the note kept to apply or refund."""
+    settings = await current_settings(session, company_id)
+    open_ = money_total((await _open_by_fund(session, company_id, doc_id, role, settings)).values())
+    parts = len(state.get("payments") or [])
+    code = await party_origin(session, company_id, doc_id, role, settings)
+    for note_id in await _notes_on(session, company_id, doc_id, "credit_note") if role == R.RECEIVABLE else ():
+        note = (await session.get(Projection, {"company_id": company_id, "entity_id": note_id})).state or {}
+        if note_id == but or not credited_amount(note):
+            continue
+        took = money_total(money_net(e.get("credit"), e.get("debit")) for e in entry_lines(
+            await _doc_auto_jes(session, company_id, note_id, "fin", posted=True)) if e.get("account") == code)
+        open_ = money_net(open_, money_net(took, _note_kept(note, credited_amount(note), base_currency)))
+        parts += 1
+    return open_, parts
+
+
+def _note_kept(note: dict, settled, base_currency: str) -> float:
+    """What a credit note keeps to apply or refund once ``settled`` of it went to its invoice, in
+    the books' currency."""
+    return to_base(money_net(amount_due(note), settled), require_doc_rate(note, base_currency), base_currency)
+
+
+async def _settling_note_rest(session, company_id, invoice_id: str, note_id: str, note: dict, owed: _Dec,
+                              base_currency: str) -> _Dec:
+    """What a credit note that settles the last of its invoice credits the receivable beyond (or,
+    below 0, short of) its own converted ``owed``, as _settling_rest for a payment."""
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": invoice_id})
+    invoice = (row.state or {}) if row is not None else {}
+    currency = str(invoice.get(CURRENCY) or base_currency).upper()
+    if currency == base_currency.upper() or not is_owed(invoice):
+        return _Dec(0)
+    left = round_money(outstanding_balance(invoice), currency)
+    settled = settles_on_invoice(note, left, amount_due(note), currency)
+    if settled < left:
+        return _Dec(0)
+    open_, parts = await _open_after_notes(session, company_id, invoice_id, invoice, R.RECEIVABLE, base_currency, note_id)
+    rest = money_net(open_, money_net(owed, _note_kept(note, settled, base_currency)))
+    return _Dec(0) if abs(rest) > _rounding(parts + 1, base_currency) else rest
 
 
 async def doc_fund_open(session, company_id, doc_id: str, doc_type: str) -> dict[str | None, Decimal]:
@@ -7188,7 +7246,7 @@ async def _credit_note_restored(session, company_id, doc_id: str, ts) -> tuple[l
         return None
     day = date.fromisoformat(str(ts)[:10]) if ts else None
     return await _credit_note_lines(session, company_id, row.state or {}, await company_currency(session, company_id),
-                                    day=day, doc_id=doc_id)
+                                    day=day, settles=True, doc_id=doc_id)
 
 
 async def repost_record_postings(session, *, company_id, user_id, doc_id: str, batch: int | None,
