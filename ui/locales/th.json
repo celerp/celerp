@@ -2260,6 +2260,8 @@
   "manufacturing.bulk_cancelled": "ยกเลิกใบสั่งผลิตแล้ว: {n} รายการ",
   "manufacturing.bulk_updated": "อัปเดตใบสั่งผลิตแล้ว: {n} รายการ",
   "manufacturing.bulk_skipped": "ข้ามแล้ว: {n} รายการ",
+  "manufacturing.skipped_covered": "มีสต๊อกหรือใบสั่งงานครอบคลุมแล้ว หรือไม่ได้เปิดอยู่แล้ว: {items}",
+  "manufacturing.skipped_no_recipe": "ไม่มีรายการวัสดุ: {items}",
   "manufacturing.err_bulk_action": "ใช้การดำเนินการนั้นไม่ได้ เลือก ลองอีกครั้ง",
   "manufacturing.make_list": "ผลิต: {items}",
   "manufacturing.no_shortfall_selection": "ไม่มีสินค้าที่ขาดในรายการที่เลือก",

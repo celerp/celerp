@@ -2260,6 +2260,8 @@
   "manufacturing.bulk_cancelled": "生産ロットをキャンセルしました: {n}",
   "manufacturing.bulk_updated": "生産ロットを更新しました: {n}",
   "manufacturing.bulk_skipped": "スキップ：{n}",
+  "manufacturing.skipped_covered": "在庫または作業指示で充足済み、または受付終了：{items}",
+  "manufacturing.skipped_no_recipe": "部品表なし：{items}",
   "manufacturing.err_bulk_action": "その操作を適用できませんでした。 「再試行」を選んでください。",
   "manufacturing.make_list": "メーカー：{items}",
   "manufacturing.no_shortfall_selection": "選択範囲内に不足している製品はありません。",

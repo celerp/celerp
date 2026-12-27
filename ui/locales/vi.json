@@ -2260,6 +2260,8 @@
   "manufacturing.bulk_cancelled": "Các đợt sản xuất bị hủy: {n}",
   "manufacturing.bulk_updated": "Các đợt sản xuất được cập nhật: {n}",
   "manufacturing.bulk_skipped": "Bỏ qua: {n}",
+  "manufacturing.skipped_covered": "Đã được đáp ứng bởi hàng tồn kho hoặc lệnh sản xuất, hoặc không còn mở: {items}",
+  "manufacturing.skipped_no_recipe": "Không có định mức nguyên vật liệu: {items}",
   "manufacturing.err_bulk_action": "Không thể áp dụng thao tác đó. Hãy chọn Thử lại.",
   "manufacturing.make_list": "Nhà sản xuất: {items}",
   "manufacturing.no_shortfall_selection": "Không có sản phẩm nào trong danh sách bị thiếu hàng.",

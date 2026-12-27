@@ -7471,7 +7471,9 @@ def _production_block(entity_id: str, item: dict, hub: dict, cur: str,
         if status not in ("completed", "cancelled"):
             # Each step of a run can be taken back: its receipts, then the materials it holds.
             for r in run.get("receipts") or []:
-                lot = r.get("sku") or r.get("lot_item_id")
+                # Lots of one run share its product's SKU: the quantity and barcode tell them apart.
+                lot = (f"{r.get('sku') or r.get('lot_item_id')} × {plain_number(float(r.get('quantity') or 0))}"
+                       + (f" ({r['barcode']})" if r.get("barcode") else ""))
                 opts.append(Option(t("inventory.wo_undo_receipt", lot=lot), value=f"undo:{r.get('lot_item_id')}",
                                    data_confirm=t("inventory.wo_confirm_undo_receipt", lot=lot)))
             if any(float(i.get("issued_qty") or 0) > 0 for i in run.get("inputs") or []):

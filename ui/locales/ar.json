@@ -2260,6 +2260,8 @@
   "manufacturing.bulk_cancelled": "دورات الإنتاج الملغاة: {n}",
   "manufacturing.bulk_updated": "دورات الإنتاج المحدثة: {n}",
   "manufacturing.bulk_skipped": "تم تخطيها: {n}",
+  "manufacturing.skipped_covered": "مغطى بالفعل من المخزون أو أوامر العمل، أو لم يعد مفتوحًا: {items}",
+  "manufacturing.skipped_no_recipe": "لا توجد قائمة مواد: {items}",
   "manufacturing.err_bulk_action": "تعذر تطبيق هذا الإجراء. اختر إعادة المحاولة.",
   "manufacturing.make_list": "الصنع: {items}",
   "manufacturing.no_shortfall_selection": "لا توجد منتجات بها عجز في مجموعة الاختيار.",

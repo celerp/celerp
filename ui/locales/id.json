@@ -2260,6 +2260,8 @@
   "manufacturing.bulk_cancelled": "Proses produksi yang dibatalkan: {n}",
   "manufacturing.bulk_updated": "Proses produksi yang diperbarui: {n}",
   "manufacturing.bulk_skipped": "Dilewati: {n}",
+  "manufacturing.skipped_covered": "Sudah tercakup oleh stok atau perintah kerja, atau tidak lagi terbuka: {items}",
+  "manufacturing.skipped_no_recipe": "Tidak ada daftar bahan: {items}",
   "manufacturing.err_bulk_action": "Tindakan itu tidak dapat diterapkan. Pilih Coba lagi.",
   "manufacturing.make_list": "Merek: {items}",
   "manufacturing.no_shortfall_selection": "Tidak ada produk dengan kekurangan dalam pemilihan.",

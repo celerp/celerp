@@ -312,12 +312,6 @@ async def test_completing_with_the_prefilled_extra_receives_exactly_what_was_pla
     assert [r["quantity"] for r in receipts] == [1234.567, 1234.567]
 
 
-def _can(html: str, value: str) -> set[str]:
-    """The actions the page asks about for a row: the ones the row can take."""
-    box = next(b for b in re.findall(r"<input[^>]*>", html) if 'class="bulk-select"' in b and f'value="{value}"' in b)
-    return set(re.search(r'data-can="([^"]*)"', box).group(1).split())
-
-
 def _asks(html: str) -> set[str]:
     actions = json.loads(unescape(re.search(r"data-actions=(?:'([^']*)'|\"([^\"]*)\")", html).group(0).split("=", 1)[1][1:-1]))
     return {a["value"] for a in actions if a.get("confirm")}
@@ -328,23 +322,62 @@ async def test_every_action_that_moves_stock_asks_first(client, session, auth):
     assert {"make", "make_complete"} <= _asks(await _ui(auth, "GET", "/manufacturing"))
 
 
-async def test_a_run_is_asked_about_only_what_it_can_do(client, session, auth):
+async def test_a_row_that_looks_unavailable_does_not_silence_the_question(client, session, auth):
+    """Stock can be sold after the page was drawn, so no row tells the page to skip the question."""
     made = await _made(client, auth)
-    order = await run(client, auth, made, 2)
-    page = "/manufacturing/production"
-    assert _can(await _ui(auth, "GET", page), order) == {"issue", "complete", "cancel"}
+    await _make(client, auth, made, await _production_order(client, auth, made, 2), "cover-1")
+    for page in ("/manufacturing", "/manufacturing/production"):
+        assert "data-can" not in await _ui(auth, "GET", page)
+
+
+async def _pick(auth, page: str, *selected: str) -> tuple[str, str]:
+    """Make & complete from the planning page at ``page``: (the refreshed html, the message)."""
+    from ui.app import app as ui_app
+    with _app():
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
+            c.cookies.update({"celerp_token": _token(auth)})
+            r = await c.post("/manufacturing/make-selected?type=all&complete=1",
+                             headers={"HX-Request": "true", "HX-Current-URL": f"http://ui{page}"},
+                             data={"selected": list(selected), FIELD: "pick-1"})
+    assert r.status_code == 200, r.text
+    return r.text, json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"]
+
+
+async def test_make_selected_names_what_it_skipped_and_why(client, session, auth):
+    made, other = await _made(client, auth), await _made(client, auth)
+    done, short = await _production_order(client, auth, made, 2), await _production_order(client, auth, other, 3)
+    await _make_all(client, auth, [(made, done)], "earlier")
+    sku = (await client.get(f"/items/{made}", headers=auth["headers"])).json()["sku"]
+    number = (await client.get(f"/docs/{done}", headers=auth["headers"])).json()["ref_id"]
+    _, message = await _pick(auth, "/manufacturing", f"{made}|{done}", f"{other}|{short}")
+    assert "completed: 1" in message and "Skipped: 1" in message
+    assert f"Already covered by stock or work orders, or no longer open: {sku} ({number})" in message
+
+
+async def test_make_selected_keeps_the_search_and_refreshes_the_cards(client, session, auth):
+    made, other = await _made(client, auth), await _made(client, auth)
+    doc, hidden = await _production_order(client, auth, made, 2), await _production_order(client, auth, other, 3)
+    sku = (await client.get(f"/items/{made}", headers=auth["headers"])).json()["sku"]
+    html, _ = await _pick(auth, f"/manufacturing?type=production_order&q={sku}", f"{made}|{doc}")
+    assert f"{other}|{hidden}" not in html
+    assert re.search(r'<div[^>]*hx-swap-oob="true"[^>]*>', html)
+    counts = dict(re.findall(r'type=(\w+)"[^>]*>.*?status-card-count">(\d+)<', html, re.S))
+    assert (counts["all"], counts["production_order"]) == ("1", "1")
+
+
+async def test_undoing_a_receipt_names_its_quantity_and_lot(client, session, auth):
+    made = await _made(client, auth)
+    order = await run(client, auth, made, 6)
     assert (await issue(client, auth, order)).status_code == 200
-    assert _can(await _ui(auth, "GET", page), order) == {"return", "complete"}
-    assert (await client.post(f"/manufacturing/{order}/hold", headers=auth["headers"], json={})).status_code == 200
-    assert _can(await _ui(auth, "GET", page), order) == {"return"}
-
-
-async def test_a_covered_line_is_not_asked_about(client, session, auth):
-    made = await _made(client, auth)
-    doc = await _production_order(client, auth, made, 2)
-    assert _can(await _ui(auth, "GET", "/manufacturing"), f"{made}|{doc}") == {"make", "make_complete"}
-    await _make(client, auth, made, doc, "cover-1")
-    assert _can(await _ui(auth, "GET", "/manufacturing"), f"{made}|{doc}") == set()
+    for qty in (2, 3):
+        assert (await receive(client, auth, order, qty)).status_code == 200
+    receipts = next(r for r in await _runs(client, auth, made) if r["id"] == order)["receipts"]
+    html = unescape(await _ui(auth, "GET", f"/api/items/{made}/production-block"))
+    for receipt in receipts:
+        lot = (await client.get(f"/items/{receipt['lot_item_id']}", headers=auth["headers"])).json()
+        name = f"{lot['sku']} × {receipt['quantity']:g} ({lot['barcode']})"
+        option = re.search(rf'<option[^>]*value="undo:{receipt["lot_item_id"]}"[^>]*>[^<]*', html).group(0)
+        assert option.count(name) == 2, option
 
 
 async def test_finalizing_a_production_order_says_where_to_make_it(client, session, auth):

@@ -1020,6 +1020,14 @@ async def make_selected(session: AsyncSession, company_id, user_id, lines: list[
     def pegged(line):
         item_id, doc_id = line
         return first[item_id], not doc_id, _peg_order(docs.get(line) or {"doc_id": doc_id})
+
+    async def skip(item_id, doc_id, reason):
+        # An order already made is no longer among the open ones, so its number is read from it.
+        doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id}) if doc_id else None
+        skipped.append({"item_id": item_id, "doc_id": doc_id, "reason": reason,
+                        "sku": (states.get(item_id) or {}).get("sku"),
+                        "doc_number": (doc.state or {}).get("ref_id") if doc else None})
+
     for item_id, doc_id in sorted(selected, key=pegged):
         key = mfg_idem_key(doc_id, item_id, operation)
         request = {"make": item_id, "doc": doc_id, "complete": complete}
@@ -1030,13 +1038,13 @@ async def make_selected(session: AsyncSession, company_id, user_id, lines: list[
             continue
         row, st = rows.get(item_id), states.get(item_id)
         if not is_manufacturable(st):
-            skipped.append({"item_id": item_id, "doc_id": doc_id, "reason": "not manufacturable"})
+            await skip(item_id, doc_id, "not manufacturable")
             continue
         # An order that no longer asks for the product is never made from what other orders are short.
         doc = docs.get((item_id, doc_id))
         qty = to_float(doc["shortfall"] if doc else row["to_make"] if row and not doc_id else 0)
         if qty <= 0:
-            skipped.append({"item_id": item_id, "doc_id": doc_id, "reason": "nothing to make"})
+            await skip(item_id, doc_id, "nothing to make")
             continue
         order_id = await _emit_work_order(session, company_id, user_id, item_id, st, qty,
                                           _line_source(doc) if doc else None, key=key, request=request)
@@ -1304,7 +1312,10 @@ async def item_manufacturing_hub(
              "name": (states.get(i.get("item_id")) or {}).get("name")}
             for i in rs.get("inputs", [])
         ]
-        receipts = [{**x, "sku": (states.get(x.get("lot_item_id")) or {}).get("sku")} for x in rs.get("receipts") or []]
+        receipts = []
+        for x in rs.get("receipts") or []:
+            lot = states.get(x.get("lot_item_id")) or {}
+            receipts.append({**x, "sku": lot.get("sku"), "barcode": lot.get("barcode")})
         runs.append({**rs, "id": r.entity_id, "inputs": inputs, "receipts": receipts,
                      "created_at": r.created_at.isoformat() if r.created_at else None})
     runs.sort(key=lambda x: x.get("created_at") or "", reverse=True)

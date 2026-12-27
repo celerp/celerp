@@ -235,10 +235,8 @@ BULK_TOOLBAR_JS = """
     for(var i=0;i<acts.length;i++){if(acts[i].value===val)return acts[i];}return null;}
   function runAction(bar,a){
     var t=table(bar);if(!t||!a)return;var ids=checkedIds(t);if(!ids.length)return;
-    // A question is asked only when a ticked row can take the action; otherwise the server's
-    // refusal says why at once.
-    if(a.confirm&&visBoxes(t).some(function(c){var can=c.getAttribute('data-can');
-        return c.checked&&(can===null||can.split(' ').indexOf(a.value)>=0);})){var q=a.confirm.replace('{n}',ids.length);a=Object.assign({},a,{confirm:null});
+    // Always asked: what a row can take may have changed since the page was drawn.
+    if(a.confirm){var q=a.confirm.replace('{n}',ids.length);a=Object.assign({},a,{confirm:null});
       celerpConfirm(q).then(function(yes){if(yes)runAction(bar,a);});return;}
     if(a.method==='open'){celerpOpen(a.url+(a.url.indexOf('?')>=0?'&':'?')+'ids='+encodeURIComponent(ids.join(',')),'_blank');return;}
     var form=document.createElement('form');
@@ -312,9 +310,7 @@ def bulk_toolbar(table_id: str, actions: list[dict], fields: list | None = None)
     url?ids=<csv> in a new tab. A table carrying `operation_key_attrs()` has its key posted too. Pair with `.bulk-select` row checkboxes + a `select_all_th()`
     header in #table_id. `data-table` lives on the outer Div (the JS reads it there).
 
-    `confirm` text may contain `{n}`, replaced with the number selected at click time. A row
-    checkbox may name the actions its row can take in `data-can` (space separated): when no
-    ticked row can take the action, it is sent without the question and the refusal says why.
+    `confirm` text may contain `{n}`, replaced with the number selected at click time.
     `fields` are extra inputs for an action that takes a value (a void reason). They
     sit hidden in a `.bulk-fields` group below the action list and only appear when an
     action marked `"fields": True` is chosen, revealed with its own Apply/Cancel rather

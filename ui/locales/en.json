@@ -2511,6 +2511,8 @@
   "manufacturing.bulk_cancelled": "Runs cancelled: {n}",
   "manufacturing.bulk_updated": "Runs updated: {n}",
   "manufacturing.bulk_skipped": "Skipped: {n}",
+  "manufacturing.skipped_covered": "Already covered by stock or work orders, or no longer open: {items}",
+  "manufacturing.skipped_no_recipe": "No bill of materials: {items}",
   "manufacturing.err_bulk_action": "That action couldn't be applied. Select Try again.",
   "manufacturing.make_list": "Make: {items}",
   "manufacturing.no_shortfall_selection": "No products with a shortfall in the selection.",

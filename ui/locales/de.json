@@ -2261,6 +2261,8 @@
   "manufacturing.bulk_cancelled": "Produktionsläufe storniert: {n}",
   "manufacturing.bulk_updated": "Produktionsläufe aktualisiert: {n}",
   "manufacturing.bulk_skipped": "Übersprungen: {n}",
+  "manufacturing.skipped_covered": "Bereits durch Bestand oder Arbeitsaufträge abgedeckt oder nicht mehr offen: {items}",
+  "manufacturing.skipped_no_recipe": "Keine Stückliste: {items}",
   "manufacturing.err_bulk_action": "Diese Aktion konnte nicht ausgeführt werden. Wählen Sie „Erneut versuchen“.",
   "manufacturing.make_list": "Fertigung: {items}",
   "manufacturing.no_shortfall_selection": "Keine Produkte mit Fehlmenge in der Auswahl.",

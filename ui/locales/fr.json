@@ -2261,6 +2261,8 @@
   "manufacturing.bulk_cancelled": "Cycles de production annulés : {n}",
   "manufacturing.bulk_updated": "Cycles de production mis à jour : {n}",
   "manufacturing.bulk_skipped": "Ignoré : {n}",
+  "manufacturing.skipped_covered": "Déjà couvert par le stock ou des ordres de travail, ou plus ouvert : {items}",
+  "manufacturing.skipped_no_recipe": "Pas de nomenclature : {items}",
   "manufacturing.err_bulk_action": "Cette action n'a pas pu être appliquée. Sélectionnez « Réessayer ».",
   "manufacturing.make_list": "Marque : {items}",
   "manufacturing.no_shortfall_selection": "Aucun produit en rupture de stock dans la sélection.",

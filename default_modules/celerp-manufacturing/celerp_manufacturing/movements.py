@@ -135,8 +135,8 @@ async def require_not_merged(session: AsyncSession, company_id, state: dict, ite
     target = await session.get(Projection, {"company_id": company_id, "entity_id": target_id}) if target_id else None
     into = ((target.state or {}) if target is not None else {}).get("sku") or target_id or "another item"
     raise refuse(http_status, "component_merged",
-                 f"{sku} was merged into {into}, so it holds no stock of its own. Name {into} in the recipe "
-                 "instead.", sku=sku, merged_into=into)
+                 f"{sku} was merged into {into}, so it holds no stock of its own. Use {into} in the "
+                 "bill of materials instead.", sku=sku, merged_into=into)
 
 
 async def require_valid_extras(session: AsyncSession, company_id, lines: list[dict], product_id: str,

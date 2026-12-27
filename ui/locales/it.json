@@ -2261,6 +2261,8 @@
   "manufacturing.bulk_cancelled": "Cicli annullati: {n}",
   "manufacturing.bulk_updated": "Cicli aggiornati: {n}",
   "manufacturing.bulk_skipped": "Saltato: {n}",
+  "manufacturing.skipped_covered": "Già coperto da scorte o ordini di lavoro, o non più aperto: {items}",
+  "manufacturing.skipped_no_recipe": "Nessuna distinta base: {items}",
   "manufacturing.err_bulk_action": "Non è stato possibile applicare l'azione. Seleziona Riprova.",
   "manufacturing.make_list": "Marca: {items}",
   "manufacturing.no_shortfall_selection": "Nessun prodotto con quantità insufficiente nella selezione.",

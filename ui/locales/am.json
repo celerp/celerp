@@ -2433,6 +2433,8 @@
   "manufacturing.bulk_cancelled": "የተሰረዙ የምርት ዙሮች፦ {n}",
   "manufacturing.bulk_updated": "የተዘመኑ የምርት ዙሮች፦ {n}",
   "manufacturing.bulk_skipped": "ተዘሏል፦ {n}",
+  "manufacturing.skipped_covered": "አስቀድሞ በክምችት ወይም በሥራ ትዕዛዞች የተሸፈነ፣ ወይም ከእንግዲህ ክፍት ያልሆነ፦ {items}",
+  "manufacturing.skipped_no_recipe": "የቁሳቁስ ዝርዝር የለውም፦ {items}",
   "manufacturing.err_bulk_action": "ያ እርምጃ ሊተገበር አልቻለም። እንደገና ሞክር ይምረጡ።",
   "manufacturing.make_list": "አድርግ: {items}",
   "manufacturing.no_shortfall_selection": "በምርጫው ውስጥ እጥረት ያለባቸው ምርቶች የሉም።",

@@ -116,17 +116,6 @@ def _sched_sort(runs: list[dict]) -> list[dict]:
     return runs
 
 
-def _run_can(order: dict) -> str:
-    """The confirmed actions an open run can take now, for its checkbox (bulk_toolbar's data-can)."""
-    inputs = order.get("inputs") or []
-    issued = any(to_float(i.get("issued_qty") or 0) > 0 for i in inputs)
-    can = {"issue": any(to_float(i.get("issued_qty") or 0) < to_float(i.get("quantity") or 0) for i in inputs),
-           "return": issued,
-           "complete": order.get("status") != "on_hold",
-           "cancel": not issued and not order.get("receipts")}
-    return " ".join(action for action, able in can.items() if able)
-
-
 def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
     # A run lives on its product's Manufacturing tab; link there (the opaque run page is gone).
     rid = order.get("id")
@@ -166,8 +155,7 @@ def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
     else:
         src_cell = Span(t("manufacturing.to_stock"), cls="hint")
     return Tr(
-        Td(Input(type="checkbox", cls="bulk-select", name="selected", value=rid,
-                 data_can="" if closed else _run_can(order)), cls="col-checkbox"),
+        Td(Input(type="checkbox", cls="bulk-select", name="selected", value=rid), cls="col-checkbox"),
         Td(name_cell),
         Td(_qty(outs[0].get("quantity"), None), cls="cell--number"),
         Td(_badge(status)),
@@ -238,8 +226,7 @@ def _demand_row(l: dict) -> FT:
                 if l.get("doc_id") else Span(doc_no))
     return Tr(
         # value carries the demand line (product + its document) so each makes a 1:1-linked work order.
-        Td(Input(type="checkbox", cls="bulk-select", name="selected", value=f"{item_id}|{l.get('doc_id') or ''}",
-                 data_can="make make_complete" if to_float(l.get("shortfall") or 0) > 0 else ""),
+        Td(Input(type="checkbox", cls="bulk-select", name="selected", value=f"{item_id}|{l.get('doc_id') or ''}"),
            cls="col-checkbox"),
         Td(A(label, href=f"/inventory/{item_id}?tab=manufacturing", cls="table-link")),
         Td(doc_cell),
@@ -289,7 +276,7 @@ def _type_filter_bar(all_lines: list[dict], dtype: str) -> FT:
               "color": "gray" if k == "all" else "blue",
               "_url": f"/manufacturing?type={k}", "_active_key": k}
              for k, lbl_key in _DTYPE_DEFS]
-    return status_cards(cards, "/manufacturing", dtype, show_all_card=False)
+    return status_cards(cards, "/manufacturing", dtype, show_all_card=False)(id="mfg-type-cards")
 
 
 
@@ -611,15 +598,24 @@ def setup_routes(app):
             request=request,
         )
 
+    # Why Make selected passed over a line, by the reason the server gives.
+    _MAKE_SKIP_MSG = {"nothing to make": "manufacturing.skipped_covered",
+                      "not manufacturable": "manufacturing.skipped_no_recipe"}
+
+    def _page_request(request: Request) -> Request:
+        """*request* with the filters of the page an action came from (htmx names it in HX-Current-URL)."""
+        page = urlsplit(request.headers.get("HX-Current-URL") or str(request.url)).query
+        return Request({**request.scope, "query_string": page.encode()})
+
     @app.post("/manufacturing/make-selected")
     async def make_selected(request: Request):
         """Bulk 'Make selected' / 'Make & complete': build each distinct ticked product at its net
         shortfall (and, with ?complete=1, issue + receive + close each run), then refresh the demand
-        board within the active filter (carried on the query string)."""
+        board and its cards within the page's type and search."""
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
-        dtype, _q = _dp_filter_args(request)
+        dtype, q = _dp_filter_args(_page_request(request))
         complete = request.query_params.get("complete") in ("1", "true", "on")
         form = await request.form()
         # Each selected value is "item_id|doc_id" - one demand line -> one linked work order.
@@ -629,7 +625,7 @@ def setup_routes(app):
             if item_id:
                 wo_lines.append({"item_id": item_id, "doc_id": doc_id})
         result: dict = {"created": []}
-        rows: list[dict] = []
+        rows: list[dict] | None = None
         error = kept = ""
         try:
             if wo_lines:
@@ -648,16 +644,29 @@ def setup_routes(app):
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             error = error or refusal_text(e.data or e.detail) or t("manufacturing.err_make")
-        lines = _demand_filter(_demand_lines(rows), dtype)
+        all_lines = _demand_lines(rows or [])
+        lines = _dp_search(_demand_filter(all_lines, dtype), q)
         made = len(result.get("created", []))
         if error:
             msg, kind = error, "error"
-        elif made:
-            key = "manufacturing.made_completed_n" if complete else "manufacturing.created_n"
-            msg, kind = t(key, n=made), "success"
         else:
             msg, kind = t("manufacturing.nothing_to_make_selected"), "info"
-        return html_response(_demand_table(lines, kept), headers=toast_header(msg, kind))
+            if made:
+                msg = t("manufacturing.made_completed_n" if complete else "manufacturing.created_n", n=made)
+                kind = "success"
+            skipped: dict[str, list[str]] = {}
+            for s in result.get("skipped", []):
+                label = s.get("sku") or t("manufacturing.th_product")
+                skipped.setdefault(s["reason"], []).append(
+                    f"{label} ({s['doc_number']})" if s.get("doc_number") else label)
+            if skipped:
+                if made:
+                    msg += f". {t('manufacturing.bulk_skipped', n=sum(map(len, skipped.values())))}."
+                msg = " ".join([msg, *(f"{t(_MAKE_SKIP_MSG[reason], items=', '.join(names))}."
+                                       for reason, names in skipped.items())])
+        # Counts are refreshed only from a board that could be read.
+        cards = () if rows is None else (_type_filter_bar(all_lines, dtype)(hx_swap_oob="true"),)
+        return html_response((_demand_table(lines, kept), *cards), headers=toast_header(msg, kind))
 
     @app.get("/manufacturing/requirements")
     async def requirements_print(request: Request):
@@ -784,10 +793,8 @@ def setup_routes(app):
 
     async def _refreshed_queue(token: str, request: Request, kept_key: str = "") -> tuple:
         """The queue after an action on it: its table, and its cards out of band, both within the
-        filters of the page the action came from (htmx names it in HX-Current-URL)."""
-        page = urlsplit(request.headers.get("HX-Current-URL") or str(request.url)).query
-        page_request = Request({**request.scope, "query_string": page.encode()})
-        cards, table, *_ = await _queue(token, page_request, kept_key=kept_key)
+        filters of the page the action came from."""
+        cards, table, *_ = await _queue(token, _page_request(request), kept_key=kept_key)
         return table, cards(hx_swap_oob="true")
 
     # Per-action success toast KEY (R1); each holds a count-neutral "...: {n}" template (R7).
