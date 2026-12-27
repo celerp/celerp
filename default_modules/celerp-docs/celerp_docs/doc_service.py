@@ -1578,7 +1578,10 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
             **_issued_on(str(invoice.get("TxnDate") or "")[:10]),
             "status": status,
             "line_items": line_items,
-            **({"discount": discount, "discount_type": "flat", "discount_amount": discount} if discount else {}),
+            # Stated at 0 too: a field left out keeps what the last sync stored.
+            "discount": discount,
+            "discount_type": "flat",
+            "discount_amount": discount,
             "tax": tax,
             "total": total,
             "amount_outstanding": balance,

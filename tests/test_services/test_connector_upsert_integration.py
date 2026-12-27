@@ -289,12 +289,38 @@ async def test_quickbooks_invoice_creates_doc(use_test_session, calculation, amo
     assert [li["line_total"] for li in st["line_items"]] == [30.0, 60.0]  # subtotal row skipped
     assert [li["unit_price"] for li in st["line_items"]] == [10.0, 60.0]
     # The discount row is the document's own discount: 90 less 45 is the 45 sold, 15 and 30 by line.
-    assert st.get("discount_amount") == st.get("discount") == (45.0 if discount else None)
-    sold = discounted_line_amounts(st["line_items"], st.get("discount_amount") or 0, "USD")
+    assert st["discount_amount"] == st["discount"] == (45.0 if discount else 0)
+    sold = discounted_line_amounts(st["line_items"], st["discount_amount"], "USD")
     assert [float(amount) for amount in sold] == ([15.0, 30.0] if discount else [30.0, 60.0])
     assert st["line_items"][0]["quantity"] == 3.0
     assert st["quickbooks_invoice_id"] == "77"
     assert st["conversion_rate"] == 35.5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("calculation, amount, discount, tax", [
+    ("TaxExcluded", 90.0, 45.0, 0), ("TaxInclusive", 108.0, 54.0, 18.0),
+])
+async def test_a_discount_removed_in_quickbooks_is_removed_here(use_test_session, calculation, amount, discount, tax):
+    from celerp_docs.doc_money import money_from_lines
+
+    session = use_test_session
+    cid = await _seed_company(session, "QbDiscountRemoved")
+
+    def invoice(discount, tax):
+        return {"Id": "78", "DocNumber": "INV-78", "Balance": amount - discount, "TotalAmt": amount - discount,
+                "CurrencyRef": {"value": "USD"}, "GlobalTaxCalculation": calculation,
+                "TxnTaxDetail": {"TotalTax": tax},
+                "Line": [{"DetailType": "SalesItemLineDetail", "Amount": amount, "Description": "Goods",
+                          "SalesItemLineDetail": {"Qty": 1, "UnitPrice": amount}},
+                         *([{"DetailType": "DiscountLineDetail", "Amount": discount}] if discount else [])]}
+
+    assert await u.upsert_invoice_from_quickbooks(str(cid), invoice(discount, tax / 2)) == "created"
+    assert await u.upsert_invoice_from_quickbooks(str(cid), invoice(0, tax)) == "updated"
+    st = await _state(session, cid, "quickbooks:invoice:78")
+    assert (st["discount"], st["discount_amount"], st["total"], st["tax"]) == (0, 0, amount, tax)
+    # Saving the lines again charges what QuickBooks charges for them.
+    assert money_from_lines({**st, "tax": 0}, "USD")["total"] == 90.0
 
 
 @pytest.mark.asyncio
