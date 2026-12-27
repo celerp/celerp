@@ -925,6 +925,7 @@
   "label.message": "メッセージ",
   "label.method": "方法",
   "label.monthly": "毎月",
+  "label.n_not_shown": "{n} 件はここに表示されていません: {names}",
   "label.n_selected": "{n} 件選択",
   "label.select_rows_first": "先に少なくとも1行を選択してください。",
   "label.name": "名前",

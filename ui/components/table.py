@@ -2012,6 +2012,17 @@ var CelerpSelection=(function(){
     all:function(){return Object.assign({},_map)},
     syncCheckboxes:function(){
       document.querySelectorAll('.row-select').forEach(function(cb){cb.checked=!!_map[cb.value]});
+    },
+    // The bar's count. A selection outlives a page or view change, so selected rows this
+    // list does not show are named: an action from the bar acts on them too.
+    label:function(){
+      var shown={};
+      document.querySelectorAll('.row-select').forEach(function(cb){shown[cb.value]=true});
+      var ids=Object.keys(_map),off=ids.filter(function(id){return !shown[id]});
+      var text=I18N_N_SELECTED.replace('{n}',ids.length);
+      if(!off.length) return text;
+      var names=off.slice(0,5).map(function(id){return _map[id].sku||_map[id].name||id}).join(', ')+(off.length>5?', ...':'');
+      return text+' ('+_CELERP_BULK_CFG.nNotShown.replace('{n}',off.length).replace('{names}',function(){return names})+')';
     }
   };
 })();
@@ -2337,7 +2348,7 @@ function sendToTypeChanged(docType, docLabel){
     var toolbar=document.getElementById('bulk-toolbar');
     var countEl=document.getElementById('bulk-count');
     var clearBtn=document.getElementById('bulk-clear-btn');
-    if(countEl) countEl.textContent=I18N_N_SELECTED.replace('{n}',n);
+    if(countEl) countEl.textContent=CelerpSelection.label();
     if(toolbar){if(n>0){toolbar.classList.add('is-active')}else{toolbar.classList.remove('is-active')}}
     if(clearBtn){clearBtn.style.display=n>0?'':'none'}
     var all=CelerpSelection.all();
@@ -2505,6 +2516,7 @@ function sendToTypeChanged(docType, docLabel){
             "aNewSku": t("table.a_new_sku"),
             "newDocType": t("table.new_doc_type"),
             "nSelected": t("label.n_selected"),
+            "nNotShown": t("label.n_not_shown"),
             "selectionKey": selection_key,
             "confirmArchive": t("table.confirm_archive_selected"),
             "confirmRestore": t("table.confirm_restore_selected"),

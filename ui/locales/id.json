@@ -925,6 +925,7 @@
   "label.message": "Pesan",
   "label.method": "Metode",
   "label.monthly": "Bulanan",
+  "label.n_not_shown": "{n} tidak ditampilkan di sini: {names}",
   "label.n_selected": "{n} dipilih",
   "label.select_rows_first": "Pilih setidaknya satu baris terlebih dahulu.",
   "label.name": "Nama",

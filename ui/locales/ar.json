@@ -925,6 +925,7 @@
   "label.message": "رسالة",
   "label.method": "طريقة",
   "label.monthly": "شهريا",
+  "label.n_not_shown": "{n} غير معروض هنا: {names}",
   "label.n_selected": "تم تحديد {n}",
   "label.select_rows_first": "حدد صفًا واحدًا على الأقل أولاً.",
   "label.name": "اسم",

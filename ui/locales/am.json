@@ -989,6 +989,7 @@
   "label.message": "መልዕክት",
   "label.method": "ዘዴ",
   "label.monthly": "ወርሃዊ",
+  "label.n_not_shown": "{n} እዚህ አይታዩም: {names}",
   "label.n_selected": "{n} ተመርጠዋል",
   "label.select_rows_first": "መጀመሪያ ቢያንስ አንድ ረድፍ ይምረጡ።",
   "label.name": "ስም",

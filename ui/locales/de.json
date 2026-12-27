@@ -925,6 +925,7 @@
   "label.message": "Nachricht",
   "label.method": "Methode",
   "label.monthly": "Monatlich",
+  "label.n_not_shown": "{n} hier nicht angezeigt: {names}",
   "label.n_selected": "{n} ausgewählt",
   "label.select_rows_first": "Wählen Sie zuerst mindestens eine Zeile aus.",
   "label.name": "Name",
