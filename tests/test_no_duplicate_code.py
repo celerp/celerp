@@ -1022,7 +1022,6 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/routes_share.py::import_bundle_upload',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_physical.py::_mine_card',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_routes.py::_revalue_files_card x2',
-           'default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_upkeep.py::_files_cell',
            'ui/components/backup.py::local_backup_buttons',
            'ui/components/bank_groups.py::drop_zone',
            'ui/components/table.py::display_cell',

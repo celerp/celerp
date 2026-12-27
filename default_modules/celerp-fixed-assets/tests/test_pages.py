@@ -1340,7 +1340,7 @@ async def test_r2_21_a_file_sent_after_a_switch_in_another_tab_is_refused_and_ne
     upload = await owner_ui.post(f"/fixed-assets/assets/{car}/files", headers=headers, files=pdf)
     assert said in html.unescape(re.sub(r"<[^>]+>", "", upload.text)), upload.text
     receipt = await owner_ui.post(f"/fixed-assets/maintenance/{entry.json()['id']}/files", headers=headers, files=pdf)
-    assert _toast(receipt) == said
+    assert receipt.status_code == 409 and said in html.unescape(re.sub(r"<[^>]+>", "", receipt.text)), receipt.text
     problem = await owner_ui.post(f"/fixed-assets/mine/{car}/problems", headers=headers, data={"text": "Dent"},
                                   files={"photo": ("dent.png", b"\x89PNG", "image/png")})
     assert _toast(problem) == said

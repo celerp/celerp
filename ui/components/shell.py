@@ -126,6 +126,11 @@ function celerpFetch(url, opts) {
   return fetch(url, opts).then(function(r) {
     var to = r.headers.get('HX-Redirect');
     if (!to) return r;
+    // Its toast is shown on the page that opens.
+    try {
+      var toast = JSON.parse(r.headers.get('HX-Trigger') || '{}').celerpToast;
+      if (toast) _celerpKeepToast(toast);
+    } catch (e) {}
     celerpGo(to);
     return new Promise(function() {});
   });

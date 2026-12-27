@@ -1248,6 +1248,23 @@ def _daily_check(context, today: date) -> None:
     assert not worker.is_alive() and not errors, errors
 
 
+def test_a_maintenance_file_is_attached_in_the_log_and_a_refused_one_says_why(page: Page, fresh_company):
+    c = fresh_company
+    _started(c)
+    car = _contributed(c, "Owner's car")
+    _ok(c.post(f"{API}/assets/{car}/maintenance", json={"date": "2026-02-01", "work": "Brake pads"}))
+    page.goto(f"/fixed-assets/assets/{car}")
+    log = page.locator("#fa-maintenance")
+    log.locator("summary", has_text="Attach").click()
+    expect(log.locator(".file-camera-btn")).to_be_visible()
+    picker = log.locator("input[data-upload-input]")
+    picker.set_input_files({"name": "setup.exe", "mimeType": "application/x-msdownload", "buffer": b"MZ"})
+    expect(log.locator(".files-notice")).to_contain_text("application/x-msdownload")
+    picker.set_input_files({"name": "receipt.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.0\n"})
+    expect(log.get_by_role("link", name="receipt.pdf")).to_be_visible()
+    expect(page.locator("#toast-container")).to_contain_text("attached")
+
+
 def test_j19_reminder_due_is_told_once_postponed_with_a_reason_and_kept_in_history(page: Page, fresh_company):
     c = fresh_company
     _started(c)
