@@ -1378,8 +1378,8 @@ class LineDiff(NamedTuple):
 
 def line_diff(old, new) -> LineDiff:
     """Compare two stored ``line_items`` values line by line (by line_identities), every stored
-    field of a kept line, its line id and the id of the lot a transfer moved aside. A line's item id is left out when its name or SKU
-    changed with it, as the name says it."""
+    field of a kept line, its line id and the id of the lot a transfer moved aside. A line's item id is left out when its name, SKU
+    or barcode changed with it, as that says it."""
     old, new = (v if isinstance(v, list) else [] for v in (old, new))
     if any(not isinstance(li, dict) for li in [*old, *new]):
         return LineDiff([], False, old != new)
@@ -1391,7 +1391,7 @@ def line_diff(old, new) -> LineDiff:
             changes.append(LineChange("added", pos, None, n))
             continue
         o = old_by[key][1]
-        renamed = any(o.get(f) != n.get(f) for f in ("name", "sku"))
+        renamed = any(o.get(f) != n.get(f) for f in ("name", "sku", "barcode"))
         fields = tuple(f for f in dict.fromkeys([*o, *n])
                        if f not in ("line_id", "moved_entity_id") and not (renamed and f in _LINE_ID_FIELDS)
                        and o.get(f) != n.get(f) and not (_blank(o.get(f)) and _blank(n.get(f))))

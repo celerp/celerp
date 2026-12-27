@@ -545,3 +545,35 @@ async def test_receive_sends_the_version_the_page_shows():
         locations=[{"id": "loc-1", "name": "There"}], role="owner"))
     form = html[:html.index("</form>", html.index("/action/move"))].rsplit("<form", 1)[1]
     assert 'name="expected_version"' in form and 'value="7"' in form
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_a_transferred_part_is_named_by_its_own_lot_and_barcode(session, client, auth, legacy):
+    """The line of a part names the part: its id and its barcode, never the remainder left
+    behind, so a duplicate of a received transfer moves on the goods that arrived. History names
+    the change by barcode, not by item ids."""
+    from ui.components.activity import line_diff
+
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 10, here)
+    code = (await _state(session, auth, lot)).get("barcode")
+    if not code:
+        code = "20260001"
+        await _ok(client, auth, "PATCH", f"/items/{lot}", {"fields_changed": {"barcode": {"new": code}}})
+    tr = await _draft(client, auth, there, {"item_id": lot, "quantity": 2, "barcode": code})
+    before = (await _state(session, auth, tr))["line_items"]
+    if legacy:  # issued by a version that split a part off only at Receive
+        await _issued_by_the_released_version(session, auth, tr)
+    else:
+        assert (await _issue(client, auth, tr)).status_code == 200
+    await _ok(client, auth, "POST", f"/lists/{tr}/move", {})
+
+    after = (await _state(session, auth, tr))["line_items"]
+    part = after[0]["moved_entity_id"]
+    assert part != lot and after[0]["item_id"] == part
+    assert after[0]["barcode"] == (await _state(session, auth, part)).get("barcode") != code
+    shown = {f for change in line_diff(before, after).changes for f in change.fields}
+    assert "barcode" in shown and not shown & {"item_id", "entity_id"}
+
+    copy = (await client.post(f"/lists/{tr}/duplicate", headers=auth["headers"])).json()["id"]
+    assert (await _state(session, auth, copy))["line_items"][0]["item_id"] == part

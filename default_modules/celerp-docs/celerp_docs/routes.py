@@ -11849,6 +11849,15 @@ def _carve_measures(line: dict, lot_state: dict, qty: float, unit_map: dict, *, 
             "child_pieces": qty if is_pieces_unit(sell_by, unit_map) else None}
 
 
+async def _point_line_at(session, company_id, line: dict, item_id: str) -> None:
+    """Bind ``line`` to a part split off its lot. A barcode the line carries becomes the part's
+    own: the lot's code finds the goods left behind."""
+    line["entity_id"] = line["item_id"] = item_id
+    if line.get("barcode"):
+        part = await session.get(Projection, {"company_id": uuid.UUID(str(company_id)), "entity_id": item_id})
+        line["barcode"] = part.state.get("barcode")
+
+
 async def _apply_split_plan(
     session, *, company_id, uid, owner: Projection, splits: list[dict], source: str, action: str,
 ) -> list[str]:
@@ -11882,9 +11891,8 @@ async def _apply_split_plan(
         children.append(child_eid)
         if split.get("line") is not None:
             li = new_lines[split["line"]]
-            li["entity_id"] = child_eid
-            li["item_id"] = child_eid
             li["sku"] = child_sku
+            await _point_line_at(session, company_id, li, child_eid)
             retargeted = True
     if retargeted:
         await emit_event(
@@ -16502,6 +16510,7 @@ async def move_transfer(
                         actor_id=user.id, location_id=None, source="transfer",
                         idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
                     )
+                await _point_line_at(session, company_id, l, goods)
             remaining[lot] = round(remaining[lot] - qty, 10)
         move = await _build_transfer_data(session, company_id, goods, to_location_id)
         if move["from_location_id"] != move["to_location_id"]:
