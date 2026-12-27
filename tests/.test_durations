@@ -37748,7 +37748,7 @@
     "tests/test_allocation_oracle.py::test_every_small_booking_walks_cent_by_cent_within_its_contract[2]": 0.38991784886457026,
     "tests/test_allocation_oracle.py::test_every_small_booking_walks_cent_by_cent_within_its_contract[3]": 6.252278130035847,
     "tests/test_fund_settlement.py::test_a_negative_line_in_another_fund_never_writes_a_negative_fund_leg_and_every_fund_clears": 2.5991856730543077,
-    "tests/test_fund_settlement.py::test_a_receipt_past_the_funds_open_parts_puts_the_excess_on_the_unrestricted_group": 0.8336913762614131,
+    "tests/test_fund_settlement.py::test_receipts_worth_more_than_the_funds_open_parts_charge_no_fund_past_them": 0.8336913762614131,
     "tests/test_income_accounts.py::test_change_fund_on_an_imported_credit_note_lays_its_revenue_out_on_the_new_fund_through_the_budget[Building-Library]": 1.0674314319621772,
     "tests/test_income_accounts.py::test_change_fund_on_an_imported_credit_note_lays_its_revenue_out_on_the_new_fund_through_the_budget[Library-Building]": 1.0511178728193045,
     "tests/test_income_accounts.py::test_credit_notes_take_revenue_back_from_the_account_and_fund_the_invoice_booked_it_on[notes0]": 0.90943713625893,
