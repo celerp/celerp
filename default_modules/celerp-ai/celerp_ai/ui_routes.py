@@ -19,8 +19,7 @@ import ui.api_client as api
 from ui.api_client import APIError, raise_if_signed_out
 from ui.components.activity import QTY_FIELD_KEYS, fmt_price, fmt_qty, is_money_field
 from ui.components.cloud_gate import (
-    subscribe_url,
-    topup_url,
+    commercial_cta,
     is_partner_managed,
 )
 from ui.components.icons import icon
@@ -97,15 +96,19 @@ def _credits_exhausted_text(detail: dict, lang: str) -> str:
     return t("ai.credits_exhausted", lang, limit=int(detail.get("base_limit", detail.get("limit", 0)) or 0))
 
 
+def _buy_link(intent: str, sku: str, direct_key: str, lang: str | None, **attrs) -> FT:
+    """A control that sells credits or a plan: the checkout, or on a partner-managed
+    installation the partner's own contact."""
+    href, label = commercial_cta(intent, sku, t(direct_key, lang), lang)
+    return A(label, href=safe_url(href), target="_blank", **attrs)
+
+
 def _quota_exceeded_card(detail: dict, lang: str = "en") -> tuple[FT, FT]:
     """The card shown when an AI query is refused for hitting the quota.
 
-    Routes both destinations through the commercial policy: the top-up CTA via
-    ``topup_url()`` and the upgrade CTA via ``subscribe_url("ai")``. A
-    relay-supplied ``detail.upgrade_url`` is never used - the resolver alone
-    decides the destination, so a partner-managed install is never sent to a
-    direct Celerp checkout. The upgrade label's direct price is suppressed under
-    partner_managed.
+    Both actions are ``_buy_link``s. A relay-supplied ``detail.upgrade_url`` is
+    never used - the resolver alone decides the destination, so a partner-managed
+    install is never sent to a direct Celerp checkout.
     """
     is_ai_tier = detail.get("tier") in PAID_TIERS
     if is_ai_tier:
@@ -113,9 +116,7 @@ def _quota_exceeded_card(detail: dict, lang: str = "en") -> tuple[FT, FT]:
             _msg_bubble("ai", _credits_exhausted_text(detail, lang)),
             Div(
                 P(t("msg.need_more_topup_credits_never_expire", lang), cls="ai-upgrade-label"),
-                A(t("msg.buy_more_credits", lang),
-                  href=safe_url(topup_url()),
-                  target="_blank", cls="btn btn--primary"),
+                _buy_link("topup", "ai", "msg.buy_more_credits", lang, cls="btn btn--primary"),
                 cls="ai-upgrade-cta",
             ),
         )
@@ -129,7 +130,7 @@ def _upgrade_cta(label: str, lang: str) -> FT:
     """``label`` above the one action that opens the Connect + AI plan."""
     return Div(
         P(label, cls="ai-upgrade-label"),
-        A(t("msg.get_the_ai_plan", lang), href=safe_url(subscribe_url("ai")), target="_blank", cls="btn btn--primary"),
+        _buy_link("subscribe", "ai", "msg.get_the_ai_plan", lang, cls="btn btn--primary"),
         cls="ai-upgrade-cta",
     )
 
@@ -256,9 +257,7 @@ def _plan_cards(counts: dict, lang: str) -> FT:
             P(t("msg.automated_daily_backups", lang), cls="ai-showcase__cta-feature"),
             *count_line("ai.plan_lifetime_credits", "cloud", "ai-showcase__cta-feature--highlight"),
             Div(
-                A(t("msg.start_with_cloud_relay", lang),
-                  href=safe_url(subscribe_url("cloud")),
-                  target="_blank", cls="btn btn--outline"),
+                _buy_link("subscribe", "cloud", "msg.start_with_cloud_relay", lang, cls="btn btn--outline"),
                 P(t("msg.cancel_anytime", lang), cls="ai-showcase__cta-fine"),
                 cls="ai-showcase__cta-actions",
             ),
@@ -272,9 +271,7 @@ def _plan_cards(counts: dict, lang: str) -> FT:
             P(t("msg.batch_invoice_pdf_processing", lang), cls="ai-showcase__cta-feature"),
             P(t("msg.agentic_record_creation", lang), cls="ai-showcase__cta-feature"),
             Div(
-                A(t("msg.get_the_ai_plan", lang),
-                  href=safe_url(subscribe_url("ai")),
-                  target="_blank", cls="btn btn--accent"),
+                _buy_link("subscribe", "ai", "msg.get_the_ai_plan", lang, cls="btn btn--accent"),
                 P(t("msg.cancel_anytime", lang), cls="ai-showcase__cta-fine"),
                 cls="ai-showcase__cta-actions",
             ),
@@ -974,10 +971,8 @@ def setup_ui_routes(app) -> None:
             from celerp.gateway.state import get_session_token
             session_token = get_session_token()
             result = await api.ai_quota_status(token, session_token)
-            # Compute the top-up destination server-side through the commercial
-            # policy so the client never builds a direct checkout URL itself.
             if isinstance(result, dict):
-                result = {**result, "topup_url": topup_url(), "paid": result.get("tier") in PAID_TIERS}
+                result = {**result, "paid": result.get("tier") in PAID_TIERS}
             return JSONResponse(result)
         except Exception:
             return JSONResponse({"unknown": True})
@@ -1050,8 +1045,7 @@ def _quota_section(status: dict | None) -> FT:
                 else (t("ai.resets_on", date=resets_at) if resets_at else ""),
                 cls="ai-settings__reset-date",
             ),
-            *([A(t("msg.buy_more_credits"), href=safe_url(topup_url()), target="_blank",
-                 cls="ai-settings__buy-link")] if status.get("tier") in PAID_TIERS else []),
+            *([_buy_link("topup", "ai", "msg.buy_more_credits", None, cls="ai-settings__buy-link")] if status.get("tier") in PAID_TIERS else []),
             cls="ai-settings__quota-footer",
         ),
         cls="ai-settings__quota",
@@ -2242,8 +2236,8 @@ def _chat_view(
         Div(
             Div(
                 Span(badge, id="ai-quota-display", cls="ai-quota"),
-                *([A(t("msg.buy_more_credits", lang), id="ai-topup-link", href="#",
-                     target="_blank", cls="ai-topup-link", style="display:none;")] if paid else []),
+                *([_buy_link("topup", "ai", "msg.buy_more_credits", lang, id="ai-topup-link",
+                             cls="ai-topup-link", style="display:none;")] if paid else []),
                 cls="ai-chat__header",
             ),
             # Messages + empty state
@@ -2703,8 +2697,7 @@ function _celerpAiUploadFormData(formData, fileNames, receiptEligible) {
         if (remaining < 10) {
             badge.classList.add('ai-quota--low');
         }
-        if (remaining < 20 && link && data.topup_url) {
-            celerpSetUrl(link, 'href', data.topup_url);
+        if (remaining < 20 && link) {
             link.style.display = 'inline';
         }
     })

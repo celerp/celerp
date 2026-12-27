@@ -1478,7 +1478,7 @@ ipcMain.on("quit-app", () => app.quit());
 
 // open-external: window.celerp.openExternal() opens a web address in the system
 // browser (Google sign-in refuses to run inside an app window). Same rule as the
-// window's own links: any other scheme is dropped.
+// window's own links: an email link opens the mail app and any other scheme is dropped.
 ipcMain.handle("open-external", (_event, url) => {
   if (classifyNavigation(url, uiPort, formerUiPorts) === "external") return shell.openExternal(url);
 });

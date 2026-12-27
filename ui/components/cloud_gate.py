@@ -59,15 +59,15 @@ def commercial_cta(
     intent: str,
     sku: str,
     direct_label: str,
-    lang: str,
+    lang: str | None,
 ) -> tuple[str, str]:
     """Resolve an authenticated commercial CTA to its (href, label) pair, keeping
     the visible label in lockstep with the destination so a partner-managed
     surface never reads as a direct Celerp price CTA.
 
     - celerp_direct: the in-app /commercial/checkout mint route (via
-      subscribe_url/topup_url, which already point there). A subscribe CTA keeps
-      the caller's ``direct_label``; a top-up uses the standard top-up label.
+      subscribe_url/topup_url, which already point there), with the caller's
+      ``direct_label``.
     - partner_managed: the partner support URL, then a mailto: to the support
       email, then the Enterprise route, labelled "Contact partner support" while
       a real partner destination exists and "Contact Celerp" on the Enterprise
@@ -90,7 +90,7 @@ def commercial_cta(
     mode = get_commercial_mode()
     if mode == "celerp_direct":
         if intent == "topup":
-            return topup_url(), t("ai.top_up_credits", lang)
+            return topup_url(), direct_label
         return subscribe_url(sku), direct_label
     if mode == "partner_managed":
         identity = get_partner_identity() or {}
