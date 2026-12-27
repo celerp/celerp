@@ -448,6 +448,44 @@ async def test_an_invoice_voided_there_is_not_taken_for_the_unsent_one(use_test_
     assert not (await _invoices(session, cid))["doc:native-9"].get(f"{service}_invoice_id")
 
 
+async def _pushed_by(what: str, cid: str, changed: bool) -> str:
+    """One platform record of each kind, in its first state or after a change there."""
+    from celerp_inventory.routes import ItemCreate
+
+    if what in ("quickbooks", "xero"):
+        paid = {"xero": {"Status": "PAID", "AmountDue": 0}, "quickbooks": {"Balance": 0}}[what]
+        return await getattr(u, f"upsert_invoice_from_{what}")(cid, _entered_there(what, **(paid if changed else {})))
+    if what == "shopify":
+        return await u.upsert_order_from_shopify(cid, {
+            "id": 31, "name": "#31", "financial_status": "paid" if changed else "pending", "currency": "USD",
+            "line_items": [{"title": "T", "quantity": 1, "price": "3.00"}], "total_price": "3.00"})
+    if what == "contact":
+        return await u.upsert_contact_from_quickbooks(cid, {"Id": "31", "DisplayName": "Bolt" if changed else "Acme"})
+    return await u.upsert_item(cid, ItemCreate(sku="S-31", name="Bolt" if changed else "Acme", sell_by="piece",
+                                               quantity=2 if changed else 5, sale_price=1.0,
+                                               idempotency_key="shopify:31"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("what, key, shown", [
+    ("quickbooks", "quickbooks:invoice:31", {"status": "open", "amount_outstanding": 120.0}),
+    ("xero", "xero:invoice:31", {"status": "open", "amount_outstanding": 120.0}),
+    ("shopify", "shopify:order:31", {"status": "open", "amount_outstanding": 3.0}),
+    ("contact", "quickbooks:customer:31", {"name": "Acme"}),
+    ("item", "shopify:31", {"name": "Acme", "quantity": 5}),
+])
+async def test_a_change_taken_back_on_the_platform_is_taken_back_here(use_test_session, what, key, shown):
+    """A payment reversed there leaves the invoice owed here again; each state is written once."""
+    session = use_test_session
+    cid = await _seed_company(session, f"BackAgain{what}")
+    outcomes = []
+    for changed in (False, True, True, False, False, True, False):
+        outcomes.append(await _pushed_by(what, str(cid), changed))
+        state = await _state(session, cid, key)
+        assert ({k: state.get(k) for k in shown} == shown) is not changed
+    assert outcomes == ["created", "updated", "noop", "updated", "noop", "updated", "updated"]
+
+
 @pytest.mark.asyncio
 async def test_duplicate_docnumber_does_not_collapse(use_test_session):
     """Two DIFFERENT invoices that share a DocNumber (QB allows it) must stay two
