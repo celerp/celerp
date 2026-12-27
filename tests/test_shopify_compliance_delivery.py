@@ -111,6 +111,15 @@ async def _export(owner, link: str) -> str:
     return r.text
 
 
+async def _record_shopify_store(cid: str, store: str) -> None:
+    """Record the store the company's connection syncs with, as its first sync does."""
+    from celerp.connectors.ownership import _record_store
+    from celerp.db import get_session_ctx
+    async with get_session_ctx() as session:
+        await _record_store(session, cid, "shopify", store)
+        await session.commit()
+
+
 async def _shopify_link(engine, cid: str) -> list:
     from celerp.models.connector_config import ConnectorConfig
     async with engine.connect() as conn:
@@ -471,6 +480,54 @@ async def test_email_only_redact_erases_only_requesting_store_contacts(store_own
     assert not gone.get("email") and "Ada" not in str(gone.get("name"))
     [kept] = await _held(real_engine, other)
     assert kept.get("email") == "ada@example.com" and kept.get("name") == "Ada Buyer"
+
+
+async def _export_of(owner, customer: str) -> str:
+    """The privacy export asked for one customer, as the API serves it to the owner."""
+    from urllib.parse import urlencode
+
+    from celerp.connectors.shopify_compliance import EXPORT_PAGE
+    return await _export(owner, f"{EXPORT_PAGE}?{urlencode({'customer': customer})}")
+
+
+@pytest.mark.parametrize("named", ["7001", "ada@example.com", " ADA@Example.com "])
+@pytest.mark.parametrize("recorded", [SHOP, None])
+async def test_a_privacy_export_names_a_customer_by_id_or_email(store_owner, named, recorded):
+    """The export finds a customer by Shopify id or by email in any letter case, and gives
+    no other customer's data, also when the company records no store."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+    if recorded:
+        await _record_shopify_store(store_owner.cid, recorded)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "id": 7002, "first_name": "Bea",
+                                                        "email": "bea@example.com"}, store=SHOP)
+    exported = await _export_of(store_owner, named)
+    assert "Ada Buyer" in exported and "Bea" not in exported
+
+
+@pytest.mark.parametrize("recorded, given", [(SHOP, "Ada"), ("other-store.myshopify.com", "Bea"), (None, None)])
+async def test_a_privacy_export_by_email_gives_only_this_stores_customer(store_owner, real_engine, recorded, given):
+    """An email two stores' customers share names the customer of the company's own store, and
+    no one when the company records no store to tell them apart. Another company's customer
+    with that email is never in it."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+    from company_backup_support import owner
+
+    await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+    if recorded:
+        await _record_shopify_store(store_owner.cid, recorded)
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    await upsert_contact_from_shopify(store_owner.cid, {**CUSTOMER, "id": 7101, "first_name": "Bea"},
+                                      store="other-store.myshopify.com")
+    user = await owner(real_engine, email="other-company@example.com", name="Other")
+    other = str(await company(real_engine, user, "Other Company Trading", "other-company-marker"))
+    await upsert_contact_from_shopify(other, {**CUSTOMER, "id": 7201, "first_name": "Cleo"}, store=SHOP)
+
+    exported = await _export_of(store_owner, "ada@example.com")
+    assert [name for name in ("Ada", "Bea", "Cleo") if f"{name} Buyer" in exported] == ([given] if given else [])
+
 
 # What the customer gave, in every form the import and its later update stored it.
 ERASED_VALUES = ("Ada Buyer", "ada@example.com", "+15550100", "+15550111", "Springfield", "United States")

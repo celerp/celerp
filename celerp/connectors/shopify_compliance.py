@@ -55,6 +55,19 @@ async def _holding(named) -> dict[str, list[str]]:
     return {cid: sorted(ids) for cid, ids in sorted(held.items())}
 
 
+def _store():
+    """The store a contact was imported from, in shop_key form."""
+    from celerp.models.projections import Projection
+    return Projection.state[("attributes", SHOPIFY_STORE)].as_string()
+
+
+def _imported_with_email(email: str):
+    """The contacts imported for a Shopify customer with this email, in any letter case."""
+    from celerp.models.projections import Projection
+    return sa.and_(_import_key().startswith(customer_key(""), autoescape=True),
+                   sa.func.lower(Projection.state["email"].as_string()) == email.strip().lower())
+
+
 async def _holding_companies(customer: dict, shop: str, orders=()) -> dict[str, list[str]]:
     """By company, the Shopify ids of the customers a request names that the company holds a
     contact imported for (_holding): the request's customer id (unique across stores), or when
@@ -71,10 +84,7 @@ async def _holding_companies(customer: dict, shop: str, orders=()) -> dict[str, 
     if customer.get("id") is not None:
         held = await _holding(key == customer_key(customer["id"]))
     elif str(customer.get("email") or "").strip():
-        held = await _holding(sa.and_(
-            key.startswith(customer_key(""), autoescape=True),
-            Projection.state[("attributes", SHOPIFY_STORE)].as_string() == shop_key(shop),
-            sa.func.lower(Projection.state["email"].as_string()) == customer["email"].strip().lower()))
+        held = await _holding(sa.and_(_imported_with_email(customer["email"]), _store() == shop_key(shop)))
     if orders:
         async with SessionLocal() as session:
             for cid in (await session.scalars(sa.select(Projection.company_id).distinct().where(
@@ -169,16 +179,37 @@ def _fields(state: dict, prefix: str = ""):
             yield f"{prefix}{name}", json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value
 
 
+async def _customers_with_email(company_id: str, email: str) -> list[str]:
+    """The Shopify ids of the customers with this email the company imported from its own
+    store: the one recorded for its connection, kept after a disconnect. A company with none
+    recorded has the store its matching contacts name, when they all name the same one."""
+    from celerp.db import SessionLocal
+    from celerp.importers.schema import CIFEntityType
+    from celerp.models.connector_source import ConnectorSource
+    from celerp.models.projections import Projection
+    cid = uuid.UUID(str(company_id))
+    named = sa.and_(Projection.company_id == cid, _imported_with_email(email))
+    async with SessionLocal() as session:
+        source = await session.get(ConnectorSource, (str(cid), SHOPIFY))
+        stores = [shop_key(source.store_handle)] if source is not None else list((await session.scalars(
+            sa.select(_store()).distinct().where(Projection.entity_type == CIFEntityType.CONTACT.value, named))).all())
+    if len(stores) != 1 or not stores[0]:
+        return []
+    return (await _holding(sa.and_(named, _store() == stores[0]))).get(str(cid), [])
+
+
 async def customer_export(company_id: str, customers: list[str], orders: list[str]) -> list[dict]:
-    """What the company holds for the Shopify customers a data request names, one row per
-    field of each record: every contact they were imported as (upsert.shopify_customer_contacts,
-    so only while Contacts runs) and every imported order the request names."""
+    """What the company holds for the Shopify customers a data request names, each by Shopify
+    id or by email (_customers_with_email), one row per field of each record: every contact
+    they were imported as (upsert.shopify_customer_contacts, so only while Contacts runs) and
+    every imported order the request names."""
     from celerp.db import SessionLocal
     from celerp.models.projections import Projection
     from ui.components.operation_key import FIELD
     held: dict[str, dict] = {}
     for customer in customers:
-        held.update(await upsert.shopify_customer_contacts(company_id, customer))
+        for customer_id in await _customers_with_email(company_id, customer) if "@" in customer else [customer]:
+            held.update(await upsert.shopify_customer_contacts(company_id, customer_id))
     async with SessionLocal() as session:
         held.update((await session.execute(sa.select(Projection.entity_id, Projection.state).where(
             Projection.company_id == uuid.UUID(str(company_id)),
