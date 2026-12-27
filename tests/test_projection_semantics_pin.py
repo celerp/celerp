@@ -360,7 +360,7 @@ PINNED = {
     "celerp/services/reconciled_marks.py": "bb572ef1bc00001f",
     "celerp/services/record_quantities.py": "9f30d2e9916b5854",
     "celerp/services/relay_share.py": "ac5daf2822b82265",
-    "celerp/services/reorder.py": "887ddbe0c48b683b",
+    "celerp/services/reorder.py": "92c1534eb508938c",
     "celerp/services/runtime_state.py": "e94842735b63c511",
     "celerp/services/session_tracker.py": "de3c0496eb1c11a6",
     "celerp/services/shipping.py": "0300d2376f6c751a",

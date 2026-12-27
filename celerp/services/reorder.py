@@ -22,13 +22,14 @@ import math
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import doc_value, is_overdue_document, outstanding_balance
-from celerp.services.money import money_display, money_text, to_float
+from celerp.services.money import money_display, money_text, to_decimal, to_float
 
 log = logging.getLogger(__name__)
 
@@ -104,22 +105,18 @@ async def suggest_reorder(
         )
     )).all()
 
-    qty_out = 0.0
+    # Added and multiplied exactly, so a total of whole units is never rounded one unit up.
+    qty_out = Decimal(0)
     for event_type, data in rows:
         key, sign = _OUTBOUND_QTY_KEYS[event_type]
-        try:
-            moved_qty = float((data or {}).get(key, 0) or 0)
-            qty_out += sign * moved_qty
-        except (TypeError, ValueError):
-            continue
+        qty_out += sign * (to_decimal((data or {}).get(key), tolerant=True) or 0)
 
     if qty_out <= 0:
         return {"reorder_point": None, "reorder_qty": None}
 
-    avg_daily_out = qty_out / _VELOCITY_WINDOW_DAYS
     return {
-        "reorder_point": int(math.ceil(avg_daily_out * _LEAD_DAYS)) + _SAFETY,
-        "reorder_qty": int(math.ceil(avg_daily_out * _REVIEW_DAYS)),
+        "reorder_point": math.ceil(qty_out * _LEAD_DAYS / _VELOCITY_WINDOW_DAYS) + _SAFETY,
+        "reorder_qty": math.ceil(qty_out * _REVIEW_DAYS / _VELOCITY_WINDOW_DAYS),
     }
 
 
