@@ -1327,15 +1327,14 @@ async def query_items(
     # the document that sold it (status_doc_id). A realized sale price is not a cost, so
     # (like the memo value below) it is not gated by view_inventory_costs. Computed here
     # over the loaded rows; attached to the result dicts after visibility rebuild.
-    sold_scoped = can_see_docs and "sold" in (status_set or {str(f.status).lower()} if f.status else set())
+    sold_view = "sold" in (status_set or {str(f.status).lower()} if f.status else set())
+    sold_states = {r.entity_id: r.state for r in rows
+                   if sold_view and str((r.state or {}).get("status") or "").lower() == "sold"}
+    sold_scoped = can_see_docs and sold_view
     sold_price: dict[str, float | None] = {}
     if sold_scoped:
         from celerp.services.holdings import sold_prices
-        sold_rows = [r for r in rows if str((r.state or {}).get("status") or "").lower() == "sold"]
-        sold_doc_ids = {
-            str((r.state or {}).get("status_doc_id"))
-            for r in sold_rows if (r.state or {}).get("status_doc_id")
-        }
+        sold_doc_ids = {str(state["status_doc_id"]) for state in sold_states.values() if state.get("status_doc_id")}
         if sold_doc_ids:
             sold_docs = (
                 await session.execute(
@@ -1347,7 +1346,7 @@ async def query_items(
                 )
             ).scalars().all()
             sold_price = sold_prices(
-                [(r.entity_id, r.state) for r in sold_rows],
+                sold_states.items(),
                 [(d.entity_id, d.state) for d in sold_docs],
                 base_currency,
             )
@@ -1386,6 +1385,25 @@ async def query_items(
     # mirroring the detail endpoint, so a category-scoped restriction is honored and a
     # null/unresolved category falls back to the base item schema.
     result, item_field_sets = await strip_field_visibility(session, company_id, role, result)
+
+    # A sold row stands for the units still sold, in every role's view and before any search
+    # reads it: what a customer returned is off its quantity, and its cost is what the sale
+    # booked less what the returns booked back. Only a field the role may see is changed.
+    sold_ids = sorted(r["id"] for r in result if r["id"] in sold_states)
+    if sold_ids:
+        from celerp.services.fulfill import returned_from, sale_relieved
+        came_back = {lot: back for lot, back in (await returned_from(session, company_id, sold_ids)).items() if back[0]}
+        relieved = await sale_relieved(
+            session, company_id, {lot: sold_states[lot] for lot in came_back}, base_currency,
+        ) if came_back and can_see_costs else {}
+        for r in result:
+            if r["id"] not in came_back:
+                continue
+            units, booked = came_back[r["id"]]
+            if r.get("quantity") is not None:
+                r["quantity"] = to_float(to_decimal(r["quantity"]) - units)
+            if r["id"] in relieved and (r.get("cost_total") is not None or r.get("cost_price") is not None):
+                r["cost_total"] = to_float(relieved[r["id"]] - booked)
 
     # category / inventory_type / location_id are schema fields a role may be denied, so
     # they filter over the visibility-stripped dicts: a denied role sees the key absent
@@ -1497,17 +1515,8 @@ async def query_items(
 
     # Attach the realized sale price to each sold row (not a cost, so not cost-gated).
     sold_result = [r for r in result if str(r.get("status") or "").lower() == "sold"] if sold_scoped else []
-    # A sold row stands for the units still sold: what a customer returned is off its
-    # quantity and, in proportion, off its cost, so the totals below read net of returns.
-    from celerp.services.fulfill import returned_from
-    came_back = await returned_from(session, company_id, sorted(r["id"] for r in sold_result)) if sold_result else {}
     for r in sold_result:
         r["sold_price"] = sold_price.get(r.get("id"))
-        back, sent = came_back.get(r["id"], (Decimal(0),))[0], to_decimal(r.get("quantity"), tolerant=True)
-        if back and sent:
-            r["quantity"] = to_float(sent - back)
-            if r.get("cost_total") is not None:
-                r["cost_total"] = to_float(round_basis(to_decimal(r["cost_total"]) * (sent - back) / sent))
 
     # Totals of the final filtered set, so they describe exactly the rows `total` counts,
     # on every page and for any combination of filters.
