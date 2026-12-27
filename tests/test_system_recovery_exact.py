@@ -1040,6 +1040,37 @@ async def test_a_backup_without_its_s3_attachments_is_downloaded_and_says_so(
     assert await attachments.read_company_file(cid, restored["older"], 100) == b"OLDER-BYTES"
 
 
+@pytest.mark.parametrize("in_s3", [True, False])
+async def test_a_backup_of_an_earlier_version_says_when_its_s3_attachments_are_missing(
+        tmp_path, monkeypatch, code_config, real_engine, in_s3):
+    """An earlier version left the attachments in S3 storage out of its backups without a word.
+    The restore completes and says so, when the restored records lead to such files."""
+    from sqlalchemy import text
+
+    from celerp.services import attachments, backup_export, backup_import
+    _set_enabled(["celerp-inventory"])
+    rec = _Recovery(tmp_path, monkeypatch, real_database=True)
+    cid, settings, _ = await _s3_company(rec, monkeypatch, real_engine)
+    if not in_s3:
+        del settings["logo"]
+        async with real_engine.begin() as conn:
+            await conn.execute(text("UPDATE companies SET settings = CAST(:s AS json)"), {"s": json.dumps(settings)})
+    monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
+
+    def _build_as_before(dump, roots, meta, _build=backup_export._build_archive):
+        return _build(dump, roots, {k: v for k, v in meta.items() if not k.startswith("cloud_attachments")})
+
+    monkeypatch.setattr(backup_export, "_build_archive", _build_as_before)
+    source = await backup_export.export_full()
+    try:
+        result = await backup_import.run_recovery(source)
+    finally:
+        source.unlink(missing_ok=True)
+    assert result.ok is True, result.error
+    assert result.warnings == ([t("backup.s3_attachments_missing", "en")] if in_s3 else [])
+    assert await attachments.read_company_file(cid, (await _restored_settings(real_engine))["older"], 100) == b"OLDER-BYTES"
+
+
 async def _recovery_of_a_real_dump(tmp_path, monkeypatch, real_engine, history: str | None):
     """System Recovery of a real dump taken while the database's migration history is
     `history` (None: no history, as a database built without migrations has), before a
