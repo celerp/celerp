@@ -787,7 +787,7 @@ def setup_routes(app):
             _secondary_kpi_grid(cfg, values, role=role, settings=settings),
             _charts_section(cfg, valuation, ar_aging,
                             kpis_data.get("sales", {}).get("revenue_trend", []), currency,
-                            category_names),
+                            category_names, kpis_data.get("sales", {}).get("revenue_without_rate", 0)),
             _activity_feed(activities, category_names, can_open(company, "celerp-docs")) if cfg.get("show_activity") else "",
             _quick_links(cfg),
             title=f"{t('nav.dashboard')} - {company.get('name', '')}",
@@ -1230,7 +1230,7 @@ def _chart_empty(title_key: str, sub_key: str, icon: str) -> FT:
 
 def _charts_section(cfg: dict, valuation: dict, ar_aging: dict | None,
                     revenue_trend: list | None = None, currency: str | None = None,
-                    category_names: dict | None = None) -> FT:
+                    category_names: dict | None = None, revenue_without_rate: int = 0) -> FT:
     import json
     show_charts = cfg.get("charts", [])
 
@@ -1266,6 +1266,8 @@ def _charts_section(cfg: dict, valuation: dict, ar_aging: dict | None,
         H3(t("page.revenue_last_6_months"), cls="chart-title"),
         Div(Canvas(id="chart-revenue-trend"), cls="chart-line-wrap") if rev_has_data
         else _chart_empty("page.no_revenue_title", "page.no_revenue_sub", "line"),
+        Div(t("chip.not_in_totals", n=revenue_without_rate), cls="doc-summary-item doc-summary-alert")
+        if revenue_without_rate else "",
         cls="chart-card chart-card--wide",
     )
 

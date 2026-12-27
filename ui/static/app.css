@@ -1676,7 +1676,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .list-page .page-title { font-size: 22px; }
 .list-page .page-subtitle { font-size: 13px; color: var(--c-text2); }
 .list-page .doc-summary-item + .doc-summary-item::before { content: "\00b7"; margin: 0 8px; }
-.list-page .doc-summary-alert { color: var(--c-red); }
+.doc-summary-alert { color: var(--c-red); }
 
 /* ─── Empty state CTA ─────────────────────────────────────────────────── */
 .empty-state-cta {

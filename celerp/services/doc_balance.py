@@ -133,16 +133,27 @@ def credited_amount(state: dict) -> Decimal:
     return to_decimal(state.get("credited", 0) or 0) if state.get("doc_type") in CREDITED_DOC_TYPES else Decimal(0)
 
 
+def payment_status(state: dict, paid: Decimal, outstanding: Decimal) -> str:
+    """Paid once nothing is owed; partial while a payment or an issued credit note
+    (``credited``) has settled part of it; otherwise final."""
+    if outstanding == 0:
+        return "paid"
+    return "partial" if paid > 0 or credited_amount(state) > 0 else "final"
+
+
 _CREDIT_MEMO_STATUSES = {"final": "open", "partial": "partly_applied"}
 
 
 def credit_memo_status(doc: dict) -> str:
     """The status a credit memo or vendor credit memo reads as: how much of its credit was used,
     not what was paid. A settled one is refunded when all its credit went back as money, applied
-    when any of it settled a document."""
+    when any of it settled a document. Emailing an issued one says nothing about its credit, so
+    it reads as its balance stands."""
     status = doc.get("status") or ""
     if doc.get("doc_type") not in NOTE_TYPES:
         return status
+    if status == "sent" and not sent_unissued(doc) and (balance := outstanding_balance(doc)) is not None:
+        status = payment_status(doc, to_decimal(doc.get("amount_paid") or 0), balance)
     if status != "paid":
         return _CREDIT_MEMO_STATUSES.get(status, status)
     applied = credited_amount(doc) > 0 or any(

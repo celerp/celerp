@@ -12,15 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.db import get_session
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
+from celerp.services.auto_je import IMPORTED_ISSUE_STATUSES
 from celerp.services.lot_origin import RETIRED, booked_value, held_value
 from celerp.services.business_time import business_today
 from celerp.services.holdings import memo_holdings
 from celerp.services.ledger_display import shown_in_history
-from celerp.services.doc_balance import CREDITED_DOC_TYPES, is_awaiting_payment, is_overdue_document, outstanding_balance
+from celerp.services.doc_balance import CREDITED_DOC_TYPES, is_awaiting_payment, is_overdue_document, outstanding_balance, sent_unissued
 from celerp.services.auth import get_current_company_id, get_current_user, get_current_role
 from celerp.services.permissions import get_current_company_settings
 from celerp.services.reorder import is_below_reorder
-from celerp.services.money import books_currency, money_net, money_text, money_total
+from celerp.services.money import books_currency, doc_rate, money_net, money_text, money_total, to_base
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -75,20 +76,30 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
                     if d.state.get("doc_type") == "memo" and str(d.state.get("status") or "").lower() not in ("draft", "void")]
     on_memo = memo_holdings([(i.entity_id, i.state) for i in items], issued_memos, books)
 
-    # Revenue: issued invoices less issued credit memos, by month / year of issue_date or finalized_at
+    # Revenue: issued invoices less issued credit memos, each in the books' currency at its own
+    # rate, by month / year of issue_date or finalized_at
     def _doc_month(d: "Projection") -> str:
         ts = d.state.get("issue_date") or d.state.get("finalized_at") or ""
         return str(ts)[:7]
 
-    _REVENUE_STATUSES = {"paid", "partial", "final", "awaiting_payment"}
-    revenue_docs = [d for d in docs if d.state.get("doc_type") in CREDITED_DOC_TYPES and d.state.get("status") in _REVENUE_STATUSES]
+    revenue_docs = [d for d in docs if d.state.get("doc_type") in CREDITED_DOC_TYPES
+                    and d.state.get("status") in IMPORTED_ISSUE_STATUSES[d.state["doc_type"]] and not sent_unissued(d.state)]
 
     def _revenue(d: "Projection"):
-        total = d.state.get("total")
+        """None for a document whose rate is unknown or invalid: never added as the books' currency."""
+        try:
+            rate = doc_rate(d.state, books)
+        except ValueError:
+            rate = None
+        if rate is None:
+            return None
+        total = to_base(d.state.get("total"), rate, books)
         return money_net(0, total) if d.state["doc_type"] == "credit_note" else total
 
-    revenue_mtd = money_text(money_total((_revenue(d) for d in revenue_docs if _doc_month(d) == month_prefix)), books)
-    revenue_ytd = money_text(money_total((_revenue(d) for d in revenue_docs if _doc_month(d).startswith(year_prefix))), books)
+    dated_revenue = [(_doc_month(d), _revenue(d)) for d in revenue_docs]
+    revenue = [(month, amount) for month, amount in dated_revenue if amount is not None]
+    revenue_mtd = money_text(money_total(amount for month, amount in revenue if month == month_prefix), books)
+    revenue_ytd = money_text(money_total(amount for month, amount in revenue if month.startswith(year_prefix)), books)
 
     # Revenue trend: invoiced revenue per month for the last 6 months (oldest -> current),
     # for the dashboard line chart. Months with no sales show as 0 so the axis stays continuous.
@@ -101,10 +112,12 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
 
     trend_months = [_month_minus(n) for n in range(5, -1, -1)]
     rev_by_month: dict[str, list] = {}
-    for d in revenue_docs:
-        mk = _doc_month(d)
-        rev_by_month.setdefault(mk, []).append(_revenue(d))
+    for mk, amount in revenue:
+        rev_by_month.setdefault(mk, []).append(amount)
     revenue_trend = [{"month": mk, "total": money_text(money_total(rev_by_month.get(mk, ())), books)} for mk in trend_months]
+    # Documents of the months shown that no revenue figure holds, for want of a rate.
+    revenue_without_rate = sum(1 for month, amount in dated_revenue if amount is None
+                               and (month in trend_months or month.startswith(year_prefix)))
 
     return {
         "inventory": {
@@ -122,6 +135,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "revenue_mtd": revenue_mtd,
             "revenue_ytd": revenue_ytd,
             "revenue_trend": revenue_trend,
+            "revenue_without_rate": revenue_without_rate,
             "invoices_outstanding": len(ar_docs),
             "invoices_overdue": len(overdue_docs),
             "ar_outstanding": ar_outstanding,

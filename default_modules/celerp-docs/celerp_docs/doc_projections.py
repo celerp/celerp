@@ -6,7 +6,7 @@ from __future__ import annotations
 from copy import deepcopy
 from decimal import Decimal
 
-from celerp.services.doc_balance import CREDITED_DOC_TYPES, amount_due, credited_amount, payment_balances
+from celerp.services.doc_balance import CREDITED_DOC_TYPES, amount_due, credited_amount, payment_balances, payment_status
 from celerp.services.document_lines import received_line_index
 from celerp.services.money import discount_from_inputs, document_line_amount, held, money_net, money_total, round_money, to_decimal, to_float, to_stored_float
 from celerp_docs.doc_constants import LEGACY_CONTACT_FIELDS
@@ -139,14 +139,6 @@ def _copy_issue_snapshot(current: dict, data: dict) -> None:
 def _left_of(payment: dict) -> Decimal:
     """What a payment still holds of amount_paid: its amount less what was refunded of it."""
     return money_net(payment.get("amount"), payment.get("refunded"))
-
-
-def payment_status(state: dict, paid: Decimal, outstanding: Decimal) -> str:
-    """Paid once nothing is owed; partial while a payment or an issued credit note
-    (``credited``) has settled part of it; otherwise final."""
-    if outstanding == 0:
-        return "paid"
-    return "partial" if paid > 0 or credited_amount(state) > 0 else "final"
 
 
 def _receipt_status(current: dict) -> str:

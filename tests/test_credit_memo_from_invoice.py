@@ -83,3 +83,74 @@ async def test_a_credit_memo_starts_at_the_total_of_its_invoice(client, session,
     assert (note.state["status"], note.state["total"], note.state["tax"]) == ("draft", total, issued["tax"])
     await _issue(client, auth, note.entity_id)
     assert (await _doc(client, auth, inv))["amount_outstanding"] == 0.0
+
+
+async def _sales(client, auth) -> tuple[float, float, float]:
+    r = await client.get("/dashboard/kpis", headers=auth["headers"])
+    assert r.status_code == 200, r.text
+    sales = r.json()["sales"]
+    return float(sales["revenue_mtd"]), float(sales["revenue_ytd"]), float(sales["revenue_trend"][-1]["total"])
+
+
+async def _credit(client, auth, inv: str, amount: float, **fields) -> str:
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "credit_note", "original_doc_id": inv, "total": amount,
+        "line_items": [{**_LINE, "unit_price": amount, "line_total": amount}], **fields})
+    assert r.status_code == 200, r.text
+    await _issue(client, auth, r.json()["id"])
+    return r.json()["id"]
+
+
+async def test_sending_issued_documents_preserves_revenue_and_credit_state(client, session, auth):
+    """Sending an issued invoice or credit memo changes neither the revenue nor how the memo's
+    credit reads; a pro forma sent before it is issued is no revenue."""
+    from ui.components.table import doc_status_shown
+
+    async def send(doc: str) -> dict:
+        assert (await client.post(f"/docs/{doc}/send", headers=auth["headers"], json={})).status_code == 200
+        return await _doc(client, auth, doc)
+
+    inv = await _draft(client, auth)
+    await send(inv)
+    assert await _sales(client, auth) == (0.0, 0.0, 0.0)
+    await _issue(client, auth, inv)
+    await send(inv)
+    assert await _sales(client, auth) == (100.0, 100.0, 100.0)
+    paid = await client.post(f"/docs/{inv}/payment", headers=auth["headers"], json={
+        "amount": 100.0, "payment_date": "2026-10-09", "bank_account": "1111"})
+    assert paid.status_code == 200, paid.text
+    memo = await _credit(client, auth, inv, 30.0)
+    assert await _sales(client, auth) == (70.0, 70.0, 70.0)
+    assert doc_status_shown(await _doc(client, auth, memo)) == "open"
+    assert doc_status_shown(await send(memo)) == "open"
+    assert await _sales(client, auth) == (70.0, 70.0, 70.0)
+    refund = await client.post(f"/docs/{memo}/cn-refund", headers=auth["headers"], json={
+        "amount": 30.0, "date": "2026-10-09", "bank_account": "1111"})
+    assert refund.status_code == 200, refund.text
+    assert doc_status_shown(await send(memo)) == "refunded"
+
+
+async def test_dashboard_revenue_converts_invoice_and_credit_at_document_rates(client, session, auth):
+    """An invoice of EUR 100 and its credit memo of EUR 30, both at 1.20, are revenue of USD 84."""
+    inv = await _draft(client, auth, currency="EUR", conversion_rate=1.2)
+    await _issue(client, auth, inv)
+    await _credit(client, auth, inv, 30.0, currency="EUR", conversion_rate=1.2)
+    assert await _sales(client, auth) == (84.0, 84.0, 84.0)
+
+
+async def test_a_document_with_no_rate_is_left_out_of_revenue_and_the_dashboard_says_so(client, session, auth):
+    """A foreign invoice whose rate is not known is never added as company currency: revenue
+    leaves it out and the dashboard counts it."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    await _issue(client, auth, await _draft(client, auth))
+    inv = await _draft(client, auth, currency="EUR", conversion_rate=1.2)
+    await _issue(client, auth, inv)
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": inv})
+    row.state = {k: v for k, v in row.state.items() if k != "conversion_rate"}
+    flag_modified(row, "state")
+    await session.commit()
+    assert await _sales(client, auth) == (100.0, 100.0, 100.0)
+    async with _browser(_token(auth)) as ui:
+        page = (await ui.get("/dashboard")).text
+    assert "1 not in the totals (no exchange rate or amount)" in page
