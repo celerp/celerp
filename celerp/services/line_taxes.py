@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from celerp.localization.taxcodes import LineTaxSnapshot, combined_fraction
 from celerp.services.money import Booked, booked_shares, document_line_amount, money_total, round_money, to_decimal
-from celerp.tax_regimes import tax_entries
+from celerp.tax_regimes import rate_tax, tax_entries
 
 
 def tax_definition(entry) -> LineTaxSnapshot | None:
@@ -73,6 +73,20 @@ def _line_fraction(line) -> Decimal:
     """What a line's own tax adds to a net of 1 (line_tax_definition)."""
     entries, rate = line_tax_definition(line) if isinstance(line, dict) else ([], to_decimal(0))
     return _fraction(entries) + rate / 100
+
+
+def bare_rate_taxes(doc: dict, currency: str) -> list[Decimal]:
+    """The tax each line of a document is charged from a bare rate (line_tax_definition), on its
+    amount less its share of the header discount; 0 on a line with other taxes or none."""
+    lines = doc.get("line_items") or []
+    rates = [line_tax_definition(line)[1] if isinstance(line, dict) else to_decimal(0) for line in lines]
+    if not any(rates):
+        return rates
+    inclusive = bool(doc.get("prices_include_tax"))
+    bases = discounted_line_amounts(lines, doc.get("discount_amount") or 0, currency)
+    if inclusive:
+        bases = amounts_holding_line_tax(lines, bases, tax_entries(doc.get("doc_taxes")))
+    return [rate_tax(base, rate, currency, inclusive) if rate else rate for base, rate in zip(bases, rates)]
 
 
 def amounts_before_line_tax(lines: list, amounts: list[Decimal], doc_taxes: list) -> list[Decimal]:

@@ -264,6 +264,46 @@ async def test_return_beyond_owed_splits_owed_and_credit(client, session, auth):
     assert await _aged(client, auth) == -30.0
 
 
+@pytest.mark.parametrize("prices, inclusive, discount, charged, sent_back", [
+    # 100 at 20% beside 100 with no tax.
+    ((10.0, 10.0), False, 0.0, (220.0, 20.0), {0: (60.0, 10.0), 1: (100.0, 0.0)}),
+    # The same figures in prices holding their tax: 120 is 100 and 20.
+    ((12.0, 10.0), True, 0.0, (220.0, 20.0), {0: (60.0, 10.0), 1: (100.0, 0.0)}),
+    # 20 off 200 leaves 90 at 20%, tax 18, beside 90 with no tax.
+    ((10.0, 10.0), False, 20.0, (198.0, 18.0), {0: (54.0, 9.0), 1: (90.0, 0.0)}),
+], ids=["tax on top", "tax in the prices", "discount"])
+async def test_goods_taxed_by_a_bare_rate_go_back_with_their_own_tax(
+        client, session, auth, prices, inclusive, discount, charged, sent_back):
+    """A line whose tax is only a rate keeps that tax: half its goods sent back credit half of it,
+    and the untaxed line's goods credit no tax."""
+    total, tax = charged
+    lines = [{"sku": f"RTN-{uuid.uuid4().hex[:6]}", "name": "Beads", "quantity": 10, "unit_price": price}
+             for price in prices]
+    lines[0]["tax_rate"] = 20
+    doc = await _doc(client, auth, "bill", lines, prices_include_tax=inclusive, discount_amount=discount,
+                     discount=discount, discount_type="flat")
+    await _finalize(client, auth, doc)
+    bill = await _state(session, auth, doc)
+    assert (bill["total"], bill["tax"]) == charged
+    r = await _receive(client, auth, doc, *({"po_line_index": n, "sku": line["sku"], "name": "Beads", "quantity_received": 10}
+                                            for n, line in enumerate(lines)))
+    assert r.status_code == 200, r.text
+    parcels = (await _state(session, auth, doc))["received_item_ids"]
+    await _pay(client, auth, doc, total)
+    held = await _role(session, auth, "tax_input")
+    assert await _account_net(session, auth["company_id"], held) == tax
+
+    credited = back = 0.0
+    for n, qty in ((0, 5), (1, 10)):
+        r = await _return(client, auth, doc, parcels[n], qty)
+        assert r.status_code == 200, r.text
+        credited, back = credited + sent_back[n][0], back + sent_back[n][1]
+        assert sum(note["total"] for note in await supplier_credits(session, auth, doc)) == credited
+        assert await _account_net(session, auth["company_id"], "2110") == credited
+        assert await _account_net(session, auth["company_id"], held) == tax - back
+    await assert_settled(client, session, auth)
+
+
 async def test_return_created_supplier_credit_posts_no_second_je(client, session, auth):
     """The return's own entry already moved accounts payable; the note it raises books nothing."""
     doc, _parcel = await paid_bill_returned(client, session, auth)

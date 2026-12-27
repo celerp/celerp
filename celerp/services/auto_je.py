@@ -75,7 +75,7 @@ from celerp.services.journal_accounts import (
 )
 from celerp.services.peer_lines import copy_posted_lines, leg_funds, posted_line_funds
 from celerp.services.line_measures import splitting_allowed
-from celerp.services.line_taxes import amounts_before_line_tax
+from celerp.services.line_taxes import amounts_before_line_tax, bare_rate_taxes
 from celerp.services.lot_origin import (
     booked_value, held_value, in_stock, is_stock_type, left_since_added, placed_automatically, recorded_not_placed,
     recorded_value, value_moved,
@@ -3529,6 +3529,13 @@ def bill_line_charges(doc: dict, kept: Callable[[dict], bool] | None = None) -> 
                 key = (t.get("code_id") or t.get("code"), to_decimal(t.get("rate") or 0))
                 by_tax[key] = money_total((by_tax.get(key, _Dec(0)), to_decimal(t.get("amount") or 0)))
         held.append(by_tax)
+    # A tax charged from a bare rate has no snapshot to read: it counts where the document's
+    # stated tax holds it, and is never in the part ``kept`` picks.
+    bare = bare_rate_taxes(doc, currency) if kept is None else []
+    if money_total(bare) <= tax - money_total(amount for by_tax in held for amount in by_tax.values()):
+        for by_tax, li, amount in zip(held, items, bare):
+            if amount:
+                by_tax[(None, to_decimal(li["tax_rate"]))] = amount
     for n, amount in enumerate(amounts):
         for key, tax_off in (held[n].items() if amount < 0 else ()):
             into = [m for m in range(len(items)) if gross[m] > 0 and held[m].get(key)]
