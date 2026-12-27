@@ -239,7 +239,7 @@ const {
 const { migrateArgs } = require("./migrate_cmd");
 const { compatibilityArgs, mayOpenData } = require("./compatibility");
 const { openData, reopenData } = require("./boot");
-const { writeConfig: writeLockedConfig } = require("./config-writer");
+const { writeConfig: writeLockedConfig, readRaw: readRawConfig } = require("./config-writer");
 const { serveUpdateState } = require("./update-state");
 const { translator } = require("./locale");
 const { startupDeelevation, relaunchThroughExplorer } = require("./deelevation");
@@ -903,23 +903,60 @@ function getOrCreateJwtSecret() {
   return secret;
 }
 
-/** Read persisted config (external DB, storage, feature flags). */
+const DEFAULT_CONFIG = {
+  db_mode: "local",
+  external_db_url: "",
+  storage_mode: "local",
+  storage_s3_endpoint: "",
+  storage_s3_bucket: "",
+  storage_s3_access_key: "",
+  storage_s3_secret_key: "",
+  feature_flags: { external_db: false, external_storage: false, grace_period_ends: null },
+};
+
+/**
+ * Read persisted config (external DB, storage, feature flags). Only a missing file is
+ * a fresh install; a file that cannot be read throws, since it may name another database.
+ */
 function readConfig() {
-  const defaults = {
-    db_mode: "local",
-    external_db_url: "",
-    storage_mode: "local",
-    storage_s3_endpoint: "",
-    storage_s3_bucket: "",
-    storage_s3_access_key: "",
-    storage_s3_secret_key: "",
-    feature_flags: { external_db: false, external_storage: false, grace_period_ends: null },
-  };
-  if (!fs.existsSync(CONFIG_PATH)) return defaults;
-  try {
-    return { ...defaults, ...JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8")) };
-  } catch {
-    return defaults;
+  return { ...DEFAULT_CONFIG, ...readRawConfig(CONFIG_PATH) };
+}
+
+/**
+ * readConfig at startup, asking the person what to do for as long as the file cannot be
+ * read. Continuing with this computer's data keeps the file under another name, so its
+ * choices can still be recovered. Returns null when they choose to quit.
+ */
+function readConfigOrAsk() {
+  for (;;) {
+    try {
+      return readConfig();
+    } catch (err) {
+      const choice = dialog.showMessageBoxSync({
+        type: "warning",
+        title: "Settings Could Not Be Read",
+        message: "Celerp could not read the settings that say where your data is kept.",
+        detail:
+          `${CONFIG_PATH}\n${err.message}\n\n` +
+          "If your data is on this computer, as it is unless you connected Celerp to another database " +
+          "or to online file storage, you can continue with it.\n\n" +
+          "If you did connect one, try again. If that does not help, quit and contact support: " +
+          "continuing would open the data on this computer instead. Nothing has been changed.",
+        buttons: ["Try again", "Continue with the data on this computer", "Quit"],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      if (choice === 2) return null;
+      if (choice === 1) {
+        try {
+          fs.renameSync(CONFIG_PATH, `${CONFIG_PATH}.unreadable-${Date.now()}`);
+        } catch (renameErr) {
+          // The file stays where it is, and the next start asks again.
+          console.error("[db-mode] could not set the config aside:", renameErr.message);
+        }
+        return { ...DEFAULT_CONFIG };
+      }
+    }
   }
 }
 
@@ -1650,7 +1687,11 @@ app.whenReady().then(async () => {
     }
 
     const dbPort = await getFreePort();
-    let cfg = readConfig();
+    let cfg = readConfigOrAsk();
+    if (!cfg) {
+      app.exit(0);
+      return;
+    }
     let dbConfig = resolveDatabaseConfig(dbPort, cfg);
     let storageDecision = storageModeDecision(cfg);
 
@@ -1670,7 +1711,11 @@ app.whenReady().then(async () => {
           // The refreshed flags were written to disk by the one Python writer;
           // re-read and recompute both decisions so the external resources open
           // with the renewed entitlement and nothing is persisted as local.
-          cfg = readConfig();
+          cfg = readConfigOrAsk();
+          if (!cfg) {
+            app.exit(0);
+            return;
+          }
           dbConfig = resolveDatabaseConfig(dbPort, cfg);
           storageDecision = storageModeDecision(cfg);
           resolved = true;
@@ -1761,6 +1806,16 @@ app.whenReady().then(async () => {
     });
     if (!opened) return;
 
+    // A restart picks up saved changes; while the file cannot be read, the servers come
+    // back with the choices they were running with.
+    const latestConfig = () => {
+      try {
+        cfg = readConfig();
+      } catch (err) {
+        console.error("[db-mode] config unreadable, keeping the last one:", err.message);
+      }
+      return cfg;
+    };
     watchForRestart(dbConfig.url, {
       getApiProcess: () => apiProcess,
       getUiProcess: () => uiProcess,
@@ -1778,11 +1833,11 @@ app.whenReady().then(async () => {
           startApi: async () => {
             apiPort = await getFreePort();
             uiPort = await getFreePort(apiPort);
-            await startApi(url, readConfig());
+            await startApi(url, latestConfig());
           },
         });
       },
-      startUi: (url) => startUi(url, readConfig()),
+      startUi: (url) => startUi(url, latestConfig()),
       // Sentinel must live next to PYTHON_CONFIG_PATH so Python's config_path().parent
       // resolves to the same directory that Electron watches.
       sentinelPath: path.join(path.dirname(PYTHON_CONFIG_PATH), ".restart_requested"),

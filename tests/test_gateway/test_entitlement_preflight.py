@@ -45,7 +45,7 @@ def _packaged(tmp_path, monkeypatch):
     call is always stubbed so no test touches the network or the real config."""
     monkeypatch.setenv("CELERP_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(pf.settings, "gateway_token", "gw-token", raising=False)
-    monkeypatch.setattr(pf, "load_cloud_config", lambda: None, raising=False)
+    monkeypatch.setenv("CELERP_CONFIG", str(tmp_path / "config.toml"))
     yield
 
 
@@ -90,6 +90,19 @@ def test_preflight_expired_when_flags_deny(monkeypatch):
     """200 with external_db denied and no grace -> EXPIRED."""
     _stub(monkeypatch, _Resp(200, _body(external_db=False)))
     assert pf.run_preflight() == pf.EXPIRED
+
+
+@pytest.mark.parametrize("damage", ["cut-short", "cannot-be-opened"])
+def test_preflight_unreadable_config_is_unreachable(monkeypatch, tmp_path, damage):
+    """A config.toml that is there but cannot be read says nothing about the
+    subscription, so the database choice is asked about instead of dropped."""
+    monkeypatch.setattr(pf.settings, "gateway_token", "", raising=False)
+    config = tmp_path / "config.toml"
+    if damage == "cut-short":
+        config.write_text('[cloud]\ntoken = "gw-tok')
+    else:
+        config.mkdir()
+    assert pf.run_preflight() == pf.UNREACHABLE
 
 
 def test_preflight_missing_token_is_expired(monkeypatch):

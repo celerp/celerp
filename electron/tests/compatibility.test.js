@@ -261,7 +261,7 @@ describe("app-main startup", () => {
     };
   }
 
-  async function startPackaged(result, marker = "2.6.0", { config = EXTERNAL, preflight, argv } = {}) {
+  async function startPackaged(result, marker = "2.6.0", { config = EXTERNAL, configText = JSON.stringify(config), answer = () => 1, preflight, argv } = {}) {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), "celerp-compat-"));
     const dataDir = path.join(userData, "celerp-data");
     const moduleDir = path.join(dataDir, "modules");
@@ -270,7 +270,7 @@ describe("app-main startup", () => {
     if (marker) fs.writeFileSync(path.join(moduleDir, ".default-modules-version"), marker);
     fs.mkdirSync(path.join(dataDir, "attachments"));
     fs.writeFileSync(path.join(dataDir, "attachments", "invoice-0001.pdf"), "business document\n");
-    fs.writeFileSync(path.join(dataDir, "celerp-config.json"), JSON.stringify(config));
+    fs.writeFileSync(path.join(dataDir, "celerp-config.json"), configText);
     const resources = fs.mkdtempSync(path.join(os.tmpdir(), "celerp-res-"));
     const bundled = path.join(resources, "app", "default_modules", "celerp-inventory");
     fs.mkdirSync(bundled, { recursive: true });
@@ -295,7 +295,7 @@ describe("app-main startup", () => {
         relaunch: () => events.push("relaunch"),
       },
       dialog: {
-        showMessageBoxSync: (opts) => { events.push(`messageSync:${opts.message}`); return 1; },
+        showMessageBoxSync: (opts) => { events.push(`messageSync:${opts.message}`); return answer(dataDir); },
         // With or without the window it belongs to.
         showMessageBox: async (...args) => { events.push(`message:${args.at(-1).message}`); return { response: 1 }; },
         showErrorBox: (title) => events.push(`error:${title}`),
@@ -514,6 +514,43 @@ describe("app-main startup", () => {
       const dataAfter = settings(after);
       expect(dataAfter).toEqual(settings(before));
       expect(dataAfter["attachments/invoice-0001.pdf"]).toBe("business document\n");
+    });
+
+  // Which database holds the data is unknown while the settings file cannot be read, so
+  // the person is asked before any database is opened, and the file is never overwritten.
+  const UNREADABLE = "messageSync:Celerp could not read the settings that say where your data is kept.";
+  const savedConfigs = (files) => Object.keys(files).filter((name) => name.startsWith("celerp-config.json"));
+
+  test.each([["cut short", '{"db_mode": "external", "external_db_'], ["empty", ""], ["not an object", "[]"]])(
+    "a settings file that is %s opens no database until the person answers: Quit changes nothing",
+    async function test_app_main_unreadable_config_quit(_name, configText) {
+      const { events, before, after } = await startPackaged(COMPATIBLE, "2.6.0", { configText, answer: () => 2 });
+      expect(events).toEqual([UNREADABLE, "exit:0"]);
+      expect(after).toEqual(before);
+    });
+
+  test("Try again reads the settings file again and opens the database it names",
+    async function test_app_main_unreadable_config_retry() {
+      const readable = await startPackaged(COMPATIBLE);
+      const { events, after } = await startPackaged(COMPATIBLE, "2.6.0", {
+        configText: "",
+        answer: (dataDir) => {
+          fs.writeFileSync(path.join(dataDir, "celerp-config.json"), JSON.stringify(EXTERNAL));
+          return 0;
+        },
+      });
+      expect(events).toEqual([UNREADABLE, ...readable.events]);
+      expect(JSON.parse(after["celerp-config.json"])).toEqual(EXTERNAL);
+    });
+
+  test("continuing with the data on this computer keeps the unreadable file under another name",
+    async function test_app_main_unreadable_config_continue() {
+      const { events, after } = await startPackaged(COMPATIBLE, "2.6.0", { configText: "{broken", answer: () => 1 });
+      expect(events.slice(0, 2)).toEqual([UNREADABLE, "loadFile:loading.html"]);
+      const [kept, ...others] = savedConfigs(after);
+      expect(others).toEqual([]);
+      expect(kept).toMatch(/^celerp-config\.json\.unreadable-\d+$/);
+      expect(after[kept]).toBe("{broken");
     });
 
   test("compatible data opens as before, after the check", async function test_app_main_compatible_starts() {
