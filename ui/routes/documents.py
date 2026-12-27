@@ -5778,7 +5778,8 @@ def setup_routes(app):
                 result = await api.convert_list(token, entity_id, "memo")
                 return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{result['target_doc_id']}"})
             elif action == "move":
-                await api.move_transfer(token, entity_id, str(form.get("to_location_id", "")).strip() or None)
+                await api.move_transfer(token, entity_id, str(form.get("to_location_id", "")).strip() or None,
+                                        expected_version=_form_version(form))
             elif action == "send":
                 sent_to = str(form.get("sent_to", "")).strip()
                 if not sent_to:  # no relay recipient -> point at relay setup (mirrors docs)
@@ -8405,6 +8406,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                 action_btns_left.append(Form(
                     None if doc.get("to_location_id") else searchable_select(
                         "to_location_id", _location_options(locations), placeholder=t("field.to_location_id")),
+                    Hidden(name="expected_version", value=str(doc.get("version") or "")),
                     Button(t("doc.receive_goods"), type="submit", cls="btn btn--primary"),
                     hx_post=f"/lists/{entity_id}/action/move", hx_swap="none", cls="inline-form-row",
                     hx_disabled_elt="find button",

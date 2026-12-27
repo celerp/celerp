@@ -513,3 +513,35 @@ async def test_an_imported_issued_transfer_is_a_draft_to_issue(session, client, 
         await _ok(client, auth, "POST", "/lists/import", record)
     state = await _state(session, auth, tr)
     assert (state["status"], state["issue_again"], state["issued_at"]) == ("draft", True, "2026-10-01T00:00:00+00:00")
+
+
+async def test_receive_from_an_outdated_page_moves_nothing(session, client, auth):
+    """A transfer changed and issued again after the page loaded is not received from that page;
+    a receive that already went through answers the same when it is sent again."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 5, here)
+    tr = await _transfer(client, auth, lot, 5, there)
+    seen = (await client.get(f"/lists/{tr}", headers=auth["headers"])).json()["version"]
+    await _ok(client, auth, "POST", f"/lists/{tr}/revert-to-draft", {})
+    assert (await _issue(client, auth, tr)).status_code == 200
+
+    r = await client.post(f"/lists/{tr}/move", headers=auth["headers"], json={"expected_version": seen})
+    assert r.status_code == 409 and r.json()["detail"]["message_key"] == "documents.err_list_changed", r.text
+    assert (await _state(session, auth, tr))["status"] == "finalized"
+
+    now = (await client.get(f"/lists/{tr}", headers=auth["headers"])).json()["version"]
+    for _ in range(2):
+        assert (await _ok(client, auth, "POST", f"/lists/{tr}/move", {"expected_version": now}))["moved"] == 1
+
+
+async def test_receive_sends_the_version_the_page_shows():
+    from fasthtml.common import to_xml
+
+    from ui.routes.documents import _doc_detail
+
+    html = to_xml(_doc_detail(
+        {"entity_id": "list:TRF-1", "doc_type": "list", "list_type": "transfer", "status": "finalized",
+         "to_location_id": "loc-1", "line_items": [], "version": 7},
+        locations=[{"id": "loc-1", "name": "There"}], role="owner"))
+    form = html[:html.index("</form>", html.index("/action/move"))].rsplit("<form", 1)[1]
+    assert 'name="expected_version"' in form and 'value="7"' in form

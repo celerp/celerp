@@ -16414,6 +16414,7 @@ async def unmark_list_sent(
 
 class ListMoveBody(BaseModel):
     to_location_id: str | None = None  # the transfer's own destination when not given
+    expected_version: int | None = None  # the version of the transfer the person received it from
 
 
 @lists_router.post("/{entity_id}/move", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Move the quantity on each line of a finalized transfer list to its destination location.")
@@ -16444,6 +16445,8 @@ async def move_transfer(
                 "to_location_id": to_location_id}
     if row.state.get("status") != FINALIZED:
         raise HTTPException(status_code=409, detail=t("documents.err_issue_transfer_before_moving_its_items"))
+    if payload.expected_version is not None and row.version != payload.expected_version:
+        raise _stale_doc("documents.err_list_changed")
     if not to_location_id:
         raise HTTPException(status_code=422, detail=t("documents.err_transfer_destination"))
     lines = [dict(l) for l in (row.state.get("line_items") or [])]
