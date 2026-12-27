@@ -98,7 +98,7 @@ async def _payout_and_mark(co, monkeypatch):
     assert (await sync(co, "journals")).ok
     await _by_hand(co, bank, 90.0)
     url = "/connectors/stripe/balance-moves/txn_t/reconciled"
-    assert (await co.api.post(url, headers=co.headers, json={"signature": "txn_t"})).status_code == 200
+    assert (await co.api.post(url, headers=co.headers, json={"signature": "txn_t:9000:9000"})).status_code == 200
     assert (await co.api.delete(url, headers=co.headers)).status_code == 200
 
 

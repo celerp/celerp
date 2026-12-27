@@ -88,7 +88,7 @@ async def test_tax_code_semantics_fields_roundtrip(client):
     bad = {
         "tax_type": "luxury", "category": "luxury", "withholding_point": "monthly",
         "output_account": "9999", "input_account": "9999",
-        "is_default": "yes", "is_compound": "yes", "default_order": -1,
+        "is_default": "yes", "is_compound": "yes",
     }
     for field, value in bad.items():
         _refused(await _save(client, h, [{**_FULL, field: value}], "purchase"), field)
@@ -175,9 +175,9 @@ async def test_tax_code_identity_and_lifecycle(client):
     _refused(await _save(client, h, [{**vat, "id": "u-ffffffffffff"}]), "id")
     _refused(await _save(client, h, [vat, {**vat, "name": "VAT copy"}]), "id")
     long_tag = "t" * 33
-    for field, value in (("name", ""), ("name", "n" * 65), ("component", "c" * 33),
+    for field, value in (("name", ""), ("component", "c" * 33),
                          ("report_tags", [f"t{i}" for i in range(21)]), ("report_tags", ["bad tag"]),
-                         ("report_tags", [long_tag]), ("description", "d" * 501)):
+                         ("report_tags", [long_tag])):
         _refused(await _save(client, h, [{**vat, field: value}]), field)
     _refused(await _save(client, h, [vat, {**_code("vat")}]), "name")
     assert await _list(client, h) == [vat]

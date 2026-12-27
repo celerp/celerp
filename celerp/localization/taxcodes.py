@@ -52,11 +52,12 @@ class TaxVersion(BaseModel):
 class TaxCode(BaseModel):
     """One tax code. ``id`` is minted by the tax-list writer and never changes; ``category``
     None means the category is not set yet; ``output_account`` and ``input_account`` None post
-    to the role default."""
+    to the role default. ``name``, ``description`` and ``default_order`` take any value: earlier
+    versions stored them without a limit, and those codes are still read and saved."""
     model_config = ConfigDict(extra="forbid")
 
     id: str | None = None
-    name: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1)
     tax_type: Literal[TAX_TYPES] = "both"
     category: TaxCategory | None = None
     component: str | None = Field(None, max_length=32)
@@ -68,8 +69,8 @@ class TaxCode(BaseModel):
     versions: list[TaxVersion] = Field(min_length=1)
     is_default: StrictBool = False
     is_compound: StrictBool = False
-    default_order: int = Field(0, ge=0)
-    description: str = Field("", max_length=500)
+    default_order: int = 0
+    description: str = ""
 
     @field_validator("tax_type", mode="before")
     @classmethod

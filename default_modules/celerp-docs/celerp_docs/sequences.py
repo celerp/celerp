@@ -629,8 +629,9 @@ def _candidates(settings: dict, counter: str, count: int, day: date | None, bran
 # period after it, a period confirmed with next number 1 aside. Every other period
 # stays held until its own confirmation. An authority range counts one counter in every period
 # (_counter), so one confirmation made while it is in force covers them all; the entry records
-# the range's first number ("range"), and a range set or moved to start elsewhere afterwards is
-# unconfirmed until its own confirmation. A latest period named while a range is in force is
+# the range's first number ("range"). A range set, moved to start elsewhere or removed afterwards
+# ends that (update_sequence), as its count ends with it: a range set again, the same one
+# included, is unconfirmed until its own confirmation. A latest period named while a range is in force is
 # checked as without one, so it holds nothing back once the range is removed.
 def _order(period: str) -> tuple[str, ...]:
     """A period key (_period) as the calendar orders it. A financial year's month with no year
@@ -676,7 +677,7 @@ def _confirmation(settings: dict, series: _Series, period: str, latest: str | No
                           period=max(held, key=_order), field="latest")
         after, frame = latest, _frame(settings, series.pattern)
     return {series.key: {"periods": periods, "after": after, "frame": frame,
-                         "range": series.range["from"] if series.range else entry and entry.get("range")}}
+                         "range": series.range["from"] if series.range else None}}
 
 
 def _range_unconfirmed(entry: dict, series: _Series) -> bool:
@@ -901,7 +902,7 @@ def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
         seq["pattern"] = _require_company_pattern(settings, pattern, "pattern")
     if branch_series is not None:
         seq["branch_series"] = _branch_series(settings, branch_series)
-    writes, confirmation = {doc_type: seq}, None
+    writes, confirmation = {doc_type: seq}, {}
     if authority_range is not None:
         earlier, ranges = seq.pop("authority_range", None) or {}, _authority_ranges(doc_type, seq, authority_range)
         unranged = {**settings, "sequences": {**sequences, doc_type: seq}}
@@ -921,6 +922,8 @@ def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
                 if first <= number <= ranges[key]["to"] + 1:
                     state[_RANGE_NEXT] = number
             writes[key] = state
+            if entry := (settings.get(CONFIRMED) or {}).get(key):
+                confirmation[key] = {**entry, "range": None}
         seq["authority_range"] = ranges
     if next_num is not None and next_num < 1:
         raise Refused("documents.err_numbering_next_min", field="next")
@@ -934,7 +937,7 @@ def update_sequence(company: Company, doc_type: str, prefix: str | None = None,
                 raise Refused("documents.err_numbering_next_given", given=number - 1, next=number, field="next")
             writes[series.key] = _moved(series, period, next_num)
         if confirm:
-            confirmation = _confirmation(settings, series, period, None if latest is None else _period(
+            confirmation |= _confirmation(settings, series, period, None if latest is None else _period(
                 series.pattern, _numbering_day(settings, series.pattern, latest)), writes.get(series.key, series.state))
 
     # The counter's next number must be one a record can be stored under. A calendar the

@@ -1598,6 +1598,30 @@ async def test_an_authority_range_set_or_moved_after_a_restore_numbers_only_afte
     assert await _numbers(monkeypatch, company, CONFIRM_DAY, None) == [53, 54]
 
 
+@pytest.mark.parametrize("between", ["removed", "removed and confirmed without it", "moved elsewhere"])
+async def test_an_authority_range_set_again_after_a_restore_gives_no_number_it_may_have_given(monkeypatch, between):
+    """The authority's record holds 2026-100 to 2026-119, which the copy never saw, so the person
+    confirmed 120 as next. The range is taken off in January and set again: its count ended with
+    it, so a number dated in December waits for a new confirmation instead of starting at 100."""
+    from celerp_docs.sequences import _confirmations, update_sequence
+
+    december, january = dt.date(2026, 12, 31), dt.date(2027, 1, 1)
+    rng = {"invoice": {"from": 100, "to": 199, "expires": "2099-12-31", "reference": "R"}}
+    company = _restored_company("own")
+    update_sequence(company, "invoice", pattern="{YYYY}-{###}", authority_range=rng, day=dt.date(2026, 1, 1),
+                    next_num=120, confirm=True)
+    if between == "moved elsewhere":
+        update_sequence(company, "invoice", day=january,
+                        authority_range={"invoice": {**rng["invoice"], "from": 300, "to": 399}})
+    else:
+        update_sequence(company, "invoice", authority_range={}, day=january, confirm="confirmed" in between)
+    update_sequence(company, "invoice", authority_range=rng, day=january)
+    assert await _claim(monkeypatch, company, december, None) == _REFUSED
+    assert _confirmations(company.settings, "invoice", "invoice")[0]["periods"] is None
+    update_sequence(company, "invoice", next_num=120, confirm=True, day=january)
+    assert await _numbers(monkeypatch, company, december, None) == ["2026-120", "2026-121"]
+
+
 async def test_a_latest_period_named_while_a_range_is_set_is_checked_against_the_periods_held(monkeypatch):
     """Naming the latest period the authority's record has numbers in, while the series holds an
     authority range, is refused when the series holds a counter in a later period, as without a

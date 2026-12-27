@@ -211,10 +211,12 @@ async def balance_marks(session, cid: uuid.UUID) -> dict[str, dict]:
 
 async def mark_balance_move(session, cid: uuid.UUID, entry: dict) -> None:
     """Record a person's mark on the listed Stripe balance move *entry* (its attention entry),
-    naming the hand journal entry it rests on: a posted manual entry on the Stripe balance bank
-    that moved it by the amount the listing asked them to record (entry["to_record"]) and that
-    no other mark that counts names, the newest first. Nothing left to record by hand names
-    none. No such entry raises Refused naming the way out. The caller commits."""
+    naming the hand journal entries it rests on, so a mark never stands for money the books do
+    not hold: one for the amount the listing asked them to record (entry["to_record"]) and one
+    for the fee a notice asked them to record (the rest of entry["missing"]), each where it is
+    not zero. Each is a posted manual entry on the Stripe balance bank that moved it by exactly
+    that amount and that no other mark that counts names, the newest first. No such entry
+    raises Refused naming the amount and the way out. The caller commits."""
     from celerp.accounting_roles import Refused
     from celerp.models.company import Company
     from celerp.services import reconciled_marks
@@ -222,22 +224,27 @@ async def mark_balance_move(session, cid: uuid.UUID, entry: dict) -> None:
     from celerp_accounting.routes import _je_entries_for_account
 
     tid, move = str(entry["id"]), entry.get("move") or {}
-    to_record, currency = int(entry["to_record"]), str(move.get(CURRENCY) or "").upper()
-    je_id = None
-    if to_record:
+    missing, to_record = int(entry["missing"]), int(entry["to_record"])
+    currency = str(move.get(CURRENCY) or "").upper()
+    entries = {}
+    if missing or to_record:
         bank = await _bank(session, cid, ((await session.get(Company, cid)).settings or {}).get(ONLINE_DEPOSIT_ACCOUNT_KEY))
-        named = {m["je_id"] for m_ in (await reconciled_marks.marks(session, cid, STRIPE)).values()
-                 for m in m_["live"] if m.get("je_id")}
-        rows = [r for r in (await _je_entries_for_account(session, cid, bank) if bank else [])
-                if r["je_id"].startswith(MANUAL_PREFIX) and r["je_id"] not in named
-                and await _held(session, cid, bank, [r["je_id"]], currency) == to_record]
-        if not rows:
-            raise Refused("connectors.stripe_balance_no_hand_entry", kind=str(move.get("type") or ""),
-                          amount=str(signed_stripe_amount(to_record, currency)),
-                          currency=currency)
-        je_id = max(rows, key=lambda r: (r["ts"], r["je_id"]))["je_id"]
-    await reconciled_marks.mark(session, cid, STRIPE, tid, je_id=je_id, missing=int(entry["missing"]),
-                                entry=entry)
+        named = {je for m_ in (await reconciled_marks.marks(session, cid, STRIPE)).values()
+                 for m in m_["live"] for je in reconciled_marks.hand_entries(m)}
+        by_hand = [r for r in (await _je_entries_for_account(session, cid, bank) if bank else [])
+                   if r["je_id"].startswith(MANUAL_PREFIX) and r["je_id"] not in named]
+        for name, amount in (("je_id", to_record), ("fee_je_id", missing - to_record)):
+            if not amount:
+                continue
+            rows = [r for r in by_hand if r["je_id"] not in entries.values()
+                    and await _held(session, cid, bank, [r["je_id"]], currency) == amount]
+            if not rows:
+                raise Refused("connectors.stripe_balance_no_hand_entry", kind=str(move.get("type") or ""),
+                              amount=str(signed_stripe_amount(amount, currency)),
+                              currency=currency)
+            entries[name] = max(rows, key=lambda r: (r["ts"], r["je_id"]))["je_id"]
+    await reconciled_marks.mark(session, cid, STRIPE, tid, je_id=entries.get("je_id"),
+                                fee_je_id=entries.get("fee_je_id"), missing=missing, entry=entry)
 
 
 async def record_stripe_balance_move(company_id: str, move: dict,

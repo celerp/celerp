@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.models.projections import Projection
 from celerp_subscriptions import billing
-from celerp_subscriptions.periods import shown
+from celerp_subscriptions.periods import first_day_after, shown
 from celerp_subscriptions.search import _base_where
 from decimal import Decimal
 
@@ -84,9 +84,9 @@ async def _standing_bills(session: AsyncSession, company_id, agreements: list[di
 
 
 def _ended(agreement: dict, today: date) -> bool:
-    """Cancelled, or past its term's (exclusive) end."""
-    end = agreement.get("term_end")
-    return agreement.get("status") == "cancelled" or bool(end and today >= date.fromisoformat(str(end)[:10]))
+    """Cancelled, or no longer serving (periods.first_day_after)."""
+    end = first_day_after(agreement)
+    return agreement.get("status") == "cancelled" or (end is not None and today >= end)
 
 
 async def _lifetime_rows(session: AsyncSession, company_id) -> list[dict]:

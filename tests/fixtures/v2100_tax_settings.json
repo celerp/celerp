@@ -1,0 +1,282 @@
+{
+ "long_name": {
+  "settings": {
+   "taxes": [
+    {
+     "name": "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    },
+    {
+     "name": "Zero",
+     "rate": 0.0,
+     "tax_type": "both",
+     "is_default": false,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ],
+   "purchasing_taxes": [
+    {
+     "name": "VVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVVV",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ]
+  },
+  "totals": {
+   "invoice": 107.0,
+   "bill": 107.0
+  }
+ },
+ "long_description": {
+  "settings": {
+   "taxes": [
+    {
+     "name": "VAT 7%",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ],
+   "purchasing_taxes": [
+    {
+     "name": "Input VAT 7%",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ]
+  },
+  "totals": {
+   "invoice": 107.0,
+   "bill": 107.0
+  }
+ },
+ "negative_order": {
+  "settings": {
+   "taxes": [
+    {
+     "name": "Levy 2%",
+     "rate": 2.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": -1
+    },
+    {
+     "name": "VAT 7%",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": true,
+     "default_order": 0
+    }
+   ],
+   "purchasing_taxes": []
+  },
+  "totals": {
+   "invoice": 109.14,
+   "bill": 100.0
+  }
+ },
+ "unknown_side": {
+  "settings": {
+   "taxes": [
+    {
+     "name": "VAT 7%",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    },
+    {
+     "name": "Old levy 3%",
+     "rate": 3.0,
+     "tax_type": "Sales",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ],
+   "purchasing_taxes": [
+    {
+     "name": "Input VAT 7%",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ]
+  },
+  "totals": {
+   "invoice": 107.0,
+   "bill": 107.0
+  }
+ },
+ "no_purchase_list": {
+  "settings": {
+   "taxes": [
+    {
+     "name": "VAT 7%",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    },
+    {
+     "name": "Exempt",
+     "rate": 0.0,
+     "tax_type": "both",
+     "is_default": false,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ]
+  },
+  "totals": {
+   "invoice": 107.0,
+   "bill": 107.0
+  }
+ },
+ "empty_purchase_list": {
+  "settings": {
+   "taxes": [
+    {
+     "name": "VAT 7%",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ],
+   "purchasing_taxes": []
+  },
+  "totals": {
+   "invoice": 107.0,
+   "bill": 100.0
+  }
+ },
+ "one_name_twice": {
+  "settings": {
+   "taxes": [
+    {
+     "name": "VAT",
+     "rate": 5.0,
+     "tax_type": "both",
+     "is_default": false,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    },
+    {
+     "name": "VAT",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ],
+   "purchasing_taxes": [
+    {
+     "name": "VAT",
+     "rate": 5.0,
+     "tax_type": "both",
+     "is_default": false,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    },
+    {
+     "name": "VAT",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ]
+  },
+  "totals": {
+   "invoice": 107.0,
+   "bill": 107.0
+  }
+ },
+ "one_name_twice_both_default": {
+  "settings": {
+   "taxes": [
+    {
+     "name": "GST",
+     "rate": 9.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    },
+    {
+     "name": "GST",
+     "rate": 9.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ]
+  },
+  "totals": {
+   "invoice": 118.0,
+   "bill": 118.0
+  }
+ },
+ "blank_name": {
+  "settings": {
+   "taxes": [
+    {
+     "name": "",
+     "rate": 7.0,
+     "tax_type": "both",
+     "is_default": true,
+     "description": "",
+     "is_compound": false,
+     "default_order": 0
+    }
+   ]
+  },
+  "totals": {
+   "invoice": 107.0,
+   "bill": 107.0
+  }
+ }
+}

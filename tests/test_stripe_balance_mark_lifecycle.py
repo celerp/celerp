@@ -35,8 +35,8 @@ async def _entry(co) -> dict | None:
 async def _hand_entry(co, bank, amount: float = 90.0) -> str:
     r = await co.api.post("/accounting/journal-entries", headers=co.headers, json={
         "ts": "2026-03-05", "memo": "Stripe top-up by hand", "idempotency_token": uuid.uuid4().hex,
-        "entries": [{"account": bank["chart_account_code"], "debit": amount, "credit": 0.0},
-                    {"account": "4100", "debit": 0.0, "credit": amount}]})
+        "entries": [{"account": bank["chart_account_code"], "debit": max(amount, 0.0), "credit": max(-amount, 0.0)},
+                    {"account": "4100", "debit": max(-amount, 0.0), "credit": max(amount, 0.0)}]})
     assert r.status_code == 200, r.text
     body = r.json()
     return body.get("id") or body.get("je_id") or body.get("entity_id")
@@ -267,6 +267,59 @@ async def test_a_mark_with_no_hand_entry_for_the_listed_amount_is_refused_with_i
     r = await co.api.post(URL, headers=co.headers, json={"signature": e["signature"]})
     assert r.status_code == 200, r.text
     assert (await _entry(co) or {}).get("reconciled") is True
+
+
+async def _listed_with_a_fee_notice(co, monkeypatch):
+    """A 100.00 card payment booked without its 3.00 fee, which a notice asked a person to
+    record: 97.00 reached Stripe, so the listing is out by the fee alone."""
+    from celerp.db import SessionLocal
+    from celerp.services.auto_je import ask_about_fee
+    bank, _ = await _setup(co, monkeypatch)
+    co.relay.balance_transactions = [
+        {**balance_txn(TXN, 9700, FEE, kind="topup"), "amount": 10000, "fee": 300}]
+    first = await _entry(co)
+    assert (first["missing"], first["to_record"]) == (9700, 9700), first
+    async with SessionLocal() as s:
+        assert await ask_about_fee(s, co.cid, TXN, "notice") == "notice"
+        await s.commit()
+    told = await _entry(co)
+    assert (told["missing"], told["to_record"]) == (9700, 10000), told
+    return bank, first, told
+
+
+async def test_a_fee_a_notice_asked_for_is_not_done_until_its_entry_is_posted(
+        stripe_company, accounting_running, monkeypatch):
+    """Stripe holds 97.00. With only the 100.00 recorded the books are 3.00 over, so the mark is
+    refused naming the fee; with the fee recorded it is taken, and a void of either entry lists
+    the move again."""
+    co = stripe_company
+    bank, _first, told = await _listed_with_a_fee_notice(co, monkeypatch)
+    whole = await _hand_entry(co, bank, 100.0)
+    r = await co.api.post(URL, headers=co.headers, json={"signature": told["signature"]})
+    assert r.status_code == 409 and "stripe_balance_no_hand_entry" in r.text and "-3.00" in r.text, r.text[:300]
+    assert not (await _entry(co)).get("reconciled")
+
+    fee = await _hand_entry(co, bank, -3.0)
+    for je, again in ((fee, -3.0), (whole, 100.0)):
+        r = await co.api.post(URL, headers=co.headers, json={"signature": told["signature"]})
+        assert r.status_code == 200, r.text
+        assert (await _entry(co))["reconciled"] is True
+        await _void(co, je)
+        assert not (await _entry(co)).get("reconciled")
+        await _hand_entry(co, bank, again)
+
+
+async def test_a_mark_made_on_a_listing_that_has_changed_since_is_refused(
+        stripe_company, accounting_running, monkeypatch):
+    """The person saw 97.00 to record; the listing now asks for 100.00 and a 3.00 fee. What they
+    decided on is not what is listed, so nothing is marked."""
+    co = stripe_company
+    bank, first, _told = await _listed_with_a_fee_notice(co, monkeypatch)
+    await _hand_entry(co, bank, 100.0)
+    await _hand_entry(co, bank, -3.0)
+    r = await co.api.post(URL, headers=co.headers, json={"signature": first["signature"]})
+    assert r.status_code == 409 and "stripe_balance_no_hand_entry" not in r.text, r.text[:300]
+    assert not (await _entry(co)).get("reconciled")
 
 
 async def test_one_hand_entry_carries_one_mark_only(stripe_company, accounting_running, monkeypatch):

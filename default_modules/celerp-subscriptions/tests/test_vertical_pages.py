@@ -292,6 +292,18 @@ async def test_a_cancelled_or_expired_membership_reads_ended_and_a_void_one_is_n
     assert t("enum.member_standing.ended") in page.text and t("enum.subscription_status.cancelled") in page.text
 
 
+async def test_a_membership_stopped_at_its_period_end_reads_ended_after_it(owner_ui, session, monkeypatch):
+    """Paid to 28 February 2027 and told to stop there: current through that day, ended on 1 March."""
+    freeze_day(monkeypatch, "2026-03-01")
+    eid, doc = await _membership(owner_ui.api, session)
+    await _paid(owner_ui.api, doc, 100.0, "2026-03-01")
+    r = await owner_ui.api.patch(f"/subscriptions/{eid}/schedule", json={"cancel_at_period_end": True})
+    assert r.status_code == 200, r.text
+    for day, standing in (("2027-02-28", "current"), ("2027-03-01", "ended")):
+        freeze_day(monkeypatch, day)
+        assert (await _members(owner_ui.api))[eid]["standing"] == standing
+
+
 async def test_an_amendment_bill_is_the_one_standing_reads(owner_ui, session, monkeypatch):
     """A paid membership raised mid-term bills the change on a new invoice; until that is
     settled the member's standing follows it like any bill."""
