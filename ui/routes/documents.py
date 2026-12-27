@@ -4630,7 +4630,8 @@ def setup_routes(app):
         summary_bar = Div(
             Span(t("documents.received_total", amount=fmt_money(total_received, currency)), cls="val-chip"),
             Span(t("documents.sent_total", amount=fmt_money(total_sent, currency)), cls="val-chip"),
-            Span(t("documents.net_total", amount=fmt_money(total_received - total_sent, currency)), cls="val-chip val-chip--alert"),
+            Span(t("documents.net_total", amount=fmt_money(total_received - total_sent, currency)),
+                 cls="val-chip val-chip--alert" if total_received < total_sent else "val-chip"),
             cls="valuation-bar",
         )
 
@@ -6527,8 +6528,11 @@ async def _contact_picker(token: str, *, resource: str, entity_id: str, field: s
     )
 
 
-def _li_field_display_cell(entity_id: str, li_index: str, field: str, value: str) -> FT:
-    """Finalized line-item cell: double-click to edit description or account_code."""
+def _li_field_display_cell(entity_id: str, li_index: str, field: str, value: str, locked: bool = False) -> FT:
+    """Finalized line-item cell: double-click to edit description or account_code; locked shows
+    the value alone."""
+    if locked:
+        return Div(format_value(value or None))
     cell_id = f"li-{li_index}-{field}"
     return Div(
         format_value(value or None),
@@ -6598,7 +6602,8 @@ def _writeoff_static_cell(field: str, value, acct_labels: dict | None = None) ->
     return Td(str(value) if value not in (None, "") else "--", cls=col)
 
 
-def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "") -> FT:
+def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "", locked: bool = False) -> FT:
+    """A field's value, opening its editor on click; locked shows the value alone."""
     _prefix = "/lists" if doc_type == "list" else "/docs"
     # Status is a state-machine field; transitions happen via lifecycle buttons only.
     if field == "status":
@@ -6608,10 +6613,11 @@ def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "") -> 
         )
     return Div(
         format_value(value, "badge" if field in {"purchase_kind"} else ("money" if field in {"total_amount", "tax_amount", "outstanding_balance"} else "date" if field in {"issue_date", "due_date"} else "text")),
-        hx_get=f"{_prefix}/{entity_id}/field/{field}/edit",
-        hx_target="this", hx_swap="outerHTML", hx_trigger="click",
-        title=t("documents.click_to_edit"),
-        cls="editable-cell",
+        **({"cls": "editable-cell editable-cell--locked"} if locked else {
+            "hx_get": f"{_prefix}/{entity_id}/field/{field}/edit",
+            "hx_target": "this", "hx_swap": "outerHTML", "hx_trigger": "click",
+            "title": t("documents.click_to_edit"),
+            "cls": "editable-cell"}),
     )
 
 
@@ -7110,7 +7116,7 @@ def _shipment_fields(doc: dict, entity_id: str, is_draft: bool) -> list:
 
     def _text_cell(field: str) -> FT:
         return Div(Div(t(f"doc.{field}"), cls="form-label"),
-                   _doc_display_cell(entity_id, field, doc.get(field), "list"), cls="form-group")
+                   _doc_display_cell(entity_id, field, doc.get(field), "list", locked=doc.get("status") == "void"), cls="form-group")
 
     rows = [
         _text_cell("carrier"),
@@ -8207,7 +8213,8 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         (persist_then_post), otherwise it posts directly."""
         if can_edit_lines:
             return {"onsubmit" if form else "onclick": as_js(persist_then_post(url, confirm, form))}
-        return {"hx_post": url, "hx_swap": "none", **({"hx_confirm": confirm} if confirm else {})}
+        return {"hx_post": url, "hx_swap": "none", "hx_disabled_elt": "find button" if form else "this",
+                **({"hx_confirm": confirm} if confirm else {})}
 
     can_count_audit = pol["audit"] and status == _LF and _can_edit
     is_editable = can_edit_lines or can_count_audit
@@ -8231,8 +8238,9 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     _memo_self = (entity_id, ref) if doc_type == "memo" else None
 
     def _cell(field: str, value) -> FT:
-        """Editable display cell, routing to the correct /docs/ or /lists/ URL."""
-        return _doc_display_cell(entity_id, field, value, doc_type)
+        """Editable display cell, routing to the correct /docs/ or /lists/ URL; a void document
+        only shows its values."""
+        return _doc_display_cell(entity_id, field, value, doc_type, locked=status == "void")
 
     contact_value = _resolve_contact_display(doc, "contact_id")
     issue_date_value = _pick("issue_date", "created_at")
@@ -11096,21 +11104,38 @@ function _celerpLinesUnsaved() {
    elsewhere is refused with the server's own message. It is posted only when all of it is
    stored: a rows save that fails or is refused, one already on its way included, shows its own
    message, and a line edit still unsaved (a line cell save that failed or was refused leaves
-   its edit or its error showing) says the lines are unsaved; nothing is sent. */
+   its edit or its error showing) says the lines are unsaved; nothing is sent. Its button is
+   disabled until the answer, and stays so while an answer that leaves the page opens the next. */
 async function _celerpPostOnLines(ev, url, question, form) {
     ev.preventDefault();
+    const button = ev.submitter || ev.currentTarget;
     const failures = window._celerpLineSaveFailures;
     if (question && !(await celerpConfirm(question))) return;
-    await _celerpLineCellsSaved();
-    clearTimeout(_celerpSaveTimer);
-    _celerpSaveTimer = null;
-    if (!(await _celerpPersist())) return;
-    if (window._celerpLineSaveFailures !== failures) return;
-    if (_celerpLinesUnsaved()) {
-        _celerpSaveRefused(_L.lines_unsaved);
-        return;
+    let leaves = false;
+    const answered = (e) => {
+        const xhr = e.detail.xhr;
+        if (e.detail.pathInfo?.requestPath === url && xhr)
+            leaves = !!(xhr.getResponseHeader('HX-Redirect') || xhr.getResponseHeader('HX-Refresh'));
+    };
+    document.addEventListener('htmx:afterRequest', answered);
+    button.disabled = true;
+    try {
+        await _celerpLineCellsSaved();
+        clearTimeout(_celerpSaveTimer);
+        _celerpSaveTimer = null;
+        if (!(await _celerpPersist())) return;
+        if (window._celerpLineSaveFailures !== failures) return;
+        if (_celerpLinesUnsaved()) {
+            _celerpSaveRefused(_L.lines_unsaved);
+            return;
+        }
+        await htmx.ajax('POST', url, form ? {source: form, swap: 'none'} : {swap: 'none'});
+    } finally {
+        document.removeEventListener('htmx:afterRequest', answered);
+        button.disabled = leaves;
+        // Back can show this page again as it was left.
+        if (leaves) window.addEventListener('pagehide', () => { button.disabled = false; }, {once: true});
     }
-    htmx.ajax('POST', url, form ? {source: form, swap: 'none'} : {swap: 'none'});
 }
 /* Swap to another page of the same draft list. Paging must never silently drop unsaved
    edits: a dirty page saves first, and a failed save (including a stale-version conflict)
@@ -11675,7 +11700,8 @@ async function celerpCsvImport(input, entityId) {
             )
             cells += [
                 _sku_cell,
-                Td(_li_field_display_cell(entity_id, str(idx), "description", li.get("description") or li.get("name") or ""),
+                Td(_li_field_display_cell(entity_id, str(idx), "description", li.get("description") or li.get("name") or "",
+                                          locked=status == "void"),
                    *_desc_extra, cls="col-desc"),
             ]
             if _is_vendor_doc:
@@ -11706,7 +11732,8 @@ async function celerpCsvImport(input, entityId) {
             if doc_type in ("purchase_order", "bill"):
                 acct_code = li.get("account_code") or ""
                 acct_display = _acct_map.get(acct_code) or acct_code or ""
-                cells.append(Td(_li_field_display_cell(entity_id, str(idx), "account_code", acct_display), title=acct_display, cls="col-account"))
+                cells.append(Td(_li_field_display_cell(entity_id, str(idx), "account_code", acct_display,
+                                                       locked=status == "void"), title=acct_display, cls="col-account"))
             if _fv:
                 cells.append(Td(fund_line_cell(_fv, li), cls="col-fund"))
             cells.append(Td(format_value(line_total, "money", currency), cls="cell--number col-total"))
@@ -12153,7 +12180,7 @@ async function celerpCsvImport(input, entityId) {
         ),
         pack_fields_card(f"/docs/{doc.get('id') or doc.get('entity_id')}", "document", settings or {},
                          doc.get("attributes"), doc.get("field_messages"),
-                         read_only=not role_has_permission(settings or {}, role, "edit_documents")),
+                         read_only=status == "void" or not role_has_permission(settings or {}, role, "edit_documents")),
         # Company (left) + Contact/Ship To (right, stacked)
         Div(
             Div(
@@ -12161,6 +12188,7 @@ async function celerpCsvImport(input, entityId) {
                 Div(Div(t("doc.company"), cls="form-label"), _cell("company_name", doc.get("company_name") or "--"), cls="form-group"),
                 Div(
                     Div(t("doc.address"), cls="form-label"),
+                    _cell("company_address", unwrap_address(doc.get("company_address")) or "--") if status == "void" else
                     _company_address_picker(entity_id, doc.get("company_address") or "", company_locations or []),
                     cls="form-group",
                 ),
@@ -12176,7 +12204,7 @@ async function celerpCsvImport(input, entityId) {
                     Div(Span(icon("truck"), cls="section-icon"), H3(t("page.ship_to"), cls="section-title"), cls="section-header"),
                     Div(Div(t("doc.address"), cls="form-label"),
                         _cell("contact_shipping_address", doc.get("contact_shipping_address") or "--")
-                        if not is_draft and not is_list else
+                        if status == "void" or (not is_draft and not is_list) else
                         _ship_to_picker(entity_id, doc.get("contact_shipping_address") or "", locations or [], is_list)
                         if _is_vendor_doc else
                         (_contact_ship_to_picker(entity_id, doc.get("contact_shipping_address") or "", contact_shipping_addresses or [], doc.get("contact_id") or "")
