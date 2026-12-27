@@ -26,6 +26,7 @@ from httpx import ASGITransport, AsyncClient
 from celerp.config import persist_cloud_settings, settings
 from celerp.gateway import state as gw_state
 from celerp.main import app as api_app
+from test_helpers import invite_user
 from ui.i18n import t
 
 API_KEY = "saved-credential"
@@ -216,4 +217,15 @@ async def test_commercial_checkout_requires_auth(visitor, relay, account):
     r = await visitor.get("/commercial/checkout?intent=subscribe&sku=cloud")
     assert r.status_code == 302
     assert r.headers["location"].startswith("/login")
+    assert relay.purposes == []
+
+
+@pytest.mark.asyncio
+async def test_a_checkout_token_is_for_the_installation_owner(client, session, ui, relay, account):
+    """A company admin who does not own the installation gets no token."""
+    owner = {"Authorization": f"Bearer {ui.cookies.get('celerp_token')}"}
+    admin = await invite_user(client, session, owner, "co-admin@example.com", "admin")
+    r = await client.post("/settings/cloud/checkout-handoff", json={"purpose": "subscribe"},
+                          headers={"Authorization": f"Bearer {admin}"})
+    assert r.status_code == 403
     assert relay.purposes == []

@@ -28,6 +28,7 @@ from ui.components.shell import auth_shell, page_title, refusal_line
 from ui.config import get_token as _token
 from ui.i18n import t
 from ui.components.encode import html_response
+from ui.security import owner_refusal
 
 # The direct-checkout paths on the trusted Celerp handoff host that take a
 # handoff token. A destination outside these (the Enterprise route, a partner
@@ -113,6 +114,8 @@ def setup_routes(app):
         if not _is_direct_checkout(destination):
             return RedirectResponse(destination, status_code=302)
 
+        if refused := await owner_refusal(request):
+            return refused
         public_url = build_public_acquisition_url(sku or "cloud")
         try:
             handoff = await api.get_checkout_handoff(token, intent)
