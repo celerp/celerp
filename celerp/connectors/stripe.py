@@ -122,7 +122,8 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
       newest mark that counts while one does (marked). Of *missing*, *fee* is
       the move's fee: the reason then names the fee and the rest each with its amount and next
       step, the fee as a notice's to record from there when *told* (a notice asked for it
-      first), and only the rest is left to record by hand here (to_record);
+      first), and only the rest is left to record by hand here (to_record). The signature names
+      both amounts, so a mark made on a listing that has changed since is refused;
     - neither (the books hold it): while a mark is live (its hand entry stays posted) the
       entry shows the newest live one reconciled, so a source posting after the mark is judged with what the
       person recorded, and holds what that mark's listing asked to be recorded (to_record), so the
@@ -135,10 +136,11 @@ def _move_entry(was: dict[str, Any], move: dict[str, Any], *, mark: dict | None 
     if listed is not None:
         missing, day, fee = listed
         recorded, currency = int(mark.get("recorded") or 0), str(move[CURRENCY]).upper()
+        to_record = missing - fee if fee and told and not recorded else missing
 
-        was = {**was, "signature": tid, "reconciled": False, "marked": mark.get("latest") is not None,
-               "missing": missing, "recorded": recorded,
-               "to_record": missing - fee if fee and told and not recorded else missing,
+        was = {**was, "signature": f"{tid}:{missing}:{to_record}", "reconciled": False,
+               "marked": mark.get("latest") is not None,
+               "missing": missing, "recorded": recorded, "to_record": to_record,
                "label": f"{kind} {signed_stripe_amount(missing, currency)} {currency} {day}"}
     elif failed is None:
         latest = mark.get("latest")
