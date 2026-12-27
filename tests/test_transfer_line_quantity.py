@@ -66,6 +66,42 @@ async def test_a_line_below_the_lot_moves_only_its_quantity(session, client, aut
     assert line["moved_entity_id"] == part
 
 
+@pytest.mark.parametrize("qty", [1, 5])
+async def test_the_same_move_sent_twice_is_recorded_once(session, client, auth, qty):
+    """Red statement: the second request wrote a second transfer of the goods and a second change of the list."""
+    from sqlalchemy import func, select
+
+    from celerp.models.ledger import LedgerEntry
+
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    tr = await _transfer(client, auth, await _lot(client, auth, 5, here), qty)
+    answers = [await _move(client, auth, tr, there) for _ in range(2)]
+    assert [(a.status_code, a.json()["moved"]) for a in answers] == [(200, 1), (200, 1)]
+
+    [line] = (await _state(session, auth, tr))["line_items"]
+
+    async def count(entity_id, event_type):
+        return await session.scalar(select(func.count()).select_from(LedgerEntry).where(
+            LedgerEntry.company_id == auth["company_id"], LedgerEntry.entity_id == entity_id,
+            LedgerEntry.event_type == event_type))
+    assert await count(line["moved_entity_id"], "item.transferred") == 1
+    assert await count(tr, "list.updated") == 1
+
+
+async def test_the_move_form_sends_one_request_per_click():
+    """Red statement: choosing the destination sent the move, and the Move button sent it again."""
+    from fasthtml.common import to_xml
+
+    from ui.routes.documents import _doc_detail
+
+    html = to_xml(_doc_detail(
+        {"entity_id": "list:TRF-1", "doc_type": "list", "list_type": "transfer", "status": "finalized", "line_items": []},
+        locations=[{"id": "loc-1", "name": "There"}], role="owner"))
+    form = html[:html.index("</form>", html.index('name="to_location_id"'))].rsplit("<form", 1)[1]
+    assert "/action/move" in form and "requestSubmit" not in form
+    assert 'hx-disabled-elt="find button"' in form
+
+
 async def test_a_line_above_the_lot_is_refused_and_nothing_moves(session, client, auth):
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
     lot = await _lot(client, auth, 5, here)

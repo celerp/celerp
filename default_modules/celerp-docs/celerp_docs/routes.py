@@ -16332,7 +16332,8 @@ async def move_transfer(
     emits the event). A line for the whole lot (or naming no quantity) moves the lot itself; a line
     below it splits that part off with the shared split primitive, which keeps the lot's expiry and
     unit cost, and moves the part; lines asking for more than the lot holds are refused. The line
-    records what it moved, so the transfer stays finalized and moving it again moves the same goods."""
+    records what it moved, so the transfer stays finalized and moving it again moves the same goods.
+    Goods already at the destination are left there, so a repeated request records nothing more."""
     from celerp.services.lot_origin import RETIRED
     from celerp_inventory.routes import _kept, document_held, split_off_child
 
@@ -16367,7 +16368,7 @@ async def move_transfer(
             name = locked[item_id].state.get("sku") or item_id
             raise HTTPException(status_code=422, detail=t(
                 "documents.err_transfer_qty_over", name=name, total=f"{total:g}", live=f"{remaining[item_id]:g}"))
-    moved = 0
+    moved, changed = 0, False
     for l in lines:
         lot = l.get("item_id") or l.get("entity_id")
         goods = l.get("moved_entity_id") or lot
@@ -16407,17 +16408,23 @@ async def move_transfer(
                         idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
                     )
             remaining[lot] = round(remaining[lot] - qty, 10)
-        await emit_event(
-            session, company_id=company_id, entity_id=goods, entity_type="item",
-            event_type="item.transferred", data={"to_location_id": str(payload.to_location_id)},
-            actor_id=user.id, location_id=payload.to_location_id, source="transfer",
-            idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
-        )
+        at = await session.scalar(select(Projection.state["location_id"].as_string()).where(
+            Projection.company_id == company_id, Projection.entity_id == goods))
+        if at != str(payload.to_location_id):
+            await emit_event(
+                session, company_id=company_id, entity_id=goods, entity_type="item",
+                event_type="item.transferred", data={"to_location_id": str(payload.to_location_id)},
+                actor_id=user.id, location_id=payload.to_location_id, source="transfer",
+                idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
+            )
+            changed = True
+        changed = changed or l.get("moved_entity_id") != goods
         l["moved_entity_id"] = goods
         moved += 1
-    await _set_list_fields(session, company_id, entity_id, user,
-                           {"line_items": lines, "moved_to_location_id": payload.to_location_id,
-                            "moved_at": datetime.now(timezone.utc).isoformat()})
+    if changed:
+        await _set_list_fields(session, company_id, entity_id, user,
+                               {"line_items": lines, "moved_to_location_id": payload.to_location_id,
+                                "moved_at": datetime.now(timezone.utc).isoformat()})
     await session.commit()
     return {"moved": moved, "to_location_id": payload.to_location_id}
 

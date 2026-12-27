@@ -8376,9 +8376,10 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                     Option(_l.get("name", ""), value=_l.get("id", "")) for _l in (locations or [])]
                 action_btns_left.append(Form(
                     Select(*_move_opts, name="to_location_id", cls="form-input form-input--sm",
-                           required=True, onchange="if(this.value)this.closest('form').requestSubmit()"),
+                           required=True),
                     Button(t("documents.move"), type="submit", cls="btn btn--primary btn--sm"),
                     hx_post=f"/lists/{entity_id}/action/move", hx_swap="none", cls="inline-form-row",
+                    hx_disabled_elt="find button",
                 ))
             elif list_type == "quotation":
                 # Convert is the quote's terminal (closes); Send / Mark-as-sent come from _can_send.
