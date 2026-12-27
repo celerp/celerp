@@ -536,7 +536,8 @@ _PICKER_START_PAGES = 5
 # Lists constants
 # ---------------------------------------------------------------------------
 from celerp.services.list_behavior import (
-    behavior as _list_behavior, status_key as _list_status_key, list_fact, SUPPLIER_DOC_TYPES,
+    behavior as _list_behavior, status_key as _list_status_key, list_fact, goods_locations, SUPPLIER_DOC_TYPES,
+    LIST_TYPES_WITHOUT_CUSTOMER,
     LIST_TYPES as _REG_LIST_TYPES, LIST_STATUSES as _LIST_STATUSES, DRAFT as _LD, FINALIZED as _LF, CLOSED as _LC,
 )
 
@@ -5241,7 +5242,7 @@ def setup_routes(app):
                 _lists_content(state, lists, filtered_total, page, per_page, lang, date_from, date_to),
                 cls="list-page",
             ),
-            title=page_title("page.lists"),
+            title=f"{_lists_page_heading(list_type, lang)} - Celerp",
             nav_active="lists",
             request=request,
         )
@@ -5583,7 +5584,7 @@ def setup_routes(app):
             page_header(f"{type_name} - {status_label} {ref}"),
             *([_total_notice] if _total_notice is not None else []),
             _detail,
-            title=f"{t('documents.doc_list')} {ref} - Celerp",
+            title=f"{type_name} {ref} - Celerp",
             nav_active="lists",
             request=request,
         )
@@ -6597,19 +6598,18 @@ async def _list_cell_value(token: str, lst: dict, field: str):
     return lst.get(field)
 
 
-def _transfer_places(doc: dict, item_meta: dict, locations: list[dict] | None) -> tuple[FT, FT]:
-    """A transfer's From and To. From is where the lines' lots are, or were when it was received."""
+def _stock_list_places(doc: dict, item_meta: dict, locations: list[dict] | None) -> list[FT]:
+    """Where a stock list's goods are: a transfer's From and To, or the Location of the others."""
     names = dict(_location_options(locations))
-    origins = dict.fromkeys(
-        li.get("from_location_id") or (item_meta.get(li.get("item_id") or li.get("entity_id") or "") or {}).get("location_id")
-        for li in doc.get("line_items") or [])
-    return (
-        Div(Div(t("field.from_location_id"), cls="meta-label"),
-            Div(", ".join(names[o] for o in origins if o in names) or EMPTY, cls="meta-value"), cls="meta-cell"),
-        Div(Div(t("field.to_location_id"), cls="meta-label"),
-            _doc_display_cell(doc.get("entity_id") or doc.get("id"), "to_location_id",
-                              names.get(doc.get("to_location_id")), "list"), cls="meta-cell"),
-    )
+    is_transfer = doc.get("list_type") == "transfer"
+    origins = goods_locations(doc, doc.get("line_items") or [], item_meta)
+    cells = [Div(Div(t("field.from_location_id" if is_transfer else "field.location"), cls="meta-label"),
+                 Div(", ".join(names[o] for o in origins if o in names) or EMPTY, cls="meta-value"), cls="meta-cell")]
+    if is_transfer:
+        cells.append(Div(Div(t("field.to_location_id"), cls="meta-label"),
+                         _doc_display_cell(doc.get("entity_id") or doc.get("id"), "to_location_id",
+                                           names.get(doc.get("to_location_id")), "list"), cls="meta-cell"))
+    return cells
 
 
 def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "") -> FT:
@@ -12050,6 +12050,10 @@ async function celerpCsvImport(input, entityId) {
         "debit_note": t("documents.party_vendor"),
     }.get(doc_type, t("label.contact"))
 
+    # Transfers, stock counts and write-offs have no customer: no parties and no commissions, and
+    # their location and status sit in the bar above the lines.
+    is_stock_list = list_type in LIST_TYPES_WITHOUT_CUSTOMER
+
     # Build contact detail rows - hide payment terms/outstanding for lists
     _contact_rows: list = [
         Div(Span(icon("user"), cls="section-icon"), H3(contact_label, cls="section-title"), cls="section-header"),
@@ -12135,11 +12139,14 @@ async function celerpCsvImport(input, entityId) {
                 Div(t("documents.converted_from", ref=source_ref), cls="meta-value meta-value--muted")
                 if source_ref else None,
                 cls="meta-cell"),
-            # Sales documents carry the customer's reference; purchasing ones the vendor's own.
-            Div(Div(t("label.reference") + ":" if doc_type in ("purchase_order", "bill", "consignment_in", "debit_note")
+            # Sales documents carry the customer's reference; purchasing ones the vendor's own;
+            # a stock list just a reference.
+            Div(Div(t("label.reference") + ":" if is_stock_list or doc_type in ("purchase_order", "bill", "consignment_in", "debit_note")
                     else t("doc.reference"), cls="meta-label"),
                 _cell("reference", doc.get("reference")), cls="meta-cell"),
-            *(_transfer_places(doc, item_meta_map or {}, locations) if list_type == "transfer" else ()),
+            *((*_stock_list_places(doc, item_meta_map or {}, locations),
+               Div(Div(t("doc.status"), cls="meta-label"), _status_field, *_slot_badges, cls="meta-cell"))
+              if is_stock_list else ()),
             (fund_document_meta(_fv) if _fv and doc.get("origin") else ""),
             (Div(Div(t("doc.original_label", doc_type=doc_type_label(original.get("doc_type", ""))), cls="meta-label"),
                  A(original.get("ref_id") or original.get("doc_number") or doc["original_doc_id"],
@@ -12155,7 +12162,7 @@ async function celerpCsvImport(input, entityId) {
                          doc.get("attributes"), doc.get("field_messages"),
                          read_only=not role_has_permission(settings or {}, role, "edit_documents")),
         # Company (left) + Contact/Ship To (right, stacked)
-        Div(
+        "" if is_stock_list else Div(
             Div(
                 Div(Span(icon("building"), cls="section-icon"), H3(t("page.from"), cls="section-title"), cls="section-header"),
                 Div(Div(t("doc.company"), cls="form-label"), _cell("company_name", doc.get("company_name") or "--"), cls="form-group"),
@@ -12262,7 +12269,7 @@ async function celerpCsvImport(input, entityId) {
         Details(
             Summary(
                 H2(t("page.additional_internal_information"), cls="internal-section-title"),
-                P(t("doc.this_will_not_be_seen_by_your_clients"), cls="internal-section-sub"),
+                "" if is_stock_list else P(t("doc.this_will_not_be_seen_by_your_clients"), cls="internal-section-sub"),
             ),
             Div(
                 Div(
@@ -12281,7 +12288,7 @@ async function celerpCsvImport(input, entityId) {
                     cls="doc-section doc-section--half",
                     id=f"notes-section-{_safe_id(entity_id)}",
                 ),
-                Div(
+                "" if is_stock_list else Div(
                     Div(Span(icon("handshake"), cls="section-icon"), H3(t("page.sales_commissions"), cls="section-title"), cls="section-header"),
                     P(t("doc.commission_agent_and_fee_for_this_document_agent_m"), cls="section-hint"),
                     Div(Div(t("doc.commission_agent"), cls="form-label"), _cell("commission_contact_id", _resolve_contact_display(doc, "commission_contact_id")), cls="form-group"),
@@ -12624,6 +12631,10 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
 
     # The Weight column shows only when some list on the page has a weighed line.
     show_weight = any(d.get("has_weight") for d in lists)
+    # A page of one stock type names its locations; stock lists have no customer and no amount.
+    stock_page = list_type in LIST_TYPES_WITHOUT_CUSTOMER
+    places = {"transfer": (("field.from", "from_location"), ("field.to", "to_location"))}.get(
+        list_type, (("th.location", "from_location"),)) if stock_page else (("th.customer", "customer"),)
 
     def _row(d: dict) -> FT:
         eid = d.get("entity_id") or d.get("id", "")
@@ -12638,11 +12649,13 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
         return Tr(
             Td(A(ref, href=f"/lists/{eid}", cls="table-link")),
             Td(format_value(d.get("list_type"), "badge")),
-            Td(format_value(d.get("customer"))),
+            *(Td(format_value(d.get(key))) for _, key in places),
             Td(format_value(d.get("date"), "date")),
             Td(count_cell, cls="cell--number"),
             *((Td(weight_cell, cls="cell--number"),) if show_weight else ()),
-            Td(format_value(d.get("total"), "money"), cls="cell--number"),
+            *(() if stock_page else (
+                Td(EMPTY if d.get("list_type") in LIST_TYPES_WITHOUT_CUSTOMER else format_value(d.get("total"), "money"),
+                   cls="cell--number"),)),
             # The label the list's own page shows (_list_status_label), computed by the index.
             Td(format_value(d.get("status_label") or d.get("status"), "badge", domain="doc_status")),
             cls="data-row",
@@ -12650,9 +12663,10 @@ def _list_table(lists: list[dict], lang: str = "en", period: tuple[str, str, str
 
     return Table(
         Thead(Tr(
-            Th(t("th.ref")), Th(t("th.doc_type")), Th(t("th.customer")),
+            Th(t("th.ref")), Th(t("th.doc_type")), *(Th(t(key)) for key, _ in places),
             Th(t("label.issue_date")), Th(t("th.items"), cls="cell--number"),
-            *((Th(t("th.weight"), cls="cell--number"),) if show_weight else ()), Th(t("label.amount"), cls="cell--number"),
+            *((Th(t("th.weight"), cls="cell--number"),) if show_weight else ()),
+            *(() if stock_page else (Th(t("label.amount"), cls="cell--number"),)),
             Th(t("th.status")),
         )),
         Tbody(*[_row(d) for d in lists]),

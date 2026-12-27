@@ -115,7 +115,8 @@ from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SP
 from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, canonical_doc_type, credited_amount, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance, unsettled
 from celerp.services.list_behavior import (
     DRAFT, FINALIZED, CLOSED, VOID, DEFAULT_LIST_TYPE, LIST_TYPES, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES, ScanBehavior,
-    behavior, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
+    behavior, goods_locations, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
+    LIST_TYPES_WITHOUT_CUSTOMER,
 )
 from celerp.services.shipping import (
     INCOTERMS_2020, ITEM_AT_ISSUE, REASONS_FOR_EXPORT, customs_backfill, issued_item, item_at_issue)
@@ -9878,6 +9879,7 @@ async def list_lists(
         "SELECT jsonb_build_object('item_id', COALESCE(elem ->> 'item_id', elem ->> 'entity_id'), "
         "'quantity', elem -> 'quantity', 'unit', elem -> 'unit', 'sell_by', elem -> 'sell_by', "
         "'weight', elem -> 'weight', 'weight_unit', elem -> 'weight_unit', "
+        "'from_location_id', elem -> 'from_location_id', "
         f"'{ITEM_AT_ISSUE}', elem -> '{ITEM_AT_ISSUE}') AS line, COUNT(*) AS n "
         "FROM json_array_elements(projections.state -> 'line_items') AS elem GROUP BY 1) AS lw)",
         type_=_sa.JSON,
@@ -9890,7 +9892,8 @@ async def list_lists(
             weight_lines.label("weight_lines"),
             Projection.state["customs_saved"].as_boolean().label("customs_saved"),
             # What status_key reads beyond the columns above; only the page's rows carry them, the CSV never does.
-            *(Projection.state[key].as_string().label(key) for key in _LIST_STATUS_KEY_FIELDS),
+            *(Projection.state[key].as_string().label(key)
+              for key in (*_LIST_STATUS_KEY_FIELDS, "location_id", "to_location_id")),
         )
         .where(*base_where)
         # Descending newest-first with the unique entity_id tiebreak so equal-date rows have a
@@ -9905,8 +9908,21 @@ async def list_lists(
     items = await _page_item_meta(session, company_id, lines) if lines else {}
     unit_map = build_unit_map(await read_company_units(session, company_id)) if items else {}
 
+    stock_rows = any(r.list_type in LIST_TYPES_WITHOUT_CUSTOMER for r in rows)
+    names = {str(loc_id): name for loc_id, name in (await session.execute(
+        select(Location.id, Location.name).where(Location.company_id == company_id))).all()} if stock_rows else {}
+
+    def _places(r) -> dict:
+        """Where a stock list's goods are, or left, and where a transfer takes them, by name."""
+        if r.list_type not in LIST_TYPES_WITHOUT_CUSTOMER:
+            return {}
+        origins = goods_locations({"location_id": r.location_id}, [line for line, _ in r.weight_lines or []], items)
+        return {"from_location": ", ".join(names[o] for o in origins if o in names) or None,
+                "to_location": names.get(r.to_location_id)}
+
     out = [{
         **{name: getattr(r, name) for name in columns},
+        **_places(r),
         "item_count": r.item_count,
         **_list_weight(r.weight_lines or [], {"status": r.status, "customs_saved": r.customs_saved},
                        items, unit_map),

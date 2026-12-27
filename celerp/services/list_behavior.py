@@ -116,6 +116,21 @@ LIST_TYPES: tuple[str, ...] = tuple(LIST_BEHAVIOR.keys())
 _RESULT_STATUSES = frozenset({"converted", "stock_adjusted", "received", "expired", "written_off"})
 
 
+# Internal stock documents: no customer, on screen or on paper.
+LIST_TYPES_WITHOUT_CUSTOMER: frozenset[str] = frozenset({"transfer", "audit", "writeoff"})
+
+
+def goods_locations(state: dict, lines: list[dict], items: dict[str, dict]) -> list[str]:
+    """The ids of the locations a stock list's goods are in, or left when it was received: a stock
+    count's own location, else each line's recorded origin or its item's location."""
+    if state.get("location_id"):
+        return [state["location_id"]]
+    found = (line.get("from_location_id")
+             or (items.get(line.get("item_id") or line.get("entity_id") or "") or {}).get("location_id")
+             for line in lines)
+    return [loc for loc in dict.fromkeys(found) if loc]
+
+
 def behavior(list_type: str | None) -> ListBehavior:
     return LIST_BEHAVIOR.get(list_type or DEFAULT_LIST_TYPE, LIST_BEHAVIOR[DEFAULT_LIST_TYPE])
 
