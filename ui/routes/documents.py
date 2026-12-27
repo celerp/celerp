@@ -9540,10 +9540,6 @@ if (!window._celerpEntityVersionListener) {
     };
     document.body.addEventListener('celerpListVersion', window._celerpEntityVersionListener);
 }
-// One ordering point for draft List mutations that advance the same projection version.
-// The server remains the concurrency authority across tabs; this queue only prevents this
-// page from racing its own line saves, header patches, and repricing requests.
-window._celerpMutationTail = window._celerpMutationTail || Promise.resolve(true);
 // Local line revisions distinguish unsaved DOM edits from a merely stale server
 // version (for example after a scan response is lost). A save only acknowledges
 // the revision it actually serialized; edits made while it is in flight stay dirty.
@@ -9552,30 +9548,6 @@ window._celerpSavedLineRevision = 0;
 window._celerpLineSaveFailures = 0;
 function _celerpLinesDirty() {
     return window._celerpLineRevision !== window._celerpSavedLineRevision;
-}
-function _celerpMutate(run) {
-    const next = window._celerpMutationTail.then(run, run);
-    window._celerpMutationTail = next.then(() => true, () => false);
-    return next;
-}
-function _celerpPatchListField(input, url, persistFirst=false) {
-    const value = input.value;
-    const cell = input.closest('.editable-cell');
-    const target = cell || input;
-    const swap = cell ? 'outerHTML' : 'none';
-    return _celerpMutate(async () => {
-        // ESC may replace an inline editor before a delayed blur runs. Never save a detached control.
-        if (!input.isConnected || !target.isConnected) return false;
-        if (persistFirst) {
-            clearTimeout(_celerpSaveTimer);
-            _celerpSaveTimer = null;
-            const ok = await _celerpPersistOnce();
-            if (!ok) return false;
-        }
-        await htmx.ajax('PATCH', url, {target: target, swap: swap,
-            values: {value: value, expected_version: window._celerpEntityVersion}});
-        return true;
-    }).catch(() => false);
 }
 /* Stored-array position of the first rendered row. A list renders one bounded page
    of lines, so a save overwrites exactly the positions this page occupies and leaves

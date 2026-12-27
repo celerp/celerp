@@ -51,9 +51,9 @@ def test_list_writes_share_one_version_and_mutation_coordinator():
     assert '"celerpListVersion": {"version": result.get("version")}' in source
     assert "document.body.addEventListener('celerpListVersion'" in source
     assert "window._celerpEntityVersion" in source
-    assert "window._celerpMutationTail" in source
-    assert "function _celerpMutate(run)" in source
-    assert "function _celerpPatchListField(" in source
+    shared = Path("ui/static/celerp-page.js").read_text()
+    for name in ("window._celerpMutationTail", "function _celerpMutate(run)", "function _celerpPatchListField("):
+        assert name in shared and name not in source
     assert "return _celerpMutate(_celerpPersistOnce);" in source
     assert "return _celerpMutate(async () =>" in source
     assert 'hx_patch=f"/lists/{entity_id}/field/' not in source

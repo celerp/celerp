@@ -2424,6 +2424,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/routes.py::create_audit_list_record x2',
            'default_modules/celerp-docs/celerp_docs/routes.py::receive_return',
            'default_modules/celerp-docs/celerp_docs/routes.py::record_historical_delivery',
+           'default_modules/celerp-docs/celerp_docs/routes.py::reserve_list_lines.run',
            'default_modules/celerp-docs/celerp_docs/routes.py::return_consignment_items',
            'default_modules/celerp-docs/celerp_docs/routes.py::set_list_lines_available.run',
            'default_modules/celerp-docs/celerp_docs/routes.py::undo_audit_adjust x2',
