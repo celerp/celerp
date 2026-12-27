@@ -18,7 +18,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 log = logging.getLogger(__name__)
 
@@ -74,11 +74,11 @@ def next_db_run_utc() -> datetime | None:
     return datetime.now(timezone.utc) + timedelta(seconds=secs)
 
 
-async def _backed_up_since(day: date) -> bool:
-    """Whether Celerp Connect holds a snapshot made on *day* (UTC) or later. Raises when
+async def _backed_up_since(moment: datetime) -> bool:
+    """Whether Celerp Connect holds a snapshot made at *moment* (UTC) or later. Raises when
     it does not answer."""
     from celerp.services.backup_repo import list_snapshots
-    return any(datetime.fromisoformat(snap["created_at"].replace("Z", "+00:00")).date() >= day
+    return any(datetime.fromisoformat(snap["created_at"].replace("Z", "+00:00")) >= moment
                for snap in (await list_snapshots())["items"])
 
 
@@ -87,10 +87,13 @@ async def _db_backup_loop() -> None:
     with a 1-hour retry on failure."""
     from celerp.config import settings
     from celerp.services.backup_repo import run_snapshot
-    settled: date | None = None  # the last day whose snapshot was made or given up
+    settled: datetime | None = None  # the last scheduled moment whose snapshot was made or given up
     while True:
         await asyncio.sleep(min(_CHECK_SECONDS, _seconds_until(settings.backup_hour)))
-        due = (datetime.now(timezone.utc) - timedelta(hours=settings.backup_hour)).date()
+        now = datetime.now(timezone.utc)
+        due = now.replace(hour=settings.backup_hour, minute=0, second=0, microsecond=0)
+        if due > now:
+            due -= timedelta(days=1)
         if due == settled:
             continue
         try:

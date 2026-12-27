@@ -115,6 +115,7 @@ def fake_repo(monkeypatch, tmp_path):
         return {"celerp_version": running_version(), "pg_version": "16", "created_at": "2026-06-25T00:00:00Z",
                 "enabled_modules": []}
     monkeypatch.setattr("celerp.services.backup_export.archive_meta", fake_meta)
+    monkeypatch.setattr("celerp.services.attachments._companies_here", AsyncMock(return_value={"a", "b"}))
 
     settings.backup_encryption_key = base64.b64encode(secrets.token_bytes(32)).decode()
 
@@ -243,7 +244,6 @@ async def test_attachments_kept_in_s3_are_in_the_backup(fake_repo, monkeypatch):
             bucket.objects["attachments/b/three.pdf"] = b"THREE"
 
     bucket.on_list = _added_meanwhile
-    monkeypatch.setattr("celerp.services.attachments._companies_here", AsyncMock(return_value={"a", "b"}))
     result = await backup_repo.run_snapshot()
 
     assert result.ok, result.error
@@ -365,11 +365,28 @@ async def test_a_computer_that_sleeps_every_night_is_backed_up_every_day(fake_re
 
 @pytest.mark.asyncio
 async def test_a_computer_that_stays_on_is_backed_up_at_the_set_hour(fake_repo, monkeypatch):
+    """The first start, two hours before the set one, makes the backup of the day before; it
+    does not stand for the one due at the set hour."""
     _store, snapshots, _puts, _att = fake_repo
     monkeypatch.setattr(settings, "backup_hour", 2)
     await _Computer(monkeypatch, opens=0, closes=24).run_until(6, 12)
-    assert _days(snapshots) == [2, 3, 4, 5, 6]
+    assert _days(snapshots) == [2, 2, 3, 4, 5, 6]
     assert {snap["created_at"][11:16] for snap in snapshots[1:]} == {"02:00"}
+
+
+@pytest.mark.asyncio
+async def test_a_backup_made_by_hand_before_the_set_hour_does_not_replace_the_daily_one(fake_repo, monkeypatch):
+    """Backed up by hand at 09:00 with the daily backup set for 12:00: that one is made too,
+    and one made by hand after 12:00 stands for it."""
+    _store, snapshots, _puts, _att = fake_repo
+    monkeypatch.setattr(settings, "backup_hour", 12)
+    office = _Computer(monkeypatch, opens=9, closes=24)
+    assert (await backup_repo.run_snapshot()).ok
+    await office.run_until(2, 18)
+    office.now = datetime(2026, 3, 3, 12, 30, tzinfo=timezone.utc)
+    assert (await backup_repo.run_snapshot()).ok
+    await office.run_until(3, 18)
+    assert [snap["created_at"][8:16] for snap in snapshots] == ["02T09:00", "02T12:00", "03T12:30"]
 
 
 @pytest.mark.asyncio
