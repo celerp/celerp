@@ -71,6 +71,15 @@ def order_key(order_id) -> str:
 # The contact attribute naming the store a Shopify customer was imported from (shop_key form).
 SHOPIFY_STORE = "shopify_store"
 
+# The contact attributes a Shopify customer's import fills that an erasure takes out.
+CUSTOMER_PLACE = ("city", "country")
+
+
+def anonymized_customer(customer_id) -> dict:
+    """The personal fields a Shopify customer's import writes, as its erasure leaves them:
+    named by the customer's Shopify id as an import without a name is, no email or phone."""
+    return {"name": f"shopify:{customer_id}", "email": None, "phone": None}
+
 
 def shop_key(handle: str | None) -> str:
     """A Shopify store handle or shop domain in one form for comparison (no scheme, no

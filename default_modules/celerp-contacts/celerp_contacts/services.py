@@ -298,19 +298,11 @@ async def shopify_customer_contacts(company_id: str, customer_id) -> dict:
         return await _shopify_customer(session, company_id, customer_id)
 
 
-_SHOPIFY_PLACE = ("city", "country")
-
-
-def _shopify_anonymized(customer_id) -> dict:
-    """The personal fields a Shopify customer's import writes, as its erasure leaves them:
-    named by the customer's Shopify id as an import without a name is, no email or phone."""
-    return {"name": f"shopify:{customer_id}", "email": None, "phone": None}
-
-
 async def _shopify_values(session, company_id, imported: dict, kept: str, key: str,
                           personal) -> dict:
     """What the Shopify customer gave each personal field: its imported contact's values,
     and what Shopify's later updates wrote onto the contact it was merged into."""
+    from celerp.connectors.shopify import CUSTOMER_PLACE
     from celerp.models.ledger import LedgerEntry
     given: dict[str, set] = {}
 
@@ -318,7 +310,7 @@ async def _shopify_values(session, company_id, imported: dict, kept: str, key: s
         for field in personal:
             if values.get(field) is not None:
                 given.setdefault(field, set()).add(values[field])
-        for field in _SHOPIFY_PLACE:
+        for field in CUSTOMER_PLACE:
             if (values.get("attributes") or {}).get(field) is not None:
                 given.setdefault(field, set()).add(values["attributes"][field])
 
@@ -334,13 +326,14 @@ async def _shopify_values(session, company_id, imported: dict, kept: str, key: s
 def _scrubbed(values: dict, erased, anonymized: dict) -> dict:
     """``values`` with each personal field ``erased`` says the customer gave set as the
     erasure leaves it, and each such city or country taken out of its attributes."""
+    from celerp.connectors.shopify import CUSTOMER_PLACE
     out = dict(values)
     for field in anonymized:
         if out.get(field) is not None and erased(field, out[field]):
             out[field] = anonymized[field]
     if isinstance(out.get("attributes"), dict):
         out["attributes"] = {k: v for k, v in out["attributes"].items()
-                             if not (k in _SHOPIFY_PLACE and v is not None and erased(k, v))}
+                             if not (k in CUSTOMER_PLACE and v is not None and erased(k, v))}
     return out
 
 
@@ -377,12 +370,12 @@ async def redact_shopify_customer(company_id: str, customer_id) -> None:
     of its records takes, with the contacts locked and read again, so no write or replay
     lands mid-erasure. Safe to run again. Not undoable: the store's customer asked for the
     erasure."""
-    from celerp.connectors.shopify import customer_key
+    from celerp.connectors.shopify import anonymized_customer, customer_key
     from celerp.db import SessionLocal
     from celerp.services.company_lock import lock_company
     from celerp_contacts.migration_sink import CONTACT
     from celerp_contacts.references import lock_contacts
-    anonymized = _shopify_anonymized(customer_id)
+    anonymized = anonymized_customer(customer_id)
     key = customer_key(customer_id)
     async with SessionLocal() as session:
         await lock_company(session, uuid.UUID(str(company_id)))

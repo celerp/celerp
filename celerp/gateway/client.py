@@ -42,8 +42,8 @@ _CONNECT_FAILURES_ERROR = 3
 _OWNERSHIP_RETRY_SECONDS = 10
 _RETRYABLE_ERROR_SECONDS = 5
 # Lazy free-tier teardown: check this often, and drop the tunnel only after this
-# many seconds with no live share AND no proxied request (the grace window debounces
-# a revoke-then-reshare so it does not flap connect/disconnect).
+# many seconds without needing it (needs_connection) AND no proxied request (the grace
+# window debounces a revoke-then-reshare so it does not flap connect/disconnect).
 _REAP_INTERVAL = 15 * 60   # seconds
 _REAP_GRACE = 5 * 60       # seconds
 # A single websocket send that cannot be handed to the transport within this long means the
@@ -433,8 +433,8 @@ class GatewayClient:
         await self._close_http_transport()
 
     async def _should_reap(self) -> bool:
-        """A free instance with no live share and no recent proxied request should
-        drop its tunnel. A paid instance (public_url set) is never reaped. Best
+        """A free instance that does not need its tunnel (needs_connection) and has
+        no recent proxied request should drop it. A paid instance (public_url set) is never reaped. Best
         effort: any error reading state defers teardown (returns False)."""
         try:
             if self._proxy_draining is not None or self._inflight:
@@ -442,8 +442,8 @@ class GatewayClient:
             from celerp.config import settings
             if settings.celerp_public_url:
                 return False
-            from celerp.gateway import has_active_share
-            if await has_active_share():
+            from celerp.gateway import needs_connection
+            if await needs_connection():
                 return False
             last = self._last_request_monotonic
             if last and (time.monotonic() - last) < _REAP_GRACE:
@@ -465,7 +465,7 @@ class GatewayClient:
             if not self._running:
                 return
             if await self._should_reap():
-                log.info("Gateway: no active share and idle past grace; dropping tunnel.")
+                log.info("Gateway: tunnel not needed and idle past grace; dropping tunnel.")
                 await self.close()
                 if get_client() is self:
                     set_client(None)

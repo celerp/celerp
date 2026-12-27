@@ -28,7 +28,8 @@ import sqlalchemy as sa
 
 from celerp.connectors import upsert
 from celerp.connectors.shopify import (
-    SETTINGS_PAGE, SHOPIFY_STORE, ShopifyConnector, customer_key, order_key, shop_key)
+    CUSTOMER_PLACE, SETTINGS_PAGE, SHOPIFY_STORE, ShopifyConnector, anonymized_customer, customer_key,
+    order_key, shop_key)
 from celerp.modules.boundary import ModuleRefused
 
 SHOPIFY = ShopifyConnector.name
@@ -63,10 +64,15 @@ def _store():
     return Projection.state[("attributes", SHOPIFY_STORE)].as_string()
 
 
+def _imported():
+    """The records imported for a Shopify customer, whichever store it is of."""
+    return _import_key().startswith(customer_key(""), autoescape=True)
+
+
 def _imported_with_email(email: str):
     """The contacts imported for a Shopify customer with this email, in any letter case."""
     from celerp.models.projections import Projection
-    return sa.and_(_import_key().startswith(customer_key(""), autoescape=True),
+    return sa.and_(_imported(),
                    sa.func.lower(Projection.state["email"].as_string()) == email.strip().lower())
 
 
@@ -233,6 +239,34 @@ async def _shopify_companies() -> list[str]:
             ConnectorConfig.connector == SHOPIFY))).all())
 
 
+def _personal():
+    """The imported contact still holds something its customer gave: a field that is not as
+    the erasure leaves it. An erased contact keeps its import key, so the key alone does
+    not say."""
+    from celerp.models.projections import Projection
+    left = []
+    for field, blank in anonymized_customer("").items():
+        value = Projection.state[field].as_string()
+        left.append(value.is_not(None) if blank is None
+                    else value != sa.func.replace(_import_key(), customer_key(""), blank))
+    return sa.or_(*left, *(Projection.state[("attributes", place)].as_string().is_not(None)
+                           for place in CUSTOMER_PLACE))
+
+
+async def holds_store_data() -> bool:
+    """Whether a company here has a Shopify connection, or holds an imported contact not yet
+    erased: what a privacy request may still have to reach. One SELECT. An imported order
+    does not count: it holds no customer details and stays in the books after an erasure."""
+    from celerp.db import SessionLocal
+    from celerp.importers.schema import CIFEntityType
+    from celerp.models.connector_config import ConnectorConfig
+    from celerp.models.projections import Projection
+    async with SessionLocal() as session:
+        return bool(await session.scalar(sa.select(sa.or_(
+            sa.exists().where(ConnectorConfig.connector == SHOPIFY),
+            sa.exists().where(Projection.entity_type == CIFEntityType.CONTACT.value, _imported(), _personal())))))
+
+
 async def _tell(company_id: str, key: str, params: dict, action_url: str = SETTINGS_PAGE) -> None:
     from celerp.db import SessionLocal
     from celerp.notifications import service as notification_service
@@ -297,7 +331,7 @@ async def _store_customers(shop: str) -> dict[str, list[str]]:
             ConnectorSource.connector == SHOPIFY))).all()
     elsewhere = [uuid.UUID(cid) for cid, handle in sources if shop_key(handle) != shop_key(shop)]
     return await _holding(sa.and_(
-        _import_key().startswith(customer_key(""), autoescape=True),
+        _imported(),
         sa.or_(_store() == shop_key(shop),
                sa.and_(_store().is_(None), Projection.company_id.not_in(elsewhere)))))
 
