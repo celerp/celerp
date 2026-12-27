@@ -4746,7 +4746,7 @@
   "documents.err_transfer_only": "Seule une liste de transfert peut déplacer du stock entre emplacements.",
   "documents.err_transfer_destination": "Choisissez l'emplacement où déplacer les articles.",
   "documents.err_transfer_received": "Ce transfert a déjà été reçu. Pour déplacer à nouveau les marchandises, dupliquez-le et choisissez une autre destination.",
-  "documents.err_transfer_qty_over": "{name} : ce transfert déplace {total}, mais seulement {live} sont en stock. Réduisez la quantité de la ligne.",
+  "documents.err_transfer_qty_over": "{name} : ce transfert déplace {total}, mais seulement {live} sont libres d'être déplacés. Réduisez la quantité de la ligne.",
   "documents.err_transfer_part_held": "{name} est {lot_status}, une partie ne peut donc pas en être déplacée. Seule une partie d'un lot disponible peut être séparée et déplacée.",
   "documents.err_transfer_split_failed": "Une partie de {name} n'a pas pu être déplacée : {error}",
   "documents.err_pay_link_unknown": "Ce lien de paiement ne fonctionne pas. Il a peut-être expiré ou été remplacé. Demandez un nouveau lien à l'entreprise qui l'a envoyé.",

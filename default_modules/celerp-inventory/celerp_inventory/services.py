@@ -115,6 +115,7 @@ _CHILD_RESET_FIELDS: frozenset[str] = frozenset({
     "_catalog_sku_aliases",  # internal catalog-anchor SKU history never belongs on a lot
     # Quantity / cost - set by split math or pricing events
     "quantity",
+    "reserved_quantity",
     "weight",
     "pieces",
     "cost_total",

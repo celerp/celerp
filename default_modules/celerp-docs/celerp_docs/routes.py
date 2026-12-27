@@ -10901,9 +10901,17 @@ async def finalize_list(
     return await finalize_list_record(entity_id, company_id, user, session, commit=True)
 
 
-def _refuse_transfer_over(lines: list[dict], lots: dict[str, Projection]) -> None:
-    """Refuse transfer lines that together ask for more than one of ``lots`` holds. A line
-    naming no quantity asks for the whole lot."""
+def _refuse_held_elsewhere(lots, owner_id: str) -> None:
+    """Refuse a transfer whose goods another document holds or shipped, naming the goods and it."""
+    from celerp_inventory.routes import document_held
+    _refuse_unavailable([_unavailable(lot, owner_id) for lot in lots
+                         if document_held(lot.state) and lot.state.get("status_doc_id") != owner_id])
+
+
+def _refuse_transfer_over(lines: list[dict], lots: dict[str, Projection], *, issuing: bool = False) -> None:
+    """Refuse transfer lines that together ask for more than one of ``lots`` can give. A line
+    naming no quantity asks for the whole lot. Its reserved units stay behind when a part is
+    moved, and are not free to issue at all."""
     asked: dict[str, float] = {}
     for line in lines:
         lot = lots.get(str(line_item_id(line) or ""))
@@ -10913,6 +10921,8 @@ def _refuse_transfer_over(lines: list[dict], lots: dict[str, Projection]) -> Non
             asked[lot.entity_id] = round(asked.get(lot.entity_id, 0.0) + (live if qty is None else float(qty)), 10)
     for lot_id, total in asked.items():
         live = float(lots[lot_id].state.get("quantity") or 0)
+        if issuing or total < live - 1e-9:
+            live = max(0.0, live - float(lots[lot_id].state.get("reserved_quantity") or 0))
         if total > live + 1e-9:
             raise HTTPException(status_code=422, detail=t(
                 "documents.err_transfer_qty_over", name=lots[lot_id].state.get("sku") or lot_id,
@@ -10921,13 +10931,14 @@ def _refuse_transfer_over(lines: list[dict], lots: dict[str, Projection]) -> Non
 
 async def _hold_transfer_lines(session, row: Projection, user) -> None:
     """Reserve the goods of a transfer being issued, so nothing else can sell them on the way.
-    Goods that are not free (expired, archived, held by another document) are nobody's to sell
-    through this transfer and keep their status. Does not commit."""
+    Goods another document holds refuse the issue; goods nothing can sell (expired, archived)
+    keep their status. Does not commit."""
     lines = row.state.get("line_items") or []
     locked, _by_line = await _line_stock(session, row.company_id, row.entity_id, lines, list(range(len(lines))))
-    free = {i: lot for i in range(len(lines)) if (lot := _stock_line(lines, i, locked)) is not None
-            and _unavailable(lot, row.entity_id) is None}
-    _refuse_transfer_over([lines[i] for i in free], {lot.entity_id: lot for lot in free.values()})
+    stocked = {i: lot for i in range(len(lines)) if (lot := _stock_line(lines, i, locked)) is not None}
+    _refuse_held_elsewhere({lot.entity_id: lot for lot in stocked.values()}.values(), row.entity_id)
+    free = {i: lot for i, lot in stocked.items() if _unavailable(lot, row.entity_id) is None}
+    _refuse_transfer_over([lines[i] for i in free], {lot.entity_id: lot for lot in free.values()}, issuing=True)
     if free:
         await _reserve_lines_impl(row, row.entity_id, "reserved", list(free), user, session,
                                   may_acquire=True, commit=False)
@@ -16419,6 +16430,7 @@ async def move_transfer(
         )).scalars().all()
     } if want else {}
     remaining = {eid: float(p.state.get("quantity") or 0) for eid, p in locked.items()}
+    _refuse_held_elsewhere(locked.values(), entity_id)
     _refuse_transfer_over(first, locked)
     moved = 0
     for l in lines:

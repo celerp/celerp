@@ -309,15 +309,15 @@ async def test_part_of_a_lot_off_the_books_or_held_by_a_document_is_refused(sess
 
     here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
     lot = await _lot(client, auth, 10, here)
+    tr = await _draft(client, auth, None, {"item_id": lot, "quantity": 3})
+    await _issued_by_the_released_version(session, auth, tr)
     await hold(session, client, auth, lot)
     before = await _state(session, auth, lot)
     assert before["status"] == status
-    tr = await _transfer(client, auth, lot, 3, there)
 
     r = await _move(client, auth, tr, there)
-    assert r.status_code == 409, f"a line of 3 split a part off a {status} lot: {r.text}"
-    detail = r.json()["detail"]
-    assert (detail["message_key"], detail["params"]["lot_status"]) == ("documents.err_transfer_part_held", status)
+    assert r.status_code == 422, f"a line of 3 split a part off a {status} lot: {r.text}"
+    assert before["sku"] in r.text and before["status_doc_number"] in r.text
     await session.rollback()
     kept = await _state(session, auth, lot)
     assert (kept["status"], kept["quantity"], kept["location_id"]) == (status, 10, here)
@@ -360,3 +360,72 @@ async def test_a_part_the_lot_cannot_be_split_into_keeps_the_reason_it_was_refus
     await session.rollback()
     kept = await _state(session, auth, lot)
     assert (kept["quantity"], kept["location_id"]) == (10, here)
+
+
+async def test_goods_on_another_issued_transfer_are_not_issued_again(session, client, auth):
+    """Red statement: two transfers for one watch were both issued, and each moved it when received."""
+    here, there, far = [await _location(client, auth, n) for n in ("Here", "There", "Far")]
+    lot = await _lot(client, auth, 1, here, splitting=False)
+    first, second = [await _draft(client, auth, to, {"item_id": lot, "quantity": 1}) for to in (there, far)]
+    assert (await _issue(client, auth, first)).status_code == 200
+
+    r = await _issue(client, auth, second)
+    assert r.status_code == 422, r.text
+    held = await _state(session, auth, lot)
+    assert held["sku"] in r.text and held["status_doc_number"] in r.text
+    assert held["status_doc_id"] == first
+    assert (await _state(session, auth, second))["status"] == "draft"
+
+
+async def _issued_by_the_released_version(session, auth, tr: str, **fields) -> None:
+    """Issue ``tr`` as the released version recorded it: no destination, no hold. ``fields`` are
+    what its Move then recorded on the list."""
+    from celerp.events.engine import emit_event
+
+    async def emit(event_type, data):
+        await emit_event(session, company_id=auth["company_id"], entity_id=tr, entity_type="list",
+                         event_type=event_type, data=data, actor_id=auth["user_id"], location_id=None,
+                         source="api", idempotency_key=str(uuid.uuid4()), metadata_={})
+    await emit("list.finalized", {"status": "finalized", "finalized_at": "2026-10-01T00:00:00+00:00",
+                                  "issued_at": "2026-10-01T00:00:00+00:00"})
+    if fields:
+        await emit("list.updated", {"fields_changed": {k: {"new": v} for k, v in fields.items()},
+                                    "totals": {"subtotal": 0, "tax": 0, "total": 0}})
+    await session.commit()
+
+
+@pytest.mark.parametrize("holder", ["transfer", "invoice"])
+async def test_receive_never_moves_goods_another_document_holds(session, client, auth, holder):
+    """Red statement: a transfer issued by the released version moved the whole lot another document held."""
+    here, there, far = [await _location(client, auth, n) for n in ("Here", "There", "Far")]
+    lot = await _lot(client, auth, 10, here)
+    old = await _draft(client, auth, None, {"item_id": lot, "quantity": 10})
+    await _issued_by_the_released_version(session, auth, old)
+    if holder == "transfer":
+        await _transfer(client, auth, lot, 10, far)
+    else:
+        await _reserved(session, client, auth, lot)
+    before = await _state(session, auth, lot)
+
+    r = await _move(client, auth, old, there)
+    assert r.status_code == 422, r.text
+    assert before["sku"] in r.text
+    after = await _state(session, auth, lot)
+    assert (after["location_id"], after["status_doc_id"]) == (here, before["status_doc_id"])
+    assert (await _state(session, auth, old))["status"] == "finalized"
+
+
+async def test_a_transfer_leaves_reserved_units_behind(session, client, auth):
+    """Red statement: the part split off for a transfer copied the lot's reserved quantity, and the
+    reserved units could be sent away."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 10, here)
+    await _ok(client, auth, "POST", f"/items/{lot}/reserve", {"quantity": 3})
+    over = await _draft(client, auth, there, {"item_id": lot, "quantity": 8})
+    r = await _issue(client, auth, over)
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "documents.err_transfer_qty_over", r.text
+
+    tr = await _transfer(client, auth, lot, 2, there)
+    [line] = (await _state(session, auth, tr))["line_items"]
+    assert not (await _state(session, auth, line["item_id"])).get("reserved_quantity")
+    assert (await _state(session, auth, lot))["reserved_quantity"] == 3

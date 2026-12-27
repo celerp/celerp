@@ -4746,7 +4746,7 @@
   "documents.err_transfer_only": "Solo una lista de traslado puede mover stock entre ubicaciones.",
   "documents.err_transfer_destination": "Elija la ubicación a la que mover los artículos.",
   "documents.err_transfer_received": "Esta transferencia ya se recibió. Para volver a mover la mercancía, duplíquela y elija otro destino.",
-  "documents.err_transfer_qty_over": "{name}: esta transferencia mueve {total}, pero solo hay {live} en stock. Reduzca la cantidad de la línea.",
+  "documents.err_transfer_qty_over": "{name}: esta transferencia mueve {total}, pero solo hay {live} libres para mover. Reduzca la cantidad de la línea.",
   "documents.err_transfer_part_held": "{name} está {lot_status}, así que no se puede mover una parte. Solo se puede separar y mover una parte de un lote disponible.",
   "documents.err_transfer_split_failed": "No se pudo mover una parte de {name}: {error}",
   "documents.err_pay_link_unknown": "Este enlace de pago no funciona. Puede que haya caducado o se haya reemplazado. Pida un enlace nuevo a la empresa que lo envió.",

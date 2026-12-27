@@ -4817,7 +4817,7 @@
   "documents.err_transfer_only": "Only a transfer list can move stock between locations.",
   "documents.err_transfer_destination": "Choose the location to move the items to.",
   "documents.err_transfer_received": "This transfer was already received. To move the goods on, duplicate it and choose another destination.",
-  "documents.err_transfer_qty_over": "{name}: this transfer moves {total}, but only {live} are in stock. Lower the line quantity.",
+  "documents.err_transfer_qty_over": "{name}: this transfer moves {total}, but only {live} are free to move. Lower the line quantity.",
   "documents.err_transfer_part_held": "{name} is {lot_status}, so part of it can't be moved. Only part of an available lot can be split off and moved.",
   "documents.err_transfer_split_failed": "Part of {name} couldn't be moved: {error}",
   "documents.err_pay_link_unknown": "This payment link doesn't work. It may have expired or been replaced. Ask the business that sent it for a new link.",
