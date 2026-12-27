@@ -16,6 +16,7 @@
   "account.google_open_hint": "Si aucun onglet de navigateur ne s'est ouvert automatiquement, ouvrez ce lien pour terminer la connexion avec Google :",
   "account.google_open_link": "Ouvrir la connexion Google",
   "account.hint": "Connectez-vous pour télécharger gratuitement des modules de la communauté et acheter des modules vérifiés sur la place de marché des modules.",
+  "account.link_offer": "Votre adresse e-mail est vérifiée. Associez votre abonnement dans l'onglet du navigateur qui s'est ouvert, ou faites-le ici :",
   "account.linked_elsewhere": "Votre abonnement est lié à un autre ordinateur. Vous pouvez lier celui-ci à la place :",
   "account.method_email": "Lien par e-mail",
   "account.plan": "Forfait : {tier}",

@@ -16,6 +16,7 @@
   "account.google_open_hint": "Nếu trình duyệt không tự mở tab, hãy mở liên kết này để hoàn tất đăng nhập với Google:",
   "account.google_open_link": "Mở đăng nhập Google",
   "account.hint": "Đăng nhập để tải mô-đun cộng đồng miễn phí và mua mô-đun đã xác minh từ chợ mô-đun.",
+  "account.link_offer": "Email của bạn đã được xác minh. Hãy liên kết gói đăng ký trong tab trình duyệt vừa mở, hoặc thực hiện tại đây:",
   "account.linked_elsewhere": "Gói đăng ký của bạn đang liên kết với máy tính khác. Bạn có thể liên kết máy này thay thế:",
   "account.method_email": "Liên kết email",
   "account.plan": "Gói: {tier}",

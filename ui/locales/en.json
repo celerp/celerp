@@ -16,6 +16,7 @@
   "account.google_open_hint": "If a browser tab did not open automatically, open this link to finish signing in with Google:",
   "account.google_open_link": "Open Google sign-in",
   "account.hint": "Sign in to download community modules for free and shop verified modules from the module marketplace",
+  "account.link_offer": "Your email is verified. Link your subscription in the browser tab that opened, or do it here:",
   "account.linked_elsewhere": "Your subscription is linked to another computer. You can link this one instead:",
   "account.method_email": "Email link",
   "account.plan": "Plan: {tier}",

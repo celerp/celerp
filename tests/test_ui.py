@@ -19770,11 +19770,12 @@ class TestCelerpAccountSurface:
 
     @pytest.mark.asyncio
     async def test_poll_keeps_waiting_then_stops_at_timeout(self, ui_client):
+        from ui.routes.account import POLL_MAX
         ui_client.cookies.update(_authed())
         with patch("ui.api_client.account_status",
                    new=AsyncMock(return_value={"email_verified": False})):
             r1 = await ui_client.get("/account/poll?n=1&mode=email")
-            r2 = await ui_client.get("/account/poll?n=100&mode=email")
+            r2 = await ui_client.get(f"/account/poll?n={POLL_MAX}&mode=email")
         assert b"/account/poll" in r1.content                # still polling
         assert b'id="account-poll"' not in r2.content        # bounded: poll stopped
         assert b"Still waiting" in r2.content                # timeout message
@@ -19897,6 +19898,22 @@ class TestCelerpAccountSurface:
             r = await ui_client.post("/settings/cloud-claim",
                                      data={"claim_email": "o@shop.example", "otp_code": "123456"})
         assert r.headers["hx-redirect"] == "/settings/cloud"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("path, call", [
+        ("/settings/cloud-claim", "cloud_claim"), ("/settings/cloud-activate", "activate_relay")])
+    async def test_linking_from_the_assistant_returns_to_it(self, ui_client, path, call):
+        """Linking started on the assistant page continues there. A notice is shown on Web Access."""
+        ui_client.cookies.update(_authed())
+        sent = {"headers": {"HX-Current-URL": "http://ui/ai"},
+                "data": {"claim_email": "o@shop.example", "otp_code": "123456"}}
+        with patch(f"ui.api_client.{call}", new=AsyncMock(return_value={"connected": True, "instance_id": "i-1"})):
+            r = await ui_client.post(path, **sent)
+        assert (r.status_code, r.headers["hx-redirect"]) == (204, "/ai")
+        with patch("ui.api_client.cloud_claim", new=AsyncMock(return_value={
+                "connected": True, "instance_id": "i-1", "notice": "shopify_store_not_linked"})):
+            r = await ui_client.post("/settings/cloud-claim", **sent)
+        assert r.headers["hx-redirect"] == "/settings/cloud?notice=shopify_store_not_linked"
 
     @pytest.mark.asyncio
     async def test_claim_linked_shows_the_notice_with_the_handover(self, ui_client):
@@ -20116,9 +20133,12 @@ class TestCelerpAccountSurface:
         assert "Create a free account" not in html
 
     @pytest.mark.asyncio
-    async def test_poll_waits_while_claim_offer_open_in_browser(self, ui_client):
-        """A pending one-click link confirmation in the browser keeps the panel
-        waiting - it must land on the final (linked) state, not an early free."""
+    async def test_poll_offers_the_link_here_when_the_browser_tab_is_gone(self, ui_client):
+        """A verified email with a subscription still to link: the panel says so and
+        offers the link in the app, because the browser confirmation may be closed.
+        It keeps updating for a confirmation made in the browser, and the way on
+        stays after the last poll."""
+        from ui.routes.account import POLL_MAX
         activate = AsyncMock(return_value={})
         ui_client.cookies.update(_authed())
         with (
@@ -20128,10 +20148,24 @@ class TestCelerpAccountSurface:
                                               "linked_elsewhere": False, "claim_offer": True})),
             patch("ui.api_client.activate_relay", new=activate),
         ):
-            r = await ui_client.get("/account/poll?n=2&mode=email")
-        assert b"/account/poll" in r.content     # still waiting
-        assert b"Signed in as" not in r.content
+            polling = await ui_client.get("/account/poll?n=2&mode=email&next=ai")
+            ended = await ui_client.get(f"/account/poll?n={POLL_MAX}&mode=email&next=ai")
+        assert b'id="account-poll"' in polling.content
+        assert b'id="account-poll"' not in ended.content
+        for r in (polling, ended):
+            assert b"Your email is verified" in r.content
+            assert b"intent=claim" in r.content
+            assert b"Check your inbox" not in r.content
+            assert b"If nothing arrived" not in r.content
+            assert b"Signed in as" not in r.content
         assert activate.await_count == 0         # no premature activation
+
+    def test_poll_outlasts_the_sign_in_email(self):
+        """The sign-in link works for 15 minutes; the panel watches at least that long."""
+        from fasthtml.common import to_xml
+        from ui.routes.account import POLL_MAX, _waiting_panel
+        every = int(re.search(r'hx-trigger="every (\d+)s"', to_xml(_waiting_panel("en", "celerp-account-panel", "email")))[1])
+        assert POLL_MAX * every >= 15 * 60
 
     @pytest.mark.asyncio
     async def test_account_surface_refused_below_admin(self, ui_client):

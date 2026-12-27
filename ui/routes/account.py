@@ -39,7 +39,7 @@ from ui.security import is_safe_authorize_url, owner_refusal
 from celerp.services.auth import ROLE_LEVELS as _ROLE_LEVELS
 from ui.components.encode import call, html_response, safe_url
 
-POLL_MAX = 100   # 100 x 3s = 5 minutes, then stop polling
+POLL_MAX = 300   # 300 x 3s = 15 minutes, as long as the emailed sign-in link works
 
 # Sentinel returned by account_gate when the account state could not be
 # determined (relay unreachable). Distinct from None (verified, proceed) and
@@ -355,11 +355,25 @@ async def signup_methods(token: str) -> dict:
     return methods if isinstance(methods, dict) else {}
 
 
+def _link_subscription_button(lang: str, panel_id: str, next_action: str | None) -> FT:
+    return Button(t("btn.link_subscription", lang),
+                  hx_get=_with_next(f"/account/panel?intent=claim&panel={panel_id}", next_action),
+                  **_panel_target(panel_id),
+                  cls="btn btn--sm btn--outline")
+
+
 def _waiting_panel(lang: str, panel_id: str, mode: str, n: int = 0,
                    next_action: str | None = None,
-                   authorize_url: str | None = None) -> FT:
-    """Bounded-poll waiting state while the browser round-trip is pending."""
-    text_key = "account.waiting_google" if mode == "google" else "account.waiting_email"
+                   authorize_url: str | None = None,
+                   claim_offer: bool = False) -> FT:
+    """Bounded-poll waiting state while the browser round-trip is pending.
+
+    claim_offer: the email is verified and only linking a subscription is left. The
+    browser tab that asks may be closed, so the panel offers the link here as well."""
+    if claim_offer:
+        text_key = "account.link_offer"
+    else:
+        text_key = "account.waiting_google" if mode == "google" else "account.waiting_email"
     # A packaged binary may fail to spawn the system browser; keep the Google
     # authorize URL visible as a manual fallback, but only when it is safe to
     # render as a link (a hostile broker payload never reaches an href).
@@ -367,6 +381,7 @@ def _waiting_panel(lang: str, panel_id: str, mode: str, n: int = 0,
     parts = [
         H4(t("account.title", lang), cls="account-panel__title"),
         P(t(text_key, lang), cls="text-muted"),
+        _link_subscription_button(lang, panel_id, next_action) if claim_offer else "",
         Div(
             Button(t("btn.cancel", lang),
                    hx_get=_with_next(f"/account/panel?intent=signup&panel={panel_id}",
@@ -389,7 +404,7 @@ def _waiting_panel(lang: str, panel_id: str, mode: str, n: int = 0,
             hx_trigger="every 3s",
             **_panel_target(panel_id),
             id="account-poll"))
-    else:
+    elif not claim_offer:
         parts.append(P(t("account.waiting_timeout", lang), cls="flash flash--warning"))
     return Div(*parts, id=panel_id, cls="cloud-connect-section")
 
@@ -405,19 +420,12 @@ def _signed_in_panel(lang: str, panel_id: str, status: dict,
     ]
     if activate_error:
         parts.append(P(activate_error, cls="flash flash--warning"))
-    claim_url = _with_next(f"/account/panel?intent=claim&panel={panel_id}", next_action)
     if status.get("pending_selection"):
         parts.append(P(t("account.choose_subscription", lang), cls="settings-hint"))
-        parts.append(Button(t("btn.link_subscription", lang),
-                            hx_get=claim_url,
-                            **_panel_target(panel_id),
-                            cls="btn btn--sm btn--outline"))
+        parts.append(_link_subscription_button(lang, panel_id, next_action))
     elif status.get("linked_elsewhere"):
         parts.append(P(t("account.linked_elsewhere", lang), cls="settings-hint"))
-        parts.append(Button(t("btn.link_subscription", lang),
-                            hx_get=claim_url,
-                            **_panel_target(panel_id),
-                            cls="btn btn--sm btn--outline"))
+        parts.append(_link_subscription_button(lang, panel_id, next_action))
     elif tier == "free":
         parts.append(P(t("account.plan_free", lang), cls="settings-hint"))
     else:
@@ -579,11 +587,12 @@ def setup_routes(app):
             status = await api.account_status(token)
         except APIError:
             status = {}
-        # claim_offer = a one-click confirmation is still open in the user's
-        # browser tab; keep waiting so the panel lands on the final state.
-        if (status.get("email_verified")
-                and not status.get("account_settling")
-                and not status.get("claim_offer")):
+        settled = bool(status.get("email_verified") and not status.get("account_settling"))
+        # claim_offer = a one-click confirmation was offered in the user's browser
+        # tab; keep waiting so the panel lands on the final state, and offer the
+        # same link here in case that tab was closed.
+        claim_offer = bool(settled and status.get("claim_offer"))
+        if settled and not claim_offer:
             # Chain into activation: a fresh account needs its gateway
             # credentials (an entitled one also gets its tunnel). Best-effort -
             # the account state is already correct on the relay. (The fixed
@@ -634,4 +643,5 @@ def setup_routes(app):
                                   *_resume_parts(next_action))
             return panel
         return _waiting_panel(lang, panel_id, mode, n=n, next_action=next_action,
-                              authorize_url=authorize_url)
+                              authorize_url=None if claim_offer else authorize_url,
+                              claim_offer=claim_offer)

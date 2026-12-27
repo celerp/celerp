@@ -16,6 +16,7 @@
   "account.google_open_hint": "የአሳሽ ትር በራስ-ሰር ካልተከፈተ፣ በGoogle በኩል መግባትን ለማጠናቀቅ ይህን አገናኝ ይክፈቱ፦",
   "account.google_open_link": "የGoogle መግቢያ ክፈት",
   "account.hint": "የማህበረሰብ ሞጁሎችን በነጻ ለማውረድ እና የተረጋገጡ ሞጁሎችን ከሞጁል ገበያ ለመግዛት ይግቡ",
+  "account.link_offer": "ኢሜይልዎ ተረጋግጧል። ምዝገባዎን በተከፈተው የአሳሽ ትር ውስጥ ያገናኙ፣ ወይም እዚህ ያድርጉት፦",
   "account.linked_elsewhere": "ምዝገባዎ ከሌላ ኮምፒዩተር ጋር የተያያዘ ነው። በምትኩ ይህን ማገናኘት ይችላሉ፦",
   "account.method_email": "የኢሜይል አገናኝ",
   "account.plan": "ዕቅድ፦ {tier}",

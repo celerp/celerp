@@ -10,6 +10,7 @@ import zoneinfo as _zi
 from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 from fasthtml.common import *
 from starlette.requests import Request
@@ -2222,7 +2223,7 @@ def setup_routes(app):
         # Connected: the page chrome changes with the relay state (value-prop
         # landing vs connected tabs), so load the page fresh instead of
         # swapping only the panel.
-        return Response(status_code=204, headers={"HX-Redirect": "/settings/cloud"})
+        return _linked_response(request)
 
     @app.get("/topbar-company-switcher")
     async def topbar_company_switcher(request: Request):
@@ -2532,8 +2533,7 @@ def setup_routes(app):
         notice = notice if notice in _CLAIM_NOTICES else None
         if data.get("connected"):
             # Same as cloud_activate: connecting changes the whole page, reload it.
-            target = f"/settings/cloud?notice={notice}" if notice else "/settings/cloud"
-            return Response(status_code=204, headers={"HX-Redirect": target})
+            return _linked_response(request, notice)
 
         # The account link is complete. If bounded activation was not
         # confirmed inline, Connect (or restart) safely redeems the same durable
@@ -4371,6 +4371,18 @@ def claim_notice_text(code: str | None, lang: str | None = None) -> str | None:
     """Translated copy for a known claim notice code, else None."""
     key = _CLAIM_NOTICES.get(code or "")
     return t(key, lang) if key else None
+
+
+def _linked_response(request: Request, notice: str | None = None) -> Response:
+    """Load the page to continue on once this computer is linked: the assistant when linking
+    started there, else Web Access, which is also where a claim notice is shown."""
+    if notice:
+        target = f"/settings/cloud?notice={notice}"
+    elif urlsplit(request.headers.get("HX-Current-URL", "")).path == "/ai":
+        target = "/ai"
+    else:
+        target = "/settings/cloud"
+    return Response(status_code=204, headers={"HX-Redirect": target})
 
 
 def _cloud_link_handover(iid: str, notice: str | None = None) -> FT:

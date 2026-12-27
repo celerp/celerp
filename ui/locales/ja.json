@@ -16,6 +16,7 @@
   "account.google_open_hint": "ブラウザのタブが自動的に開かなかった場合は、このリンクを開いてGoogleサインインを完了してください。",
   "account.google_open_link": "Googleサインインを開く",
   "account.hint": "サインインすると、コミュニティモジュールを無料でダウンロードでき、モジュールマーケットプレイスで認証済みモジュールを購入できます。",
+  "account.link_offer": "メールアドレスを確認しました。開いたブラウザのタブでサブスクリプションをリンクするか、ここで行ってください：",
   "account.linked_elsewhere": "サブスクリプションは別のコンピューターに紐づいています。代わりにこのコンピューターを紐づけできます:",
   "account.method_email": "メールリンク",
   "account.plan": "プラン: {tier}",

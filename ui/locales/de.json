@@ -16,6 +16,7 @@
   "account.google_open_hint": "Falls sich kein Browser-Tab automatisch geöffnet hat, öffnen Sie diesen Link, um die Google-Anmeldung abzuschließen:",
   "account.google_open_link": "Google-Anmeldung öffnen",
   "account.hint": "Melden Sie sich an, um Community-Module kostenlos herunterzuladen und geprüfte Module im Modul-Marktplatz zu kaufen.",
+  "account.link_offer": "Ihre E-Mail-Adresse ist bestätigt. Verknüpfen Sie Ihr Abonnement im geöffneten Browser-Tab oder hier:",
   "account.linked_elsewhere": "Ihr Abonnement ist mit einem anderen Computer verknüpft. Sie können stattdessen diesen verknüpfen:",
   "account.method_email": "E-Mail-Link",
   "account.plan": "Tarif: {tier}",

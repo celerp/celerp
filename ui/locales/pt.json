@@ -16,6 +16,7 @@
   "account.google_open_hint": "Se nenhuma aba do navegador abriu automaticamente, abra este link para concluir o login com o Google:",
   "account.google_open_link": "Abrir login com o Google",
   "account.hint": "Inicie sessão para baixar módulos da comunidade gratuitamente e comprar módulos verificados no mercado de módulos.",
+  "account.link_offer": "Seu e-mail foi verificado. Vincule sua assinatura na aba do navegador que foi aberta ou faça isso aqui:",
   "account.linked_elsewhere": "Sua assinatura está vinculada a outro computador. Você pode vincular este em vez disso:",
   "account.method_email": "Link por e-mail",
   "account.plan": "Plano: {tier}",
