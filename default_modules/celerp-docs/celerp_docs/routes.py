@@ -10901,6 +10901,12 @@ async def finalize_list(
     return await finalize_list_record(entity_id, company_id, user, session, commit=True)
 
 
+def _refuse_transit_release(row: Projection) -> None:
+    """Refuse to free lines of an issued transfer: its goods are on the way until it is received."""
+    if row.state.get("list_type") == "transfer" and row.state.get("status") == FINALIZED:
+        raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_transfer_release"))
+
+
 def _refuse_held_elsewhere(lots, owner_id: str) -> None:
     """Refuse a transfer whose goods another document holds or shipped, naming the goods and it."""
     from celerp_inventory.routes import document_held
@@ -11014,10 +11020,14 @@ async def reserve_list_lines(
     # these items either sees the reservation or is seen by it.
     row = await _get_list_for_update(session, company_id, entity_id)
     may_acquire = row.state.get("status") in (DRAFT, FINALIZED)
-    return await _line_action(
-        session, company_id, user, row, "reserve", body,
-        lambda indices: _reserve_lines_impl(row, entity_id, body.new_status, indices, user, session,
-                                            may_acquire=may_acquire, commit=False))
+
+    async def run(indices: list[int]) -> dict:
+        if body.new_status == "available":
+            _refuse_transit_release(row)
+        return await _reserve_lines_impl(row, entity_id, body.new_status, indices, user, session,
+                                         may_acquire=may_acquire, commit=False)
+
+    return await _line_action(session, company_id, user, row, "reserve", body, run)
 
 
 @lists_router.post("/{entity_id}/set-available", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key"}, summary="Set chosen lines of a list as available again, giving back what they hold.")
@@ -11040,6 +11050,7 @@ async def set_list_lines_available(
     row = await _get_list_for_update(session, company_id, entity_id)
 
     async def run(indices: list[int]) -> dict:
+        _refuse_transit_release(row)
         line_items = row.state.get("line_items", [])
         locked, by_line = await _line_stock(session, company_id, entity_id, line_items, indices)
         shipped: dict[str, list[str]] = {}

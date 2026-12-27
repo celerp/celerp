@@ -4744,6 +4744,7 @@
   "documents.err_list_old_rule_total": "Die Gesamtsumme dieses Angebots wurde nach der früheren Rundungsregel berechnet: {stored}. Nach der aktuellen Regel ergibt sich {current}. Berechnen Sie die Gesamtsumme neu und wandeln Sie das Angebot anschließend um.",
   "documents.err_list_total_status": "Diese Liste wurde abgeschlossen oder storniert; ihre Gesamtsumme bleibt daher unverändert. Eine abgeschlossene Liste behält die Gesamtsumme der daraus erstellten Rechnung oder des Memos bei.",
   "documents.err_transfer_only": "Nur eine Umlagerungsliste kann Bestand zwischen Lagerorten verschieben.",
+  "documents.err_transfer_release": "Diese Waren sind unterwegs. Nehmen Sie sie in Empfang oder setzen Sie die Umlagerung auf Entwurf zurück, um sie freizugeben.",
   "documents.err_transfer_destination": "Wählen Sie den Lagerort, an den die Artikel verschoben werden sollen.",
   "documents.err_transfer_received": "Diese Umbuchung wurde bereits empfangen. Um die Waren weiterzubewegen, duplizieren Sie sie und wählen Sie einen anderen Ziellagerort.",
   "documents.err_transfer_qty_over": "{name}: Diese Umlagerung bewegt {total}, aber nur {live} sind dafür frei. Verringern Sie die Zeilenmenge.",

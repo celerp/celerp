@@ -4744,6 +4744,7 @@
   "documents.err_list_old_rule_total": "O total desta cotação foi calculado pela regra de arredondamento anterior: {stored}. A regra atual resulta em {current}. Recalcule o total e depois converta a cotação.",
   "documents.err_list_total_status": "Esta lista foi concluída ou anulada, por isso seu total permanece inalterado. Uma lista concluída mantém o total da fatura ou do memorando gerado a partir dela.",
   "documents.err_transfer_only": "Só uma lista de transferência pode mover estoque entre locais.",
+  "documents.err_transfer_release": "Esta mercadoria está em trânsito. Receba-a ou volte a transferência para rascunho para liberá-la.",
   "documents.err_transfer_destination": "Escolha o local para onde mover os itens.",
   "documents.err_transfer_received": "Esta transferência já foi recebida. Para mover a mercadoria novamente, duplique-a e escolha outro destino.",
   "documents.err_transfer_qty_over": "{name}: esta transferência move {total}, mas só {live} estão livres para mover. Reduza a quantidade da linha.",

@@ -4744,6 +4744,7 @@
   "documents.err_list_old_rule_total": "Il totale di questo preventivo è stato calcolato con la precedente regola di arrotondamento: {stored}. La regola attuale dà {current}. Ricalcola il totale, poi converti il preventivo.",
   "documents.err_list_total_status": "Questo elenco è stato completato o annullato, quindi il totale resta invariato. Un elenco completato mantiene il totale della fattura o del memorandum creato a partire da esso.",
   "documents.err_transfer_only": "Solo un elenco di trasferimento può spostare giacenza tra ubicazioni.",
+  "documents.err_transfer_release": "Questa merce è in transito. Ricevila, oppure riporta il trasferimento in bozza per liberarla.",
   "documents.err_transfer_destination": "Scegli l'ubicazione in cui spostare gli articoli.",
   "documents.err_transfer_received": "Questo trasferimento è già stato ricevuto. Per spostare di nuovo la merce, duplicalo e scegli un'altra destinazione.",
   "documents.err_transfer_qty_over": "{name}: questo trasferimento sposta {total}, ma solo {live} sono liberi di essere spostati. Riduci la quantità della riga.",

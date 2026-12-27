@@ -89,3 +89,10 @@ async def test_the_index_names_the_location_a_count_is_for(session, client, auth
     count = (await _ok(client, auth, "POST", "/lists/audit", {"location_id": here}))["id"]
     rows = (await _ok(client, auth, "GET", "/lists?list_type=audit"))["items"]
     assert next(r for r in rows if r["id"] == count)["from_location"] == "Here"
+
+
+@pytest.mark.parametrize("list_type,offered", [("transfer", False), ("quotation", True)])
+def test_an_issued_transfer_offers_no_way_to_free_its_goods(list_type, offered):
+    html = _page(list_type, status="finalized")
+    assert ("/set-available" in html or "/reserve-lines" in html) == offered
+    assert "col-item-status" in html

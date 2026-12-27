@@ -429,3 +429,16 @@ async def test_a_transfer_leaves_reserved_units_behind(session, client, auth):
     [line] = (await _state(session, auth, tr))["line_items"]
     assert not (await _state(session, auth, line["item_id"])).get("reserved_quantity")
     assert (await _state(session, auth, lot))["reserved_quantity"] == 3
+
+
+@pytest.mark.parametrize("route,extra", [("set-available", {}), ("reserve-lines", {"new_status": "available"})])
+async def test_an_issued_transfer_keeps_its_goods_until_it_is_received(session, client, auth, route, extra):
+    """Red statement: Set as available on an issued transfer freed the goods while it still read In transit."""
+    here, there = await _location(client, auth, "Here"), await _location(client, auth, "There")
+    lot = await _lot(client, auth, 5, here)
+    tr = await _transfer(client, auth, lot, 5, there)
+    r = await client.post(f"/lists/{tr}/{route}", headers=auth["headers"], json={
+        "line_entity_ids": [lot], "idempotency_key": str(uuid.uuid4()), **extra})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["message_key"] == "documents.err_transfer_release"
+    assert (await _state(session, auth, lot))["status_doc_id"] == tr

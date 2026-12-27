@@ -4744,6 +4744,7 @@
   "documents.err_list_old_rule_total": "Total penawaran harga ini dihitung dengan aturan pembulatan sebelumnya: {stored}. Aturan saat ini menghasilkan {current}. Hitung ulang totalnya, lalu konversikan penawaran harga tersebut.",
   "documents.err_list_total_status": "Daftar ini telah diselesaikan atau dibatalkan, sehingga totalnya tetap sama. Daftar yang selesai mempertahankan total faktur atau memo yang dibuat darinya.",
   "documents.err_transfer_only": "Hanya daftar transfer yang bisa memindahkan stok antar lokasi.",
+  "documents.err_transfer_release": "Barang ini sedang dalam perjalanan. Terima barangnya, atau kembalikan transfer ke draf untuk membebaskannya.",
   "documents.err_transfer_destination": "Pilih lokasi tujuan pemindahan barang.",
   "documents.err_transfer_received": "Transfer ini sudah diterima. Untuk memindahkan barang lagi, duplikat transfer ini dan pilih tujuan lain.",
   "documents.err_transfer_qty_over": "{name}: transfer ini memindahkan {total}, tetapi hanya {live} yang bebas dipindahkan. Kurangi jumlah baris.",

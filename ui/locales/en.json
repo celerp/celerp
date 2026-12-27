@@ -4815,6 +4815,7 @@
   "documents.err_list_old_rule_total": "This quotation was totalled by the previous rounding rule: {stored}. The current rule gives {current}. Recalculate its total, then convert it.",
   "documents.err_list_total_status": "This list has been completed or voided, so its total stays as it is. A completed list keeps the total of the invoice or memo made from it.",
   "documents.err_transfer_only": "Only a transfer list can move stock between locations.",
+  "documents.err_transfer_release": "These goods are in transit. Receive them, or revert the transfer to draft to free them.",
   "documents.err_transfer_destination": "Choose the location to move the items to.",
   "documents.err_transfer_received": "This transfer was already received. To move the goods on, duplicate it and choose another destination.",
   "documents.err_transfer_qty_over": "{name}: this transfer moves {total}, but only {live} are free to move. Lower the line quantity.",

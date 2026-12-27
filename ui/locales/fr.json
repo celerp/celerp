@@ -4744,6 +4744,7 @@
   "documents.err_list_old_rule_total": "Le total de ce devis a été calculé selon l’ancienne règle d’arrondi : {stored}. La règle actuelle donne {current}. Recalculez son total, puis convertissez-le.",
   "documents.err_list_total_status": "Cette liste a été terminée ou annulée ; son total reste donc inchangé. Une liste terminée conserve le total de la facture ou du bordereau créé à partir d’elle.",
   "documents.err_transfer_only": "Seule une liste de transfert peut déplacer du stock entre emplacements.",
+  "documents.err_transfer_release": "Ces marchandises sont en transit. Réceptionnez-les, ou remettez le transfert en brouillon pour les libérer.",
   "documents.err_transfer_destination": "Choisissez l'emplacement où déplacer les articles.",
   "documents.err_transfer_received": "Ce transfert a déjà été reçu. Pour déplacer à nouveau les marchandises, dupliquez-le et choisissez une autre destination.",
   "documents.err_transfer_qty_over": "{name} : ce transfert déplace {total}, mais seulement {live} sont libres d'être déplacés. Réduisez la quantité de la ligne.",

@@ -4744,6 +4744,7 @@
   "documents.err_list_old_rule_total": "El total de este presupuesto se calculó con la regla de redondeo anterior: {stored}. La regla actual da {current}. Vuelva a calcular el total y después convierta el presupuesto.",
   "documents.err_list_total_status": "Esta lista se ha completado o anulado, por lo que su total no cambia. Una lista completada conserva el total de la factura o del memorando generado a partir de ella.",
   "documents.err_transfer_only": "Solo una lista de traslado puede mover stock entre ubicaciones.",
+  "documents.err_transfer_release": "Esta mercancía está en tránsito. Recíbala o devuelva la transferencia a borrador para liberarla.",
   "documents.err_transfer_destination": "Elija la ubicación a la que mover los artículos.",
   "documents.err_transfer_received": "Esta transferencia ya se recibió. Para volver a mover la mercancía, duplíquela y elija otro destino.",
   "documents.err_transfer_qty_over": "{name}: esta transferencia mueve {total}, pero solo hay {live} libres para mover. Reduzca la cantidad de la línea.",

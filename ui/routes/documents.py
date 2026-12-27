@@ -11596,13 +11596,15 @@ async function celerpCsvImport(input, entityId) {
         )
         _fin_show_fulfill = _fulfillable_status or _inbound_receivable
         # Reservable surface (manual reservation): an invoice/memo in a reservable status, OR a
-        # finalized list of any type. Reserve/Release are ledger-neutral, so a list qualifies
+        # finalized list of any type but a transfer, whose goods are held until it is received.
+        # Reserve/Release are ledger-neutral, so a list qualifies
         # with no fulfil capability - unlike Set as shipped, which stays invoice/memo only.
         # (Draft lists reserve too - handled on the draft branch, not here.)
         _doc_reservable = _line_acts.reserve and _stocked_lines
         _list_reservable = (
             is_list
             and status == _LF
+            and list_type != "transfer"
             and bool(line_items)
         )
         _fin_show_reserve = _doc_reservable or _list_reservable
@@ -11611,7 +11613,7 @@ async function celerpCsvImport(input, entityId) {
                            if doc_type == "memo" and status in MEMO_DRAW_STATUSES else None)
         _fin_show_bulk = (_fin_labels_active or _fin_show_fulfill or _fin_show_reserve
                           or _fin_draw_panel is not None) and bool(line_items)
-        _show_item_status = (doc_type in _FULFILLABLE_DOC_TYPES or _inbound_receivable or _fin_show_reserve) and bool(line_items)
+        _show_item_status = (doc_type in _FULFILLABLE_DOC_TYPES or _inbound_receivable or (is_list and status == _LF)) and bool(line_items)
         # Memo lines carry a derived shipped-state label (Returned / Not shipped /
         # On Memo / Sold) computed by the backend get_doc from the event log and the
         # item's live status; render it in a read-only cell beside the status badge.
