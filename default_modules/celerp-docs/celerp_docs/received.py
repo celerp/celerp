@@ -574,9 +574,10 @@ async def _attach_original(session: AsyncSession, company_id, store, original: d
                            user):
     """Attach to the draft ``doc_id`` its own copy of the file a received document was read from;
     the attach event, which is the draft's version after it, or None when the file is gone."""
-    from celerp.services.attachments import MAX_FILE_BYTES, attach_file, get_backend
+    from celerp.services.attachments import MAX_FILE_BYTES, _backend_holding, attach_file
 
-    content = await get_backend().read_stored(str(company_id), original["id"], original["mime"], MAX_FILE_BYTES)
+    content = await _backend_holding(original["url"]).read_stored(
+        str(company_id), original["id"], original["mime"], MAX_FILE_BYTES)
     if not content:
         return None
     meta = await store.file(content, original["filename"], original["mime"])

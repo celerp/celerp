@@ -633,11 +633,12 @@ async def delete_company_files(company_id: str) -> None:
 
 
 async def delete_stored_file(company_id: str, stored_id: str, mime: str) -> None:
-    """Delete one stored file and its list thumbnail from the configured backend; files
-    already gone count as deleted. Raises when the backend cannot delete."""
-    backend = get_backend()
-    await backend.delete(company_id, stored_id, mime)
-    await backend.delete(company_id, thumbnail_id(stored_id), _THUMB_MIME)
+    """Delete one stored file and its list thumbnail, from the configured backend and from the
+    local folder, which holds restored files and those kept before cloud storage was set up.
+    Files already gone count as deleted. Raises when a backend cannot delete."""
+    for backend in (get_backend(), LocalBackend()):
+        await backend.delete(company_id, stored_id, mime)
+        await backend.delete(company_id, thumbnail_id(stored_id), _THUMB_MIME)
 
 
 async def store_upload(

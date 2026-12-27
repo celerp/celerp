@@ -16,6 +16,7 @@ from celerp.services.attachments import (
     LocalBackend,
     S3Backend,
     _build_backend,
+    delete_stored_file,
     get_backend,
     infer_attachment_type,
     merge_attachments,
@@ -354,6 +355,19 @@ async def test_local_backend_delete_company_removes_only_that_company(tmp_path, 
     assert not (tmp_path / "co-a").exists() and (tmp_path / "co-b").is_dir()
     with pytest.raises(ValueError):
         await backend.delete_company("..")
+
+
+@pytest.mark.asyncio
+async def test_a_file_on_this_computer_is_deleted_when_new_files_go_to_the_cloud(tmp_path, monkeypatch):
+    """Files restored from a backup, or kept before cloud storage was set up, are in the local folder."""
+    monkeypatch.setattr(LocalBackend, "_root", property(lambda self: tmp_path))
+    for stored_id, mime in (("id1", "image/png"), ("id1_thumb", "image/jpeg"), ("id2", "image/png")):
+        await LocalBackend().store("co-a", stored_id, b"x", mime)
+    cloud = AsyncMock()
+    monkeypatch.setattr("celerp.services.attachments._backend", cloud)
+    await delete_stored_file("co-a", "id1", "image/png")
+    assert [p.stem for p in (tmp_path / "co-a").iterdir()] == ["id2"]
+    assert [c.args[1] for c in cloud.delete.await_args_list] == ["id1", "id1_thumb"]
 
 
 @pytest.mark.asyncio

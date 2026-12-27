@@ -554,6 +554,27 @@ def test_cii_with_a_blank_required_term_is_refused_naming_it():
             cii.read(data.replace(filled.encode(), blank.encode()))
 
 
+async def test_a_bill_keeps_its_original_when_files_moved_to_other_storage(client, session, monkeypatch):
+    """The file waits in the local folder while new files go to cloud storage that does not have it."""
+    from celerp.services import attachments
+
+    auth = await zz_company(client, session, "zzES", "EUR")
+    data = ubl()
+    rid = await _imported(client, auth, data)
+    stored = {}
+
+    class Cloud:
+        async def store(self, company_id, att_id, content, mime):
+            stored[att_id] = content
+            return f"https://files.example.test/attachments/{company_id}/{att_id}.xml"
+
+        async def read_stored(self, company_id, stored_id, mime, max_bytes):
+            return stored.get(stored_id)
+
+    monkeypatch.setattr(attachments, "_backend", Cloud())
+    assert stored[_original(await _book(client, auth, rid))["id"]] == data
+
+
 async def test_received_ubl_imports_bill_with_original(client, session):
     auth = await zz_company(client, session, "zzES", "EUR")
     data = ubl()
