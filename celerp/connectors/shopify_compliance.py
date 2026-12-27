@@ -14,7 +14,9 @@ customers/redact anonymizes the contacts. An imported order holds no customer de
 reference, lines, totals, currency and status), so it stays in the books as it is. shop/redact
 is for an ended store link: a company's Shopify connection is removed only when the relay
 links this install to no store now, so a connection to another store, or to the same store
-installed again, stays; the imported records stay in the books. Each is safe to receive
+installed again, stays. The contacts imported from the ended store are anonymized in every
+company that holds them, linked to Shopify now or not (_erase_store_customers); the other
+imported records stay in the books. Each is safe to receive
 again, so a delivery acknowledged late is handled once in effect."""
 from __future__ import annotations
 
@@ -282,9 +284,49 @@ async def _remove_ended_link(company_id: str) -> bool | None:
     return True
 
 
+async def _store_customers(shop: str) -> dict[str, list[str]]:
+    """By company, the customers imported from the store (_holding). A contact with no store
+    recorded came from the store recorded for its company's connection; with none recorded
+    either, from the store the request names, which the relay sends only to an install it
+    recorded as linked to that store."""
+    from celerp.db import SessionLocal
+    from celerp.models.connector_source import ConnectorSource
+    from celerp.models.projections import Projection
+    async with SessionLocal() as session:
+        sources = (await session.execute(sa.select(ConnectorSource.company_id, ConnectorSource.store_handle).where(
+            ConnectorSource.connector == SHOPIFY))).all()
+    elsewhere = [uuid.UUID(cid) for cid, handle in sources if shop_key(handle) != shop_key(shop)]
+    return await _holding(sa.and_(
+        _import_key().startswith(customer_key(""), autoescape=True),
+        sa.or_(_store() == shop_key(shop),
+               sa.and_(_store().is_(None), Projection.company_id.not_in(elsewhere)))))
+
+
+async def _erase_store_customers(shop: str) -> tuple[set[str], bool]:
+    """Erase what the ended store's customers gave from every company holding it: the companies
+    erased from, and whether it is done. Nothing is erased while the store is the one linked
+    now (it was installed again), and it is not done while the relay cannot say which one is.
+    The customers are not registered as erased (record_erased): the erasure ends with the
+    uninstall, and a store that comes back imports its customers again."""
+    from celerp.connectors import relay_token
+    holding = await _store_customers(shop)
+    if not holding:
+        return set(), True
+    try:
+        linked = await relay_token.account_context(SHOPIFY)
+    except (relay_token.RelayUnavailable, relay_token.ConnectRequired, relay_token.StoreSyncRefused,
+            relay_token.ConnectorUpgradeRequired):
+        return set(), False
+    if linked is not None and shop_key(linked.get("store_handle") or "") == shop_key(shop):
+        return set(), True
+    erased = {company_id for company_id, customers in holding.items() if await _erase(company_id, customers)}
+    return erased, len(erased) == len(holding)
+
+
 async def receive_compliance(payload: dict) -> bool:
     """Handle one Shopify privacy request; True once handled for every company it applies
-    to, False while the relay cannot say which store a connection is linked to."""
+    to, False while the relay cannot say which store is linked, or Contacts is off for a company
+    whose contacts are to be erased."""
     topic, data = payload.get("topic"), payload.get("data") or {}
     shop = str(data.get("shop_domain") or "")
     customer = data.get("customer") or {}
@@ -314,11 +356,13 @@ async def receive_compliance(payload: dict) -> bool:
                 done = False
         return done
     if topic == "shop/redact":
-        decided = True
-        for company_id in await _shopify_companies():
-            removed = await _remove_ended_link(company_id)
-            if removed:
-                await _tell(company_id, "notice.shopify_erased", {})
-            decided = decided and removed is not None
+        ended = {company_id: await _remove_ended_link(company_id) for company_id in await _shopify_companies()}
+        decided = None not in ended.values()
+        told = {company_id for company_id, removed in ended.items() if removed}
+        if decided:
+            erased, decided = await _erase_store_customers(shop)
+            told |= erased
+        for company_id in sorted(told):
+            await _tell(company_id, "notice.shopify_erased", {"shop": shop})
         return decided
     return False

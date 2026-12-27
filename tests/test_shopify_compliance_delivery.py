@@ -4,7 +4,8 @@
 ``shopify.compliance``. The install declares the type in its hello, and each topic does
 what the merchant's customers are owed: customers/redact anonymizes the contact,
 customers/data_request gives the company a download of what it holds for that customer, and
-shop/redact removes the store link while the imported records stay in the books.
+shop/redact removes the store link and what the store's customers gave, while the imported
+records stay in the books.
 Each delivery is acknowledged once handled.
 
 These run on the real database, through the app's own sessions."""
@@ -24,8 +25,7 @@ from test_first_sync_requests import store_owner  # noqa: F401 - fixture
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("connector_modules_running", "signed_in_to_cloud")]
 
 SHOP = "review-store.myshopify.com"
-ERASED = ("Shopify erased this store's app data and the store link was removed. "
-          "Records already imported stay in your books.")
+ERASED = f"{SHOP} uninstalled Celerp, so Shopify asked for its data to be erased."
 CUSTOMER = {"id": 7001, "first_name": "Ada", "last_name": "Buyer", "email": "ada@example.com",
             "phone": "+15550100", "addresses": [{"city": "Springfield", "country": "United States"}]}
 
@@ -77,7 +77,13 @@ def _relay_links(monkeypatch, answer):
             raise answer
         return None if answer is None else ConnectorContext(
             company_id=str(cid), access_token="", store_handle=answer)
+
+    def account(_connector):
+        if isinstance(answer, Exception):
+            raise answer
+        return None if answer is None else {"store_handle": answer}
     monkeypatch.setattr("celerp.connectors.relay_token.fetch_context", AsyncMock(side_effect=fetch))
+    monkeypatch.setattr("celerp.connectors.relay_token.account_context", AsyncMock(side_effect=account))
 
 
 async def _held(engine, cid: str) -> list[dict]:
@@ -208,6 +214,105 @@ async def test_a_shop_erasure_keeps_a_connection_the_relay_links_now(
     assert len(acks) == 1
     assert len(await _shopify_link(real_engine, store_owner.cid)) == 1
     assert not any(ERASED in n for n in await _notes(real_engine, store_owner.cid))
+
+
+OTHER_CUSTOMER = {"id": 7002, "first_name": "Grace", "last_name": "Shopper", "email": "grace@example.com"}
+
+
+async def _names(engine, cid: str) -> set:
+    return {c.get("name") for c in await _held(engine, cid)}
+
+
+@pytest.mark.parametrize("linked", [None, "other-store.myshopify.com"])
+async def test_a_shop_erasure_reaches_the_customers_kept_after_a_disconnect(
+        store_owner, real_engine, monkeypatch, linked):
+    """The company disconnected Shopify before the store's erasure arrived, whatever store is
+    linked now: what the store's customers gave is erased from its contacts and their history,
+    the contact stays, a customer of another store and a contact of the company's own are not
+    touched, and the company is told."""
+    from celerp.connectors.ownership import release_connector_ownership
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+    from celerp.db import get_session_ctx
+
+    await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    await upsert_contact_from_shopify(store_owner.cid, OTHER_CUSTOMER, store="other-store.myshopify.com")
+    r = await store_owner.api.post("/crm/contacts", headers={"Authorization": f"Bearer {store_owner.tok}"},
+                                   json={"name": "Own Contact"})
+    assert r.status_code in (200, 201), r.text
+    async with get_session_ctx() as session:
+        await release_connector_ownership(session, store_owner.cid, "shopify")
+        await session.commit()
+
+    _relay_links(monkeypatch, linked)
+    assert len(await _deliver("shop/redact", {"shop_id": 42})) == 1
+    _holds_none(await _history(real_engine, store_owner.cid))
+    names = await _names(real_engine, store_owner.cid)
+    assert "Ada Buyer" not in names and {"shopify:7001", "Grace Shopper", "Own Contact"} <= names
+    await _replay_matches(real_engine, store_owner.cid)
+    assert any(ERASED in n for n in await _notes(real_engine, store_owner.cid))
+
+
+async def test_a_shop_erasure_keeps_the_customers_of_a_store_linked_again(store_owner, real_engine, monkeypatch):
+    """The store installed the app again and is linked now: its customers stay."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    _relay_links(monkeypatch, SHOP)
+    assert len(await _deliver("shop/redact", {"shop_id": 42})) == 1
+    assert "Ada Buyer" in await _names(real_engine, store_owner.cid)
+    assert not any(ERASED in n for n in await _notes(real_engine, store_owner.cid))
+
+
+@pytest.mark.parametrize("refusal", ["unreachable", "lapsed", "reconnect"])
+async def test_a_shop_erasure_of_kept_customers_waits_until_the_linked_store_is_known(
+        store_owner, real_engine, monkeypatch, refusal):
+    """Which store is linked now cannot be read, so the erased store may be linked again:
+    nothing is erased, and the request is not reported as done but comes again."""
+    from celerp.connectors.relay_token import ConnectRequired, RelayUnavailable, StoreSyncRefused
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    _relay_links(monkeypatch, {
+        "unreachable": RelayUnavailable("down"),
+        "lapsed": ConnectRequired("connectors.connect_lapsed", service="Shopify"),
+        "reconnect": StoreSyncRefused("connectors.shopify_reconnect")}[refusal])
+    assert await _deliver("shop/redact", {"shop_id": 42}) == []
+    assert "Ada Buyer" in await _names(real_engine, store_owner.cid)
+
+
+@pytest.mark.parametrize("recorded, erased", [(None, True), (SHOP, True), ("other-store.myshopify.com", False)])
+async def test_a_shop_erasure_of_a_customer_imported_before_stores_were_recorded(
+        store_owner, real_engine, monkeypatch, recorded, erased):
+    """A contact naming no store came from the store recorded for its company. With none
+    recorded either, it came from the one store Celerp Connect knows this install held."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    async with real_engine.begin() as conn:
+        await conn.execute(sa.text(
+            "UPDATE projections SET state = (state::jsonb #- '{attributes,shopify_store}')::json "
+            "WHERE company_id = :c AND entity_type = 'contact'"), {"c": uuid.UUID(store_owner.cid)})
+    if recorded:
+        await _record_shopify_store(store_owner.cid, recorded)
+    _relay_links(monkeypatch, None)
+    assert len(await _deliver("shop/redact", {"shop_id": 42})) == 1
+    assert ("Ada Buyer" not in await _names(real_engine, store_owner.cid)) is erased
+
+
+async def test_a_store_linked_again_after_its_erasure_imports_its_customers_again(
+        store_owner, real_engine, monkeypatch):
+    """A store erasure ends with the uninstall: when the store comes back, the same customer,
+    unchanged at Shopify, is imported with their details."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    _relay_links(monkeypatch, None)
+    assert len(await _deliver("shop/redact", {"shop_id": 42})) == 1
+    assert await _names(real_engine, store_owner.cid) == {"shopify:7001"}
+    assert await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP) == "updated"
+    [back] = await _held(real_engine, store_owner.cid)
+    assert (back["name"], back["email"], back["phone"]) == ("Ada Buyer", "ada@example.com", "+15550100")
 
 
 async def test_a_shop_erasure_waits_while_the_relay_cannot_say_which_store_is_linked(

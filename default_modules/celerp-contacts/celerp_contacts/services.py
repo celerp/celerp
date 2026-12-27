@@ -347,7 +347,9 @@ def _scrubbed(values: dict, erased, anonymized: dict) -> dict:
 async def _scrub_history(session, company_id, entity_id: str, erased, anonymized: dict) -> None:
     """Rewrite the contact's earlier events so none keeps a value ``erased`` says the
     customer gave: History shows none and a replay of the ledger brings none back. A
-    contact's events hold no money, so the books are as they were."""
+    rewritten event no longer holds the content its idempotency key was made from, so it is
+    keyed as erased, and the same content imported again is written. A contact's events hold
+    no money, so the books are as they were."""
     from celerp.models.ledger import LedgerEntry
     rows = (await session.execute(select(LedgerEntry.id, LedgerEntry.data).where(
         LedgerEntry.company_id == uuid.UUID(str(company_id)), LedgerEntry.entity_id == entity_id))).all()
@@ -360,7 +362,8 @@ async def _scrub_history(session, company_id, entity_id: str, erased, anonymized
                         for k, v in change.items()} if isinstance(change, dict) else change
                 for field, change in data["fields_changed"].items()}
         if scrubbed != data:
-            await session.execute(update(LedgerEntry).where(LedgerEntry.id == row_id).values(data=scrubbed))
+            await session.execute(update(LedgerEntry).where(LedgerEntry.id == row_id).values(
+                data=scrubbed, idempotency_key=f"shopify-erased:{row_id}"))
 
 
 async def redact_shopify_customer(company_id: str, customer_id) -> None:
