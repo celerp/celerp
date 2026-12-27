@@ -127,10 +127,11 @@ async def test_activity_search_finds_a_cost_only_for_a_role_that_sees_it(client,
 async def test_a_field_changed_inside_a_cost_event_is_no_history_filter_without_costs(client, session):
     owner, operator, manager, item_id = await _company(client, session)
     for headers, shown in ((operator, False), (manager, True)):
-        r = await client.get("/ledger", params={"entity_id": item_id, "field": "supplier_rate"}, headers=headers)
-        assert r.status_code == 200 and (r.json()["total"] > 0) is shown, r.text[:300]
         facets = (await client.get("/ledger/facets", params={"entity_id": item_id}, headers=headers)).json()
-        assert ("supplier_rate" in facets["fields"]) is shown, facets
+        for field in ("supplier_rate", "cost_price"):  # a field inside the event, and the price it names
+            r = await client.get("/ledger", params={"entity_id": item_id, "field": field}, headers=headers)
+            assert r.status_code == 200 and (r.json()["total"] > 0) is shown, r.text[:300]
+            assert (field in facets["fields"]) is shown, facets
 
 
 # ── Seeded generative oracle ────────────────────────────────────────────────────────────────

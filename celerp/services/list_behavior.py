@@ -116,6 +116,9 @@ LIST_TYPES: tuple[str, ...] = tuple(LIST_BEHAVIOR.keys())
 _RESULT_STATUSES = frozenset({"converted", "stock_adjusted", "received", "expired", "written_off"})
 
 
+# How a line names its item to a person, copied from the item.
+LINE_NAME_FIELDS: tuple[str, ...] = ("sku", "name", "barcode")
+
 # Internal stock documents: no customer, on screen or on paper.
 LIST_TYPES_WITHOUT_CUSTOMER: frozenset[str] = frozenset({"transfer", "audit", "writeoff"})
 

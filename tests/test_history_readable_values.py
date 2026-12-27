@@ -67,6 +67,18 @@ async def test_a_counted_quantity_shows_old_and_new_and_is_found_by_field(client
 
 
 @pytest.mark.asyncio
+async def test_a_price_change_is_found_by_its_price(client):
+    h, _vault, _shop, item = await _setup(client)
+    for price_type, new_price in (("retail_price", 30), ("wholesale_price", 20), ("cost_price", 10)):
+        r = await client.post(f"/items/{item}/price", json={"price_type": price_type, "new_price": new_price}, headers=h)
+        assert r.status_code == 200, r.text
+    fields = (await client.get("/ledger/facets", params={"entity_id": item}, headers=h)).json()["fields"]
+    assert {"retail_price", "wholesale_price", "cost_price"} <= set(fields)
+    found = await _history(client, h, item, field="retail_price")
+    assert [e["data"]["price_type"] for e in found] == ["retail_price"]
+
+
+@pytest.mark.asyncio
 async def test_a_received_transfer_names_its_locations_everywhere(client):
     h, _vault, shop, item = await _setup(client)
     lst = (await client.post("/lists", json={"list_type": "transfer", "to_location_id": shop, "line_items": [

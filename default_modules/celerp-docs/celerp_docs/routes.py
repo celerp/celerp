@@ -115,7 +115,7 @@ from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SP
 from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, canonical_doc_type, credited_amount, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance, unsettled
 from celerp.services.list_behavior import (
     DRAFT, FINALIZED, CLOSED, VOID, DEFAULT_LIST_TYPE, LIST_TYPES, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES, ScanBehavior,
-    behavior, goods_locations, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
+    LINE_NAME_FIELDS, behavior, goods_locations, list_fact, scan_behavior, status_key, terminal_action, is_money_list,
     LIST_TYPES_WITHOUT_CUSTOMER,
 )
 from celerp.services.shipping import (
@@ -15086,11 +15086,6 @@ def _locked_manifest_failure(code: str, item: Projection | None, lines: list[dic
     return "not_on_audit", f"{code}: not on this audit{_sku_note(code, item)}"
 
 
-# What a locked audit line records about its physical item. Refreshed from the item at lock time;
-# counts, comments and any other line field are left as the user set them.
-_AUDIT_IDENTITY_FIELDS = ("sku", "name", "barcode")
-
-
 async def customs_snapshot(session: AsyncSession, company_id: str, lines: list[dict]) -> dict:
     """The fields an issued customs document saves: copies of ``lines`` with each linked line's
     customs codes (HS code, country of origin) filled from its item where the line has none, the
@@ -15143,7 +15138,8 @@ async def _lock_audit_lines(session: AsyncSession, company_id: str, lines: list[
         if item is None:
             l["on_hand"] = float(l.get("on_hand") or 0) if keep_unlinked_on_hand else 0.0
             continue
-        l.update({f: item.state.get(f) for f in _AUDIT_IDENTITY_FIELDS})
+        # Counts, comments and any other line field are left as the user set them.
+        l.update({f: item.state.get(f) for f in LINE_NAME_FIELDS})
         l["on_hand"] = float(item.state.get("quantity") or 0)
 
 

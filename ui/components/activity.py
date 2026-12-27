@@ -20,7 +20,7 @@ from decimal import Decimal, InvalidOperation
 from fasthtml.common import *
 from celerp.services.field_schema import DEFAULT_ITEM_SCHEMA, cost_columns
 from celerp.services.ledger_display import map_location_ids
-from celerp.services.list_behavior import SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES
+from celerp.services.list_behavior import LINE_NAME_FIELDS, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES
 from celerp.services.money import to_decimal, to_float
 from celerp.services.pricing import PRICE_LISTS_FALLBACK
 from celerp.services.units import line_receive_kind
@@ -1390,7 +1390,7 @@ def line_diff(old, new) -> LineDiff:
             changes.append(LineChange("added", pos, None, n))
             continue
         o = old_by[key][1]
-        renamed = any(o.get(f) != n.get(f) for f in ("name", "sku", "barcode"))
+        renamed = any(o.get(f) != n.get(f) for f in LINE_NAME_FIELDS)
         fields = tuple(f for f in dict.fromkeys([*o, *n])
                        if f not in ("line_id", "moved_entity_id") and not (renamed and f in _LINE_ID_FIELDS)
                        and o.get(f) != n.get(f) and not (_blank(o.get(f)) and _blank(n.get(f))))
