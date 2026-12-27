@@ -20,6 +20,7 @@ const fs = require("fs");
 const childProcess = require("child_process");
 const os = require("os");
 const { execFileSync } = childProcess;
+const http = require("http");
 const net = require("net");
 const { parseHandoffUrl, handoffFromArgs, handoffRestorePath, handoffOpenScript } = require("./handoff-protocol");
 const { setupRunning, UPDATED_ARG, INSTALL_FAILED_ARG } = require("./setup-guard");
@@ -213,7 +214,7 @@ const formerUiPorts = new Set();
 
 const { watchForRestart, classifyNavigation, restartUrl, fullRelaunch } = require("./restart");
 const { createShutdown, stopOwnDatabase } = require("./shutdown");
-const { waitForApi, rebuildProgress, lineSplitter, outputTail } = require("./api-wait");
+const { waitForServer, rebuildProgress, lineSplitter, outputTail } = require("./api-wait");
 // Stops the servers and then the database, once; every way the app exits waits for it.
 const lifecycle = createShutdown({
   children: () => [apiProcess, uiProcess],
@@ -247,13 +248,13 @@ const { initialiseClusterOnce, postgresPaths } = require("./windows-initdb");
 
 // ── Utilities ────────────────────────────────────────────────────────────────
 
-/** Find a free TCP port. */
-function getFreePort() {
+/** Find a free TCP port other than `taken`, one already set aside for another server. */
+function getFreePort(taken = null) {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
     srv.listen(0, "127.0.0.1", () => {
       const { port } = srv.address();
-      srv.close(() => resolve(port));
+      srv.close(() => resolve(port === taken ? getFreePort(taken) : port));
     });
     srv.on("error", reject);
   });
@@ -268,14 +269,26 @@ function portOpen(port) {
   });
 }
 
-/** Poll until a TCP port accepts connections (max `attempts` × `intervalMs`), or until
- *  `hasExited` says the server that should open it is gone. */
-function waitForPort(port, { attempts = 60, intervalMs = 500, hasExited = () => false } = {}) {
+/** Whether the UI server on this port gives its health answer, which it does once both
+ *  it and the API can serve pages. */
+function uiHealthy(port) {
+  return new Promise((resolve) => {
+    const req = http.get(`http://127.0.0.1:${port}/health`, { timeout: 5000 }, (res) => {
+      res.resume();
+      resolve(res.statusCode === 200);
+    });
+    req.once("timeout", () => req.destroy(new Error("timed out")));
+    req.once("error", () => resolve(false));
+  });
+}
+
+/** Poll until a TCP port accepts connections (max `attempts` × `intervalMs`). */
+function waitForPort(port, { attempts, intervalMs = 500 }) {
   return new Promise((resolve, reject) => {
     let tries = 0;
     const check = async () => {
       if (await portOpen(port)) resolve();
-      else if (hasExited() || ++tries >= attempts) reject(new Error(`Port ${port} never opened`));
+      else if (++tries >= attempts) reject(new Error(`Port ${port} never opened`));
       else setTimeout(check, intervalMs);
     };
     check();
@@ -696,7 +709,7 @@ function serverEnv(dbUrl, cfg) {
     // Scrub Python environment variables that the user's shell may have set
     // (pyenv, conda, Homebrew, virtualenv). If inherited, they redirect the
     // bundled standalone Python to the wrong stdlib and crash uvicorn before
-    // it ever binds a port. This is the cause of "Port N never opened" when
+    // it ever binds a port. This stopped the servers when
     // launching a notarized app from the terminal (Finder launch gets a clean
     // environment and never triggers this).
     PYTHONHOME: undefined,
@@ -741,8 +754,11 @@ function withdrawApiPort() {
   try { fs.rmSync(path.join(DATA_DIR, "api-port"), { force: true }); } catch { /* non-fatal */ }
 }
 
+// Shown when a server takes more than a moment to start.
+const STILL_STARTING = "Still starting. The first start after installing or updating Celerp can take a few minutes.";
+
 function startApi(dbUrl, cfg) {
-  return new Promise(async (resolve, reject) => {
+  return new Promise((resolve, reject) => {
     // A port left by the API before this one (a previous session, or one that
     // stopped without the app seeing it) is not this API's: see publishApiPort.
     withdrawApiPort();
@@ -794,12 +810,13 @@ function startApi(dbUrl, cfg) {
       exited = true;
       if (code !== 0 && code !== null) reject(new Error(`API process exited (code ${code}). Full log: ${logFile}\n${output.text()}`));
     });
-    waitForApi({
-      isOpen: () => portOpen(apiPort),
+    waitForServer({
+      server: "The API",
+      isReady: () => portOpen(apiPort),
       hasExited: () => exited,
       lastProgressAt: () => progressAt,
       onSlow: () => {
-        if (!progressAt) setLoadingStatus("Still starting. The first start after an update can take a few minutes for a large company.");
+        if (!progressAt) setLoadingStatus(STILL_STARTING);
       },
     }).then(resolve).catch((e) =>
       reject(new Error(`${e.message} (port ${apiPort}). Full log: ${logFile}\n${output.text()}`))
@@ -816,7 +833,7 @@ function serverArgs(asgiApp, port) {
 }
 
 function startUi(dbUrl, cfg) {
-  return new Promise(async (resolve, reject) => {
+  return new Promise((resolve, reject) => {
     // uiPort is pre-allocated by the caller; no need to allocate here.
     const env = { ...serverEnv(dbUrl, cfg), API_URL: `http://127.0.0.1:${apiPort}` };
     uiProcess = spawn(...serverCommand("ui.app:app", uiPort), { cwd: APP_DIR, env, stdio: "pipe" });
@@ -833,8 +850,18 @@ function startUi(dbUrl, cfg) {
       exited = true;
       if (code !== 0 && code !== null) reject(new Error(`UI process exited (code ${code}). Full log: ${logFile}\n${output.text()}`));
     });
-    waitForPort(uiPort, { hasExited: () => exited }).then(resolve).catch(() =>
-      reject(new Error(`UI port ${uiPort} never opened. Full log: ${logFile}\n${output.text()}`))
+    // The UI cannot become ready once the API it reads from is gone.
+    const api = apiProcess;
+    const apiStopped = () => api?.exitCode != null || api?.signalCode != null;
+    waitForServer({
+      server: "The UI server",
+      isReady: () => uiHealthy(uiPort),
+      hasExited: () => exited || apiStopped(),
+      onSlow: () => setLoadingStatus(STILL_STARTING),
+    }).then(resolve).catch((e) =>
+      reject(new Error(apiStopped()
+        ? `The API stopped while the UI server was starting. Full log: ${path.join(LOG_DIR, "api.log")}`
+        : `${e.message} (port ${uiPort}). Full log: ${logFile}\n${output.text()}`))
     );
   });
 }
@@ -853,6 +880,8 @@ function openProcessLog(name) {
       if (fs.existsSync(logPath)) fs.renameSync(logPath, `${logPath}.prev`);
     } catch { /* non-fatal */ }
     const s = fs.createWriteStream(logPath, { flags: "w" });
+    // a write that fails later (a full disk) costs the log, never the app
+    s.on("error", (e) => console.warn(`Could not write log ${name}: ${e.message}`));
     s.write(`=== ${name} — ${new Date().toISOString()} ===\n`);
     return s;
   } catch (e) {
@@ -866,7 +895,8 @@ function getOrCreateJwtSecret() {
   const secretPath = path.join(DATA_DIR, ".jwt_secret");
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (fs.existsSync(secretPath)) {
-    return fs.readFileSync(secretPath, "utf8").trim();
+    const saved = fs.readFileSync(secretPath, "utf8").trim();
+    if (saved) return saved;   // a full disk can leave the file empty
   }
   const secret = require("crypto").randomBytes(32).toString("hex");
   fs.writeFileSync(secretPath, secret, { mode: 0o600 });
@@ -1720,7 +1750,7 @@ app.whenReady().then(async () => {
         // pin the API port; unset -> a free port, i.e. unchanged behavior for users.
         const _pinApi = parseInt(process.env.CELERP_API_PORT || "", 10);
         apiPort = Number.isInteger(_pinApi) && _pinApi > 0 ? _pinApi : await getFreePort();
-        uiPort = await getFreePort();
+        uiPort = await getFreePort(apiPort);
         setLoadingStatus("Starting API server…");
         await startApi(dbConfig.url, cfg);
       },
@@ -1747,7 +1777,7 @@ app.whenReady().then(async () => {
           runMigrations: () => runMigrations(url),
           startApi: async () => {
             apiPort = await getFreePort();
-            uiPort = await getFreePort();
+            uiPort = await getFreePort(apiPort);
             await startApi(url, readConfig());
           },
         });

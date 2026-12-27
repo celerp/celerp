@@ -7,7 +7,7 @@
 // 30 seconds.
 "use strict";
 
-const { waitForApi, rebuildProgress, lineSplitter, outputTail } = require("../api-wait");
+const { waitForServer, rebuildProgress, lineSplitter, outputTail } = require("../api-wait");
 
 const MIN = 60 * 1000;
 
@@ -17,7 +17,7 @@ afterEach(() => jest.useRealTimers());
 /** Start a wait and record how it ended, so the clock can run before it settles. */
 function track(opts) {
   const result = { state: "waiting" };
-  waitForApi(opts).then(
+  waitForServer({ server: "The API", ...opts }).then(
     () => { result.state = "open"; },
     (e) => { result.state = "rejected"; result.error = e.message; },
   );
@@ -26,7 +26,7 @@ function track(opts) {
 
 test("a live API that opens after 45 seconds is still waited for", async () => {
   const opensAt = Date.now() + 45 * 1000;
-  const r = track({ isOpen: async () => Date.now() >= opensAt, hasExited: () => false });
+  const r = track({ isReady: async () => Date.now() >= opensAt, hasExited: () => false });
   await jest.advanceTimersByTimeAsync(31 * 1000);
   expect(r.state).toBe("waiting");
   await jest.advanceTimersByTimeAsync(15 * 1000);
@@ -35,7 +35,7 @@ test("a live API that opens after 45 seconds is still waited for", async () => {
 
 test("a rebuild that keeps reporting progress is never cut off, however long it runs", async () => {
   let progressAt = 0;
-  const r = track({ isOpen: async () => false, hasExited: () => false, lastProgressAt: () => progressAt });
+  const r = track({ isReady: async () => false, hasExited: () => false, lastProgressAt: () => progressAt });
   for (let minute = 0; minute < 120; minute++) {
     progressAt = Date.now();
     await jest.advanceTimersByTimeAsync(MIN);
@@ -45,7 +45,7 @@ test("a rebuild that keeps reporting progress is never cut off, however long it 
 
 test("an API that goes quiet gives up once the quiet limit passes since its last progress", async () => {
   let progressAt = 0;
-  const r = track({ isOpen: async () => false, hasExited: () => false, lastProgressAt: () => progressAt });
+  const r = track({ isReady: async () => false, hasExited: () => false, lastProgressAt: () => progressAt });
   await jest.advanceTimersByTimeAsync(20 * MIN);
   progressAt = Date.now();
   await jest.advanceTimersByTimeAsync(29 * MIN);
@@ -57,7 +57,7 @@ test("an API that goes quiet gives up once the quiet limit passes since its last
 
 test("stops waiting as soon as the API process has exited", async () => {
   let exited = false;
-  const r = track({ isOpen: async () => false, hasExited: () => exited });
+  const r = track({ isReady: async () => false, hasExited: () => exited });
   await jest.advanceTimersByTimeAsync(5 * 1000);
   exited = true;
   await jest.advanceTimersByTimeAsync(1000);
@@ -67,7 +67,7 @@ test("stops waiting as soon as the API process has exited", async () => {
 
 test("tells the user it is still starting once, after 30 seconds", async () => {
   const onSlow = jest.fn();
-  track({ isOpen: async () => false, hasExited: () => false, onSlow });
+  track({ isReady: async () => false, hasExited: () => false, onSlow });
   await jest.advanceTimersByTimeAsync(29 * 1000);
   expect(onSlow).not.toHaveBeenCalled();
   await jest.advanceTimersByTimeAsync(5 * MIN);
