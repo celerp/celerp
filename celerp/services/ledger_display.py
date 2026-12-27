@@ -159,8 +159,51 @@ async def actor_choices(makers, session) -> list[dict]:
     return [found[k] for k in sorted(found)]
 
 
+# The field an event changes by its own kind, where its data lists no changed fields.
+EVENT_FIELDS = {"item.status.set": "status", "item.transferred": "location_id"}
+
+
+def map_location_ids(value, name, key: str = ""):
+    """``value`` with ``name(id)`` in place of every location id in it: the text of a
+    ``..._location_id`` field, or of its old and new value, at any depth."""
+    if isinstance(value, dict):
+        return {k: map_location_ids(v, name, key if k in ("old", "new") else k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [map_location_ids(v, name, key) for v in value]
+    return name(value) if isinstance(value, str) and key.endswith("location_id") else value
+
+
+async def statuses_before(rows, company_id, entity_id: str, session) -> dict[int, str]:
+    """{entry id: the status the record had before it} for the status changes in ``rows``, one
+    record's entries. A status change stores the new status only, and many kinds of event set
+    one, so the record is replayed up to the newest of them."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp.projections.engine import ProjectionEngine
+
+    wanted = {r.id for r in rows if r.event_type == "item.status.set"}
+    if not wanted:
+        return {}
+    found, state = {}, {}
+    for e in (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == entity_id,
+            LedgerEntry.id <= max(wanted)).order_by(LedgerEntry.id))).scalars():
+        if e.id in wanted and state.get("status"):
+            found[e.id] = state["status"]
+        if ProjectionEngine.replayable(e.event_type):
+            state = ProjectionEngine.replay(state, e)
+    return found
+
+
 async def display_fields(rows, company_id, session) -> list[dict]:
-    """Per row: the record's name and document type, and who made the change."""
+    """Per row: the record's name and document type, who made the change, and the names of the
+    locations its data holds by id."""
+    from celerp.models.company import Location
+
+    ids: list[set[str]] = [set() for _ in rows]
+    for r, named in zip(rows, ids):
+        map_location_ids(r.data, named.add)
+    locations = {str(i): name for i, name in (await session.execute(
+        select(Location.id, Location.name).where(Location.company_id == company_id))).all()} if any(ids) else {}
     entity_ids = list({r.entity_id for r in rows})
     states: dict[str, dict] = {}
     if entity_ids:
@@ -172,11 +215,12 @@ async def display_fields(rows, company_id, session) -> list[dict]:
             states[eid] = state or {}
     actor_map = await _actor_names({r.actor_id for r in rows if r.actor_id}, session)
     fields = []
-    for r in rows:
+    for r, named in zip(rows, ids):
         state = states.get(r.entity_id, {})
         fields.append({
             "name": state.get("name") or state.get("sku") or state.get("doc_number") or state.get("title") or "",
             "doc_type": state.get("doc_type") or "",
+            "location_names": {i: locations[i] for i in named if i in locations},
             **_actor(r, actor_map),
         })
     return fields

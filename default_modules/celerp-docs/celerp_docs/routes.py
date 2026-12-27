@@ -16375,7 +16375,7 @@ async def move_transfer(
     records what it moved, the goods held in transit become available there, and the transfer is
     closed as received. A repeated request answers the same and records nothing more."""
     from celerp.services.lot_origin import RETIRED
-    from celerp_inventory.routes import _kept, document_held, split_off_child
+    from celerp_inventory.routes import _build_transfer_data, _kept, document_held, split_off_child
 
     await lock_company(session, company_id)  # before the list row lock (lock order)
     row = await _get_list_for_update(session, company_id, entity_id)
@@ -16444,16 +16444,15 @@ async def move_transfer(
                         idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
                     )
             remaining[lot] = round(remaining[lot] - qty, 10)
-        at = await session.scalar(select(Projection.state["location_id"].as_string()).where(
-            Projection.company_id == company_id, Projection.entity_id == goods))
-        if at != str(to_location_id):
+        move = await _build_transfer_data(session, company_id, goods, to_location_id)
+        if move["from_location_id"] != move["to_location_id"]:
             await emit_event(
                 session, company_id=company_id, entity_id=goods, entity_type="item",
-                event_type="item.transferred", data={"to_location_id": str(to_location_id)},
+                event_type="item.transferred", data=move,
                 actor_id=user.id, location_id=to_location_id, source="transfer",
                 idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
             )
-            l["from_location_id"] = at
+            l["from_location_id"] = move["from_location_id"]
         l["moved_entity_id"] = goods
         moved += 1
     await _release_holds(session, company_id=company_id, uid=user.id, owner=row)

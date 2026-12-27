@@ -231,6 +231,7 @@ async def _hydrate_entries(rows, company_id: str, session, settings: dict | None
             **serialize_event(e, settings, role),
             "name": shown["name"] or None,
             "entity_doc_type": shown["doc_type"],
+            "location_names": shown["location_names"],
             **{k: v for k, v in shown.items() if k.startswith("actor_")},
         })
     return activities

@@ -301,7 +301,7 @@ class ProjectionEngine:
                             company_id=entry.company_id,
                             entity_id=entry.entity_id,
                             entity_type=entry.entity_type,
-                            created_at=fields["updated_at"],
+                            created_at=entry.ts or fields["updated_at"],
                             **fields,
                         )
                     )

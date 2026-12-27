@@ -19,6 +19,7 @@ from decimal import Decimal, InvalidOperation
 
 from fasthtml.common import *
 from celerp.services.field_schema import DEFAULT_ITEM_SCHEMA, cost_columns
+from celerp.services.ledger_display import map_location_ids
 from celerp.services.list_behavior import SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES
 from celerp.services.money import to_decimal, to_float
 from celerp.services.pricing import PRICE_LISTS_FALLBACK
@@ -276,7 +277,7 @@ def _line_item_type(li: dict) -> str:
 
 
 # scan_runs is the scan bar's idempotency ledger, not something the user edited.
-_SYSTEM_FIELDS = frozenset({"updated_at", "created_at", "customs_saved", SCAN_RUNS_FIELD})
+_SYSTEM_FIELDS = frozenset({"updated_at", "created_at", "moved_at", "customs_saved", SCAN_RUNS_FIELD})
 
 # Document totals that are computed from line_items + header fields (doc_money).
 # Editing an item's price or quantity recalculates these, but the user's action was the line
@@ -296,7 +297,7 @@ _FIELD_LABEL_KEYS: tuple[str, ...] = (
     "issue_date", "amount_outstanding", "total", "status", "description",
     "customer_note", "internal_note", "currency", "price_list", "terms_text",
     "shipping_attn", "doc_number", "name", "sku", "quantity", "price",
-    "category", "barcode", "location",
+    "category", "barcode", "location", "location_id", "from_location_id", "to_location_id",
 )
 _FIELD_LABELS: dict[str, str] = {k: f"field.{k}" for k in _FIELD_LABEL_KEYS}
 # Item fields not listed above read as their inventory column headers do.
@@ -360,6 +361,34 @@ def _category(key: str, category_names: dict | None) -> str:
     return (category_names or {}).get(key) or category_label(key)
 
 
+def _price_name(price_type: str) -> str:
+    """A price change's price: its field key, or a price list's name as the API also accepts;
+    a system list named by name reads in the user's language."""
+    label = price_list_label(price_type) if price_type else t("field.price")
+    return _field_name(price_type) if label == price_type else label
+
+
+def _event_change(data: dict, event_type: str, currency: str | None = None) -> tuple[str, str, str | None, str] | None:
+    """(field key, field label, old value, new value) of an event that changes one field by its
+    own kind: a move, a status or a price. The old value is "" when there was none and None when
+    the entry does not say; the new value is "" for a price change naming none.
+    The whole is None for any other event, or a move or status naming no new value."""
+    if event_type == "item.transferred":
+        to = data.get("to_location_name") or data.get("to_location_id") or data.get("location_name") or data.get("location_id")
+        frm = data.get("from_location_name") or data.get("from_location_id")
+        return ("location_id", _field_name("location_id"), str(frm) if frm else None, str(to)) if to else None
+    if event_type == "item.status.set" and data.get("new_status"):
+        old = data.get("old_status")
+        return ("status", _field_name("status"), display_enum(old, "item_status") if old else None,
+                display_enum(data["new_status"], "item_status"))
+    if event_type == "item.pricing.set":
+        key, old, new = data.get("price_type", ""), data.get("old_price"), data.get("new_price")
+        # An entry without old_price was recorded before the replaced value was kept.
+        return (key, _price_name(key), None if "old_price" not in data else "" if old is None else
+                fmt_price(old, key, currency), "" if new is None else fmt_price(new, key, currency))
+    return None
+
+
 def detail_from_entry(data: dict, event_type: str, currency: str | None = None,
                       category_names: dict | None = None, *, docs_on: bool = False) -> str:
     """Extract a short human-readable detail string from a ledger entry's data dict.
@@ -383,34 +412,16 @@ def detail_from_entry(data: dict, event_type: str, currency: str | None = None,
             new_qty = data.get("quantity")
         if new_qty is not None:
             return t("activity.qty_to", qty=fmt_qty(new_qty))
-    if event_type == "item.transferred":
-        to = data.get("to_location_name") or data.get("to_location_id") or data.get("location_name") or data.get("location_id") or ""
-        frm = data.get("from_location_name") or data.get("from_location_id") or ""
-        if frm and to:
-            return f"{frm} → {to}"
-        return f"→ {to}" if to else ""
+    if change := _event_change(data, event_type, currency):
+        key, label, old, new = change
+        if key in ("location_id", "status"):
+            return f"{old} → {new}" if old else f"→ {new}"
+        if not new:
+            return label
+        return f"{label} → {new}" if old is None else f"{label}: {old or t('activity.none')} → {new}"
     if event_type == "item.expired":
         reason = data.get("reason", "")
         return str(reason)[:60] if reason else ""
-    if event_type == "item.pricing.set":
-        price_type = data.get("price_type", "")
-        new_price = data.get("new_price")
-        # price_type is a price field key, or a price list's name as the API also accepts;
-        # a system list named by name reads in the user's language.
-        label = price_list_label(price_type) if price_type else t("field.price")
-        if label == price_type:
-            label = _field_name(price_type)
-        if new_price is None:
-            return label
-        new_str = fmt_price(new_price, price_type, currency)
-        if "old_price" not in data:  # recorded before the replaced value was kept
-            return f"{label} → {new_str}"
-        old = data["old_price"]
-        old_str = t("activity.none") if old is None else fmt_price(old, price_type, currency)
-        return f"{label}: {old_str} → {new_str}"
-    if event_type == "item.status.set":
-        new_status = data.get("new_status", "")
-        return f"→ {new_status}" if new_status else ""
     if event_type == "item.split":
         child_skus = data.get("child_skus", [])
         if child_skus:
@@ -922,16 +933,20 @@ def _is_vendor_doc(entry: dict) -> bool:
     return str(entry.get("entity_doc_type") or "") in SUPPLIER_DOC_TYPES
 
 
+def _event_name(entry: dict) -> str:
+    """What happened, without the record it happened to."""
+    if entry.get("event_type") == "doc.payment.received" and _is_vendor_doc(entry):
+        return t("event.doc.payment.made")
+    return event_label(str(entry.get("event_type") or ""), entry.get("metadata"))
+
+
 def _event_display(entry: dict) -> tuple[str, str]:
     """Return (display_text, url) for the Event column.
 
     Produces linked entity references like 'Contact "Noah Severs" updated'.
     Works with both ledger entries (entity_name) and dashboard activities (name).
     """
-    event_type = str(entry.get("event_type") or "")
-    label = event_label(event_type, entry.get("metadata"))
-    if event_type == "doc.payment.received" and _is_vendor_doc(entry):
-        label = t("event.doc.payment.made")
+    label = _event_name(entry)
     entity_id = str(entry.get("entity_id") or "")
     entity_name = str(entry.get("entity_name") or entry.get("name") or "")
     url = entity_url(entity_id)
@@ -1139,6 +1154,17 @@ def _lifecycle_rows_spec(e: dict, currency: str | None = None,
     return None
 
 
+def _shown_data(e: dict) -> dict:
+    """An entry's data as people read it: locations by name (``location_names``;
+    the id of a location that no longer exists stays), and the status a status change replaced
+    (``old_status``), both given by the ledger read beside the entry."""
+    data = e.get("data")
+    if not isinstance(data, dict):
+        return {}
+    data = map_location_ids(data, lambda i: e["location_names"].get(i, i)) if e.get("location_names") else data
+    return {**data, "old_status": e["old_status"]} if e.get("old_status") else data
+
+
 def _entry_specs(e: dict, currency: str | None, category_names: dict | None,
                  deleted: dict[str, dict] | None, docs_on: bool) -> list[tuple]:
     """[(event content, detail, row id suffix), ...] for one ledger entry: at least one, as the
@@ -1149,11 +1175,11 @@ def _entry_specs(e: dict, currency: str | None, category_names: dict | None,
     if spec is not None:
         return spec
     content = _event_content(e)
-    data = e.get("data") or {}
+    data = _shown_data(e)
     # File events (any entity): filename linked to the file (name only once deleted).
-    if _is_file_event(raw_type) and isinstance(data, dict):
+    if _is_file_event(raw_type):
         return [(content, _file_event_detail(e, data, raw_type), "")]
-    detail = detail_from_entry(data, raw_type, currency, category_names, docs_on=docs_on) if isinstance(data, dict) else ""
+    detail = detail_from_entry(data, raw_type, currency, category_names, docs_on=docs_on)
     return [(content, detail, "")]
 
 
@@ -1352,7 +1378,7 @@ class LineDiff(NamedTuple):
 
 def line_diff(old, new) -> LineDiff:
     """Compare two stored ``line_items`` values line by line (by line_identities), every stored
-    field of a kept line, its line id aside. A line's item id is left out when its name or SKU
+    field of a kept line, its line id and the id of the lot a transfer moved aside. A line's item id is left out when its name or SKU
     changed with it, as the name says it."""
     old, new = (v if isinstance(v, list) else [] for v in (old, new))
     if any(not isinstance(li, dict) for li in [*old, *new]):
@@ -1367,7 +1393,7 @@ def line_diff(old, new) -> LineDiff:
         o = old_by[key][1]
         renamed = any(o.get(f) != n.get(f) for f in ("name", "sku"))
         fields = tuple(f for f in dict.fromkeys([*o, *n])
-                       if f != "line_id" and not (renamed and f in _LINE_ID_FIELDS)
+                       if f not in ("line_id", "moved_entity_id") and not (renamed and f in _LINE_ID_FIELDS)
                        and o.get(f) != n.get(f) and not (_blank(o.get(f)) and _blank(n.get(f))))
         if fields:
             changes.append(LineChange("changed", pos, o, n, fields))
@@ -1414,7 +1440,8 @@ def field_changes(data: dict, event_type: str, currency: str | None = None,
     them). Empty when the event changed no field."""
     changed = data.get("fields_changed") if isinstance(data, dict) else None
     if not isinstance(changed, dict):
-        return []
+        change = _event_change(data, event_type, currency) if isinstance(data, dict) else None
+        return [(*change[:2], change[2] or EMPTY, change[3])] if change and change[3] else []
     show_totals = event_type in _TOTAL_EVENT_TYPES
     fields = {k: v for k, v in changed.items()
               if k not in _SYSTEM_FIELDS and (show_totals or k not in _DERIVED_DOC_FIELDS)
@@ -1440,6 +1467,10 @@ def field_changes(data: dict, event_type: str, currency: str | None = None,
             continue
         if (_blank(old) and _blank(new)) or old == new:
             continue
+        if key == "status":
+            domain = "item_status" if event_type.startswith("item.") else "doc_status"
+            rows.append((key, _field_name(key), *(display_enum(v, domain) or EMPTY for v in (old, new))))
+            continue
         rows.append((key, _field_name(key), _history_value(key, old, currency, category_names),
                      _history_value(key, new, currency, category_names)))
     return rows
@@ -1455,10 +1486,14 @@ def history_rows(ledger: list[dict], *, currency: str | None = None,
         specs = _entry_specs(e, currency, category_names, deleted, docs_on)
         base = {"id": e.get("id"), "when": format_timestamp(str(e.get("ts") or "")) or EMPTY,
                 "who": actor_label(e), "event": event_label(str(e.get("event_type") or ""), e.get("metadata"))}
-        data = e.get("data") or {}
-        changes = (field_changes(data, str(e.get("event_type") or ""), currency, category_names)
-                   if isinstance(data, dict) and _lifecycle_rows_spec(e, currency, category_names, deleted) is None
-                   else [])
+        event_type = str(e.get("event_type") or "")
+        lifecycle = _lifecycle_rows_spec(e, currency, category_names, deleted) is not None
+        if not lifecycle:
+            # The page is this record's own, so an event does not name it again.
+            specs = [(_event_name(e), *rest) for _, *rest in specs]
+        # A status a document set names the document as its event, and the change as its field.
+        changes = (field_changes(_shown_data(e), event_type, currency, category_names)
+                   if not lifecycle or event_type == "item.status.set" else [])
         if changes:
             for n, (key, field, old, new) in enumerate(changes):
                 out.append({**base, "content": specs[0][0], "field_key": key, "field": field, "old": old, "new": new,

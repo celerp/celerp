@@ -2630,7 +2630,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-inventory/celerp_inventory/routes.py::transform_item',
            'default_modules/celerp-manufacturing/celerp_manufacturing/routes.py::_apply_standard_cost',
            'ui/components/activity.py::<module>',
-           'ui/components/activity.py::detail_from_entry',
+           'ui/components/activity.py::_event_change',
            "value ('str', 'item.pricing.set')"): _QUEUED,
     _group('celerp/events/schemas.py::<module>',
            'celerp/events/types.py::EventType',
