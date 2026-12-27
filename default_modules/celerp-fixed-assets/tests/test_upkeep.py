@@ -327,6 +327,23 @@ async def test_maintenance_log_card_records_an_entry(fa):
     assert t("fixed_assets.attach_file") in page.text
 
 
+async def test_maintenance_file_uploads_and_opens_from_the_log(fa):
+    from bs4 import BeautifulSoup
+
+    await _managed_from(fa)
+    car = await _contributed(fa)
+    entry = await fa.ok(await fa.post(f"/assets/{car}/maintenance", {"date": "2026-10-01", "work": "Brake pads"}))
+    url = f"/fixed-assets/maintenance/{entry['id']}/files"
+    sent = await fa._ui("POST", url, files={"file": ("receipt.pdf", PDF, "application/pdf")})
+    assert "HX-Redirect" in sent.headers, sent.text
+    log = BeautifulSoup((await fa.page(f"/fixed-assets/assets/{car}")).text, "html.parser").select_one("#fa-maintenance")
+    opened = await fa.page(log.find("a", string="receipt.pdf")["href"])
+    assert opened.status_code == 200 and opened.content == PDF
+    assert log.select_one(".file-camera-btn") and log.select_one("input[data-camera-input]")["capture"] == "environment"
+    refused = await fa._ui("POST", url, files={"file": ("setup.exe", b"MZ", "application/x-msdownload")})
+    assert refused.status_code == 413 and "application/x-msdownload" in refused.text
+
+
 async def test_custodian_without_manage_cannot_add_reminders(fa):
     uid, headers = await fa.member("viewer")
     car = await _contributed(fa)

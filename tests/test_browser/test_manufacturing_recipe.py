@@ -332,3 +332,18 @@ def test_every_recipe_card_keeps_its_save_button_inside(page, ui_server, api, re
     finally:
         page.context.clear_cookies(name="celerp_lang")
     assert not outside, f"at {width}px ({lang}) Save sits outside its card: {outside}"
+
+
+def test_searching_all_items_keeps_the_typed_text(page, ui_server, api, recipe_item):
+    """Widening the component search to all items searches them for the text already typed."""
+    fg_id, _raw_sku = recipe_item
+    made = api.post("/items", json={"sku": "PLAIN-BOX", "name": "Gift box", "quantity": 5, "sell_by": "piece"})
+    assert made.status_code == 200, made.text
+    _open_tab(page, ui_server, fg_id)
+    box = page.locator(".recipe-add-row:has([data-name=comp_new]) .combobox-input")
+    box.click()
+    box.fill("PLAIN-B")
+    page.locator('.combobox-list.open .combobox-option[data-value="__scope__all"]').click()
+    found = page.locator(".combobox-list.open .combobox-option:not(.combobox-option--pinned):visible")
+    expect(found).to_have_text(["PLAIN-BOX - Gift box"])
+    expect(box).to_have_value("PLAIN-B")

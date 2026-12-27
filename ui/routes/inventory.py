@@ -67,7 +67,7 @@ from celerp.services.money import currency_dp, rate_dp, to_decimal, to_float
 from celerp.services.lot_origin import is_draft
 from celerp.output.doc_print import fmt_rate, input_money, input_rate
 from ui.i18n import t, t_or, get_lang, is_rtl, field_label, price_list_label, category_label, category_labels, refusal_text, doc_type_label
-from celerp.services.units import format_qty, is_weight_unit, is_pieces_unit
+from celerp.services.units import format_qty, is_weight_unit, is_pieces_unit, plain_number
 from celerp.services.line_measures import FULL, proposed_sell_qty, splitting_allowed, stored_sell_qty
 from celerp_inventory.services import (
     COST_REVIEW_FILTER,
@@ -7411,7 +7411,7 @@ def _production_block(entity_id: str, item: dict, hub: dict, cur: str,
             Td(A(d.get("doc_number") or d.get("doc_id"), href=safe_url(doc_href(d.get("doc_id"))), cls="table-link")),
             Td(doc_type_label(d.get("doc_type") or "")),
             Td(d.get("contact_name") or EMPTY),
-            Td(f"{float(d.get('quantity', 0)):g}", cls="cell--number"),
+            Td(plain_number(float(d.get('quantity', 0))), cls="cell--number"),
             Td(d.get("due") or EMPTY, cls="cell--center"),
             Td(_coverage_badge(d["coverage"]) if d.get("coverage") else EMPTY, cls="cell--center"),
             cls="data-row",
@@ -7448,16 +7448,21 @@ def _production_block(entity_id: str, item: dict, hub: dict, cur: str,
         if status == "planned":
             opts.append(Option(t("btn.start"), value="start"))
         if status == "in_progress":
-            opts += [Option(t("inventory.wo_complete"), value="complete"), Option(t("inventory.wo_hold"), value="hold")]
+            opts += [Option(t("inventory.wo_complete"), value="complete", data_confirm=t("inventory.wo_confirm_complete")),
+                     Option(t("inventory.wo_hold"), value="hold")]
         if status == "on_hold":
             opts.append(Option(t("btn.resume"), value="resume"))
         if status not in ("completed", "cancelled"):
             # Each step of a run can be taken back: its receipts, then the materials it holds.
-            opts += [Option(t("inventory.wo_undo_receipt", lot=r.get("sku") or r.get("lot_item_id")),
-                            value=f"undo:{r.get('lot_item_id')}") for r in run.get("receipts") or []]
+            for r in run.get("receipts") or []:
+                # Lots of one run share its product's SKU: the quantity and barcode tell them apart.
+                lot = (f"{r.get('sku') or r.get('lot_item_id')} × {plain_number(float(r.get('quantity') or 0))}"
+                       + (f" ({r['barcode']})" if r.get("barcode") else ""))
+                opts.append(Option(t("inventory.wo_undo_receipt", lot=lot), value=f"undo:{r.get('lot_item_id')}",
+                                   data_confirm=t("inventory.wo_confirm_undo_receipt", lot=lot)))
             if any(float(i.get("issued_qty") or 0) > 0 for i in run.get("inputs") or []):
-                opts.append(Option(t("inventory.wo_return"), value="return"))
-            opts.append(Option(t("btn.cancel"), value="cancel"))
+                opts.append(Option(t("inventory.wo_return"), value="return", data_confirm=t("inventory.wo_confirm_return")))
+            opts.append(Option(t("btn.cancel"), value="cancel", data_confirm=t("inventory.wo_confirm_cancel")))
         if status == "completed":
             opts.append(Option(t("btn.reopen"), value="reopen"))
         if len(opts) == 1:  # a cancelled run - no further actions
@@ -7476,11 +7481,11 @@ def _production_block(entity_id: str, item: dict, hub: dict, cur: str,
         if status == "in_progress":
             return [Label(x.get("sku") or x["item_id"],
                           Input(type="number", name=f"{_EXTRA_FIELD}{x['item_id']}", min="0", step="any",
-                                value=f"{extra_to_receive(run, x['item_id']):g}", cls="form-input cell--number wo-extra-qty"),
+                                value=plain_number(extra_to_receive(run, x['item_id'])), cls="form-input cell--number wo-extra-qty"),
                           cls="wo-extra")
                     for x in run_outputs(run)]
         if status == "completed":
-            return [Span(f"{o.get('sku') or o['item_id']} {float(o.get('quantity') or 0):g}", cls="wo-extra hint")
+            return [Span(f"{o.get('sku') or o['item_id']} {plain_number(float(o.get('quantity') or 0))}", cls="wo-extra hint")
                     for o in run.get("actual_outputs") or [] if o.get("item_id")]
         return []
 
@@ -7497,7 +7502,7 @@ def _production_block(entity_id: str, item: dict, hub: dict, cur: str,
             Td(run_reference(rid), cls="wo-ref"),
             Td(_wo_source_cell(run)),
             Td(run.get("source_contact_name") or EMPTY),
-            Td(f"{qty:g}", cls="cell--number"),
+            Td(plain_number(qty), cls="cell--number"),
             Td(run.get("source_due") or (run.get("created_at") or "")[:10] or EMPTY, cls="cell--center"),
             Td(_wo_status_badge(status),
                # A run whose materials' value its history cannot prove moves nothing until reconciled.

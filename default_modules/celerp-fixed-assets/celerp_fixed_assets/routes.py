@@ -331,7 +331,8 @@ async def list_movements(asset_id: str, limit: int = 50, offset: int = 0,
 @router.get("/runs", dependencies=_VIEW, openapi_extra={"x-celerp-agent": True, "x-celerp-agent-result-permissions": ["view_financial_reports"]}, summary="List the monthly depreciation runs, newest first.")
 async def list_runs(company_id=Depends(get_current_company_id), money: bool = _MONEY,
                     session: AsyncSession = Depends(get_session)) -> dict:
-    return {"items": views.readable(await runs.records(session, company_id), money)}
+    return {"items": views.readable(await runs.records(session, company_id), money),
+            "next": await runs.next_run(session, company_id)}
 
 
 @router.post("/runs", dependencies=_ACCOUNTING, openapi_extra={**_OPERATION, "x-celerp-agent": True, "x-celerp-agent-check": "/fixed-assets/runs"}, summary="Post the depreciation of a month to the books.")

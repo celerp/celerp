@@ -15561,7 +15561,7 @@ async def _apply_scan_run(session: AsyncSession, company_id: str, entity_id: str
                     _check_line_quantity(line.get("quantity"), line.get("sell_by"), unit_map,
                                          require_positive=True, label=sku)
                 except HTTPException as exc:
-                    _scan_failure(failed, results, code, "invalid_quantity", exc.detail)
+                    _scan_failure(failed, results, code, "invalid_quantity", exc.detail["message"])
                     continue
             placed = lines[:idx] + [line] + lines[idx + 1:] if not whole and idx is not None else lines + [line]
             if admit is not None and (refused := admit(lot, placed)) is not None:

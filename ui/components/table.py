@@ -235,6 +235,7 @@ BULK_TOOLBAR_JS = """
     for(var i=0;i<acts.length;i++){if(acts[i].value===val)return acts[i];}return null;}
   function runAction(bar,a){
     var t=table(bar);if(!t||!a)return;var ids=checkedIds(t);if(!ids.length)return;
+    // Always asked: what a row can take may have changed since the page was drawn.
     if(a.confirm){var q=a.confirm.replace('{n}',ids.length);a=Object.assign({},a,{confirm:null});
       celerpConfirm(q).then(function(yes){if(yes)runAction(bar,a);});return;}
     if(a.method==='open'){celerpOpen(a.url+(a.url.indexOf('?')>=0?'&':'?')+'ids='+encodeURIComponent(ids.join(',')),'_blank');return;}
@@ -816,6 +817,8 @@ def searchable_select(
     ]
     selected = list(values or [])
     label_by_value = {val: lbl for val, lbl in normalized}
+    # The empty choice is shown as the placeholder, so typing never adds to its text.
+    placeholder = label_by_value.get("") or placeholder
     # Current label for display
     if multiple:
         if len(selected) == 1:
@@ -825,7 +828,7 @@ def searchable_select(
         else:
             display_label = ""
     else:
-        display_label = next((lbl for val, lbl in normalized if val == value), value)
+        display_label = label_by_value.get(value, value) if value else ""
 
     def _opt_cls(val: str) -> str:
         # "__"-prefixed values are action options (add-new, scope toggles): pinned so they

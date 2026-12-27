@@ -88,6 +88,7 @@
       "output_item_id": "item:5ec94106-ad2b-422e-881a-fd5633412f62",
       "receipts": [
        {
+        "barcode": "000004",
         "lot_item_id": "item:7254cd61-bd52-581b-9f35-2f63292687c1",
         "quantity": 4.0,
         "sku": "GOLD-CHAIN",
@@ -196,6 +197,7 @@
       "output_item_id": "item:b1bf2902-bb39-4014-a47a-2979bf49dd30",
       "receipts": [
        {
+        "barcode": "000008",
         "lot_item_id": "item:4c0f3ed3-56bd-50be-871b-b874546c7021",
         "quantity": 3.0,
         "sku": "GOLD-AUTO",
@@ -305,6 +307,7 @@
       "output_item_id": "item:f64c7195-4a9c-4ebd-a145-165b05d06114",
       "receipts": [
        {
+        "barcode": "000006",
         "lot_item_id": "item:2ad5d8fe-9a26-531e-b540-e07402e55784",
         "quantity": 1.0,
         "sku": "GOLD-RING",
@@ -377,6 +380,7 @@
       "output_item_id": "item:f64c7195-4a9c-4ebd-a145-165b05d06114",
       "receipts": [
        {
+        "barcode": "000005",
         "lot_item_id": "item:3fde9876-c83d-501a-90bc-60fca4775def",
         "quantity": 1.0,
         "sku": "GOLD-RING",
@@ -449,12 +453,14 @@
       "output_item_id": "item:f64c7195-4a9c-4ebd-a145-165b05d06114",
       "receipts": [
        {
+        "barcode": "000001",
         "lot_item_id": "item:ae0b493e-f6ef-5297-9bd0-f636a9010a04",
         "quantity": 1.0,
         "sku": "GOLD-RING",
         "value": "7.00"
        },
        {
+        "barcode": "000003",
         "lot_item_id": "item:f44e849e-59aa-5400-becf-00a5cacbe91e",
         "quantity": 1.0,
         "sku": "GOLD-RING",
@@ -572,6 +578,7 @@
       "output_item_id": "item:fea8820a-b61c-4d67-838d-3630f8487f9b",
       "receipts": [
        {
+        "barcode": "000007",
         "lot_item_id": "item:b99502e3-1ce2-5b56-a8b3-26257a0df18e",
         "quantity": 2.0,
         "sku": "GOLD-MADE",
@@ -1706,6 +1713,7 @@
       ],
       "request": "39bc6b8e69472751b4606d2db9003713",
       "returned_by": "ed44a948-4d7d-443d-b05c-9c28991f2537",
+      "status": "planned",
       "ts": "<date>",
       "value": "6.00"
      },

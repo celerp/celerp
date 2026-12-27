@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from .conftest import answer_in_app
+
 
 pytestmark = pytest.mark.browser
 
@@ -146,6 +148,7 @@ def test_full_manufacturing_journey(page, ui_server, api):
     _act("start")
     _wait_status("in_progress")
     _act("complete")
+    answer_in_app(page)
     _wait_status("completed")
     # Completed work orders are hidden by default via the Status filter (no toggle), but the row is
     # still rendered (just filtered out of view) — confirm it exists and is hidden. The API can

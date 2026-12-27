@@ -8,6 +8,9 @@ import time
 from pathlib import Path
 
 import pytest
+from playwright.sync_api import expect
+
+from .conftest import answer_in_app
 
 pytestmark = pytest.mark.browser
 
@@ -82,6 +85,7 @@ def test_product_hub_work_orders_and_action_dropdown(page, ui_server, api):
                            state="attached", timeout=8000)
     with page.expect_response(lambda r: r.url.endswith("/act") and r.request.method == "POST") as act:
         block.locator(".wo-action-select").first.select_option(value="complete")
+        answer_in_app(page)
     assert act.value.ok, f"complete action failed: HTTP {act.value.status}"
     done = _poll_run_status(api, run_id, "completed")
     assert done["status"] == "completed"
@@ -130,11 +134,14 @@ def test_hub_work_orders_sort_filter_coverage(page, ui_server, api):
 
 
 def _act(page, value: str) -> None:
-    """Choose ``value`` in the run's Action dropdown once the refreshed block offers it."""
+    """Choose ``value`` in the run's Action dropdown once the refreshed block offers it, and
+    confirm the question every step but Start, Hold, Resume and Reopen asks."""
     page.wait_for_selector(f"#production-block .wo-action-select option[value='{value}']", state="attached",
                            timeout=8000)
     with page.expect_response(lambda r: r.url.endswith("/act") and r.request.method == "POST") as act:
         page.locator("#production-block .wo-action-select").first.select_option(value=value)
+        if value not in ("start", "hold", "resume", "reopen"):
+            answer_in_app(page)
     assert act.value.ok, f"{value} failed: HTTP {act.value.status}"
 
 
@@ -154,6 +161,13 @@ def test_every_step_of_a_run_can_be_taken_back_from_the_hub(page, ui_server, api
     page.goto(f"{ui_server}/inventory/{ring}?tab=manufacturing", wait_until="domcontentloaded")
     page.wait_for_selector("#production-block .wo-action-select", timeout=10000)
     block = page.locator("#production-block")
+
+    # Answering Cancel changes nothing and leaves the dropdown ready for another choice.
+    select = block.locator(".wo-action-select").first
+    select.select_option(value="complete")
+    assert "finished goods are received" in answer_in_app(page, accept=False)
+    expect(select).to_have_value("")
+    assert api.get(f"/manufacturing/{run_id}").json()["status"] == "in_progress"
 
     _act(page, "complete")
     _poll_run_status(api, run_id, "completed")

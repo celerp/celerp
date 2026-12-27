@@ -275,6 +275,14 @@ def file_upload_zone(entity_id: str, base_url: str, *, ai: bool = False) -> FT:
     )
 
 
+def upload_control(entity_id: str, base_url: str) -> FT:
+    """The upload zone on its own, for a record that lists its files itself: a refusal shows in
+    the notice above it, and the route answers a stored file with where to go next."""
+    sid = _safe_id(entity_id)
+    return Div(Div(id=f"files-notice-{sid}", role="status", cls="files-notice"),
+               file_upload_zone(entity_id, base_url), Script(FILES_JS), id=f"files-section-{sid}")
+
+
 def files_section(
     entity_type: str,
     entity_id: str,

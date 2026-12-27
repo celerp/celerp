@@ -50,6 +50,7 @@ from celerp.services.money import (Booked, allocate_pro_rata, booked_shares, cur
                                    to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
+from celerp.services.locations import default_location
 from celerp.services.lot_origin import (
     DELETED,
     book_lot_value,
@@ -3304,14 +3305,8 @@ async def build_import_records(
     loc_rows = (await session.execute(loc_query)).scalars().all()
     location_map: dict[str, str] = {loc.name: str(loc.id) for loc in loc_rows}
 
-    default_location_id: str | None = None
-    if len(loc_rows) == 1:
-        default_location_id = str(loc_rows[0].id)
-    else:
-        for loc in loc_rows:
-            if loc.is_default:
-                default_location_id = str(loc.id)
-                break
+    default = default_location(loc_rows)
+    default_location_id = str(default.id) if default else None
 
     loc_names_needed: list[str] = []
     for n, row in enumerate(rows, start=1):

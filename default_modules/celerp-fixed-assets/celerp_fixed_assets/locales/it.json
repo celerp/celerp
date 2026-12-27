@@ -1056,6 +1056,7 @@
   "fixed_assets.err_run_not_reversible": "L'elaborazione di {month} non può più essere annullata.",
   "fixed_assets.err_run_posted": "L'ammortamento di {month} è già stato contabilizzato. Apri la relativa elaborazione per visualizzarlo o annullarlo.",
   "fixed_assets.err_month_not_ended": "{month} non è ancora terminato. L'ammortamento mensile può essere elaborato solo dopo la fine del mese; l'ultimo mese elaborabile è {last}.",
+  "fixed_assets.err_no_month_to_run": "Nessun mese può ancora essere elaborato. Il prossimo è {month}, elaborabile dal {opens}.",
   "fixed_assets.err_import_rows_with_problems": "Correggi o escludi prima le righe con problemi: {rows}.",
   "fixed_assets.err_import_exclude_numbers": "Escludi le righe indicando i relativi numeri.",
   "fixed_assets.err_import_no_such_row": "La riga {row} non esiste in questo file.",

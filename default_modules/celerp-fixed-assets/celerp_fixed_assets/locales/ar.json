@@ -1056,6 +1056,7 @@
   "fixed_assets.err_run_not_reversible": "لم يعد بالإمكان التراجع عن تشغيل {month}.",
   "fixed_assets.err_run_posted": "تم ترحيل إهلاك {month} بالفعل. افتح عملية التشغيل للاطلاع عليه أو التراجع عنه.",
   "fixed_assets.err_month_not_ended": "لم ينتهِ {month} بعد. لا يمكن تشغيل الإهلاك لشهر إلا بعد انتهائه، لذا فإن آخر شهر يمكن معالجته هو {last}.",
+  "fixed_assets.err_no_month_to_run": "لا يوجد شهر يمكن تشغيله بعد. الشهر التالي هو {month}، ويمكن تشغيله ابتداءً من {opens}.",
   "fixed_assets.err_import_rows_with_problems": "أصلح الصفوف التي بها مشكلات أو استبعدها أولاً: {rows}.",
   "fixed_assets.err_import_exclude_numbers": "استبعد الصفوف باستخدام أرقامها.",
   "fixed_assets.err_import_no_such_row": "لا يوجد صف برقم {row} في هذا الملف.",

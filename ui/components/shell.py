@@ -126,6 +126,11 @@ function celerpFetch(url, opts) {
   return fetch(url, opts).then(function(r) {
     var to = r.headers.get('HX-Redirect');
     if (!to) return r;
+    // Its toast is shown on the page that opens.
+    try {
+      var toast = JSON.parse(r.headers.get('HX-Trigger') || '{}').celerpToast;
+      if (toast) _celerpKeepToast(toast);
+    } catch (e) {}
     celerpGo(to);
     return new Promise(function() {});
   });
@@ -305,10 +310,19 @@ function celerpConfirm(question) {
     actions.lastChild.focus();
   });
 }
+function _restoreSelect(select) {
+  Array.prototype.forEach.call(select.options, function(o) { o.selected = o.defaultSelected; });
+}
+// A dropdown that runs what is picked asks the picked option's own question (data-confirm).
 document.addEventListener('htmx:confirm', function(e) {
-  if (!e.detail.question || e.defaultPrevented) return;
+  var elt = e.detail.elt, picked = elt.tagName === 'SELECT' && elt.selectedOptions[0];
+  var question = e.detail.question || (picked && picked.dataset.confirm);
+  if (!question || e.defaultPrevented) return;
   e.preventDefault();
-  celerpConfirm(e.detail.question).then(function(yes) { if (yes) e.detail.issueRequest(true); });
+  celerpConfirm(question).then(function(yes) {
+    if (yes) e.detail.issueRequest(true);
+    else if (picked) _restoreSelect(elt);
+  });
 });
 function celerpToast(message, type, persist, action) {
   var container = document.getElementById('toast-container');
@@ -370,7 +384,7 @@ document.addEventListener('htmx:afterRequest', function(e) {
       // A refused change made in an always-open control shows the saved value again
       var elt = e.detail.elt;
       if (elt && elt.tagName === 'SELECT') {
-        Array.prototype.forEach.call(elt.options, function(o) { o.selected = o.defaultSelected; });
+        _restoreSelect(elt);
       } else if (elt && (elt.type === 'checkbox' || elt.type === 'radio')) {
         elt.checked = elt.defaultChecked;
       } else if (elt && (elt.tagName === 'INPUT' || elt.tagName === 'TEXTAREA')) {
@@ -582,6 +596,9 @@ function placeFieldPopup(panel, anchor, limit) {
   panel.style.bottom=up?(vh-r.top+2)+'px':'auto';
   panel.style.left=Math.max(gap,Math.min(r.left,vw-gap-panel.offsetWidth))+'px';
 }
+// Text typed in a box when its "search wider" option was picked: the server sends the box
+// again with the wider list, and initCombobox searches that list for the same text.
+var comboScopeSearch = null;
 function initCombobox(wrap) {
   var input = wrap.querySelector('.combobox-input');
   var list = wrap.querySelector('.combobox-list');
@@ -764,11 +781,13 @@ function initCombobox(wrap) {
       toggleOpt(opt, val, label);
       return;
     }
-    // Show human-readable label in the visible input; store actual value in hidden
-    input.value = label;
+    if (val.indexOf('__scope__') === 0) comboScopeSearch = {name: fieldName, text: input.value};
+    // Show human-readable label in the visible input; store actual value in hidden. The
+    // empty choice shows as the placeholder, as the server renders it.
+    input.value = val ? label : '';
     if (hidden) hidden.value = val;
     committedValue = val;
-    committedLabel = label;
+    committedLabel = input.value;
     updateRecordLink();
     list.classList.remove('open');
     currentOpts().forEach(function(o) { o.classList.remove('focused'); });
@@ -951,6 +970,14 @@ function initCombobox(wrap) {
     wrap.addEventListener('htmx:afterSwap', function(e) {
       if (e.target === list) markSelected();
     });
+  }
+  if (comboScopeSearch && comboScopeSearch.name === fieldName) {
+    var typed = comboScopeSearch.text;
+    comboScopeSearch = null;
+    input.focus();
+    input.value = typed;
+    filterOpts(typed);
+    showList();
   }
 }
 document.addEventListener('DOMContentLoaded', function() {

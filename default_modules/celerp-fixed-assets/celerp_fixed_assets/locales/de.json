@@ -1056,6 +1056,7 @@
   "fixed_assets.err_run_not_reversible": "Der Lauf für {month} kann nicht mehr rückgängig gemacht werden.",
   "fixed_assets.err_run_posted": "Die Abschreibung für {month} wurde bereits gebucht. Öffnen Sie den zugehörigen Lauf, um sie anzusehen oder rückgängig zu machen.",
   "fixed_assets.err_month_not_ended": "{month} ist noch nicht abgeschlossen. Abschreibungsläufe können erst nach Monatsende ausgeführt werden. Der letzte mögliche Monat ist daher {last}.",
+  "fixed_assets.err_no_month_to_run": "Derzeit kann kein Monat ausgeführt werden. Der nächste ist {month} und kann ab {opens} ausgeführt werden.",
   "fixed_assets.err_import_rows_with_problems": "Beheben Sie zuerst die Fehler in folgenden Zeilen oder schließen Sie sie aus: {rows}.",
   "fixed_assets.err_import_exclude_numbers": "Schließen Sie Zeilen anhand ihrer Zeilennummern aus.",
   "fixed_assets.err_import_no_such_row": "Die Zeile {row} ist in dieser Datei nicht vorhanden.",

@@ -155,8 +155,8 @@ class ScanBehavior:
     # its sell quantity where `sell_qty`), a lot that may not be split takes all it has on hand. A scanned lot by `unstocked`:
     #   refuse    nothing on hand is reported, and no line takes more than is on hand (goods
     #             leaving stock)
-    #   one       nothing on hand is taken at one (goods bought in, or offered before they are
-    #             stocked)
+    #   one       nothing on hand is taken at one (goods bought in, or offered or ordered made
+    #             before they are stocked)
     #   snapshot  every lot takes its on-hand as it stands, zero included (a stock count)
     unstocked: str = "refuse"
     # A repeat of a lot that may not be split, by `repeats`: refuse reports it as already on the
@@ -195,10 +195,10 @@ DOC_SCAN_BEHAVIOR: dict[str, ScanBehavior] = {
     "proforma": _DOC_SCAN_SALE,
     "subscription_invoice": _DOC_SCAN_SALE,
     "debit_note": _DOC_SCAN_SALE,
-    "production_order": _DOC_SCAN_SALE,
     "credit_note": ScanBehavior(finalized="noop", priced=True, lots="sold"),  # a return takes the sold lot
-    # A quote may offer goods not yet in stock.
-    "quotation": ScanBehavior(finalized="noop", priced=True, lots="consolidate", unstocked="one", sell_qty=True),
+    # A quote may offer goods not yet in stock, and a production order asks for goods to be made.
+    **dict.fromkeys(("quotation", "production_order"),
+                    ScanBehavior(finalized="noop", priced=True, lots="consolidate", unstocked="one", sell_qty=True)),
     # Goods being bought in: nothing need be on hand, and a repeat of a lot that may not be split
     # is another lot.
     **dict.fromkeys(sorted(PURCHASE_DOC_TYPES), _DOC_SCAN_BUY),

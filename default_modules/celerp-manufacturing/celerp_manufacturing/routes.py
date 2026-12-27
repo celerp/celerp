@@ -43,7 +43,7 @@ from celerp.services.lot_origin import refuse_deleted, refuse_draft
 from celerp.services.goods_cost import lot_label, negative_cost_error
 from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, outputs_to_receive
 from celerp.services.permissions import locked_authority, require_permission
-from celerp.services.units import build_unit_map, get_company_units, unit_decimals
+from celerp.services.units import build_unit_map, get_company_units, plain_number, unit_decimals
 from celerp.schemas.numbers import FiniteFloat
 from ui.i18n import t
 from celerp_inventory.projections import is_manufacturable
@@ -590,7 +590,7 @@ async def build_item(
     entry = await _emit_order_created(
         session, company_id, order_id,
         {
-            "description": f"Build {payload.quantity:g} x {item.state.get('sku', '')}",
+            "description": f"Build {plain_number(payload.quantity)} x {item.state.get('sku', '')}",
             "order_type": "assembly", "inputs": await _recipe_inputs(session, company_id, item.state, payload.quantity),
             # The product this run makes — links the run to its product Manufacturing tab.
             "output_item_id": item_id,
@@ -611,6 +611,13 @@ async def _all_item_states(session: AsyncSession, company_id) -> dict[str, dict]
         select(Projection).where(Projection.company_id == company_id, Projection.entity_type == "item")
     )).scalars().all()
     return {r.entity_id: r.state for r in rows}
+
+
+async def _all_runs(session: AsyncSession, company_id) -> list[Projection]:
+    """Every production run of this company."""
+    return list((await session.execute(
+        select(Projection).where(Projection.company_id == company_id, Projection.entity_type == "mfg_order")
+    )).scalars().all())
 
 
 def _deps_from_states(states: dict[str, dict]) -> dict[str, set[str]]:
@@ -698,11 +705,14 @@ def _product_of(item_id: str, states: dict[str, dict]) -> str:
 
 
 async def _open_demand(session: AsyncSession, company_id, states: dict[str, dict],
-                       docs: list[Projection]) -> list[tuple[Projection, str, float]]:
+                       docs: list[Projection], runs: list[Projection]) -> list[tuple[Projection, str, float]]:
     """(document, product, quantity) for what each demand document still has to receive of
     each product: what its physical lines ordered less what has been sent against them and
-    not taken back, read from the fulfillment record."""
+    not taken back, read from the fulfillment record. A production order asks for its whole
+    quantity of a product until its own ``runs`` have received it all."""
     docs = [d for d in docs if not _skip_as_demand(d.state or {})]
+    received = await _received_by_order(session, company_id, runs, {
+        d.entity_id for d in docs if (d.state or {}).get("doc_type") == "production_order"})
     out: list[tuple[Projection, str, float]] = []
     lines = await outstanding_physical_lines(session, company_id, docs)
     for doc in docs:
@@ -711,7 +721,9 @@ async def _open_demand(session: AsyncSession, company_id, states: dict[str, dict
             product = _product_of(line.item_id, states)
             if line.outstanding > 1e-9:
                 units_per_product[product] = units_per_product.get(product, 0.0) + line.outstanding
-        out.extend((doc, product, qty) for product, qty in units_per_product.items())
+        out.extend((doc, product, qty) for product, qty in units_per_product.items()
+                   if (doc.entity_id, product) not in received
+                   or received[doc.entity_id, product] < qty - movements.EPS)
     return out
 
 
@@ -743,6 +755,9 @@ def _peg_order(doc: dict) -> tuple:
     return doc.get("due") is None, doc.get("due") or "", doc.get("created_at") or "", doc.get("doc_id") or ""
 
 
+_QTY_PLACES = 6  # the most decimals a unit allows: rounding here only clears float noise
+
+
 def _peg(row: dict) -> None:
     """Settle a Production Planning row: each document's own reserved stock (``reserved``) covers it
     first, then free stock (on hand less what is reserved) plus what open runs still have to give
@@ -754,10 +769,10 @@ def _peg(row: dict) -> None:
         free = min(remaining, q - d["reserved"])
         remaining -= free
         covered_qty = d["reserved"] + free
-        d["covered"] = round(covered_qty, 4)
-        d["shortfall"] = round(max(0.0, q - covered_qty), 4)
+        d["covered"] = round(covered_qty, _QTY_PLACES)
+        d["shortfall"] = round(max(0.0, q - covered_qty), _QTY_PLACES)
         d["coverage"] = "covered" if covered_qty >= q else ("partial" if covered_qty > 0 else "short")
-    row["to_make"] = max(0.0, row["demand"] - row["on_hand"] - row["in_progress"])
+    row["to_make"] = round(max(0.0, row["demand"] - row["on_hand"] - row["in_progress"]), _QTY_PLACES)
 
 
 def _in_progress_by_item(runs: list) -> dict[str, float]:
@@ -774,6 +789,24 @@ def _in_progress_by_item(runs: list) -> dict[str, float]:
     return out
 
 
+async def _received_by_order(session: AsyncSession, company_id, runs: list[Projection],
+                             orders: set[str]) -> dict[tuple[str, str], float]:
+    """What the runs made for each production order in ``orders`` received of each product: the
+    product a run makes, its extras, and the lots an older release received before value was
+    tracked. An order is done once its runs received it all; undoing a receipt opens it again."""
+    out: dict[tuple[str, str], float] = {}
+    for r in runs:
+        rs = r.state or {}
+        order, product = rs.get("source_doc_id"), rs.get("output_item_id")
+        if order not in orders:
+            continue
+        older = await movements.untracked_lots(session, company_id, r.entity_id, rs) or []
+        for x in [*(rs.get("receipts") or []), *older]:
+            key = (order, x.get("output_item_id") or product)
+            out[key] = out.get(key, 0.0) + float(x.get("quantity") or 0)
+    return out
+
+
 async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
     """Open demand aggregated BY PRODUCT across every open demand document (customer
     invoices/pro formas/lists + internal production orders), netted against on-hand stock AND
@@ -783,6 +816,9 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
     document's own reserved stock covers its demand first and no other document may take it;
     stock reserved to a memo or any document not on the row covers nothing. On hand is the free
     stock plus what the row's documents hold for themselves (up to their demand).
+
+    A production order leaves the board once its own runs have received all it asks for (see
+    _open_demand). What they received until then counts as on hand.
 
     Each row: the manufacturable product, total open demand, on hand, in progress, net to make
     (demand - on hand - in progress, clamped at 0), the soonest due date, the per-document
@@ -798,10 +834,11 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
         )
     )).scalars().all()
 
+    runs = await _all_runs(session, company_id)
     free, held = _stock_by_product(states)
     currency = books_currency(await current_settings(session, company_id))
     agg: dict[str, dict] = {}
-    for doc, item_id, qty in await _open_demand(session, company_id, states, docs):
+    for doc, item_id, qty in await _open_demand(session, company_id, states, docs, runs):
         if not is_manufacturable(states.get(item_id)):
             continue
         st = doc.state or {}
@@ -824,11 +861,6 @@ async def _compute_to_make(session: AsyncSession, company_id) -> list[dict]:
         if due and (row["due"] is None or due < row["due"]):
             row["due"] = due
 
-    runs = (await session.execute(
-        select(Projection).where(
-            Projection.company_id == company_id, Projection.entity_type == "mfg_order",
-        )
-    )).scalars().all()
     in_progress = _in_progress_by_item(runs)
 
     hours_per_day = await _default_hours_per_day(session, company_id)
@@ -882,7 +914,7 @@ async def _emit_work_order(session, company_id, actor_id, item_id: str, item_sta
     identifies it, so the same request names the same run. Returns the order id; the caller commits."""
     order_id = f"mfg:{uuid.uuid5(movements.MFG_LOT_NS, key) if key else uuid.uuid4()}"
     data = {
-        "description": f"Build {qty:g} x {item_state.get('sku', '')}",
+        "description": f"Build {plain_number(qty)} x {item_state.get('sku', '')}",
         "order_type": "assembly", "inputs": await _recipe_inputs(session, company_id, item_state, qty), "output_item_id": item_id,
     }
     if source:
@@ -892,11 +924,14 @@ async def _emit_work_order(session, company_id, actor_id, item_id: str, item_sta
     return order_id
 
 
-def _reserve(row: dict, qty: float) -> None:
-    """Count ``qty`` more in progress for a Production Planning row, as the board would show once
-    a run for it exists: what is left to make, and each document's pegged shortfall."""
-    row["in_progress"] += qty
-    _peg(row)
+def _reserve(rows: dict[str, dict], run_state: dict) -> None:
+    """Count what a new run is still to give, its product and each extra, in progress on the
+    Production Planning ``rows`` (by product), as the board would show once the run exists: what
+    is left to make, and each document's pegged shortfall."""
+    for item_id, units in outputs_to_receive(run_state):
+        if item_id in rows:
+            rows[item_id]["in_progress"] += units
+            _peg(rows[item_id])
 
 
 def _line_source(doc: dict) -> dict:
@@ -965,8 +1000,8 @@ async def _once(session: AsyncSession, company_id, user_id, action: str, payload
 async def make_selected(session: AsyncSession, company_id, user_id, lines: list[WorkOrderLineRef],
                         complete: bool, operation: str) -> dict:
     """Make selected: the shortfall is judged under the company lock, from demand and supply
-    as they stand once any other Make selected has finished, and each run made counts as
-    supply for the lines after it. Each selected line makes at most one run per action
+    as they stand once any other Make selected has finished, and each run made counts,
+    extras included, as supply for the lines after it. Each selected line makes at most one run per action
     ``operation``: the same action sent again returns the runs it made. The caller commits."""
     selected = list(dict.fromkeys((ln.item_id, ln.doc_id) for ln in lines))
     if not selected:
@@ -985,6 +1020,14 @@ async def make_selected(session: AsyncSession, company_id, user_id, lines: list[
     def pegged(line):
         item_id, doc_id = line
         return first[item_id], not doc_id, _peg_order(docs.get(line) or {"doc_id": doc_id})
+
+    async def skip(item_id, doc_id, reason):
+        # An order already made is no longer among the open ones, so its number is read from it.
+        doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id}) if doc_id else None
+        skipped.append({"item_id": item_id, "doc_id": doc_id, "reason": reason,
+                        "sku": (states.get(item_id) or {}).get("sku"),
+                        "doc_number": (doc.state or {}).get("ref_id") if doc else None})
+
     for item_id, doc_id in sorted(selected, key=pegged):
         key = mfg_idem_key(doc_id, item_id, operation)
         request = {"make": item_id, "doc": doc_id, "complete": complete}
@@ -994,19 +1037,21 @@ async def make_selected(session: AsyncSession, company_id, user_id, lines: list[
             created.append({"item_id": item_id, "doc_id": doc_id, "run_id": made.entity_id, "quantity": qty})
             continue
         row, st = rows.get(item_id), states.get(item_id)
-        if not row or not is_manufacturable(st):
-            skipped.append({"item_id": item_id, "doc_id": doc_id, "reason": "not manufacturable"})
+        if not is_manufacturable(st):
+            await skip(item_id, doc_id, "not manufacturable")
             continue
-        doc = next((d for d in row["docs"] if d.get("doc_id") == doc_id), None) if doc_id else None
-        qty = to_float((doc.get("shortfall") if doc else row.get("to_make")) or 0)
+        # An order that no longer asks for the product is never made from what other orders are short.
+        doc = docs.get((item_id, doc_id))
+        qty = to_float(doc["shortfall"] if doc else row["to_make"] if row and not doc_id else 0)
         if qty <= 0:
-            skipped.append({"item_id": item_id, "doc_id": doc_id, "reason": "nothing to make"})
+            await skip(item_id, doc_id, "nothing to make")
             continue
         order_id = await _emit_work_order(session, company_id, user_id, item_id, st, qty,
                                           _line_source(doc) if doc else None, key=key, request=request)
+        run = await session.get(Projection, {"company_id": company_id, "entity_id": order_id})
+        _reserve(rows, run.state)
         if complete:
             await movements.complete(session, company_id, user_id, order_id, {}, key, at=at, quantity=qty)
-        _reserve(row, qty)
         created.append({"item_id": item_id, "doc_id": doc_id, "run_id": order_id, "quantity": qty})
     return {"created": created, "skipped": skipped}
 
@@ -1031,7 +1076,8 @@ async def auto_create_work_orders_on_finalize(session, entity_id, doc_state, com
     operation = f"finalize:{entity_id}:{int((doc_state or {}).get('revert_count') or 0)}"
     doc = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
     products = dict.fromkeys(item_id for _doc, item_id, _qty in await _open_demand(
-        session, company_id, states, [doc] if doc is not None else []))
+        session, company_id, states, [doc] if doc is not None else [],
+        await _all_runs(session, company_id)))
     for item_id in products:
         # Each product in a savepoint, so one that cannot be made leaves the others' runs.
         try:
@@ -1192,9 +1238,15 @@ async def _bulk_run_action(session: AsyncSession, company_id, user_id, run_ids: 
                 elif action == "cancel":
                     await movements.cancel(session, company_id, user_id, run_id, None, rk, at=at)
                 elif action == "issue":
-                    await movements.issue(session, company_id, user_id, run_id, None, rk, at=at)
+                    moved = await movements.issue(session, company_id, user_id, run_id, None, rk, at=at)
+                    if not moved["issued"]:
+                        raise movements.refuse(409, "nothing_to_issue",
+                                               "Nothing to issue: this run already has all its components.")
                 elif action == "return":
-                    await movements.return_materials(session, company_id, user_id, run_id, None, rk, at=at)
+                    moved = await movements.return_materials(session, company_id, user_id, run_id, None, rk, at=at)
+                    if not moved["returned"]:
+                        raise movements.refuse(409, "nothing_to_return",
+                                               "Nothing to return: no components are issued to this run.")
                 elif action == "complete":
                     await movements.complete(session, company_id, user_id, run_id, {}, rk, at=at)
             done.append(run_id)
@@ -1237,8 +1289,9 @@ async def item_manufacturing_hub(
             Projection.company_id == company_id, Projection.entity_type.in_(("doc", "list")),
         )
     )).scalars().all()
+    all_runs = await _all_runs(session, company_id)
     demand = []
-    for doc, product, qty in await _open_demand(session, company_id, states, docs):
+    for doc, product, qty in await _open_demand(session, company_id, states, docs, all_runs):
         if product == item_id:
             st = doc.state or {}
             demand.append({
@@ -1249,13 +1302,8 @@ async def item_manufacturing_hub(
             })
 
     # Runs that make this product, newest first, with input and received lot SKUs resolved.
-    run_rows = (await session.execute(
-        select(Projection).where(
-            Projection.company_id == company_id, Projection.entity_type == "mfg_order",
-        )
-    )).scalars().all()
     runs = []
-    for r in run_rows:
+    for r in all_runs:
         if not _run_makes(r.state or {}, item_id, item_sku):
             continue
         rs = r.state or {}
@@ -1264,7 +1312,10 @@ async def item_manufacturing_hub(
              "name": (states.get(i.get("item_id")) or {}).get("name")}
             for i in rs.get("inputs", [])
         ]
-        receipts = [{**x, "sku": (states.get(x.get("lot_item_id")) or {}).get("sku")} for x in rs.get("receipts") or []]
+        receipts = []
+        for x in rs.get("receipts") or []:
+            lot = states.get(x.get("lot_item_id")) or {}
+            receipts.append({**x, "sku": lot.get("sku"), "barcode": lot.get("barcode")})
         runs.append({**rs, "id": r.entity_id, "inputs": inputs, "receipts": receipts,
                      "created_at": r.created_at.isoformat() if r.created_at else None})
     runs.sort(key=lambda x: x.get("created_at") or "", reverse=True)
