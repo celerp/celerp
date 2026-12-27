@@ -38,7 +38,7 @@ from celerp.accounting_roles import (
     catalog_refusal,
 )
 from celerp.events.engine import emit_event, find_event_by_idempotency, request_fingerprint
-from celerp.models.company import Company
+from celerp.models.company import Company, Location
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.notifications import service as notification_service
@@ -57,6 +57,7 @@ from celerp.services.document_lines import listing_record
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 from celerp.services.ledger_display import run_reference
 from celerp.services.line_measures import splitting_allowed
+from celerp.services.locations import default_location
 from celerp.services.lot_origin import (
     DELETED,
     RECORDED,
@@ -626,6 +627,22 @@ async def receive(session: AsyncSession, company_id, user_id, order_id: str, qua
     return {"received": qty, "lot_item_id": lot_id}
 
 
+async def _output_location(op: _Op, item_id: str, product: dict) -> str | None:
+    """Where a new lot of the product goes: the product's own location, else the one place the
+    lots made of it are in stock, else the company's default location."""
+    if product.get("location_id"):
+        return product["location_id"]
+    lots = (await op.session.execute(select(Projection.state).where(
+        Projection.company_id == op.company_id, Projection.entity_type == "item",
+        Projection.state["parent_item_id"].as_string() == item_id))).scalars()
+    places = {s["location_id"] for s in lots if s.get("location_id") and float(s.get("quantity") or 0) > EPS}
+    if len(places) == 1:
+        return places.pop()
+    default = default_location((await op.session.execute(
+        select(Location).where(Location.company_id == op.company_id))).scalars().all())
+    return str(default.id) if default else None
+
+
 async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
                    extra_id: str | None = None) -> str:
     """Restock ``qty`` of the run's output as a new lot carrying its share of the run's work in
@@ -670,7 +687,7 @@ async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
     # Sold by weight, the lot weighs its quantity in its unit, so the weight moves as it is produced.
     unit_map = build_unit_map(await get_company_units(op.session, op.company_id))
     amounts = resolve_item_amounts({}, {"sell_by": p.get("sell_by"), "quantity": 0}, unit_map)
-    loc = p.get("location_id")
+    loc = await _output_location(op, out_id, p)
     mark = {_ORDER_MARK: op.order_id}
     await op.emit(lot_id, "item", "item.created", {
         "sku": p.get("sku"), "name": p.get("name"), "sell_by": p.get("sell_by"),
