@@ -16,7 +16,11 @@ import httpx
 import pytest
 from playwright.sync_api import Page, expect
 
+from ui.i18n import t
+
+from .conftest import answer_in_app
 from .fresh_install import API_PORT, REPO, install_env
+from .test_updater_ui import _DOWNLOADED, _ERROR, _PROGRESS, _fake_electron
 
 pytestmark = pytest.mark.browser
 
@@ -274,12 +278,64 @@ def test_create_button_disables_on_submit(playwright, fresh):
         browser.close()
 
 
-def test_activating_page_shows_failure_and_retry_after_bounded_wait(page, ui_server):
-    """INV-1: modules that never come up end in an honest failure with a retry, in real
-    time and within the bound, never an endless spinner."""
+def test_a_ready_update_is_offered_on_the_setup_form(playwright, fresh):
+    """An update that finishes downloading while the form is filled in is offered above it. What
+    was typed stays, nothing restarts until the person says so, and setup can go on."""
+    browser, ctx = _context(playwright)
+    try:
+        page = ctx.new_page()
+        _fake_electron(page, [_PROGRESS])
+        page.goto(f"{fresh.ui}/setup", wait_until="networkidle")
+        notice = page.locator(".update-notice")
+        expect(notice).to_have_count(1)
+        expect(notice).to_be_hidden()
+        _fill_text_fields(page, "update@first-run.test")
+        _choose(page, "vertical", "blank")
+        page.evaluate("e => window.__updaterEmit(e[0], e[1])", list(_DOWNLOADED))
+        expect(notice).to_be_visible()
+        expect(notice).to_contain_text(t("setup.update_ready_hint", "en"))
+        _no_sideways_scroll(page, "setup with an update ready")
+        restart = notice.locator(".update-card__restart-btn")
+        restart.click()
+        answer_in_app(page, accept=False)
+        assert page.evaluate("() => window.__bridgeCalls.installUpdate") == 0
+        assert page.input_value("#company_name") == "First Run Trading"
+        assert page.input_value("#password") == _PASSWORD
+        assert _hidden(page, "vertical") == "blank"
+        expect(page.locator('#setup-form button[type="submit"]')).to_be_enabled()
+        restart.click()
+        answer_in_app(page, accept=True)
+        page.wait_for_function("() => window.__bridgeCalls.installUpdate === 1")
+    finally:
+        browser.close()
+
+
+@pytest.mark.parametrize("seed,answers", [((), True), ((_ERROR,), True), ((_DOWNLOADED,), False)],
+                         ids=["no-update", "check-failed", "check-never-answers"])
+def test_setup_goes_on_without_an_update_to_offer(playwright, fresh, seed, answers):
+    """No notice shows, and the form sets the company up as usual."""
+    browser, ctx = _context(playwright)
+    try:
+        page = ctx.new_page()
+        _fake_electron(page, seed, hold_replay=not answers)
+        page.goto(f"{fresh.ui}/setup", wait_until="networkidle")
+        expect(page.locator(".update-notice")).to_have_count(1)
+        expect(page.locator(".update-notice")).to_be_hidden()
+        _fill_text_fields(page, "no-update@first-run.test")
+        _choose(page, "vertical", "blank")
+        _choose(page, "currency", "EUR")
+        page.locator('#setup-form button[type="submit"]').click()
+        page.wait_for_url(lambda u: urlsplit(u).path in ("/dashboard", "/setup/activating"), timeout=30000)
+    finally:
+        browser.close()
+
+
+def test_activating_page_shows_failure_and_retry_when_a_module_did_not_start(page, ui_server):
+    """INV-1: a module that did not start ends in an honest failure with a retry, in real
+    time, never an endless spinner."""
     page.route("**/setup/activating-status*", lambda route: route.fulfill(
         status=200, content_type="application/json",
-        body='{"phase": "loading", "requested": 1, "loaded": 0,'
+        body='{"phase": "incomplete", "requested": 1, "loaded": 0,'
              ' "modules": [{"name": "celerp-docs", "label": "Documents", "running": false}]}'))
     page.goto(f"{ui_server}/setup/activating", wait_until="domcontentloaded")
     failed = page.locator("#activating-failed")

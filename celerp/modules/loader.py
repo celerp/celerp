@@ -115,10 +115,27 @@ _MODULE_AI_API_URL = "https://celerp.com/docs/modules/ai-api"
 BUNDLED_SOURCE_DIR = Path(__file__).resolve().parent.parent.parent / "default_modules"
 
 
+def split_module_dirs(raw: str) -> list[Path]:
+    """The directories in a comma-separated list (MODULE_DIR, CELERP_TRUSTED_MODULE_DIRS).
+
+    A directory's own name may hold a comma, as in a user folder "Surname, Name", so at each point the longest run of pieces that is a directory
+    on disk is one entry. A piece that belongs to none is an entry by itself."""
+    pieces = raw.split(",")
+    dirs: list[Path] = []
+    while pieces:
+        runs = ((n, ",".join(pieces[:n]).strip()) for n in range(len(pieces), 0, -1))
+        length, entry = next(((n, run) for n, run in runs if run and os.path.isdir(run)),
+                             (1, pieces[0].strip()))
+        if entry:
+            dirs.append(Path(entry))
+        del pieces[:length]
+    return dirs
+
+
 def _resolve_bundled_dirs() -> tuple[Path, ...]:
     base = BUNDLED_SOURCE_DIR
     extra_raw = os.environ.get("CELERP_TRUSTED_MODULE_DIRS", "")
-    extras = [Path(p.strip()).resolve() for p in extra_raw.split(",") if p.strip()]
+    extras = [p.resolve() for p in split_module_dirs(extra_raw)]
     return tuple({base.resolve(), *extras})
 
 
@@ -171,22 +188,22 @@ def with_writable_module_dir(module_dir_env: str | None) -> str:
     An unset MODULE_DIR (None: a bare `uvicorn` dev run) means the bundled trees
     that exist, as `celerp start` gives them; one set to "" means no module trees
     and is returned as is. The importer installs into
-    MODULE_DIR.split(",")[0]. If that first entry is a bundled dir (the
+    the first MODULE_DIR entry. If that one is a bundled dir (the
     dev/CLI footgun: MODULE_DIR=default_modules), a writable data-dir drop-in is
     prepended so imports land there, with the bundled dir kept on the path for
     default discovery. An already-safe first entry is returned unchanged."""
     if module_dir_env is None:
         module_dir_env = ",".join(
             str(d) for d in bundled_module_dirs(BUNDLED_SOURCE_DIR.parent) if d.exists())
-    entries = [e.strip() for e in module_dir_env.split(",") if e.strip()]
-    if not entries or not is_bundled_dir(Path(entries[0])):
+    entries = split_module_dirs(module_dir_env)
+    if not entries or not is_bundled_dir(entries[0]):
         return module_dir_env
     try:
         writable = writable_module_dir()
     except OSError:
         return module_dir_env
-    rest = [e for e in entries if Path(e).resolve() != writable.resolve()]
-    return ",".join([str(writable), *rest])
+    rest = [e for e in entries if e.resolve() != writable.resolve()]
+    return ",".join(str(e) for e in [writable, *rest])
 
 
 # Files that are never copied into a seeded module dir and never enter the
@@ -400,11 +417,8 @@ def _module_candidates(
         return []
     raw = os.environ.get("MODULE_DIR", "") if module_dir is None else str(module_dir)
     out: list[Path] = []
-    for entry in raw.split(","):
-        entry = entry.strip()
-        if not entry:
-            continue
-        candidate = Path(entry) / name
+    for entry in split_module_dirs(raw):
+        candidate = entry / name
         if candidate.is_dir() and (candidate / "__init__.py").exists():
             out.append(candidate)
     return out
@@ -415,8 +429,8 @@ def module_search_path() -> str:
     the MODULE_DIR entries (administrative precedence) followed by the bundled and
     trusted dirs. Lets a caller locate an installed module's data even when the
     module system is off or the module is not enabled."""
-    entries = [e.strip() for e in os.environ.get("MODULE_DIR", "").split(",") if e.strip()]
-    return ",".join([*entries, *(str(d) for d in _BUNDLED_MODULES_DIRS)])
+    entries = split_module_dirs(os.environ.get("MODULE_DIR", ""))
+    return ",".join(str(d) for d in [*entries, *_BUNDLED_MODULES_DIRS])
 
 
 def resolve_module_path(
@@ -798,7 +812,7 @@ def _declares_manifest(folder: Path) -> bool:
 
 
 def _module_homes(pkg_path: Path) -> list[Path]:
-    return [pkg_path.parent, *(Path(e) for e in module_search_path().split(",") if e)]
+    return [pkg_path.parent, *split_module_dirs(module_search_path())]
 
 
 def _is_module_code(location: str | None, homes: list[Path]) -> bool:
@@ -966,9 +980,8 @@ def fetch_missing_free_verdicts(module_dir: str) -> None:
     from celerp.gateway.state import relay_http_url
     relay_url = relay_http_url()
     seen: set[str] = set()
-    for entry in module_dir.split(","):
-        root = Path(entry.strip())
-        if not entry.strip() or not root.is_dir():
+    for root in split_module_dirs(module_dir):
+        if not root.is_dir():
             continue
         for pkg_path in sorted(root.iterdir()):
             name = pkg_path.name
@@ -1252,7 +1265,7 @@ def _event_prefix_owners() -> dict[str, tuple[str, str]]:
     display name, owned as claim_projection_prefixes decides; a module installed twice is
     the copy first in search path order, as the loader reads it."""
     found: dict[str, tuple[Path, dict]] = {}
-    for pkg in _installed_packages():
+    for pkg in installed_packages():
         manifest = read_manifest(pkg)
         found.setdefault(manifest.get("name") or pkg.name, (pkg, manifest))
     claimed, _ = claim_projection_prefixes([
@@ -1302,14 +1315,14 @@ def _owner_of(event_type: str, owners: dict[str, tuple[str, str]]) -> tuple[str,
     return next((owner for prefix, owner in owners.items() if event_type.startswith(prefix)), None)
 
 
-def _installed_packages():
+def installed_packages():
     """Every installed module folder, enabled or not, in module search path order."""
-    for entry in module_search_path().split(","):
-        root = Path(entry)
+    for root in split_module_dirs(module_search_path()):
         if not root.is_dir():
             continue
         for pkg in sorted(root.iterdir()):
-            if (pkg / "__init__.py").exists():
+            # A dot folder is an import or removal in progress, never an installed module.
+            if not pkg.name.startswith(".") and (pkg / "__init__.py").exists():
                 yield pkg
 
 
@@ -1332,7 +1345,7 @@ def installed_help_dirs() -> list[HelpSource]:
     ``help`` entry, or one pointing outside the module folder, is logged and skipped."""
     out: list[HelpSource] = []
     seen: set[str] = set()
-    for pkg in _installed_packages():
+    for pkg in installed_packages():
         manifest = read_manifest(pkg)
         name = manifest.get("name") or pkg.name
         if name in seen or "help" not in manifest:
@@ -1429,7 +1442,7 @@ def load_all(
     _admitted.clear()
     _event_permissions.clear()
     _module_routes.clear()
-    _module_dirs = tuple(e.strip() for e in str(module_dir).split(",") if e.strip())
+    _module_dirs = tuple(split_module_dirs(str(module_dir)))
     # Every core table is on the metadata before any module code runs, so a table
     # a module adds is told apart from one it merely caused to be imported.
     import celerp.models  # noqa: F401
@@ -1448,7 +1461,7 @@ def load_all(
         admission = admit_modules(module_dir, enabled)
     _load_errors.update(admission.refused)
 
-    for d in (Path(e.strip()) for e in str(module_dir).split(",") if e.strip()):
+    for d in _module_dirs:
         d_str = str(d)
         if d.exists() and d_str not in sys.path:
             sys.path.insert(0, d_str)
@@ -1618,7 +1631,7 @@ def admitted_module_root(import_name: str) -> Path | None:
 
 
 # The module directories the last load_all was given.
-_module_dirs: tuple[str, ...] = ()
+_module_dirs: tuple[Path, ...] = ()
 
 
 def _owning_module(filename: str) -> Path | None:
@@ -1627,7 +1640,7 @@ def _owning_module(filename: str) -> Path | None:
     outside every module folder and for a first-party module whose content matches
     its lock. Module folders are the folders holding an ``__init__.py`` directly
     in a module directory."""
-    roots = dict.fromkeys(e.strip() for e in (*_module_dirs, *module_search_path().split(",")) if e.strip())
+    roots = dict.fromkeys([*_module_dirs, *split_module_dirs(module_search_path())])
     for resolve in (os.path.abspath, os.path.realpath):
         path = Path(resolve(filename))
         for root in map(Path, map(resolve, roots)):

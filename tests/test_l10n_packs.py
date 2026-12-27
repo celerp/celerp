@@ -200,15 +200,16 @@ def test_pack_retired_list_is_read_from_the_pack(l10n_dir):
     assert packs()["AU"]["retired"] == []
 
 
-def test_pack_missing_is_absent_and_logged(l10n_dir, caplog):
+def test_missing_packs_are_absent_and_logged_in_one_line(l10n_dir, caplog):
     from celerp.localization import missing
     from celerp.tax_regimes import tax_countries
 
-    _drop(l10n_dir, "AU")
+    _drop(l10n_dir, "AU", "MY")
     with caplog.at_level(logging.ERROR):
-        assert tax_countries() == ("TH", "MY", "IN", "zzPH", "zzES", "zzET")
-    assert missing() == ("AU",)
-    assert "AU.json" in caplog.text
+        assert tax_countries() == ("TH", "IN", "zzPH", "zzES", "zzET")
+    assert set(missing()) == {"AU", "MY"}
+    lines = [r.getMessage() for r in caplog.records if r.name == "celerp.localization"]
+    assert len(lines) == 1 and "AU" in lines[0] and "MY" in lines[0], lines
 
 
 def test_loader_makes_no_network(l10n_dir, monkeypatch):

@@ -785,6 +785,7 @@ def test_module_entrypoint_help_lists_commands(tmp_path):
     r = _module_run(["--help"], tmp_path / "nope.toml")
     assert r.returncode == 0, r.stderr
     assert "migrate" in r.stdout
+    assert "demo" not in r.stdout
 
 
 def test_module_entrypoint_dispatches_to_subcommand(tmp_path):
@@ -942,3 +943,47 @@ def test_module_install_meeting_a_busy_company_says_no_company_got_the_modules(t
     assert result.output.strip() == (
         "Other work for one of your companies is still being saved, so the modules were not "
         "turned on for any company. Try again in a minute.")
+
+
+def test_module_install_finds_an_imported_module(tmp_config, valid_cfg, tmp_path, monkeypatch):
+    """A module imported into the data folder is installed, so it can be turned on by name."""
+    from celerp.modules.registry import is_installed
+
+    monkeypatch.setenv("MODULE_DIR", "")
+    folder = tmp_path / "data" / "modules" / "acme-labels"
+    folder.mkdir(parents=True)
+    (folder / "__init__.py").write_text('PLUGIN_MANIFEST = {"name": "acme-labels", "version": "1.0.0"}\n')
+    _write_config(valid_cfg)
+
+    async def _enable(_db_url, names):
+        assert [n for n in names if not is_installed(n)] == []
+        return 1
+
+    with patch("celerp.cli.ensure_database"), patch("celerp.cli._enable_for_every_company", _enable), \
+         patch("celerp.migrations.compatibility.mutating_scope", MagicMock()):
+        result = CliRunner().invoke(main, ["module", "install", "acme-labels"])
+    assert result.exit_code == 0, result.output
+
+
+# ── celerp module list ────────────────────────────────────────────────────────
+
+def test_module_list_shows_imported_and_built_in_modules(tmp_config, valid_cfg, tmp_path, monkeypatch):
+    """The list has the modules the Modules page has: an imported one from the data folder,
+    and the ones built into Celerp as enabled, which no config lists."""
+    monkeypatch.setenv("MODULE_DIR", "")
+    for name in ("acme-labels", ".acme-labels.incoming-1"):
+        folder = tmp_path / "data" / "modules" / name
+        folder.mkdir(parents=True)
+        (folder / "__init__.py").write_text('PLUGIN_MANIFEST = {"name": "acme-labels", "version": "1.0.0"}\n')
+    _write_config({**valid_cfg, "modules": {"enabled": ["celerp-docs", "acme-labels"]}})
+
+    result = CliRunner().invoke(main, ["module", "list"])
+
+    assert result.exit_code == 0, result.output
+    rows = [line.split() for line in result.output.splitlines()]
+    status = {r[0]: r[1] for r in rows if len(r) == 2 and r[1] in ("enabled", "disabled")}
+    assert status["acme-labels"] == "enabled"
+    assert {status[n] for n in ("celerp-docs", "celerp-ai", "celerp-backup", "celerp-connectors")} == {"enabled"}
+    assert status["celerp-reports"] == "disabled"
+    assert not [n for n in status if n.startswith(".")]
+    assert f"5 enabled, {len(status) - 5} disabled, {len(status)} installed" in result.output

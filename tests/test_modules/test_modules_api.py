@@ -279,6 +279,22 @@ class TestModulesAPIEndpoints:
             )
 
     @pytest.mark.asyncio
+    async def test_no_module_reads_running_before_celerp_serves_it(self, client, monkeypatch):
+        """While the web app is still starting, module pages answer "still starting",
+        so the list must not call any module running yet."""
+        from celerp.modules import outcome
+
+        async def _still_starting(app, engine):
+            return False
+
+        monkeypatch.setattr(outcome, "confirm_ui_report", _still_starting)
+        token = await _register(client)
+        default_modules = Path(__file__).parent.parent.parent / "default_modules"
+        with patch.dict(os.environ, {"MODULE_DIR": str(default_modules)}):
+            r = await client.get("/companies/me/modules", headers=_h(token))
+        assert r.status_code == 200, r.text
+        assert r.json() and not [m["name"] for m in r.json() if m["running"]]
+
     async def test_is_running_counts_folded_modules(self):
         """Unit guard for the single source of truth used by the activating page."""
         from celerp.modules.loader import is_core_folded, is_running

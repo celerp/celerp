@@ -449,11 +449,17 @@ def first_run(port_file: str, presets: str) -> None:
             owner = login(api)
             token = _ok(*http("POST", f"{api}/auth/switch-company/{company_id}", owner),
                         f"switch to the {vertical} company")["access_token"]
-        after = _modules(api, token, f"after choosing {vertical}")
-        for name in sorted(need):
-            if not after.get(name, {}).get("enabled") or not after[name]["running"]:
-                fail(f"{vertical}: {'after the restart ' if stopped else ''}{name} is not running: "
-                     f"{str(after.get(name))[:300]}")
+        # The API answers before the UI has reported in, and a module counts as running only then.
+        deadline = time.monotonic() + 60
+        while True:
+            after = _modules(api, token, f"after choosing {vertical}")
+            idle = sorted(n for n in need if not (after.get(n, {}).get("enabled") and after[n]["running"]))
+            if not idle:
+                break
+            if time.monotonic() > deadline:
+                fail(f"{vertical}: {'after the restart ' if stopped else ''}{idle[0]} is not running: "
+                     f"{str(after.get(idle[0]))[:300]}")
+            time.sleep(1)
         print(f"{vertical}: set up, " + ("restarted and its modules are running" if stopped
                                          else "its modules were already running"))
     for company_id, vertical in companies.items():

@@ -21,6 +21,15 @@ function sandbox() {
 }
 
 describe("config-writer locked writer", () => {
+  test("a file that cannot be read is left as it is instead of being replaced by the one saved key", () => {
+    const { cfg, lock } = sandbox();
+    const damaged = '{"db_mode": "external", "external_db_url": "postgres';
+    fs.writeFileSync(cfg, damaged);
+    expect(() => writeConfig(cfg, { storage_mode: "local" })).toThrow("The settings file is damaged.");
+    expect(fs.readFileSync(cfg, "utf8")).toBe(damaged);
+    expect(fs.existsSync(lock)).toBe(false);
+  });
+
   test("held-lock-defers-write: the CLI waits on a fresh lock, then writes once released", (done) => {
     const { cfg, lock } = sandbox();
     fs.writeFileSync(lock, "held"); // fresh mtime -> not stale

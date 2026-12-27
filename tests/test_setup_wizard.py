@@ -362,6 +362,53 @@ class TestSetupActivatingStatus:
         assert data["requested"] == 3
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("contacts_error,phase", [("import failed", "incomplete"), (None, "loading")])
+    async def test_failed_only_when_no_module_is_still_starting(self, ui_client, contacts_error, phase):
+        """A module that did not start is a failure once nothing else is left to wait for."""
+        modules_payload = [
+            {"name": "celerp-inventory", "label": "Inventory", "running": True, "load_error": None},
+            {"name": "celerp-contacts", "label": "Contacts", "running": False, "load_error": contacts_error},
+            {"name": "celerp-docs", "label": "Documents", "running": False, "load_error": "import failed"},
+        ]
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = modules_payload
+
+        ui_client.cookies.update(_authed())
+        enabled = [m["name"] for m in modules_payload]
+        with patch("celerp.config.read_config", return_value={"modules": {"enabled": enabled}}):
+            with patch("ui.api_client._LocalAsyncClient") as mock_cls:
+                mock_inst = AsyncMock()
+                mock_inst.get = AsyncMock(return_value=mock_resp)
+                mock_cls.return_value.__aenter__ = AsyncMock(return_value=mock_inst)
+                mock_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+                r = await ui_client.get("/setup/activating-status")
+        assert r.json()["phase"] == phase
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("installed", [[], ["celerp-inventory"]])
+    async def test_a_chosen_module_that_is_not_installed_is_named_as_not_started(self, ui_client, installed):
+        """A module folder that is missing or could not be read is not "all modules loaded"."""
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = [
+            {"name": n, "label": n, "running": True, "load_error": None} for n in installed]
+
+        ui_client.cookies.update(_authed())
+        enabled = ["celerp-inventory", "celerp-contacts"]
+        with patch("celerp.config.read_config", return_value={"modules": {"enabled": enabled}}):
+            with patch("ui.api_client._LocalAsyncClient") as mock_cls:
+                mock_inst = AsyncMock()
+                mock_inst.get = AsyncMock(return_value=mock_resp)
+                mock_cls.return_value.__aenter__ = AsyncMock(return_value=mock_inst)
+                mock_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+                r = await ui_client.get("/setup/activating-status")
+        data = r.json()
+        assert data["phase"] == "incomplete"
+        assert (data["loaded"], data["requested"]) == (len(installed), 2)
+        assert {m["name"] for m in data["modules"] if not m["running"]} == set(enabled) - set(installed)
+
+    @pytest.mark.asyncio
     async def test_returns_ready_when_all_modules_running(self, ui_client):
         """When all requested modules are running, phase=ready."""
         modules_payload = [
@@ -840,12 +887,12 @@ class TestSetupFringe:
     """Edge cases that reveal integration bugs."""
 
     @pytest.mark.asyncio
-    async def test_activating_page_max_attempts_message_present(self, ui_client):
-        """Poll script must have a max-attempts / timeout fallback message."""
+    async def test_activating_page_says_it_is_still_starting(self, ui_client):
+        """The page carries the message that shows the time spent so far."""
         ui_client.cookies.update(_authed())
         r = await ui_client.get("/setup/activating")
         content = r.content.decode()
-        assert "maxAttempts" in content and "msgTimedOut" in content
+        assert "Celerp is still starting. Time so far: {time}" in content
 
     def test_settings_tabs_active_class_marks_correct_tab(self):
         """Active tab receives 'tab--active' CSS class (live general builder)."""

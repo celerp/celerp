@@ -145,13 +145,29 @@ function releaseLock(fd, lockPath, token) {
   }
 }
 
+/**
+ * The config as saved, {} when there is no file. Any other failure throws: an unreadable
+ * file still holds choices, which a write merged into {} would erase. The message never
+ * quotes the file, which holds external_db_url and the storage keys.
+ */
 function readRaw(configPath) {
+  let text;
   try {
-    const parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
+    text = fs.readFileSync(configPath, "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return {};
+    throw err;
   }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    parsed = null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("The settings file is damaged.");
+  }
+  return parsed;
 }
 
 /**
@@ -209,4 +225,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { writeConfig, acquireLock, releaseLock };
+module.exports = { writeConfig, readRaw, acquireLock, releaseLock };

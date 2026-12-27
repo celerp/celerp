@@ -694,11 +694,12 @@ test("the uninstaller build stops without a log or a relaunch",
 test("the update functions compile after every symbol they use, in the installer build only",
   function test_new_functions_compile_after_their_symbols() {
     const nsh = include();
-    // each Function is defined once, inside the installer-only macro, never at the top level
+    // each Function is defined once, inside an installer-only macro, never at the top level
     const functions = macro(nsh, "celerpInstallerFunctions");
     const names = ["celerpWriteUpdateLog", "celerpCloseReopenedApp", ".onInstFailed"];
     for (const name of names) expect(functions).toContain(`Function ${name}\n`);
-    expect(nsh.match(/^\s*Function /gm).length).toBe(names.length);
+    const welcome = macro(nsh, "customWelcomePage").match(/^\s*Function /gm).length;
+    expect(nsh.match(/^\s*Function /gm).length).toBe(names.length + welcome);
     expect(functions.match(/^\s*Function /gm).length).toBe(names.length);
     const guarded = nsh.split("!ifndef BUILD_UNINSTALLER\n  !macro celerpUpdateExit REASON")[1].split(/^!endif/m)[0];
     expect(guarded).toContain("!macro celerpInstallerFunctions");
@@ -781,7 +782,8 @@ test("an update skips every page but the progress page, and a fresh install keep
     expect(assisted.split("!insertmacro skipPageIfUpdated\n    !insertmacro licensePage").length).toBe(2);
     expect(assisted.split("!insertmacro skipPageIfUpdated\n    !insertmacro MUI_PAGE_DIRECTORY").length).toBe(2);
     expect(include()).not.toContain("!macro customFinishPage");
-    expect(include()).not.toContain("customWelcomePage");
+    // the hook before the install mode page adds a line to that page, no page of its own
+    expect(macro(include(), "customWelcomePage")).not.toMatch(/^\s*(!insertmacro|Page|PageEx)\b/m);
     expect(include()).not.toContain("MUI_FINISHPAGE_NOAUTOCLOSE");
   });
 
@@ -883,4 +885,33 @@ test("an update that cannot elevate reopens Celerp; one that elevated leaves the
       "${EndIf}",
       '!insertmacro celerpUpdateExit "elevation did not run setup: $0 $1"',
     ]);
+  });
+
+test("the install mode page links to the latest installer, opened in the user's own browser, and setup goes on",
+  function test_install_mode_page_links_to_latest_installer() {
+    const nsh = include();
+    // the hook right before the install mode page, in the installer only; the page shows neither
+    // in an update, nor in the elevated setup, nor in a silent run
+    const assisted = template("assistedInstaller.nsh");
+    const hook = assisted.indexOf("!insertmacro customWelcomePage");
+    expect(hook).toBeGreaterThan(assisted.indexOf("!ifndef BUILD_UNINSTALLER"));
+    expect(assisted.indexOf("!insertmacro PAGE_INSTALL_MODE")).toBeGreaterThan(hook);
+    // a license page would come between the two and take the hook
+    expect(fs.readdirSync(path.join(__dirname, "..", "build")).filter((f) => /^(license|eula)/i.test(f))).toEqual([]);
+    expect(pkg.build.nsis.license).toBeUndefined();
+    const pre = template("multiUserUi.nsh").split('Function "${UNINSTALLER_FUNCPREFIX}${PRE}"')[1].split("FunctionEnd")[0];
+    expect(pre.indexOf("!insertmacro MUI_PAGE_FUNCTION_CUSTOM SHOW")).toBeGreaterThan(pre.lastIndexOf("Abort"));
+
+    const page = macro(nsh, "customWelcomePage");
+    expect(page).toContain("!define MUI_PAGE_CUSTOMFUNCTION_SHOW celerpShowLatestInstallerLink");
+    const show = page.split("Function celerpShowLatestInstallerLink")[1].split("FunctionEnd")[0];
+    expect(show).toMatch(/\$\{NSD_CreateLink\} 0u 85u 300u 12u "Had trouble installing Celerp\? Get the latest installer"/);
+    expect(show).toContain("${NSD_OnClick} $0 celerpOpenLatestInstaller");
+    const open = page.split("Function celerpOpenLatestInstaller")[1].split("FunctionEnd")[0];
+    expect(open.trim().split(/\s*\n\s*/)).toEqual([
+      "Pop $0",
+      '${StdUtils.ExecShellAsUser} $0 "https://celerp.com/download" "open" ""',
+    ]);
+    // no request and no version check of its own
+    expect(nsh).not.toMatch(/inetc|NSISdl/i);
   });

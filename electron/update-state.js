@@ -231,7 +231,7 @@ function nextUpdateState(state, event) {
  * @returns {{getUpdateState: () => object, dismissError: () => void, userChecks: () => void,
  *            installFailed: (version: string, message: string, failure: "install"|"stopped") => void,
  *            installing: () => boolean, checkedNothing: () => void, check: () => Promise,
- *            downloadOnlyFrom: (recorded: string) => void}}
+ *            find: () => Promise<boolean>, downloadOnlyFrom: (recorded: string) => void}}
  *   getUpdateState returns a copy with its log and revision; dismissError clears a failed
  *   download, at the user's request; userChecks marks the next check as the user's;
  *   installFailed records an installer that did not start, or with "stopped" a setup
@@ -239,7 +239,7 @@ function nextUpdateState(state, event) {
  *   the downloaded update as handed to its installer and returns whether it did, so the
  *   hand-over happens once and only for a downloaded release the data allows; checkedNothing records a
  *   check the user asked for that ran nothing (failure "inactive"); check runs one updater
- *   check (see below).
+ *   check (see below); find asks whether there is a release, and downloads nothing.
  */
 function trackUpdater(updater, send, onFailure = () => {}) {
   let state = initialUpdateState();
@@ -259,6 +259,8 @@ function trackUpdater(updater, send, onFailure = () => {}) {
   let used = false;
   // Set when the rule came after updater state it cannot judge (see above): only a restart is offered.
   let relaunch = false;
+  // The search under way (find), or null. Its release is not downloaded and not shown.
+  let searching = null;
 
   const judged = () => (relaunch ? RELAUNCH : judgeUpdateState(state, recorded));
   // Whether the judged state is a release the user is told about: neither too-old nor waiting on a restart.
@@ -307,23 +309,45 @@ function trackUpdater(updater, send, onFailure = () => {}) {
     });
   }
 
-  // Run one updater check (see run). A check while the found release cannot open the data
+  // Asks the updater for the newest release (see run), which it downloads itself only while
+  // `download` holds.
+  function ask(download) {
+    const { autoDownload } = updater;
+    if (!download) updater.autoDownload = false;
+    return run(() => updater.checkForUpdates()).finally(() => { updater.autoDownload = autoDownload; });
+  }
+
+  // Run one updater check. A check while the found release cannot open the data
   // starts from idle, so its result (a newer release, or nothing newer when that release was
   // withdrawn) is applied and told.
   function check() {
+    if (searching) return searching.then(check);
     if (relaunch) return Promise.resolve(null);
     if (judged().status === "too-old") state = initialUpdateState();
     used = true;
-    const autoDownload = updater.autoDownload;
-    if (recorded) updater.autoDownload = false;
-    return run(() => updater.checkForUpdates()).finally(() => { updater.autoDownload = autoDownload; });
+    return ask(!recorded);
+  }
+
+  // Whether there is a release to update to, asked before anything is offered: nothing is
+  // downloaded and the state does not change, except that a failed search is logged as a
+  // failed check. A release already downloaded counts.
+  function find() {
+    if (searching) return searching;
+    if (judged().status === "downloaded") return Promise.resolve(true);
+    // Asked a moment later, so `searching` is set before the updater tells anything.
+    searching = Promise.resolve()
+      .then(() => ask(false))
+      .then((ran) => Boolean(ran?.result?.isUpdateAvailable))
+      .finally(() => { searching = null; });
+    return searching;
   }
 
   // Once downloaded the state is final, so a later check changes nothing, not
   // even the log that says the update is ready.
-  updater.on("checking-for-update", () =>
+  updater.on("checking-for-update", () => !searching &&
     apply("update-log", { type: "check" }, () => "Checking for update..."));
   updater.on("update-available", (info) => {
+    if (searching) return;
     loggedStep = -1;
     apply("update-available", { type: "found", version: info && info.version },
       (s) => (s.version ? "Found v" + s.version : "Found an update") +
@@ -347,6 +371,7 @@ function trackUpdater(updater, send, onFailure = () => {}) {
       (s) => (s.version ? "v" + s.version : "The update") + " ready. Restart to install.");
   });
   updater.on("update-not-available", () => {
+    if (searching) return;
     userAsked = false;
     apply("update-not-available", { type: "not-available" }, () => "");
   });
@@ -364,6 +389,7 @@ function trackUpdater(updater, send, onFailure = () => {}) {
       apply("update-error", { type: "inactive" }, () => "This copy of Celerp cannot update itself.");
     },
     check,
+    find,
     downloadOnlyFrom: (version) => {
       recorded = version;
       relaunch = Boolean(version) && (used || judgeUpdateState(state, version).status === "too-old");
@@ -383,15 +409,15 @@ function trackUpdater(updater, send, onFailure = () => {}) {
  * @param {boolean} canCheck
  * @param {(state: object) => void} [onFailure] see trackUpdater
  * @returns {{getUpdateState: () => object, installFailed: Function, installing: Function, check: () => Promise,
- *            checkForUser: () => void, downloadOnlyFrom: (recorded: string) => void}}
- *   installFailed, installing, downloadOnlyFrom and check (the app's own checks) as in trackUpdater;
+ *            checkForUser: () => void, find: () => Promise<boolean>, downloadOnlyFrom: (recorded: string) => void}}
+ *   installFailed, installing, downloadOnlyFrom, find and check (the app's own checks) as in trackUpdater;
  *   checkForUser runs a check as the user's.
  *   A check that resolves with no result (electron-updater does that, with no event, when
  *   this copy cannot update itself: an AppImage run without APPIMAGE, a snap) is a failed
  *   check, so the user is never left waiting on it.
  */
 function serveUpdateState(ipcMain, getWindow, updater, canCheck, onFailure) {
-  const { getUpdateState, dismissError, userChecks, installFailed, installing, checkedNothing, check, downloadOnlyFrom } = trackUpdater(updater, (channel, state) => {
+  const { getUpdateState, dismissError, userChecks, installFailed, installing, checkedNothing, check, find, downloadOnlyFrom } = trackUpdater(updater, (channel, state) => {
     const win = getWindow();
     if (win) win.webContents.send(channel, state);
   }, onFailure);
@@ -405,7 +431,7 @@ function serveUpdateState(ipcMain, getWindow, updater, canCheck, onFailure) {
     return check().then((ran) => { if (ran && !ran.result) checkedNothing(); });
   };
   ipcMain.handle("check-for-updates", checkForUser);
-  return { getUpdateState, installFailed, installing, check, checkForUser, downloadOnlyFrom };
+  return { getUpdateState, installFailed, installing, check, checkForUser, find, downloadOnlyFrom };
 }
 
 module.exports = { compareVersions, initialUpdateState, nextUpdateState, trackUpdater, serveUpdateState };

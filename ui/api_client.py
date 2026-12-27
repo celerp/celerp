@@ -624,15 +624,12 @@ async def import_rows(
 async def bootstrap_status() -> bool:
     """Returns True if the system has been bootstrapped (any user exists).
 
-    Raises APIError(503) if the API connection is refused, or APIError(504) on
-    timeout — callers should catch both and render a friendly "API not running"
-    page rather than a 500.
+    Raises APIError when the API cannot be reached or answers with an error (an
+    unfinished System Recovery answers 503): only a successful answer says that nobody
+    is set up. Callers catch it and show what the API said, with a way to try again.
     """
     async with _anon_api_client(timeout=5.0) as c:
-        r = await c.get("/auth/bootstrap-status")
-        if r.is_error:
-            return False
-        return r.json().get("bootstrapped", False)
+        return _raise(await c.get("/auth/bootstrap-status")).json()["bootstrapped"]
 
 
 async def has_data(token: str) -> bool:

@@ -983,7 +983,7 @@ def setup_ui_routes(app) -> None:
 # ---------------------------------------------------------------------------
 
 def _quota_section(status: dict | None) -> FT:
-    """Render quota overview. Falls back to local-install message if no relay.
+    """Render quota overview. Without an account, says what the assistant needs.
 
     ``status`` is None when the quota status failed to load; the ``unknown`` and
     ``disconnected`` sentinels carry no figures, so they render as not loaded too.
@@ -998,7 +998,8 @@ def _quota_section(status: dict | None) -> FT:
     if status.get("local"):
         return Div(
             H3(t("page.quota"), cls="ai-settings__section-title"),
-            P(t("msg.local_install_no_usage_limits"), cls="ai-settings__local-msg"),
+            P(t("ai.free_no_account_body"), cls="ai-settings__local-msg"),
+            A(t("ai.free_create_account"), href="/ai"),
             cls="ai-settings__quota",
         )
 

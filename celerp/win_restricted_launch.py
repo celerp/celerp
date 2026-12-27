@@ -118,7 +118,9 @@ def private_dir_problem(attributes: int, owner_sid: str | None, dacl: str | None
     (None otherwise); `private_dacl` is private_dir_sddl's access list as Windows
     writes it back, with the same short names for well-known accounts. The folder
     must grant no one more than that does, and take nothing from the folder above."""
-    if attributes == INVALID_FILE_ATTRIBUTES or not attributes & FILE_ATTRIBUTE_DIRECTORY:
+    if attributes == INVALID_FILE_ATTRIBUTES:
+        return "cannot be read"
+    if not attributes & FILE_ATTRIBUTE_DIRECTORY:
         return "is not a folder"
     if attributes & FILE_ATTRIBUTE_REPARSE_POINT:
         return "is a link to another place"

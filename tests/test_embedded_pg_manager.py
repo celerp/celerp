@@ -7,6 +7,7 @@ no celerp-postgres needed."""
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -49,13 +50,48 @@ def test_socket_dir_deterministic_and_short(tmp_path):
     assert len(str(s1)) < 60
 
 
+@pytest.fixture()
+def taken_port():
+    """A loopback port another program listens on."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        yield s.getsockname()[1]
+
+
+def _assert_bindable(port):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", port))
+
+
 def test_win_port_persisted_and_reused(tmp_path):
-    with patch("socket.socket") as ms:
-        ms.return_value.__enter__.return_value.getsockname.return_value = ("127.0.0.1", 54321)
-        assert embedded_pg._win_port(tmp_path) == 54321
-    # Second call must NOT consult the OS again — the file wins.
-    assert embedded_pg._win_port(tmp_path) == 54321
-    assert (tmp_path / "celerp.port").read_text() == "54321"
+    port = embedded_pg._win_port(tmp_path, False)
+    _assert_bindable(port)
+    assert (tmp_path / "celerp.port").read_text() == str(port)
+    assert embedded_pg._win_port(tmp_path, False) == port
+
+
+@pytest.mark.parametrize("saved", ["", "54a", "0", "70000", None], ids=["empty", "damaged", "zero", "too-high", "taken"])
+def test_win_port_that_cannot_be_used_is_replaced_and_saved(tmp_path, taken_port, saved):
+    """A port file cut off while it was written, or a saved port another program now listens on,
+    never stops the server from starting: a free port is chosen and saved whole."""
+    (tmp_path / "celerp.port").write_text(str(taken_port) if saved is None else saved)
+    port = embedded_pg._win_port(tmp_path, False)
+    assert port != taken_port
+    _assert_bindable(port)
+    assert (tmp_path / "celerp.port").read_text() == str(port)
+
+
+def test_win_port_of_a_running_cluster_is_the_one_it_listens_on(tmp_path, taken_port):
+    """The cluster itself holds the port, so a taken port is right here, whatever the file says."""
+    _running_on(tmp_path, taken_port)
+    (tmp_path / "celerp.port").write_text("")
+    assert embedded_pg._win_port(tmp_path, True) == taken_port
+
+
+def _running_on(pgdata, port):
+    """What a running postmaster keeps in its data folder: pid, folder, start time, port."""
+    (pgdata / "postmaster.pid").write_text(f"4321\n{pgdata}\n1766800000\n{port}\n\n127.0.0.1\n")
 
 
 def test_uri_shapes():
@@ -71,6 +107,7 @@ def test_uri_shapes():
 
 
 def test_start_skipped_when_running(tmp_path):
+    _running_on(tmp_path, 54321)
     with patch.object(embedded_pg, "_is_running", return_value=True), \
          patch("subprocess.run", side_effect=_ok) as mrun:
         embedded_pg._start(tmp_path)
@@ -112,6 +149,7 @@ def test_ensure_cluster_takes_over_a_running_cluster_only_when_owning(tmp_path, 
     pgdata = embedded_pg.pgdata_dir(tmp_path.resolve())
     pgdata.mkdir(parents=True)
     (pgdata / "PG_VERSION").write_text("17")
+    _running_on(pgdata, 54321)
     with patch.object(embedded_pg, "_is_running", return_value=True), \
          patch.object(embedded_pg, "_ensure_app_database"), \
          patch("subprocess.run", side_effect=_ok), \

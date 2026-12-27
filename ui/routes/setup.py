@@ -6,7 +6,7 @@
 Flow:
     /setup              -> the workspace form (ui/routes/auth.py); one POST creates the
                            owner and company and applies everything below
-    /setup/company      -> the same choices for a company that has no business type yet:
+    /setup/company      -> the same choices for a company whose setup is not finished:
                            a new company, or a first-run setup whose last step failed
     /setup/activating   -> waits for the business type's modules, then opens the dashboard
     /setup/cloud        -> optional cloud offer, reachable by direct link
@@ -26,9 +26,11 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
-from ui.components.shell import auth_shell, client_scripts, flash, page_title
+from ui.components.shell import auth_shell, client_scripts, flash, page_title, update_notice
 from ui.components.currency import currency_options
 from ui.components.table import searchable_select
+from celerp.config import listed_modules
+from celerp.modules.registry import get_enabled
 from celerp.services.business_time import business_timezone
 from celerp.services.currencies import CURRENCY_CODES
 from ui.config import COOKIE_NAME
@@ -101,16 +103,22 @@ def tax_country_options(current: str = "") -> list[tuple[str, str]]:
 
 
 async def apply_company_setup(token: str, currency: str, timezone: str, vertical: str,
-                              country: str) -> str:
+                              country: str, stored: dict | None = None) -> str:
     """Store the currency and timezone, store the country and apply its pack, then apply
     the business type, and return where the user goes next. Raises APIError when a step
     fails; the business type is applied last, so a company without one has not finished
     setup, and applying it again is safe. No country (Other country) keeps the neutral tax
     list. The currency is stored first, so the one chosen stays the books' currency
-    whatever the country's usual one is."""
+    whatever the country's usual one is. `stored` is the settings an earlier try left: the
+    tax list of a country chosen then and not now is taken off again."""
+    stored = stored or {}
     await api.patch_company(token, {"currency": currency, "timezone": setup_timezone(timezone)})
-    if country:
+    applied = stored.get("localization") or {}
+    if applied and applied["country"] != tax_country(country):
+        await api.localization_undo(token, applied["operation_id"])
+    if country or stored.get("country"):
         await api.patch_company(token, {"settings": {"country": tax_country(country)}})
+    if country:
         preview = await api.localization_preview(token)
         await api.localization_confirm(token, preview["fingerprint"], uuid.uuid4().hex)
     result = await api.set_business_type(token, vertical)
@@ -130,8 +138,17 @@ async def apply_company_setup(token: str, currency: str, timezone: str, vertical
     return "/setup/activating"
 
 
-def has_business_type(company: dict) -> bool:
-    return bool(company.get("vertical") or (company.get("settings") or {}).get("vertical"))
+def setup_finished(company: dict) -> bool:
+    """The company has a business type, and every module chosen for it is on the list the next
+    start loads: a setup cut off between the two is offered again."""
+    settings = company.get("settings") or {}
+    if not (company.get("vertical") or settings.get("vertical")):
+        return False
+    try:
+        listed = listed_modules()
+    except (OSError, ValueError):
+        return True  # a file that cannot be read now shows nothing missing
+    return get_enabled(settings) <= set(listed)
 
 
 def company_choice_fields(currency: str, vertical: str, country: str) -> list:
@@ -230,9 +247,12 @@ def company_choice_script() -> FT:
 def setup_routes(app):
 
     def _company_page(request: Request, values: dict, error: str | None = None):
+        # After a first setup that failed, an update that is ready may be the repair.
+        failed = bool(request.query_params.get("failed"))
         return auth_shell(
             *client_scripts(get_lang(request), request),
-            _company_setup_form(values, error=error),
+            *(update_notice() if failed else ()),
+            _company_setup_form(values, error=error, failed=failed),
             title=page_title("setup.finish_title"),
         )
 
@@ -245,11 +265,14 @@ def setup_routes(app):
             company = await api.get_company(token)
         except APIError:
             company = {}
-        # Safe to reopen: a company that already has a business type is set up.
-        if has_business_type(company):
+        # Safe to reopen: a company whose setup finished goes to its dashboard.
+        if setup_finished(company):
             return RedirectResponse("/dashboard", status_code=302)
         error = t("setup.finish_failed") if request.query_params.get("failed") else None
-        return _company_page(request, {"currency": company.get("currency") or ""}, error=error)
+        settings = company.get("settings") or {}
+        return _company_page(request, {"currency": company.get("currency") or "",
+                                       "vertical": settings.get("vertical") or "",
+                                       "country": settings.get("country") or ""}, error=error)
 
     @app.post("/setup/company")
     async def company_setup_submit(request: Request):
@@ -260,7 +283,7 @@ def setup_routes(app):
             company = await api.get_company(token)
         except APIError:
             company = {}
-        if has_business_type(company):
+        if setup_finished(company):
             return RedirectResponse("/dashboard", status_code=302)
         form = await request.form()
         # Every failure rerenders from what the user submitted, so no choice is lost.
@@ -273,7 +296,8 @@ def setup_routes(app):
             return _company_page(request, values, error=invalid[1])
         try:
             nxt = await apply_company_setup(token, values["currency"], str(form.get("timezone", "")),
-                                            values["vertical"], values["country"])
+                                            values["vertical"], values["country"],
+                                            stored=company.get("settings"))
         except APIError as e:
             return _company_page(request, values, error=e.detail)
         return RedirectResponse(nxt, status_code=302)
@@ -298,6 +322,7 @@ def setup_routes(app):
         which are currently running.  Responses:
             phase=down    - API unreachable (restarting)
             phase=loading - API up but not all requested modules running yet
+            phase=incomplete - nothing left to wait for, and a requested module did not start
             phase=ready   - all requested modules are running
         """
         from starlette.responses import JSONResponse as _JSON
@@ -324,12 +349,17 @@ def setup_routes(app):
         all_modules: list[dict] = r.json()
         requested_set = set(requested)
         relevant = [m for m in all_modules if m["name"] in requested_set]
+        # A requested module Celerp has no folder for can never start: named among the ones
+        # that did not, never left out of the count.
+        found = {m["name"] for m in relevant}
+        relevant += [{"name": name, "load_error": "not installed"} for name in requested if name not in found]
         loaded_count = sum(1 for m in relevant if m.get("running"))
 
-        # Compare against modules actually found on disk (relevant), not all
-        # requested names.  A requested name that doesn't exist as a directory
-        # should never block the activation page.
-        phase = "ready" if (requested and loaded_count >= len(relevant)) else "loading"
+        settled = all(m.get("running") or m.get("load_error") for m in relevant)
+        if not requested or not settled:
+            phase = "loading"
+        else:
+            phase = "ready" if loaded_count >= len(relevant) else "incomplete"
         return _JSON({
             "phase": phase,
             "requested": len(requested),
@@ -421,7 +451,7 @@ def setup_routes(app):
 # Components
 # ---------------------------------------------------------------------------
 
-def _company_setup_form(values: dict, error: str | None = None) -> FT:
+def _company_setup_form(values: dict, error: str | None = None, failed: bool = False) -> FT:
     """The retry page: only the choices setup still needs. Reached when the last
     step of first-run setup failed, from the dashboard banner, or after adding a
     company."""
@@ -437,7 +467,7 @@ def _company_setup_form(values: dict, error: str | None = None) -> FT:
                                    values.get("country", "")),
             Button(t("btn.continue"), type="submit", cls="btn btn--primary btn--full"),
             P(A(t("setup.finish_later"), href="/dashboard", cls="auth-link"), cls="auth-alt-action"),
-            method="post", action="/setup/company", cls="auth-form",
+            method="post", action="/setup/company" + ("?failed=1" if failed else ""), cls="auth-form",
         ),
         company_choice_script(),
         cls="auth-card",
@@ -456,9 +486,10 @@ def _activating_form(lang: str = "en") -> FT:
         Div(
             Div(cls="activating-spinner"),
             P(t("setup.applying_configuration"), id="activating-status", cls="activating-status"),
+            P(id="activating-elapsed", cls="activating-status"),
             Div(id="activating-modules", cls="activating-modules"),
-            # Shown by the script when the modules do not come up within the wait:
-            # an honest failure with a way on, never an endless spinner.
+            # Shown by the script when a module failed, or when the start is taking long:
+            # a way on, never only a spinner.
             P(A(t("btn.retry", lang), href="/setup/activating", cls="auth-link"),
               " \u00b7 ",
               A(t("setup.open_dashboard", lang), href="/dashboard", cls="auth-link"),
@@ -476,28 +507,30 @@ def _activating_form(lang: str = "en") -> FT:
   var msgActivatingXofY = CFG.activatingXofY;
   var msgLoadingModules = CFG.loadingModules;
   var msgAllLoaded = CFG.allLoaded;
-  var msgTimedOut = CFG.timedOut;
+  var msgStillStarting = CFG.stillStarting;
   var msgRestarting = CFG.restarting;
   var msgApplying = CFG.applying;
   var msgModulesFailed = CFG.modulesFailed;
   var failedEl = document.getElementById('activating-failed');
   var spinnerEl = document.querySelector('.activating-spinner');
-  var attempts = 0;
-  // About two minutes of polling, then the failure message.
-  var maxAttempts = 150;
+  var elapsedEl = document.getElementById('activating-elapsed');
+  var startedAt = Date.now();
+  // A start can take several minutes. After two, the page also offers a way on, and keeps waiting.
+  var longWaitMs = 120000;
   var downSeen = false;
   // Track whether we've seen ready, and require a brief stability window
   // before redirecting (the UI server itself restarts alongside the API,
   // so the first 'ready' response may be the last one before the UI goes down).
   var readyAt = null;
   var readyStableMs = 3000;
-  // Track consecutive loading responses to detect stuck modules.
-  var loadingStreak = 0;
-  var maxLoadingStreak = 30;
+  // The server can still answer from before its restart, so a failure counts only once it stays.
+  var incompleteStreak = 0;
+  var maxIncompleteStreak = 30;
 
   function showError(message, modules) {
     statusEl.textContent = message;
     statusEl.classList.add('activating-status--error');
+    elapsedEl.hidden = true;
     if (spinnerEl) spinnerEl.hidden = true;
     failedEl.hidden = false;
     renderModules(modules, true);
@@ -525,26 +558,27 @@ def _activating_form(lang: str = "en") -> FT:
   }
 
   function poll() {
-    attempts++;
-    if (attempts > maxAttempts) {
-      showError(msgTimedOut, null);
-      return;
-    }
+    var elapsed = Date.now() - startedAt;
+    var seconds = Math.floor(elapsed / 1000);
+    elapsedEl.textContent = msgStillStarting.replace(
+      '{time}', Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+    elapsedEl.hidden = readyAt !== null;
+    if (elapsed > longWaitMs) failedEl.hidden = false;
     fetch('/setup/activating-status', {cache: 'no-store'})
       .then(function(r) { return r.json(); })
       .then(function(data) {
         if (data.phase === 'down') {
           downSeen = true;
           readyAt = null;
-          loadingStreak = 0;
+          incompleteStreak = 0;
           statusEl.textContent = msgRestarting;
           modulesEl.textContent = '';
           setTimeout(poll, 600);
-        } else if (data.phase === 'loading') {
+        } else if (data.phase === 'loading' || data.phase === 'incomplete') {
           downSeen = true;
           readyAt = null;
-          loadingStreak++;
-          if (loadingStreak > maxLoadingStreak) {
+          incompleteStreak = data.phase === 'incomplete' ? incompleteStreak + 1 : 0;
+          if (incompleteStreak > maxIncompleteStreak) {
             showError(msgModulesFailed, data.modules);
             return;
           }
@@ -556,7 +590,7 @@ def _activating_form(lang: str = "en") -> FT:
           renderModules(data.modules);
           setTimeout(poll, 700);
         } else if (data.phase === 'ready') {
-          loadingStreak = 0;
+          incompleteStreak = 0;
           statusEl.textContent = msgAllLoaded;
           renderModules(data.modules);
           if (!readyAt) { readyAt = Date.now(); }
@@ -573,7 +607,7 @@ def _activating_form(lang: str = "en") -> FT:
       .catch(function() {
         // Network error: either still restarting or not yet down
         readyAt = null;
-        loadingStreak = 0;
+        incompleteStreak = 0;
         if (!downSeen) {
           statusEl.textContent = msgApplying;
         } else {
@@ -586,7 +620,7 @@ def _activating_form(lang: str = "en") -> FT:
   // Give the /system/restart background task ~600ms to fire before first poll
   setTimeout(poll, 600);
 })();
-""", data_cfg=js_value({'activatingXofY': t('setup.activating_module_x_of_y', lang), 'loadingModules': t('setup.loading_modules', lang), 'allLoaded': t('setup.all_modules_loaded', lang), 'timedOut': t('setup.activating_timed_out', lang), 'restarting': t('setup.restarting_server', lang), 'applying': t('setup.applying_configuration', lang), 'modulesFailed': t('setup.modules_failed_to_start', lang),
+""", data_cfg=js_value({'activatingXofY': t('setup.activating_module_x_of_y', lang), 'loadingModules': t('setup.loading_modules', lang), 'allLoaded': t('setup.all_modules_loaded', lang), 'stillStarting': t('setup.still_starting', lang), 'restarting': t('setup.restarting_server', lang), 'applying': t('setup.applying_configuration', lang), 'modulesFailed': t('setup.modules_failed_to_start', lang),
                     'moduleStatus': {'done': t('settings.running', lang),
                                      'error': t('settings.failed', lang),
                                      'pending': t('settings.pending', lang)}})),

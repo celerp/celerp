@@ -230,14 +230,10 @@ def installed_table_prefixes(exclude: str) -> dict[str, str]:
     reinstall of the same name never collides with its own prior copy. Manifests
     are read via AST, never imported.
     """
-    from celerp.modules.loader import read_manifest
+    from celerp.modules.loader import read_manifest, split_module_dirs
 
     out: dict[str, str] = {}
-    for entry in os.environ.get("MODULE_DIR", "").split(","):
-        entry = entry.strip()
-        if not entry:
-            continue
-        base = Path(entry)
+    for base in split_module_dirs(os.environ.get("MODULE_DIR", "")):
         if not base.is_dir():
             continue
         for child in sorted(base.iterdir()):
@@ -312,10 +308,9 @@ def _loaded_tables_of(name: str) -> frozenset[str]:
     import sys
 
     from celerp.models.base import Base
-    from celerp.modules.loader import module_search_path
+    from celerp.modules.loader import module_search_path, split_module_dirs
 
-    roots = [os.path.realpath(Path(entry) / name) + os.sep
-             for entry in module_search_path().split(",") if entry]
+    roots = [os.path.realpath(entry / name) + os.sep for entry in split_module_dirs(module_search_path())]
 
     def _owned(cls) -> bool:
         try:
@@ -417,14 +412,14 @@ def _validate_company_backup(name: str, manifest: dict) -> None:
 
 
 def _module_dir() -> Path:
-    raw = os.environ.get("MODULE_DIR", "")
-    first = raw.split(",")[0].strip()
-    if not first:
+    from celerp.modules.loader import is_bundled_dir, split_module_dirs
+
+    dirs = split_module_dirs(os.environ.get("MODULE_DIR", ""))
+    if not dirs:
         raise ModuleImportError(t("module_import.no_module_dir"))
-    d = Path(first)
+    d = dirs[0]
     # A sideload must never land in a bundled dir, which holds the default
     # modules. Refuse rather than write into it.
-    from celerp.modules.loader import is_bundled_dir
     if is_bundled_dir(d):
         raise ModuleImportError(t("module_import.module_dir_read_only"))
     d.mkdir(parents=True, exist_ok=True)
@@ -455,16 +450,12 @@ def remove_module_dir(name: str) -> None:
     tree under the live module name. It waits for any install in progress
     (_one_install_at_a_time), whose checks read what is on disk.
     """
-    from celerp.modules.loader import is_first_party
+    from celerp.modules.loader import is_first_party, split_module_dirs
 
     _validate_name_chars(name)
     with _one_install_at_a_time():
         removed = False
-        for entry in os.environ.get("MODULE_DIR", "").split(","):
-            entry = entry.strip()
-            if not entry:
-                continue
-            base = Path(entry)
+        for base in split_module_dirs(os.environ.get("MODULE_DIR", "")):
             target = base / name
             if not target.is_dir() or target.resolve().parent != base.resolve():
                 continue
@@ -540,11 +531,10 @@ def installed_modules() -> InstalledModules:
 
 
 def _read_installed() -> InstalledModules:
-    from celerp.modules.loader import module_search_path, read_manifest
+    from celerp.modules.loader import module_search_path, read_manifest, split_module_dirs
 
     manifests: dict[str, dict] = {}
-    for entry in filter(None, module_search_path().split(",")):
-        base = Path(entry)
+    for base in split_module_dirs(module_search_path()):
         if not base.is_dir():
             continue
         for child in sorted(base.iterdir()):

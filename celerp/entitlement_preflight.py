@@ -13,8 +13,8 @@ data between an external and a local store:
     UNREACHABLE (3) the relay could not authoritatively answer; ask, never guess.
 
 Only a well-formed HTTP 200 body is authoritative. Every transport error,
-timeout, 5xx, 401/403, malformed body, or failed locked write maps to
-UNREACHABLE, so a rotated credential or a half-refreshed config never reads as
+timeout, 5xx, 401/403, malformed body, unreadable config.toml, or failed locked
+write maps to UNREACHABLE, so a rotated credential or a half-refreshed config never reads as
 an expiry and never diverts the running database.
 """
 
@@ -24,7 +24,7 @@ import asyncio
 import logging
 import sys
 
-from celerp.config import load_cloud_config, settings
+from celerp.config import load_cloud_config, read_config, settings
 from celerp.config_store import merge_packaged_config
 
 log = logging.getLogger(__name__)
@@ -111,6 +111,12 @@ def _valid_feature_flags(flags) -> bool:
 
 def run_preflight() -> int:
     """Refresh the entitlement and return one of RENEWED / EXPIRED / UNREACHABLE."""
+    try:
+        read_config()
+    except Exception:
+        # load_cloud_config treats an unreadable file as no settings; here that would
+        # read as an install that never associated, and switch its database.
+        return UNREACHABLE
     load_cloud_config()
     if not settings.gateway_token:
         # An install that never associated has no entitlement to confirm; there

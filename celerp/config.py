@@ -701,12 +701,10 @@ def resolve_install_order(names: list[str], module_dir: Path) -> list[str]:
     # Without these a third-party module's own depends_on is invisible, so the
     # dependency is never pre-enabled and the module silently fails to load after
     # restart (the loader skips it as "requires X, which is not enabled").
-    for _d in os.environ.get("MODULE_DIR", "").split(","):
-        _d = _d.strip()
-        if _d:
-            _p = Path(_d)
-            if _p not in _search_dirs:
-                _search_dirs.append(_p)
+    from celerp.modules.loader import split_module_dirs
+    for _d in split_module_dirs(os.environ.get("MODULE_DIR", "")):
+        if _d not in _search_dirs:
+            _search_dirs.append(_d)
 
     def _find_pkg(name: str) -> Path | None:
         for d in _search_dirs:
@@ -760,10 +758,15 @@ def pinned_modules() -> list[str] | None:
     return [n.strip() for n in pinned.split(",") if n.strip()]
 
 
+def listed_modules() -> list[str]:
+    """The config file's enabled list."""
+    return list(read_config().get("modules", {}).get("enabled") or [])
+
+
 def installation_modules() -> list[str]:
     """The modules this installation loads on its next start."""
     pinned = pinned_modules()
-    return pinned if pinned is not None else list(read_config().get("modules", {}).get("enabled") or [])
+    return pinned if pinned is not None else listed_modules()
 
 
 def replace_enabled_modules(names: list[str]) -> bool:
