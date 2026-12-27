@@ -118,6 +118,16 @@ def amount_due(state: dict) -> Decimal:
 CREDITED_DOC_TYPES = frozenset({"invoice", "credit_note"})
 
 
+def sent_unissued(state: dict) -> bool:
+    """A document sent before it was issued. Emailing an issued one also leaves it at "sent", so
+    the durable ``finalized`` flag decides; an invoice issued before that flag existed is known by
+    its real number, which a pro forma (PF) does not have yet."""
+    if state.get("status") != "sent" or state.get("finalized"):
+        return False
+    number = str(state.get("ref_id") or state.get("doc_number") or "") if state.get("doc_type") == "invoice" else ""
+    return not number or number.upper().startswith("PF")
+
+
 def credited_amount(state: dict) -> Decimal:
     """What an issued credit note settled between itself and the invoice it credits."""
     return to_decimal(state.get("credited", 0) or 0) if state.get("doc_type") in CREDITED_DOC_TYPES else Decimal(0)

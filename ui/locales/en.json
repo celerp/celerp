@@ -6326,6 +6326,7 @@
   "credit_note.original_missing": "This credit memo names {invoice} as the invoice it credits, but no document {invoice} exists in this company. Create or import that invoice here first, then the credit memo.",
   "credit_note.original_not_invoice": "This credit memo names {document}, which is not an invoice. A credit memo credits an invoice: choose the invoice it credits. To reduce what a bill owes, return the goods on the bill.",
   "credit_note.original_not_issued": "This credit memo credits invoice {invoice}, which is still a draft. Finalize the invoice first, then the credit memo.",
+  "credit_note.original_sent_not_issued": "This credit memo credits {invoice}, which was sent but not issued yet. Issue the invoice first, then the credit memo.",
   "docs.reopen_memo_only": "Only a closed memo can be reopened. {document} closed because its invoice is void and stays closed; to credit the customer, issue a new credit memo on a live invoice.",
   "docs.closed_memo_reopen_first": "This memo is closed. Reopen it first, then try again.",
   "doc_import.key_reused": "Import key {key} was already used for {record} with other contents. To change {record}, edit it; to import a different record, give it a new key.",

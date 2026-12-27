@@ -6214,6 +6214,7 @@
   "credit_note.original_missing": "Phiếu ghi có này tham chiếu hóa đơn {invoice}, nhưng công ty không có chứng từ {invoice}. Hãy tạo hoặc nhập hóa đơn đó trước, rồi mới tạo phiếu ghi có.",
   "credit_note.original_not_invoice": "Phiếu ghi có này tham chiếu {document}, không phải hóa đơn bán hàng. Phiếu ghi có phải ghi có cho hóa đơn bán hàng: hãy chọn đúng hóa đơn. Để giảm số tiền phải trả trên hóa đơn nhà cung cấp, hãy trả lại hàng theo hóa đơn đó.",
   "credit_note.original_not_issued": "Phiếu ghi có này ghi có cho hóa đơn {invoice} còn ở dạng nháp. Hoàn tất hóa đơn trước, rồi mới hoàn tất phiếu ghi có.",
+  "credit_note.original_sent_not_issued": "Phiếu ghi có này ghi có cho {invoice} đã gửi nhưng chưa phát hành. Phát hành hóa đơn trước, rồi mới phát hành phiếu ghi có.",
   "docs.reopen_memo_only": "Chỉ có thể mở lại phiếu ghi có đã đóng. {document} đóng vì hóa đơn của nó đã bị hủy và sẽ tiếp tục đóng; để ghi có cho khách hàng, hãy phát hành phiếu ghi có mới trên hóa đơn còn hiệu lực.",
   "docs.closed_memo_reopen_first": "Bản ghi nhớ này đã đóng. Hãy mở lại trước, rồi thử lại.",
   "doc_import.key_reused": "Khóa nhập {key} đã được dùng cho {record} với nội dung khác. Để thay đổi {record}, hãy chỉnh sửa nó; để nhập một bản ghi khác, hãy dùng khóa mới.",

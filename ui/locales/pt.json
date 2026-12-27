@@ -6214,6 +6214,7 @@
   "credit_note.original_missing": "Esta nota de crédito indica que credita a fatura {invoice}, mas não existe documento {invoice} nesta empresa. Crie ou importe essa fatura primeiro e depois a nota de crédito.",
   "credit_note.original_not_invoice": "Esta nota de crédito faz referência a {document}, que não é uma fatura de venda. Uma nota de crédito credita uma fatura de venda: escolha a fatura correta. Para reduzir o valor devido de uma fatura de fornecedor, devolva os produtos dessa fatura.",
   "credit_note.original_not_issued": "Esta nota de crédito credita a fatura {invoice}, que ainda é um rascunho. Finalize a fatura primeiro e depois a nota de crédito.",
+  "credit_note.original_sent_not_issued": "Esta nota de crédito credita {invoice}, que foi enviada mas ainda não foi emitida. Emita a fatura primeiro e depois a nota de crédito.",
   "docs.reopen_memo_only": "Somente uma nota de crédito encerrada pode ser reaberta. {document} foi encerrada porque sua fatura foi cancelada e continuará encerrada; para creditar o cliente, emita uma nova nota de crédito para uma fatura válida.",
   "docs.closed_memo_reopen_first": "Este memo está fechado. Reabra-o primeiro e tente novamente.",
   "doc_import.key_reused": "A chave de importação {key} já foi usada para {record} com outro conteúdo. Para alterar {record}, edite-o; para importar outro registro, dê a ele uma nova chave.",

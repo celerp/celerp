@@ -6214,6 +6214,7 @@
   "credit_note.original_missing": "Questa nota di credito fa riferimento alla fattura {invoice}, ma nell'azienda non esiste alcun documento {invoice}. Crea o importa prima quella fattura, poi la nota di credito.",
   "credit_note.original_not_invoice": "Questa nota di credito indica {document}, che non è una fattura di vendita. Una nota di credito rettifica una fattura di vendita: scegli la fattura corretta. Per ridurre quanto dovuto su una fattura fornitore, restituisci i prodotti indicati in fattura.",
   "credit_note.original_not_issued": "Questa nota di credito si riferisce alla fattura {invoice}, ancora in bozza. Finalizza prima la fattura, poi la nota di credito.",
+  "credit_note.original_sent_not_issued": "Questa nota di credito si riferisce a {invoice}, inviata ma non ancora emessa. Emetti prima la fattura, poi la nota di credito.",
   "docs.reopen_memo_only": "Si può riaprire solo una nota di credito chiusa. {document} è stata chiusa perché la fattura è annullata e resterà chiusa; per accreditare il cliente, emetti una nuova nota di credito su una fattura valida.",
   "docs.closed_memo_reopen_first": "Questo memo è chiuso. Riaprilo prima, poi riprova.",
   "doc_import.key_reused": "La chiave di importazione {key} è già stata usata per {record} con un contenuto diverso. Per modificare {record}, modificalo; per importare un altro record, assegnagli una nuova chiave.",

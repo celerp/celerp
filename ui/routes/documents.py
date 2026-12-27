@@ -45,7 +45,7 @@ from celerp.services.payments import STRIPE
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
 from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
-from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance
+from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance, sent_unissued
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES
 from celerp.services.money import (currency_dp, document_line_amount, money_text, money_total, own_currency, rate_dp, round_money,
                                    round_rate, to_decimal, to_float)
@@ -4009,7 +4009,10 @@ def setup_routes(app):
             elif action == "create-credit-note":
                 # Fetch source invoice and pre-populate CN with its line items (negated quantities)
                 # and its taxes: one it cannot carry is refused by name, never left off the note.
-                # Each line names the invoice line it credits (_NOT_CREDITED_LINE_KEYS).
+                # Each line names the invoice line it credits (_NOT_CREDITED_LINE_KEYS), and what
+                # else the invoice's total is worked out from comes with them. An invoice that says
+                # nothing of its shipping taxes or tax-inclusive prices has neither.
+                from celerp_docs.doc_money import CONVERSION_KEYS
                 source = await api.get_doc(token, entity_id)
                 if (named := uncomputable_tax(source)) is not None:
                     return _action_error(unreadable_tax_refusal(named, source).detail)
@@ -4019,9 +4022,10 @@ def setup_routes(app):
                     "original_doc_id": entity_id,
                     "contact_id": source.get("contact_id"),
                     "line_items": line_items,
-                    "doc_taxes": source.get("doc_taxes") or [],
+                    "shipping_taxes": [],
+                    "prices_include_tax": False,
+                    **{k: source[k] for k in CONVERSION_KEYS if source.get(k) is not None},
                     "subtotal": source.get("subtotal") or 0,
-                    "tax": source.get("tax") or 0,
                     "total": source.get("total") or 0,
                 }
                 result = await api.create_doc(token, cn_payload)
@@ -8291,7 +8295,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     _credit = {"invoice": ("create-credit-note", "btn.create_credit_note", "documents.tip_create_credit_note"),
                "bill": ("create-supplier-credit-note", "btn.create_supplier_credit_note",
                         "documents.tip_create_supplier_credit_note")}.get(doc_type)
-    if _credit and status not in ("draft", "void"):
+    if _credit and status not in ("draft", "void") and not (doc_type == "invoice" and sent_unissued(doc)):
         action_btns_left.append(
             Button(t(_credit[1]), hx_post=f"/docs/{entity_id}/action/{_credit[0]}", hx_swap="none",
                    cls="btn btn--secondary btn--sm", title=t(_credit[2])))
@@ -8422,21 +8426,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         action_btns_left.append(Button(t("btn.duplicate"), **_on_lines(f"/lists/{entity_id}/action/duplicate"),
                                        cls="btn btn--secondary",
                                        title=t("documents.tip_duplicate_list")))
-    # The Issue button shows only for an un-issued document. "sent" is
-    # ambiguous: a draft can be marked-sent (still un-issued) OR a finalized doc
-    # can be emailed, which overwrites its status to "sent". Distinguish via the
-    # durable `finalized` flag, with a fallback for invoices finalized before
-    # that flag existed (a real, non-proforma number). A "draft" is never
-    # issued - including a reverted invoice that keeps its INV number.
-    _inv_ref = str(doc.get("ref_id") or doc.get("doc_number") or "") if doc_type == "invoice" else ""
-    _sent_but_unissued = (
-        status == "sent"
-        and not doc.get("finalized")
-        and not (_inv_ref and not _inv_ref.upper().startswith("PF"))
-    )
+    # The Issue button shows only for an un-issued document: a draft (including a reverted
+    # invoice that keeps its INV number) or one sent before it was issued.
     _received_po = (doc_type == "purchase_order" and not doc.get("finalized")
                     and status in _GOODS_STATUSES)
-    if not is_list and (status == "draft" or _sent_but_unissued or _received_po):
+    if not is_list and (status == "draft" or sent_unissued(doc) or _received_po):
         _finalize_labels = {
             "invoice": t("documents.finalize_label_invoice"),
             "purchase_order": t("documents.finalize_label_purchase_order"),

@@ -6214,6 +6214,7 @@
   "credit_note.original_missing": "Cet avoir indique créditer la facture {invoice}, mais aucun document {invoice} n'existe dans cette entreprise. Créez ou importez d'abord cette facture, puis l'avoir.",
   "credit_note.original_not_invoice": "Cet avoir mentionne {document}, qui n'est pas une facture client. Un avoir crédite une facture client : choisissez la facture concernée. Pour réduire le montant dû d'une facture fournisseur, retournez les articles de cette facture.",
   "credit_note.original_not_issued": "Cet avoir crédite la facture {invoice}, encore à l'état de brouillon. Finalisez d'abord la facture, puis l'avoir.",
+  "credit_note.original_sent_not_issued": "Cet avoir crédite {invoice}, envoyée mais pas encore émise. Émettez d'abord la facture, puis l'avoir.",
   "docs.reopen_memo_only": "Seul un avoir clôturé peut être rouvert. {document} a été clôturé car sa facture est annulée et doit le rester ; pour créditer le client, émettez un nouvel avoir sur une facture valide.",
   "docs.closed_memo_reopen_first": "Ce mémo est clôturé. Rouvrez-le d'abord, puis réessayez.",
   "doc_import.key_reused": "La clé d'import {key} a déjà servi pour {record} avec un autre contenu. Pour modifier {record}, éditez-le ; pour importer un autre enregistrement, donnez-lui une nouvelle clé.",
