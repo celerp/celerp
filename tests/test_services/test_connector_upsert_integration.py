@@ -323,20 +323,36 @@ async def test_a_discount_removed_in_quickbooks_is_removed_here(use_test_session
     assert money_from_lines({**st, "tax": 0}, "USD")["total"] == 90.0
 
 
+async def _customer_known_there(session, cid, service: str, external_id: str) -> str:
+    """A customer the service's contact sync brought in, as a document here names it."""
+    from celerp_contacts import services as contacts
+
+    record = ({"Id": external_id, "DisplayName": "Acme"} if service == "quickbooks"
+              else {"ContactID": external_id, "Name": "Acme"})
+    await getattr(contacts, f"upsert_contact_from_{service}")(str(cid), record)
+    return await session.scalar(text(
+        "SELECT entity_id FROM projections WHERE company_id = :c AND entity_type = 'contact' "
+        f"AND state->'attributes'->>'{service}_id' = :x"), {"c": cid, "x": external_id})
+
+
 async def _held_back(session, name: str, **changes) -> str:
     """A company with INV-9 issued here to Acme, 100 and 20 of tax, which no sync sends."""
+    cid = str(await _seed_company(session, name))
+    await _native_invoice(session, cid, **changes)
+    return cid
+
+
+async def _native_invoice(session, cid: str, **changes) -> None:
     from celerp.events.engine import emit_event
 
-    cid = await _seed_company(session, name)
     await emit_event(
-        session, company_id=cid, entity_id="doc:native-9", entity_type="doc", event_type="doc.created",
+        session, company_id=uuid.UUID(cid), entity_id="doc:native-9", entity_type="doc", event_type="doc.created",
         data={"doc_type": "invoice", "ref_id": "INV-9", "status": "open", "currency": "USD", "contact_name": "Acme",
               "subtotal": 100.0, "tax": 20.0, "total": 120.0, "amount_outstanding": 120.0,
               "line_items": [{"name": "Goods", "quantity": 1, "unit_price": 100.0, "line_total": 100.0}], **changes},
         actor_id=None, location_id=None, source="api", idempotency_key="native-9", metadata_={},
     )
     await session.commit()
-    return str(cid)
 
 
 def _entered_there(service: str, *, net=100.0, customer="Acme", currency="USD", **changes) -> dict:
@@ -446,6 +462,46 @@ async def test_an_invoice_voided_there_is_not_taken_for_the_unsent_one(use_test_
     result = await _pull(monkeypatch, cid, service, voided)
     assert result.errors is None and "twice" not in str(result.attention)
     assert not (await _invoices(session, cid))["doc:native-9"].get(f"{service}_invoice_id")
+
+
+@pytest.mark.asyncio
+async def test_an_invoice_made_here_is_sent_to_the_customer_known_there(use_test_session):
+    """Xero takes a customer by id or by name, QuickBooks only by id, so an invoice QuickBooks
+    cannot place waits for a person, who enters it there and has the two linked."""
+    from celerp.connectors.upsert import push_hold
+    from celerp.connectors.xero import _invoice_request
+    from celerp_docs.doc_service import invoice_for_push, list_unsynced_invoices
+
+    session = use_test_session
+    for service in ("quickbooks", "xero"):
+        cid = str(await _seed_company(session, f"Known{service}"))
+        contact_id = await _customer_known_there(session, uuid.UUID(cid), service, "42")
+        await _native_invoice(session, cid, tax=0.0, total=100.0, contact_id=contact_id)
+        [listed], one = await list_unsynced_invoices(cid, service), await invoice_for_push(cid, "doc:native-9", service)
+        assert listed["customer_external_id"] == one["customer_external_id"] == "42"
+        assert push_hold(listed, service) is None
+    assert _invoice_request(one)["Invoices"][0]["Contact"] == {"ContactID": "42"}
+
+    cid = str(await _seed_company(session, "Unknown"))
+    await _native_invoice(session, cid, tax=0.0, total=100.0)
+    [listed] = await list_unsynced_invoices(cid, "xero")
+    assert push_hold(listed, "Xero") is None
+    assert _invoice_request(listed)["Invoices"][0]["Contact"] == {"Name": "Acme"}
+    [listed] = await list_unsynced_invoices(cid, "quickbooks")
+    assert "customer is not linked" in push_hold(listed, "QuickBooks")
+    assert "customer is not linked" in push_hold({**listed, "customer_name": ""}, "Xero")
+
+
+@pytest.mark.asyncio
+async def test_an_invoice_held_for_its_customer_is_linked_once_entered_there(use_test_session, monkeypatch):
+    session = use_test_session
+    cid = str(await _seed_company(session, "HeldForCustomer"))
+    await _native_invoice(session, cid, tax=0.0, total=100.0)
+    invoice = _entered_there("quickbooks", TotalAmt=100.0, Balance=100.0, TxnTaxDetail={"TotalTax": 0})
+    result = await _pull(monkeypatch, cid, "quickbooks", invoice)
+    assert (result.errors, result.attention) == (None, [])
+    docs = await _invoices(session, cid)
+    assert list(docs) == ["doc:native-9"] and docs["doc:native-9"]["quickbooks_invoice_id"] == "31"
 
 
 def _voided_there(service: str) -> dict:
@@ -915,6 +971,7 @@ async def test_invoice_push_writeback_prevents_duplicate(use_test_session, monke
         session, company_id=cid, entity_id="doc:native-1", entity_type="doc",
         event_type="doc.created",
         data={"doc_type": "invoice", "ref_id": "INV-100", "status": "open", "total": 45.0,
+              "contact_id": await _customer_known_there(session, cid, "quickbooks", "42"),
               "line_items": [{"description": "X", "quantity": 4, "unit_price": 12.5, "discount_pct": 10,
                               "line_total": 45.0}]},
         actor_id=None, location_id=None, source="api", idempotency_key="native-1", metadata_={},
@@ -941,6 +998,7 @@ async def test_invoice_push_writeback_prevents_duplicate(use_test_session, monke
     connector = QuickBooksConnector()
     first = await connector.sync_invoices_out(ctx)
     assert first.created == 1 and not first.errors
+    assert client.post.await_args.kwargs["json"]["CustomerRef"] == {"value": "42"}
     # QuickBooks holds no line discount and refuses an Amount other than Qty x UnitPrice.
     [line] = client.post.await_args.kwargs["json"]["Line"]
     assert (line["Amount"], line["SalesItemLineDetail"]) == (

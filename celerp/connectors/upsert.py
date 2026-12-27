@@ -338,7 +338,8 @@ def push_lines(inv: dict) -> list[dict]:
 
 def push_hold(inv: dict, service: str) -> str | None:
     """Why an invoice cannot be sent to ``service`` at its own total, or None. Its tax needs a tax
-    code of ``service``, which Celerp does not hold and never guesses."""
+    code of ``service``, which Celerp does not hold and never guesses. QuickBooks takes a customer
+    only by its id there; Xero takes a name too, and finds or adds the contact of that name."""
     from celerp.services.money import CURRENCY, document_line_amount, money_text, money_total, to_decimal
     from ui.i18n import t
 
@@ -350,8 +351,12 @@ def push_hold(inv: dict, service: str) -> str | None:
         -to_decimal(inv.get("discount") or 0),
     ]), currency)
     total = charged if inv.get("total") is None else money_text(inv["total"], currency)
-    return None if charged == total else t(
-        "connectors.attention_push_total", service=service, sum=f"{currency} {charged}", total=f"{currency} {total}")
+    if charged != total:
+        return t("connectors.attention_push_total", service=service, sum=f"{currency} {charged}",
+                 total=f"{currency} {total}")
+    if inv.get("customer_external_id") or (service.casefold() == "xero" and inv.get("customer_name")):
+        return None
+    return t("connectors.attention_push_customer", service=service)
 
 
 def push_attention(inv: dict, reason: str) -> dict:

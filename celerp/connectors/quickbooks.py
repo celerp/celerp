@@ -438,7 +438,7 @@ class QuickBooksConnector(ConnectorBase):
                         line_items.append({"DetailType": "DiscountLineDetail", "Amount": inv["discount"],
                                            "DiscountLineDetail": {"PercentBased": False}})
                     payload = {
-                        "CustomerRef": {"value": inv.get("customer_external_id") or inv.get("customer_name", "")},
+                        "CustomerRef": {"value": inv["customer_external_id"]},
                         "CurrencyRef": {"value": currency},
                         # A US company takes no such field; its lines say NON instead.
                         **({} if us else {"GlobalTaxCalculation": "NotApplicable"}),

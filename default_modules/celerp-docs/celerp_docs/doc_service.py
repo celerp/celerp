@@ -330,14 +330,24 @@ def _unlinked(state: dict, platform: str) -> bool:
     return not any(state.get(m) for m in (*_imported_invoice_markers(), f"{platform}_invoice_id"))
 
 
-def _invoice_for_push(entity_id: str, state: dict, books: str) -> dict:
+async def _invoice_for_push(session, row, books: str, platform: str) -> dict:
     """An invoice as the outbound pushes read it. ``issued``: it is owed, so it may be sent;
-    a draft or a void one never is. One that names no currency is in the ``books``' own."""
+    a draft or a void one never is. One that names no currency is in the ``books``' own. Its
+    customer is its contact here, by the id ``platform`` knows it by (None when it knows none)
+    and by ``customer_names``, every name it goes by, the invoice's own first."""
+    from celerp.models.projections import Projection
+
+    state = row.state or {}
+    contact = await session.get(Projection, (row.company_id, state.get("contact_id") or ""))
+    party = (contact.state or {}) if contact is not None else {}
+    names = [str(n) for n in (
+        state.get("contact_name"), party.get("name"), party.get("company_name"),
+        state.get("contact_company_name"), state.get("customer_name")) if n]
     currency = state.get(CURRENCY) or books
     lines = state.get("line_items") or []
     subtotal = money_total(document_line_amount(line, currency) or 0 for line in lines)
     return {
-        "entity_id": entity_id,
+        "entity_id": row.entity_id,
         "ref_id": state.get("ref_id") or state.get("doc_number"),
         "line_items": lines,
         "discount": to_float(document_discount_amount(state, subtotal, currency) or 0),
@@ -345,8 +355,10 @@ def _invoice_for_push(entity_id: str, state: dict, books: str) -> dict:
         "tax": to_float(doc_tax(state)),
         "total": state.get("total"),
         CURRENCY: currency,
-        "customer_name": state.get("customer_name"),
-        "customer_external_id": state.get("customer_external_id"),
+        "customer_name": next(iter(names), ""),
+        "customer_names": {_plain(n) for n in names},
+        "customer_external_id": (party.get("attributes") or {}).get(f"{platform}_id")
+        or state.get("customer_external_id"),
         "issued": (state.get("status") or "draft") not in UNISSUED_STATUSES,
     }
 
@@ -376,13 +388,13 @@ async def list_unsynced_invoices(company_id: str, platform: str) -> list[dict]:
                 Projection.state["doc_type"].as_string() == "invoice",
             )
         )).scalars().all()
-    return [
-        push
-        for r in rows
-        if _unlinked(st := r.state or {}, platform)
-        and not (platform in {"quickbooks", "xero", "celerp"} and st.get("accounting_sync_excluded"))
-        and (push := _invoice_for_push(r.entity_id, st, books))["issued"]
-    ]
+        return [
+            push
+            for r in rows
+            if _unlinked(st := r.state or {}, platform)
+            and not (platform in {"quickbooks", "xero", "celerp"} and st.get("accounting_sync_excluded"))
+            and (push := await _invoice_for_push(session, r, books, platform))["issued"]
+        ]
 
 
 async def invoice_for_push(company_id: str, entity_id: str, platform: str) -> dict | None:
@@ -398,13 +410,14 @@ async def invoice_for_push(company_id: str, entity_id: str, platform: str) -> di
     async with SessionLocal() as session:
         books = books_currency((await session.get(Company, cid)).settings or {})
         row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
-    state = (row.state or {}) if row is not None else {}
-    if state.get("doc_type") != "invoice":
-        return None
-    if platform in {"quickbooks", "xero", "celerp"} and state.get("accounting_sync_excluded"):
-        return None
+        state = (row.state or {}) if row is not None else {}
+        if state.get("doc_type") != "invoice":
+            return None
+        if platform in {"quickbooks", "xero", "celerp"} and state.get("accounting_sync_excluded"):
+            return None
+        invoice = await _invoice_for_push(session, row, books, platform)
     return {
-        **_invoice_for_push(row.entity_id, state, books),
+        **invoice,
         "pushed_id": state.get(f"{platform}_invoice_id"),
         "imported": any(state.get(m) for m in _imported_invoice_markers()),
     }
@@ -1537,8 +1550,8 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
 
 async def _held_invoice(session, company_id: str, data: dict, platform: str) -> dict | None:
     """The invoice made here under the number of ``platform``'s invoice ``data`` that was held back
-    from ``platform`` for a person to enter there (push_hold), as the pushes read it, with the
-    ``customer_names`` it goes by. None when no such invoice is here."""
+    from ``platform`` for a person to enter there (push_hold), as the pushes read it. None
+    when no such invoice is here."""
     import uuid
 
     from sqlalchemy import literal, select
@@ -1554,18 +1567,9 @@ async def _held_invoice(session, company_id: str, data: dict, platform: str) -> 
         NUMBER_SHOWN == canonical_number(literal(strip_number(data["ref_id"])))))).scalars().all()
     books = books_currency((await session.get(Company, cid)).settings or {})
     for row in rows:
-        state = row.state or {}
-        held = _invoice_for_push(row.entity_id, state, books)
-        if not (held["issued"] and _unlinked(state, platform) and push_hold(held, platform)):
-            continue
-        contact = await session.get(Projection, (cid, state.get("contact_id") or ""))
-        party = (contact.state or {}) if contact is not None else {}
-        names = [str(n) for n in (
-            state.get("contact_name"), party.get("name"), party.get("company_name"),
-            state.get("contact_company_name"), held["customer_name"]) if n]
-        return {**held, "customer_name": next(iter(names), ""), "customer_names": {_plain(n) for n in names},
-                "customer_external_id": (party.get("attributes") or {}).get(f"{platform}_id")
-                or held["customer_external_id"]}
+        held = await _invoice_for_push(session, row, books, platform)
+        if held["issued"] and _unlinked(row.state or {}, platform) and push_hold(held, platform):
+            return held
     return None
 
 

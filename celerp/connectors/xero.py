@@ -98,7 +98,8 @@ def _invoice_request(inv: dict) -> dict:
         "Invoices": [{
             "Type": "ACCREC",
             "InvoiceNumber": inv["ref_id"],
-            "Contact": {"ContactID": inv.get("customer_external_id") or inv.get("customer_name", "")},
+            "Contact": {"ContactID": contact} if (contact := inv.get("customer_external_id")) else {
+                "Name": inv["customer_name"]},
             "CurrencyCode": currency,
             "LineAmountTypes": "NoTax",
             "LineItems": [item(line) for line in lines],
@@ -136,7 +137,7 @@ def _is_sent_invoice(remote: dict, sent: dict) -> bool:
         return (
             remote.get("Type") == sent["Type"]
             and remote.get("InvoiceNumber") == sent["InvoiceNumber"]
-            and (remote.get("Contact") or {}).get("ContactID") == sent["Contact"]["ContactID"]
+            and all((remote.get("Contact") or {}).get(key) == value for key, value in sent["Contact"].items())
             and all(remote.get(field) == sent[field] for field in ("CurrencyCode", "LineAmountTypes") if field in sent)
             and _line_signatures(remote) == _line_signatures(sent)
         )
@@ -520,8 +521,11 @@ class XeroConnector(ConnectorBase):
 
         async def settle(remote_id: str) -> SyncResult:
             await _upsert.mark_doc_pushed(ctx.company_id, operation.identity, "xero", remote_id)
-            # Compared on what the request stated, so one saved before a field was sent still agrees.
+            # Compared on what the request stated, so one saved before a field was sent still agrees,
+            # as does one sent by its customer's name before the contact's id in Xero was known.
             [sent], [now] = state["request"]["Invoices"], _invoice_request(doc)["Invoices"]
+            if sent["Contact"].keys() != now["Contact"].keys():
+                now["Contact"] = sent["Contact"]
             if not doc["issued"] or _upsert.push_hold(doc, self.display_name) or any(now[field] != value for field, value in sent.items()):
                 raise OutboundNeedsReconciliation(
                     f"Xero has invoice {number} as Celerp first sent it, and it has "

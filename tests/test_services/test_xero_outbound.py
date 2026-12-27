@@ -432,6 +432,20 @@ async def test_write_back_failure_links_on_retry_without_resending(relay, compan
 
 
 @pytest.mark.asyncio
+async def test_an_invoice_sent_by_customer_name_links_once_the_id_is_known(relay, company):
+    await _edit_doc(company, customer_external_id=None, contact_name="Acme")
+    with _Xero(put=[_created()]) as xero:
+        with patch("celerp.connectors.upsert.mark_doc_pushed",
+                   new=AsyncMock(side_effect=RuntimeError("write-back failed"))):
+            assert (await _sync(company)).errors
+        assert xero.put_bodies()[0]["Contact"] == {"Name": "Acme"}
+        await _edit_doc(company, customer_external_id=CONTACT)
+        second = await _sync(company)
+    assert second.created == 1 and second.errors is None and len(xero.puts) == 1
+    assert (await _doc(company))["xero_invoice_id"] == "xero-1"
+
+
+@pytest.mark.asyncio
 async def test_lost_response_links_by_lookup_after_key_window(relay, company):
     with _Xero(put=[LOST], get=[httpx.Response(200, json={"Invoices": [_remote()]})]) as xero:
         await _sync(company)
