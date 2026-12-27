@@ -11,6 +11,7 @@ Each delivery is acknowledged once handled.
 These run on the real database, through the app's own sessions."""
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 
@@ -563,8 +564,6 @@ async def test_an_erasure_of_a_customer_no_company_holds_yet_keeps_a_later_impor
 async def test_erasure_during_import_keeps_customer_out(store_owner, real_engine, monkeypatch):
     """The erasure arrives while the import is writing the customer and has not committed:
     whichever finishes first, nothing of the customer is left."""
-    import asyncio
-
     from celerp.connectors.upsert import upsert_contact_from_shopify
     from celerp.events import engine as events
 
@@ -806,13 +805,18 @@ async def test_a_system_recovery_to_before_an_erasure_erases_the_customer_again(
 
     _import_internals(monkeypatch, tmp_path)
 
-    async def _back_to_before(dump_path, url):
+    async def _write_back():
         # The backup's database: the company's records and the runtime state as they were.
         async with real_engine.begin() as conn:
             await conn.execute(sa.update(SystemRuntimeState).values(value=state or {}))
             for t in tables:
                 await conn.execute(sa.delete(t).where(t.company_id == cid))
                 await conn.execute(sa.insert(t.__table__), earlier[t])
+
+    async def _back_to_before(dump_path, url):
+        # In a task of its own: the restore script writes from its own process, so the lock
+        # graph must not charge these rows to the recovery that waits for it.
+        await asyncio.create_task(_write_back())
 
     monkeypatch.setattr(backup_import, "_run_restore_script", _back_to_before)
     result = await backup_import.run_recovery(_archive(tmp_path / "whole.celerp-backup"))

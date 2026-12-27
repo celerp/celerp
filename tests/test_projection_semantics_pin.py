@@ -409,7 +409,7 @@ PINNED = {
     "default_modules/celerp-contacts/celerp_contacts/migration_sink.py": "b16e585945c54bb9",
     "default_modules/celerp-contacts/celerp_contacts/projections.py": "f5eaefb4477a953d",
     "default_modules/celerp-contacts/celerp_contacts/references.py": "86764359cbe02ccb",
-    "default_modules/celerp-contacts/celerp_contacts/services.py": "9beceea6688e97ba",
+    "default_modules/celerp-contacts/celerp_contacts/services.py": "3452401da72cbe95",
     "default_modules/celerp-docs/celerp_docs/__init__.py": "5c04595997820c90",
     "default_modules/celerp-docs/celerp_docs/consignment_buy.py": "fd964bb7c8febc68",
     "default_modules/celerp-docs/celerp_docs/doc_constants.py": "d8c2c0f47dd87716",

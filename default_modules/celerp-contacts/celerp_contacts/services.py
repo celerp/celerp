@@ -351,8 +351,9 @@ async def _scrub_history(session, company_id, entity_id: str, erased, anonymized
     keyed as erased, and the same content imported again is written. A contact's events hold
     no money, so the books are as they were."""
     from celerp.models.ledger import LedgerEntry
+    cid = uuid.UUID(str(company_id))
     rows = (await session.execute(select(LedgerEntry.id, LedgerEntry.data).where(
-        LedgerEntry.company_id == uuid.UUID(str(company_id)), LedgerEntry.entity_id == entity_id))).all()
+        LedgerEntry.company_id == cid, LedgerEntry.entity_id == entity_id))).all()
     for row_id, data in rows:
         data = data or {}
         scrubbed = _scrubbed(data, erased, anonymized)
@@ -362,7 +363,8 @@ async def _scrub_history(session, company_id, entity_id: str, erased, anonymized
                         for k, v in change.items()} if isinstance(change, dict) else change
                 for field, change in data["fields_changed"].items()}
         if scrubbed != data:
-            await session.execute(update(LedgerEntry).where(LedgerEntry.id == row_id).values(
+            await session.execute(update(LedgerEntry).where(
+                LedgerEntry.company_id == cid, LedgerEntry.id == row_id).values(
                 data=scrubbed, idempotency_key=f"shopify-erased:{row_id}"))
 
 
