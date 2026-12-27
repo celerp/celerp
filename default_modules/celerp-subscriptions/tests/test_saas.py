@@ -379,6 +379,31 @@ async def test_an_earlier_seat_change_stops_at_a_later_change_of_the_same_line(o
     assert [lines_on(state, date(2026, 4, d))[0]["quantity"] for d in (10, 11, 20, 21)] == [3, 2, 2, 5]
 
 
+@pytest.mark.parametrize("recorded, april, may", [(True, 100.0, 150.0), (False, 70.0, 60.0)])
+async def test_correcting_an_earlier_seat_change_keeps_a_later_one_of_the_same_quantity(
+        owner_ui, session, monkeypatch, recorded, april, may):
+    """5 seats at 30 from 21 April were entered on their own, so they stay 5 when 5 seats from
+    11 April are corrected to 2. A change stored without the lines it set (recorded False) is
+    known only by its quantity, and follows the correction."""
+    from celerp_subscriptions import billing
+    api = owner_ui.api
+    freeze_day(monkeypatch, "2026-04-01")
+    eid = await agreement(api, {}, start="2026-04-01", billing_timing="arrears",
+                          line_items=[dict(SEATS, unit_price=30.0, line_total=90.0)])
+    line = await _line_id(api, eid)
+    for effective, seats in (("2026-04-21", 5), ("2026-04-11", 5)):
+        assert (await _amend(api, eid, effective, {line: seats})).status_code == 200
+    if not recorded:
+        read = billing.amendments_of
+        monkeypatch.setattr(billing, "amendments_of", lambda state, **kw: [
+            {k: v for k, v in a.items() if k != "lines_set"} for a in read(state, **kw)])
+    assert (await _amend(api, eid, "2026-04-11", {line: 2})).status_code == 200
+    for today, total in (("2026-05-01", april), ("2026-06-01", may)):
+        freeze_day(monkeypatch, today)
+        assert (await generate_due(api, {}, eid)).status_code == 200
+        assert (await billed_docs(session, eid))[-1]["total"] == total
+
+
 async def test_invoice_snapshot_unchanged_after_amendment(owner_ui, session, monkeypatch):
     """An issued invoice never changes: an amendment from a later period leaves the March invoice
     exactly as it was, and one inside March leaves its lines and totals as issued (only the

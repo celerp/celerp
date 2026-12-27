@@ -991,8 +991,11 @@ async def amend(session: AsyncSession, company_id, tid: str, *, effective: date,
     day = effective.isoformat()
     result = {"effective": day, "credit_note_id": None, "invoice_id": None}
     amendments, invoices = amendments_of(state), []
+    was = {li.get("line_id"): li.get("quantity") for li in current}
+    asked = sorted(line for line, q in quantities.items() if q != was[line])
     for start, before, after in [(effective, current, new), *_carried(state, effective, current, new, currency)]:
         entry = {"effective": start.isoformat(), "line_items": after, "at": now_stamp(),
+                 "lines_set": asked if start == effective else [],
                  "by": str(actor.id) if actor.id else None}
         if billed is not None and start <= schedule.service_end(billed):
             settled = await settle_amendment(session, company, tid, state, schedule, billed, start, before, after,
@@ -1013,7 +1016,8 @@ def _carried(state: dict, effective: date, current: list[dict], new: list[dict],
              currency: str) -> list[tuple[date, list[dict], list[dict]]]:
     """The later amendments a change from ``current`` to ``new`` on ``effective`` reaches: each
     one's day, its lines and its lines with the change carried in. A line carries its new
-    quantity up to the first later amendment that changed that line itself."""
+    quantity up to the first later amendment that changed that line itself: one that records it
+    in ``lines_set`` or, stored without that, holds another quantity for it."""
     def quantities(lines: list[dict]) -> dict:
         return {li.get("line_id"): li.get("quantity") for li in lines}
 
@@ -1024,7 +1028,9 @@ def _carried(state: dict, effective: date, current: list[dict], new: list[dict],
                        if str(a.get("effective")) > effective.isoformat() and not a.get("ends")}):
         lines = lines_on(state, day)
         now = quantities(lines)
-        carried = {line: q for line, q in carried.items() if line in now and now[line] == was.get(line)}
+        own = {line for a in amendments_of(state) if str(a["effective"]) == day.isoformat() for line in a.get("lines_set") or ()}
+        carried = {line: q for line, q in carried.items()
+                   if line in now and line not in own and now[line] == was.get(line)}
         if not carried:
             break
         out.append((day, lines, amended_lines(lines, carried, currency)))
