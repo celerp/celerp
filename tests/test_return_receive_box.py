@@ -72,6 +72,10 @@ async def test_the_receive_box_offers_each_line_at_what_is_left_and_asks_inline(
     assert 'name="items[0][quantity]"' in html and 'value="2"' in html
     assert 'name="items[1][sku]"' in html and "/docs/return-product-options" in html  # another product
     assert "hx-confirm=\"Receive" not in html and "Receive more goods" in html
+    assert "Returned goods" in html and 'aria-label="Quantity"' in html
+    everything = to_xml(documents._render_receive_return_section(
+        {**doc, "return_received_items": [{"sku": "A", "name": "Widget", "quantity": 3}]}))
+    assert "Receive more goods" not in everything and "<summary>Another product that came back" in everything
     asked = to_xml(documents._render_receive_return_section(
         doc, [{**rows[0], "quantity": "5"}], value_for=frozenset({"A"}),
         notice={"message": "x", "message_key": "documents.err_return_value_needed", "params": {"sku": "A", "quantity": "5"}}))

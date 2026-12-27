@@ -11,6 +11,7 @@ from fasthtml.common import *
 from ui.i18n import t, t_or, field_label
 from ui.components.encode import call, EVENT, html_response, js_value, safe_url, THIS
 from ui.components.icons import icon
+from celerp.services.doc_balance import credit_memo_status
 from celerp.services.field_schema import MIXED_VALUE
 from celerp.services.units import plain_number
 # Canonical definitions live with the shared document renderer; re-exported
@@ -97,14 +98,15 @@ _DEFAULT_COL_WIDTHS: dict[str, int] = {  # px
 _DOC_STATUS_SHOWN_AS = {("invoice", "final"): "awaiting_payment", ("invoice", "draft"): "pro_forma"}
 
 
-def doc_status_shown(doc_type: str | None, status: str | None) -> str:
+def doc_status_shown(doc: dict) -> str:
     """The status a document reads as on screen (badge label and colour)."""
-    return _DOC_STATUS_SHOWN_AS.get((doc_type or "", status or ""), status or "")
+    status = credit_memo_status(doc)
+    return _DOC_STATUS_SHOWN_AS.get((doc.get("doc_type") or "", status), status)
 
 
-def doc_status_badge(doc_type: str | None, status: str | None) -> str | FT:
+def doc_status_badge(doc: dict) -> str | FT:
     """A document's status badge, in the user's language."""
-    return format_value(doc_status_shown(doc_type, status), "badge", domain="doc_status")
+    return format_value(doc_status_shown(doc), "badge", domain="doc_status")
 
 
 def format_value(v, fmt: str = "text", currency: str | None = None, domain: str | None = None) -> str | FT:

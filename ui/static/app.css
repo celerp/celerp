@@ -2119,7 +2119,7 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .doc-actions-right details { display: inline-flex; align-items: center; }
 /* Header actions behind a confirm (Close, Revert to Draft, Void) line up with plain buttons. */
 .doc-actions .void-section { margin-top: 0; }
-.doc-inventory-action { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.doc-inventory-action { display: flex; margin-bottom: 8px; }
 
 /* Metadata bar: one row of equal columns at top, however many cells it has */
 .doc-meta-bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; border: 1px solid var(--c-border); border-radius: 6px; overflow: hidden; margin-bottom: 16px; }

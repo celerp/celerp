@@ -12,6 +12,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 from celerp.services.money import money_net, round_money, to_decimal
+from celerp.tax_regimes import NOTE_TYPES
 
 # Older keys a document may carry a displayed value under (imported documents store their
 # number, dates and amounts this way). A field that is missing or empty is read from its first
@@ -120,6 +121,23 @@ CREDITED_DOC_TYPES = frozenset({"invoice", "credit_note"})
 def credited_amount(state: dict) -> Decimal:
     """What an issued credit note settled between itself and the invoice it credits."""
     return to_decimal(state.get("credited", 0) or 0) if state.get("doc_type") in CREDITED_DOC_TYPES else Decimal(0)
+
+
+_CREDIT_MEMO_STATUSES = {"final": "open", "partial": "partly_applied"}
+
+
+def credit_memo_status(doc: dict) -> str:
+    """The status a credit memo or vendor credit memo reads as: how much of its credit was used,
+    not what was paid. A settled one is refunded when all its credit went back as money, applied
+    when any of it settled a document."""
+    status = doc.get("status") or ""
+    if doc.get("doc_type") not in NOTE_TYPES:
+        return status
+    if status != "paid":
+        return _CREDIT_MEMO_STATUSES.get(status, status)
+    applied = credited_amount(doc) > 0 or any(
+        p.get("method") == "applied" and p.get("status", "active") == "active" for p in doc.get("payments") or [])
+    return "applied" if applied else "refunded"
 
 
 def payment_balances(state: dict, paid) -> tuple[Decimal, Decimal]:

@@ -16,11 +16,11 @@ from celerp.services.lot_origin import RETIRED, booked_value, held_value
 from celerp.services.business_time import business_today
 from celerp.services.holdings import memo_holdings
 from celerp.services.ledger_display import shown_in_history
-from celerp.services.doc_balance import is_awaiting_payment, is_overdue_document, outstanding_balance
+from celerp.services.doc_balance import CREDITED_DOC_TYPES, is_awaiting_payment, is_overdue_document, outstanding_balance
 from celerp.services.auth import get_current_company_id, get_current_user, get_current_role
 from celerp.services.permissions import get_current_company_settings
 from celerp.services.reorder import is_below_reorder
-from celerp.services.money import books_currency, money_text, money_total
+from celerp.services.money import books_currency, money_net, money_text, money_total
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -75,18 +75,23 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
                     if d.state.get("doc_type") == "memo" and str(d.state.get("status") or "").lower() not in ("draft", "void")]
     on_memo = memo_holdings([(i.entity_id, i.state) for i in items], issued_memos, books)
 
-    # Revenue: filter to current month / year using issue_date or finalized_at
+    # Revenue: issued invoices less issued credit memos, by month / year of issue_date or finalized_at
     def _doc_month(d: "Projection") -> str:
         ts = d.state.get("issue_date") or d.state.get("finalized_at") or ""
         return str(ts)[:7]
 
     _REVENUE_STATUSES = {"paid", "partial", "final", "awaiting_payment"}
-    revenue_docs = [d for d in docs if d.state.get("doc_type") == "invoice" and d.state.get("status") in _REVENUE_STATUSES]
-    revenue_mtd = money_text(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d) == month_prefix)), books)
-    revenue_ytd = money_text(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d).startswith(year_prefix))), books)
+    revenue_docs = [d for d in docs if d.state.get("doc_type") in CREDITED_DOC_TYPES and d.state.get("status") in _REVENUE_STATUSES]
+
+    def _revenue(d: "Projection"):
+        total = d.state.get("total")
+        return money_net(0, total) if d.state["doc_type"] == "credit_note" else total
+
+    revenue_mtd = money_text(money_total((_revenue(d) for d in revenue_docs if _doc_month(d) == month_prefix)), books)
+    revenue_ytd = money_text(money_total((_revenue(d) for d in revenue_docs if _doc_month(d).startswith(year_prefix))), books)
 
     # Revenue trend: invoiced revenue per month for the last 6 months (oldest -> current),
-    # for the dashboard line chart. Months with no invoices show as 0 so the axis stays continuous.
+    # for the dashboard line chart. Months with no sales show as 0 so the axis stays continuous.
     def _month_minus(n: int) -> str:
         y, m = int(year_prefix), int(month_prefix[5:7]) - n
         while m <= 0:
@@ -98,7 +103,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
     rev_by_month: dict[str, list] = {}
     for d in revenue_docs:
         mk = _doc_month(d)
-        rev_by_month.setdefault(mk, []).append(d.state.get("total"))
+        rev_by_month.setdefault(mk, []).append(_revenue(d))
     revenue_trend = [{"month": mk, "total": money_text(money_total(rev_by_month.get(mk, ())), books)} for mk in trend_months]
 
     return {

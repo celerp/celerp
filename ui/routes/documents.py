@@ -546,9 +546,9 @@ def _list_status_label(state: dict) -> str:
     return display_enum(_list_status_key(state), "doc_status")
 
 
-def _doc_status_label(doc_type: str, status: str) -> str:
+def _doc_status_label(doc: dict) -> str:
     """A document's status in the user's language, as its badge reads."""
-    return display_enum(doc_status_shown(doc_type, status), "doc_status")
+    return display_enum(doc_status_shown(doc), "doc_status")
 # Selectable list types come straight from the behaviour registry (one source — adding a type
 # there surfaces it here automatically).
 _LIST_TYPES = list(_REG_LIST_TYPES)
@@ -1585,7 +1585,8 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
         return Div(*product,
                    *([Input(type="hidden", name=f"items[{i}][item_id]", value=row["item_id"])] if row.get("item_id") else []),
                    _line_number_field(row.get("unit") or "", name=f"items[{i}][quantity]", min="0", step="any",
-                                      value=row.get("quantity") or "", style="width:6em;", cls="li-qty-input"),
+                                      value=row.get("quantity") or "", style="width:6em;", cls="li-qty-input",
+                                      placeholder=t("label.quantity"), aria_label=t("label.quantity")),
                    *value, cls="receive-row inline-form-row")
 
     if all(row.get("name") for row in rows):
@@ -1603,8 +1604,9 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
                **({"name": "extra", "value": "1"} if confirm_extra else {})),
         **target,
     )
+    heading = H4(t("documents.returned_goods"), cls="form-subtitle")
     if not received:
-        return Div(form, id=cid_safe)
+        return Div(heading, form, id=cid_safe)
     got = Ul(*[Li(f"{r.get('name') or r.get('sku')}: {plain_number(r.get('quantity'))}",
                   *([" ", Span(t("documents.received_no_sale"), cls="text-muted")] if r.get("no_sale") else []))
                for r in received], cls="receive-return__got")
@@ -1626,7 +1628,11 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
         hx_target=f"#{cid_safe}",
         hx_swap="outerHTML",
     )
-    return Div(got, *excess, undo_form, Details(Summary(t("documents.receive_more")), form, open=bool(notice)), id=cid_safe)
+    # Once every credited unit is back, only a product the memo does not name is left to receive.
+    more = any(to_decimal(row.get("quantity") or 0) > 0 for row in rows)
+    return Div(heading, got, *excess, undo_form,
+               Details(Summary(t("documents.receive_more" if more else "documents.receive_other_product")), form,
+                       open=bool(notice)), id=cid_safe)
 
 
 def _doc_section_url(doc_type: str) -> str:
@@ -1858,7 +1864,7 @@ def _send_to_option_list(items: list[dict], kind: str) -> FT:
                 Input(type="radio", name="target_id", value=eid, cls="send-to-radio"),
                 Span(label, cls="send-to-ref"),
                 Span(contact, cls="send-to-contact") if contact else None,
-                doc_status_badge(d.get("doc_type"), status) if status else None,
+                doc_status_badge(d) if status else None,
                 cls="send-to-option",
             )
         )
@@ -3005,7 +3011,7 @@ def setup_routes(app):
                     _payments_on = await api.get_payments_enabled(token)
                 except Exception:
                     pass
-        status_label = _doc_status_label(doc_type, status)
+        status_label = _doc_status_label(doc)
         type_label = _doc_singular_label(doc_type)
         section_label = _doc_section_label(doc_type)
         section_url = _doc_section_url(doc_type)
@@ -6252,7 +6258,7 @@ def _doc_table(
             Td(format_value(issue_date, "date")),
             *([Td(format_value(d.get("_updated_at"), "date"))] if is_drafts_view else [Td(format_value(due_date, "date"))]),
             *money_tds,
-            Td(doc_status_badge(d.get("doc_type"), d.get("status"))),
+            Td(doc_status_badge(d)),
             Td(t("documents.accounting_sync_excluded") if d.get("accounting_sync_excluded")
                else t("documents.accounting_sync_included")),
             id=f"doc-{eid}",
@@ -6593,7 +6599,7 @@ def _doc_display_cell(entity_id: str, field: str, value, doc_type: str = "") -> 
     # Status is a state-machine field; transitions happen via lifecycle buttons only.
     if field == "status":
         return Div(
-            doc_status_badge(doc_type, value),
+            doc_status_badge({"doc_type": doc_type, "status": value}),
             cls="editable-cell",
         )
     return Div(
@@ -8796,7 +8802,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     # --- Price list bar (positioned in line items section) ---
     _current_pl = doc.get("price_list") or ""
     # A document the customer reads offers no cost list; a draft already priced at cost still names it.
-    _customer_doc = doc_type != "list" or (doc.get("list_type") or "quotation") == "quotation"
+    _customer_doc = not list_type or _list_sendable
     _pl_names = [name for pl in (price_lists or []) if (name := pl.get("name"))
                  and not (_customer_doc and is_cost_list_name(name) and name != _current_pl)]
     if pol["no_money"]:
@@ -12031,7 +12037,7 @@ async function celerpCsvImport(input, entityId) {
     # Adjusted / ...), matching the page title, not the raw spine enum. Status is lifecycle-driven,
     # so it is read-only here for lists.
     _status_field = P(_list_status_label(doc), cls="meta-value") if is_list else (
-        doc_status_badge(doc_type, status) if doc_type == "purchase_order" else _cell("status", status))
+        doc_status_badge(doc))
     _contact_rows.append(Div(Div(t("doc.status"), cls="form-label"), _status_field, *_slot_badges, cls="form-group"))
     # A converted quotation points at the document it became.
     _converted_to = list_fact(doc, "converted_to") if is_list else None

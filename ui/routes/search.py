@@ -81,7 +81,7 @@ def _doc_status(record: dict, status: str) -> str:
     from ui.routes.documents import _doc_status_label, _list_status_label
     if record.get("kind") == "list":
         return _list_status_label(record)
-    return _doc_status_label(record.get("doc_type") or "", status) if status else ""
+    return _doc_status_label(record) if status else ""
 
 
 def _doc_type_name(record: dict) -> str:

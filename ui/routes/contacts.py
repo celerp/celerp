@@ -612,7 +612,7 @@ def _documents_tab(docs: list[dict], contact: dict | None = None, contact_id: st
                 Td(format_value(d.get("doc_type"), "badge", domain="doc_type")),
                 Td(format_value(str(d.get("issue_date") or "")[:10] or None)),
                 Td(format_value(d.get("total"), "money", d.get("currency")), cls="cell--number"),
-                Td(doc_status_badge(d.get("doc_type"), d.get("status"))),
+                Td(doc_status_badge(d)),
                 cls="data-row",
             ))
         docs_section = Table(

@@ -351,3 +351,23 @@ async def test_merging_a_lot_an_invoice_holds_is_refused(client, session, auth):
     s = await client.post(f"/docs/{inv}/fulfill-lines", headers=auth["headers"], json={"line_entity_ids": [a]})
     assert s.status_code == 200, s.text
     await assert_settled(client, session, auth)
+
+
+async def test_a_credit_memo_comes_off_revenue_and_its_refund_is_booked_as_a_refund(client, session, auth):
+    """An invoice of 80 credited for 30 on the dashboard is revenue of 50, and the money given
+    back is named a refund in the journal, not a payment."""
+    async def revenue() -> dict:
+        r = await client.get("/dashboard/kpis", headers=auth["headers"])
+        assert r.status_code == 200, r.text
+        return r.json()["sales"]
+    inv = await _svc_invoice(client, auth, 80.0)
+    assert (await _pay(client, auth, inv, 80.0)).status_code == 200
+    cn = await _cn(client, auth, inv, 30.0)
+    sales = await revenue()
+    assert (float(sales["revenue_mtd"]), float(sales["revenue_ytd"])) == (50.0, 50.0)
+    assert float(sales["revenue_trend"][-1]["total"]) == 50.0
+    r = await _post(client, auth, f"/docs/{cn}/cn-refund", {
+        "amount": 30.0, "date": "2026-10-09", "bank_account": "1111"})
+    assert r.status_code == 200, r.text
+    entry = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": f"je:auto:{cn}:pay:0"})
+    assert entry.state["memo"] == f"Auto JE for {cn} refund"
