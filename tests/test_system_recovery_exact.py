@@ -444,9 +444,13 @@ async def test_recovery_removes_destination_only_custom_module(rec, tmp_path):
     assert "celerp-example-new/__init__.py" in rec.tree("modules")
 
 
-async def test_recovery_restores_source_files_byte_for_byte(rec, tmp_path):
-    """Every restore-owned file is exactly the backup's file."""
-    await _files_recovery(rec, tmp_path)
+@pytest.mark.parametrize("separator", ["/", "\\"], ids=["posix", "windows"])
+async def test_recovery_restores_source_files_byte_for_byte(rec, tmp_path, separator):
+    """Every restore-owned file is exactly the backup's file, also from a cloud backup an
+    earlier version made on Windows, which names its files with backslashes; a bundled
+    module's directory takes nothing from either."""
+    await _files_recovery(rec, tmp_path, {k.replace("/", separator): v for k, v in SOURCE_FILES.items()})
+    assert "celerp-inventory/evil.py" not in rec.tree("modules")
     assert rec.tree("attachments") == {"new.pdf": SOURCE_FILES["attachments/new.pdf"],
                                        "shared.pdf": b"SOURCE-SHARED"}
     assert rec.tree("ai_uploads") == {"new.txt": b"SOURCE-AI"}
@@ -664,6 +668,8 @@ async def test_recovery_invalid_archive_makes_no_safety_and_no_change(rec, tmp_p
         not_tar,
         no_dump,
         _archive(tmp_path / "traversal.celerp-backup", {"attachments/../../escape.pdf": b"X"}),
+        _archive(tmp_path / "windows-traversal.celerp-backup", {"attachments\\..\\..\\escape.pdf": b"X"}),
+        _archive(tmp_path / "windows-root.celerp-backup", {"\\attachments\\escape.pdf": b"X"}),
         _archive(tmp_path / "symlink.celerp-backup",
                  extra=(_special("attachments/link.pdf", tarfile.SYMTYPE, "/etc/passwd"),)),
         _archive(tmp_path / "hardlink.celerp-backup", {"attachments/a.pdf": b"A"},

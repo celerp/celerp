@@ -89,6 +89,13 @@ def _local_pg_restore_major() -> int | None:
         return None
 
 
+def _member_path(name: str) -> str:
+    """An archive member's name with forward slashes. Cloud backups made on Windows by
+    earlier versions name their files with backslashes. Every check and the extraction
+    read this one form, so a name means the same on every operating system."""
+    return name.replace("\\", "/")
+
+
 def validate_archive(path: Path) -> ImportMeta:
     """Check archive structure and read meta.json.
 
@@ -105,11 +112,9 @@ def validate_archive(path: Path) -> ImportMeta:
         if "meta.json" not in names:
             raise Refused("error.restore_incomplete")
 
-        # Security: check for path traversal and platform-ambiguous separators.
-        # Celerp-generated tar names are POSIX paths; a backslash can become a
-        # separator on Windows and must never acquire different extraction meaning.
-        for name in names:
-            if name.startswith("/") or "\\" in name or ".." in name:
+        # Security: check for path traversal.
+        for name in map(_member_path, names):
+            if name.startswith("/") or ".." in name:
                 raise Refused("error.restore_unsafe")
 
         meta_file = tar.extractfile("meta.json")
@@ -392,7 +397,7 @@ def _stage_members(archive: Path, root: Path) -> None:
             if member.name == _STAGED_DUMP:
                 dest = root / _STAGED_DUMP
             else:
-                parts = PurePosixPath(member.name).parts
+                parts = PurePosixPath(_member_path(member.name)).parts
                 if parts[0] not in keys:
                     continue
                 if len(parts) < 2:

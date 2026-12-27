@@ -16,8 +16,11 @@ Covers:
 from __future__ import annotations
 
 import base64
+import json
 import os
 import secrets
+import shutil
+from pathlib import Path, PosixPath, PureWindowsPath
 
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
 
@@ -150,25 +153,41 @@ async def test_unchanged_file_not_reuploaded(fake_repo):
 
 # ── round-trip ─────────────────────────────────────────────────────────────────
 
+class _WindowsPath(PosixPath):
+    """A file on this disk whose relative path reads as Windows writes it."""
+
+    def relative_to(self, *other):
+        return PureWindowsPath(super().relative_to(*other))
+
+
 @pytest.mark.asyncio
-async def test_snapshot_round_trip_rebuilds_valid_archive(fake_repo):
-    import tarfile
-    from celerp.services.backup_import import validate_archive
+@pytest.mark.parametrize("path_class", [Path, _WindowsPath], ids=["posix", "windows"])
+async def test_snapshot_round_trip_brings_every_file_back(fake_repo, monkeypatch, path_class):
+    """A snapshot made on any operating system names its files the same way, passes the
+    restore's checks and stages the original bytes."""
+    from celerp.services import backup, backup_export, backup_import
 
     store, snapshots, put_calls, att = fake_repo
-    (att / "doc.pdf").write_bytes(b"PDF-BYTES")
-    await backup_repo.run_snapshot(label="rt")
-    snap_id = snapshots[0]["id"]
+    (att / "a").mkdir()
+    (att / "a" / "doc.pdf").write_bytes(b"PDF-BYTES")
+    roots = {key: path_class(root) for key, root in backup_export.restore_roots().items()}
+    monkeypatch.setattr(backup_export, "restore_roots", lambda: roots)
+    result = await backup_repo.run_snapshot(label="rt")
+    assert result.ok, result.error
+    manifest = json.loads(store[snapshots[0]["manifest_hash"]])
+    assert [entry["path"] for entry in manifest["files"]] == ["attachments/a/doc.pdf"]
 
-    path = await backup_repo.reassemble_snapshot(snap_id)
+    monkeypatch.setattr(backup, "check_backup_dump", lambda path, url: None)
+    monkeypatch.setattr(backup_import, "_refuse_unrecorded_history", lambda path: None)
+    monkeypatch.setattr(backup, "write_restore_script", shutil.copyfile)
+    path = await backup_repo.reassemble_snapshot(snapshots[0]["id"])
     try:
-        meta = validate_archive(path)  # raises if not a valid .celerp-backup
-        assert meta.created_at == "2026-06-25T00:00:00Z"
-        with tarfile.open(path, "r:gz") as tar:
-            assert tar.extractfile("database.dump").read() == b"PGDUMP-CUSTOM-FORMAT"
-            assert tar.extractfile("attachments/doc.pdf").read() == b"PDF-BYTES"
+        prepared = await backup_import.prepare_recovery(path)
     finally:
         path.unlink(missing_ok=True)
+    assert prepared.meta.created_at == "2026-06-25T00:00:00Z"
+    assert (prepared.root / "database.dump").read_bytes() == b"PGDUMP-CUSTOM-FORMAT"
+    assert (prepared.root / "files" / "attachments" / "a" / "doc.pdf").read_bytes() == b"PDF-BYTES"
 
 
 @pytest.mark.asyncio
