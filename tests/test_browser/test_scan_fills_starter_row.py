@@ -120,3 +120,35 @@ def test_a_scanned_line_shows_its_price_and_the_total_without_a_reload(page, ui_
     assert _row_skus(page) == [sku]
     assert float(page.locator('#line-body [data-name="unit_price"]').input_value()) == float(price)
     assert price in page.locator("#doc-total").inner_text()
+
+
+def test_purchase_order_columns_show_their_content(page, ui_server, api):
+    """On a 1470px wide screen the SKU, Category and Type of a draft purchase order line, and
+    their headers, are not cut off."""
+    sku = f"STR-{uuid.uuid4().hex[:8].upper()}"
+    r = api.post("/items", json={"status": "available", "sku": sku, "name": "Goods", "sell_by": "piece",
+                                 "quantity": 5, "category": "Gemstones"})
+    assert r.status_code in {200, 201}, r.text
+    doc_id = api.post("/docs", json={"doc_type": "purchase_order", "line_items": [
+        {"sku": sku, "item_id": r.json()["id"], "name": "Goods", "category": "Gemstones", "quantity": 2, "unit_price": 5.0}]}).json()["id"]
+    page.set_viewport_size({"width": 1470, "height": 900})
+    page.goto(f"{ui_server}/docs/{doc_id}", wait_until="domcontentloaded")
+    page.wait_for_selector("#line-body tr")
+    assert page.locator("#line-body .col-cat select").first.input_value() == "Gemstones"
+    cut = page.evaluate(
+        """() => {
+          const table = document.querySelector('table.doc-lines');
+          const cut = [...table.tHead.rows[0].cells].filter(h => h.scrollWidth > h.clientWidth).map(h => h.className);
+          const row = document.querySelector('#line-body tr');
+          for (const el of row.querySelectorAll('.col-sku input:not([type=hidden]), .col-cat select, .col-type select')) {
+            // A select does not report an overflow: measure its chosen text, beside its arrow.
+            const style = getComputedStyle(el), pen = document.createElement('canvas').getContext('2d');
+            pen.font = style.font;
+            const text = el.tagName === 'SELECT' ? el.selectedOptions[0].text : el.value;
+            const arrow = el.tagName === 'SELECT' ? 14 : 0;
+            const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - arrow;
+            if (pen.measureText(text).width > room) cut.push(text + ' ' + room);
+          }
+          return cut;
+        }""")
+    assert cut == []
