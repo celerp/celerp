@@ -283,6 +283,7 @@ class ItemSplit(BaseModel):
     # the remainder is only derived, so no false anomaly is asserted. Worked out from the weight
     # the lot holds, so it is kept as stored (LineFigure).
     delta: LineFigure | None = None
+    reason: str | None = None
 
 
 class ItemSplitFrom(BaseModel):

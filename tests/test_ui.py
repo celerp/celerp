@@ -6759,8 +6759,8 @@ class TestItemReturnToVendor:
     async def test_rtv_sends_the_quantity_and_the_reason(self, ui_client):
         """The typed quantity and reason reach the return."""
         captured = {}
-        async def _mock_return(token, entity_id, quantity, reason):
-            captured.update(quantity=quantity, reason=reason)
+        async def _mock_return(token, entity_id, quantity, reason, **key):
+            captured.update(quantity=quantity, reason=reason, **key)
             return {"event_id": "e1"}
         ui_client.cookies.update(_authed())
         with (
@@ -6768,9 +6768,9 @@ class TestItemReturnToVendor:
         ):
             await ui_client.post(
                 "/api/items/gc:123/return-to-vendor",
-                data={"quantity": "3", "reason": "Damaged"},
+                data={"quantity": "3", "reason": "Damaged", "idempotency_key": "k1"},
             )
-        assert captured == {"quantity": 3.0, "reason": "Damaged"}
+        assert captured == {"quantity": 3.0, "reason": "Damaged", "idempotency_key": "k1"}
 
     @pytest.mark.asyncio
     async def test_rtv_zero_quantity_returns_error(self, ui_client):

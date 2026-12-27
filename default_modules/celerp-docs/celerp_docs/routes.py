@@ -8729,7 +8729,7 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                     session, company_id=uuid.UUID(str(company_id)), user_id=user.id, parent_proj=item,
                     child_qty=it.quantity_returned, child_cost_base=share, child_weight=it.weight,
                     child_pieces=it.pieces, action="return", landed_of=entity_id,
-                    landed_part=landed_part)
+                    landed_part=landed_part, reason=payload.notes)
             except (ValueError, HTTPException) as exc:
                 # A part that cannot be carved (a lot that may not be split, a weight above the
                 # lot's) refuses the whole return: roll back so no earlier line has left either.

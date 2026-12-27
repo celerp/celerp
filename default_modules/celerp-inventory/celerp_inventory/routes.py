@@ -3808,7 +3808,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
                           child_pieces: int | None = None,
                           child_cost_base: float | None = None,
                           landed_of: str | None = None,
-                          landed_part: dict[str, float] | None = None) -> tuple[str, str]:
+                          landed_part: dict[str, float] | None = None,
+                          reason: str | None = None) -> tuple[str, str]:
     """Split one child of ``child_qty`` off ``parent_proj`` -> ``(child_eid, child_sku)``.
 
     The child keeps the parent SKU (same product; a distinct lot by barcode / entity_id)
@@ -3817,6 +3818,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
     each landed pool by quantity (only bill ``landed_of``'s for goods going back to its
     supplier, and a pool named in ``landed_part`` by the amount named), the two sides always
     adding back to the whole.
+
+    ``reason`` is what the user typed for it, kept in the lot's history.
 
     ``action`` names what the user is doing (a key of line_measures.splitting_off): a lot
     whose Allow Splitting is off refuses any part smaller than the whole with HTTP 409,
@@ -4034,7 +4037,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
     await emit_event(session, company_id=company_id, entity_id=entity_id, entity_type="item",
                      event_type="item.split",
                      data={"child_ids": [child_eid], "child_skus": [child_sku], "quantities": [child_qty],
-                           "parent_sku": parent_sku or "", "children_detail": [child_detail]},
+                           "parent_sku": parent_sku or "", "children_detail": [child_detail],
+                           **({"reason": reason} if reason else {})},
                      actor_id=user_id, location_id=None, source="fulfill_split",
                      idempotency_key=str(uuid.uuid4()), metadata_={})
     return child_eid, child_sku

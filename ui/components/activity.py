@@ -1091,7 +1091,8 @@ def _lifecycle_rows_spec(e: dict, currency: str | None = None,
                 f"{t('activity.item_split')} - {psku} → ",
                 _item_link(c.get("child_id"), str(c.get("child_sku") or ""), c.get("origin_event_id")),
             )
-            specs.append((content, _qpw_delta(c, currency), f"-{i}"))
+            detail = [_qpw_delta(c, currency), str(data.get("reason") or "")[:80]]
+            specs.append((content, " - ".join(filter(None, detail)), f"-{i}"))
         delta_line = _delta_detail(data)
         if delta_line is not None:
             specs.append((Span(f"{t('activity.item_split')} - {psku}"), delta_line, "-delta"))
