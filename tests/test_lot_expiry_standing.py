@@ -182,6 +182,25 @@ def test_the_status_cards_stay_while_a_status_is_open(opened, last, count):
     assert len([c for c in cards if "status-card--active" in c[0]]) == 1, cards
 
 
+def test_a_status_card_opens_the_items_it_counted():
+    """A card counts the rows of the current search and filters, so its link keeps them all."""
+    import html as _html
+    import re
+    from urllib.parse import parse_qs, urlsplit
+
+    from fasthtml.common import to_xml
+
+    from ui.routes.inventory import _inventory_status_cards
+
+    found = {"q": "Rice", "skus": "RICE-1,RICE-2", "tax_codes": "VAT7", "status": "reserved", "category": "Food"}
+    page = to_xml(_inventory_status_cards({"": 1, "available": 1}, "reserved", "", found))
+    links = [_html.unescape(h) for h in re.findall(r'href="([^"]+)"', page)]
+    assert any("status=available" in link for link in links)
+    for link in links:
+        kept = {k: v[0] for k, v in parse_qs(urlsplit(link).query).items() if k != "status"}
+        assert kept == {k: v for k, v in found.items() if k != "status"}, link
+
+
 async def _writes_off(client, auth, lot: str) -> bool:
     """Whether the Expired tab's write-off of the whole lot goes through."""
     r = await client.post("/lists/writeoff", headers=auth["headers"], json={"entity_ids": [lot]})

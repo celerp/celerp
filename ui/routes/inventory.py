@@ -5451,9 +5451,8 @@ def _inventory_status_cards(card_counts: dict, active_status: str, vertical: str
     On the sold view that card also carries the realized money total of the
     whole filtered set (sold_total) and says how many rows have no price.
     """
-    # Strip skus/tax_codes/q: clicking a status card is a catalog navigation action and should
-    # clear any transient item-specific filters (post-split/merge result views etc.)
-    base_state = {k: v for k, v in _base_state(p or {}).items() if k not in ("status", "skus", "tax_codes", "q")}
+    # A card opens what it counts: the same search and filters, with the card's status.
+    base_state = {k: v for k, v in _base_state(p or {}).items() if k != "status"}
     base_url = "/inventory" + (f"?{urlencode(base_state)}" if base_state else "")
 
     cards = [
