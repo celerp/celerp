@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BUSL-1.1
 
 """Backup scheduler - one daily cloud snapshot (database + files) as an asyncio
-background task.
+background task. A snapshot missed while the computer was off or asleep is made soon
+after Celerp runs again.
 
 Usage:
     from celerp.services import backup_scheduler
@@ -17,9 +18,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 log = logging.getLogger(__name__)
+
+# How often the clock is read: a wait does not count the time a computer sleeps. The first
+# reading comes this long after the start too, so a missed snapshot never slows the start.
+_CHECK_SECONDS = 300
+_RETRY_SECONDS = 3600
 
 _db_task: asyncio.Task | None = None
 
@@ -68,24 +74,43 @@ def next_db_run_utc() -> datetime | None:
     return datetime.now(timezone.utc) + timedelta(seconds=secs)
 
 
-async def _db_backup_loop() -> None:
-    """Daily cloud snapshot at the configured hour, with a 1-hour retry on failure."""
-    from celerp.config import settings
-    while True:
-        wait = _seconds_until(settings.backup_hour)
-        log.debug("Next snapshot in %.0f seconds", wait)
-        await asyncio.sleep(wait)
+async def _backed_up_since(day: date) -> bool:
+    """Whether Celerp Connect holds a snapshot made on *day* (UTC) or later. Raises when
+    it does not answer."""
+    from celerp.services.backup_repo import list_snapshots
+    return any(datetime.fromisoformat(snap["created_at"].replace("Z", "+00:00")).date() >= day
+               for snap in (await list_snapshots())["items"])
 
-        from celerp.services.backup_repo import run_snapshot
+
+async def _db_backup_loop() -> None:
+    """Daily cloud snapshot at the configured hour, or as soon as Celerp runs after it,
+    with a 1-hour retry on failure."""
+    from celerp.config import settings
+    from celerp.services.backup_repo import run_snapshot
+    settled: date | None = None  # the last day whose snapshot was made or given up
+    while True:
+        await asyncio.sleep(min(_CHECK_SECONDS, _seconds_until(settings.backup_hour)))
+        due = (datetime.now(timezone.utc) - timedelta(hours=settings.backup_hour)).date()
+        if due == settled:
+            continue
+        try:
+            done = await _backed_up_since(due)
+        except Exception as exc:
+            record_db_result(False, str(exc))
+            log.warning("Could not check for the daily snapshot: %s - checking again in 1 hour", exc)
+            await asyncio.sleep(_RETRY_SECONDS)
+            continue
+        settled = due
+        if done:
+            continue
+
         result = await run_snapshot(label="daily")
         record_db_result(result.ok, result.error, result.size_bytes or 0)
         if result.ok:
             log.info("Daily snapshot succeeded (%d bytes uploaded)", result.size_bytes)
-        elif result.error and "Relay not connected" in result.error:
-            log.info("Daily snapshot skipped: %s", result.error)
         else:
             log.error("Daily snapshot failed: %s - retrying in 1 hour", result.error)
-            await asyncio.sleep(3600)
+            await asyncio.sleep(_RETRY_SECONDS)
             result = await run_snapshot(label="daily-retry")
             record_db_result(result.ok, result.error, result.size_bytes or 0)
             if result.ok:

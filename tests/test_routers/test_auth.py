@@ -333,28 +333,31 @@ async def test_logout_endpoint_invalidates_existing_tokens(client):
 
 
 @pytest.mark.asyncio
-async def test_force_login_invalidates_other_user_tokens(client, session):
-    """login-force must rotate the nonce so any previously-active user's token returns 401."""
+@pytest.mark.parametrize("connected, others", [("relay-session", 200), ("", 401)], ids=["connected", "direct"])
+async def test_a_takeover_signs_others_out_only_without_connect(client, session, connected, others):
+    """A sign-in page left open since Celerp Connect was away still offers the takeover.
+    Sent once Connect is back, it signs its user in and leaves everyone else signed in."""
     from unittest.mock import patch
     from test_helpers import clear_sessions as _clear_tracker
 
-    await client.post(
-        "/auth/register",
-        json={"company_name": "ForceCo", "email": "owner@force.example", "name": "Owner", "password": "longpass123"},
-    )
+    r = await client.post("/auth/register", json={
+        "company_name": "TeamCo", "email": "owner@team.example", "name": "Owner", "password": "longpass123"})
+    owner = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    r = await client.post("/companies/me/users", headers=owner, json={
+        "email": "clerk@team.example", "name": "Clerk", "password": "longpass123", "role": "operator"})
+    assert r.status_code == 200, r.text
     await _clear_tracker(session)
-    r_owner = await client.post("/auth/login", json={"email": "owner@force.example", "password": "longpass123"})
-    assert r_owner.status_code == 200
-    owner_token = r_owner.json()["access_token"]
+    with patch("celerp.gateway.state.get_session_token", return_value="relay-session"):
+        r = await client.post("/auth/login", json={"email": "clerk@team.example", "password": "longpass123"})
+    clerk = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
-    with patch("celerp.gateway.state.get_session_token", return_value=""):
-        r_force = await client.post(
-            "/auth/login-force", json={"email": "owner@force.example", "password": "longpass123"}
-        )
-    assert r_force.status_code == 200
+    with patch("celerp.gateway.state.get_session_token", return_value=connected):
+        r = await client.post("/auth/login-force", json={"email": "owner@team.example", "password": "longpass123"})
+    assert r.status_code == 200, r.text
+    taker = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
-    r_old = await client.get("/auth/my-companies", headers={"Authorization": f"Bearer {owner_token}"})
-    assert r_old.status_code == 401, f"Old token should be rejected after force-login, got {r_old.status_code}"
+    assert (await client.get("/auth/my-companies", headers=taker)).status_code == 200
+    assert (await client.get("/auth/my-companies", headers=clerk)).status_code == others
 
 
 @pytest.mark.asyncio

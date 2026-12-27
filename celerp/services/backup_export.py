@@ -31,7 +31,8 @@ def _pg_version() -> str:
 
 def archive_members(dirs) -> list[tuple[str, Path]]:
     """(arcname, path) for every file under *dirs*, arcname relative to the dir's parent
-    so local exports and cloud snapshots share one ``.celerp-backup`` layout."""
+    and with forward slashes on every operating system, so local exports and cloud
+    snapshots share one ``.celerp-backup`` layout that restores anywhere."""
     out: list[tuple[str, Path]] = []
     for d in dirs:
         if not d.exists():
@@ -43,7 +44,7 @@ def archive_members(dirs) -> list[tuple[str, Path]]:
             if "__pycache__" in p.parts or p.suffix == ".pyc":
                 continue
             if p.is_file():
-                out.append((str(p.relative_to(d.parent)), p))
+                out.append((p.relative_to(d.parent).as_posix(), p))
     return out
 
 

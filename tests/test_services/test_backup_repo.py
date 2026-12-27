@@ -9,6 +9,7 @@ Covers:
   - round-trip: a snapshot reassembles into a valid .celerp-backup whose database dump
     and files match the originals
   - restore: restore_snapshot feeds the reassembled archive to run_recovery
+  - daily schedule: one automatic backup a day however the computer is used
   - write-pause (#161): emit_event returns 503 while a backup is in progress, and is
     unaffected otherwise
 """
@@ -16,8 +17,15 @@ Covers:
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
+import json
 import os
 import secrets
+import shutil
+from datetime import datetime, timedelta, timezone
+from pathlib import Path, PosixPath, PureWindowsPath
+from types import SimpleNamespace
 
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
 
@@ -32,6 +40,8 @@ from celerp.services import backup_repo
 
 class _FakeClient:
     """Stands in for the relay HTTP client used by run_snapshot/reassemble."""
+
+    clock = staticmethod(lambda: datetime(2026, 6, 25, tzinfo=timezone.utc))
 
     def __init__(self, store: dict, snapshots: list):
         self._store = store
@@ -51,7 +61,7 @@ class _FakeClient:
             "manifest_hash": json["manifest_hash"],
             "label": json.get("label"),
             "size_bytes": sum(b["size"] for b in json["blobs"]),
-            "created_at": f"2026-06-25T00:0{len(self._snapshots)}:00Z",
+            "created_at": self.clock().isoformat(),
         })
         return _FakeResp({"id": snap_id})
 
@@ -150,25 +160,111 @@ async def test_unchanged_file_not_reuploaded(fake_repo):
 
 # ── round-trip ─────────────────────────────────────────────────────────────────
 
+class _WindowsPath(PosixPath):
+    """A file on this disk whose relative path reads as Windows writes it."""
+
+    def relative_to(self, *other):
+        return PureWindowsPath(super().relative_to(*other))
+
+
 @pytest.mark.asyncio
-async def test_snapshot_round_trip_rebuilds_valid_archive(fake_repo):
-    import tarfile
-    from celerp.services.backup_import import validate_archive
+@pytest.mark.parametrize("path_class", [Path, _WindowsPath], ids=["posix", "windows"])
+async def test_snapshot_round_trip_brings_every_file_back(fake_repo, monkeypatch, path_class):
+    """A snapshot made on any operating system names its files the same way, passes the
+    restore's checks and stages the original bytes."""
+    from celerp.services import backup, backup_export, backup_import
 
     store, snapshots, put_calls, att = fake_repo
-    (att / "doc.pdf").write_bytes(b"PDF-BYTES")
-    await backup_repo.run_snapshot(label="rt")
-    snap_id = snapshots[0]["id"]
+    (att / "a").mkdir()
+    (att / "a" / "doc.pdf").write_bytes(b"PDF-BYTES")
+    roots = {key: path_class(root) for key, root in backup_export.restore_roots().items()}
+    monkeypatch.setattr(backup_export, "restore_roots", lambda: roots)
+    result = await backup_repo.run_snapshot(label="rt")
+    assert result.ok, result.error
+    manifest = json.loads(store[snapshots[0]["manifest_hash"]])
+    assert [entry["path"] for entry in manifest["files"]] == ["attachments/a/doc.pdf"]
 
-    path = await backup_repo.reassemble_snapshot(snap_id)
+    monkeypatch.setattr(backup, "check_backup_dump", lambda path, url: None)
+    monkeypatch.setattr(backup_import, "_refuse_unrecorded_history", lambda path: None)
+    monkeypatch.setattr(backup, "write_restore_script", shutil.copyfile)
+    path = await backup_repo.reassemble_snapshot(snapshots[0]["id"])
     try:
-        meta = validate_archive(path)  # raises if not a valid .celerp-backup
-        assert meta.created_at == "2026-06-25T00:00:00Z"
-        with tarfile.open(path, "r:gz") as tar:
-            assert tar.extractfile("database.dump").read() == b"PGDUMP-CUSTOM-FORMAT"
-            assert tar.extractfile("attachments/doc.pdf").read() == b"PDF-BYTES"
+        prepared = await backup_import.prepare_recovery(path)
     finally:
         path.unlink(missing_ok=True)
+    assert prepared.meta.created_at == "2026-06-25T00:00:00Z"
+    assert (prepared.root / "database.dump").read_bytes() == b"PGDUMP-CUSTOM-FORMAT"
+    assert (prepared.root / "files" / "attachments" / "a" / "doc.pdf").read_bytes() == b"PDF-BYTES"
+
+
+class _Bucket:
+    """S3 storage holding *objects*, listed a page of one at a time."""
+
+    def __init__(self, monkeypatch, objects: dict[str, bytes]):
+        from celerp.services import attachments
+        self.objects, self.read, self.on_list = dict(objects), [], lambda: None
+        monkeypatch.setattr(attachments, "s3_client", lambda *_: contextlib.nullcontext(self))
+        monkeypatch.setattr(attachments, "_backend",
+                            attachments.S3Backend("https://s3.example.test", "files", "k", "s"))
+
+    async def list_objects_v2(self, Bucket, Prefix, ContinuationToken="0"):
+        self.on_list()
+        keys, at = sorted(k for k in self.objects if k.startswith(Prefix)), int(ContinuationToken)
+        return {"Contents": [{"Key": k} for k in keys[at:at + 1]], "IsTruncated": at + 1 < len(keys),
+                "NextContinuationToken": str(at + 1)}
+
+    async def get_object(self, Bucket, Key):
+        self.read.append(Key)
+        stream = io.BytesIO(self.objects[Key])
+
+        class _Body:
+            async def read(self, n):
+                return stream.read(n)
+
+        return {"Body": contextlib.nullcontext(_Body())}
+
+
+@pytest.mark.asyncio
+async def test_attachments_kept_in_s3_are_in_the_backup(fake_repo, monkeypatch):
+    """Files in S3 storage are backed up with the local ones, one added while the others
+    are copied too, each read once and none that is already on this computer."""
+    from celerp.services.backup_state import is_active
+
+    store, snapshots, _, att = fake_repo
+    (att / "a").mkdir()
+    (att / "a" / "old.pdf").write_bytes(b"LOCAL")
+    bucket = _Bucket(monkeypatch, {"attachments/a/old.pdf": b"LOCAL", "attachments/a/one.pdf": b"ONE",
+                                   "attachments/b/two.pdf": b"TWO", "other/notes.txt": b"NOT OURS"})
+
+    def _added_meanwhile():
+        if is_active():
+            bucket.objects["attachments/b/three.pdf"] = b"THREE"
+
+    bucket.on_list = _added_meanwhile
+    result = await backup_repo.run_snapshot()
+
+    assert result.ok, result.error
+    manifest = json.loads(store[snapshots[0]["manifest_hash"]])
+    assert {f["path"]: store[f["hash"]] for f in manifest["files"]} == {
+        "attachments/a/old.pdf": b"LOCAL", "attachments/a/one.pdf": b"ONE",
+        "attachments/b/two.pdf": b"TWO", "attachments/b/three.pdf": b"THREE"}
+    assert manifest["meta"]["cloud_attachments_url"] == "https://s3.example.test/files/attachments/"
+    assert sorted(bucket.read) == ["attachments/a/one.pdf", "attachments/b/three.pdf", "attachments/b/two.pdf"]
+
+
+@pytest.mark.asyncio
+async def test_a_backup_that_cannot_read_the_s3_attachments_is_not_reported_as_made(fake_repo, monkeypatch):
+    _, snapshots, _, _ = fake_repo
+    bucket = _Bucket(monkeypatch, {"attachments/a/one.pdf": b"ONE"})
+
+    def _unreachable():
+        raise OSError("storage unavailable")
+
+    bucket.on_list = _unreachable
+    result = await backup_repo.run_snapshot()
+
+    assert result.ok is False and "S3 storage" in result.error
+    assert snapshots == []
 
 
 @pytest.mark.asyncio
@@ -190,6 +286,132 @@ async def test_restore_snapshot_invokes_run_recovery(fake_repo, monkeypatch):
     result = await backup_repo.restore_snapshot(snap_id)
     assert result.ok, result.error
     assert called["path"].endswith(".celerp-backup")
+
+
+# ── daily schedule ────────────────────────────────────────────────────────────
+
+class _Closed(BaseException):
+    """The computer was shut down."""
+
+
+class _Computer:
+    """The scheduler's clock on a computer that is only awake part of the day. A wait
+    counts awake time alone, as it does on a computer that sleeps with its lid closed."""
+
+    def __init__(self, monkeypatch, opens: int, closes: int):
+        from celerp.services import backup_scheduler
+        self.scheduler, self.opens, self.closes = backup_scheduler, opens, closes
+        self.now = datetime(2026, 3, 2, opens, tzinfo=timezone.utc)
+        self.shut_at: datetime | None = None
+        computer = self
+
+        class _Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return computer.now
+
+        monkeypatch.setattr(backup_scheduler, "datetime", _Clock)
+        monkeypatch.setattr(backup_scheduler, "asyncio", SimpleNamespace(sleep=self.sleep))
+        monkeypatch.setattr(_FakeClient, "clock", staticmethod(lambda: self.now))
+
+    async def sleep(self, seconds: float) -> None:
+        left = timedelta(seconds=seconds)
+        while True:
+            closing = self.now.replace(hour=0) + timedelta(hours=self.closes)
+            end = min(closing, self.shut_at or closing)
+            if self.now + left < end:
+                self.now += left
+                return
+            left -= end - self.now
+            self.now = end
+            if self.shut_at and end >= self.shut_at:
+                raise _Closed
+            self.now = self.now.replace(hour=0) + timedelta(days=self.closes < 24, hours=self.opens)
+
+    async def run_until(self, day: int, hour: int) -> None:
+        """Start Celerp now and shut it down at *hour* on *day* of the month."""
+        self.shut_at = datetime(2026, 3, day, hour, tzinfo=timezone.utc)
+        with pytest.raises(_Closed):
+            await self.scheduler._db_backup_loop()
+
+
+def _days(snapshots) -> list[int]:
+    return [datetime.fromisoformat(snap["created_at"]).day for snap in snapshots]
+
+
+@pytest.mark.asyncio
+async def test_a_computer_shut_down_every_night_is_backed_up_every_day(fake_repo, monkeypatch):
+    """The backup missed overnight is made after the next start, and a second start the
+    same day makes no second one."""
+    _store, snapshots, _puts, _att = fake_repo
+    office = _Computer(monkeypatch, opens=8, closes=24)
+    for day in range(2, 9):
+        for opens, closes in ((8, 12), (13, 18)):
+            office.now = datetime(2026, 3, day, opens, tzinfo=timezone.utc)
+            await office.run_until(day, closes)
+    assert _days(snapshots) == [2, 3, 4, 5, 6, 7, 8]
+
+
+@pytest.mark.asyncio
+async def test_a_computer_that_sleeps_every_night_is_backed_up_every_day(fake_repo, monkeypatch):
+    """Celerp stays open while the computer sleeps from 18:00 to 08:00."""
+    _store, snapshots, _puts, _att = fake_repo
+    await _Computer(monkeypatch, opens=8, closes=18).run_until(8, 18)
+    assert _days(snapshots) == [2, 3, 4, 5, 6, 7, 8]
+
+
+@pytest.mark.asyncio
+async def test_a_computer_that_stays_on_is_backed_up_at_the_set_hour(fake_repo, monkeypatch):
+    _store, snapshots, _puts, _att = fake_repo
+    monkeypatch.setattr(settings, "backup_hour", 2)
+    await _Computer(monkeypatch, opens=0, closes=24).run_until(6, 12)
+    assert _days(snapshots) == [2, 3, 4, 5, 6]
+    assert {snap["created_at"][11:16] for snap in snapshots[1:]} == {"02:00"}
+
+
+@pytest.mark.asyncio
+async def test_a_missed_backup_waits_for_a_connection(fake_repo, monkeypatch):
+    """While Celerp Connect cannot be reached it is unknown whether today's backup exists:
+    the failure is shown, and the backup is made once it answers."""
+    _store, snapshots, _puts, _att = fake_repo
+    office = _Computer(monkeypatch, opens=8, closes=24)
+    answers, relay = [], backup_repo._relay
+
+    def _offline_at_first():
+        answers.append(office.now.hour)
+        if office.now.hour < 10:
+            raise RuntimeError("offline")
+        return relay()
+
+    monkeypatch.setattr(backup_repo, "_relay", _offline_at_first)
+    await office.run_until(2, 9)
+    assert office.scheduler.last_db_result().ok is False
+    assert snapshots == []
+    await office.run_until(2, 18)
+    assert office.scheduler.last_db_result().ok is True
+    assert _days(snapshots) == [2]
+
+
+@pytest.mark.asyncio
+async def test_the_database_copy_is_sent_with_writes_allowed(fake_repo, monkeypatch):
+    """Work can be saved again once the copy is made: sending the database, the large part
+    of a daily backup, does not hold anyone up."""
+    from celerp.services.backup_state import is_active
+
+    _store, _snapshots, _puts, att = fake_repo
+    (att / "doc.pdf").write_bytes(b"PDF-BYTES")
+    paused: dict[bytes, bool] = {}
+    put = backup_repo._put_blob
+
+    async def _watched(client, blob_hash, path, key):
+        paused[path.read_bytes()] = is_active()
+        return await put(client, blob_hash, path, key)
+
+    monkeypatch.setattr(backup_repo, "_put_blob", _watched)
+    result = await backup_repo.run_snapshot()
+    assert result.ok, result.error
+    assert paused[b"PGDUMP-CUSTOM-FORMAT"] is False
+    assert paused[b"PDF-BYTES"] is True
 
 
 # ── write-pause (#161) ──────────────────────────────────────────────────────────

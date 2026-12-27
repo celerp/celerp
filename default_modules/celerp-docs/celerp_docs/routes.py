@@ -14820,7 +14820,7 @@ async def download_doc_file(
     """Download a file attached to a doc (invoice, bill, etc.)."""
     from fastapi.responses import FileResponse, RedirectResponse
     from pathlib import Path
-    from celerp.services.attachments import local_attachment_url_path
+    from celerp.services.attachments import LOCAL_URL_PREFIX, local_attachment_url_path
 
     row = await _get_file_owner(session, company_id, entity_id, entity_type)
     match = _get_doc_file(row.state.get("files", []), file_id)
@@ -14833,7 +14833,7 @@ async def download_doc_file(
     # Legacy records (pre-fix) have no url stored; reconstruct from file_id + filename.
     if not url:
         ext = Path(match.get("filename", "")).suffix
-        url = f"/static/attachments/{company_id}/{file_id}{ext}"
+        url = f"{LOCAL_URL_PREFIX}{company_id}/{file_id}{ext}"
 
     dest = local_attachment_url_path(str(company_id), url)
     if dest is None:

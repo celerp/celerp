@@ -1041,18 +1041,42 @@ async def _record_restore(engine, company_ids, generation=None) -> str:
     return recovery_id
 
 
-async def test_each_step_carries_the_installations_payment_generation(real_engine, real_client, monkeypatch):
+async def _restored_on_a_replacement_computer(engine, companies) -> None:
+    """Restore, through the restore's own step, a backup whose computer had been restored
+    twice before and had a third restore Cloud never confirmed."""
+    from celerp.services import payments
+    for generation in (1, 2, None):
+        await _record_restore(engine, companies, generation=generation)
+    async with maker(engine)() as s:
+        await payments.record_recovery(s, companies)
+        await s.commit()
+
+
+async def _restored_there_by_an_earlier_version(engine, companies) -> None:
+    """The same restore as earlier versions left it: every record of the old computer is
+    kept, below the one Cloud confirmed for this computer."""
+    for generation in (1, 2, 1):
+        await _record_restore(engine, companies, generation=generation)
+
+
+@pytest.mark.parametrize("restored, already", [
+    (_restored_on_a_replacement_computer, 0), (_restored_there_by_an_earlier_version, 1),
+], ids=["now", "earlier-version"])
+async def test_each_step_carries_the_generation_cloud_confirmed_for_this_computer(
+        real_engine, real_client, monkeypatch, restored, already):
+    """A backup made on a computer restored more often than this one: payments use the
+    generation Cloud answered for this computer, not the old one's higher number, and
+    only this computer's restore is reported."""
     boss, a, b = await _harbor(real_engine)
     cloud = _Cloud(monkeypatch, real_engine)
-    cloud.generation = 2
-    await _record_restore(real_engine, [a, b], generation=1)
-    await _record_restore(real_engine, [a, b], generation=2)
+    cloud.generation = already
+    await restored(real_engine, [a, b])
 
     r = await _reset(real_client, real_engine, boss, a)
 
     assert r.status_code == 200, r.text
-    assert _steps(cloud) == ["prepare", "finalize"]
-    assert cloud.generations == [2, 2]
+    assert _steps(cloud) == ["recovery", "prepare", "finalize"][already:]
+    assert cloud.generations == [1, 1]
     assert cloud.states() == ["retired"]
 
 

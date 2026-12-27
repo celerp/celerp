@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import tarfile
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -444,9 +445,13 @@ async def test_recovery_removes_destination_only_custom_module(rec, tmp_path):
     assert "celerp-example-new/__init__.py" in rec.tree("modules")
 
 
-async def test_recovery_restores_source_files_byte_for_byte(rec, tmp_path):
-    """Every restore-owned file is exactly the backup's file."""
-    await _files_recovery(rec, tmp_path)
+@pytest.mark.parametrize("separator", ["/", "\\"], ids=["posix", "windows"])
+async def test_recovery_restores_source_files_byte_for_byte(rec, tmp_path, separator):
+    """Every restore-owned file is exactly the backup's file, also from a cloud backup an
+    earlier version made on Windows, which names its files with backslashes; a bundled
+    module's directory takes nothing from either."""
+    await _files_recovery(rec, tmp_path, {k.replace("/", separator): v for k, v in SOURCE_FILES.items()})
+    assert "celerp-inventory/evil.py" not in rec.tree("modules")
     assert rec.tree("attachments") == {"new.pdf": SOURCE_FILES["attachments/new.pdf"],
                                        "shared.pdf": b"SOURCE-SHARED"}
     assert rec.tree("ai_uploads") == {"new.txt": b"SOURCE-AI"}
@@ -664,6 +669,8 @@ async def test_recovery_invalid_archive_makes_no_safety_and_no_change(rec, tmp_p
         not_tar,
         no_dump,
         _archive(tmp_path / "traversal.celerp-backup", {"attachments/../../escape.pdf": b"X"}),
+        _archive(tmp_path / "windows-traversal.celerp-backup", {"attachments\\..\\..\\escape.pdf": b"X"}),
+        _archive(tmp_path / "windows-root.celerp-backup", {"\\attachments\\escape.pdf": b"X"}),
         _archive(tmp_path / "symlink.celerp-backup",
                  extra=(_special("attachments/link.pdf", tarfile.SYMTYPE, "/etc/passwd"),)),
         _archive(tmp_path / "hardlink.celerp-backup", {"attachments/a.pdf": b"A"},
@@ -862,24 +869,31 @@ async def test_recovery_schema_reconcile_failure_reported(rec, tmp_path, monkeyp
 
 async def test_recovery_real_database_replaces_installation(tmp_path, monkeypatch, code_config, real_engine,
                                                             real_client):
-    """A real dump restored through System Recovery replaces the whole database, and a
-    session from before the recovery no longer signs in."""
+    """The signed-in owner restores a cloud backup over the running installation: the whole
+    database is replaced without waiting on the owner's own request, and a session from
+    before the recovery no longer signs in."""
     from sqlalchemy import text
 
-    from celerp.services import backup_export, backup_import
+    from celerp.migrations.compatibility import admit
+    from celerp.services import backup_export
     _set_enabled(["celerp-inventory"])
     rec = _Recovery(tmp_path, monkeypatch, real_database=True)
     user = await owner(real_engine)
     alpha = await company(real_engine, user, "Alpha Trading", "alpha")
     tok = await token(real_engine, user, alpha)
+    async with real_engine.begin() as conn:  # as every start records it
+        await conn.run_sync(admit)
     source = await backup_export.export_full()
     try:
         await company(real_engine, user, "Beta Trading", "beta")
         assert (await real_client.get("/companies/me", headers=auth(tok))).status_code == 200
-        result = await backup_import.run_recovery(source)
+        rec.cloud(source, tmp_path)
+        # A restore that has to wait for the request that started it fails here, not after minutes.
+        monkeypatch.setenv("PGOPTIONS", "-c lock_timeout=5s")
+        r = await real_client.post("/backup/restore/snap-1", headers=auth(tok))
     finally:
         source.unlink(missing_ok=True)
-    assert result.ok is True, result.error
+    assert "Database restored from the recovery point." in r.text, r.text
     async with real_engine.connect() as conn:
         names = {r[0] for r in await conn.execute(text("SELECT name FROM companies"))}
     assert names == {"Alpha Trading"}
@@ -919,6 +933,39 @@ async def test_streamed_export_round_trips_through_recovery(tmp_path, monkeypatc
     assert result.ok is True, result.error
     assert await _company_names(real_engine) == {"Alpha Trading"}
     assert attachment.read_bytes() == body
+
+
+async def test_attachments_kept_in_s3_open_after_a_restore_without_that_storage(
+        tmp_path, monkeypatch, code_config, real_engine):
+    """A backup made where attachments are kept in S3 storage is restored on a computer that
+    has no such storage: the records lead to the restored files, and nothing else changes."""
+    from sqlalchemy import text
+
+    from celerp.services import attachments, backup_export, backup_import
+    _set_enabled(["celerp-inventory"])
+    rec = _Recovery(tmp_path, monkeypatch, real_database=True)
+    cloud = "https://s3.example.test/files/attachments/"
+    cid = await company(real_engine, await owner(real_engine), "Alpha Trading", "alpha")
+    settings = {"logo": f"{cloud}{cid}/scan.pdf", "site": "https://s3.example.test/other/scan.pdf", "note": "50% 'ok'"}
+    async with real_engine.begin() as conn:
+        await conn.execute(text("UPDATE companies SET settings = CAST(:s AS json)"), {"s": json.dumps(settings)})
+    stored = rec.data / "static" / "attachments" / str(cid) / "scan.pdf"
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(b"PDF-BYTES")
+    meta = {**await backup_export.archive_meta(), "cloud_attachments_url": cloud}
+    monkeypatch.setattr(backup_export, "archive_meta", AsyncMock(return_value=meta))
+    source = await backup_export.export_full()
+    try:
+        stored.unlink()
+        result = await backup_import.run_recovery(source)
+    finally:
+        source.unlink(missing_ok=True)
+
+    assert result.ok is True, result.error
+    async with real_engine.connect() as conn:
+        restored = (await conn.execute(text("SELECT settings FROM companies"))).scalar_one()
+    assert {k: restored[k] for k in ("site", "note")} == {k: settings[k] for k in ("site", "note")}
+    assert await attachments.read_company_file(cid, restored["logo"], 100) == b"PDF-BYTES"
 
 
 async def _recovery_of_a_real_dump(tmp_path, monkeypatch, real_engine, history: str | None):
@@ -1065,6 +1112,8 @@ class _Relay:
         self.webhooks: set[str] = set()
         self.plan: dict[str, list[str]] = {}
         self.deletes: list[tuple[str, str]] = []
+        self.signed_in = True
+        monkeypatch.setattr(state, "_session_token", "s")
         monkeypatch.setattr(state, "relay_http_url", lambda: RELAY)
         monkeypatch.setattr(state, "relay_session_headers", lambda: {"X-Session-Token": "s"})
 
@@ -1075,7 +1124,8 @@ class _Relay:
         self.router = respx.mock(assert_all_called=False)
         self.router.get(url__regex=rf"{RELAY}/tokens/(?P<name>[\w-]+)/revision").mock(
             side_effect=lambda request, name: (
-                httpx.Response(200, json={"revision": self.live[name]}) if name in self.live
+                httpx.Response(401) if not self.signed_in
+                else httpx.Response(200, json={"revision": self.live[name]}) if name in self.live
                 else httpx.Response(404)))
 
         def _delete(request, name):
@@ -1137,33 +1187,34 @@ async def _local_connectors(engine) -> list[str]:
         return sorted((await conn.execute(text("SELECT connector FROM connector_configs"))).scalars().all())
 
 
-def _marked_connectors() -> list[dict] | None:
+def _outstanding() -> list[tuple[str, str | None]]:
     from celerp.services import backup_import
-    if not backup_import.recovery_incomplete():
-        return None
-    return json.loads(backup_import._marker_path().read_text())["connectors"]
+    return [(e["connector"], e["revision"]) for e in backup_import._outstanding_disconnects()]
 
 
-async def test_connector_revoke_failure_does_not_abandon_the_connectors_after_it(
+async def test_restore_finishes_when_a_service_cannot_be_disconnected(
         rec, tmp_path, relay_connectors, real_engine):
-    """The second of three connectors cannot be revoked: the third is still revoked,
-    the second stays recorded for the next attempt with the connection it was sent
-    for, and nothing local is replaced while it is outstanding."""
+    """The second of three connectors cannot be revoked: the third is still revoked, the
+    backup is restored, the owner is told which service is still connected, and it stays
+    recorded with the connection the disconnect was sent for until that one is gone."""
     from celerp.services import backup_import
     await _connect_three(real_engine)
     rec.seed()
-    before = rec.trees()
-    relay_connectors.plan["woocommerce"] = ["fail"] * 4
+    relay_connectors.plan["woocommerce"] = ["fail"] * 3
 
     result = await backup_import.run_recovery(_archive(tmp_path / "src.celerp-backup", SOURCE_FILES))
 
-    assert result.ok is False and "restart Celerp" in result.error
+    assert result.ok is True, result.error
+    assert any("WooCommerce" in w for w in result.warnings), result.warnings
+    assert backup_import.recovery_incomplete() is False
+    assert await _local_connectors(real_engine) == []
     assert set(relay_connectors.live) == {"woocommerce"}
-    assert relay_connectors.webhooks == set()
-    marked = _marked_connectors()
-    assert [(e["connector"], e["revision"]) for e in marked] == [("woocommerce", "woocommerce-rev-1")]
-    assert rec.restored == [] and rec.trees() == before
-    assert await _local_connectors(real_engine) == ["quickbooks", "shopify", "woocommerce"]
+    assert _outstanding() == [("woocommerce", "woocommerce-rev-1")]
+
+    await backup_import.disconnect_outstanding()
+    assert _outstanding() == [("woocommerce", "woocommerce-rev-1")]
+    await backup_import.disconnect_outstanding()
+    assert _outstanding() == [] and relay_connectors.live == {}
 
 
 async def test_lost_disconnect_response_is_retried_as_the_same_disconnect(
@@ -1186,47 +1237,91 @@ async def test_lost_disconnect_response_is_retried_as_the_same_disconnect(
     assert await _local_connectors(real_engine) == []
 
 
-async def test_rollback_after_partial_revoke_leaves_no_remote_connection_behind(
+async def test_start_finishes_an_interrupted_recovery_before_there_is_a_connect_session(
         rec, tmp_path, relay_connectors, real_engine):
-    """Revocation fails part way and the recovery is put back from the safety archive:
-    the put-back revokes what was left first, so once the restored local connector
-    configs are cleared no relay connection or store webhook outlives them."""
+    """Celerp stopped with every connection still to disconnect. The next start has no
+    Connect session yet, so the relay would refuse every request: the installation is put
+    back all the same, and the connections are ended once there is a session."""
+    from celerp.gateway import state
     from celerp.services import backup_import
     await _connect_three(real_engine)
     rec.seed()
-    relay_connectors.plan["woocommerce"] = ["fail", "fail"]
+    safety = _archive(tmp_path / "safety.celerp-backup", SOURCE_FILES)
+    backup_import._mark_recovery_started(safety, await backup_import._current_connectors())
+    relay_connectors.signed_in = False
+    state.set_session_token("")
 
-    result = await backup_import.run_recovery(_archive(tmp_path / "src.celerp-backup", SOURCE_FILES))
+    await backup_import.finish_incomplete_recovery()
 
-    assert result.ok is False and "put back" in result.error, result.error
-    assert rec.restored == [SAFETY_DUMP]
-    assert relay_connectors.live == {} and relay_connectors.webhooks == set()
-    assert await _local_connectors(real_engine) == []
     assert backup_import.recovery_incomplete() is False
+    assert rec.restored == [SOURCE_DUMP]
+    assert await _local_connectors(real_engine) == []
+    failure = backup_import.take_recovery_failure()
+    assert "put back" in failure and "Shopify" in failure
+    await backup_import.disconnect_outstanding()
+    assert len(_outstanding()) == 3
+
+    relay_connectors.signed_in = True
+    state.set_session_token("s")
+    await backup_import.disconnect_outstanding()
+    assert _outstanding() == [] and relay_connectors.live == {} and relay_connectors.webhooks == set()
 
 
-async def test_marker_stays_while_a_connector_outcome_is_unconfirmed(
-        rec, tmp_path, relay_connectors, real_engine):
-    """While any connector's disconnect stays unconfirmed the recovery marker stays,
-    across restarts; the start that confirms it puts the installation back and only
-    then clears the marker."""
+async def test_installation_is_put_back_while_a_service_cannot_be_disconnected(
+        rec, tmp_path, relay_connectors, real_engine, monkeypatch):
+    """The replacement fails and one service does not answer: the installation is put back
+    and opens, and that connection stays recorded to be ended later."""
     from celerp.services import backup_import
     await _connect_three(real_engine)
     rec.seed()
-    relay_connectors.plan["quickbooks"] = ["timeout"] * 6
+    relay_connectors.plan["quickbooks"] = ["timeout"] * 2
+    real_restore, failures = backup_import._run_restore_script, ["disk full"]
+
+    async def _restore(dump, url):
+        if failures:
+            raise RuntimeError(failures.pop())
+        await real_restore(dump, url)
+
+    monkeypatch.setattr(backup_import, "_run_restore_script", _restore)
+    result = await backup_import.run_recovery(_archive(tmp_path / "src.celerp-backup", SOURCE_FILES))
+
+    assert result.ok is False and "put back" in result.error and "QuickBooks" in result.error
+    assert rec.restored == [SAFETY_DUMP]
+    assert backup_import.recovery_incomplete() is False
+    assert _outstanding() == [("quickbooks", "quickbooks-rev-1")]
+    assert await _local_connectors(real_engine) == []
+
+
+@pytest.mark.parametrize("revision", [None, "shopify-rev-1"], ids=["never_reached", "reached"])
+async def test_a_service_connected_again_after_the_restore_stays_connected(
+        rec, relay_connectors, real_engine, revision):
+    """The owner connects Shopify again before the old connection could be ended: the new
+    connection replaced it at the relay, so it is left alone."""
+    from celerp.services import backup_import
+    company_id = await _connect_three(real_engine)
+    relay_connectors.live["shopify"] = "shopify-rev-2"
+    backup_import._write_outstanding([{"company_id": company_id, "connector": "shopify",
+                                       "webhook_ids": [], "revision": revision}])
+
+    await backup_import.disconnect_outstanding()
+
+    assert _outstanding() == [] and relay_connectors.live["shopify"] == "shopify-rev-2"
+    assert relay_connectors.deletes == []
+
+
+async def test_connections_still_to_end_are_carried_into_the_next_restore(
+        rec, tmp_path, relay_connectors, real_engine):
+    """A second restore made while a connection from before the first is still to be ended
+    ends that connection too."""
+    from celerp.services import backup_import
+    rec.seed()
+    backup_import._write_outstanding([{"company_id": str(uuid.uuid4()), "connector": "quickbooks",
+                                       "webhook_ids": [], "revision": "quickbooks-rev-1"}])
 
     result = await backup_import.run_recovery(_archive(tmp_path / "src.celerp-backup", SOURCE_FILES))
-    assert result.ok is False and "restart Celerp" in result.error
-    await backup_import.finish_incomplete_recovery()
-    assert [e["connector"] for e in _marked_connectors()] == ["quickbooks"]
-    assert rec.restored == []
 
-    await backup_import.finish_incomplete_recovery()
-    assert backup_import.recovery_incomplete() is False
-    assert relay_connectors.live == {}
-    assert {d[1] for d in relay_connectors.deletes if d[0] == "quickbooks"} == {"quickbooks-rev-1"}
-    assert rec.restored == [SAFETY_DUMP]
-    assert await _local_connectors(real_engine) == []
+    assert result.ok is True, result.error
+    assert "quickbooks" not in relay_connectors.live and _outstanding() == []
 
 
 async def test_recovery_that_cannot_be_undone_keeps_installation_closed(rec, tmp_path, monkeypatch,
@@ -1488,7 +1583,7 @@ async def test_boot_finishes_unfinished_recovery_before_schema_init(rec, tmp_pat
     async with main_mod.lifespan(None):
         pass
 
-    assert rec.names()[:4] == ["guard", "revoke", "pg_restore", "reconcile"]
+    assert rec.names()[:3] == ["guard", "pg_restore", "reconcile"]
     assert rec.restored == [SOURCE_DUMP]
     assert backup_import.recovery_incomplete() is False
     assert rec.tree("ai_uploads") == {"new.txt": b"SOURCE-AI"}
@@ -1691,7 +1786,6 @@ async def test_own_or_older_copys_recovery_is_resumed(rec, tmp_path, running_254
                       marker_version)
     await backup_import.finish_incomplete_recovery()
     assert backup_import.recovery_incomplete() is False
-    assert rec.names().index("revoke") < rec.names().index("pg_restore")
     assert rec.restored[-1] == SOURCE_DUMP
     assert rec.tree("ai_uploads") == {"new.txt": b"SOURCE-AI"}
 

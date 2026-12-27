@@ -657,10 +657,11 @@ async def proxy_attachment(request: Request, path: str) -> Response:
     if not token:
         return RedirectResponse("/login", status_code=302)
     import ui.api_client as api
+    from celerp.services.attachments import LOCAL_URL_PREFIX
     # Attachments can be large binaries, so they ride the small bulk transport and
     # never contend with interactive page traffic for a connection.
     async with api._local_client(token=token, timeout=30.0, follow_redirects=False, bulk=True) as c:
-        r = await c.get(f"/static/attachments/{path}")
+        r = await c.get(f"{LOCAL_URL_PREFIX}{path}")
     return Response(content=r.content, media_type=inert_media_type(r.headers.get("content-type", "application/octet-stream")),
                     status_code=r.status_code)
 
