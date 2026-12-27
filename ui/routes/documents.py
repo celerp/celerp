@@ -29,8 +29,8 @@ from celerp.downloads import content_disposition
 from celerp.exchange.en16931 import TYPE_CODES as EINVOICE_TYPE_CODES
 from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_line, csv_unquote_rows
 from celerp.services.units import (
-    DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, is_non_stock_line, line_receive_kind, plain_number,
-    quantity_step, sum_quantities, unit_decimals,
+    DEFAULT_UNITS, RECEIVE_KINDS, build_unit_map, default_receive_as, format_qty, line_receive_kind, plain_number,
+    quantity_step, unit_decimals,
 )
 from celerp.services.line_measures import identifier_backfill, item_measure_meta, line_identifier, line_label, line_name, measure_locks, measure_sublines, qty_label, resolve_line_measures, splitting_allowed
 from ui.components.shell import base_shell, page_header, toast_header, page_title
@@ -1526,34 +1526,13 @@ def _return_box_id(entity_id) -> str:
     return f"receive-return-{str(entity_id).replace(':', '-')}"
 
 
-def _customer_return_rows(doc: dict) -> list[dict]:
-    """What a credit memo's receive box offers: each stocked line, at the memo's quantity less
-    what came back of its SKU already (earlier lines first), so an ordinary return needs
-    nothing typed and a second visit offers only the rest."""
-    from decimal import Decimal
-    back: dict[str, Decimal] = {}
-    for got in doc.get("return_received_items") or []:
-        back[got.get("sku") or ""] = sum_quantities((back.get(got.get("sku") or "", 0), got.get("quantity")))
-    rows: list[dict] = []
-    for li in doc.get("line_items") or []:
-        sku = li.get("sku") or ""
-        if not sku or is_non_stock_line(li.get("inventory_type"), li.get("sell_by")):
-            continue
-        quantity = sum_quantities((li.get("quantity"),))
-        taken = min(quantity, back.get(sku, Decimal(0)))
-        back[sku] = back.get(sku, Decimal(0)) - taken
-        rows.append({"sku": sku, "item_id": li.get("item_id") or "", "name": li.get("name") or sku,
-                     "unit": li.get("unit") or "", "quantity": plain_number(quantity - taken)})
-    return rows
-
-
 def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, value_for: frozenset = frozenset(),
                                    notice: str | dict | None = None, confirm_extra: bool = False,
                                    operation_key: str = ""):
     """The receive box of a finalized credit memo, when celerp-inventory is installed.
 
-    Each stocked line has its own quantity field, at what the memo credits less what came
-    back already (_customer_return_rows); the user changes it to what actually came back, leaves it at
+    Each lot still to come back has its own quantity field, at what the server offers for it
+    (the memo's return_offer), so an ordinary return needs nothing typed; the user changes it to what actually came back, leaves it at
     0 for goods that did not, and adds a product the memo does not name. Receiving never
     changes the memo. ``rows`` keeps what the user entered when the server asks for more:
     a value per unit for the SKUs in ``value_for`` (goods with no sale or stock to take a cost
@@ -1573,12 +1552,20 @@ def _render_receive_return_section(doc: dict, rows: list[dict] | None = None, va
     entity_id = doc.get("entity_id") or doc.get("id") or ""
     cid_safe = _return_box_id(entity_id)
     received = doc.get("return_received_items") or []
-    rows = _customer_return_rows(doc) if rows is None else rows
+    offer = {r["item_id"]: r for r in doc.get("return_offer") or [] if r["item_id"]}
+    rows = doc.get("return_offer") or [] if rows is None else rows
+    skus = [row.get("sku") for row in rows]
+
+    def product_label(row: dict) -> str:
+        # Two lots of one product are told apart by where they left from and their barcode.
+        lot = offer.get(row.get("item_id")) or {}
+        label = row["name"] if row["name"] == row["sku"] else f"{row['name']} ({row['sku']})"
+        return " · ".join(filter(None, (label, lot.get("location"),
+                                        lot.get("barcode") if skus.count(row["sku"]) > 1 else "")))
 
     def row_fields(i: int, row: dict) -> Div:
         # A memo line shows its product; a product the memo does not name is picked by its SKU.
-        product = ([Span(row["name"] if row["name"] == row["sku"] else f"{row['name']} ({row['sku']})",
-                         cls="receive-row__label"),
+        product = ([Span(product_label(row), cls="receive-row__label"),
                     Input(type="hidden", name=f"items[{i}][sku]", value=row["sku"])] if row.get("name") else
                    [searchable_select(f"items[{i}][sku]", [], value=row.get("sku") or "",
                                       placeholder=t("documents.receive_other_product"),
@@ -4984,7 +4971,7 @@ def setup_routes(app):
                 return _action_error(e)
             sku = (data.get("params") or {}).get("sku") or ""
             for row in rows:
-                memo_line = next((r for r in _customer_return_rows(doc) if r["sku"] == row["sku"]), None)
+                memo_line = next((li for li in doc.get("line_items") or [] if li.get("sku") == row["sku"]), None)
                 row.update(name=row.get("name") or (memo_line or {}).get("name") or "",
                            unit=(memo_line or {}).get("unit") or "")
             return _render_receive_return_section(

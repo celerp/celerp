@@ -2073,7 +2073,8 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
         except Exception:
             # The note degrades to nothing, as the memo labels do; the stored totals stand.
             doc.pop("memo_fixed_taken", None)
-    elif doc.get("doc_type") == "credit_note" and doc.get("return_received_items"):
+    elif doc.get("doc_type") == "credit_note" and doc.get("status") not in ("draft", "void"):
+        doc["return_offer"] = await _return_offer(session, company_id, row.state)
         # What a release let this note take back past what was sold, kept as booked and named
         # here (owner return spec 5): units no sale sent out, value booked above the cost relieved.
         from celerp.services import auto_je
@@ -13751,6 +13752,88 @@ class ReceiveReturnPayload(BaseModel):
     extra: bool = Field(default=False, description=(
         "True when the user confirms these are more goods, for a line already received in full; "
         "otherwise such a receipt is refused as a likely duplicate."))
+
+
+async def _return_offer(session: AsyncSession, company_id: str, note: dict) -> list[dict]:
+    """The goods still to come back on a credit note: per stocked line, a row for each lot its
+    invoice line shipped (auto_je.doc_line_of_lot), at the units of that lot not back yet on
+    any note, up to what the note credits less what it received. A line whose lots are not
+    known (no invoice, nothing shipped) is one row on the lot it names.
+
+    A receipt counts against the line of the lot it was valued from. One that names no such lot
+    (an older release's, or goods no sale sent out) counts against the lines of its product,
+    first those whose lots have fewer left than the line still credits, then earlier lines."""
+    from celerp.models.company import Location
+    from celerp.models.ledger import LedgerEntry
+    from celerp.services import auto_je
+    from celerp.services.fulfill import returned_from
+
+    def sku_of(record: dict) -> str:
+        return str(record.get("sku") or "").strip()
+
+    lines = [(li, line_item_id(li)) for li in note.get("line_items") or []
+             if sku_of(li) and not is_non_stock_line(li.get("inventory_type"), li.get("sell_by"))]
+    invoice_id = note.get("original_doc_id")
+    invoice = await session.get(Projection, {"company_id": company_id, "entity_id": invoice_id}) if invoice_id else None
+    shipped: dict[str, tuple[Projection, str | None]] = {}
+    if invoice is not None and lines:
+        for lot in (await session.execute(select(Projection).where(
+            Projection.company_id == company_id, Projection.entity_type == "item",
+            Projection.state["sku"].as_string().in_({li["sku"] for li, _ in lines}),
+        ).order_by(Projection.created_at.desc(), Projection.entity_id.desc()))).scalars():
+            if sent_out_by(lot.state or {}, invoice_id):
+                index = await auto_je.doc_line_of_lot(session, company_id, invoice_id, invoice.state, lot.entity_id, lot.state)
+                shipped[lot.entity_id] = (lot, None if index is None else invoice.state["line_items"][index].get("line_id"))
+    back = await returned_from(session, company_id, sorted(shipped))
+    left = {lot: to_decimal(row.state.get("quantity") or 0) - back.get(lot, (Decimal(0),))[0]
+            for lot, (row, _line) in shipped.items()}
+
+    def lots_of(li: dict, named: str | None) -> list[str]:
+        same = [lot for lot, (row, _line) in shipped.items() if sku_of(row.state) == sku_of(li)]
+        own = [lot for lot in same if li.get("source_line_id") and shipped[lot][1] == li["source_line_id"]]
+        return sorted(own or same, key=lambda lot: lot != named)
+
+    lots = [lots_of(li, named) for li, named in lines]
+    due = [sum_quantities((li.get("quantity"),)) for li, _ in lines]
+    received = note.get("return_received_items") or []
+    valued_from = dict((await session.execute(select(
+        LedgerEntry.entity_id, LedgerEntry.metadata_[VALUED_FROM_KEY].as_string()).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.event_type == "item.created",
+            LedgerEntry.entity_id.in_([got.get("item_id") for got in received])))).all()) if received else {}
+    unplaced: list[tuple[str, Decimal]] = []
+
+    def settle(quantity: Decimal, order: list[int]) -> Decimal:
+        for i in order:
+            taken = min(quantity, due[i])
+            due[i] -= taken
+            quantity -= taken
+        return quantity
+
+    for got in received:
+        lot = valued_from.get(got.get("item_id"))
+        rest = settle(sum_quantities((got.get("quantity"),)),
+                      [i for i, (_li, named) in enumerate(lines) if lot and (lot in lots[i] or lot == named)])
+        unplaced.append((sku_of(got), rest))
+    for sku, quantity in unplaced:
+        settle(quantity, sorted((i for i, (li, _named) in enumerate(lines) if sku_of(li) == sku),
+                                key=lambda i: not lots[i] or sum(left[lot] for lot in lots[i]) >= due[i]))
+
+    offer: list[dict] = []
+    for (li, named), line_lots, quantity in zip(lines, lots, due):
+        for lot in line_lots or [named]:
+            units = min(quantity, left[lot]) if line_lots else quantity
+            if units <= 0:
+                continue
+            quantity -= units
+            row = shipped[lot][0] if line_lots else None
+            if row is not None:
+                left[lot] -= units
+            place = await session.get(Location, row.location_id) if row is not None and row.location_id else None
+            offer.append({"sku": li["sku"], "item_id": lot or "", "name": li.get("name") or li["sku"],
+                          "unit": li.get("unit") or "", "quantity": plain_number(units),
+                          "location": place.name if place else "",
+                          "barcode": (row.state.get("barcode") if row is not None else "") or ""})
+    return offer
 
 
 async def _returned_lot_origin(session: AsyncSession, company_id: str, ref: dict, cost: Decimal, *,

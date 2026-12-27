@@ -12,6 +12,7 @@ from test_cost_follows_goods import _invoice, _ship
 from test_cost_restatement import _state
 from test_credit_and_return_bounds import _cn, _no_sale, _return
 from test_invoice_unshipped_books import _lot
+from test_landed_cost_lineage import _location
 from test_lot_value_boundary import GAIN, _role
 from test_money_stock_and_contact_invariants import _account_net
 from test_posting_roles_race_pg_draft import race  # noqa: F401  (race is a fixture)
@@ -65,16 +66,16 @@ async def test_the_receive_box_offers_each_line_at_what_is_left_and_asks_inline(
     monkeypatch.setattr(loader, "loaded_modules", lambda: [{"name": "celerp-inventory"}])
     doc = {"entity_id": "doc:CN-1", "doc_type": "credit_note", "status": "final",
            "line_items": [{"sku": "A", "name": "Widget", "quantity": 3}, {"sku": "S", "sell_by": "service", "quantity": 1}],
-           "return_received_items": [{"sku": "A", "name": "Widget", "quantity": 1, "no_sale": True}]}
-    rows = documents._customer_return_rows(doc)
-    assert [(r["sku"], r["quantity"]) for r in rows] == [("A", "2")]
+           "return_received_items": [{"sku": "A", "name": "Widget", "quantity": 1, "no_sale": True}],
+           "return_offer": [{"sku": "A", "item_id": "", "name": "Widget", "unit": "", "quantity": "2"}]}
+    rows = doc["return_offer"]
     html = to_xml(documents._render_receive_return_section(doc))
     assert 'name="items[0][quantity]"' in html and 'value="2"' in html
     assert 'name="items[1][sku]"' in html and "/docs/return-product-options" in html  # another product
     assert "hx-confirm=\"Receive" not in html and "Receive more goods" in html
     assert "Returned goods" in html and 'aria-label="Quantity"' in html
     everything = to_xml(documents._render_receive_return_section(
-        {**doc, "return_received_items": [{"sku": "A", "name": "Widget", "quantity": 3}]}))
+        {**doc, "return_received_items": [{"sku": "A", "name": "Widget", "quantity": 3}], "return_offer": []}))
     assert "Receive more goods" not in everything and "<summary>Another product that came back" in everything
     asked = to_xml(documents._render_receive_return_section(
         doc, [{**rows[0], "quantity": "5"}], value_for=frozenset({"A"}),
@@ -223,3 +224,116 @@ async def test_a_return_booked_below_its_sales_cost_names_the_difference(monkeyp
     none = to_xml(documents._render_receive_return_section(
         {**doc, "return_excess": [{"sku": "A", "units": "1", "value": "0.00"}]}))
     assert "came back beyond" in none and "the cost its sales relieved" not in none
+
+
+async def _box(auth, cn: str) -> dict[str, str]:
+    """The fields of the memo's receive form as its page offers them, read through the browser routes."""
+    from test_form_submitted_twice import _form
+    from test_list_old_rule_total_ui import _browser, _token
+    async with _browser(_token(auth)) as ui:
+        page = (await ui.get(f"/docs/{cn}")).text
+    return dict(_form(page, f"/docs/{cn}/receive-return"))
+
+
+async def _submit(auth, cn: str, fields: dict[str, str]):
+    from test_list_old_rule_total_ui import _browser, _token
+    async with _browser(_token(auth)) as ui:
+        return await ui.post(f"/docs/{cn}/receive-return", data=fields)
+
+
+def _offered(fields: dict[str, str]) -> dict[str, str]:
+    """{lot: quantity} of the rows that name a product."""
+    return {fields[f"items[{i}][item_id]"]: fields[f"items[{i}][quantity]"]
+            for i in range(9) if fields.get(f"items[{i}][item_id]")}
+
+
+async def _credit_invoice(client, auth, invoice: str) -> str:
+    """The finalized credit memo of every line of ``invoice``, each naming the line it credits."""
+    from ui.routes.documents import _credited_lines
+    doc = (await client.get(f"/docs/{invoice}", headers=auth["headers"])).json()
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "credit_note", "original_doc_id": invoice, "ref_id": f"CN-{uuid.uuid4().hex[:6]}",
+        "line_items": _credited_lines(doc["line_items"]), "total": doc["total"]})
+    assert r.status_code == 200, r.text
+    f = await client.post(f"/docs/{r.json()['id']}/finalize", headers=auth["headers"], json={})
+    assert f.status_code == 200, f.text
+    return r.json()["id"]
+
+
+def _with_inventory(monkeypatch) -> None:
+    from celerp.modules import loader
+    monkeypatch.setattr(loader, "loaded_modules", lambda: [{"name": "celerp-inventory"}])
+
+
+async def test_return_of_cross_lot_invoice_line_restores_each_location(client, session, auth, monkeypatch):
+    """One invoice line shipped from two lots in two warehouses: the box offers each lot, and
+    the proposed return puts one unit back in each at its own cost, with no stock gain."""
+    from celerp.models.projections import Projection
+    _with_inventory(monkeypatch)
+    sku = f"RRB-{uuid.uuid4().hex[:4]}"
+    here, there = await _location(client, auth), await _location(client, auth)
+    a = await _lot(client, auth, sku, 1, 10.0, location_id=here, allow_splitting=True)
+    b = await _lot(client, auth, sku, 1, 30.0, location_id=there, allow_splitting=True)
+    inv = await _invoice(client, auth, [(a, sku, 2)])
+    await _ship(client, auth, inv, a)
+    cn = await _credit_invoice(client, auth, inv)
+    fields = await _box(auth, cn)
+    assert _offered(fields) == {a: "1", b: "1"}, fields
+    gain = await _role(session, auth, GAIN)
+    r = await _submit(auth, cn, fields)
+    assert r.status_code == 200 and "receive-return__got" in r.text, r.text[-2000:]
+    session.expire_all()
+    got = (await _state(session, auth, cn))["return_received_items"]
+    assert sorted(float(i["cost_total"]) for i in got) == [10.0, 30.0], got
+    places = [(await session.get(Projection, {"company_id": uuid.UUID(str(auth["company_id"])),
+                                              "entity_id": i["item_id"]})).location_id for i in got]
+    assert {str(p) for p in places} == {here, there}
+    assert await _account_net(session, auth["company_id"], gain) == 0.0
+    await assert_settled(client, session, auth)
+
+
+@pytest.mark.parametrize("named", [True, False])
+async def test_partial_return_of_second_same_sku_line_preserves_first(client, session, auth, monkeypatch, named):
+    """Two lines of one product from two lots; the second line's unit comes back first. The
+    next visit offers the first line's lot only. A receipt whose lot is not recorded keeps the
+    allocation by product, earlier lines first."""
+    from celerp.accounting_roles import VALUED_FROM_KEY
+    from celerp.models.ledger import LedgerEntry
+    from sqlalchemy import select
+    _with_inventory(monkeypatch)
+    sku = f"RRB-{uuid.uuid4().hex[:4]}"
+    a, b = await _lot(client, auth, sku, 1, 10.0), await _lot(client, auth, sku, 1, 30.0)
+    inv = await _invoice(client, auth, [(a, sku, 1), (b, sku, 1)])
+    await _ship(client, auth, inv, a, b)
+    cn = await _credit_invoice(client, auth, inv)
+    fields = await _box(auth, cn)
+    assert _offered(fields) == {a: "1", b: "1"}, fields
+    row = next(i for i in range(2) if fields[f"items[{i}][item_id]"] == a)
+    r = await _submit(auth, cn, {**fields, f"items[{row}][quantity]": "0"})
+    assert r.status_code == 200, r.text[-2000:]
+    if not named:
+        session.expire_all()
+        [got] = (await _state(session, auth, cn))["return_received_items"]
+        event = (await session.execute(select(LedgerEntry).where(
+            LedgerEntry.entity_id == got["item_id"], LedgerEntry.event_type == "item.created"))).scalar_one()
+        event.metadata_ = {k: v for k, v in event.metadata_.items() if k != VALUED_FROM_KEY}
+        await session.commit()
+        assert list(_offered(await _box(auth, cn)).values()) == ["1"]
+        return
+    rest = await _box(auth, cn)
+    assert _offered(rest) == {a: "1"}, rest
+    r = await _submit(auth, cn, rest)
+    assert r.status_code == 200, r.text[-2000:]
+    session.expire_all()
+    got = (await _state(session, auth, cn))["return_received_items"]
+    assert [float(i["cost_total"]) for i in got] == [30.0, 10.0] and not any(i.get("no_sale") for i in got), got
+    await assert_settled(client, session, auth)
+
+
+async def test_completed_return_only_accepts_another_product(client, session, auth, monkeypatch):
+    """Once every credited unit is back the box has no row for it, only the one for another product."""
+    _with_inventory(monkeypatch)
+    sku, _, cn = await _sold_and_credited(client, auth)
+    assert (await _return(client, auth, cn, sku, 2)).status_code == 200
+    fields = await _box(auth, cn)
+    assert sku not in fields.values() and fields["items[0][sku]"] == "" and "items[1][sku]" not in fields, fields
