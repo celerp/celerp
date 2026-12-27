@@ -49,6 +49,7 @@ from .services import (
     BatchImportRequest,
     BatchImportResult,
     adjust_item_quantity,
+    receiving_document,
     ImportPlan,
     ImportRejected,
     allocate_internal_codes,
@@ -427,8 +428,18 @@ class TransformBody(BaseModel):
 
 
 class AdjustBody(BaseModel):
-    new_qty: FiniteFloat
+    """The quantity on hand after the change, or the quantity sent back to the supplier, which is
+    taken off what is on hand when the change is written."""
+    new_qty: FiniteFloat | None = None
+    returned_qty: FiniteFloat | None = Field(default=None, gt=0)
+    reason: str | None = None
     idempotency_key: str | None = None
+
+    @model_validator(mode="after")
+    def _one_quantity(self):
+        if (self.new_qty is None) == (self.returned_qty is None):
+            raise ValueError("Give new_qty or returned_qty, one of the two.")
+        return self
 
 
 class PriceBody(BaseModel):
@@ -2286,6 +2297,8 @@ async def get_item(entity_id: str, company_id=Depends(get_current_company_id), r
         can_author_drafts=role_has_permission(settings, role, "edit_inventory"),
     )
     result = filtered[0]
+    if source_doc := await receiving_document(session, company_id, entity_id):
+        result["source_doc"] = source_doc
     result["_version"] = row.version  # sent back by a cost editor as the version it opened on
     if (str(row.state.get("status") or "").lower() == "sold" and row.state.get("status_doc_id")
             and role_has_permission(settings, role, "view_documents")):
@@ -5110,8 +5123,19 @@ async def undo_merge(entity_id: str, company_id=Depends(get_current_company_id),
 
 @router.post("/{entity_id}/adjust", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory", "x-celerp-agent-key": "idempotency_key"}, summary="Adjust the quantity of an inventory item, such as after a count or damage.")
 async def adjust_item(entity_id: str, payload: AdjustBody, company_id=Depends(get_current_company_id), _: None = require_permission("adjust_inventory"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
+    data = payload.model_dump(exclude_none=True, exclude={"returned_qty"})
+    if payload.returned_qty is not None:
+        row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
+        done = await find_event_by_idempotency(session, company_id, payload.idempotency_key)
+        if done is not None and (done.entity_id, done.event_type) == (entity_id, "item.quantity.adjusted"):
+            return {"event_id": done.id}
+        on_hand = to_decimal((row.state if row else {}).get("quantity") or 0)
+        if to_decimal(payload.returned_qty) > on_hand:
+            raise HTTPException(status_code=422, detail=t(
+                "inventory.total_exceeds_available", total=f"{payload.returned_qty:g}", available=f"{on_hand:g}"))
+        data["new_qty"] = float(on_hand - to_decimal(payload.returned_qty))
     entry = await adjust_item_quantity(
-        session, company_id, user.id, entity_id, payload.model_dump(exclude_none=True),
+        session, company_id, user.id, entity_id, data,
         source="api", idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
     )
     await session.commit()

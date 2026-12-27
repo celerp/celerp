@@ -4531,6 +4531,29 @@ def new_item_amounts(data: dict, unit_map: dict[str, dict]) -> dict:
     return resolve_item_amounts({}, {k: data[k] for k in ("sell_by", "quantity", "weight") if k in data}, unit_map)
 
 
+async def receiving_document(session: AsyncSession, company_id, lot_id: str) -> str | None:
+    """The purchase document whose receipt brought in the goods of ``lot_id``, or of the lot it
+    was split off. None when no document did, or when several added to the same lot: which of
+    them a return belongs to is then read off the document, not guessed."""
+    from celerp.services.list_behavior import PURCHASE_DOC_TYPES
+
+    seen: set[str] = set()
+    while lot_id and lot_id not in seen:
+        seen.add(lot_id)
+        named = (await session.execute(select(LedgerEntry.metadata_["source_doc"].as_string()).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == lot_id,
+            LedgerEntry.event_type.in_(("item.created", "item.quantity.adjusted"))).distinct())).scalars().all()
+        docs = (await session.execute(select(Projection.entity_id).where(
+            Projection.company_id == company_id, Projection.entity_type == "doc",
+            Projection.entity_id.in_([d for d in named if d]),
+            Projection.state["doc_type"].as_string().in_(PURCHASE_DOC_TYPES)))).scalars().all()
+        if docs:
+            return docs[0] if len(docs) == 1 else None
+        row = await session.get(Projection, {"company_id": company_id, "entity_id": lot_id})
+        lot_id = str((row.state or {}).get("split_from") or "") if row is not None else ""
+    return None
+
+
 async def adjust_item_quantity(
     session: AsyncSession,
     company_id,

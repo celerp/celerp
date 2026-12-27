@@ -17,8 +17,8 @@ _ITEM = {"entity_id": "item:1", "sku": "S1", "quantity": 5000, "sell_by": "piece
 DOORS = {
     "reserve": ("/api/items/item:1/reserve", {"quantity": "{v}"}, "reserve_item", lambda c: c.args[2]),
     "unreserve": ("/api/items/item:1/unreserve", {"quantity": "{v}"}, "unreserve_item", lambda c: c.args[2]),
-    "return to vendor": ("/api/items/item:1/return-to-vendor", {"quantity": "{v}"}, "adjust_item",
-                         lambda c: 5000 - c.args[2]),
+    "return to vendor": ("/api/items/item:1/return-to-vendor", {"quantity": "{v}"},
+                         "return_item_to_vendor", lambda c: c.args[2]),
     "bring back in": ("/api/items/item:1/bring-back-in", {"quantity": "{v}"}, "adjust_item",
                       lambda c: c.args[2] - 5000),
     "split parts": ("/api/items/item:1/split", {"parts": "{v}"}, "split_item",

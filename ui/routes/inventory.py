@@ -4595,13 +4595,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         if qty <= 0:
             return Div(Span(t("inv.quantity_must_be_greater_than_0"), cls="flash flash--error"), id="item-action-error")
         try:
-            # Reduce item quantity
-            item = await api.get_item(token, entity_id)
-            current_qty = float(item.get("quantity", 0) or 0)
-            new_qty = max(0.0, current_qty - qty)
-            await api.adjust_item(token, entity_id, new_qty)
-            # Log the return event on the item
-            # Note: the source doc tracking for returns will be enhanced in future
+            await api.return_item_to_vendor(token, entity_id, qty, reason)
         except APIError as e:
             return Div(Span(str(e.detail), cls="flash flash--error"), id="item-action-error")
         return Response("", status_code=204, headers={"HX-Redirect": f"/inventory/{entity_id}"})
@@ -8523,6 +8517,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
                 Div(
                     Input(type="number", name="quantity", value=str(current_qty),
                           step="any", min="0", max=str(current_qty), cls="form-input form-input--sm"),
+                    Input(type="text", name="reason", placeholder=t("inventory.ph_reason"), cls="form-input form-input--sm"),
                     Button(t("btn.go"), type="submit", cls="btn btn--danger btn--xs"),
                     cls="action-card-row",
                 ),

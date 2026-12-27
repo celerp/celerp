@@ -6746,8 +6746,7 @@ class TestItemReturnToVendor:
     async def test_rtv_success_redirects(self, ui_client):
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value={"quantity": 10.0})),
-            patch("ui.api_client.adjust_item", new=AsyncMock(return_value={"event_id": "e1"})),
+            patch("ui.api_client.return_item_to_vendor", new=AsyncMock(return_value={"event_id": "e1"})),
         ):
             r = await ui_client.post(
                 "/api/items/gc:123/return-to-vendor",
@@ -6757,22 +6756,21 @@ class TestItemReturnToVendor:
         assert r.headers.get("HX-Redirect") == "/inventory/gc:123"
 
     @pytest.mark.asyncio
-    async def test_rtv_reduces_quantity_correctly(self, ui_client):
-        """return-to-vendor adjusts item to current_qty - returned_qty."""
+    async def test_rtv_sends_the_quantity_and_the_reason(self, ui_client):
+        """The typed quantity and reason reach the return."""
         captured = {}
-        async def _mock_adjust(token, entity_id, new_qty):
-            captured["new_qty"] = new_qty
+        async def _mock_return(token, entity_id, quantity, reason):
+            captured.update(quantity=quantity, reason=reason)
             return {"event_id": "e1"}
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value={"quantity": 10.0})),
-            patch("ui.api_client.adjust_item", new=_mock_adjust),
+            patch("ui.api_client.return_item_to_vendor", new=_mock_return),
         ):
             await ui_client.post(
                 "/api/items/gc:123/return-to-vendor",
-                data={"quantity": "3"},
+                data={"quantity": "3", "reason": "Damaged"},
             )
-        assert captured["new_qty"] == 7.0
+        assert captured == {"quantity": 3.0, "reason": "Damaged"}
 
     @pytest.mark.asyncio
     async def test_rtv_zero_quantity_returns_error(self, ui_client):
@@ -6799,8 +6797,7 @@ class TestItemReturnToVendor:
         from ui.api_client import APIError
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.get_item", new=AsyncMock(return_value={"quantity": 10.0})),
-            patch("ui.api_client.adjust_item", new=AsyncMock(side_effect=APIError(400, "cannot return"))),
+            patch("ui.api_client.return_item_to_vendor", new=AsyncMock(side_effect=APIError(400, "cannot return"))),
         ):
             r = await ui_client.post(
                 "/api/items/gc:123/return-to-vendor",

@@ -4763,24 +4763,6 @@ async def unvoid_doc(entity_id: str, payload: DocUnvoidBody, company_id: str = D
         except Refused as exc:
             raise HTTPException(status_code=409, detail=refusal_detail(exc)) from exc
 
-    # TODO: actual re-fulfillment after unvoid would need inventory availability check.
-    # For now, restore the fulfillment_status field so the UI reflects prior state.
-    pre_void_fulfillment = state.get("pre_void_fulfillment")
-    if pre_void_fulfillment and pre_void_fulfillment != "unfulfilled":
-        await emit_event(
-            session, company_id=company_id, entity_id=entity_id, entity_type="doc",
-            event_type="doc.fulfilled" if pre_void_fulfillment == "fulfilled" else "doc.partially_fulfilled",
-            data={
-                "fulfilled_items": state.get("fulfilled_items", []),
-                "fulfilled_by": str(user.id),
-                "fulfilled_at": state.get("fulfilled_at", ""),
-                "strategy": "restored",
-                **({"total_cogs": stored_parts(0)} if pre_void_fulfillment == "fulfilled" else {"unfulfilled_items": []}),
-            },
-            actor_id=user.id, location_id=None, source="api",
-            idempotency_key=_step_key(key, "fulfillment"), metadata_={"restored_from_unvoid": True},
-        )
-
     await session.commit()
     return {"event_id": entry.id}
 
@@ -8780,7 +8762,8 @@ async def return_consignment_items(entity_id: str, payload: ReturnBody, company_
                 moved -= to_decimal(share)
             line_moved = lot_moved.setdefault((from_line, root), {})
             line_moved[origin] = money_total((line_moved.get(origin, Decimal(0)), moved))
-        returned_data: dict = {"source_doc_id": entity_id, "qty": it.quantity_returned}
+        returned_data: dict = {"source_doc_id": entity_id, "qty": it.quantity_returned,
+                               **({"reason": payload.notes} if payload.notes else {})}
         if not owned:
             returned_data["consignment_flag"] = None
         await emit_event(

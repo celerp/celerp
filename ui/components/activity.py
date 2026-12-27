@@ -382,7 +382,13 @@ def detail_from_entry(data: dict, event_type: str, currency: str | None = None,
         if new_qty is None:
             new_qty = data.get("quantity")
         if new_qty is not None:
-            return t("activity.qty_to", qty=fmt_qty(new_qty))
+            return " - ".join([t("activity.qty_to", qty=fmt_qty(new_qty)),
+                               *([str(data["reason"])[:80]] if data.get("reason") else [])])
+    if event_type == "item.returned_to_supplier":
+        return " - ".join([t("activity.qty_lc", qty=fmt_qty(data.get("qty"))),
+                           *([str(data["reason"])[:80]] if data.get("reason") else [])])
+    if event_type == "doc.items_returned":
+        return str(data.get("notes") or "")[:80]
     if event_type == "item.transferred":
         to = data.get("to_location_name") or data.get("to_location_id") or data.get("location_name") or data.get("location_id") or ""
         frm = data.get("from_location_name") or data.get("from_location_id") or ""
