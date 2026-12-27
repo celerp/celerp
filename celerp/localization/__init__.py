@@ -62,12 +62,13 @@ def packs() -> dict[str, dict]:
     codes, each a validated TaxCode dump keeping the pack's id."""
     from celerp.localization.taxcodes import TaxCode
     loaded: dict[str, dict] = {}
+    absent: list[str] = []
     for code, entry in (_lock() or {}).items():
         path = _root() / "packs" / f"{code}.json"
         try:
             data = path.read_bytes()
         except OSError:
-            log.error("Country pack %s is missing", path.name)
+            absent.append(code)
             continue
         if hashlib.sha256(data).hexdigest() != entry.get("sha256"):
             log.error("Country pack %s does not match its digest in the lock", path.name)
@@ -82,6 +83,8 @@ def packs() -> dict[str, dict]:
                             "tags": pack.get("tags", []), "calendar": pack.get("calendar", "gregorian"), "version": entry.get("version"), "sha256": entry["sha256"]}
         except (ValueError, KeyError, TypeError) as exc:  # NoRateInForce and pydantic errors are ValueErrors
             log.error("Country pack %s does not have the pack format: %s", path.name, exc)
+    if absent:
+        log.error("Country packs missing from this build (%d): %s", len(absent), ", ".join(absent))
     return loaded
 
 

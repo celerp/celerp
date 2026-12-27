@@ -1265,7 +1265,7 @@ def _event_prefix_owners() -> dict[str, tuple[str, str]]:
     display name, owned as claim_projection_prefixes decides; a module installed twice is
     the copy first in search path order, as the loader reads it."""
     found: dict[str, tuple[Path, dict]] = {}
-    for pkg in _installed_packages():
+    for pkg in installed_packages():
         manifest = read_manifest(pkg)
         found.setdefault(manifest.get("name") or pkg.name, (pkg, manifest))
     claimed, _ = claim_projection_prefixes([
@@ -1315,13 +1315,14 @@ def _owner_of(event_type: str, owners: dict[str, tuple[str, str]]) -> tuple[str,
     return next((owner for prefix, owner in owners.items() if event_type.startswith(prefix)), None)
 
 
-def _installed_packages():
+def installed_packages():
     """Every installed module folder, enabled or not, in module search path order."""
     for root in split_module_dirs(module_search_path()):
         if not root.is_dir():
             continue
         for pkg in sorted(root.iterdir()):
-            if (pkg / "__init__.py").exists():
+            # A dot folder is an import or removal in progress, never an installed module.
+            if not pkg.name.startswith(".") and (pkg / "__init__.py").exists():
                 yield pkg
 
 
@@ -1344,7 +1345,7 @@ def installed_help_dirs() -> list[HelpSource]:
     ``help`` entry, or one pointing outside the module folder, is logged and skipped."""
     out: list[HelpSource] = []
     seen: set[str] = set()
-    for pkg in _installed_packages():
+    for pkg in installed_packages():
         manifest = read_manifest(pkg)
         name = manifest.get("name") or pkg.name
         if name in seen or "help" not in manifest:

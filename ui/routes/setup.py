@@ -319,6 +319,7 @@ def setup_routes(app):
         which are currently running.  Responses:
             phase=down    - API unreachable (restarting)
             phase=loading - API up but not all requested modules running yet
+            phase=incomplete - nothing left to wait for, and a requested module did not start
             phase=ready   - all requested modules are running
         """
         from starlette.responses import JSONResponse as _JSON
@@ -350,7 +351,11 @@ def setup_routes(app):
         # Compare against modules actually found on disk (relevant), not all
         # requested names.  A requested name that doesn't exist as a directory
         # should never block the activation page.
-        phase = "ready" if (requested and loaded_count >= len(relevant)) else "loading"
+        settled = all(m.get("running") or m.get("load_error") for m in relevant)
+        if not requested or not settled:
+            phase = "loading"
+        else:
+            phase = "ready" if loaded_count >= len(relevant) else "incomplete"
         return _JSON({
             "phase": phase,
             "requested": len(requested),
@@ -477,9 +482,10 @@ def _activating_form(lang: str = "en") -> FT:
         Div(
             Div(cls="activating-spinner"),
             P(t("setup.applying_configuration"), id="activating-status", cls="activating-status"),
+            P(id="activating-elapsed", cls="activating-status"),
             Div(id="activating-modules", cls="activating-modules"),
-            # Shown by the script when the modules do not come up within the wait:
-            # an honest failure with a way on, never an endless spinner.
+            # Shown by the script when a module failed, or when the start is taking long:
+            # a way on, never only a spinner.
             P(A(t("btn.retry", lang), href="/setup/activating", cls="auth-link"),
               " \u00b7 ",
               A(t("setup.open_dashboard", lang), href="/dashboard", cls="auth-link"),
@@ -497,28 +503,30 @@ def _activating_form(lang: str = "en") -> FT:
   var msgActivatingXofY = CFG.activatingXofY;
   var msgLoadingModules = CFG.loadingModules;
   var msgAllLoaded = CFG.allLoaded;
-  var msgTimedOut = CFG.timedOut;
+  var msgStillStarting = CFG.stillStarting;
   var msgRestarting = CFG.restarting;
   var msgApplying = CFG.applying;
   var msgModulesFailed = CFG.modulesFailed;
   var failedEl = document.getElementById('activating-failed');
   var spinnerEl = document.querySelector('.activating-spinner');
-  var attempts = 0;
-  // About two minutes of polling, then the failure message.
-  var maxAttempts = 150;
+  var elapsedEl = document.getElementById('activating-elapsed');
+  var startedAt = Date.now();
+  // A start can take several minutes. After two, the page also offers a way on, and keeps waiting.
+  var longWaitMs = 120000;
   var downSeen = false;
   // Track whether we've seen ready, and require a brief stability window
   // before redirecting (the UI server itself restarts alongside the API,
   // so the first 'ready' response may be the last one before the UI goes down).
   var readyAt = null;
   var readyStableMs = 3000;
-  // Track consecutive loading responses to detect stuck modules.
-  var loadingStreak = 0;
-  var maxLoadingStreak = 30;
+  // The server can still answer from before its restart, so a failure counts only once it stays.
+  var incompleteStreak = 0;
+  var maxIncompleteStreak = 30;
 
   function showError(message, modules) {
     statusEl.textContent = message;
     statusEl.classList.add('activating-status--error');
+    elapsedEl.hidden = true;
     if (spinnerEl) spinnerEl.hidden = true;
     failedEl.hidden = false;
     renderModules(modules, true);
@@ -546,26 +554,27 @@ def _activating_form(lang: str = "en") -> FT:
   }
 
   function poll() {
-    attempts++;
-    if (attempts > maxAttempts) {
-      showError(msgTimedOut, null);
-      return;
-    }
+    var elapsed = Date.now() - startedAt;
+    var seconds = Math.floor(elapsed / 1000);
+    elapsedEl.textContent = msgStillStarting.replace(
+      '{time}', Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+    elapsedEl.hidden = readyAt !== null;
+    if (elapsed > longWaitMs) failedEl.hidden = false;
     fetch('/setup/activating-status', {cache: 'no-store'})
       .then(function(r) { return r.json(); })
       .then(function(data) {
         if (data.phase === 'down') {
           downSeen = true;
           readyAt = null;
-          loadingStreak = 0;
+          incompleteStreak = 0;
           statusEl.textContent = msgRestarting;
           modulesEl.textContent = '';
           setTimeout(poll, 600);
-        } else if (data.phase === 'loading') {
+        } else if (data.phase === 'loading' || data.phase === 'incomplete') {
           downSeen = true;
           readyAt = null;
-          loadingStreak++;
-          if (loadingStreak > maxLoadingStreak) {
+          incompleteStreak = data.phase === 'incomplete' ? incompleteStreak + 1 : 0;
+          if (incompleteStreak > maxIncompleteStreak) {
             showError(msgModulesFailed, data.modules);
             return;
           }
@@ -577,7 +586,7 @@ def _activating_form(lang: str = "en") -> FT:
           renderModules(data.modules);
           setTimeout(poll, 700);
         } else if (data.phase === 'ready') {
-          loadingStreak = 0;
+          incompleteStreak = 0;
           statusEl.textContent = msgAllLoaded;
           renderModules(data.modules);
           if (!readyAt) { readyAt = Date.now(); }
@@ -594,7 +603,7 @@ def _activating_form(lang: str = "en") -> FT:
       .catch(function() {
         // Network error: either still restarting or not yet down
         readyAt = null;
-        loadingStreak = 0;
+        incompleteStreak = 0;
         if (!downSeen) {
           statusEl.textContent = msgApplying;
         } else {
@@ -607,7 +616,7 @@ def _activating_form(lang: str = "en") -> FT:
   // Give the /system/restart background task ~600ms to fire before first poll
   setTimeout(poll, 600);
 })();
-""", data_cfg=js_value({'activatingXofY': t('setup.activating_module_x_of_y', lang), 'loadingModules': t('setup.loading_modules', lang), 'allLoaded': t('setup.all_modules_loaded', lang), 'timedOut': t('setup.activating_timed_out', lang), 'restarting': t('setup.restarting_server', lang), 'applying': t('setup.applying_configuration', lang), 'modulesFailed': t('setup.modules_failed_to_start', lang),
+""", data_cfg=js_value({'activatingXofY': t('setup.activating_module_x_of_y', lang), 'loadingModules': t('setup.loading_modules', lang), 'allLoaded': t('setup.all_modules_loaded', lang), 'stillStarting': t('setup.still_starting', lang), 'restarting': t('setup.restarting_server', lang), 'applying': t('setup.applying_configuration', lang), 'modulesFailed': t('setup.modules_failed_to_start', lang),
                     'moduleStatus': {'done': t('settings.running', lang),
                                      'error': t('settings.failed', lang),
                                      'pending': t('settings.pending', lang)}})),

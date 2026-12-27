@@ -1575,24 +1575,6 @@ def status():
 
 
 @main.command()
-def demo():
-    """Seed the database with demo data."""
-    cfg = _read_config()
-    if not cfg:
-        click.echo("Not initialized. Run `celerp init` first.", err=True)
-        sys.exit(1)
-    ensure_database(cfg)
-    env = _config_to_env(cfg)
-    pkg_root = Path(__file__).parent.parent
-    script = pkg_root / "scripts" / "seed_demo.py"
-    if not script.exists():
-        click.echo(f"Demo script not found at {script}", err=True)
-        sys.exit(1)
-    result = subprocess.run([sys.executable, str(script)], env=env)
-    sys.exit(result.returncode)
-
-
-@main.command()
 def upgrade():
     """Upgrade Celerp to the latest version and run migrations.
 
@@ -1731,23 +1713,20 @@ def module_install(names: tuple[str, ...]) -> None:
 
 @module.command("list")
 def module_list() -> None:
-    """List installed, enabled, and available modules."""
+    """List the installed modules and whether each is enabled."""
     cfg = _read_config()
     if not cfg:
         click.echo("Not initialized. Run `celerp init` first.", err=True)
         sys.exit(1)
 
+    from celerp.modules.loader import installed_packages, is_core_folded
+    os.environ["MODULE_DIR"] = _config_to_env(cfg)["MODULE_DIR"]
     enabled: set[str] = set(cfg.get("modules", {}).get("enabled", []))
-    _pkg_root = Path(__file__).parent.parent
-    module_dir = _pkg_root / "default_modules"
-    available = sorted(
-        p.name for p in module_dir.iterdir()
-        if p.is_dir() and (p / "__init__.py").exists()
-    ) if module_dir.exists() else []
+    installed = {p.name: p.name in enabled or is_core_folded(p.name) for p in installed_packages()}
 
     click.echo(f"{'Module':<30} {'Status':<12}")
     click.echo("-" * 44)
-    for name in available:
-        status = "enabled" if name in enabled else "disabled"
-        click.echo(f"{name:<30} {status:<12}")
-    click.echo(f"\n{len(enabled)} enabled, {len(available) - len(enabled)} disabled, {len(available)} total available")
+    for name, on in sorted(installed.items()):
+        click.echo(f"{name:<30} {'enabled' if on else 'disabled':<12}")
+    on_count = sum(installed.values())
+    click.echo(f"\n{on_count} enabled, {len(installed) - on_count} disabled, {len(installed)} installed")
