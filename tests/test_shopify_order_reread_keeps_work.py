@@ -43,11 +43,9 @@ ORDERS = {
     "quantity_up": _order(3),
     "quantity_down": _order(1),
 }
-# Tees still with the customer, by what a person did before the order is read again. Part
-# shipped: the tees left and the cap is still held.
-OUT = {"shipped": 2, "part_shipped": 2, "credited": 2, "returned": 0}
-# Tees Shopify's record leaves with the customer.
-WANTED = {"unchanged": 2, "paid": 2, "restocked_whole": 0, "restocked_part": 1, "quantity_up": 3, "quantity_down": 1}
+# What a person did before the order is read again. Part shipped: the tees left and the cap is
+# still held.
+OUT = ("shipped", "part_shipped", "credited", "returned")
 
 
 def _node(order: dict) -> dict:
@@ -155,11 +153,12 @@ def _lots(records: dict[str, dict]) -> list[tuple[str, float]]:
     return sorted((s["status"], float(s["quantity"])) for s in records.values() if s.get("lot"))
 
 
-async def _read_again(engine, auth, monkeypatch, order: str) -> tuple[dict, dict, list[dict], dict]:
+async def _read_again(engine, auth, monkeypatch, order: str, attention: list[dict] | None = None) -> tuple[dict, dict, list[dict], dict]:
     """(records before, records after, what waits for a person, the invoice) of one more sync."""
     [invoice] = [d for d in await g._docs(engine, auth) if d["doc_type"] == "invoice"]
     before = await _records(engine, auth)
-    run = await g._sync_orders(monkeypatch, auth, "shopify", [copy.deepcopy(ORDERS[order])])
+    run = await g._sync_orders(monkeypatch, auth, "shopify", [copy.deepcopy(ORDERS[order])],
+                               attention=attention)
     assert run.errors is None, run
     [after] = [d for d in await g._docs(engine, auth) if d["doc_type"] == "invoice"]
     return before, await _records(engine, auth), run.attention or [], {"before": invoice, "after": after}
@@ -171,7 +170,7 @@ every_order = pytest.mark.parametrize("order", list(ORDERS))
 
 @governed_or_not
 @every_order
-@pytest.mark.parametrize("state", list(OUT))
+@pytest.mark.parametrize("state", OUT)
 async def test_goods_that_left_stay_as_a_person_left_them(real_client, real_engine, monkeypatch, state, order, governed):
     auth, invoice = await _invoiced(real_client, real_engine, monkeypatch, governed)
     await _worked(real_client, real_engine, auth, invoice, state)
@@ -183,10 +182,8 @@ async def test_goods_that_left_stay_as_a_person_left_them(real_client, real_engi
         # The issued invoice itself waits for a person whenever the order no longer matches it.
         assert len(waiting) == (order not in ("unchanged", "paid")), waiting
         return
-    differs = order not in ("unchanged", "paid") and OUT[state] != WANTED[order]
-    assert len(waiting) == differs, waiting
-    if differs:
-        assert waiting[0]["reason"]["params"]["lines"].count("TEE-S") == 1, waiting
+    # The invoice is a person's: whatever the order changed is one line about the order.
+    assert len(waiting) == (order != "unchanged"), waiting
 
 
 @governed_or_not
@@ -227,3 +224,102 @@ async def test_goods_held_for_an_issued_invoice_stay_held(real_client, real_engi
     before, after, waiting, _doc = await _read_again(real_engine, auth, monkeypatch, order)
     assert _lots(after) == _lots(before)
     assert len(waiting) == (order not in ("unchanged", "paid")), waiting
+
+
+# What a person did in Celerp with the invoice of an order, before the order is read again.
+PERSON = ["finalized", "shipped", "credited", "paid_part", "paid_whole", "draft", "edited_draft"]
+
+
+async def _by_a_person(client, engine, auth, invoice: dict, state: str) -> None:
+    doc = invoice["entity_id"]
+    if state in ("shipped", "credited"):
+        await _worked(client, engine, auth, invoice, state)
+        return
+    await _post(client, auth, f"/docs/{doc}/finalize", {})
+    if state in ("paid_part", "paid_whole"):
+        await _post(client, auth, f"/docs/{doc}/payment", {
+            "amount": 40.0 if state == "paid_part" else 150.0, "payment_date": "2026-12-27", "bank_account": "1111"})
+    if state in ("draft", "edited_draft"):
+        await _post(client, auth, f"/docs/{doc}/revert-to-draft", {})
+    if state == "edited_draft":
+        from tax_money_support import patch_doc
+
+        [now] = await g._docs(engine, auth)
+        lines = [dict(li) for li in now["line_items"]]
+        lines[1].update({"unit_price": 45.0, "line_total": 45.0})
+        r = await patch_doc(client, auth, doc, "line_items", lines)
+        assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("order", ["unchanged", "paid", "quantity_up", "restocked_part", "restocked_whole"])
+@pytest.mark.parametrize("state", PERSON)
+async def test_an_invoice_a_person_worked_on_is_not_rewritten(real_client, real_engine, monkeypatch, state, order):
+    """Its fields, journal, credit note and stock stay; what Shopify changed is one line that says
+    what changed, kept by later syncs until a person marks it, and gone when nothing differs."""
+    auth, invoice = await _invoiced(real_client, real_engine, monkeypatch, False)
+    await _by_a_person(real_client, real_engine, auth, invoice, state)
+    notes = [d for d in await g._docs(real_engine, auth) if d["doc_type"] == "credit_note"]
+    before, after, waiting, doc = await _read_again(real_engine, auth, monkeypatch, order)
+    assert doc["after"] == doc["before"]
+    assert after == before
+    # A payment Celerp holds already is no news.
+    listed = order != "unchanged" and (state, order) != ("paid_whole", "paid")
+    assert len(waiting) == listed, waiting
+    if listed:
+        [line] = waiting
+        key = {"paid": "order_paid", "quantity_up": "order_lines_changed"}.get(order, "order_reversed")
+        assert line["reason"]["message_key"] == f"connectors.attention_{key}", line
+        assert (line["label"], line["doc_id"]) == ("#9001", invoice["entity_id"]), line
+        if order == "quantity_up":
+            assert "Tee: 2 → 3" in line["reason"]["message"] and "150.00 → 200.00 USD" in line["reason"]["message"], line
+        if order == "paid":
+            assert "0.00 USD" in line["reason"]["message"], line
+        marked = line | {"reconciled": True}
+        assert (await _read_again(real_engine, auth, monkeypatch, order, waiting))[2] == waiting
+        assert (await _read_again(real_engine, auth, monkeypatch, order, [marked]))[2] == [marked]
+        assert (await _read_again(real_engine, auth, monkeypatch, "unchanged", waiting))[2] == []
+    assert [d for d in await g._docs(real_engine, auth) if d["doc_type"] == "credit_note"] == notes
+    [last] = [d for d in await g._docs(real_engine, auth) if d["doc_type"] == "invoice"]
+    assert last == doc["before"] and await _records(real_engine, auth) == before
+
+
+async def test_a_refund_the_invoice_was_issued_with_is_no_change(real_client, real_engine, monkeypatch):
+    """The order was refunded and read before a person issued its invoice: only a later refund is news."""
+    auth, invoice = await _invoiced(real_client, real_engine, monkeypatch, False)
+    await _read_again(real_engine, auth, monkeypatch, "restocked_part")
+    await _post(real_client, auth, f"/docs/{invoice['entity_id']}/finalize", {})
+    _b, _a, waiting, doc = await _read_again(real_engine, auth, monkeypatch, "restocked_part")
+    assert doc["after"] == doc["before"]
+    assert [w for w in waiting if not w.get("stock_draw")] == []
+    _b, _a, waiting, _doc = await _read_again(real_engine, auth, monkeypatch, "restocked_whole")
+    assert [w["reason"]["message_key"] for w in waiting if not w.get("stock_draw")] == ["connectors.attention_order_reversed"]
+
+
+@pytest.mark.parametrize("order", ["unchanged", "quantity_up"])
+async def test_a_draft_awaiting_issue_keeps_a_persons_edit(real_client, real_engine, monkeypatch, order):
+    """Under a tax authority obligation: an order whose issue was refused waits as a draft, a
+    person corrects a price on it, and the order is read again."""
+    from celerp.compliance import credentials
+    from tax_money_support import patch_doc
+
+    readable = credentials.readable_handle
+
+    async def unreadable(*args, **kwargs):
+        return None
+
+    auth = await g._governed_company(real_client, real_engine)
+    monkeypatch.setattr(credentials, "readable_handle", unreadable)
+    await g._sync_orders(monkeypatch, auth, "shopify", [copy.deepcopy(ORDERS["unchanged"])])
+    [draft] = await g._docs(real_engine, auth)
+    assert draft["status"] == "draft"
+    lines = [dict(li) for li in draft["line_items"]]
+    lines[1].update({"unit_price": 45.0, "line_total": 45.0})
+    assert (await patch_doc(real_client, auth, draft["entity_id"], "line_items", lines)).status_code == 200
+    [edited] = await g._docs(real_engine, auth)
+    run = await g._sync_orders(monkeypatch, auth, "shopify", [copy.deepcopy(ORDERS[order])])
+    [after] = await g._docs(real_engine, auth)
+    assert after == edited and run.errors is None, run
+    changes = [w for w in run.attention if w.get("signature")]
+    assert [w["reason"]["message_key"] for w in changes] == (
+        ["connectors.attention_order_lines_changed"] if order == "quantity_up" else []), run
+    monkeypatch.setattr(credentials, "readable_handle", readable)

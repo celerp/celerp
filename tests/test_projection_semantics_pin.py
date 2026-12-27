@@ -416,7 +416,7 @@ PINNED = {
     "default_modules/celerp-docs/celerp_docs/doc_email.py": "c966742ba2095989",
     "default_modules/celerp-docs/celerp_docs/doc_money.py": "6f7a74077044e6ef",
     "default_modules/celerp-docs/celerp_docs/doc_projections.py": "e7e350cd9d15a522",
-    "default_modules/celerp-docs/celerp_docs/doc_service.py": "d33fc392058508e9",
+    "default_modules/celerp-docs/celerp_docs/doc_service.py": "e47d2367249976aa",
     "default_modules/celerp-docs/celerp_docs/historical_lots.py": "a552fb968fe58d32",
     "default_modules/celerp-docs/celerp_docs/import_service.py": "c142c5b7e0f718ce",
     "default_modules/celerp-docs/celerp_docs/legacy_credit_notes.py": "0091836f4a873045",

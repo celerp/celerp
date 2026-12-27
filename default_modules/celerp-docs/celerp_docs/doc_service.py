@@ -83,7 +83,9 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
     line of a linked variant is bound to its stock (_bind_shopify_lines) and the invoice is
     marked ``shopify_stock_draw``. A line of an order placed before its variant's link read the
     store's figures (the link's ``stock_read_at``) is not bound: those figures count it
-    already. Orders imported before stock was drawn never draw. An invoice voided here stays void.
+    already. Orders imported before stock was drawn never draw. An invoice voided here stays void,
+    and one a person issued, settled or put back to draft stays as they left it: what the order
+    changed since raises GovernedChange (_issued_invoice_change).
     """
     import uuid
 
@@ -129,16 +131,19 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
             **({"shopify_stock_draw": True} if draws else {}),
         }
         paid, owing, changed = _shopify_settlement(order, amount_due(data))
+        refunds = [r.get("id") for r in order.get("refunds") or []]
+        refunded = [financial_status, refunds] if (
+            financial_status in ("refunded", "partially_refunded") or refunds) else None
+        if refunded or changed:
+            data["shop_reversal"] = [refunded, changed]  # what a later reading is compared with
         if unitemized:
             changed = [*(changed or []), "unitemized", str(unitemized)]
         data["amount_outstanding"] = to_stored_float(owing) if owing is not None else (
             0.0 if status == "closed" else to_stored_float(amount_due(data)))
-        refunds = [r.get("id") for r in order.get("refunds") or []]
         return await _emit_doc(
             session, company_id, data, idem_key, operation=operation, origin=None, issue="Shopify",
             paid=paid, paid_on=order.get("paid_on"), changed=changed,
-            refunded=[financial_status, refunds]
-            if financial_status in ("refunded", "partially_refunded") or refunds else None)
+            refunded=refunded)
 
 
 # The restock types with which a Shopify refund or cancel puts a line's goods back on the
@@ -477,12 +482,86 @@ def _as_ordered(state: dict) -> tuple:
         for li in state.get("line_items") or []])
 
 
+def _left_by_a_person(state: dict) -> bool:
+    """Whether a person issued a shop order's invoice, recorded a payment or credit on it, or
+    put it back to draft: from then on it is theirs, and the import never rewrites it."""
+    return bool(state.get("finalized") or state.get("revert_count") or state.get("payments")
+                or state.get("credited"))
+
+
+async def _last_imported(session, cid, entity_id: str) -> tuple[dict, bool]:
+    """(the order as the import last wrote it on the invoice, whether a person corrected its
+    lines since). Choosing the customer prices the lines anew, which is no correction."""
+    from sqlalchemy import select
+
+    from celerp.models.ledger import LedgerEntry
+
+    mine = (LedgerEntry.company_id == cid, LedgerEntry.entity_id == entity_id)
+    last = (await session.execute(select(LedgerEntry.id, LedgerEntry.data).where(
+        *mine, LedgerEntry.event_type == "doc.created", LedgerEntry.source == "connector",
+    ).order_by(LedgerEntry.id.desc()).limit(1))).first()
+    if last is None:
+        return {}, False
+    edits = [data.get("fields_changed") or {} for data in await session.scalars(select(LedgerEntry.data).where(
+        *mine, LedgerEntry.event_type == "doc.updated", LedgerEntry.id > last.id))]
+    return last.data, any(
+        "contact_id" not in edit and "line_items" in edit
+        and _as_ordered({"line_items": edit["line_items"].get("old")})
+        != _as_ordered({"line_items": edit["line_items"].get("new")}) for edit in edits)
+
+
+def _lines_changed(was: dict, now: dict) -> str:
+    """The quantities and the total an order changed, as "Tee: 2 → 3, 150.00 → 200.00 USD"."""
+    from celerp.services.money import money_display, to_decimal
+    from celerp.services.units import plain_number
+
+    def counted(state: dict) -> dict:
+        out: dict = {}
+        for li in state.get("line_items") or []:
+            out[li.get("name") or ""] = out.get(li.get("name") or "", 0) + to_decimal(li.get("quantity") or 0)
+        return out
+
+    old, new, currency = counted(was), counted(now), now.get("currency")
+    parts = [f"{name}: {plain_number(old.get(name, 0))} → {plain_number(new.get(name, 0))}"
+             for name in {**old, **new} if old.get(name, 0) != new.get(name, 0)]
+    totals = [money_display(state.get("total") or 0, currency) for state in (was, now)]
+    return ", ".join([*parts, f"{totals[0]} → {totals[1]} {currency or ''}".strip()])
+
+
+def _shop_order_change(state: dict, was: dict, data: dict, source: str) -> dict | None:
+    """What a shop order (``data``) changed since the import last wrote it (``was``) on an
+    invoice that is a person's now (``state``), as the line that asks them to settle it; None
+    when nothing did, or when the invoice already owes what the shop says is left to pay."""
+    from celerp.accounting_roles import catalog_refusal
+    from celerp.services.money import money_display, to_decimal
+
+    def owing(record: dict):
+        return to_decimal(record.get("amount_outstanding") or 0)
+
+    if data.get("shop_reversal") != was.get("shop_reversal"):
+        return catalog_refusal("connectors.attention_order_reversed", service=source)
+    if _as_ordered(data) != _as_ordered(was):
+        return catalog_refusal("connectors.attention_order_lines_changed", service=source,
+                               change=_lines_changed(was, data))
+    if owing(data) in (owing(was), owing(state)):
+        return None
+    if owing(data) > owing(was):  # a payment taken back
+        return catalog_refusal("connectors.attention_order_reversed", service=source)
+    return catalog_refusal("connectors.attention_order_paid", service=source,
+                           owing=f"{money_display(owing(data), data.get('currency'))} {data.get('currency') or ''}".strip())
+
+
 async def _issued_invoice_change(session, company_id: str, entity_id: str, data: dict, *, paid, paid_on,
                                  refunded, changed, source: str) -> str:
-    """A platform's record of an invoice issued under a tax authority obligation, met again.
-    The invoice stays as issued. A refund or an order that no longer matches it (or whose
-    platform figures, ``changed``, are not a plain sale) waits for a person (GovernedChange
-    with the signature they reconcile, which those figures are part of); a payment is recorded."""
+    """A platform's record of an invoice that is not the import's to rewrite, met again. The
+    invoice stays as it is, and what needs a person waits for them as a GovernedChange with the
+    signature they reconcile.
+
+    Issued under a tax authority obligation: a refund, or an order that no longer matches the
+    invoice (or whose platform figures, ``changed``, are not a plain sale and so are part of the
+    signature), waits; a payment is recorded. A shop order's that a person has worked on
+    (_left_by_a_person): whatever the order changed since the import last wrote it
+    (_shop_order_change) waits."""
     import hashlib
     import json
     import uuid
@@ -499,6 +578,11 @@ async def _issued_invoice_change(session, company_id: str, entity_id: str, data:
     ordered = _as_ordered(data)
     signature = hashlib.sha256(
         json.dumps([ordered, paid, refunded, *([changed] if changed else [])], default=str, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    if not (row.state or {}).get("legal_facts"):
+        reason = _shop_order_change(row.state, (await _last_imported(session, row.company_id, entity_id))[0], data, source)
+        if reason is None:
+            return "noop"
+        raise GovernedChange(reason, doc_id=entity_id, signature=signature)
     if refunded:
         raise GovernedChange(catalog_refusal("connectors.attention_issued_refund", service=source),
                              doc_id=entity_id, signature=signature)
@@ -716,6 +800,16 @@ async def _emit_doc(
         external_identity=external_identity, metadata_=first_sync_metadata(operation),
     )
     entity_id = f"doc:{idem_key}"
+    edited = False
+    if issue and (row := await session.get(Projection, (uuid.UUID(str(company_id)), entity_id))):
+        state = row.state or {}
+        if not state.get("legal_facts"):
+            was, corrected = await _last_imported(session, row.company_id, entity_id)
+            edited = corrected and state.get("status") == "draft"  # a draft that waits to be issued
+            if _left_by_a_person(state) or (edited and _as_ordered(data) != _as_ordered(was)):
+                return await _issued_invoice_change(
+                    session, company_id, entity_id, data, paid=paid, paid_on=paid_on, refunded=refunded,
+                    changed=changed, source=issue)
     try:
         async with session.begin_nested():
             outcome = await connector_upsert(session, data=data, origin=origin, **upsert)
@@ -740,7 +834,8 @@ async def _emit_doc(
         # it is issued, never carried as a balance the invoice states.
         held = ({**data, "status": "draft", "amount_outstanding": to_stored_float(amount_due(data))}
                 if issue else held_issued_in(data, platform))
-        outcome = await connector_upsert(session, data=held, origin=origin, **upsert)
+        # A person's correction of the draft's lines is issued as they made it.
+        outcome = "noop" if edited else await connector_upsert(session, data=held, origin=origin, **upsert)
         if issue:
             from celerp.accounting_roles import catalog_refusal
             from celerp_docs.routes import finalize_document
