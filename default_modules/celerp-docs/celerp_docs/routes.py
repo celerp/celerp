@@ -13882,6 +13882,7 @@ async def _return_offer(session: AsyncSession, company_id: str, note: dict) -> l
     from celerp.models.ledger import LedgerEntry
     from celerp.services import auto_je
     from celerp.services.fulfill import returned_from
+    from celerp.services.pick import in_recorded_order
 
     def sku_of(record: dict) -> str:
         return str(record.get("sku") or "").strip()
@@ -13892,10 +13893,11 @@ async def _return_offer(session: AsyncSession, company_id: str, note: dict) -> l
     invoice = await session.get(Projection, {"company_id": company_id, "entity_id": invoice_id}) if invoice_id else None
     shipped: dict[str, tuple[Projection, str | None]] = {}
     if invoice is not None and lines:
-        for lot in (await session.execute(select(Projection).where(
+        rows = await in_recorded_order(session, company_id, (await session.execute(select(Projection).where(
             Projection.company_id == company_id, Projection.entity_type == "item",
             Projection.state["sku"].as_string().in_({li["sku"] for li, _ in lines}),
-        ).order_by(Projection.created_at.desc(), Projection.entity_id.desc()))).scalars():
+        ))).scalars().all())
+        for lot in sorted(reversed(rows), key=lambda r: r.created_at, reverse=True):
             if sent_out_by(lot.state or {}, invoice_id):
                 index = await auto_je.doc_line_of_lot(session, company_id, invoice_id, invoice.state, lot.entity_id, lot.state)
                 shipped[lot.entity_id] = (lot, None if index is None else invoice.state["line_items"][index].get("line_id"))
@@ -13985,7 +13987,8 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
     Units past that came back with no sale to take back: they make one more part, not sold
     (the last element False), as the product of the lot the item names, else of the SKU's
     most recent lot it may come back from, else its most recent lot in ``stock`` (every
-    lot), else of no lot ({}). A lot id that is no lot,
+    lot), else of no lot ({}). Of lots made at the same moment the last recorded is the most
+    recent: ``lots`` and ``stock`` come in that order (pick.in_recorded_order). A lot id that is no lot,
     or a lot of another SKU, is refused by name: the goods are never taken as another product."""
     from celerp.services.account_roles import lot_parent
 
@@ -13996,8 +13999,8 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
         return str(flat.get("sku") or "").strip()
 
     def of_sku(pool: dict[str, dict], sku: str) -> list[str]:
-        return sorted((lot for lot, flat in pool.items() if sku_of(flat) == sku),
-                      key=lambda lot: (pool[lot].get("created_at") or "", lot), reverse=True)
+        return sorted(reversed([lot for lot, flat in pool.items() if sku_of(flat) == sku]),
+                      key=lambda lot: pool[lot].get("created_at") or "", reverse=True)
 
     def made_from(lot: str | None, named: str) -> bool:
         seen: set[str] = set()
@@ -14130,15 +14133,17 @@ async def receive_return(
         except HTTPException:
             pass  # original doc inaccessible - descriptive fallback unavailable
 
+    from celerp.services.pick import in_recorded_order
+
     # Load all sold inventory rows upfront
     all_skus = {it.sku for it in payload.items}
     sold: dict[str, dict] = {}
-    item_rows = (await session.execute(
+    item_rows = await in_recorded_order(session, company_id, (await session.execute(
         select(Projection).where(
             Projection.company_id == company_id,
             Projection.entity_type == "item",
         )
-    )).scalars().all()
+    )).scalars().all())
     item_by_id: dict[str, dict] = {}
     for r in item_rows:
         flat = flatten_item(r.state, r.entity_id, created_at=r.created_at)  # _returned_parts: most recent first

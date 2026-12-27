@@ -12,7 +12,9 @@ import pytest
 from celerp.models.projections import Projection
 from celerp.projections.engine import ProjectionEngine
 from celerp.services.company_lock import lock_company
+from test_credit_and_return_bounds import _no_sale, _return
 from test_money_stock_and_contact_invariants import _account_net
+from test_return_scenarios import _memo
 
 
 async def _import(client, auth, lots: list[tuple[str, float]], method: str) -> None:
@@ -63,3 +65,29 @@ async def test_lots_of_one_import_are_drawn_in_the_order_they_were_recorded(
     assert r.status_code == 200, r.text
     reserved = {eid for eid in ("item:z", "item:b", "item:a") if (await row(eid)).state["status"] == "reserved"}
     assert reserved == {taken}
+
+
+@pytest.mark.asyncio
+async def test_a_return_with_no_sale_takes_the_cost_of_the_last_recorded_lot(session, client, auth):
+    """Two lots of one import are equally old: goods that come back with no sale to take back
+    cost what the lot recorded last cost, whatever the lots' ids."""
+    await _import(client, auth, [("item:z", 10.0), ("item:a", 30.0)], "fifo")
+    memo = await _memo(client, auth, None, [("TIED", 1, 40.0)])
+    await _no_sale(session, auth, await _return(client, auth, memo, "TIED", 1), 30.0, "TIED")
+
+
+@pytest.mark.asyncio
+async def test_a_credit_note_offers_the_last_recorded_lot_first(session, client, auth):
+    """An invoice shipped two equally old lots: its credit note offers back the lot recorded
+    last, the one a return that names no lot takes."""
+    await _import(client, auth, [("item:m", 10.0), ("item:a", 30.0)], "fifo")
+    invoice = await _invoice(client, auth)
+    assert (await client.post(f"/docs/{invoice}/finalize", headers=auth["headers"])).status_code == 200
+    line = (await client.get(f"/docs/{invoice}", headers=auth["headers"])).json()["line_items"][0]["line_id"]
+    shipped = await client.post(f"/docs/{invoice}/fulfill-lines", headers=auth["headers"], json={"line_ids": [line]})
+    assert shipped.status_code == 200, shipped.text
+    memo = await _memo(client, auth, invoice, [("TIED", 1, 40.0)])
+    offer = (await client.get(f"/docs/{memo}", headers=auth["headers"])).json()["return_offer"]
+    assert [row["item_id"] for row in offer] == ["item:a"]
+    back = await _return(client, auth, memo, "TIED", 1)
+    assert back.status_code == 200 and back.json()["total_cogs_reversed"] == "30.00", back.text
