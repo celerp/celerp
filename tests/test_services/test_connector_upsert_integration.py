@@ -610,6 +610,9 @@ async def test_invoice_push_writeback_prevents_duplicate(use_test_session, monke
     resp.json = MagicMock(return_value={"Invoice": {"Id": "QB-555"}})
     client = MagicMock()
     client.post = AsyncMock(return_value=resp)
+    found = MagicMock()
+    found.json = MagicMock(return_value={"QueryResponse": {"Item": [{"Id": "7"}]}})
+    client.get = AsyncMock(return_value=found)
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=False)
     monkeypatch.setattr("celerp.connectors.quickbooks.RateLimitedClient", lambda *a, **k: client)
@@ -620,7 +623,8 @@ async def test_invoice_push_writeback_prevents_duplicate(use_test_session, monke
     assert first.created == 1 and not first.errors
     # QuickBooks holds no line discount and refuses an Amount other than Qty x UnitPrice.
     [line] = client.post.await_args.kwargs["json"]["Line"]
-    assert (line["Amount"], line["SalesItemLineDetail"]) == (45.0, {"Qty": 4.0, "UnitPrice": 11.25})
+    assert (line["Amount"], line["SalesItemLineDetail"]) == (
+        45.0, {"ItemRef": {"value": "7"}, "Qty": 4.0, "UnitPrice": 11.25})
 
     # After push: stamped, and no longer a candidate.
     after = await list_unsynced_invoices(str(cid), "quickbooks")

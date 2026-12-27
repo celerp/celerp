@@ -322,6 +322,44 @@ async def invoice_for_push(company_id: str, entity_id: str, platform: str) -> di
     return await docs_svc.invoice_for_push(company_id, entity_id, platform)
 
 
+# A line Celerp adds is always worded the same, so a request compares equal whoever's sync builds it.
+PUSH_LANG = "en"
+
+
+def push_lines(inv: dict) -> list[dict]:
+    """The lines an invoice is sent with: its own, then its shipping as one more."""
+    from ui.i18n import t
+
+    shipping = inv.get("shipping")
+    return [*(inv.get("line_items") or []), *([{
+        "description": t("field.shipping", PUSH_LANG), "quantity": 1, "unit_price": shipping, "line_total": shipping,
+    }] if shipping else [])]
+
+
+def push_hold(inv: dict, service: str) -> str | None:
+    """Why an invoice cannot be sent to ``service`` at its own total, or None. Its tax needs a tax
+    code of ``service``, which Celerp does not hold and never guesses."""
+    from celerp.services.money import CURRENCY, document_line_amount, money_text, money_total, to_decimal
+    from ui.i18n import t
+
+    if inv.get("tax"):
+        return t("connectors.attention_push_tax", service=service)
+    currency = inv.get(CURRENCY)
+    charged = money_text(money_total([
+        *(document_line_amount(line, currency) or 0 for line in push_lines(inv)),
+        -to_decimal(inv.get("discount") or 0),
+    ]), currency)
+    total = charged if inv.get("total") is None else money_text(inv["total"], currency)
+    return None if charged == total else t(
+        "connectors.attention_push_total", service=service, sum=f"{currency} {charged}", total=f"{currency} {total}")
+
+
+def push_attention(inv: dict, reason: str) -> dict:
+    """The attention entry of an invoice that was not sent, linked to the invoice."""
+    return {"id": inv["entity_id"], "label": inv.get("ref_id") or inv["entity_id"], "doc_id": inv["entity_id"],
+            "reason": reason}
+
+
 async def mark_doc_pushed(company_id: str, entity_id: str, platform: str, external_id: str, entity: str = "invoice") -> None:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.mark_doc_pushed(company_id, entity_id, platform, external_id, entity=entity)

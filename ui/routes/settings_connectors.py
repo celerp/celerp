@@ -756,8 +756,8 @@ def _attention_list(platform: str, entries: list[dict], lang: str = "en") -> FT:
                    Ul(*[_attention_item(platform, e, lang) for e in rows])) if rows else Span()
 
     return Div(
-        # A store connector holds orders; Stripe and the Celerp connector hold other records too.
-        section("connectors.attention_header" if platform not in ("celerp", STRIPE)
+        # A store connector holds orders; Stripe, Celerp and the accounting apps hold other records too.
+        section("connectors.attention_header" if platform not in ("celerp", STRIPE, "quickbooks", "xero")
                 else "connectors.attention_header_records", records),
         section("connectors.attention_header_balance_moves", moves, _stripe_unrecorded_totals(moves, lang)),
         # Undoing a mark under Reconciled redraws the totals in place, so they always have a place.

@@ -43,9 +43,10 @@ from celerp.connectors.base import (
 import celerp.connectors.upsert as _upsert
 from celerp.models.projections import strip_number
 from celerp.modules.boundary import needs_modules
+from ui.i18n import t
 from decimal import Decimal
 
-from celerp.services.money import CURRENCY, document_line_amount, document_line_unit, to_decimal, to_float
+from celerp.services.money import CURRENCY, document_line_amount, document_line_unit, round_money, to_decimal, to_float
 
 log = logging.getLogger(__name__)
 
@@ -365,7 +366,8 @@ class QuickBooksConnector(ConnectorBase):
 
     @needs_modules("celerp-docs")
     async def sync_invoices_out(self, ctx: ConnectorContext) -> SyncResult:
-        """Push Celerp invoices -> QuickBooks (outbound)."""
+        """Push Celerp invoices -> QuickBooks (outbound). One QuickBooks cannot hold at its own
+        total is not sent: it waits on the attention list with what to do."""
         result = SyncResult(entity=SyncEntity.INVOICES, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
         realm_id = (ctx.extra or {}).get("realm_id") or ctx.store_handle
@@ -379,26 +381,67 @@ class QuickBooksConnector(ConnectorBase):
             result.errors = [stored_line(exc, self.name, "Failed to load invoices")]
             return result
 
+        held = {inv["entity_id"]: reason for inv in invoices if (reason := _upsert.push_hold(inv, self.display_name))}
+        sendable = [inv for inv in invoices if inv["entity_id"] not in held]
+        us, item, only = False, None, None
+        if sendable:
+            try:
+                us = any(row.get("Country") == "US" for row in await _query(ctx, "SELECT * FROM CompanyInfo"))
+                # Without multicurrency QuickBooks takes no currency and reads every amount as its own.
+                for prefs in [row.get("CurrencyPrefs") or {} for row in await _query(ctx, "SELECT * FROM Preferences")]:
+                    if not prefs.get("MultiCurrencyEnabled"):
+                        only = (prefs.get("HomeCurrency") or {}).get("value")
+                # QuickBooks ignores the amount of a line with no item; Services is the one it starts with.
+                item = next((row["Id"] for row in await _query(
+                    ctx, "SELECT * FROM Item WHERE Name = 'Services' AND Active = true")), None)
+            except Exception as exc:
+                result.errors = [stored_line(exc, self.name, "Failed to load items")]
+                return result
+        for inv in sendable:
+            if item is None:
+                held[inv["entity_id"]] = t("connectors.attention_push_item")
+            elif only and inv.get(CURRENCY) != only:
+                held[inv["entity_id"]] = t("connectors.attention_push_currency", currency=inv.get(CURRENCY), only=only)
+        sendable = [inv for inv in sendable if inv["entity_id"] not in held]
+        result.attention = [_upsert.push_attention(inv, held[inv["entity_id"]])
+                            for inv in invoices if inv["entity_id"] in held]
+
         base = f"{_API_BASE}/{realm_id}"
         async with RateLimitedClient(require_execution=True) as client:
-            for inv in invoices:
+            for inv in sendable:
                 try:
+                    currency = inv.get(CURRENCY)
+                    priced = []
+                    for line in _upsert.push_lines(inv):
+                        amount, quantity = document_line_amount(line, currency) or 0, float(line.get("quantity", 1))
+                        # QuickBooks holds no line discount, so the price is the one after it. It refuses
+                        # a line that does not multiply out to its amount, so such a line goes as one.
+                        price = document_line_unit(line, currency) if line.get("discount_pct") else line.get("unit_price", 0)
+                        if round_money(to_decimal(price or 0) * to_decimal(quantity), currency) != amount:
+                            quantity, price = 1.0, amount
+                        priced.append((line, amount, quantity, price))
                     line_items = [
                         {
                             "DetailType": "SalesItemLineDetail",
-                            "Amount": to_float(document_line_amount(line, inv.get(CURRENCY)) or 0),
+                            "Amount": to_float(amount),
                             "Description": line.get("description", ""),
                             "SalesItemLineDetail": {
-                                "Qty": float(line.get("quantity", 1)),
-                                # QuickBooks holds no line discount, so the price is the one after it.
-                                "UnitPrice": to_float(document_line_unit(line, inv.get(CURRENCY)) if line.get("discount_pct")
-                                                      else line.get("unit_price", 0)),
+                                "ItemRef": {"value": item},
+                                **({"TaxCodeRef": {"value": "NON"}} if us else {}),
+                                "Qty": quantity,
+                                "UnitPrice": to_float(price),
                             },
                         }
-                        for line in (inv.get("line_items") or [])
+                        for line, amount, quantity, price in priced
                     ]
+                    if inv.get("discount"):
+                        line_items.append({"DetailType": "DiscountLineDetail", "Amount": inv["discount"],
+                                           "DiscountLineDetail": {"PercentBased": False}})
                     payload = {
                         "CustomerRef": {"value": inv.get("customer_external_id") or inv.get("customer_name", "")},
+                        "CurrencyRef": {"value": currency},
+                        # A US company takes no such field; its lines say NON instead.
+                        **({} if us else {"GlobalTaxCalculation": "NotApplicable"}),
                         "Line": line_items,
                         "DocNumber": inv.get("ref_id"),
                     }

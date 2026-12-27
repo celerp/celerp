@@ -6,8 +6,10 @@ from datetime import date
 from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.events.types import EventType
 from celerp.services.money import (
-    CURRENCY, allocate_pro_rata, money_text, money_total, to_decimal, to_float, to_stored_float,
+    CURRENCY, allocate_pro_rata, books_currency, document_discount_amount, document_line_amount, money_text,
+    money_total, to_decimal, to_float, to_stored_float,
 )
+from celerp.services.doc_balance import doc_tax
 from celerp.services.payments import CREATED_FIELD, STRIPE, VOIDED
 from celerp_docs.doc_projections import UNISSUED_STATUSES
 
@@ -318,15 +320,21 @@ def _imported_invoice_markers() -> tuple[str, ...]:
     return tuple(c.imported_doc_marker for c in all_connectors() if c.imported_doc_marker)
 
 
-def _invoice_for_push(entity_id: str, state: dict) -> dict:
+def _invoice_for_push(entity_id: str, state: dict, books: str) -> dict:
     """An invoice as the outbound pushes read it. ``issued``: it is owed, so it may be sent;
-    a draft or a void one never is."""
+    a draft or a void one never is. One that names no currency is in the ``books``' own."""
+    currency = state.get(CURRENCY) or books
+    lines = state.get("line_items") or []
+    subtotal = money_total(document_line_amount(line, currency) or 0 for line in lines)
     return {
         "entity_id": entity_id,
         "ref_id": state.get("ref_id") or state.get("doc_number"),
-        "line_items": state.get("line_items") or [],
+        "line_items": lines,
+        "discount": to_float(document_discount_amount(state, subtotal, currency) or 0),
+        "shipping": to_float(state.get("shipping") or 0),
+        "tax": to_float(doc_tax(state)),
         "total": state.get("total"),
-        CURRENCY: state.get(CURRENCY),
+        CURRENCY: currency,
         "customer_name": state.get("customer_name"),
         "customer_external_id": state.get("customer_external_id"),
         "issued": (state.get("status") or "draft") not in UNISSUED_STATUSES,
@@ -344,11 +352,13 @@ async def list_unsynced_invoices(company_id: str, platform: str) -> list[dict]:
     """
     import uuid as _uuid
     from celerp.db import SessionLocal
+    from celerp.models.company import Company
     from celerp.models.projections import Projection
     from sqlalchemy import select
 
     cid = _uuid.UUID(str(company_id))
     async with SessionLocal() as session:
+        books = books_currency((await session.get(Company, cid)).settings or {})
         rows = (await session.execute(
             select(Projection).where(
                 Projection.company_id == cid,
@@ -363,7 +373,7 @@ async def list_unsynced_invoices(company_id: str, platform: str) -> list[dict]:
         if not any((st := r.state or {}).get(m) for m in markers)
         and not st.get(f"{platform}_invoice_id")
         and not (platform in {"quickbooks", "xero", "celerp"} and st.get("accounting_sync_excluded"))
-        and (push := _invoice_for_push(r.entity_id, st))["issued"]
+        and (push := _invoice_for_push(r.entity_id, st, books))["issued"]
     ]
 
 
@@ -373,19 +383,20 @@ async def invoice_for_push(company_id: str, entity_id: str, platform: str) -> di
     platform). None when there is no such invoice."""
     import uuid as _uuid
     from celerp.db import SessionLocal
+    from celerp.models.company import Company
     from celerp.models.projections import Projection
 
+    cid = _uuid.UUID(str(company_id))
     async with SessionLocal() as session:
-        row = await session.get(
-            Projection, {"company_id": _uuid.UUID(str(company_id)), "entity_id": entity_id}
-        )
+        books = books_currency((await session.get(Company, cid)).settings or {})
+        row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
     state = (row.state or {}) if row is not None else {}
     if state.get("doc_type") != "invoice":
         return None
     if platform in {"quickbooks", "xero", "celerp"} and state.get("accounting_sync_excluded"):
         return None
     return {
-        **_invoice_for_push(row.entity_id, state),
+        **_invoice_for_push(row.entity_id, state, books),
         "pushed_id": state.get(f"{platform}_invoice_id"),
         "imported": any(state.get(m) for m in _imported_invoice_markers()),
     }

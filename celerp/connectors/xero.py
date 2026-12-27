@@ -43,7 +43,8 @@ from celerp.connectors.base import (
 )
 import celerp.connectors.upsert as _upsert
 from celerp.modules.boundary import needs_modules
-from celerp.services.money import CURRENCY, document_line_amount, to_decimal, to_float
+from ui.i18n import t
+from celerp.services.money import CURRENCY, document_line_amount, round_money, to_decimal, to_float
 
 if TYPE_CHECKING:
     from celerp.connectors.outbound_queue import OutboundOperation
@@ -68,24 +69,39 @@ _RELAY_TIMEOUT_S = 45.0
 _KEY_WINDOW = timedelta(minutes=6)
 
 
+# Xero rounds a unit price to 2 decimals unless the call asks for the 4 it can hold.
+_UNIT_DP = 4
+
+
 def _invoice_request(inv: dict) -> dict:
-    """The Xero request creating ``inv``. Xero reads LineAmount as Quantity x UnitAmount less
-    DiscountRate, so a line's discount is sent as its rate and the line total after it."""
+    """The Xero request creating ``inv``, an invoice with no tax. Xero reads LineAmount as Quantity x
+    UnitAmount less DiscountRate, so a line's discount is sent as its rate and the line total after
+    it; a line that does not multiply out to its total goes as one at that total. Xero holds no
+    discount on the invoice itself, so it is a line of its own below zero."""
+    currency = inv.get(CURRENCY)
+
+    def item(line: dict) -> dict:
+        amount = to_float(document_line_amount(line, currency) or 0)
+        quantity, price = float(line.get("quantity", 1)), to_float(line.get("unit_price", 0))
+        discount = to_float(line["discount_pct"]) if line.get("discount_pct") else 0
+        charged = to_decimal(quantity) * round(to_decimal(price), _UNIT_DP) * (100 - to_decimal(discount)) / 100
+        if round_money(charged, currency) != to_decimal(amount):
+            quantity, price, discount = 1.0, amount, 0
+        return {"Description": line.get("description", ""), "Quantity": quantity, "UnitAmount": price,
+                **({"DiscountRate": discount} if discount else {}), "LineAmount": amount}
+
+    lines = _upsert.push_lines(inv)
+    if inv.get("discount"):
+        lines.append({"description": t("label.discount", _upsert.PUSH_LANG), "quantity": 1, "unit_price": -inv["discount"],
+                      "line_total": -inv["discount"]})
     return {
         "Invoices": [{
             "Type": "ACCREC",
             "InvoiceNumber": inv["ref_id"],
             "Contact": {"ContactID": inv.get("customer_external_id") or inv.get("customer_name", "")},
-            "LineItems": [
-                {
-                    "Description": line.get("description", ""),
-                    "Quantity": float(line.get("quantity", 1)),
-                    "UnitAmount": to_float(line.get("unit_price", 0)),
-                    **({"DiscountRate": to_float(line["discount_pct"])} if line.get("discount_pct") else {}),
-                    "LineAmount": to_float(document_line_amount(line, inv.get(CURRENCY)) or 0),
-                }
-                for line in (inv.get("line_items") or [])
-            ],
+            "CurrencyCode": currency,
+            "LineAmountTypes": "NoTax",
+            "LineItems": [item(line) for line in lines],
             "Status": "AUTHORISED",
         }]
     }
@@ -121,6 +137,7 @@ def _is_sent_invoice(remote: dict, sent: dict) -> bool:
             remote.get("Type") == sent["Type"]
             and remote.get("InvoiceNumber") == sent["InvoiceNumber"]
             and (remote.get("Contact") or {}).get("ContactID") == sent["Contact"]["ContactID"]
+            and all(remote.get(field) == sent[field] for field in ("CurrencyCode", "LineAmountTypes") if field in sent)
             and _line_signatures(remote) == _line_signatures(sent)
         )
     except (InvalidOperation, TypeError):
@@ -418,8 +435,13 @@ class XeroConnector(ConnectorBase):
             result.errors = [stored_line(exc, self.name, "Failed to load invoices")]
             return result
 
+        # One already queued may have reached Xero, so its own delivery decides.
+        held = {str(inv["entity_id"]): reason for inv in invoices if str(inv["entity_id"]) not in queued
+                and (reason := _upsert.push_hold(inv, self.display_name))}
+        result.attention = [_upsert.push_attention(inv, held[str(inv["entity_id"])])
+                            for inv in invoices if str(inv["entity_id"]) in held]
         labels = {doc_id: doc_id for doc_id in queued}
-        labels.update({str(inv["entity_id"]): inv.get("ref_id") for inv in invoices})
+        labels.update({doc_id: inv.get("ref_id") for inv in invoices if (doc_id := str(inv["entity_id"])) not in held})
         for doc_id, label in labels.items():
             try:
                 if doc_id not in queued:
@@ -473,6 +495,8 @@ class XeroConnector(ConnectorBase):
                 return result
             if not doc["ref_id"]:
                 raise OutboundRejected("It has no invoice number.")
+            if (reason := _upsert.push_hold(doc, self.display_name)):
+                raise OutboundRejected(reason)
             state = _new_attempt({
                 "tenant_id": ctx.store_handle,
                 "request": _invoice_request(doc),
@@ -496,7 +520,9 @@ class XeroConnector(ConnectorBase):
 
         async def settle(remote_id: str) -> SyncResult:
             await _upsert.mark_doc_pushed(ctx.company_id, operation.identity, "xero", remote_id)
-            if not doc["issued"] or _invoice_request(doc) != state["request"]:
+            # Compared on what the request stated, so one saved before a field was sent still agrees.
+            [sent], [now] = state["request"]["Invoices"], _invoice_request(doc)["Invoices"]
+            if not doc["issued"] or doc.get("tax") or any(now[field] != value for field, value in sent.items()):
                 raise OutboundNeedsReconciliation(
                     f"Xero has invoice {number} as Celerp first sent it, and it has "
                     "changed in Celerp since. Make the two match, then sync again."
@@ -521,6 +547,7 @@ class XeroConnector(ConnectorBase):
                         "where": f'Type=="ACCREC" AND InvoiceNumber=="{_where_literal(number)}"',
                         # Xero includes line items only in paged responses.
                         "page": 1,
+                        "unitdp": _UNIT_DP,
                     },
                 )
                 found.raise_for_status()
@@ -546,6 +573,8 @@ class XeroConnector(ConnectorBase):
                         f"Xero has no invoice numbered {number}. Create it in Xero to match "
                         "this invoice, then sync again."
                     )
+                if (reason := _upsert.push_hold(doc, self.display_name)):
+                    raise OutboundRejected(reason)
                 current = _invoice_request(doc)
                 if current != state["request"] and doc["ref_id"]:
                     # Nothing reached Xero, so the invoice is sent as it is now.
@@ -556,6 +585,7 @@ class XeroConnector(ConnectorBase):
             resp = await client.put(
                 f"{_api_base()}/Invoices",
                 headers={**_headers(), "Idempotency-Key": state["idempotency_key"]},
+                params={"unitdp": _UNIT_DP},
                 json=state["request"],
             )
         if resp.status_code == 400:
