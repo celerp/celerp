@@ -101,8 +101,8 @@ async def test_reports_unit_branches_heavy():
         _proj("doc:2", "doc", {"doc_type": "invoice", "status": "final", "contact_id": "c2", "customer_name": "C2", "total": 50, "due_date": (today - timedelta(days=70)).isoformat(), "date": (today - timedelta(days=40)).isoformat(), "line_items": [{"entity_id": "i2", "description": "Item2", "quantity": 1, "price": 50}], "cost_total": 10}),
         _proj("doc:3", "doc", {"doc_type": "purchase_order", "status": "final", "contact_id": "s1", "contact_name": "S1", "total": 80, "expected_delivery": (today - timedelta(days=100)).isoformat(), "date": (today - timedelta(days=100)).isoformat(), "line_items": [{"item_id": "p1", "name": "P1", "quantity": 4, "line_total": 80}]}),
         _proj("doc:4", "doc", {"doc_type": "purchase_order", "status": "void", "total": 99}),
-        _proj("item:1", "item", {"sku": "E1", "name": "Exp", "expires_at": (today + timedelta(days=5)).isoformat(), "status": "ok"}),
-        _proj("item:2", "item", {"sku": "E2", "name": "Bad", "expires_at": "not-a-date", "status": "ok"}),
+        _proj("item:1", "item", {"sku": "E1", "name": "Exp", "quantity": 3, "expires_at": (today + timedelta(days=5)).isoformat(), "status": "ok"}),
+        _proj("item:2", "item", {"sku": "E2", "name": "Bad", "quantity": 3, "expires_at": "not-a-date", "status": "ok"}),
     ]
     session = _FakeSession(rows)
     cid = uuid.uuid4()

@@ -13,10 +13,10 @@
   ],
   "permission": "view_payments",
   "order": 5,
-  "checked": "2706a8ea78e5a428b1bd235d21522b760a4775e58f7f352b8e3950b949863e9d",
+  "checked": "80bd4cd42f349a23ab578ac5f87d0d8b9f21635811c6492e210c2fd740466645",
   "steps": [
     {
-      "text": "Open {pay} from the sidebar to see every payment across your documents.",
+      "text": "Open {pay} from the sidebar to see every payment across your documents. From a payment's row you can void it with a reason or refund it, and a payment matched from the unmatched list can go back to it. You stay on this page, with your filters, afterwards.",
       "labels": {
         "pay": "nav.payments"
       },

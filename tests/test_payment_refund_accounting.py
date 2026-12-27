@@ -134,6 +134,18 @@ async def test_voiding_a_partly_refunded_payment_reverses_only_what_is_left(clie
     assert (doc["amount_paid"], doc["amount_outstanding"]) == (0.0, 100.0)
 
 
+@pytest.mark.asyncio
+async def test_voiding_the_payment_then_the_invoice_returns_bank_and_receivable_to_where_they_were(client, session, auth):
+    before = await _books(session, auth, "1111", "1120")
+    inv = await _invoice(client, auth, 3.5)
+    index = await _pay(client, session, auth, inv, 3.5)
+
+    r = await client.post(f"/docs/{inv}/void-payment", headers=auth["headers"], json={"payment_index": index})
+    assert r.status_code == 200, r.text
+    assert (await client.post(f"/docs/{inv}/void", headers=auth["headers"], json={})).status_code == 200
+    assert await _books(session, auth, "1111", "1120") == before
+
+
 @pytest.mark.parametrize("finish", ["void", "refund"])
 @pytest.mark.asyncio
 async def test_giving_back_a_foreign_currency_payment_in_pieces_leaves_nothing_behind(client, session, auth, finish):

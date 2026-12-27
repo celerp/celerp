@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Select, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.accounting_roles import LOT_ACCOUNT_FIELD, Refused, catalog_refusal, refusal
+from celerp.accounting_roles import LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, Refused, catalog_refusal, refusal
 from celerp.connectors.ownership import PRODUCT_CHANNEL_PLATFORMS
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
 from celerp.events.engine import emit_event, find_event_by_idempotency
@@ -124,8 +124,11 @@ _CHILD_RESET_FIELDS: frozenset[str] = frozenset({
     "landed_costs",
     GOODS_COST_UNKNOWN,
     # Status - children start as available regardless of parent's terminal status, so
-    # they never carry the parent's document or line pairing either
+    # they never carry the parent's document or line pairing, nor what an Expire or
+    # Archive of the parent recorded (projections._keep_on_books)
     "status",
+    "is_expired",
+    ON_BOOKS_FIELD,
     "status_doc_id",
     "status_doc_number",
     "status_line_entity_id",

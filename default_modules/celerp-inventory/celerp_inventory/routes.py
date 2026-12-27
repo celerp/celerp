@@ -117,7 +117,7 @@ from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_mis
 from celerp.services.money import money_text, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
 from celerp.schemas.numbers import FiniteFloat, WholeCount
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
-                                          thumbnail_file_id)
+                                          thumbnail_file_id, writable_off)
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -642,12 +642,17 @@ async def _orphaned_hold(session: AsyncSession, company_id, state: dict) -> bool
         li.get("line_id") for li in owner_state.get("line_items") or [] if isinstance(li, dict)}
 
 
+def document_held(state: dict) -> bool:
+    """Whether a document holds a lot's goods: reserved or out on memo, or any status a
+    document stamped. Only that document settles them (released, returned, converted or
+    closed there)."""
+    return bool(state.get("status_doc_id")) or str(state.get("status") or "").lower() in _DOCUMENT_HELD_STATUSES
+
+
 def _reject_document_held(state: dict, status: str) -> None:
-    """Goods a document holds (reserved or out on memo, or any status a document
-    stamped) are settled by that document: released, returned, converted or closed
-    there. A status edit, Archive or Expire would take them from it behind its back,
-    so they wait until the document lets go."""
-    if not state.get("status_doc_id") and str(state.get("status") or "").lower() not in _DOCUMENT_HELD_STATUSES:
+    """A status edit, Archive or Expire would take goods a document holds (document_held)
+    from it behind its back, so they wait until the document lets go."""
+    if not document_held(state):
         return
     holder = state.get("status_doc_number") or state.get("status_doc_id") or "that holds it"
     raise HTTPException(status_code=409, detail=refusal(
@@ -1242,6 +1247,8 @@ async def query_items(
     """The filtered, ordered item set for ``f`` with its facets and totals, before pagination.
     Shared by list_items (which pages ``items``) and the CSV export (which never does)."""
     from celerp.services.reorder import is_below_reorder
+    from celerp.services.business_time import company_today
+    from celerp.services.expiry import lot_expiry
     from celerp.models.company import Company
     from .search import (
         apply_item_order,
@@ -1266,6 +1273,17 @@ async def query_items(
     holding_scoped = bool(f.on_memo_to or f.consigned_from)
     rows = await load_item_rows(session, company_id)
     result = await flatten_item_rows(session, company_id, rows)
+    # A lot past its date (lot_expiry) is listed, filtered and counted as Expired exactly when the
+    # Expired tab's write-off takes it (writable_off) and no document holds it (document_held).
+    # Any other lot stays listed under its own status (archived, or the document's), since that
+    # status, not the write-off, settles it.
+    today = await company_today(session, company_id)
+    states = {r.entity_id: r.state for r in rows}
+    for r in result:
+        state = states.get(r.get("id"))
+        standing = lot_expiry(state, today)
+        if standing is not None and standing.expired and writable_off(state) and not document_held(state):
+            r["status"] = "expired"
 
     # Status filtering: default excludes hidden statuses; "all" shows every status but deleted; "archived" expands
     # to include merged/expired; a comma-separated value matches any (column-filter multi-select).

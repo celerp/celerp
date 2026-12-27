@@ -16052,6 +16052,7 @@ async def write_off_stock(
     quantity but an invalid account/item/quantity rejects the whole action. Reversible via
     undo-write-off."""
     from celerp.services import auto_je
+    from celerp_inventory.projections import DEFAULT_ITEM_STATUS, writable_off
     from celerp_inventory.routes import split_off_child
     at = datetime.now(timezone.utc).isoformat()  # one business day for the whole write-off
     # Row-lock the list for the whole transaction: this terminal moves ledger value, so a second
@@ -16109,7 +16110,10 @@ async def write_off_stock(
     for l in intended:
         name = l.get("name") or l.get("sku") or l.get("item_id") or "item"
         item = locked.get(l.get("item_id"))
-        if item is None or item.entity_type != "item" or (item.state.get("status") or "available") != "available":
+        # Only a lot writable_off takes: a status it cannot be written off from, or one the books no
+        # longer carry (an expired lot that gave its value up), has nothing to write off here, since
+        # crediting its account would take value the books never held.
+        if item is None or item.entity_type != "item" or not writable_off(item.state):
             raise HTTPException(status_code=422, detail=t("documents.err_writeoff_item_gone", name=name))
         live_by_item[item.entity_id] = float(item.state.get("quantity") or 0)
         unit_cost_by_item.setdefault(item.entity_id, round_basis(auto_je.lot_unit_cost(item.state), refuse=False))
@@ -16150,6 +16154,7 @@ async def write_off_stock(
         unit_cost = unit_cost_by_item[item.entity_id]
         origin = origins[item.entity_id]
         sku = item.state.get("sku") or ""  # read before any rollback expires the ORM row
+        prior_status = item.state.get("status") or "available"
         rem = remaining[item.entity_id]
         key = {"company_id": company_id, "entity_id": item.entity_id}
         before = dict((await session.get(Projection, key, populate_existing=True)).state)
@@ -16170,7 +16175,8 @@ async def write_off_stock(
             await session.rollback()
             if isinstance(exc, HTTPException):
                 raise
-            raise HTTPException(status_code=409, detail=t("documents.err_writeoff_failed", sku=sku, error=exc))
+            raise HTTPException(status_code=409, detail=catalog_refusal(
+                "documents.err_writeoff_failed", sku=sku, error=refusal_detail(exc)))
         # The part leaving takes what the lot recorded less what it keeps, to the cent, the way
         # a sale relieves it, so the books still carry what is left of the lot.
         kept = None if disposed_eid == l["item_id"] else (
@@ -16182,7 +16188,7 @@ async def write_off_stock(
             event_type="item.written_off",
             data={"account": account, "qty": qty_out, "unit_cost": unit_cost, "cost_total": to_stored_float(value),
                   "reason": l.get("comment") or None, "source_list_id": entity_id,
-                  "doc_number": row.state.get("ref_id") or None},
+                  "doc_number": row.state.get("ref_id") or None, "prior_status": None if prior_status == DEFAULT_ITEM_STATUS else prior_status},
             actor_id=user.id, location_id=None, source="writeoff", idempotency_key=str(uuid.uuid4()),
             metadata_={"writeoff_id": entity_id},
         )
@@ -16213,12 +16219,14 @@ async def undo_write_off(
     _: None = require_permission("adjust_inventory"), user=Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Reverse a write-off (manager): void its JE and restore each disposed lot to `available`. A carved
-    child lot is NOT re-merged into its parent - it returns as its own available lot, so quantity is
+    """Reverse a write-off (manager): void its JE and restore each disposed lot to the status it was
+    written off from (an expired lot is expired again, still on the books). A carved child lot is NOT
+    re-merged into its parent - it returns as its own lot, so quantity is
     conserved (parent remainder + restored child = the original). Reopens the list (closed -> finalized)
     so it can be re-run."""
     from celerp.services import auto_je
     from celerp.services.ledger_sources import last_event_id, lots_created_by
+    from celerp_inventory.routes import _kept
 
     # Lock the projection: undo reads each disposed line, restores its lot, and writes the line_items
     # array back (read-modify-write), so it must serialize against a concurrent re-run/undo.
@@ -16232,14 +16240,18 @@ async def undo_write_off(
     # the ones its lines name: a line is state, so it can point an undo at nobody else's lot.
     disposed = await lots_created_by(session, company_id, entity_id, "writeoff_id", event_type="item.written_off",
                                      after=await last_event_id(session, company_id, entity_id, "list.reopened"))
-    for lot_id in disposed:
-        await emit_event(
-            session, company_id=company_id, entity_id=lot_id, entity_type="item",
-            event_type="item.status.set",
-            data={"new_status": "available", "reason": "writeoff_undo"},
-            actor_id=user.id, location_id=None, source="writeoff", idempotency_key=str(uuid.uuid4()),
-            metadata_={"writeoff_id": entity_id},
-        )
+    lot_event = {"entity_type": "item", "actor_id": user.id, "location_id": None, "source": "writeoff",
+                 "metadata_": {"writeoff_id": entity_id}}
+    for lot_id, written_off in disposed.items():
+        # Back in stock first; an expired lot then expires again the way Expire does, so it keeps
+        # its stock on the books (lot_origin.in_stock) as it did before the write-off.
+        await emit_event(session, company_id=company_id, entity_id=lot_id, event_type="item.status.set",
+                         data={"new_status": "available", "reason": "writeoff_undo"},
+                         idempotency_key=str(uuid.uuid4()), **lot_event)
+        if written_off.get("prior_status") == "expired":
+            await emit_event(session, company_id=company_id, entity_id=lot_id, event_type="item.expired",
+                             data={"reason": "writeoff_undo", **_kept("expired")},
+                             idempotency_key=str(uuid.uuid4()), **lot_event)
     lines = [{k: v for k, v in l.items() if k not in ("adjusted", "disposed_entity_id", "disposed_qty")}
              for l in (row.state.get("line_items") or [])]
     # Corrections recorded after the disposal belong to this write-off cycle.
@@ -16368,15 +16380,22 @@ class ListMoveBody(BaseModel):
     to_location_id: str
 
 
-@lists_router.post("/{entity_id}/move", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Move every item on a finalized transfer list to its destination location.")
+@lists_router.post("/{entity_id}/move", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/lists"}, summary="Move the quantity on each line of a finalized transfer list to its destination location.")
 async def move_transfer(
     entity_id: str, payload: ListMoveBody,
     company_id=Depends(get_current_company_id), _: None = require_permission("edit_documents"), user=Depends(get_current_user),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Transfer action: relocate every item on a finalized transfer to one location, by emitting the
-    inventory `item.transferred` event per line (stock is owned by inventory; docs only emits the
-    event). Repeatable — the transfer stays finalized so it can be moved again."""
+    """Transfer action: relocate what each line of a finalized transfer states to one location, by
+    emitting the inventory `item.transferred` event per line (stock is owned by inventory; docs only
+    emits the event). A line for the whole lot (or naming no quantity) moves the lot itself; a line
+    below it splits that part off with the shared split primitive, which keeps the lot's expiry and
+    unit cost, and moves the part; lines asking for more than the lot holds are refused. The line
+    records what it moved, so the transfer stays finalized and moving it again moves the same goods."""
+    from celerp.services.lot_origin import RETIRED
+    from celerp_inventory.routes import _kept, document_held, split_off_child
+
+    await lock_company(session, company_id)  # before the list row lock (lock order)
     row = await _get_list_for_update(session, company_id, entity_id)
     if (row.state.get("list_type") or "") != "transfer":
         raise HTTPException(status_code=409, detail=t("documents.err_transfer_only"))
@@ -16384,20 +16403,79 @@ async def move_transfer(
         raise HTTPException(status_code=409, detail=t("documents.err_issue_transfer_before_moving_its_items"))
     if not payload.to_location_id:
         raise HTTPException(status_code=422, detail=t("documents.err_transfer_destination"))
-    moved = 0
-    for l in (row.state.get("line_items") or []):
+    lines = [dict(l) for l in (row.state.get("line_items") or [])]
+    # Lines not moved yet take their quantity from the lot, read locked (entity_id order, as the
+    # write-off does); their sum per lot is checked against what it holds before anything moves.
+    first = [l for l in lines if not l.get("moved_entity_id") and (l.get("item_id") or l.get("entity_id"))]
+    want = sorted({l.get("item_id") or l.get("entity_id") for l in first})
+    locked: dict[str, Projection] = {
+        p.entity_id: p for p in (await session.execute(
+            select(Projection).where(Projection.company_id == company_id, Projection.entity_id.in_(want))
+            .order_by(Projection.entity_id).with_for_update().execution_options(populate_existing=True)
+        )).scalars().all()
+    } if want else {}
+    remaining = {eid: float(p.state.get("quantity") or 0) for eid, p in locked.items()}
+    asked: dict[str, float] = {}
+    for l in first:
         item_id = l.get("item_id") or l.get("entity_id")
-        if not item_id:
+        if item_id in remaining:
+            qty = l.get("quantity")
+            asked[item_id] = round(asked.get(item_id, 0.0) + (remaining[item_id] if qty is None else float(qty)), 10)
+    for item_id, total in asked.items():
+        if total > remaining[item_id] + 1e-9:
+            name = locked[item_id].state.get("sku") or item_id
+            raise HTTPException(status_code=422, detail=t(
+                "documents.err_transfer_qty_over", name=name, total=f"{total:g}", live=f"{remaining[item_id]:g}"))
+    moved = 0
+    for l in lines:
+        lot = l.get("item_id") or l.get("entity_id")
+        goods = l.get("moved_entity_id") or lot
+        if not goods:
             continue
+        if goods == lot and lot in remaining and not l.get("moved_entity_id"):
+            qty = remaining[lot] if l.get("quantity") is None else float(l["quantity"])
+            if remaining[lot] - qty > 1e-9:
+                # A part starts Available, so it may come only off goods the company holds on
+                # its books and no document holds: one of a sold, memo or reserved lot would be
+                # stock nobody owns or goods taken from the document behind its back.
+                state, name = locked[lot].state, locked[lot].state.get("sku") or lot
+                if not in_stock(state) or document_held(state):
+                    await session.rollback()  # an earlier line's move goes back with it
+                    raise HTTPException(status_code=409, detail=t(
+                        "documents.err_transfer_part_held", name=name, lot_status=state.get("status") or ""))
+                try:
+                    goods, _sku = await split_off_child(
+                        session, company_id=company_id, user_id=user.id, parent_proj=locked[lot],
+                        child_qty=qty, child_weight=l.get("weight"), child_pieces=l.get("pieces"),
+                        action="transfer",
+                    )
+                except ValueError as exc:
+                    # Measures that do not fit the lot (a weight unlike the quantity of a lot sold
+                    # by weight, pieces above the lot's) refuse the whole move.
+                    await session.rollback()
+                    raise HTTPException(status_code=409, detail=catalog_refusal(
+                        "documents.err_transfer_split_failed", name=name, error=refusal_detail(exc)))
+                # A part starts Available (split_off_child); moving it changes where the goods are,
+                # not what they are, so a part of an expired or archived lot keeps that status and
+                # stays on the books as its lot does.
+                if (status := locked[lot].state.get("status")) in RETIRED:
+                    await emit_event(
+                        session, company_id=company_id, entity_id=goods, entity_type="item",
+                        event_type="item.status.set", data={"new_status": status, **_kept(status)},
+                        actor_id=user.id, location_id=None, source="transfer",
+                        idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
+                    )
+            remaining[lot] = round(remaining[lot] - qty, 10)
         await emit_event(
-            session, company_id=company_id, entity_id=item_id, entity_type="item",
+            session, company_id=company_id, entity_id=goods, entity_type="item",
             event_type="item.transferred", data={"to_location_id": str(payload.to_location_id)},
             actor_id=user.id, location_id=payload.to_location_id, source="transfer",
             idempotency_key=str(uuid.uuid4()), metadata_={"transfer_id": entity_id},
         )
+        l["moved_entity_id"] = goods
         moved += 1
     await _set_list_fields(session, company_id, entity_id, user,
-                           {"moved_to_location_id": payload.to_location_id,
+                           {"line_items": lines, "moved_to_location_id": payload.to_location_id,
                             "moved_at": datetime.now(timezone.utc).isoformat()})
     await session.commit()
     return {"moved": moved, "to_location_id": payload.to_location_id}

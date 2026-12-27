@@ -14,6 +14,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.lot_origin import RETIRED, booked_value, held_value
 from celerp.services.business_time import business_today
+from celerp.services.expiry import EXPIRING_DAYS, lot_expiry
 from celerp.services.holdings import memo_holdings
 from celerp.services.ledger_display import shown_in_history
 from celerp.services.doc_balance import is_awaiting_payment, is_overdue_document, outstanding_balance
@@ -35,7 +36,9 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
     deals = [r for r in rows if r.entity_type == "deal"]
     subscriptions = [r for r in rows if r.entity_type == "doc" and r.state.get("doc_type") in {"subscription_invoice", "subscription_po"}]
 
-    now = business_today(settings.get("timezone")).isoformat()
+    today = business_today(settings.get("timezone"))
+    now = today.isoformat()
+    expiry = [e for e in (lot_expiry(i.state, today, EXPIRING_DAYS) for i in items) if e is not None]
     month_prefix = now[:7]  # "YYYY-MM"
     year_prefix = now[:4]   # "YYYY"
 
@@ -106,7 +109,8 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "total_items": active_item_count_inv,
             "total_value_cost": total_value_cost,
             "total_value_retail": total_value_retail,
-            "items_expiring_30d": 0,
+            "items_expiring_30d": sum(1 for e in expiry if not e.expired),
+            "items_expired": sum(1 for e in expiry if e.expired),
             "items_on_memo": sum(1 for i in items if str(i.state.get("status") or "").lower() == "memo_out"),
             "memo_out_value": money_text(money_total(v for v in on_memo.values() if v is not None), books),
             "items_reserved": sum(1 for i in active_items if float(i.state.get("reserved_quantity", 0) or 0) > 0),

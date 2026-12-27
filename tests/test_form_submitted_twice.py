@@ -39,6 +39,7 @@ class _Routes:
 
 class _Request:
     cookies: dict = {}
+    headers: dict = {}
 
     def __init__(self, form: list[tuple[str, str]] | None = None, query: dict | None = None):
         self._form = form or []

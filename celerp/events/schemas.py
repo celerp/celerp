@@ -249,6 +249,9 @@ class ItemWrittenOff(BaseModel):
     reason: str | None = None
     source_list_id: str | None = None
     doc_number: str | None = None
+    # Set when the lot was written off from Expired (celerp_inventory WRITE_OFF_FROM); undo
+    # puts it back to Expired. Unset means it left from Available.
+    prior_status: Literal["expired"] | None = None
 
 
 class ItemReturnedToSupplier(BaseModel):

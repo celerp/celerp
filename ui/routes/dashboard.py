@@ -20,6 +20,7 @@ from ui.components.start_options import start_options, supported_sources
 from ui.config import get_token as _token, get_role as _get_role
 from ui.components.table import fmt_money as _fmt_money
 from ui.i18n import t, get_lang
+from ui.routes.reports import EXPIRING_PATH
 from ui.components.funds import fund_waiting_banner
 from ui.components.tax_upgrade import tax_upgrade_links
 from celerp.services.permissions import role_has_permission as _role_has_permission
@@ -34,6 +35,7 @@ from celerp.services.money import to_decimal, to_float
 # The invoice lists the receivables cards open: what is overdue, and what still awaits payment.
 _AR_OVERDUE_HREF = "/docs?type=invoice&overdue_only=1"
 _AR_OUTSTANDING_HREF = "/docs?type=invoice&awaiting_only=1"
+_EXPIRING_LINK = (EXPIRING_PATH, "Expiring Soon", "Items expiring soon")
 
 
 # ---------------------------------------------------------------------------
@@ -275,7 +277,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
     },
     "food_beverage": {
         "kpis": [
-            {"key": "expiring",       "label": "Expiring Soon",    "value_fn": "items_expiring_30d","sub_fn": "within_30d_sub",        "href": "/inventory?filter=expiring_soon",                  "alert_fn": "expiring_positive"},
+            {"key": "expiring",       "label": "Expiring Soon",    "value_fn": "items_expiring_30d","sub_fn": "within_30d_sub",        "href": EXPIRING_PATH,                  "alert_fn": "expiring_positive"},
             {"key": "low_stock",      "label": "Low / Out of Stock","value_fn": "low_stock_items",  "sub_fn": "items_at_zero_sub",     "href": "/inventory?filter=low_stock",                      "alert_fn": "low_stock_positive"},
             {"key": "inv_value",      "label": "Inventory Value",  "value_fn": "cost_total",        "sub_fn": "active_items_sub",      "href": "/inventory"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
@@ -287,7 +289,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
         ],
         "quick_links": [
             ("/inventory",                "Stock",           "All inventory"),
-            ("/inventory?filter=expiring_soon","Expiring Soon","Items expiring soon"),
+            _EXPIRING_LINK,
             ("/inventory?filter=low_stock", "Low Stock",      "At or below reorder"),
             ("/docs?type=invoice",         "Orders",          "Sales invoices"),
             ("/docs?type=purchase_order",  "Purchase Orders", "Supplier orders"),
@@ -433,7 +435,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
     },
     "cosmetics": {
         "kpis": [
-            {"key": "expiring",       "label": "Expiring Soon",    "value_fn": "items_expiring_30d","sub_fn": "within_30d_sub",        "href": "/inventory?filter=expiring_soon",                  "alert_fn": "expiring_positive"},
+            {"key": "expiring",       "label": "Expiring Soon",    "value_fn": "items_expiring_30d","sub_fn": "within_30d_sub",        "href": EXPIRING_PATH,                  "alert_fn": "expiring_positive"},
             {"key": "low_stock",      "label": "Low Stock",        "value_fn": "low_stock_items",   "sub_fn": "items_at_zero_sub",     "href": "/inventory?filter=low_stock",                      "alert_fn": "low_stock_positive"},
             {"key": "stock_value",    "label": "Stock Value",      "value_fn": "cost_total",        "sub_fn": "active_items_sub",      "href": "/inventory"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
@@ -443,7 +445,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
         "secondary_kpis": [],
         "quick_links": [
             ("/inventory",                "Stock",           "All inventory"),
-            ("/inventory?filter=expiring_soon","Expiring Soon","Items expiring soon"),
+            _EXPIRING_LINK,
             ("/inventory?filter=low_stock", "Low Stock",      "At or below reorder"),
             ("/docs?type=invoice",         "Sales",           "Invoices"),
             ("/docs?type=purchase_order",  "Purchases",       "Supplier orders"),
@@ -454,7 +456,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
     },
     "agricultural": {
         "kpis": [
-            {"key": "expiring",       "label": "Expiring Soon",    "value_fn": "items_expiring_30d","sub_fn": "within_30d_sub",        "href": "/inventory?filter=expiring_soon",                  "alert_fn": "expiring_positive"},
+            {"key": "expiring",       "label": "Expiring Soon",    "value_fn": "items_expiring_30d","sub_fn": "within_30d_sub",        "href": EXPIRING_PATH,                  "alert_fn": "expiring_positive"},
             {"key": "stock_value",    "label": "Stock Value",      "value_fn": "cost_total",        "sub_fn": "active_items_sub",      "href": "/inventory"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
             {"key": "ar_overdue",     "label": "AR Overdue",       "value_fn": "ar_overdue",        "sub_fn": "past_due_sub",          "href": _AR_OVERDUE_HREF,                "alert_fn": "ar_overdue_positive"},
@@ -464,7 +466,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
         "secondary_kpis": [],
         "quick_links": [
             ("/inventory",                "Stock",           "All stock"),
-            ("/inventory?filter=expiring_soon","Expiring",   "Items expiring soon"),
+            (EXPIRING_PATH,"Expiring",   "Items expiring soon"),
             ("/docs?type=invoice",         "Sales",           "Invoices"),
             ("/docs?type=purchase_order",  "Purchases",       "Supplier orders"),
             ("/crm",                       "Buyers",          "CRM"),
@@ -604,6 +606,7 @@ def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
     active_items = int(inv.get("total_items", valuation.get("active_item_count", valuation.get("item_count", 0))) or 0)
     total_items = int(valuation.get("item_count", active_items) or 0)
     items_expiring = int(inv.get("items_expiring_30d", 0) or 0)
+    items_expired = int(inv.get("items_expired", 0) or 0)
     items_on_memo = int(inv.get("items_on_memo", 0) or 0)
     items_reserved = int(inv.get("items_reserved", 0) or 0)
     low_stock = int(inv.get("low_stock_items", 0) or 0)
@@ -667,7 +670,7 @@ def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
         "at_retail_sub":            t("dashboard.sub.at_retail"),
         "total_items_sub":          t("dashboard.sub.total_items", n=f"{total_items:,}"),
         "gross_sales_sub":          t("dashboard.sub.gross_sales"),
-        "within_30d_sub":           t("dashboard.sub.within_30d"),
+        "within_30d_sub":           t("dashboard.sub.n_expired", n=f"{items_expired:,}") if items_expired else t("dashboard.sub.within_30d"),
         "items_at_zero_sub":        t("dashboard.sub.items_at_zero"),
         "reorder_needed_sub":       t("dashboard.sub.reorder_needed"),
         "ytd_sub":                  t("dashboard.sub.ytd", amount=_fmt_money(revenue_ytd, currency)),
@@ -687,7 +690,7 @@ def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
         "ar_positive":          ar_outstanding > 0,
         "ar_overdue_positive":  ar_overdue > 0,
         "memo_positive":        memo_balance > 0,
-        "expiring_positive":    items_expiring > 0,
+        "expiring_positive":    items_expiring > 0 or items_expired > 0,
         "low_stock_positive":   low_stock > 0,
     }
 
