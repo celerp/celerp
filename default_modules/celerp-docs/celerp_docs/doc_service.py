@@ -36,10 +36,11 @@ def _net_of_tax(line: dict, net) -> None:
         line["unit_price"] = to_stored_float(net / to_decimal(line["quantity"]))
 
 
-def _quickbooks_lines_net_of_tax(invoice: dict, lines: list[dict], total: float, tax: float, currency) -> None:
+def _quickbooks_lines_net_of_tax(invoice: dict, lines: list[dict], total: float, tax: float, currency):
     """Take ``tax`` out of a QuickBooks invoice's ``lines`` when they hold it: tax-inclusive, and
     lines less discounts already come to ``total``. QuickBooks states no tax per line, so each
-    keeps the untaxed share of the total; the shares add up to the lines' net exactly."""
+    keeps the untaxed share of the total; the shares add up to the lines' net exactly. Returns
+    the invoice's discount rows as one amount, net of tax like the lines."""
     from celerp.services.money import Booked, booked_shares, document_line_amount, money_net
 
     discounts = money_total(to_decimal(line.get("Amount"), tolerant=True) or 0 for line in invoice.get("Line", [])
@@ -47,9 +48,11 @@ def _quickbooks_lines_net_of_tax(invoice: dict, lines: list[dict], total: float,
     parts = [*(document_line_amount(line, currency or "") for line in lines), -discounts]
     charged = money_total(parts)
     if not (tax and total) or invoice.get("GlobalTaxCalculation") != "TaxInclusive" or charged != to_decimal(total):
-        return
-    for line, net in zip(lines, booked_shares([Booked(part, 1) for part in parts], money_net(total, tax), currency or "")):
+        return discounts
+    *nets, discount = booked_shares([Booked(part, 1) for part in parts], money_net(total, tax), currency or "")
+    for line, net in zip(lines, nets):
         _net_of_tax(line, net)
+    return -discount
 
 
 def _source_rate(value, *, invert: bool = False):
@@ -1525,6 +1528,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
       Invoice.TxnDate                 -> issue_date
       Invoice.Balance (0)             -> closed, else open
       Invoice.Line[SalesItemLineDetail] -> line_items
+      Invoice.Line[DiscountLineDetail]  -> discount (one amount off the document)
       Invoice.TxnTaxDetail.TotalTax   -> tax (lines net of it, _quickbooks_lines_net_of_tax)
       Invoice.TotalAmt                -> total
       Invoice.Balance                 -> amount_outstanding
@@ -1542,7 +1546,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
         line_items = []
         for line in invoice.get("Line", []):
             if line.get("DetailType") != "SalesItemLineDetail":
-                continue  # skip subtotal/discount/other detail rows
+                continue  # a subtotal row; a discount row is the document's discount, below
             detail = line.get("SalesItemLineDetail") or {}
             qty = (q if (q := to_float(detail.get("Qty"), tolerant=True)) is not None else 1)
             unit_price = (to_float(detail.get("UnitPrice"), tolerant=True) or 0.0)
@@ -1555,7 +1559,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
             })
         total = _amt(invoice.get("TotalAmt"), currency)
         tax = _amt((invoice.get("TxnTaxDetail") or {}).get("TotalTax") or 0, currency)
-        _quickbooks_lines_net_of_tax(invoice, line_items, total, tax, currency)
+        discount = _amt(_quickbooks_lines_net_of_tax(invoice, line_items, total, tax, currency), currency)
 
         data = {
             "doc_type": "invoice",
@@ -1563,6 +1567,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
             **_issued_on(str(invoice.get("TxnDate") or "")[:10]),
             "status": status,
             "line_items": line_items,
+            **({"discount": discount, "discount_type": "flat", "discount_amount": discount} if discount else {}),
             "tax": tax,
             "total": total,
             "amount_outstanding": balance,

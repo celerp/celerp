@@ -261,8 +261,11 @@ def _booked(state: dict) -> tuple:
     ("TaxInclusive", [30.0, 60.0], 0, 108.0),  # QuickBooks answers the lines net of tax
     ("TaxInclusive", [36.0, 72.0], 0, 108.0),  # the lines hold their tax
     ("TaxInclusive", [36.0, 72.0], 54.0, 54.0),  # 45 sold plus 9 tax, lines before the discount
+    ("TaxExcluded", [30.0, 60.0], 45.0, 54.0),  # the same sale with its tax on top
 ])
 async def test_quickbooks_invoice_creates_doc(use_test_session, calculation, amounts, discount, total):
+    from celerp.services.line_taxes import discounted_line_amounts
+
     session = use_test_session
     cid = await _seed_company(session, "QbInv")
     tax = 18.0 if not discount else 9.0
@@ -285,6 +288,10 @@ async def test_quickbooks_invoice_creates_doc(use_test_session, calculation, amo
     assert _booked(st) == (total, tax, total - tax)
     assert [li["line_total"] for li in st["line_items"]] == [30.0, 60.0]  # subtotal row skipped
     assert [li["unit_price"] for li in st["line_items"]] == [10.0, 60.0]
+    # The discount row is the document's own discount: 90 less 45 is the 45 sold, 15 and 30 by line.
+    assert st.get("discount_amount") == st.get("discount") == (45.0 if discount else None)
+    sold = discounted_line_amounts(st["line_items"], st.get("discount_amount") or 0, "USD")
+    assert [float(amount) for amount in sold] == ([15.0, 30.0] if discount else [30.0, 60.0])
     assert st["line_items"][0]["quantity"] == 3.0
     assert st["quickbooks_invoice_id"] == "77"
     assert st["conversion_rate"] == 35.5
