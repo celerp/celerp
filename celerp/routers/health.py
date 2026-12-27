@@ -414,7 +414,7 @@ async def cloud_activate_api(payload: dict | None = None) -> dict:
                 jwt, authenticated_iid = await fetch_relay_auth(
                     c, api_key=api_key)
             except RelayCredentialError as exc:
-                if exc.status_code not in (401, 403):
+                if not exc.refused:
                     return {"error": "Could not verify the stored relay credential. Try again."}
                 if verifier:
                     return await _verifier_activate(c)
@@ -802,7 +802,7 @@ async def account_methods_api(
                 try:
                     jwt, authenticated_iid = await fetch_relay_auth(c, api_key=api_key)
                 except RelayCredentialError as exc:
-                    if exc.status_code in (401, 403):
+                    if exc.refused:
                         needs_activation_challenge = True
                     else:
                         google = False
@@ -933,7 +933,7 @@ async def account_status_api(
             try:
                 jwt, authenticated_iid = await fetch_relay_auth(c, api_key=api_key)
             except RelayCredentialError as exc:
-                if exc.status_code not in (401, 403):
+                if not exc.refused:
                     raise
             else:
                 if not is_foreign_relay_identity(authenticated_iid, iid):
@@ -1050,7 +1050,7 @@ async def cloud_send_otp_api(payload: dict) -> dict:
                 jwt, authenticated_iid = await fetch_relay_auth(
                     c, api_key=api_key)
             except RelayCredentialError as exc:
-                if exc.status_code not in (401, 403):
+                if not exc.refused:
                     raise
             else:
                 if not authenticated_iid or authenticated_iid == iid:
@@ -1119,7 +1119,7 @@ async def cloud_claim_api(payload: dict) -> dict:
                 jwt, authenticated_iid = await fetch_relay_auth(
                     c, api_key=api_key)
             except RelayCredentialError as exc:
-                if exc.status_code not in (401, 403):
+                if not exc.refused:
                     raise
             else:
                 if not authenticated_iid or authenticated_iid == iid:

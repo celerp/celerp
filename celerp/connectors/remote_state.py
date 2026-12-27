@@ -40,6 +40,14 @@ def _safe_connector_name(value: str) -> str:
     return name
 
 
+def _not_asked(connector_name: str, exc: Exception) -> ConnectorRemoteCleanupError:
+    """Why the relay was not asked: this installation cannot sign in to it
+    (relay_auth_headers), or it did not answer."""
+    if isinstance(exc, RuntimeError):
+        return ConnectorRemoteCleanupError(t("error.relay_signed_out"))
+    return _unconfirmed(connector_name)
+
+
 async def connection_revision(connector_name: str) -> str | None:
     """The relay's current revision of the connection, or None when there is none."""
     from celerp.gateway.state import relay_auth_headers, relay_http_url
@@ -53,7 +61,7 @@ async def connection_revision(connector_name: str) -> str | None:
                 headers=await relay_auth_headers(client),
             )
     except Exception as exc:
-        raise _unconfirmed(connector_name) from exc
+        raise _not_asked(connector_name, exc) from exc
     if response.status_code == 404:
         return None
     if response.status_code != 200:
@@ -179,7 +187,7 @@ async def revoke_connector_remote_state(
                          "X-Celerp-Connector-Revision": revision},
             )
     except Exception as exc:
-        raise _unconfirmed(connector_name) from exc
+        raise _not_asked(connector_name, exc) from exc
 
     if response.status_code == 409:
         raise _changed()

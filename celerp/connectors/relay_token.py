@@ -163,7 +163,7 @@ async def store_api_key(connector_name: str, consumer_key: str, consumer_secret:
     """Store a connector's API key on the relay, replacing the one it holds."""
     import httpx
 
-    from celerp.gateway.state import RelayProtocolError, relay_auth_headers, relay_http_url
+    from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
@@ -173,8 +173,6 @@ async def store_api_key(connector_name: str, consumer_key: str, consumer_secret:
                       "store_url": store_url or None},
                 headers=await relay_auth_headers(client),
             )
-    except RelayProtocolError as exc:
-        raise RelayStoreError(0, str(exc)) from exc
     except RuntimeError as exc:  # no credential, or the relay refused it
         raise RelayStoreError(401, str(exc)) from exc
     except Exception as exc:
@@ -195,14 +193,12 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
     import httpx
 
     from celerp.connectors.registry import service_name
-    from celerp.gateway.state import RelayProtocolError, relay_auth_headers, relay_http_url
+    from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as c:
             r = await c.get(f"{relay_http_url()}/tokens/{connector_name}/{endpoint}",
                             headers=await relay_auth_headers(c))
-    except RelayProtocolError as exc:
-        raise RelayUnavailable(str(exc)) from exc
     except RuntimeError as exc:  # no credential, or the relay refused it
         raise RelaySignedOut(f"relay refused this installation for {connector_name}") from exc
     except Exception as exc:
