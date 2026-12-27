@@ -27,7 +27,8 @@ def _categories(doc: dict) -> list[str]:
     from celerp.exchange.en16931 import exported
 
     invoice = exported({**doc, "ref_id": "INV-1", "issue_date": "2026-12-01", "company_name": "Seller",
-                        "contact_company_name": "Buyer"}, "d1")
+                        "contact_company_name": "Buyer",
+                        "company_postal": {"country": "ES"}, "contact_postal": {"country": "FR"}}, "d1")
     return sorted({sub.category for sub in invoice.tax_subtotals})
 
 

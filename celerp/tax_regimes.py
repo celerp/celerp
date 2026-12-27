@@ -16,8 +16,11 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import importlib.resources
+import unicodedata
 from collections.abc import Callable, Collection
 from decimal import Decimal
+from functools import lru_cache
 
 from celerp.localization import applied_pack, lock_codes, missing, packs
 from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
@@ -73,6 +76,47 @@ def country_name(value: str, lang: str | None = None) -> str:
     key = f"country.{_code(value)}"
     name = t(key, lang)
     return value if name == key else name
+
+
+# Names people write for a country that neither ISO's list nor the catalogs spell that way.
+_COUNTRY_ALIASES = {
+    "UK": "GB", "Great Britain": "GB", "England": "GB", "Scotland": "GB", "Wales": "GB", "Northern Ireland": "GB",
+    "EL": "GR", "USA": "US", "U.S.A.": "US", "United States of America": "US", "UAE": "AE",
+    "The Netherlands": "NL", "Holland": "NL", "Republic of Korea": "KR", "North Korea": "KP",
+    "Russian Federation": "RU", "Viet Nam": "VN", "Myanmar": "MM", "Eswatini": "SZ", "Cabo Verde": "CV",
+    "Ivory Coast": "CI", "Congo": "CG", "Central African Republic": "CF", "Timor-Leste": "TL", "Samoa": "WS",
+    "Saint Vincent and the Grenadines": "VC", "Kosovo": "XK",
+}
+
+
+def _country_key(name: str) -> str:
+    """A country's name as it is compared: no accents or case, "and" for "&", "Saint" for "St"."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
+    words = plain.casefold().replace("&", " and ").replace("\u2019", "'").split()
+    return " ".join("saint" if word in ("st", "st.") else word for word in words)
+
+
+@lru_cache(maxsize=1)
+def _countries() -> dict[str, str]:
+    """Every ISO 3166-1 code and country name, as compared (_country_key), to its code: ISO's
+    list as the timezone data carries it, the catalogs' names in every language, and the aliases."""
+    from ui.i18n import available_langs, t
+
+    table = importlib.resources.files("tzdata").joinpath("zoneinfo", "iso3166.tab").read_text(encoding="utf-8")
+    iso = dict(row.split("\t") for row in table.splitlines() if row and not row.startswith("#"))
+    names = {_country_key(name): code for code, name in iso.items()}
+    for lang in available_langs():
+        for code in iso:
+            if (name := t(f"country.{code}", lang)) != f"country.{code}":
+                names[_country_key(name)] = code
+    names |= {_country_key(name): code for name, code in _COUNTRY_ALIASES.items()}
+    return names | {code.casefold(): code for code in iso}
+
+
+def country_code(value: str | None) -> str:
+    """The ISO 3166-1 alpha-2 code of the country ``value`` names, by its code or by its name in
+    any catalog language, else "" (country_name the other way round)."""
+    return _countries().get(_country_key(str(value or "")), "")
 
 
 def country_names(codes, lang: str | None = None) -> str:

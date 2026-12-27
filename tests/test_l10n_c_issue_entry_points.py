@@ -30,6 +30,9 @@ async def _send_a_draft(client, auth, loc) -> None:
 
 IMPORTED_INVOICE = {"doc_type": "invoice", "status": "final", "ref_id": "IMP-9001", "issue_date": "2026-09-10",
                     "contact_name": "Customer Co", "currency": "USD", "total": 100.0, "line_items": [line(100.0)]}
+# What an invoice sent to the authority also needs: its customer's country. One already reported is
+# recorded without it, as no file is made of it.
+ANSWERS = {"reported": {}, "report": {"contact_billing_address": "2 Fixture Road, Paris, France"}}
 
 
 async def _import_single(client, auth, doc_id: str, data: dict):
@@ -159,7 +162,7 @@ async def test_invoice_issued_before_it_is_imported_is_never_issued_again(real_c
     auth = await _governed_company(real_client, real_engine)
     loc = await first_location(real_client, auth)
     doc_id = f"doc:{uuid.uuid4().hex[:8]}"
-    r = await IMPORTS[door](real_client, auth, doc_id, IMPORTED_INVOICE | {"from_location_id": loc})
+    r = await IMPORTS[door](real_client, auth, doc_id, IMPORTED_INVOICE | ANSWERS[way] | {"from_location_id": loc})
     assert r.status_code in (200, 201) and not r.json().get("errors"), r.text
     [invoice] = await _docs(real_engine, auth)
     assert (invoice["entity_id"], invoice["status"], invoice["ref_id"], invoice.get("issue_date"),
@@ -222,7 +225,7 @@ async def test_held_import_books_what_the_person_chose_for_it(real_client, real_
                          (note_id, IMPORTED_INVOICE | {"doc_type": "credit_note", "ref_id": "IMP-CN-9001",
                                                        "total": 40.0, "amount_outstanding": 40.0,
                                                        "line_items": [line(40.0)], "original_doc_id": invoice_id})):
-        r = await _import_single(real_client, auth, doc_id, data | chosen | {"from_location_id": loc})
+        r = await _import_single(real_client, auth, doc_id, data | chosen | ANSWERS[way] | {"from_location_id": loc})
         assert r.status_code in (200, 201), r.text
         held = next(d for d in await _docs(real_engine, auth) if d["entity_id"] == doc_id)
         assert (held["status"], held.get("issued_in"), held.get("import_treatment")) == ("draft", "import", treatment), held
@@ -269,8 +272,8 @@ async def test_imported_credit_note_settles_what_the_file_records_once(
                          (note_id, IMPORTED_INVOICE | {"doc_type": "credit_note", "ref_id": "IMP-CN-9002",
                                                        "total": 40.0, "amount_outstanding": note_open,
                                                        "line_items": [line(40.0)], "original_doc_id": invoice_id})):
-        r = await _import_single(real_client, auth, doc_id, data | {"import_treatment": treatment,
-                                                                    "from_location_id": loc})
+        r = await _import_single(real_client, auth, doc_id, data | ANSWERS.get(company, {}) | {
+            "import_treatment": treatment, "from_location_id": loc})
         assert r.status_code in (200, 201), r.text
         if company == "no obligation":
             continue

@@ -17,7 +17,9 @@ def _priced(lines, currency="EUR", **fields):
     from celerp_docs.doc_money import document_money
 
     state = {"doc_type": "invoice", "ref_id": "INV-1", "issue_date": "2026-11-03", "currency": currency,
-             "company_name": "Seller", "contact_company_name": "Buyer", "line_items": lines, **fields}
+             "company_name": "Seller", "contact_company_name": "Buyer",
+             "company_postal": {"country": "ES"}, "contact_postal": {"country": "FR"},
+             "line_items": lines, **fields}
     state.update(document_money(state, lines, currency, keep_unrated_tax=False))
     return state
 

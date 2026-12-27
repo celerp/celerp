@@ -6,8 +6,9 @@ from __future__ import annotations
 from decimal import Decimal
 from xml.etree.ElementTree import Element, SubElement, register_namespace, tostring
 
-from celerp.exchange.en16931 import (ZERO, AllowanceCharge, Invoice, Line, Party, TaxSubtotal, Unreadable, amount,
-                                     indicator, mandatory, number, occurrences, parse, qualified)
+from celerp.exchange.en16931 import (ZERO, AllowanceCharge, Invoice, Line, Party, TaxSubtotal, Unreadable,
+                                     EXEMPTION_CODES, allowance_reason, amount, indicator, mandatory, number,
+                                     occurrences, outside_vat, parse, qualified)
 
 _RSM = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
 _RAM = "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"
@@ -33,16 +34,21 @@ def _date(parent: Element, tag: str, iso: str) -> None:
     _el(_el(parent, tag), "udt:DateTimeString", iso.replace("-", ""), format="102")
 
 
-def _tax(parent: Element, category: str, rate: Decimal, *, calculated: Decimal | None = None,
-         basis: Decimal | None = None, tag: str = "ram:ApplicableTradeTax") -> None:
+def _tax(parent: Element, category: str, rate: Decimal, *, sub: TaxSubtotal | None = None,
+         tag: str = "ram:ApplicableTradeTax") -> None:
     el = _el(parent, tag)
-    if calculated is not None:
-        _el(el, "ram:CalculatedAmount", calculated)
+    if sub:
+        _el(el, "ram:CalculatedAmount", sub.tax)
     _el(el, "ram:TypeCode", "VAT")
-    if basis is not None:
-        _el(el, "ram:BasisAmount", basis)
+    if sub:
+        if sub.reason:
+            _el(el, "ram:ExemptionReason", sub.reason)
+        _el(el, "ram:BasisAmount", sub.taxable)
     _el(el, "ram:CategoryCode", category)
-    _el(el, "ram:RateApplicablePercent", rate)
+    if sub and category in EXEMPTION_CODES:
+        _el(el, "ram:ExemptionReasonCode", EXEMPTION_CODES[category])
+    if category != "O":  # BR-O-05 to BR-O-07: no rate
+        _el(el, "ram:RateApplicablePercent", rate)
 
 
 def _allowance_charge(parent: Element, charge: bool, value: Decimal,
@@ -50,14 +56,23 @@ def _allowance_charge(parent: Element, charge: bool, value: Decimal,
     el = _el(parent, "ram:SpecifiedTradeAllowanceCharge")
     _el(_el(el, "ram:ChargeIndicator"), "udt:Indicator", "true" if charge else "false")
     _el(el, "ram:ActualAmount", value)
+    _el(el, "ram:ReasonCode", allowance_reason(charge, category is not None))
     if category:
         _tax(el, *category, tag="ram:CategoryTradeTax")
 
 
-def _party(parent: Element, tag: str, party: Party) -> None:
+def _party(parent: Element, tag: str, party: Party, vat: bool) -> None:
     el = _el(parent, tag)
+    if party.tax_id and not vat:
+        _el(el, "ram:ID", party.tax_id)
     _el(el, "ram:Name", party.name)
-    if party.tax_id:
+    address = _el(el, "ram:PostalTradeAddress")
+    for name, value in (("PostcodeCode", party.postal_code), ("LineOne", party.line1), ("LineTwo", party.line2),
+                        ("CityName", party.city), ("CountryID", party.country),
+                        ("CountrySubDivisionName", party.state)):
+        if value:
+            _el(address, f"ram:{name}", value)
+    if party.tax_id and vat:
         _el(_el(el, "ram:SpecifiedTaxRegistration"), "ram:ID", party.tax_id, schemeID="VA")
 
 
@@ -87,17 +102,22 @@ def write(invoice: Invoice) -> bytes:
             _allowance_charge(settlement, True, line.charge)
         _el(_el(settlement, "ram:SpecifiedTradeSettlementLineMonetarySummation"), "ram:LineTotalAmount", line.net)
     agreement = _el(trade, "ram:ApplicableHeaderTradeAgreement")
-    _party(agreement, "ram:SellerTradeParty", invoice.seller)
-    _party(agreement, "ram:BuyerTradeParty", invoice.buyer)
+    vat = not outside_vat(invoice)
+    _party(agreement, "ram:SellerTradeParty", invoice.seller, vat)
+    _party(agreement, "ram:BuyerTradeParty", invoice.buyer, vat)
     _el(trade, "ram:ApplicableHeaderTradeDelivery")
     settlement = _el(trade, "ram:ApplicableHeaderTradeSettlement")
     _el(settlement, "ram:InvoiceCurrencyCode", invoice.currency)
     for sub in invoice.tax_subtotals:
-        _tax(settlement, sub.category, sub.rate, calculated=sub.tax, basis=sub.taxable)
+        _tax(settlement, sub.category, sub.rate, sub=sub)
     for ac in invoice.allowances:
         _allowance_charge(settlement, ac.charge, ac.amount, (ac.category, ac.rate))
-    if invoice.due_date:
-        _date(_el(settlement, "ram:SpecifiedTradePaymentTerms"), "ram:DueDateDateTime", invoice.due_date)
+    if invoice.payment_terms or invoice.due_date:
+        terms = _el(settlement, "ram:SpecifiedTradePaymentTerms")
+        if invoice.payment_terms:
+            _el(terms, "ram:Description", invoice.payment_terms)
+        if invoice.due_date:
+            _date(terms, "ram:DueDateDateTime", invoice.due_date)
     sums = _el(settlement, "ram:SpecifiedTradeSettlementHeaderMonetarySummation")
     _el(sums, "ram:LineTotalAmount", invoice.line_total)
     _el(sums, "ram:ChargeTotalAmount", invoice.charge_total)
@@ -141,7 +161,11 @@ def _read_allowance(el: Element) -> tuple[bool, Decimal, str, Decimal]:
 def _read_party(el: Element | None) -> Party:
     registration = qualified(el.findall(_q("ram:SpecifiedTaxRegistration")) if el is not None else [],
                              lambda r: getattr(r.find(_q("ram:ID")), "attrib", {}).get("schemeID") == "VA")
-    return Party(_text(el, "ram:Name") or "", _text(registration, "ram:ID") or None)
+    address = el.find(_q("ram:PostalTradeAddress")) if el is not None else None
+    return Party(_text(el, "ram:Name") or "", _text(registration, "ram:ID") or _text(el, "ram:ID") or None,
+                 line1=_text(address, "ram:LineOne") or "", line2=_text(address, "ram:LineTwo") or "",
+                 city=_text(address, "ram:CityName") or "", postal_code=_text(address, "ram:PostcodeCode") or "",
+                 state=_text(address, "ram:CountrySubDivisionName") or "", country=_text(address, "ram:CountryID") or "")
 
 
 def read(data: bytes) -> Invoice:
@@ -194,13 +218,15 @@ def from_root(root: Element) -> Invoice:
         lines=tuple(lines),
         tax_subtotals=tuple(
             TaxSubtotal(_text(tax, "ram:CategoryCode") or "", _money(tax, "ram:RateApplicablePercent", "BT-119", ZERO),
-                        _money(tax, "ram:BasisAmount", "BT-116"), _money(tax, "ram:CalculatedAmount", "BT-117"))
+                        _money(tax, "ram:BasisAmount", "BT-116"), _money(tax, "ram:CalculatedAmount", "BT-117"),
+                        _text(tax, "ram:ExemptionReason") or "")
             for tax in settlement.findall(_q("ram:ApplicableTradeTax"))),
         line_total=_money(sums, "ram:LineTotalAmount", "BT-106"),
         tax_exclusive=_money(sums, "ram:TaxBasisTotalAmount", "BT-109"),
         tax_total=amount(tax_total.text.strip(), "BT-110") if tax_total is not None and tax_total.text else ZERO,
         total=_money(sums, "ram:GrandTotalAmount", "BT-112"), payable=_money(sums, "ram:DuePayableAmount", "BT-115"),
         due_date=_iso(_text(settlement, "ram:SpecifiedTradePaymentTerms/ram:DueDateDateTime/udt:DateTimeString")),
+        payment_terms=_text(settlement, "ram:SpecifiedTradePaymentTerms/ram:Description") or None,
         allowance_total=_money(sums, "ram:AllowanceTotalAmount", "BT-107", ZERO),
         charge_total=_money(sums, "ram:ChargeTotalAmount", "BT-108", ZERO),
         prepaid=_money(sums, "ram:TotalPrepaidAmount", "BT-113", ZERO),

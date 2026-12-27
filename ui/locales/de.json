@@ -9614,6 +9614,8 @@
   "exchange.err_unexportable": "Diese Rechnung kann nicht als E-Rechnung gesendet werden, weil die Datei gegen eine Regel von EN 16931 verstoßen würde: {reason}",
   "exchange.err_no_customer": "Diese Rechnung kann nicht als E-Rechnung gesendet werden: Sie hat keinen Kunden, und jede E-Rechnung muss den Käufer nennen. Fügen Sie der Rechnung den Kunden hinzu und versuchen Sie es erneut.",
   "exchange.err_no_seller": "Diese Rechnung kann nicht als E-Rechnung gesendet werden: Ihr Unternehmen hat keinen Namen, und jede E-Rechnung muss den Verkäufer nennen. Geben Sie den Firmennamen in den Unternehmenseinstellungen ein und versuchen Sie es erneut.",
+  "exchange.err_no_seller_country": "Diese Rechnung kann nicht als E-Rechnung gesendet werden: In der Adresse Ihres Unternehmens fehlt das Land, und jede E-Rechnung muss es angeben. Ergänzen Sie das Land in Ihrer Rechnungsadresse unter Unternehmensdetails und versuchen Sie es erneut.",
+  "exchange.err_no_buyer_country": "Diese Rechnung kann nicht als E-Rechnung gesendet werden: In der Adresse des Kunden fehlt das Land, und jede E-Rechnung muss es angeben. Ergänzen Sie das Land am Ende der Kundenadresse auf der Rechnung und versuchen Sie es erneut.",
   "exchange.err_no_number": "Diese Rechnung kann nicht als E-Rechnung gesendet werden: Sie hat keine Nummer, und jede E-Rechnung muss eine angeben. Geben Sie der Rechnung ihre Nummer und versuchen Sie es erneut.",
   "exchange.err_no_issue_date": "Diese Rechnung kann nicht als E-Rechnung gesendet werden: Sie hat kein Rechnungsdatum, und jede E-Rechnung muss eines angeben. Tragen Sie das Rechnungsdatum in der Rechnung ein und versuchen Sie es erneut.",
   "doc.download_ubl": "UBL-E-Rechnung",

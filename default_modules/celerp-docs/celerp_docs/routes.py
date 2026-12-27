@@ -108,7 +108,7 @@ from celerp.services.payment_terms import company_payment_terms, due_date_for_te
 from celerp_contacts.references import (
     contact_accepts, contact_snapshot, lock_contacts, party_name_sql,
 )
-from celerp.output.document_context import prepare_document_output
+from celerp.output.document_context import postal_address, prepare_document_output, primary_address
 from celerp.output.doc_print import fmt_money
 from celerp_docs.doc_constants import WRITEOFF_ACCOUNT_TYPES, INBOUND_DOC_TYPES, DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DRAFT_REVERT_STATUSES, LEGACY_CONTACT_FIELDS, LIFECYCLE_OWNED_FIELDS, NON_FINANCIAL_DOC_TYPES, SCHEDULE_OWNED_FIELDS, SCHEDULE_REMOVED_FIELDS, SCHEDULE_TERM_FIELDS, RESERVABLE_DOC_STATUSES, REVERTIBLE_STATUSES, SALES_PRICED_DOC_TYPES, SUPPLIER_RETURN_STATUSES, CREDIT_APPLICATION_METHODS, CONVERTIBLE_STATUSES, LINE_REFUSAL_NEXT, LINE_SKIP_REASONS, outcome_shown, TOTAL_POSTED_DOC_TYPES
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SPENT_STATUSES, RECEIVABLE_STATUSES, sent_out_by
@@ -2142,7 +2142,27 @@ async def _prepared_doc(session: AsyncSession, company_id, doc: dict) -> tuple[d
     doc = prepare_document_output(
         doc, company=company, self_contact=self_contact, contact=contact,
     )
+    doc["company_postal"], doc["contact_postal"] = await _postal_addresses(
+        session, company_id, doc, settings, self_contact, contact)
     return doc, company
+
+
+async def _postal_addresses(session: AsyncSession, company_id, doc: dict, settings: dict,
+                            self_contact: dict, contact: dict) -> tuple[dict, dict]:
+    """The seller's and the buyer's printed addresses as an e-invoice states them (postal_address):
+    the seller's among its own contact's, the company's and its locations' addresses, else in the
+    company's country; the buyer's among its contact's."""
+    def stored(party: dict) -> list:
+        return [primary_address(party, "billing"), party.get("billing_address") or party.get("address"),
+                *(party.get("addresses") or [])]
+
+    locations = (await session.execute(select(Location.address).where(
+        Location.company_id == company_id).order_by(Location.is_default.desc(), Location.id))).scalars().all()
+    return (
+        postal_address(doc.get("company_address"), [*stored(self_contact), settings.get("address"), *locations],
+                       settings.get("country")),
+        postal_address(doc.get("contact_billing_address"), stored(contact)),
+    )
 
 
 @router.get("/{entity_id}/pdf", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/docs/{entity_id}/pdf"}, summary="Download a document as a PDF file.")
@@ -3303,7 +3323,8 @@ async def finalize_document(
     # submission fill from the company and the contact), so the pre-check refuses what they would.
     _checked, _ = await _prepared_doc(session, company_id, {**_initial_doc_state, "entity_id": entity_id})
     if refused := await pre_issue_refusal(session, _company, entity_id, _checked, _day, _later,
-                                          branch_numbered(settings, doc_type)):
+                                          branch_numbered(settings, doc_type),
+                                          sent=not (_issued_in and _provenance == "reported")):
         raise HTTPException(status_code=409, detail=refused)
 
     # A type whose drafts are numbered from another counter (draft_counter: invoices, and credit

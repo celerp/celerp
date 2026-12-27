@@ -3,9 +3,12 @@
 """Pure customer-facing document data fallback."""
 from __future__ import annotations
 
+import re
+
 from celerp.localization import applied_pack
 from celerp.localization.identity import document_day, printed_identity
 from celerp.localization.language import document_language
+from celerp.tax_regimes import country_code, country_name
 
 
 def _company_value(company: dict, key: str):
@@ -36,6 +39,67 @@ def primary_address(contact: dict, address_type: str) -> dict:
         if isinstance(a, dict) and a.get("address_type") == address_type
     ]
     return next((a for a in addresses if a.get("is_default")), None) or (addresses[0] if addresses else {})
+
+
+_ADDRESS_LINES = ("line1", "line2", "city", "state", "postal_code")
+
+
+def _address_key(text: str) -> str:
+    """An address text as it is compared: its line breaks, commas and case do not count."""
+    return " ".join(re.split(r"[\s,]+", text.casefold())).strip()
+
+
+def _address_parts(record) -> dict:
+    """A stored address (a record of parts, a location's text and country, or a plain text) as
+    its lines and ``country``, the country as the record writes it."""
+    record = record if isinstance(record, dict) else {"text": record}
+    parts = {key: str(record.get(key) or "").strip() for key in (*_ADDRESS_LINES, "country")}
+    if text := record.get("text") or record.get("full_address") or record.get("address"):
+        parts |= dict.fromkeys(_ADDRESS_LINES, "") | {"line1": str(text)}
+    return parts
+
+
+def _split_country(text: str, home: str) -> tuple[str, str]:
+    """``text`` without the country its last part names, and that country's code ("" when it
+    names none). Two letters there are a country only after a postal code, as a US address ends in
+    its state, and Georgia is the state for a party at home in the United States."""
+    *lines, last = [part.strip() for part in re.split(r"[,\n]+", text) if part.strip()] or [""]
+    code = country_code(last)
+    after_postal_code = bool(lines) and len(lines[-1]) <= 10 and any(c.isdigit() for c in lines[-1])
+    if not code or (len(last) == 2 and not after_postal_code) or (code == "GE" and home == "US"):
+        return ", ".join([*lines, last]), ""
+    return ", ".join(lines), code
+
+
+def postal_address(printed, records: list, home: str | None = None) -> dict:
+    """The address a document prints for a party, as the parts an e-invoice states: line1, line2,
+    city, state, postal_code and ``country``, an ISO code. ``records`` are the party's stored
+    addresses, its main one first: the one the document prints gives the parts (whether or not the
+    text names the country, so a country added to it later counts), and the main one when the
+    document prints none. A text that is none of them is line 1 as printed. The country is the one
+    the address names, else the main one's, else ``home``, the party's own setting. It is "" when
+    none is stated, or when the stored address names one that is no country."""
+    text = _address_text(printed).strip()
+    stored = [parts for parts in map(_address_parts, records) if any(parts.values())]
+
+    def prints(parts: dict) -> bool:
+        lines = [parts[key] for key in _ADDRESS_LINES if parts[key]]
+        named = {"", parts["country"], country_name(parts["country"]) if parts["country"] else ""}
+        return bool(lines) and _address_key(text) in {_address_key(" ".join([*lines, name])) for name in named}
+
+    def stated(parts: dict, home: str) -> dict:
+        if parts["country"]:
+            return parts | {"country": country_code(parts["country"])}
+        if parts["line1"] and not any(parts[key] for key in _ADDRESS_LINES[1:]):
+            line1, country = _split_country(parts["line1"], home)
+            return parts | {"line1": line1, "country": country or home}
+        return parts | {"country": home}
+
+    home = country_code(home)
+    if stored:
+        home = stated(stored[0], home)["country"] or home
+    found = next(filter(prints, stored), None) if text else next(iter(stored), None)
+    return stated(found or _address_parts(text), home)
 
 
 def prepare_document_output(

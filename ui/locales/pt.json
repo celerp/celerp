@@ -9614,6 +9614,8 @@
   "exchange.err_unexportable": "Esta fatura não pode ser enviada como fatura eletrónica, porque o ficheiro violaria uma regra da norma EN 16931: {reason}",
   "exchange.err_no_customer": "Esta fatura não pode ser enviada como fatura eletrónica: não tem cliente, e toda fatura eletrónica deve indicar o comprador. Adicione o cliente à fatura e tente novamente.",
   "exchange.err_no_seller": "Esta fatura não pode ser enviada como fatura eletrónica: a sua empresa não tem nome, e toda fatura eletrónica deve indicar o vendedor. Introduza o nome da empresa nas definições da empresa e tente novamente.",
+  "exchange.err_no_seller_country": "Esta fatura não pode ser enviada como fatura eletrónica: o endereço da sua empresa não indica o país, e toda fatura eletrónica deve indicá-lo. Adicione o país ao seu endereço de cobrança em Detalhes da empresa e tente novamente.",
+  "exchange.err_no_buyer_country": "Esta fatura não pode ser enviada como fatura eletrónica: o endereço do cliente não indica o país, e toda fatura eletrónica deve indicá-lo. Adicione o país no fim do endereço do cliente na fatura e tente novamente.",
   "exchange.err_no_number": "Esta fatura não pode ser enviada como fatura eletrónica: não tem número, e toda fatura eletrónica deve indicar um. Atribua o número à fatura e tente novamente.",
   "exchange.err_no_issue_date": "Esta fatura não pode ser enviada como fatura eletrónica: não tem data de emissão, e toda fatura eletrónica deve indicar uma. Introduza a data de emissão na fatura e tente novamente.",
   "doc.download_ubl": "Fatura eletrônica UBL",

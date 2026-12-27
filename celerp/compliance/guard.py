@@ -212,9 +212,9 @@ def submission(settings: dict, state: dict, facts: dict, entity_id: str) -> dict
             "contents": _contents(state), **invoice_files(settings, state, facts["module"], entity_id)}
 
 
-def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) -> dict | None:
+def _module_refusal(settings: dict, state: dict, module: str, entity_id: str, sent: bool) -> dict | None:
     """``legal_fields`` refused when the module could not check the document (X7) or names a
-    field it does not accept, then the refusal of the document's ``invoice_files``."""
+    field it does not accept, then the refusal of the document's ``invoice_files`` when it is ``sent``."""
     country = (settings.get("localization") or {}).get("country") or ""
     answer = entries.ask("legal_fields", country, settings, None, "document", _document_fields(settings, state))
     if answer is entries.NOT_CHECKED:
@@ -223,7 +223,8 @@ def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) ->
         return _refuse("compliance.issue_legal_fields", "legal_fields", module=module, doc_id=entity_id,
                        problems="; ".join(f"{k}: {m}" for k, m in sorted(answer.items())))
     try:
-        invoice_files(settings, state, module, entity_id)
+        if sent:
+            invoice_files(settings, state, module, entity_id)
     except KeyedRefusal as e:
         return e.detail
     return None
@@ -231,7 +232,7 @@ def _module_refusal(settings: dict, state: dict, module: str, entity_id: str) ->
 
 async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: str, state: dict, day: date,
                             later: Sequence[tuple[str, Callable[[], object]]] = (),
-                            branch_numbered: bool = False) -> dict | None:
+                            branch_numbered: bool = False, sent: bool = True) -> dict | None:
     """The refusal holding the governed issue of ``state`` on ``day`` (its tax point), each
     naming its reason and next step, in order: the obligation's module running, the branch
     permit valid that day, the module's running package approved, or cleared, and authorized
@@ -240,7 +241,8 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
     force that day, the module's legal fields and the files the document is submitted as, then
     every refusal the posting could still meet (period lock, the pack's calendar, ``later``
     checks raising HTTPException) and a branch when the document's counter is
-    ``branch_numbered``. None when the document is not governed or every check passes."""
+    ``branch_numbered``. A document already reported elsewhere is not ``sent``, so no file is asked
+    of it. None when the document is not governed or every check passes."""
     from celerp.events.engine import _check_period_lock
 
     settings = company.settings or {}
@@ -265,7 +267,7 @@ async def pre_issue_refusal(session: AsyncSession, company: Company, entity_id: 
         return _reasoned(refused, refused["message_key"].removeprefix("compliance.issue_"))
     if refused := _snapshot_refusal(settings, state, day, entity_id):
         return refused
-    if refused := _module_refusal(settings, state, module, entity_id):
+    if refused := _module_refusal(settings, state, module, entity_id, sent):
         return refused
     try:
         await _check_period_lock(session, company.id, {"issue_date": day.isoformat()})
