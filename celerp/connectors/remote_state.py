@@ -159,12 +159,14 @@ async def revoke_connector_remote_state(
     webhooks are removed first, while the credential still exists; `force`
     continues when that removal cannot be confirmed. Given the *revision* an
     earlier attempt read, a retry disconnects exactly that connection: done when
-    it is gone, refused when it has changed."""
+    it is gone, refused when it has changed. With no Shopify store linked, the relay
+    is still asked: that ends the link code this installation was given, and unlinks
+    a store that used it just now."""
     from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     connector_name = _safe_connector_name(connector_name)
     current = await connection_revision(connector_name)
-    if current is None:
+    if current is None and (connector_name != "shopify" or revision is not None):
         return
     if revision is not None and current != revision:
         raise _changed()
@@ -184,7 +186,7 @@ async def revoke_connector_remote_state(
             response = await client.delete(
                 f"{relay_http_url()}/tokens/{connector_name}",
                 headers={**await relay_auth_headers(client),
-                         "X-Celerp-Connector-Revision": revision},
+                         **({"X-Celerp-Connector-Revision": revision} if revision else {})},
             )
     except Exception as exc:
         raise _not_asked(connector_name, exc) from exc

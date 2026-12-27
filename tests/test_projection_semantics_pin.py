@@ -81,7 +81,7 @@ PINNED = {
     "celerp/connectors/quickbooks.py": "86981e2f580eb49d",
     "celerp/connectors/registry.py": "a394746e74d17b47",
     "celerp/connectors/relay_token.py": "969807d1d675b201",
-    "celerp/connectors/remote_state.py": "1b8b7f60422eb4d8",
+    "celerp/connectors/remote_state.py": "ce754208defc0f8c",
     "celerp/connectors/shopify.py": "fb82a597abe8cebb",
     "celerp/connectors/shopify_compliance.py": "3d69b4d096ea9a1e",
     "celerp/connectors/stripe.py": "419162601bb01471",

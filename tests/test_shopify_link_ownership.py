@@ -149,6 +149,28 @@ async def test_a_refused_mint_connects_nothing(store_owner, real_engine):
     assert await _config(real_engine, store_owner.cid) is None
 
 
+async def test_cancel_after_a_code_was_shown_ends_the_code(store_owner, real_engine):
+    """The connection was started with a code no store has used yet, so Celerp Connect has no
+    link to name. Cancel still asks it to disconnect, naming no link, which ends the code; the
+    company's claim goes only once that is confirmed."""
+    with respx.mock(assert_all_called=False) as mock:
+        _cloud(mock)
+        mock.post(f"{_relay()}/shopify/link/codes").mock(return_value=httpx.Response(200, json={"code": CODE}))
+        r = await store_owner.api.post("/connectors/shopify/link/codes", json={"shop": SHOP}, headers=_h(store_owner.tok))
+        assert r.status_code == 200, r.text
+        mock.get(f"{_relay()}/tokens/shopify/revision").mock(return_value=httpx.Response(404))
+        gone = mock.delete(f"{_relay()}/tokens/shopify").mock(side_effect=[
+            httpx.Response(503), httpx.Response(200, json={"revoked": False, "platform": "shopify"})])
+        kept = await store_owner.api.delete("/connectors/shopify/credentials", headers=_h(store_owner.tok))
+        assert kept.json()["ok"] is False, kept.text
+        assert await _config(real_engine, store_owner.cid) is not None
+        done = await store_owner.api.delete("/connectors/shopify/credentials", headers=_h(store_owner.tok))
+    assert done.json()["ok"] is True, done.text
+    assert await _config(real_engine, store_owner.cid) is None
+    assert gone.call_count == 2
+    assert all("X-Celerp-Connector-Revision" not in c.request.headers for c in gone.calls)
+
+
 async def test_unlink_then_other_company_redeem_never_syncs_store_into_first_company(store_owner, real_engine):
     """Unlink releases the company's Shopify connection here as Disconnect does, so a store
     another company links next is never read by the first."""

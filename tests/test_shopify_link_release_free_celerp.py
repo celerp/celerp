@@ -59,8 +59,8 @@ async def test_free_celerp_disconnects_its_shopify_card(store_owner, real_engine
 
 async def test_free_celerp_cancels_a_started_link(store_owner, real_engine):
     """Connect Shopify claims the connection before any code is spent; the panel's Cancel
-    must give the claim back. The relay has no link and no OAuth state for it (404 to a
-    signed-in caller)."""
+    must give the claim back. The relay has no link for it (404 to a signed-in caller) and
+    ends the code that was shown."""
     with respx.mock(assert_all_called=False) as mock:
         _cloud(mock)
         mock.post(f"{_relay()}/shopify/link/codes").mock(
@@ -70,6 +70,9 @@ async def test_free_celerp_cancels_a_started_link(store_owner, real_engine):
         assert await _config(real_engine, store_owner.cid) is not None
         mock.get(f"{_relay()}/tokens/shopify/revision").mock(
             side_effect=_signed_in(httpx.Response(404, json={"detail": "No shopify connection found"})))
+        gone = mock.delete(f"{_relay()}/tokens/shopify").mock(
+            side_effect=_signed_in(httpx.Response(200, json={"revoked": False, "platform": "shopify"})))
         d = await store_owner.api.delete("/connectors/shopify/credentials", headers=_h(store_owner.tok))
     assert d.status_code == 200 and d.json().get("ok"), d.text
+    assert gone.call_count == 1
     assert await _config(real_engine, store_owner.cid) is None
