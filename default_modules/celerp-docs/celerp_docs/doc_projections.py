@@ -481,6 +481,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         if target is not None:
             target["refunded"] = to_stored_float(to_decimal(target.get("refunded", 0)) + refunded)
             target["refund_count"] = int(target.get("refund_count", 0)) + 1
+            target["refund_date"] = data.get("refund_date")
         paid, outstanding = payment_balances(
             current, to_decimal(current.get("amount_paid", 0)) - refunded)
         current["amount_paid"] = to_stored_float(paid)

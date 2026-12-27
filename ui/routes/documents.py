@@ -42,7 +42,7 @@ from ui.components.pack_fields import add_pack_field_routes, pack_fields_card, p
 from ui.components.table import search_bar, search_results, EMPTY, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown
 from celerp.services.auto_je import bill_line_charges
 from celerp.services.background import spawn_background
-from celerp.services.payments import STRIPE
+from celerp.services.payments import STRIPE, refundable
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
 from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
@@ -4570,7 +4570,7 @@ def setup_routes(app):
 
         # Fetch all docs and extract payments
         try:
-            docs_resp = await api.list_docs(token, {"limit": 5000, "exclude_status": "draft"})
+            docs_resp = await api.list_docs(token, {"exclude_status": "draft"})
             all_docs = docs_resp.get("items", []) if isinstance(docs_resp, dict) else docs_resp
         except APIError as e:
             if e.status == 401:
@@ -4589,21 +4589,27 @@ def setup_routes(app):
             for p in (d.get("payments") or []):
                 if p.get("status") == "deleted":
                     continue
-                payments_list.append({
+                direction = _payment_direction(doc_type, p.get("method", ""))
+                cash = refundable({**p, "refunded": 0}, doc_currency)
+                paid = {
                     "doc_id": eid,
                     "doc_number": doc_number,
-                    "direction": _payment_direction(doc_type, p.get("method", "")),
+                    "direction": direction,
                     "contact_name": contact_name,
                     "contact_id": contact_id,
                     "date": p.get("payment_date") or (p.get("recorded_at") or "")[:10],
                     "method": p.get("method", ""),
                     "bank_account": p.get("bank_account", ""),
                     "reference": p.get("reference") or "",
-                    "amount": to_float(p.get("amount", 0)),
+                    "amount": cash,
                     "status": p.get("status", "active"),
                     "currency": doc_currency,
-                    "index": p.get("index", 0),
-                })
+                }
+                payments_list.append(paid)
+                # Money given back in full went the other way, on the day of the refund.
+                if direction and paid["status"] == "active" and p.get("refunded") and refundable(p, doc_currency) <= 0:
+                    payments_list.append({**paid, "refund": True, "date": p.get("refund_date") or paid["date"],
+                                          "direction": "sent" if direction == "received" else "received"})
 
         # Apply filters
         if tab in ("received", "sent"):
@@ -4709,7 +4715,7 @@ def setup_routes(app):
                 Td(fmt_money(p["amount"], p.get("currency")), cls="cell--number"),
                 Td(
                     Span(t("doc.voided"), cls="badge badge--void") if voided
-                    else Span(t("th.active"), cls="badge badge--active"),
+                    else Span(t("pay.refund_applied") if p.get("refund") else t("th.active"), cls="badge badge--active"),
                 ),
                 cls=row_cls,
             )

@@ -687,7 +687,12 @@ function initCombobox(wrap) {
       var haystack = (opt.dataset.search || opt.textContent).toLowerCase();
       var match = haystack.includes(lower);
       opt.style.display = match ? '' : 'none';
+      // A hidden option keeps no arrow-key focus, so Enter never picks it.
       if (match) visible++;
+      else if (opt.classList.contains('focused')) {
+        opt.classList.remove('focused');
+        input.removeAttribute('aria-activedescendant');
+      }
     });
     var empty = list.querySelector('.combobox-option--empty');
     if (empty) empty.style.display = visible === 0 ? '' : 'none';

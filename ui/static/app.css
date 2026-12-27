@@ -1670,13 +1670,15 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .filter-actions .btn { height: var(--control-h); }
 .filter-actions [hidden] { display: none; }
 
+/* ─── Summary figure that needs attention ─────────────────────────────── */
+.doc-summary-alert { color: var(--c-red); }
+
 /* ─── List page layout (GEN-012) ──────────────────────────────────────────
    Header with a summary line, then the status cards, the filter panel and the table. */
 .list-page .page-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .list-page .page-title { font-size: 22px; }
 .list-page .page-subtitle { font-size: 13px; color: var(--c-text2); }
 .list-page .doc-summary-item + .doc-summary-item::before { content: "\00b7"; margin: 0 8px; }
-.doc-summary-alert { color: var(--c-red); }
 
 /* ─── Empty state CTA ─────────────────────────────────────────────────── */
 .empty-state-cta {
