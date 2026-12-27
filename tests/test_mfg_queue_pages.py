@@ -14,8 +14,9 @@ from httpx import ASGITransport, AsyncClient
 from celerp.events.engine import emit_event
 from mfg_runs import complete, issue, product, receive, reopen, run, undo_receipt
 from test_co_products import press, put_recipe
-from test_cost_restatement import _item, _sell
+from test_cost_restatement import _item, _sell, _state
 from test_mfg_wip_upgrade import _older_issue, _older_receive
+from ui.components.operation_key import FIELD
 from test_ui_mfg_operation_keys import _app, _token
 
 pytestmark = pytest.mark.asyncio
@@ -262,6 +263,53 @@ async def test_lots_an_older_release_received_count_for_their_production_order(
     await _sell(client, session, auth, *lots)
     want = [(doc, asked)] if asked else []
     assert await _on_board(client, auth, made) == await _hub_demand(client, auth, made) == want
+
+
+async def _carat_allows(client, auth, decimals: int) -> None:
+    units = (await client.get("/companies/me/units", headers=auth["headers"])).json()
+    r = await client.put("/companies/me/units", headers=auth["headers"], json={
+        "units": [{**u, "decimals": decimals} if u["name"] == "carat" else u for u in units]})
+    assert r.status_code == 200, r.text
+
+
+async def _carat_item(client, auth, sku: str, qty: float) -> str:
+    return await _item(client, auth, 0.0 if not qty else 100.0, qty=qty, sku=sku, sell_by="carat")
+
+
+@pytest.mark.parametrize("asked", [1.00004, 1.00006, 1234.56789])
+async def test_a_run_is_made_for_the_exact_quantity_still_short(client, session, auth, asked):
+    await _carat_allows(client, auth, 5)
+    raw, made = await _carat_item(client, auth, "ROUGH", 2000), await _carat_item(client, auth, "CUT", 0)
+    assert (await put_recipe(client, auth, made, [(raw, 1)], None)).status_code == 200
+    doc = await _production_order(client, auth, made, asked)
+    row = await _board(client, auth, made)
+    assert (row["to_make"], row["docs"][0]["shortfall"]) == (asked, asked)
+    assert f">{asked} carat<" in await _ui(auth, "GET", "/manufacturing")
+
+    out = await _make_all(client, auth, [(made, doc)], "exact")
+    assert [c["quantity"] for c in out["created"]] == [asked]
+    order = await _state(session, auth, out["created"][0]["run_id"])
+    assert (order["inputs"][0]["issued_qty"], order["receipts"][0]["quantity"]) == (asked, asked)
+    assert f"{asked} x CUT" in order["description"]
+    assert await _board(client, auth, made) is None
+
+
+async def test_completing_with_the_prefilled_extra_receives_exactly_what_was_planned(client, session, auth):
+    await _carat_allows(client, auth, 3)
+    raw, made, extra = (await _carat_item(client, auth, "ROUGH", 2000), await _carat_item(client, auth, "CUT", 0),
+                        await _carat_item(client, auth, "DUST", 0))
+    r = await put_recipe(client, auth, made, [(raw, 1)], [{"item_id": extra, "quantity": 1, "cost_share": 10}])
+    assert r.status_code == 200, r.text
+    order = await run(client, auth, made, 1234.567)
+    assert (await issue(client, auth, order)).status_code == 200
+    page = await _ui(auth, "GET", f"/api/items/{made}/production-block")
+    box = next(b for b in re.findall(r"<input[^>]*>", page) if "wo-extra-qty" in b)
+    name, value = (re.search(rf' {k}="([^"]*)"', box).group(1) for k in ("name", "value"))
+    assert value == "1234.567"
+    await _ui(auth, "POST", f"/api/items/{made}/runs/{order}/act", action="complete",
+              **{name: value, FIELD: "exact-extra"})
+    receipts = (await _state(session, auth, order))["receipts"]
+    assert [r["quantity"] for r in receipts] == [1234.567, 1234.567]
 
 
 def _can(html: str, value: str) -> set[str]:

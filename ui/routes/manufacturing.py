@@ -30,6 +30,7 @@ from ui.routes.reports import _company_today, _get_company
 from celerp.services.business_time import business_today
 from celerp.services.ledger_display import run_reference
 from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, output_skus
+from celerp.services.units import plain_number
 from ui.components.encode import call, EVENT, html_response, safe_url, THIS
 from celerp.services.money import to_decimal, to_float
 
@@ -183,7 +184,7 @@ def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
 
 def _qty(value, unit: str | None) -> str:
     """Format a quantity with the product's sell unit, e.g. '2 Pieces'."""
-    n = f"{to_float(value or 0):g}"
+    n = plain_number(to_float(value or 0))
     return f"{n} {unit}" if unit else n
 
 

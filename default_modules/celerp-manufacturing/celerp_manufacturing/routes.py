@@ -43,7 +43,7 @@ from celerp.services.lot_origin import refuse_deleted, refuse_draft
 from celerp.services.goods_cost import lot_label, negative_cost_error
 from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES, outputs_to_receive
 from celerp.services.permissions import locked_authority, require_permission
-from celerp.services.units import build_unit_map, get_company_units, unit_decimals
+from celerp.services.units import build_unit_map, get_company_units, plain_number, unit_decimals
 from celerp.schemas.numbers import FiniteFloat
 from ui.i18n import t
 from celerp_inventory.projections import is_manufacturable
@@ -590,7 +590,7 @@ async def build_item(
     entry = await _emit_order_created(
         session, company_id, order_id,
         {
-            "description": f"Build {payload.quantity:g} x {item.state.get('sku', '')}",
+            "description": f"Build {plain_number(payload.quantity)} x {item.state.get('sku', '')}",
             "order_type": "assembly", "inputs": await _recipe_inputs(session, company_id, item.state, payload.quantity),
             # The product this run makes — links the run to its product Manufacturing tab.
             "output_item_id": item_id,
@@ -755,6 +755,9 @@ def _peg_order(doc: dict) -> tuple:
     return doc.get("due") is None, doc.get("due") or "", doc.get("created_at") or "", doc.get("doc_id") or ""
 
 
+_QTY_PLACES = 6  # the most decimals a unit allows: rounding here only clears float noise
+
+
 def _peg(row: dict) -> None:
     """Settle a Production Planning row: each document's own reserved stock (``reserved``) covers it
     first, then free stock (on hand less what is reserved) plus what open runs still have to give
@@ -766,10 +769,10 @@ def _peg(row: dict) -> None:
         free = min(remaining, q - d["reserved"])
         remaining -= free
         covered_qty = d["reserved"] + free
-        d["covered"] = round(covered_qty, 4)
-        d["shortfall"] = round(max(0.0, q - covered_qty), 4)
+        d["covered"] = round(covered_qty, _QTY_PLACES)
+        d["shortfall"] = round(max(0.0, q - covered_qty), _QTY_PLACES)
         d["coverage"] = "covered" if covered_qty >= q else ("partial" if covered_qty > 0 else "short")
-    row["to_make"] = max(0.0, row["demand"] - row["on_hand"] - row["in_progress"])
+    row["to_make"] = round(max(0.0, row["demand"] - row["on_hand"] - row["in_progress"]), _QTY_PLACES)
 
 
 def _in_progress_by_item(runs: list) -> dict[str, float]:
@@ -911,7 +914,7 @@ async def _emit_work_order(session, company_id, actor_id, item_id: str, item_sta
     identifies it, so the same request names the same run. Returns the order id; the caller commits."""
     order_id = f"mfg:{uuid.uuid5(movements.MFG_LOT_NS, key) if key else uuid.uuid4()}"
     data = {
-        "description": f"Build {qty:g} x {item_state.get('sku', '')}",
+        "description": f"Build {plain_number(qty)} x {item_state.get('sku', '')}",
         "order_type": "assembly", "inputs": await _recipe_inputs(session, company_id, item_state, qty), "output_item_id": item_id,
     }
     if source:
