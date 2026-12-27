@@ -101,7 +101,7 @@ from celerp_docs.sequences import (
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import NET_WEIGHT_WRITES, WEIGHT_FIELDS, build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, plain_number, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
-from celerp.services.money import Booked, CURRENCY, allocate_pro_rata, booked_shares, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, holding, money_display, money_net, money_text, money_total, money_value, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import Booked, CURRENCY, allocate_pro_rata, booked_shares, books_currency, checked_exchange_rate, discount_from_inputs, doc_rate, document_line_amount, document_line_unit, holding, money_display, money_net, money_text, money_total, money_value, own_currency, received_share, require_doc_rate, round_basis, round_money, round_rate, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, get_price_config, is_cost_list_name, line_price_list, price_keys_in, resolve_price, price_list_includes_tax
 from celerp.services.terms import resolve_document_terms
 from celerp.services.payment_terms import company_payment_terms, due_date_for_terms
@@ -5301,7 +5301,7 @@ async def reverse_payment_refund(session, company_id, entity_id: str, row: Proje
     index, number = payment.get("index"), refund["refund_number"]
     amount = to_decimal(refund["amount"])
     left_given_back = to_stored_float(to_decimal(payment.get("refunded") or 0) - amount)
-    was_whole = refundable(payment, str(row.state.get("currency") or "USD").upper()) <= 0
+    was_whole = refundable(payment, own_currency(row.state, books.base_currency)) <= 0
     entry = await emit_event(
         session, company_id=company_id, entity_id=entity_id, entity_type="doc",
         event_type="doc.payment.refund_reversed",

@@ -53,6 +53,7 @@ from celerp.services.journal_accounts import BALANCE_SHEET_TYPES, chart_access
 from celerp.services.ledger_rows import journal_rows
 from celerp.services.money import (money_net, money_value, money_total, allocate_pro_rata, doc_rate, require_line_amount, round_money, split_to_base,
                                    to_decimal, to_stored_float)
+from celerp.services.payments import VOIDED
 from celerp.tax_regimes import cash_basis_key, charged, doc_side, doc_sign, line_tax, self_assessed, side_taxes, tax_day, tax_entries
 
 ENTITY = "tax_return"
@@ -836,11 +837,11 @@ async def _payment_rows(session, company_id, doc_id: str, doc: dict, ret: Return
     or input tax account. Each converts at the document's rate, as the payment's entry books it."""
     rows, offset = [], len(_sources(doc, _doc_currency(doc, ret.currency))) + 2  # after the entry rows (_entry_rows)
     for payment in doc.get("payments") or []:
-        if not isinstance(payment, dict) or not payment.get("withheld") or payment.get("status") not in ("active", "voided"):
+        if not isinstance(payment, dict) or not payment.get("withheld") or payment.get("status") not in ("active", VOIDED):
             continue
         paid = str(payment.get("payment_date") or "")[:10]
         weight = int(ret.start <= paid <= ret.end)
-        if payment["status"] == "voided":
+        if payment["status"] == VOIDED:
             from celerp.services.auto_je import payment_void_days
             days = await payment_void_days(session, company_id, doc_id, payment["index"]) or [paid]
             weight -= sum(ret.start <= day <= ret.end for day in days)

@@ -40,19 +40,16 @@ def _quickbooks_lines_net_of_tax(invoice: dict, lines: list[dict], total: float,
     """Take ``tax`` out of a QuickBooks invoice's ``lines`` when they hold it: tax-inclusive, and
     lines less discounts already come to ``total``. QuickBooks states no tax per line, so each
     keeps the untaxed share of the total; the shares add up to the lines' net exactly."""
-    from celerp.services.money import money_net, round_money
+    from celerp.services.money import Booked, booked_shares, money_net
 
     discounts = money_total(to_decimal(line.get("Amount"), tolerant=True) or 0 for line in invoice.get("Line", [])
                             if line.get("DetailType") == "DiscountLineDetail")
-    charged = money_net(money_total(line["line_total"] for line in lines), discounts)
+    parts = [*(to_decimal(line["line_total"]) for line in lines), -discounts]
+    charged = money_total(parts)
     if not (tax and total) or invoice.get("GlobalTaxCalculation") != "TaxInclusive" or charged != to_decimal(total):
         return
-    gross = net = to_decimal(0)
-    for line in lines:
-        gross = money_total((gross, line["line_total"]))
-        upto = round_money(gross * money_net(total, tax) / to_decimal(total), currency or "")
-        _net_of_tax(line, upto - net)
-        net = upto
+    for line, net in zip(lines, booked_shares([Booked(part, 1) for part in parts], money_net(total, tax), currency or "")):
+        _net_of_tax(line, net)
 
 
 def _source_rate(value, *, invert: bool = False):

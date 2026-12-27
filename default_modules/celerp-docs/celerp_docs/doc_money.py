@@ -15,7 +15,7 @@ from fastapi import HTTPException
 
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES
 from celerp.services.list_behavior import FINALIZED
-from celerp.services.money import allocate_pro_rata, discount_from_inputs, document_line_amount, figure_text, money_display, money_net, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
+from celerp.services.money import Booked, allocate_pro_rata, booked_shares, discount_from_inputs, document_line_amount, figure_text, money_display, money_net, money_total, money_value, round_money, to_decimal, to_stored_float, to_float
 from celerp.tax_regimes import (charged, doc_side, doc_tax_lists, doc_tax_rates, line_tax_unset, rate_tax, tax_entries, tax_text,
                                 unreadable_tax, withheld_on_document)
 from celerp_docs.doc_constants import (DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DOC_TYPES,
@@ -462,24 +462,32 @@ def _line_amount(line: dict, currency: str) -> Decimal:
 
 def discounted_line_amounts(lines: list, discount_amount, currency: str) -> list[Decimal]:
     """Each line's amount less its share of the header discount ``discount_amount``: in proportion
-    to the lines' amounts and to the currency's smallest unit (allocate_pro_rata), so they add up
-    to the subtotal less the discount exactly. The lines that take money off share it beside those
-    that add it. The one spread of the header discount over the lines (document_money; the
+    to the lines' amounts and to the currency's smallest unit (booked_shares), so they add up
+    to the subtotal less the discount exactly. The one spread of the header discount over the lines (document_money; the
     e-invoice states each VAT group's allowance from it); an entry that is no line is 0."""
     amounts = [_line_amount(line, currency) if isinstance(line, dict) else to_decimal(0) for line in lines]
     subtotal, discount = round_money(money_total(amounts), currency), to_decimal(discount_amount)
     if subtotal <= 0 or not discount:
         return amounts
-    added, taken = ([max(sign * amount, to_decimal(0)) for amount in amounts] for sign in (1, -1))
-    off = round_money(money_total(taken) * (subtotal - discount) / subtotal, currency)
-    less = allocate_pro_rata(off, taken, currency) if any(taken) else taken
-    return [money_net(more, part) for more, part in
-            zip(allocate_pro_rata(subtotal - discount + off, added, currency), less, strict=True)]
+    return booked_shares([Booked(amount, 1) for amount in amounts], subtotal - discount, currency)
 
 
 def _fraction(entries: list) -> Decimal:
     """What the stored tax *entries* add to a net of 1 (combined_fraction)."""
     return combined_fraction(sorted((_definition(entry) for entry in entries), key=lambda tax: tax.order))
+
+
+def _line_fraction(line) -> Decimal:
+    """What a line's own tax adds to a net of 1 (line_tax_definition)."""
+    entries, rate = line_tax_definition(line) if isinstance(line, dict) else ([], to_decimal(0))
+    return _fraction(entries) + rate / 100
+
+
+def amounts_before_line_tax(lines: list, amounts: list[Decimal], doc_taxes: list) -> list[Decimal]:
+    """Each line's part of *amounts*, prices holding their taxes, without the line's own tax. What
+    the document's *doc_taxes* hold is the same share of every line's net, so it stays in."""
+    beside = 1 + _fraction(doc_taxes)
+    return [amount * beside / (beside + _line_fraction(line)) for line, amount in zip(lines, amounts, strict=True)]
 
 
 def amounts_holding_line_tax(lines: list, amounts: list[Decimal], doc_taxes: list) -> list[Decimal]:
@@ -490,8 +498,7 @@ def amounts_holding_line_tax(lines: list, amounts: list[Decimal], doc_taxes: lis
     on_document = _fraction(doc_taxes)
     held = []
     for line, amount in zip(lines, amounts, strict=True):
-        entries, rate = line_tax_definition(line) if isinstance(line, dict) else ([], to_decimal(0))
-        own = 1 + _fraction(entries) + rate / 100
+        own = 1 + _line_fraction(line)
         held.append(amount * own / (own + on_document) if on_document else amount)
     return held
 

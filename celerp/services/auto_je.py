@@ -84,7 +84,7 @@ from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
 from celerp.services.withholding_correction import FIX as WITHHOLDING_FIX
-from celerp.tax_regimes import (cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax, rate_tax,
+from celerp.tax_regimes import (cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax,
                                 self_assessed, tax_entries, withheld_on_document)
 from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
 from sqlalchemy import select as _select
@@ -769,26 +769,14 @@ def _ledger_withheld(doc: dict, base_currency: str) -> _Dec:
     return to_decimal(to_base(to_stored_float(withheld), require_doc_rate(doc, base_currency), base_currency))
 
 
-def _amounts_before_tax(doc: dict, amounts: list[_Dec]) -> list[_Dec]:
-    """Each line's part of ``amounts`` before the header discount and without the tax its own
-    price holds: the amount itself on a document whose prices do not include tax. The line's tax
-    was worked out after the discount, so it is put back to what it is on the full price. A
-    document tax held in the prices is the same share of every line's net, so it stays in."""
-    subtotal = money_total(amounts)
-    discount = to_decimal(doc.get("discount_amount") or 0)
-    if not doc.get("prices_include_tax") or subtotal <= discount:
+def _amounts_before_tax(doc: dict, amounts: list[_Dec], currency: str) -> list[_Dec]:
+    """Each line's part of ``amounts`` without the tax its own price holds (amounts_before_line_tax):
+    the amount itself on a document whose prices do not include tax."""
+    if not doc.get("prices_include_tax"):
         return amounts
-    from celerp_docs.doc_money import amounts_holding_line_tax, discounted_line_amounts, line_tax_definition
-    currency = doc.get("currency", "USD")
-    lines = doc.get("line_items") or []
-    bases = amounts_holding_line_tax(lines, discounted_line_amounts(lines, discount, currency), tax_entries(doc.get("doc_taxes")))
-
-    def own_tax(line: dict, base: _Dec) -> _Dec:
-        rate = line_tax_definition(line)[1]
-        return (rate_tax(base, rate, currency, True) if rate else
-                money_total(t.get("amount") or 0 for t in tax_entries(line.get("taxes")) if charged(t)))
-    return [round_money(amount - own_tax(line, base) * subtotal / (subtotal - discount), currency)
-            if isinstance(line, dict) else amount for line, amount, base in zip(lines, amounts, bases, strict=True)]
+    from celerp_docs.doc_money import amounts_before_line_tax
+    untaxed = amounts_before_line_tax(doc.get("line_items") or [], amounts, tax_entries(doc.get("doc_taxes")))
+    return [round_money(amount, currency) for amount in untaxed]
 
 
 def _line_allocations(doc: dict, base_currency: str, revenue) -> dict[str, dict]:
@@ -800,7 +788,7 @@ def _line_allocations(doc: dict, base_currency: str, revenue) -> dict[str, dict]
     currency = doc.get("currency", "USD")
     lines = doc.get("line_items") or []
     amounts = [(document_line_amount(li, currency) or _Dec(0)) if isinstance(li, dict) else _Dec(0) for li in lines]
-    weights = [max(amount, _Dec(0)) for amount in _amounts_before_tax(doc, amounts)]
+    weights = [max(amount, _Dec(0)) for amount in _amounts_before_tax(doc, amounts, currency)]
     if not any(weights):
         weights = [_Dec(1), *[_Dec(0)] * (len(weights) - 1)]
     net = round_money(doc.get("total", 0), currency) - round_money(doc.get("tax", 0), currency)
@@ -2648,12 +2636,12 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
     # The payment's entry is [control, bank] for an outflow and [bank, control] for
     # a receipt, then its exchange difference, if any.
     control_entry, bank_entry = (distinct[:2] if outflow else distinct[1::-1]) if len(distinct) > 1 else (None, None)
-    whole = None
+    whole, shares = None, []
     if control_entry is not None:
+        shares, moved = (posted_fund_shares(posted, {e["account"]}) for e in (control_entry, bank_entry))
         withheld_posted = money_total(e.get(side) or 0 for e in kept for side in SIDES)
-        cleared, moved = (money_total(share for _, share in posted_fund_shares(posted, {e["account"]}))
-                          for e in (control_entry, bank_entry))
-        whole = (money_net(cleared, withheld_posted), moved)
+        whole = (money_net(money_total(share for _, share in shares), withheld_posted),
+                 money_total(share for _, share in moved))
 
     def given(total: Decimal, all_of_it: bool = False) -> tuple[Decimal, Decimal]:
         """What giving back *total* of the payment's cash comes to on its two sides."""
@@ -2692,8 +2680,6 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
     # the control line, less what the earlier pieces took (rule V; booked_shares, so a fund's
     # running share never falls as more is given back), so the pieces add up to each fund's
     # part of the payment exactly and none pays a fund in.
-    shares = posted_fund_shares(posted, {control_entry["account"]})
-
     def taken(ledger: Decimal) -> list:
         return booked_shares([Booked(share, 1) for _, share in shares], ledger, base_currency) if shares else []
     if kept_back:
@@ -3511,7 +3497,7 @@ def bill_line_charges(doc: dict, kept: Callable[[dict], bool] | None = None) -> 
     cash_basis_charged: the part the bill booked as pending, _tax_by_target), shared the same way."""
     currency = doc.get("currency", "USD")
     items = doc.get("line_items") or []
-    amounts = _amounts_before_tax(doc, [require_line_amount(li, currency) for li in items])
+    amounts = _amounts_before_tax(doc, [require_line_amount(li, currency) for li in items], currency)
     gross = [max(amount, _Dec(0)) for amount in amounts]
     goods = money_total(gross)
     tax = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if items else _Dec(0)
