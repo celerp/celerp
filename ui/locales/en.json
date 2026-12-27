@@ -10342,6 +10342,7 @@
   "connectors.shopify_stock_conflict": "This item's stock changed in {service} since it last matched Celerp: {service} holds {store} and Celerp holds {celerp}. Celerp did not overwrite it, in case it was a sale, a return or a count there. Correct the figure in Celerp or in {service}; once the two match, this item syncs again.",
   "connectors.shopify_stock_fractional": "Celerp holds {celerp} of this item, and {service} only holds whole quantities up to one billion, so nothing was sent and the store keeps its figure. Set a whole quantity in Celerp to sync this item.",
   "tool.shopify_unlink_connectors_shopify_link_delete": "Unlink the Shopify store from this company.",
+  "tool.shopify_link_follow_connectors_shopify_link_follow_post": "Switch the Shopify connection to the store linked now. Its first sync waits for your review.",
   "connectors.shopify_plan_needed": "Shopify store sync comes with the Inventory Sync plan in Low Stock Reorder, or with Connect + AI. Approve Inventory Sync in Low Stock Reorder in your Shopify admin, then use Sync now.",
   "connectors.shopify_scopes_needed": "Shopify store sync needs the access Connect asks for. Open Low Stock Reorder in your Shopify admin and allow Connect to sync your store, then use Sync now.",
   "connectors.shopify_reinstall_needed": "Low Stock Reorder was uninstalled from this Shopify store. Install it again from the Shopify App Store and the store links back to this Celerp, then use Sync now.",

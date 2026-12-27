@@ -10342,6 +10342,7 @@
   "connectors.shopify_stock_conflict": "Tồn kho của mặt hàng này đã thay đổi trên {service} kể từ lần cuối khớp với Celerp: {service} ghi {store} và Celerp ghi {celerp}. Celerp không ghi đè, phòng khi đó là một lần bán, trả hàng hoặc kiểm kê ở đó. Hãy sửa số liệu trong Celerp hoặc trên {service}; khi hai bên khớp, mặt hàng này sẽ đồng bộ lại.",
   "connectors.shopify_stock_fractional": "Celerp ghi {celerp} cho mặt hàng này, và {service} chỉ nhận số lượng nguyên tối đa một tỷ, nên không có gì được gửi và cửa hàng giữ nguyên số liệu. Hãy đặt một số lượng nguyên trong Celerp để đồng bộ mặt hàng này.",
   "tool.shopify_unlink_connectors_shopify_link_delete": "Hủy liên kết cửa hàng Shopify khỏi công ty này.",
+  "tool.shopify_link_follow_connectors_shopify_link_follow_post": "Chuyển kết nối Shopify sang cửa hàng đang được liên kết. Lần đồng bộ đầu tiên chờ bạn kiểm tra.",
   "connectors.shopify_plan_needed": "Đồng bộ cửa hàng Shopify có trong gói Inventory Sync của Low Stock Reorder hoặc trong Connect + AI. Hãy phê duyệt Inventory Sync trong Low Stock Reorder tại trang quản trị Shopify, rồi dùng Đồng bộ ngay.",
   "connectors.shopify_scopes_needed": "Đồng bộ cửa hàng Shopify cần quyền truy cập mà Connect yêu cầu. Mở Low Stock Reorder trong trang quản trị Shopify và cho phép Connect đồng bộ cửa hàng của bạn, rồi dùng Đồng bộ ngay.",
   "connectors.shopify_reinstall_needed": "Low Stock Reorder đã bị gỡ khỏi cửa hàng Shopify này. Hãy cài lại từ Shopify App Store để cửa hàng được liên kết lại với Celerp này, rồi dùng Đồng bộ ngay.",
