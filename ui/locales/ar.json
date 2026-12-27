@@ -3429,7 +3429,7 @@
   "error.deactivate_disconnect_failed": "تعذّر على Celerp قطع اتصال {service}، لذا لم يتم تعطيل الشركة. تحقّق من اتصالك بالإنترنت وحاول مرة أخرى.",
   "error.billing_portal_failed": "تعذّر على Celerp فتح إعدادات اشتراكك. تحقق من اتصال Celerp Connect في الوصول عن بُعد، ثم حاول مجددًا.",
   "error.stripe_disconnect_failed": "تعذّر على Celerp الوصول إلى Stripe لقطع اتصال حسابك. تحقّق من اتصالك بالإنترنت وحاول مرة أخرى بعد بضع دقائق.",
-  "error.restore_disconnect_failed": "تعذّر على Celerp قطع اتصال {names}. تحقّق من اتصالك بالإنترنت وحاول مرة أخرى، أو اقطع الاتصال من موقع تلك الخدمة نفسها.",
+  "error.restore_disconnect_failed": "لم يتمكّن Celerp من قطع اتصال {names} بعد. سيواصل المحاولة ما دام Celerp مفتوحًا ومتصلًا بالإنترنت. يمكنك أيضًا قطع الاتصال من موقع تلك الخدمة نفسها.",
   "error.connector_not_here": "{service} غير متصل بالشركة التي تستخدمها. انتقل إلى الشركة الصحيحة أو اربطه من الوصول عن بُعد.",
   "error.connector_sync_running_company": "تجري مزامنة مع {service} لهذه الشركة. ألغِها من صفحة الموصلات، أو حاول مرة أخرى عند انتهائها.",
   "error.connector_changed_while_disconnecting": "تغيّر الاتصال أثناء قطعه. اختر إعادة المحاولة.",

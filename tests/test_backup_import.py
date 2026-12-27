@@ -22,6 +22,8 @@ from pathlib import Path
 
 os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from ui.i18n import t
@@ -45,6 +47,7 @@ def _isolate_database_side_effects(monkeypatch):
 
     for name in originals:
         monkeypatch.setattr(backup_import, name, _noop)
+    monkeypatch.setattr(backup_import, "_current_connectors", AsyncMock(return_value=[]))
     monkeypatch.setattr(
         "celerp.services.session_tracker.end_all_sessions", _noop
     )
@@ -56,7 +59,6 @@ async def test_current_connector_state_is_revoked_before_restore(
     session, monkeypatch, tmp_path, _isolate_database_side_effects
 ):
     import uuid
-    from unittest.mock import AsyncMock
 
     from test_helpers import own_sessions_on
 

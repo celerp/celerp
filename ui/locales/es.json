@@ -3429,7 +3429,7 @@
   "error.deactivate_disconnect_failed": "Celerp no pudo desconectar {service}, así que la empresa no se desactivó. Revise su conexión a internet y vuelva a intentarlo.",
   "error.billing_portal_failed": "Celerp no pudo abrir la configuración de su suscripción. Compruebe que Celerp Connect esté conectado en Acceso remoto y vuelva a intentarlo.",
   "error.stripe_disconnect_failed": "Celerp no pudo comunicarse con Stripe para desconectar su cuenta. Revise su conexión a internet y vuelva a intentarlo en unos minutos.",
-  "error.restore_disconnect_failed": "Celerp no pudo desconectar {names}. Revise su conexión a internet y vuelva a intentarlo, o desconéctelos desde el sitio web de ese servicio.",
+  "error.restore_disconnect_failed": "Celerp todavía no pudo desconectar {names}. Seguirá intentándolo mientras Celerp esté abierto y conectado a internet. También puede desconectarlo desde el sitio web de ese servicio.",
   "error.connector_not_here": "{service} no está conectado a la empresa que está usando. Cambie a la empresa correcta o conéctelo desde Acceso remoto.",
   "error.connector_sync_running_company": "Hay una sincronización con {service} en curso para esta empresa. Cancélala en la página Conectores o vuelve a intentarlo cuando termine.",
   "error.connector_changed_while_disconnecting": "La conexión cambió mientras se estaba desconectando. Seleccione Reintentar.",

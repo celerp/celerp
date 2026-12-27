@@ -257,6 +257,9 @@ RECOVERY_STAGING_DIR = "recovery-staging"
 RECOVERY_SAFETY_DIR = "recovery-safety"
 # Present from the first change to the installation until the recovery finishes or is undone.
 RECOVERY_MARKER = "recovery-in-progress.json"
+# Connections a finished recovery could not end yet (disconnect_outstanding).
+OUTSTANDING_DISCONNECTS_FILE = "disconnects-outstanding.json"
+OUTSTANDING_DISCONNECTS_INTERVAL_S = 60
 # An archive restored without a safety archive, kept until its recovery finishes.
 UNFINISHED_RECOVERY_ARCHIVE = "unfinished-recovery.celerp-backup"
 # Safety archives kept in RECOVERY_SAFETY_DIR; older ones are removed.
@@ -662,11 +665,10 @@ async def _reconcile_connectors() -> None:
     happened to the others. The revision a disconnect is sent for is in the marker
     before the request leaves, so a retry after a lost response disconnects that same
     connection; a connection that changed since is read afresh. A connector leaves the
-    marker only once its remote state is confirmed gone; while any is left this raises,
-    and the marker keeps them for the next attempt.
+    marker only once its remote state is confirmed gone. One still listed after this never
+    stops the recovery: a service that does not answer must not keep the books closed.
     """
     from celerp.connectors.remote_state import (
-        ConnectorRemoteCleanupError,
         ConnectorRemoteStateChangedError,
         connection_revision,
         revoke_connector_remote_state,
@@ -692,9 +694,85 @@ async def _reconcile_connectors() -> None:
                 continue
             state["connectors"].remove(entry)
             _write_marker(state)
-    if state["connectors"]:
-        names = ", ".join(sorted({e["connector"] for e in state["connectors"]}))
-        raise ConnectorRemoteCleanupError(t("error.restore_disconnect_failed", names=names))
+
+
+def _outstanding_path() -> Path:
+    from celerp.config import settings
+    return settings.data_dir / OUTSTANDING_DISCONNECTS_FILE
+
+
+def _outstanding_disconnects() -> list[dict]:
+    """The connections a finished recovery left to end, as its marker recorded them."""
+    try:
+        return json.loads(_outstanding_path().read_text())
+    except FileNotFoundError:
+        return []
+
+
+def _write_outstanding(entries: list[dict]) -> None:
+    if entries:
+        _write_durably(_outstanding_path(), entries)
+    else:
+        _outstanding_path().unlink(missing_ok=True)
+
+
+def _outstanding_warnings() -> list[str]:
+    """What the owner is told about connections the recovery could not end; empty when none."""
+    from celerp.connectors.registry import service_name
+    names = sorted({service_name(e["connector"]) for e in _outstanding_disconnects()})
+    return [t("error.restore_disconnect_failed", names=", ".join(names))] if names else []
+
+
+async def disconnect_outstanding() -> None:
+    """Try once to end the connections a finished recovery could not. Nothing is sent
+    without a Connect session, which the relay requires. A service connected again since
+    is left alone: its new connection replaced the old one at the relay."""
+    import sqlalchemy as sa
+
+    from celerp.connectors.ownership import connector_maintenance_guard
+    from celerp.connectors.remote_state import (
+        ConnectorRemoteStateChangedError,
+        connection_revision,
+        revoke_connector_remote_state,
+    )
+    from celerp.db import get_session_ctx
+    from celerp.gateway.state import get_session_token
+    from celerp.models.connector_config import ConnectorConfig
+
+    if not get_session_token() or not _outstanding_disconnects():
+        return
+    async with connector_maintenance_guard():
+        async with get_session_ctx() as session:
+            connected = set((await session.scalars(sa.select(ConnectorConfig.connector))).all())
+        entries = _outstanding_disconnects()
+        for entry in list(entries):
+            try:
+                if entry["connector"] not in connected:
+                    if entry["revision"] is None:
+                        entry["revision"] = await connection_revision(entry["connector"])
+                        _write_outstanding(entries)
+                    if entry["revision"] is not None:
+                        await revoke_connector_remote_state(
+                            entry["company_id"], entry["connector"],
+                            webhook_ids=entry["webhook_ids"], revision=entry["revision"])
+            except ConnectorRemoteStateChangedError:
+                log.info("Connector %s was connected again", entry["connector"])
+            except Exception:
+                log.warning("Connector %s could not be disconnected", entry["connector"], exc_info=True)
+                continue
+            entries.remove(entry)
+            _write_outstanding(entries)
+
+
+async def disconnect_outstanding_loop() -> None:
+    """``disconnect_outstanding`` at start and every OUTSTANDING_DISCONNECTS_INTERVAL_S after."""
+    import asyncio
+    while True:
+        try:
+            await disconnect_outstanding()
+        except Exception:
+            log.exception("Ending the connections left by a recovery failed; trying again later")
+        await asyncio.sleep(OUTSTANDING_DISCONNECTS_INTERVAL_S)
 
 
 async def _clear_restored_connector_state(session) -> None:
@@ -774,6 +852,9 @@ def _mark_recovery_started(target: Path, connectors: list[dict]) -> None:
     The outcome of an earlier recovery, success or failure, is dropped: what the owner
     reads after signing in is this recovery's."""
     from celerp.migrations.compatibility import running_version
+    # A connection an earlier recovery still has to end is this one's to end too.
+    current = {e["connector"] for e in connectors}
+    connectors = connectors + [e for e in _outstanding_disconnects() if e["connector"] not in current]
     _write_marker({"target": str(target), "connectors": connectors, "celerp_version": running_version()})
     _failure_path().unlink(missing_ok=True)
     _restore_notice_path().unlink(missing_ok=True)
@@ -856,7 +937,9 @@ def take_restore_notice() -> dict | None:
 
 
 def _mark_recovery_finished() -> None:
+    """Clear the marker; the connections it still lists stay recorded to be ended later."""
     from celerp.config import settings
+    _write_outstanding(json.loads(_marker_path().read_text())["connectors"])
     _marker_path().unlink(missing_ok=True)
     (settings.data_dir / RECOVERY_SAFETY_DIR / UNFINISHED_RECOVERY_ARCHIVE).unlink(missing_ok=True)
     fsync_dir(_marker_path().parent, strict=True)
@@ -923,14 +1006,10 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
 
 
 async def _replace_from(target: Path) -> None:
-    """Revoke the connectors the recovery marker still lists, replace the installation
-    with the archive *target*, then clear the marker."""
+    """Replace the installation with the archive *target*, then clear the marker."""
     import asyncio
-    # Checked before the irreversible connector revoke: an archive this copy cannot
-    # restore leaves everything as it is.
     prepared = await prepare_recovery(target)
     try:
-        await _reconcile_connectors()
         await _replace_installation(prepared)
     finally:
         await asyncio.to_thread(_remove_staging, prepared.root)
@@ -974,6 +1053,7 @@ def _report_finished_at_start(target: Path) -> None:
                    "connected again and everyone must sign in again.")
     else:
         message = _commit_failure(detail, str(target), restored=True)
+    message = " ".join([message, *_outstanding_warnings()])
     _keep_recovery_failure(message, detail)
 
 
@@ -982,8 +1062,9 @@ async def commit_recovery(prepared: PreparedRecovery, safety_archive: Path | Non
 
     Under a durable recovery marker, revokes the current connectors' remote state
     (`_reconcile_connectors`), then replaces the installation (`_replace_installation`).
-    When either fails, the installation is put back from the safety archive, once every
-    connector is revoked; with no safety archive, or when putting it back fails too, the
+    A connector that could not be revoked is carried past the recovery and revoked later
+    (`disconnect_outstanding`). When the replacement fails, the installation is put back
+    from the safety archive; with no safety archive, or when putting it back fails too, the
     marker stays and the installation serves nothing until a start finishes the
     recovery. The staging directory is removed either way.
     """
@@ -1010,6 +1091,8 @@ async def commit_recovery(prepared: PreparedRecovery, safety_archive: Path | Non
                     log.exception("The installation could not be put back from %s", safety_archive)
             detail = _reason(exc).rstrip(".")
             message = _commit_failure(detail, safety, restored)
+            if restored:
+                message = " ".join([message, *_outstanding_warnings()])
             # Every session has ended, or the installation stays closed until a start
             # resolves the recovery: the page that started it may never show this.
             _keep_recovery_failure(message, detail)
@@ -1019,7 +1102,7 @@ async def commit_recovery(prepared: PreparedRecovery, safety_archive: Path | Non
         # and the reconciliation at start and every few minutes keeps trying.
         from celerp.services.payments import reconcile_payments
         await reconcile_payments()
-        warnings = _missing_module_warnings(modules)
+        warnings = _missing_module_warnings(modules) + _outstanding_warnings()
         _write_restore_notice(warnings, safety, restart_scheduled)
         return BackupResult(ok=True, size_bytes=prepared.files[_STAGED_DUMP], warnings=warnings,
                             restart_scheduled=restart_scheduled, safety_archive=safety)

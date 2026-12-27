@@ -594,7 +594,11 @@ async def _serve(_app: FastAPI, held):
     # began closing the company's online payments is settled (a deleted company's
     # payments close for good, a kept one's reopen). Until then they stay closed.
     from celerp.services.payments import reconcile_payments_loop
-    background = [asyncio.create_task(reconcile_payments_loop())]
+    # A connection a restore could not end, because the service or Celerp Connect did not
+    # answer, is ended the same way.
+    from celerp.services.backup_import import disconnect_outstanding_loop
+    background = [asyncio.create_task(reconcile_payments_loop()),
+                  asyncio.create_task(disconnect_outstanding_loop())]
 
     # A partner-packaged install with an unconsumed deployment credential
     # associates with its partner through the explicit relay seam before the

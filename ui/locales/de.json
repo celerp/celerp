@@ -3430,7 +3430,7 @@
   "error.deactivate_disconnect_failed": "Celerp konnte {service} nicht trennen, daher wurde das Unternehmen nicht deaktiviert. Prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut.",
   "error.billing_portal_failed": "Celerp konnte Ihre Abonnementeinstellungen nicht öffnen. Prüfen Sie, ob Celerp Connect unter Fernzugriff verbunden ist, und versuchen Sie es erneut.",
   "error.stripe_disconnect_failed": "Celerp konnte Stripe nicht erreichen, um Ihr Konto zu trennen. Prüfen Sie Ihre Internetverbindung und versuchen Sie es in ein paar Minuten erneut.",
-  "error.restore_disconnect_failed": "Celerp konnte {names} nicht trennen. Prüfen Sie Ihre Internetverbindung und versuchen Sie es erneut, oder trennen Sie die Verbindung auf der Website des jeweiligen Dienstes.",
+  "error.restore_disconnect_failed": "Celerp konnte {names} noch nicht trennen. Celerp versucht es weiter, solange es geöffnet und mit dem Internet verbunden ist. Sie können die Verbindung auch auf der Website des jeweiligen Dienstes trennen.",
   "error.connector_not_here": "{service} ist nicht mit dem aktuell verwendeten Unternehmen verbunden. Wechseln Sie zum richtigen Unternehmen oder verbinden Sie den Dienst unter Fernzugriff.",
   "error.connector_sync_running_company": "Für dieses Unternehmen läuft eine Synchronisierung mit {service}. Brechen Sie sie auf der Seite Konnektoren ab oder versuchen Sie es erneut, wenn sie beendet ist.",
   "error.connector_changed_while_disconnecting": "Die Verbindung hat sich geändert, während sie getrennt wurde. Wählen Sie „Erneut versuchen“.",
