@@ -69,6 +69,8 @@ _KEY_WINDOW = timedelta(minutes=6)
 
 
 def _invoice_request(inv: dict) -> dict:
+    """The Xero request creating ``inv``. Xero reads LineAmount as Quantity x UnitAmount less
+    DiscountRate, so a line's discount is sent as its rate and the line total after it."""
     return {
         "Invoices": [{
             "Type": "ACCREC",
@@ -79,7 +81,8 @@ def _invoice_request(inv: dict) -> dict:
                     "Description": line.get("description", ""),
                     "Quantity": float(line.get("quantity", 1)),
                     "UnitAmount": to_float(line.get("unit_price", 0)),
-                    "LineAmount": to_float(line.get("total", 0)),
+                    **({"DiscountRate": to_float(line["discount_pct"])} if line.get("discount_pct") else {}),
+                    "LineAmount": to_float(line.get("line_total") or 0),
                 }
                 for line in (inv.get("line_items") or [])
             ],
@@ -448,7 +451,8 @@ class XeroConnector(ConnectorBase):
         Idempotency-Key are committed before the first call. Until Xero's
         invoice id is known, the operation re-sends that request: with the same
         key while Xero remembers it, and otherwise only after looking the
-        number up in Xero and finding nothing. The id is committed before the
+        number up in Xero and finding nothing. An invoice voided meanwhile is
+        only looked up, never sent again. The id is committed before the
         invoice is linked. If the invoice was edited in Celerp after it was
         sent, it is linked but held until the two agree.
         """
@@ -464,7 +468,7 @@ class XeroConnector(ConnectorBase):
         if not ctx.store_handle:
             raise RuntimeError("The connected Xero organisation is not known yet.")
         if not state:
-            if doc is None or doc["pushed_id"] or doc["imported"]:
+            if doc is None or doc["pushed_id"] or doc["imported"] or not doc["issued"]:
                 result.skipped = 1
                 return result
             if not doc["ref_id"]:
@@ -492,7 +496,7 @@ class XeroConnector(ConnectorBase):
 
         async def settle(remote_id: str) -> SyncResult:
             await _upsert.mark_doc_pushed(ctx.company_id, operation.identity, "xero", remote_id)
-            if _invoice_request(doc) != state["request"]:
+            if not doc["issued"] or _invoice_request(doc) != state["request"]:
                 raise OutboundNeedsReconciliation(
                     f"Xero has invoice {number} as Celerp first sent it, and it has "
                     "changed in Celerp since. Make the two match, then sync again."
@@ -509,7 +513,7 @@ class XeroConnector(ConnectorBase):
         sent = state["request"]["Invoices"][0]
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
             age = datetime.now(timezone.utc) - datetime.fromisoformat(state["attempted_at"])
-            if state["held"] or age >= _KEY_WINDOW:
+            if state["held"] or age >= _KEY_WINDOW or not doc["issued"]:
                 found = await client.get(
                     f"{_api_base()}/Invoices",
                     headers=_headers(),
@@ -531,6 +535,10 @@ class XeroConnector(ConnectorBase):
                         f"Xero has an invoice numbered {number} that does not match the one "
                         "Celerp sent. Correct it in Xero, then sync again."
                     )
+                if not doc["issued"]:
+                    # Xero holds nothing by its number, and an invoice no longer owed is not sent.
+                    result.skipped = 1
+                    return result
                 if state["held"]:
                     # Once a conflict was seen, whether Celerp's invoice reached
                     # Xero is unknown, so it is never sent again.

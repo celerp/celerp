@@ -45,7 +45,7 @@ from celerp.models.projections import strip_number
 from celerp.modules.boundary import needs_modules
 from decimal import Decimal
 
-from celerp.services.money import to_decimal, to_float
+from celerp.services.money import document_line_unit, to_decimal, to_float
 
 log = logging.getLogger(__name__)
 
@@ -386,11 +386,13 @@ class QuickBooksConnector(ConnectorBase):
                     line_items = [
                         {
                             "DetailType": "SalesItemLineDetail",
-                            "Amount": to_float(line.get("total", 0)),
+                            "Amount": to_float(line.get("line_total") or 0),
                             "Description": line.get("description", ""),
                             "SalesItemLineDetail": {
                                 "Qty": float(line.get("quantity", 1)),
-                                "UnitPrice": to_float(line.get("unit_price", 0)),
+                                # QuickBooks holds no line discount, so the price is the one after it.
+                                "UnitPrice": to_float(document_line_unit(line, "") if line.get("discount_pct")
+                                                      else line.get("unit_price", 0)),
                             },
                         }
                         for line in (inv.get("line_items") or [])

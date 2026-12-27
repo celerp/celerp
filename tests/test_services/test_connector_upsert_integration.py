@@ -587,8 +587,9 @@ async def test_invoice_push_writeback_prevents_duplicate(use_test_session, monke
     await emit_event(
         session, company_id=cid, entity_id="doc:native-1", entity_type="doc",
         event_type="doc.created",
-        data={"doc_type": "invoice", "ref_id": "INV-100", "status": "open", "total": 50.0,
-              "line_items": [{"description": "X", "quantity": 1, "unit_price": 50.0, "total": 50.0}]},
+        data={"doc_type": "invoice", "ref_id": "INV-100", "status": "open", "total": 45.0,
+              "line_items": [{"description": "X", "quantity": 4, "unit_price": 12.5, "discount_pct": 10,
+                              "line_total": 45.0}]},
         actor_id=None, location_id=None, source="api", idempotency_key="native-1", metadata_={},
     )
     await session.commit()  # the invoice was saved by its own request before the push
@@ -610,6 +611,9 @@ async def test_invoice_push_writeback_prevents_duplicate(use_test_session, monke
     connector = QuickBooksConnector()
     first = await connector.sync_invoices_out(ctx)
     assert first.created == 1 and not first.errors
+    # QuickBooks holds no line discount and refuses an Amount other than Qty x UnitPrice.
+    [line] = client.post.await_args.kwargs["json"]["Line"]
+    assert (line["Amount"], line["SalesItemLineDetail"]) == (45.0, {"Qty": 4.0, "UnitPrice": 11.25})
 
     # After push: stamped, and no longer a candidate.
     after = await list_unsynced_invoices(str(cid), "quickbooks")

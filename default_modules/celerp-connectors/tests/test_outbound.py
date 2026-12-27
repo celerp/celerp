@@ -184,7 +184,7 @@ def ctx_quickbooks():
 async def test_quickbooks_sync_invoices_out_success(qb, ctx_quickbooks):
     invoices = [
         {"ref_id": "INV-001", "customer_external_id": "cust-1", "line_items": [
-            {"description": "Widget", "quantity": 2, "unit_price": 10.0, "total": 20.0}
+            {"description": "Widget", "quantity": 2, "unit_price": 10.0, "line_total": 20.0}
         ]},
     ]
     with patch("celerp.connectors.upsert.list_unsynced_invoices", new=AsyncMock(return_value=invoices)):

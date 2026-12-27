@@ -319,6 +319,8 @@ def _imported_invoice_markers() -> tuple[str, ...]:
 
 
 def _invoice_for_push(entity_id: str, state: dict) -> dict:
+    """An invoice as the outbound pushes read it. ``issued``: it is owed, so it may be sent;
+    a draft or a void one never is."""
     return {
         "entity_id": entity_id,
         "ref_id": state.get("ref_id") or state.get("doc_number"),
@@ -326,13 +328,14 @@ def _invoice_for_push(entity_id: str, state: dict) -> dict:
         "total": state.get("total"),
         "customer_name": state.get("customer_name"),
         "customer_external_id": state.get("customer_external_id"),
+        "issued": (state.get("status") or "draft") not in UNISSUED_STATUSES,
     }
 
 
 async def list_unsynced_invoices(company_id: str, platform: str) -> list[dict]:
     """Native CelERP invoices that are candidates to push out to `platform`.
 
-    Returns invoices that did NOT originate from an external platform (no
+    Returns issued invoices that did NOT originate from an external platform (no
     *_order_id / *_invoice_id marker) and are not yet stamped as pushed to this
     platform ({platform}_invoice_id). The outbound push stamps that id via a
     doc.pushed event (see doc_projections) so a pushed invoice drops off this list
@@ -354,11 +357,12 @@ async def list_unsynced_invoices(company_id: str, platform: str) -> list[dict]:
         )).scalars().all()
     markers = _imported_invoice_markers()
     return [
-        _invoice_for_push(r.entity_id, st)
+        push
         for r in rows
         if not any((st := r.state or {}).get(m) for m in markers)
         and not st.get(f"{platform}_invoice_id")
         and not (platform in {"quickbooks", "xero", "celerp"} and st.get("accounting_sync_excluded"))
+        and (push := _invoice_for_push(r.entity_id, st))["issued"]
     ]
 
 

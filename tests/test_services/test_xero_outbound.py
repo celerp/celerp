@@ -67,9 +67,11 @@ async def company(_db_engine):
             state={
                 "doc_type": "invoice",
                 "ref_id": "INV-1",
+                "status": "final",
+                "currency": "EUR",
                 "customer_external_id": CONTACT,
                 "line_items": [
-                    {"description": "Service", "quantity": 1, "unit_price": 100, "total": 100},
+                    {"description": "Service", "quantity": 1, "unit_price": 100, "line_total": 100},
                 ],
             },
         ))
@@ -198,6 +200,43 @@ async def test_first_push_creates_and_links_the_invoice(relay, company):
 
 
 @pytest.mark.asyncio
+async def test_a_discounted_line_reaches_xero_at_what_it_charges(relay, company):
+    """2 at 50 less 10% charge 90: Xero reads the line total as quantity x price less DiscountRate."""
+    await _edit_doc(company, line_items=[{"description": "Service", "quantity": 2, "unit_price": 50,
+                                          "discount_pct": 10, "line_total": 90}])
+    with _Xero(put=[_created()]) as xero:
+        assert (await _sync(company)).created == 1
+    [line] = xero.put_bodies()[0]["LineItems"]
+    assert (line["Quantity"], line["UnitAmount"], line["DiscountRate"], line["LineAmount"]) == (2, 50, 10, 90)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["draft", "void"])
+async def test_an_invoice_not_issued_is_never_sent(relay, company, status):
+    """Neither a draft nor a void is owed. One voided after a send whose answer was lost is looked
+    up in Xero and never sent again; found there, it is linked and a person is told."""
+    await _edit_doc(company, status=status)
+    with _Xero() as xero:
+        result = await _sync(company)
+    assert xero.puts == [] and result.created == 0 and await _rows(company) == []
+
+    await _edit_doc(company, status="final")
+    with _Xero(put=[LOST], get=[httpx.Response(200, json={"Invoices": []})]) as xero:
+        await _sync(company)
+        await _edit_doc(company, status=status)
+        result = await _sync(company)
+    assert len(xero.puts) == 1 and result.created == 0 and await _rows(company) == []
+
+    await _edit_doc(company, status="final")
+    with _Xero(put=[LOST], get=[httpx.Response(200, json={"Invoices": [_remote()]})]) as xero:
+        await _sync(company)
+        await _edit_doc(company, status=status)
+        result = await _sync(company)
+    assert len(xero.puts) == 1 and "changed in Celerp since" in result.errors[0]
+    assert (await _doc(company))["xero_invoice_id"] == "xero-1"
+
+
+@pytest.mark.asyncio
 async def test_write_back_failure_links_on_retry_without_resending(relay, company):
     with _Xero(put=[_created()]) as xero:
         with patch("celerp.connectors.upsert.mark_doc_pushed",
@@ -270,7 +309,7 @@ async def test_local_edit_while_unresolved_links_the_original_and_holds(relay, c
         await _edit_doc(
             company,
             ref_id="INV-99",
-            line_items=[{"description": "Service", "quantity": 2, "unit_price": 100, "total": 200}],
+            line_items=[{"description": "Service", "quantity": 2, "unit_price": 100, "line_total": 200}],
         )
         result = await _sync(company)
         assert result.created == 0
@@ -291,7 +330,7 @@ async def test_local_edit_while_unresolved_links_the_original_and_holds(relay, c
         await _edit_doc(
             company,
             ref_id="INV-1",
-            line_items=[{"description": "Service", "quantity": 1, "unit_price": 100, "total": 100}],
+            line_items=[{"description": "Service", "quantity": 1, "unit_price": 100, "line_total": 100}],
         )
         settled = await _sync(company)
     assert settled.created == 1 and settled.errors is None
@@ -306,7 +345,7 @@ async def test_after_key_window_confirmed_absence_sends_the_current_invoice(rela
         await _edit_doc(
             company,
             ref_id="INV-99",
-            line_items=[{"description": "Service", "quantity": 2, "unit_price": 100, "total": 200}],
+            line_items=[{"description": "Service", "quantity": 2, "unit_price": 100, "line_total": 200}],
         )
         frozen = await _age_attempt(company)
         result = await _sync(company)
@@ -553,8 +592,8 @@ def _sent() -> dict:
     return _invoice_request({
         "ref_id": "INV-1", "customer_external_id": CONTACT,
         "line_items": [
-            {"description": "Service", "quantity": 1, "unit_price": 100, "total": 100},
-            {"description": "Parts", "quantity": 4, "unit_price": 2.5, "total": 10},
+            {"description": "Service", "quantity": 1, "unit_price": 100, "line_total": 100},
+            {"description": "Parts", "quantity": 4, "unit_price": 2.5, "line_total": 10},
         ],
     })["Invoices"][0]
 
