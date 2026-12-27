@@ -27,7 +27,7 @@ from fastapi import APIRouter, Depends, Form, Header, HTTPException, Request, Up
 from fastapi.responses import FileResponse, Response
 from starlette.background import BackgroundTask
 
-from celerp.accounting_roles import refusal_detail
+from celerp.accounting_roles import refusal_detail, refused
 from celerp.db import get_session
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -214,7 +214,7 @@ async def list_backups(request: Request):
     Returns a rendered HTML table on HTMX requests, else JSON. Returns the
     empty-state when the relay is not connected.
     """
-    from celerp.gateway.state import get_session_token
+    from celerp.gateway.state import RelayCredentialError, cloud_refusal
     from celerp.services import backup_repo
 
     # Post-cancel restore intentionally outlives public Web Access. The durable
@@ -229,7 +229,12 @@ async def list_backups(request: Request):
 
     try:
         data = await backup_repo.list_snapshots()
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, RelayCredentialError) as exc:
+        if isinstance(exc, RelayCredentialError) and exc.refused:
+            raise refused(401, "error.relay_signed_out") from exc
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (401, 402, 403):
+            raise HTTPException(status_code=exc.response.status_code,
+                                detail=cloud_refusal(exc.response, "error.relay_signed_out")) from exc
         raise HTTPException(status_code=502, detail=t("error.relay_unreachable")) from exc
 
     if not request.headers.get("HX-Request"):
