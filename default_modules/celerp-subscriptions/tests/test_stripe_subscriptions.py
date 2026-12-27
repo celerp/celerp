@@ -605,6 +605,35 @@ async def test_takeover_reverse_before_date(stripe_company, subscriptions_runnin
     assert [c["cancel"] for c in co.relay.writes()] == [True, False]
 
 
+async def test_taking_billing_over_again_bills_what_stripe_bills(stripe_company, subscriptions_running, monkeypatch):
+    """Quantities changed while Celerp was to bill end when billing goes back to Stripe, so taking
+    it over again bills Stripe's 100, not the 200 of the change; the panel says so first, and the
+    page and the recurring revenue read Stripe's quantity too."""
+    from celerp_subscriptions.billing import lines_on
+    co = stripe_company
+    _on_day(monkeypatch, "2026-03-15")
+    eid = (await _imported(co))["entity_id"]
+    said = "Quantity changes entered here stop applying"
+    assert (await _take_over(co, eid)).status_code == 200
+    assert said not in (await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel?owner=stripe")).text
+    line = (await agreement_of(co, "sub_1"))["line_items"][0]
+    for effective in ("2026-03-20", "2026-04-01"):
+        r = await co.api.post(f"/subscriptions/{eid}/amend", headers=co.headers, json={
+            "effective": effective, "quantities": {line["line_id"]: 2 if effective < "2026-04" else 3},
+            "request_key": str(uuid.uuid4())})
+        assert r.status_code == 200, r.text
+    assert said in (await co.ui.get(f"/subscriptions/{eid}/billing-owner/panel?owner=stripe")).text
+
+    assert (await _hand_back(co, eid)).status_code == 200
+    ag = await agreement_of(co, "sub_1")
+    kept, = ag["amendments"]
+    assert (kept["effective"], kept["ends"]) == ("2026-03-20", "2026-04-01") and kept["invoice_id"]
+    assert [lines_on(ag, date(2026, *d))[0]["quantity"] for d in ((3, 15), (3, 31), (4, 1))] == [1, 2, 1]
+    assert (await co.ui.get(f"/subscriptions/{eid}")).status_code == 200
+    shown = await _preview(co, eid, owner="celerp", mode="manual_due")
+    assert (shown["first_period"]["start"], shown["total"]) == ("2026-04-01", 100.0)
+
+
 async def test_takeover_writes_nothing_when_relay_fails(stripe_company, subscriptions_running, monkeypatch):
     co = stripe_company
     _on_day(monkeypatch, "2026-03-15")

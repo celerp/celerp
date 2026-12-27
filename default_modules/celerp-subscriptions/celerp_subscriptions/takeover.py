@@ -325,7 +325,8 @@ async def _preview(session, company_id, proj: Projection, owner: str, mode: str 
                    terms: dict | None, cancellation: dict | None = None) -> dict:
     """What the confirm writes: the day Celerp bills from and the lines (each with its amount),
     tax and total of the first period it bills in the agreement's currency (none when handing
-    back, which says whether Stripe is asked to end the subscription at its period end, or when the end Stripe holds keeps no period from that day: terms["ends"] says when
+    back, which says whether Stripe is asked to end the subscription at its period end and
+    whether quantity changes entered here stop applying, or when the end Stripe holds keeps no period from that day: terms["ends"] says when
     the agreement ends), with Stripe's terms they were checked against (_stripe_terms), bound
     with the shared preview digest, as is Stripe's ``cancellation`` as the preview read it
     (stripe_link.cancellation), so a confirm reading another refuses."""
@@ -334,7 +335,8 @@ async def _preview(session, company_id, proj: Projection, owner: str, mode: str 
     state = proj.state
     shown = {"owner": owner, "mode": mode, "stop_date": stop_date.isoformat() if stop_date else None,
              "stripe_cancel": _target(state, owner), "first_period": None, "lines": [], "tax": None, "total": None,
-             CURRENCY: None, "terms": terms}
+             CURRENCY: None, "terms": terms,
+             "drops_quantity_changes": owner == STRIPE and any("ends" not in a for a in billing.amendments_of(state))}
     schedule = Schedule.from_state(state)
     k = billing.first_celerp_period(schedule, stop_date) if stop_date is not None else None
     last = (terms or {}).get("last_period")
@@ -514,7 +516,8 @@ def _changed_outside(held: dict, move: dict) -> StripeRefused | None:
 
 async def _write_made(session, company_id, entity_id: str, move: dict, actor_id, metadata: dict | None = None) -> dict:
     """Settle the move as made, under the confirm's key, and return its answer."""
-    fields = _settlement_fields(move, made=True)
+    state = (await billing.locked_agreement(session, company_id, entity_id, scheduled=False)).state
+    fields = _settlement_fields(state, move, made=True)
     result = {"owner": move["to"], "stripe_until": move["until"] if move["to"] == CELERP else None,
               "generation_mode": fields["generation_mode"]}
     await billing.write_agreement(session, company_id, entity_id, fields, actor_id, key=move["key"],
@@ -522,23 +525,28 @@ async def _write_made(session, company_id, entity_id: str, move: dict, actor_id,
     return result
 
 
-def _settlement_fields(move: dict, *, made: bool) -> dict:
+def _settlement_fields(state: dict, move: dict, *, made: bool) -> dict:
     """The fields a settlement of the move writes: made, who bills next and its mode (a takeover
     also the last period the end Stripe held keeps, as approved, and what Stripe held before it,
-    which a hand-back writes back: _target); else who billed before it."""
+    which a hand-back writes back: _target; a hand-back also ends the quantity changes entered
+    here on the day Stripe bills on from, so taking billing over again bills Stripe's
+    quantities); else who billed before it."""
     if not made:
         return {"billing_owner": billing.origin(move)}
     if move["to"] == CELERP:
         return {"billing_owner": {"owner": CELERP, "until": move["until"], "held_cancel": move["held_cancel"]},
                 "generation_mode": move["mode"], "cancel_at_period_end": move["approved"]["terms"]["last_period"]}
-    return {"billing_owner": {"owner": STRIPE}, "generation_mode": "manual_due"}
+    amendments = billing.amendments_of(state)
+    return {"billing_owner": {"owner": STRIPE}, "generation_mode": "manual_due",
+            **({"amendments": [{"ends": move["until"], **a} for a in amendments if str(a.get("effective")) < move["until"]]}
+               if amendments else {})}
 
 
 async def _write_unchanged(session, company_id, entity_id: str, move: dict, actor_id,
                            metadata: dict | None = None) -> dict:
     """Settle the move as Stripe left it: who billed before it, under its own key; returns who bills."""
-    fields = _settlement_fields(move, made=False)
-    before = fields["billing_owner"]
+    before = billing.origin(move)
+    fields = {"billing_owner": before}
     await billing.write_agreement(session, company_id, entity_id, fields, actor_id,
                                   key=_unchanged_key(move["key"]),
                                   metadata={"cancel": move["cancel"], "held_cancel": move["held_cancel"],
@@ -571,7 +579,7 @@ async def _write_decided(session, company_id, entity_id: str, move: dict, owner:
     if owner == CELERP:
         company = await locked_company(session, company_id)
         state = (await billing.locked_agreement(session, company_id, entity_id, scheduled=False)).state
-        changes = _settlement_fields(move, made=owner == move["to"])
+        changes = _settlement_fields(state, move, made=owner == move["to"])
         await billing.require_mode_consent(session, company_id, actor.id, state, {**state, **changes}, changes)
         if (refused := await billing.bill_refusal(session, company, entity_id, state, changes, actor)) is not None:
             raise refused

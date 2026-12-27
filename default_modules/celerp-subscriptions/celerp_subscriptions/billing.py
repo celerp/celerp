@@ -698,9 +698,10 @@ def amendments_of(state: dict, *, settled_outside: int | None = None) -> list[di
 
 def lines_on(state: dict, day: date, amendments: list[dict] | None = None) -> list[dict]:
     """The agreement's lines in force on ``day``: those of the latest amendment effective by
-    then, else its own. Only mappings are lines."""
+    then that no return of billing to Stripe ended by then (its ``ends``), else its own. Only
+    mappings are lines."""
     in_force = [a for a in (amendments_of(state) if amendments is None else amendments)
-                if str(a.get("effective")) <= day.isoformat()]
+                if str(a.get("effective")) <= day.isoformat() < str(a.get("ends") or date.max)]
     stored = in_force[-1].get("line_items") if in_force else state.get("line_items")
     return [li for li in copy.deepcopy(stored if isinstance(stored, list) else []) if isinstance(li, dict)]
 

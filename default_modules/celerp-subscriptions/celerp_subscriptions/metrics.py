@@ -173,7 +173,8 @@ def _points(histories: dict[str, list], days: list[date], tz: str | None, books:
                 continue
             if currency is not None and own_currency(state, books) != currency:
                 continue
-            terms = (at, sum(str(a.get("effective")) <= point.day.isoformat() for a in billing.amendments_of(state)))
+            terms = (at, sum(str(d) <= point.day.isoformat() for a in billing.amendments_of(state)
+                             for d in (a.get("effective"), a.get("ends") or date.max)))
             if measured is None or measured[0] != terms:
                 measured = (terms, agreement_mrr(state, point.day, books, currency))
             mrr = measured[1]

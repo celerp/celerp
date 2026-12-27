@@ -241,10 +241,10 @@ def _counted(label: str) -> tuple[str, Callable[[dict], str | None]]:
 
 
 def _amendments_change(c: dict) -> str | None:
-    """Each amendment the change added, by the day it takes effect."""
-    old = c.get("old") or []
+    """Each amendment the change added, by the day it takes effect; one it only ended is not new."""
+    old = [{**a, "ends": None} for a in c.get("old") or [] if isinstance(a, dict)]
     return ", ".join(sentence("subscriptions.history_amended", day=a.get("effective"))
-                     for a in c.get("new") or [] if isinstance(a, dict) and a not in old) or None
+                     for a in c.get("new") or [] if isinstance(a, dict) and {**a, "ends": None} not in old) or None
 
 
 def _owner_until(record: dict) -> str | None:
@@ -1089,7 +1089,8 @@ def _owner_preview(preview: dict) -> list:
     the preview's binding."""
     if preview["owner"] == STRIPE:
         shown = [P(t("subscriptions.hand_back_preview_cancelled") if preview["stripe_cancel"]
-                   else t("subscriptions.hand_back_preview"))]
+                   else t("subscriptions.hand_back_preview")),
+                 P(t("subscriptions.hand_back_preview_quantities")) if preview["drops_quantity_changes"] else ""]
     elif preview["first_period"] is None:
         shown = [P(sentence("subscriptions.takeover_preview_ends", date=preview["terms"]["ends"]))]
     else:
@@ -1209,7 +1210,9 @@ def _quantities_section(entity_id: str, sub: dict, today, doc_refs: dict[str, st
         shown_lines = ", ".join(f"{by_id.get(li.get('line_id'), li.get('description') or EMPTY)}: "
                                 f"{_quantity_text(li.get('quantity'))}" for li in a.get("line_items") or [])
         docs = _doc_links((d, doc_refs.get(d) or d) for d in (a.get("credit_note_id"), a.get("invoice_id")) if d)
-        return Tr(Td(sentence("subscriptions.amend_from", day=a.get("effective"))), Td(shown_lines or EMPTY),
+        ends = a.get("ends")
+        return Tr(Td(sentence("subscriptions.amend_from_until", day=a.get("effective"), until=ends) if ends
+                     else sentence("subscriptions.amend_from", day=a.get("effective"))), Td(shown_lines or EMPTY),
                   _sentence_cell(*docs) if docs else Td(EMPTY))
 
     changes = list(reversed(amendments_of(sub)))
