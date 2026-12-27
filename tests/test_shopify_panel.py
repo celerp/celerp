@@ -191,6 +191,46 @@ async def test_a_store_linked_by_code_can_start_its_first_import(store_owner, re
     assert first is not None and first.state == "pending"
 
 
+def _follower(html: str, trigger: str) -> str | None:
+    found = re.search(rf'<div[^>]*hx-post="([^"]+/follow)"[^>]*hx-trigger="{trigger}"', html)
+    return found and found[1]
+
+
+async def test_the_first_linked_store_brings_its_review_without_a_reload(store_owner):
+    """The page of a company with no Shopify connection holds the panel alone. Once the code
+    is taken, the page comes back by itself with the first sync to review."""
+    review = "/settings/connectors/shopify/first-sync"
+    with respx.mock(assert_all_called=False) as mock:
+        assert review not in await _page(store_owner, mock, _link_state())
+        mock.post(f"{_relay()}/shopify/link/redeem").mock(return_value=httpx.Response(200, json=_linked()))
+        mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=_linked()))
+        r = await store_owner.ui.post(f"{PAGE}/link", data={"code": CODE})
+        follow = _follower(r.text, "load")
+        assert follow, r.text
+        answer = await store_owner.ui.post(follow)
+        page = await _page(store_owner, mock, _linked())
+    assert answer.headers.get("HX-Refresh") == "true"
+    assert review in page
+
+
+async def test_coming_back_from_shopify_shows_the_store_linked_there(store_owner):
+    """The code Celerp showed is used in Shopify Admin. When the person comes back the page
+    keeps the code while no store is linked, and shows the store's review once one is."""
+    with respx.mock(assert_all_called=False) as mock:
+        await _page(store_owner, mock, _link_state())
+        mock.post(f"{_relay()}/shopify/link/codes").mock(return_value=httpx.Response(200, json={
+            "code": CODE, "url": f"https://admin.shopify.com/store/review-store/apps/celerp/connect?link={CODE}"}))
+        r = await store_owner.ui.post(f"{PAGE}/connect", data={"shop": SHOP})
+        assert CODE in r.text
+        follow = _follower(r.text, "focus from:window")
+        assert follow, r.text
+        before = await store_owner.ui.post(follow)
+        mock.get(f"{_relay()}/shopify/link").mock(return_value=httpx.Response(200, json=_linked()))
+        after = await store_owner.ui.post(follow)
+    assert (before.status_code, before.headers.get("HX-Refresh")) == (204, None)
+    assert after.headers.get("HX-Refresh") == "true"
+
+
 async def test_a_refused_code_connects_nothing(store_owner, real_engine):
     """A code Celerp Connect refuses leaves the company with no Shopify connection."""
     with respx.mock(assert_all_called=False) as mock:

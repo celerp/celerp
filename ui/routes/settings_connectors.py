@@ -1413,6 +1413,11 @@ def _shopify_form(path: str, field: str, placeholder: str, label: str) -> FT:
                 hx_disabled_elt="find button", cls="settings-action-group")
 
 
+def _shopify_follow(trigger: str) -> FT:
+    """On *trigger*, the whole page comes back with what the store linked now needs next."""
+    return Div(hx_post=f"{SETTINGS_PAGE}/follow", hx_trigger=trigger, hx_swap="none")
+
+
 def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "", claim_held: bool = False) -> FT:
     """The panel for the link *view* (None when Celerp Connect could not say), *notice* above it.
     *claim_held*: this company owns the Shopify connection; with no store linked yet, the
@@ -1427,8 +1432,7 @@ def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "", claim_he
                    P(Strong(view["shop"])),
                    P(f"{t('field.scopes', lang)}: {', '.join(view.get('scopes') or []) or '--'}"),
                    # Another store was linked in Shopify: the page comes back with its first sync to review.
-                   Div(hx_post=f"{SETTINGS_PAGE}/follow", hx_trigger="load", hx_swap="none")
-                   if view.get("other_store") else "",
+                   _shopify_follow("load") if view.get("other_store") else "",
                    _shopify_button(t("connectors.shopify_unlink", lang), "unlink"))
     else:
         name = _local_connector_entry("shopify")["name"]
@@ -2472,11 +2476,14 @@ def setup_routes(app):
         url = answer.get("url") or ""
         return Div(Script(call("celerpOpen", url, "_blank", "noopener")) if url.startswith("https://admin.shopify.com/") else "",
                    P(t("connectors.shopify_paste_code", lang)), P(Strong(answer.get("code") or "")),
+                   # The code is used in Shopify: coming back from there shows the linked store.
+                   _shopify_follow("focus from:window"),
                    cls="flash flash--info")
 
     async def _link(token, code, _lang):
         from ui.api_client import shopify_link_redeem
         await shopify_link_redeem(token, code)
+        return _shopify_follow("load")
 
     async def _unlink(token, _value, _lang):
         from ui.api_client import shopify_unlink
@@ -2495,19 +2502,22 @@ def setup_routes(app):
 
     @app.post(f"{SETTINGS_PAGE}/follow")
     async def shopify_follow(request: Request):
-        """The page met another store than the connection's: it starts over, then the page is
-        shown again. While it cannot yet, the page stays as it is."""
+        """The page is shown again for the store linked now; when that is another store than the
+        connection's, the connection starts over first. While it cannot yet, or no store is
+        linked, the page stays as it is."""
         from starlette.responses import Response
 
         from ui.api_client import APIError, shopify_link_follow
         if (r := await _check_permission(request, "manage_integrations")):
             return r
         try:
-            replaced = (await shopify_link_follow(_token(request) or "")).get("other_store")
+            view = await shopify_link_follow(_token(request) or "")
         except APIError as exc:
             log.info("the Shopify store was not followed: %s", exc)
-            replaced = True
-        return Response(status_code=204) if replaced else Response(headers={"HX-Refresh": "true"})
+            view = None
+        if not _store_linked(view) or view.get("other_store"):
+            return Response(status_code=204)
+        return Response(headers={"HX-Refresh": "true"})
 
     @app.get(f"{SETTINGS_PAGE}/privacy-export")
     async def shopify_privacy_export_download(request: Request):
