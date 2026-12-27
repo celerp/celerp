@@ -139,13 +139,14 @@ def test_activating_page_long_start_is_not_a_failure(page, ui_server, phase):
     page.route("**/setup/activating-status*", lambda route: route.fulfill(json={
         "phase": "ready", "requested": 1, "loaded": 1,
         "modules": [{"name": "celerp-docs", "label": "Documents", "running": True}]}))
+    expect(elapsed).to_be_hidden(timeout=2500)  # before the redirect: a finished start is not "still starting"
     page.wait_for_url(lambda u: "/setup/activating" not in u, timeout=15000)
 
 
 # ── ACT-05: Error message when a module did not start ──────────────────
 
 def test_activating_page_error_on_failed_module(page, ui_server):
-    """ACT-05: Once 'failed' stays, the page shows the error and a way on."""
+    """ACT-05: Once 'incomplete' stays, the page shows the error and a way on."""
     page.goto(f"{ui_server}/setup/activating", wait_until="domcontentloaded")
 
     # Always return failed with one module that did not start
@@ -155,7 +156,7 @@ def test_activating_page_error_on_failed_module(page, ui_server):
                 ok: true,
                 json: function() {
                     return Promise.resolve({
-                        phase: 'failed',
+                        phase: 'incomplete',
                         requested: 1,
                         loaded: 0,
                         modules: [{ name: 'celerp-docs', label: 'Documents', running: false }]

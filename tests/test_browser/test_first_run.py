@@ -279,7 +279,7 @@ def test_activating_page_shows_failure_and_retry_when_a_module_did_not_start(pag
     time, never an endless spinner."""
     page.route("**/setup/activating-status*", lambda route: route.fulfill(
         status=200, content_type="application/json",
-        body='{"phase": "failed", "requested": 1, "loaded": 0,'
+        body='{"phase": "incomplete", "requested": 1, "loaded": 0,'
              ' "modules": [{"name": "celerp-docs", "label": "Documents", "running": false}]}'))
     page.goto(f"{ui_server}/setup/activating", wait_until="domcontentloaded")
     failed = page.locator("#activating-failed")

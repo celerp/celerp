@@ -298,7 +298,7 @@ def setup_routes(app):
         which are currently running.  Responses:
             phase=down    - API unreachable (restarting)
             phase=loading - API up but not all requested modules running yet
-            phase=failed  - nothing left to wait for, and a requested module did not start
+            phase=incomplete - nothing left to wait for, and a requested module did not start
             phase=ready   - all requested modules are running
         """
         from starlette.responses import JSONResponse as _JSON
@@ -334,7 +334,7 @@ def setup_routes(app):
         if not requested or not settled:
             phase = "loading"
         else:
-            phase = "ready" if loaded_count >= len(relevant) else "failed"
+            phase = "ready" if loaded_count >= len(relevant) else "incomplete"
         return _JSON({
             "phase": phase,
             "requested": len(requested),
@@ -499,8 +499,8 @@ def _activating_form(lang: str = "en") -> FT:
   var readyAt = null;
   var readyStableMs = 3000;
   // The server can still answer from before its restart, so a failure counts only once it stays.
-  var failedStreak = 0;
-  var maxFailedStreak = 30;
+  var incompleteStreak = 0;
+  var maxIncompleteStreak = 30;
 
   function showError(message, modules) {
     statusEl.textContent = message;
@@ -537,6 +537,7 @@ def _activating_form(lang: str = "en") -> FT:
     var seconds = Math.floor(elapsed / 1000);
     elapsedEl.textContent = msgStillStarting.replace(
       '{time}', Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'));
+    elapsedEl.hidden = readyAt !== null;
     if (elapsed > longWaitMs) failedEl.hidden = false;
     fetch('/setup/activating-status', {cache: 'no-store'})
       .then(function(r) { return r.json(); })
@@ -544,15 +545,15 @@ def _activating_form(lang: str = "en") -> FT:
         if (data.phase === 'down') {
           downSeen = true;
           readyAt = null;
-          failedStreak = 0;
+          incompleteStreak = 0;
           statusEl.textContent = msgRestarting;
           modulesEl.textContent = '';
           setTimeout(poll, 600);
-        } else if (data.phase === 'loading' || data.phase === 'failed') {
+        } else if (data.phase === 'loading' || data.phase === 'incomplete') {
           downSeen = true;
           readyAt = null;
-          failedStreak = data.phase === 'failed' ? failedStreak + 1 : 0;
-          if (failedStreak > maxFailedStreak) {
+          incompleteStreak = data.phase === 'incomplete' ? incompleteStreak + 1 : 0;
+          if (incompleteStreak > maxIncompleteStreak) {
             showError(msgModulesFailed, data.modules);
             return;
           }
@@ -564,7 +565,7 @@ def _activating_form(lang: str = "en") -> FT:
           renderModules(data.modules);
           setTimeout(poll, 700);
         } else if (data.phase === 'ready') {
-          failedStreak = 0;
+          incompleteStreak = 0;
           statusEl.textContent = msgAllLoaded;
           renderModules(data.modules);
           if (!readyAt) { readyAt = Date.now(); }
@@ -581,7 +582,7 @@ def _activating_form(lang: str = "en") -> FT:
       .catch(function() {
         // Network error: either still restarting or not yet down
         readyAt = null;
-        failedStreak = 0;
+        incompleteStreak = 0;
         if (!downSeen) {
           statusEl.textContent = msgApplying;
         } else {

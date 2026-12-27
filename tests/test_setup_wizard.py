@@ -362,7 +362,7 @@ class TestSetupActivatingStatus:
         assert data["requested"] == 3
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("contacts_error,phase", [("import failed", "failed"), (None, "loading")])
+    @pytest.mark.parametrize("contacts_error,phase", [("import failed", "incomplete"), (None, "loading")])
     async def test_failed_only_when_no_module_is_still_starting(self, ui_client, contacts_error, phase):
         """A module that did not start is a failure once nothing else is left to wait for."""
         modules_payload = [
