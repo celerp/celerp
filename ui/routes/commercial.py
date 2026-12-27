@@ -149,6 +149,7 @@ def setup_routes(app):
         if not handoff["handoff_token"]:
             return RedirectResponse(public_url, status_code=302)
         # The token is bound to the account's own id, which this process may hold an older copy of.
-        return RedirectResponse(
-            _append_token(build_commercial_handoff(handoff["instance_id"], intent, sku), handoff["handoff_token"]),
-            status_code=302)
+        destination = build_commercial_handoff(handoff["instance_id"], intent, sku)
+        if _is_direct_checkout(destination):
+            destination = _append_token(destination, handoff["handoff_token"])
+        return RedirectResponse(destination, status_code=302)

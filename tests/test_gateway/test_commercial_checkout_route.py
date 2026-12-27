@@ -233,6 +233,27 @@ async def test_a_partner_managed_install_never_opens_a_direct_checkout(
 
 
 @pytest.mark.asyncio
+async def test_a_plan_that_passes_to_a_partner_meanwhile_opens_without_a_token(ui, relay, account, monkeypatch):
+    """The plan becomes the partner's to sell while the token is asked for: the partner's page
+    opens, and its address carries no token."""
+    from ui import api_client
+    ask = api_client.get_checkout_handoff
+
+    async def _then_partner(*args):
+        answer = await ask(*args)
+        assert gw_state.apply_commercial_context({
+            "version": 1, "schema_version": 1, "commercial_mode": "partner_managed",
+            "implementation": {"partner_id": "p-1", "display_name": "Partner Co",
+                               "support_url": "https://partner.example/help"}}) == "applied"
+        return answer
+
+    monkeypatch.setattr(api_client, "get_checkout_handoff", _then_partner)
+    landed, params = _landing(await ui.get("/commercial/checkout?intent=subscribe&sku=cloud"))
+    assert landed == "https://partner.example/help"
+    assert params == {}
+
+
+@pytest.mark.asyncio
 async def test_commercial_checkout_requires_auth(visitor, relay, account):
     """No app session goes to /login and asks the relay for nothing."""
     r = await visitor.get("/commercial/checkout?intent=subscribe&sku=cloud")
