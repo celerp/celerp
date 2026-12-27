@@ -6,7 +6,7 @@
   "routes": ["/setup/company", "/setup/activating"],
   "permission": null,
   "order": 1,
-  "checked": "86c64a6bf671865380b1dfba9f098204672c74bd56c011d8ef109cccbfd05ba6",
+  "checked": "11402d51fe716a1c1f3c68ac820655a62ce93ec47f370d194242be5eb653eab1",
   "steps": [
     {
       "text": "Choose {label} on the setup screen; search if your trade is not in the short list.",
