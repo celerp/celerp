@@ -7,7 +7,7 @@ from decimal import Decimal
 from xml.etree.ElementTree import Element, SubElement, register_namespace, tostring
 
 from celerp.exchange.en16931 import (CREDIT_NOTE, ZERO, AllowanceCharge, Invoice, Line, Party, TaxSubtotal,
-                                     Unreadable, amount, indicator, mandatory, number, occurrences, parse,
+                                     Unreadable, allowance_reason, amount, indicator, mandatory, number, occurrences, parse,
                                      qualified)
 
 _CBC = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"
@@ -41,6 +41,13 @@ def _category(parent: Element, tag: str, category: str, rate: Decimal) -> None:
 
 def _party(parent: Element, tag: str, party: Party) -> None:
     el = _cac(_cac(parent, tag), "Party")
+    address = _cac(el, "PostalAddress")
+    for name, value in (("StreetName", party.line1), ("AdditionalStreetName", party.line2), ("CityName", party.city),
+                        ("PostalZone", party.postal_code), ("CountrySubentity", party.state)):
+        if value:
+            _cbc(address, name, value)
+    if party.country:
+        _cbc(_cac(address, "Country"), "IdentificationCode", party.country)
     if party.tax_id:
         scheme = _cac(el, "PartyTaxScheme")
         _cbc(scheme, "CompanyID", party.tax_id)
@@ -52,6 +59,7 @@ def _allowance_charge(parent: Element, charge: bool, value: Decimal, currency: s
                       category: tuple[str, Decimal] | None = None) -> None:
     el = _cac(parent, "AllowanceCharge")
     _cbc(el, "ChargeIndicator", "true" if charge else "false")
+    _cbc(el, "AllowanceChargeReasonCode", allowance_reason(charge, category is not None))
     _cbc(el, "Amount", value, currencyID=currency)
     if category:
         _category(el, "TaxCategory", *category)
@@ -136,7 +144,11 @@ def _read_party(root: Element, tag: str) -> Party:
                        lambda s: _text(s, "cac:TaxScheme/cbc:ID") == "VAT")
     tax_id = _text(scheme, "cbc:CompanyID") or _text(party, "cac:PartyIdentification/cbc:ID")
     name = _text(party, "cac:PartyLegalEntity/cbc:RegistrationName") or _text(party, "cac:PartyName/cbc:Name")
-    return Party(name or "", tax_id or None)
+    address = _find(party, "cac:PostalAddress")
+    return Party(name or "", tax_id or None, line1=_text(address, "cbc:StreetName") or "",
+                 line2=_text(address, "cbc:AdditionalStreetName") or "", city=_text(address, "cbc:CityName") or "",
+                 postal_code=_text(address, "cbc:PostalZone") or "", state=_text(address, "cbc:CountrySubentity") or "",
+                 country=_text(address, "cac:Country/cbc:IdentificationCode") or "")
 
 
 def _read_allowance(el: Element, terms: tuple[str, str, str]) -> tuple[bool, Decimal, str, Decimal]:

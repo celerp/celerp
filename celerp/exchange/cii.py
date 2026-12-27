@@ -6,8 +6,8 @@ from __future__ import annotations
 from decimal import Decimal
 from xml.etree.ElementTree import Element, SubElement, register_namespace, tostring
 
-from celerp.exchange.en16931 import (ZERO, AllowanceCharge, Invoice, Line, Party, TaxSubtotal, Unreadable, amount,
-                                     indicator, mandatory, number, occurrences, parse, qualified)
+from celerp.exchange.en16931 import (ZERO, AllowanceCharge, Invoice, Line, Party, TaxSubtotal, Unreadable,
+                                     allowance_reason, amount, indicator, mandatory, number, occurrences, parse, qualified)
 
 _RSM = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
 _RAM = "urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"
@@ -50,6 +50,7 @@ def _allowance_charge(parent: Element, charge: bool, value: Decimal,
     el = _el(parent, "ram:SpecifiedTradeAllowanceCharge")
     _el(_el(el, "ram:ChargeIndicator"), "udt:Indicator", "true" if charge else "false")
     _el(el, "ram:ActualAmount", value)
+    _el(el, "ram:ReasonCode", allowance_reason(charge, category is not None))
     if category:
         _tax(el, *category, tag="ram:CategoryTradeTax")
 
@@ -57,6 +58,12 @@ def _allowance_charge(parent: Element, charge: bool, value: Decimal,
 def _party(parent: Element, tag: str, party: Party) -> None:
     el = _el(parent, tag)
     _el(el, "ram:Name", party.name)
+    address = _el(el, "ram:PostalTradeAddress")
+    for name, value in (("PostcodeCode", party.postal_code), ("LineOne", party.line1), ("LineTwo", party.line2),
+                        ("CityName", party.city), ("CountryID", party.country),
+                        ("CountrySubDivisionName", party.state)):
+        if value:
+            _el(address, f"ram:{name}", value)
     if party.tax_id:
         _el(_el(el, "ram:SpecifiedTaxRegistration"), "ram:ID", party.tax_id, schemeID="VA")
 
@@ -141,7 +148,11 @@ def _read_allowance(el: Element) -> tuple[bool, Decimal, str, Decimal]:
 def _read_party(el: Element | None) -> Party:
     registration = qualified(el.findall(_q("ram:SpecifiedTaxRegistration")) if el is not None else [],
                              lambda r: getattr(r.find(_q("ram:ID")), "attrib", {}).get("schemeID") == "VA")
-    return Party(_text(el, "ram:Name") or "", _text(registration, "ram:ID") or None)
+    address = el.find(_q("ram:PostalTradeAddress")) if el is not None else None
+    return Party(_text(el, "ram:Name") or "", _text(registration, "ram:ID") or None,
+                 line1=_text(address, "ram:LineOne") or "", line2=_text(address, "ram:LineTwo") or "",
+                 city=_text(address, "ram:CityName") or "", postal_code=_text(address, "ram:PostcodeCode") or "",
+                 state=_text(address, "ram:CountrySubDivisionName") or "", country=_text(address, "ram:CountryID") or "")
 
 
 def read(data: bytes) -> Invoice:

@@ -9614,6 +9614,8 @@
   "exchange.err_unexportable": "Faktur ini tidak dapat dikirim sebagai e-faktur karena berkasnya akan melanggar aturan EN 16931: {reason}",
   "exchange.err_no_customer": "Faktur ini tidak dapat dikirim sebagai e-faktur: faktur tidak memiliki pelanggan, dan setiap e-faktur wajib menyebutkan pembeli. Tambahkan pelanggan ke faktur, lalu coba lagi.",
   "exchange.err_no_seller": "Faktur ini tidak dapat dikirim sebagai e-faktur: perusahaan Anda tidak memiliki nama, dan setiap e-faktur wajib menyebutkan penjual. Isi nama perusahaan di pengaturan perusahaan, lalu coba lagi.",
+  "exchange.err_no_seller_country": "Faktur ini tidak dapat dikirim sebagai e-faktur: alamat perusahaan Anda tidak menyebutkan negara, dan setiap e-faktur wajib mencantumkannya. Tambahkan negara ke alamat penagihan Anda di Detail Perusahaan, lalu coba lagi.",
+  "exchange.err_no_buyer_country": "Faktur ini tidak dapat dikirim sebagai e-faktur: alamat pelanggan tidak menyebutkan negara, dan setiap e-faktur wajib mencantumkannya. Tambahkan negara di akhir alamat pelanggan pada faktur, lalu coba lagi.",
   "exchange.err_no_number": "Faktur ini tidak dapat dikirim sebagai e-faktur: faktur tidak memiliki nomor, dan setiap e-faktur wajib mencantumkannya. Beri nomor pada faktur, lalu coba lagi.",
   "exchange.err_no_issue_date": "Faktur ini tidak dapat dikirim sebagai e-faktur: faktur tidak memiliki tanggal terbit, dan setiap e-faktur wajib mencantumkannya. Isi tanggal terbit pada faktur, lalu coba lagi.",
   "doc.download_ubl": "Faktur elektronik UBL",

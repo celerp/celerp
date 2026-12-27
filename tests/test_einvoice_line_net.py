@@ -34,6 +34,7 @@ def test_own_export_lines_import_at_the_stated_net(fmt, currency, quantity, pric
     issued = money_from_lines({
         "doc_type": "invoice", "ref_id": "I1", "issue_date": "2026-11-01", "currency": currency, "status": "final",
         "company_name": "A", "contact_company_name": "B",
+        "company_postal": {"country": "ES"}, "contact_postal": {"country": "FR"},
         "line_items": [{"description": "x", "quantity": quantity, "unit_price": price, "discount_pct": pct, "taxes": []},
                        {"description": "y", "quantity": 1, "unit_price": price, "discount_pct": 0, "taxes": []}]},
         currency)
@@ -52,6 +53,7 @@ def test_supplier_allowance_amount_books_as_stated(fmt):
     issued = money_from_lines({
         "doc_type": "invoice", "ref_id": "I2", "issue_date": "2026-11-01", "currency": "EUR", "status": "final",
         "company_name": "A", "contact_company_name": "B",
+        "company_postal": {"country": "ES"}, "contact_postal": {"country": "FR"},
         "line_items": [{"description": "x", "quantity": 0.5, "unit_price": 219.15, "discount_pct": 0, "taxes": []}]}, "EUR")
     base = en16931.exported(issued, "d1")
     line = dataclasses.replace(base.lines[0], net=Decimal("73.05"), allowance=Decimal("36.53"))

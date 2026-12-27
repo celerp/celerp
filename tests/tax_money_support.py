@@ -209,6 +209,8 @@ async def contact(client, auth, name: str, contact_type: str, tax_ids: list[dict
         r = await client.patch(f"/crm/contacts/{cid}", headers=auth["headers"],
                                json={"fields_changed": {"tax_ids": {"new": tax_ids}}})
         assert r.status_code == 200, r.text
+    ok(await client.post(f"/crm/contacts/{cid}/addresses", headers=auth["headers"], json={
+        "address_type": "billing", "is_default": True, "line1": "2 Fixture Road", "city": "Paris", "country": "France"}))
     return cid
 
 

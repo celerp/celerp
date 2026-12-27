@@ -85,6 +85,12 @@ def _what(key: str, **params) -> dict:
 class Party:
     name: str  # BT-27 / BT-44
     tax_id: str | None = None  # BT-31 / BT-48
+    line1: str = ""  # BT-35 / BT-50
+    line2: str = ""  # BT-36 / BT-51
+    city: str = ""  # BT-37 / BT-52
+    postal_code: str = ""  # BT-38 / BT-53
+    state: str = ""  # BT-39 / BT-54
+    country: str = ""  # BT-40 / BT-55, ISO 3166-1 alpha-2
 
 
 @dataclass(frozen=True)
@@ -208,6 +214,15 @@ def _fitted(taxed: Decimal, base: Decimal, rate: Decimal, tax: Decimal, money) -
     return fitted if ZERO <= fitted <= base else taxed
 
 
+def allowance_reason(charge: bool, of_document: bool) -> str:
+    """Why an allowance or charge is made, as its code (UNTDID 5189, 7161), which BR-33, BR-38,
+    BR-42 and BR-44 require: an allowance is a discount and a document's charge its shipping
+    (from_document); a line's charge has no cause of its own (mutually defined)."""
+    if not charge:
+        return "95"
+    return "FC" if of_document else "ZZZ"
+
+
 def mixes_out_of_scope(invoice: Invoice) -> bool:
     """Whether ``invoice`` states an out-of-scope (O) VAT group beside another group, which
     EN 16931 does not allow (BR-O-11). Export refuses such an invoice; a received one is still
@@ -222,7 +237,8 @@ def exported(doc: dict, doc_id: str) -> Invoice:
     group or no single rate, an out-of-scope group beside another (BR-O-11), a breakdown that does not add up to
     the document's tax (BR-CO-14), line taxes rounded one by one that leave a group a whole currency unit
     from its rate (BR-CO-17), a term every file states that the document lacks (its customer, the
-    company's name, its number or issue date: _UNSTATED), or any other rule our own import checks
+    company's name, its number or issue date: _UNSTATED), the country of the company's or the
+    customer's address (BR-09, BR-11; a received file without one is still read), or any other rule our own import checks
     (check), as a file our
     own import refuses is never sent: the invoice is held to our import's own check of the
     document it would book (routes_share.einvoice_document) before it is returned."""
@@ -245,6 +261,9 @@ def exported(doc: dict, doc_id: str) -> Invoice:
         if exc.refusal["message_key"] == "exchange.unreadable.missing" and exc.refusal["params"]["term"] in _UNSTATED:
             raise Unexportable(_UNSTATED[exc.refusal["params"]["term"]], doc_id=doc_id) from exc
         raise Unexportable("err_unexportable", doc_id=doc_id, reason=exc.refusal) from exc
+    for party, key in ((invoice.seller, "err_no_seller_country"), (invoice.buyer, "err_no_buyer_country")):
+        if not party.country:
+            raise Unexportable(key, doc_id=doc_id)
     return invoice
 
 
@@ -374,9 +393,10 @@ def from_document(doc: dict, *, received: bool = False) -> Invoice:
     return Invoice(
         number=str(doc.get("ref_id") or doc.get("doc_number") or ""),
         issue_date=str(doc.get("issue_date") or "")[:10], type_code=type_code, currency=currency,
-        seller=Party(str(doc.get("company_name") or ""), doc.get("company_tax_id") or None),
+        seller=Party(str(doc.get("company_name") or ""), doc.get("company_tax_id") or None,
+                     **(doc.get("company_postal") or {})),
         buyer=Party(str(doc.get("contact_company_name") or doc.get("contact_name") or ""),
-                    doc.get("contact_tax_id") or None),
+                    doc.get("contact_tax_id") or None, **(doc.get("contact_postal") or {})),
         lines=tuple(lines),
         tax_subtotals=tuple(TaxSubtotal(category, rate, money(taxable), money(tax))
                             for (category, rate), (taxable, tax) in groups.items()),
@@ -700,6 +720,15 @@ def _tax(category: str, rate: Decimal, base_fraction: Decimal | None = None) -> 
     return [{"code": category, "rate": float(rate), **share}]
 
 
+def _printed_address(party: Party) -> str:
+    """The party's address as one line, its country by name."""
+    from celerp.tax_regimes import country_name
+
+    parts = (party.line1, party.line2, party.city, party.state, party.postal_code,
+             country_name(party.country, "en") if party.country else "")
+    return ", ".join(part for part in parts if part)
+
+
 def to_document(invoice: Invoice) -> dict:
     """The document a checked received invoice files as, in the shape a shared document has: the
     sender's view (an invoice or a credit note), the seller as the sending company, each line's
@@ -743,7 +772,7 @@ def to_document(invoice: Invoice) -> dict:
         "doc_type": "credit_note" if invoice.type_code == CREDIT_NOTE else "invoice",
         "ref_id": invoice.number, "issue_date": invoice.issue_date, "due_date": invoice.due_date,
         "currency": invoice.currency, "company_name": invoice.seller.name,
-        "company_tax_id": invoice.seller.tax_id, "contact_company_name": invoice.buyer.name,
+        "company_tax_id": invoice.seller.tax_id, "company_address": _printed_address(invoice.seller), "contact_company_name": invoice.buyer.name,
         "line_items": lines, "discount_type": "flat", "discount": 0.0, "shipping": to_float(invoice.charge_total),
         "shipping_taxes": shipping_taxes,
         "stated_paid": to_float(invoice.prepaid),

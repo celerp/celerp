@@ -25,7 +25,9 @@ TERMS = ("BT-1", "BT-2", "BT-27", "BT-44", "BT-126")
 
 def _doc(kind: str, **fields) -> dict:
     return {"doc_type": kind, "currency": "EUR", "ref_id": "I1", "issue_date": "2026-10-01", "status": "final",
-            "company_name": "Seller", "contact_company_name": "Buyer", "tax": "21.00", "total": "121.00",
+            "company_name": "Seller", "contact_company_name": "Buyer",
+            "company_postal": {"country": "ES"}, "contact_postal": {"country": "FR"},
+            "tax": "21.00", "total": "121.00",
             "line_items": [{"description": "x", "quantity": 1, "unit_price": 100, "line_total": 100,
                             "taxes": [{"code": "S", "rate": 21, "amount": "21.00", "category": "standard"}]}],
             **fields}

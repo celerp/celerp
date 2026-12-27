@@ -279,6 +279,7 @@ def test_every_charged_tax_of_a_line_and_the_shipping_exports():
     wht = {"code": "WHT", "rate": 3, "amount": "3.00", "category": "withholding"}
     doc = {"doc_type": "invoice", "currency": "CAD", "ref_id": "I1", "issue_date": "2026-10-01", "status": "final",
            "company_name": "Seller", "contact_company_name": "Buyer",
+           "company_postal": {"country": "ES"}, "contact_postal": {"country": "FR"},
            "subtotal": 100, "tax": "13.20", "total": "123.20", "withheld": "3.00", "shipping": 10,
            "shipping_taxes": [{**gst, "amount": "0.50"}, {**pst, "amount": "0.70"}],
            "line_items": [{"description": "x", "quantity": 1, "unit_price": 100, "line_total": 100,
@@ -318,7 +319,9 @@ def _equal_lines_at_7(price: float, inclusive: bool, count: int = 3) -> dict:
     tax = compute_tax_amounts([snapshot], price, "EUR", inclusive=inclusive)[0].model_dump()
     gross = price if inclusive else price + tax["amount"]
     return {"doc_type": "invoice", "ref_id": "INV-1", "issue_date": "2026-11-01", "currency": "EUR",
-            "company_name": "A", "contact_company_name": "B", "tax": round(count * tax["amount"], 2),
+            "company_name": "A", "contact_company_name": "B",
+            "company_postal": {"country": "ES"}, "contact_postal": {"country": "FR"},
+            "tax": round(count * tax["amount"], 2),
             "total": round(count * gross, 2),
             "line_items": [{"description": "x", "quantity": 1, "unit_price": price, "taxes": [dict(tax)]}
                            for _ in range(count)]}
@@ -409,6 +412,7 @@ def test_export_refuses_a_group_tax_its_own_import_check_refuses():
 
     doc = {"doc_type": "invoice", "currency": "EUR", "ref_id": "I1", "issue_date": "2026-10-01", "tax": "30.00",
            "company_name": "Seller", "contact_company_name": "Buyer",
+           "company_postal": {"country": "ES"}, "contact_postal": {"country": "FR"},
            "total": "130.00", "line_items": [{"description": "x", "quantity": 1, "unit_price": 100, "line_total": 100,
                                               "taxes": [{"code": "S", "rate": 21, "amount": "30.00", "category": "standard"}]}]}
     with pytest.raises(Unexportable) as refused:
@@ -421,7 +425,9 @@ def _two_taxes_doc(base: str, gst: str, pst: str, **fields) -> dict:
              {"code": "PST", "rate": 7, "amount": pst, "category": "standard", **fields}]
     tax = Decimal(gst) + Decimal(pst)
     return {"doc_type": "invoice", "currency": "CAD", "ref_id": "I1", "issue_date": "2026-10-01", "status": "final",
-            "company_name": "Seller", "contact_company_name": "Buyer", "tax": str(tax), "total": str(Decimal(base) + tax),
+            "company_name": "Seller", "contact_company_name": "Buyer",
+            "company_postal": {"country": "ES"}, "contact_postal": {"country": "FR"},
+            "tax": str(tax), "total": str(Decimal(base) + tax),
             "line_items": [{"description": "x", "quantity": 1, "unit_price": base, "line_total": base, "taxes": taxes}]}
 
 

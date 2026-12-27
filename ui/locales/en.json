@@ -9614,6 +9614,8 @@
   "exchange.err_unexportable": "This invoice cannot be sent as an e-invoice, because the file would break an EN 16931 rule: {reason}",
   "exchange.err_no_customer": "This invoice cannot be sent as an e-invoice: it has no customer, and every e-invoice must name the buyer. Add the customer to the invoice, then try again.",
   "exchange.err_no_seller": "This invoice cannot be sent as an e-invoice: your company has no name, and every e-invoice must name the seller. Enter the company name in the company settings, then try again.",
+  "exchange.err_no_seller_country": "This invoice cannot be sent as an e-invoice: your company's address does not name a country, and every e-invoice must state one. Add the country to your billing address in Company Details, then try again.",
+  "exchange.err_no_buyer_country": "This invoice cannot be sent as an e-invoice: the customer's address does not name a country, and every e-invoice must state one. Add the country at the end of the customer's address on the invoice, then try again.",
   "exchange.err_no_number": "This invoice cannot be sent as an e-invoice: it has no number, and every e-invoice must state one. Give the invoice its number, then try again.",
   "exchange.err_no_issue_date": "This invoice cannot be sent as an e-invoice: it has no issue date, and every e-invoice must state one. Enter the issue date on the invoice, then try again.",
   "doc.download_ubl": "UBL e-invoice",
