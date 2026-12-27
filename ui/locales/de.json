@@ -12,6 +12,7 @@
   "account.gate_copy_send_benefit": "Ein kostenloses Celerp-Konto sendet den Link von Ihrer bestätigten E-Mail-Adresse. Ihre Eingaben bleiben erhalten und das Senden wird nach der Anmeldung fortgesetzt.",
   "account.gate_export_send_benefit": "Ein kostenloses Celerp-Konto sendet die Checkliste von Ihrer bestätigten E-Mail-Adresse. Ihre Eingaben bleiben erhalten und das Senden wird nach der Anmeldung fortgesetzt.",
   "account.gate_move_send_benefit": "Ein kostenloses Celerp-Konto sendet die Anfrage von Ihrer bestätigten E-Mail-Adresse, damit das Team Ihnen antworten kann. Ihr Formular bleibt erhalten und das Senden wird nach der Anmeldung fortgesetzt.",
+  "account.gate_partner_benefit": "Erstellen Sie ein kostenloses Celerp-Konto oder melden Sie sich an. Danach geben Sie hier den Anspruchscode Ihres Partners ein.",
   "account.google_unavailable": "Google-Anmeldung ist derzeit nicht verfügbar. Nutzen Sie stattdessen E-Mail.",
   "account.google_open_hint": "Falls sich kein Browser-Tab automatisch geöffnet hat, öffnen Sie diesen Link, um die Google-Anmeldung abzuschließen:",
   "account.google_open_link": "Google-Anmeldung öffnen",

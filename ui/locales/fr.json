@@ -12,6 +12,7 @@
   "account.gate_copy_send_benefit": "Un compte Celerp gratuit envoie le lien depuis votre adresse e-mail vérifiée. Votre formulaire est conservé et l'envoi reprend après la connexion.",
   "account.gate_export_send_benefit": "Un compte Celerp gratuit envoie la liste depuis votre adresse e-mail vérifiée. Votre formulaire est conservé et l'envoi reprend après la connexion.",
   "account.gate_move_send_benefit": "Un compte Celerp gratuit envoie la demande depuis votre e-mail vérifié, pour que l'équipe puisse vous répondre. Votre formulaire est conservé et l'envoi reprend après la connexion.",
+  "account.gate_partner_benefit": "Créez un compte Celerp gratuit ou connectez-vous, puis saisissez ici le code de revendication de votre partenaire.",
   "account.google_unavailable": "La connexion Google est indisponible pour le moment. Utilisez l'e-mail.",
   "account.google_open_hint": "Si aucun onglet de navigateur ne s'est ouvert automatiquement, ouvrez ce lien pour terminer la connexion avec Google :",
   "account.google_open_link": "Ouvrir la connexion Google",

@@ -120,18 +120,21 @@ def _is_owner_admin(request: Request) -> bool:
     return _get_role(request) in ("owner", "admin")
 
 
-def _can_claim_partner(request: Request, token_bound: bool) -> bool:
-    """Every unmanaged install with a cloud identity can adopt a partner, with Web Access on or
-    off; a partner-managed install already has one."""
+def _can_claim_partner(request: Request) -> bool:
+    """Every unmanaged install can adopt a partner, with Web Access on or off; a
+    partner-managed install already has one."""
     from celerp.gateway.state import get_commercial_mode
-    return (_is_owner_admin(request)
-            and get_commercial_mode() != "partner_managed" and token_bound)
+    return _is_owner_admin(request) and get_commercial_mode() != "partner_managed"
 
 
-async def _partner_tab_shown(request: Request, token) -> bool:
-    """Whether the Web Access tab row carries the partner tab, for a page of the row that does
-    not read the relay state itself."""
-    return _can_claim_partner(request, (await _relay_state(token))[4])
+async def _partner_tab(token: str, token_bound: bool, lang: str) -> FT:
+    """The claim form, or the free account a claim needs first, which returns here."""
+    if token_bound:
+        return _partner_claim_card(lang=lang)
+    from ui.routes.account import account_panel, signup_methods
+    methods = await signup_methods(token)
+    return account_panel(lang, google=bool(methods.get("google")),
+                         next_action="partner", counts=methods)
 
 
 def _cloud_tabs(active: str, has_team_features: bool = False, can_claim: bool = False,
@@ -951,7 +954,7 @@ def setup_routes(app):
 
         from celerp.gateway.state import get_commercial_mode
         commercial_mode = get_commercial_mode()
-        can_claim = _can_claim_partner(request, token_bound)
+        can_claim = _can_claim_partner(request)
         catalog: dict = {}
         if commercial_mode == "celerp_direct":
             try:
@@ -966,7 +969,7 @@ def setup_routes(app):
             from celerp.config import ensure_instance_id
             iid = ensure_instance_id()
             if tab == "partner" and can_claim:
-                content = _partner_claim_card(lang=lang)
+                content = await _partner_tab(token, token_bound, lang)
             else:
                 tab = "status"
                 content = _value_prop_page(iid, lang=lang, catalog=catalog)
@@ -988,7 +991,7 @@ def setup_routes(app):
         grace_notice = _grace_notice(get_local_infra_state(), lang=lang)
 
         if tab == "partner" and can_claim:
-            content = _partner_claim_card(lang=lang)
+            content = await _partner_tab(token, token_bound, lang)
         elif tab == "infrastructure" and has_team:
             content = _infrastructure_tab(grace_notice=grace_notice,
                                           owner=await _api.installation_owner(token))

@@ -12,6 +12,7 @@
   "account.gate_copy_send_benefit": "Tài khoản Celerp miễn phí gửi liên kết từ email đã xác minh của bạn. Biểu mẫu được giữ lại và việc gửi tiếp tục sau khi bạn đăng nhập.",
   "account.gate_export_send_benefit": "Tài khoản Celerp miễn phí gửi danh sách từ email đã xác minh của bạn. Biểu mẫu được giữ lại và việc gửi tiếp tục sau khi bạn đăng nhập.",
   "account.gate_move_send_benefit": "Tài khoản Celerp miễn phí gửi yêu cầu từ email đã xác minh của bạn, để đội ngũ có thể trả lời. Biểu mẫu được giữ lại và việc gửi tiếp tục sau khi bạn đăng nhập.",
+  "account.gate_partner_benefit": "Tạo tài khoản Celerp miễn phí hoặc đăng nhập, rồi nhập mã yêu cầu của đối tác tại đây.",
   "account.google_unavailable": "Hiện không dùng được đăng nhập Google. Hãy dùng email.",
   "account.google_open_hint": "Nếu trình duyệt không tự mở tab, hãy mở liên kết này để hoàn tất đăng nhập với Google:",
   "account.google_open_link": "Mở đăng nhập Google",

@@ -12,6 +12,7 @@
   "account.gate_copy_send_benefit": "ነጻ የCelerp መለያ ሊንኩን ከተረጋገጠው ኢሜይልዎ ይልካል። ቅጽዎ ይቀመጣል፣ ከገቡ በኋላ መላኩ ይቀጥላል።",
   "account.gate_export_send_benefit": "ነጻ የCelerp መለያ ዝርዝሩን ከተረጋገጠው ኢሜይልዎ ይልካል። ቅጽዎ ይቀመጣል፣ ከገቡ በኋላ መላኩ ይቀጥላል።",
   "account.gate_move_send_benefit": "ነፃ የCelerp መለያ ቡድኑ እንዲመልስልዎ ጥያቄውን ከተረጋገጠው ኢሜይልዎ ይልካል። ቅጽዎ ይቀመጣል፣ ከገቡ በኋላ መላኩ ይቀጥላል።",
+  "account.gate_partner_benefit": "ነፃ የCelerp መለያ ይፍጠሩ ወይም ይግቡ፣ ከዚያ የአጋርዎን የጥያቄ ኮድ እዚህ ያስገቡ።",
   "account.google_unavailable": "በGoogle መግባት አሁን አይገኝም። በምትኩ ኢሜይል ይጠቀሙ።",
   "account.google_open_hint": "የአሳሽ ትር በራስ-ሰር ካልተከፈተ፣ በGoogle በኩል መግባትን ለማጠናቀቅ ይህን አገናኝ ይክፈቱ፦",
   "account.google_open_link": "የGoogle መግቢያ ክፈት",

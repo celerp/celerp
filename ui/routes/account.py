@@ -58,6 +58,7 @@ _NEXT_RES = (
     re.compile(r"^move-send$"),
     re.compile(r"^xero-attachments$"),
     re.compile(r"^ai$"),
+    re.compile(r"^partner$"),
 )
 
 # Every gate delivers its panel inside the shared modal dialog, floating over
@@ -73,6 +74,7 @@ _GATE_BENEFIT_KEYS = {
     "move-send": "account.gate_move_send_benefit",
     "xero-attachments": "account.gate_xero_attachments_benefit",
     "ai": "ai.free_questions_included",
+    "partner": "account.gate_partner_benefit",
 }
 
 # Kinds whose benefit line names a free allowance, and the account-methods field
@@ -459,6 +461,8 @@ def _resume_parts(next_action: str) -> list:
     if next_action == "ai":
         # The AI page renders its chat once the account exists; load it fresh.
         return [_resume_guard_script(next_action, "go", "/ai")]
+    if next_action == "partner":
+        return [_resume_guard_script(next_action, "go", "/settings/cloud?tab=partner")]
     if next_action in _RESUBMIT_FORMS:
         return [_resume_guard_script(next_action, "submit", _RESUBMIT_FORMS[next_action])]
     if next_action.startswith("buy:"):
