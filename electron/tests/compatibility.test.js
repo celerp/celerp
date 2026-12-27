@@ -261,7 +261,8 @@ describe("app-main startup", () => {
     };
   }
 
-  async function startPackaged(result, marker = "2.6.0", { config = EXTERNAL, configText = JSON.stringify(config), answer = () => 1, preflight, argv } = {}) {
+  async function startPackaged(result, marker = "2.6.0", { config = EXTERNAL, configText = JSON.stringify(config), answer = () => 1, preflight, argv,
+                                                      check = async () => ({ updateInfo: {} }) } = {}) {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), "celerp-compat-"));
     const dataDir = path.join(userData, "celerp-data");
     const moduleDir = path.join(dataDir, "modules");
@@ -321,7 +322,8 @@ describe("app-main startup", () => {
       resourcesPath: resources,
       ...(argv ? { argv } : {}),
     });
-    loaded.updater.checkForUpdates = async () => { events.push("checkForUpdates"); return { updateInfo: {} }; };
+    loaded.updater.checkForUpdates = async () => { events.push("checkForUpdates"); return check(); };
+    loaded.updater.downloadUpdate = async () => { events.push("downloadUpdate"); return []; };
     await started;
     return { events, before, after: snapshot(dataDir), listeners: loaded.listeners, handlers: loaded.handlers,
              updater: loaded.updater, loaded, page };
@@ -562,4 +564,40 @@ describe("app-main startup", () => {
     ]);
     expect(after["modules/celerp-inventory/__init__.py"]).not.toEqual(before["modules/celerp-inventory/__init__.py"]);
   });
+
+  // A newer release on the feed, as electron-updater answers a check that found one.
+  const RELEASE = async () => ({ isUpdateAvailable: true, updateInfo: { version: "2.6.0" } });
+  const screenWords = (events) => JSON.parse(events.filter((e) => e.includes("window.showRefusal(")).at(-1)
+    .match(/showRefusal\((\{.*\})\)/)[1]);
+  const startupLog = (files) => Object.entries(files).find(([name]) => name.endsWith("startup-error.log"))?.[1];
+
+  test("a start that fails with a newer release out shows the error with Update Celerp and Close, and downloads nothing",
+    async function test_app_main_failed_start_offers_update() {
+      const { events, after, listeners, updater } = await startPackaged(COMPATIBLE, "2.5.3", { check: RELEASE });
+      expect(screenWords(events)).toMatchObject({
+        message: expect.stringMatching(/^Celerp failed to start\n\n[^]*test boundary/),
+        detail: "A newer version of Celerp is available.",
+        update: "Update Celerp", quit: "Close", download: "", installs: true,
+      });
+      expect(startupLog(after)).toMatch(/test boundary/);
+      expect(events).not.toContain("downloadUpdate");
+      expect(events).not.toContain("quit");
+      // The updater is as the app sets it, so Update Celerp downloads.
+      expect(updater.autoDownload).toBe(true);
+      listeners["quit-app"]();
+      expect(events.at(-1)).toBe("quit");
+    });
+
+  test.each([
+    ["no newer release", async () => ({ isUpdateAvailable: false, updateInfo: { version: "2.5.3" } })],
+    ["a copy that cannot update itself", async () => null],
+    ["no connection", async () => { throw new Error("net::ERR_INTERNET_DISCONNECTED"); }],
+    ["no answer in time", () => new Promise(() => {})],
+  ])("a start that fails with %s shows the error as before, then quits",
+    async function test_app_main_failed_start_without_update(_name, check) {
+      const { events } = await startPackaged(COMPATIBLE, "2.5.3", { check });
+      expect(events).toContain("checkForUpdates");
+      expect(events.some((e) => e.includes("window.showRefusal("))).toBe(false);
+      expect(events.at(-1)).toBe("quit");
+    }, 15000);
 });

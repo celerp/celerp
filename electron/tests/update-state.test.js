@@ -936,3 +936,49 @@ test("a check while the found release cannot open the data reports its result: a
     expect(stateOf(served.getUpdateState())).toEqual({ ...IDLE, upToDate: true });
     expect(updater.downloadUpdate).not.toHaveBeenCalled();
   });
+
+test("looking for a newer release tells whether there is one, downloads nothing and shows nothing",
+  async function test_find_downloads_nothing() {
+    const { updater, served } = releaseFeed("2.9.0");
+    const check = updater.checkForUpdates;
+    updater.checkForUpdates = async () => ({ ...await check(), isUpdateAvailable: true });
+    expect(await served.find()).toBe(true);
+    expect(updater.downloadUpdate).not.toHaveBeenCalled();
+    expect(stateOf(served.getUpdateState())).toEqual(IDLE);
+    // Update Celerp afterwards downloads as always.
+    await served.checkForUser();
+    expect(updater.downloadUpdate).toHaveBeenCalledTimes(1);
+    expect(served.getUpdateState()).toMatchObject({ status: "downloading", version: "2.9.0" });
+  });
+
+test("a check asked for while a slow search runs waits for it, then downloads",
+  async function test_check_during_find() {
+    const { updater, served } = releaseFeed("2.9.0");
+    const check = updater.checkForUpdates;
+    let answer;
+    updater.checkForUpdates = jest.fn(() => new Promise((resolve) => { answer = () => resolve(check()); }));
+    const found = served.find();
+    const checked = served.checkForUser();
+    await new Promise(setImmediate);
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+    answer();
+    await found;
+    await new Promise(setImmediate);
+    expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+    answer();
+    await checked;
+    expect(updater.autoDownload).toBe(true);
+    expect(updater.downloadUpdate).toHaveBeenCalledTimes(1);
+  });
+
+test("a search that fails finds nothing, and an update already downloaded counts",
+  async function test_find_failed_or_downloaded() {
+    const { updater, told, served } = releaseFeed("2.9.0");
+    updater.checkForUpdates = async () => { throw new Error("offline"); };
+    expect(await served.find()).toBe(false);
+    expect(updater.autoDownload).toBe(true);
+    expect(told).toEqual([]);
+    updater.emit("update-available", { version: "2.9.0" });
+    updater.emit("update-downloaded", { version: "2.9.0" });
+    expect(await served.find()).toBe(true);
+  });

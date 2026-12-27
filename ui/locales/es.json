@@ -7573,6 +7573,7 @@
   "shell.data_newer_schema": "Sus datos se abrieron por última vez con una versión de Celerp más reciente que esta copia ({running}).",
   "shell.data_update_to_open": "Sus datos no se han modificado. Actualice Celerp para abrirlos.",
   "shell.data_no_update": "Todavía no hay una versión más reciente disponible.",
+  "shell.update_newer_available": "Hay una versión más reciente de Celerp disponible.",
   "shell.data_not_released": "Sus datos no se han modificado. Celerp podrá abrirlos cuando esté disponible la versión {recorded} o posterior.",
   "shell.data_not_released_schema": "Sus datos no se han modificado. Celerp podrá abrirlos cuando haya una versión más reciente disponible.",
   "shell.data_invalid_record": "Celerp no puede leer qué versión abrió sus datos por última vez, así que no los ha abierto. Sus datos no se han modificado.",

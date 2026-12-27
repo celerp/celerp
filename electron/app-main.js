@@ -237,7 +237,7 @@ const {
   PREFLIGHT_UNREACHABLE,
 } = require("./db-mode");
 const { migrateArgs } = require("./migrate_cmd");
-const { compatibilityArgs, mayOpenData } = require("./compatibility");
+const { compatibilityArgs, mayOpenData, updateOfferView } = require("./compatibility");
 const { openData, reopenData } = require("./boot");
 const { writeConfig: writeLockedConfig, readRaw: readRawConfig } = require("./config-writer");
 const { serveUpdateState } = require("./update-state");
@@ -588,9 +588,32 @@ let refusal = null;
 async function showRefusalScreen(view) {
   refusal = view;
   updateState.downloadOnlyFrom(view.recorded);
-  await mainWindow.loadFile(LOADING_PAGE); // its did-finish-load draws the screen
+  if (mainWindow) await mainWindow.loadFile(LOADING_PAGE); // its did-finish-load draws the screen
+  else createWindow();
   mainWindow.show();
   configureAutoUpdater();
+}
+
+// Whether a newer version is out, asked for a few seconds at most: a copy that is offline
+// or cannot update itself goes on as if there were none.
+async function newerVersionOut() {
+  if (!app.isPackaged || refusal) return false;
+  let timer;
+  const tooLate = new Promise((resolve) => { timer = setTimeout(resolve, 5000, false); });
+  try {
+    configureAutoUpdater();
+    return await Promise.race([updateState.find(), tooLate]);
+  } catch (err) {
+    console.error("[updater] could not look for a newer version:", err?.message ?? String(err));
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function updateOffer(words) {
+  const t = translator(path.join(APP_DIR, "ui", "locales"), app.getLocale());
+  return updateOfferView(words(t), t, process.platform === "win32");
 }
 
 // While this copy is refused, every page the window loads ends on the refusal screen:
@@ -1386,24 +1409,24 @@ async function _doUninstallDeleteData() {
   app.quit();
 }
 
-/**
- * Show an error to the user. Strips verbose Alembic INFO/DEBUG noise so only
- * the actual failure is visible. Uses a scrollable BrowserWindow instead of
- * the native showErrorBox (which clips on macOS with no scroll). Resolves once
- * the user has closed it, so a caller that quits next never closes it unseen.
- */
-function showError(title, rawMessage) {
-  // Never render a blank / "undefined" dialog — fall back to pointing at the logs.
+/** What an error says to the user: without Alembic's INFO/DEBUG lines, and never blank. */
+function errorText(rawMessage) {
   let raw = rawMessage == null ? "" : String(rawMessage);
   if (raw.trim() === "") {
     raw = `Celerp could not start and no error detail was captured.\n\nCheck the logs in:\n${LOG_DIR}`;
   }
   // Strip alembic INFO/DEBUG lines — keep WARNING/ERROR and anything after them.
-  const lines = raw.split("\n");
-  const filtered = lines.filter((l) => !/^\s*(INFO|DEBUG)\s+\[/.test(l));
+  const filtered = raw.split("\n").filter((l) => !/^\s*(INFO|DEBUG)\s+\[/.test(l));
   // If filtering left nothing meaningful, fall back to raw (avoid blank dialog).
-  const message = filtered.join("\n").trim() || raw;
+  return filtered.join("\n").trim() || raw;
+}
 
+/**
+ * Show an error (errorText) to the user. Uses a scrollable BrowserWindow instead of
+ * the native showErrorBox (which clips on macOS with no scroll). Resolves once
+ * the user has closed it, so a caller that quits next never closes it unseen.
+ */
+function showError(title, message) {
   // Short messages: native box is fine (no clipping risk).
   if (message.length < 400 && !message.includes("\n")) {
     dialog.showErrorBox(title, message);
@@ -1450,9 +1473,25 @@ function showError(title, rawMessage) {
   return closed;
 }
 
-/** Shows an error (showError), then quits once the user has closed it. */
-function failAndQuit(title, err) {
-  return showError(title, err?.message ?? String(err)).then(() => app.quit());
+/**
+ * Shows an error, then quits once the user has closed it. When a newer version is out, the
+ * error comes with Update Celerp: the fault may already be repaired, and a Celerp that cannot
+ * start has no other place to say so.
+ */
+async function failAndQuit(title, err) {
+  const error = errorText(err?.message ?? String(err));
+  try {
+    if (!lifecycle.stopping && await newerVersionOut()) {
+      await lifecycle.shutdown();
+      await showRefusalScreen(updateOffer((t) => ({
+        message: `${title}\n\n${error}`, detail: t("shell.update_newer_available"), quit: t("btn.close") })));
+      return;
+    }
+  } catch (offerErr) {
+    console.error("[updater] could not offer an update:", offerErr?.message ?? String(offerErr));
+  }
+  await showError(title, error);
+  app.quit();
 }
 
 function createWindow() {

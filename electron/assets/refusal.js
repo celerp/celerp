@@ -65,6 +65,7 @@
     let state = { status: "idle", checking: false };
     let intent = "";
     let action = "update";
+    let chosen = false;  // Update Celerp was selected on this page
 
     function render() {
       const screen = screenFor(view, { ...state, relaunching: intent === "relaunching",
@@ -82,14 +83,21 @@
       state = next;
       if (intent === "installing" && state.status !== "downloaded") intent = "";
       render();
+      if (view.installs && chosen && action === "restart" && !el("refusal-update").disabled) install();
     };
     const start = (next) => {
       intent = next;
       render();
     };
 
+    const install = () => {
+      start("installing");
+      celerp.installUpdate();
+    };
+
     el("refusal-message").textContent = view.message;
     el("refusal-download").textContent = view.download;
+    el("refusal-download").hidden = !view.download;
     el("refusal-quit").textContent = view.quit;
     el("refusal-update").addEventListener("click", () => {
       if (action === "relaunch") {
@@ -97,11 +105,8 @@
         celerp.restartApp();
         return;
       }
-      if (action === "restart") {
-        start("installing");
-        celerp.installUpdate();
-        return;
-      }
+      if (action === "restart") return install();
+      chosen = true;
       start("checking");
       // Main answers a check it ignores with no event, so the check's own end ends checking.
       new Promise((resolve) => resolve(celerp.checkForUpdates())).catch(() => {}).then(() => {

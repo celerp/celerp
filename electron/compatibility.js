@@ -85,6 +85,16 @@ function refusalView(decision, t, windows) {
   };
 }
 
+/**
+ * The words of the same screen when a newer version is offered for another reason: what
+ * the person sees first (`message`, `detail`) and the button that leaves the screen (`quit`).
+ * Choosing Update Celerp installs the update as soon as it is downloaded.
+ */
+function updateOfferView({ message, detail, quit }, t, windows) {
+  return { ...refusalView({ status: "unknown_schema" }, t, windows),
+           message, detail, quit, notReleased: detail, download: "", installs: true };
+}
+
 /** The dialog for an unreadable version record: what happened, Get help, and Quit. */
 function invalidRecordDialog(t) {
   return {
@@ -119,5 +129,6 @@ async function mayOpenData({ check, t, windows, stop, offerUpdate, dialog, shell
 }
 
 module.exports = {
-  HELP_URL, REFUSED_EXIT, UPDATE_FAILURES, compatibilityArgs, readDecision, refusalView, invalidRecordDialog, mayOpenData,
+  HELP_URL, REFUSED_EXIT, UPDATE_FAILURES, compatibilityArgs, readDecision, refusalView, updateOfferView, invalidRecordDialog,
+  mayOpenData,
 };

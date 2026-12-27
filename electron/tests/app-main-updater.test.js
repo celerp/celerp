@@ -318,3 +318,27 @@ test("the updater writes what it does to update.log in Celerp's logs folder, and
     expect(() => broken.updater.logger.info("still fine")).not.toThrow();
     await settle();
   });
+
+test("a crash after a good start shows the error with the update, once Celerp's servers have stopped; a failed download is told",
+  async function test_crash_offers_the_update() {
+    const t = packagedApp({ check: async () => ({ isUpdateAvailable: true, updateInfo: { version: "2.8.1" } }) });
+    const steps = [];
+    t.setMainWindow({ isDestroyed: () => false, show: () => steps.push("show"),
+                      loadFile: async (file) => steps.push(path.basename(file)), webContents: { send: () => {} } });
+    t.setServices(null, null, { stop: async () => { steps.push("database stopped"); } });
+    await t.failAndQuit("Celerp crashed", new Error("API exited"));
+    expect(steps).toEqual(["database stopped", "loading.html", "show"]);
+    expect(t.quits).toEqual([]);
+    const checked = t.checks.length;
+    // Update Celerp: the check that downloads.
+    const update = t.handlers["check-for-updates"]();
+    await settle();
+    expect(t.checks.length).toBe(checked + 1);
+    t.updater.emit("update-available", { version: "2.8.1" });
+    t.updater.emit("error", new Error("net::ERR_CONNECTION_RESET"));
+    await update;
+    expect(t.shown.map((box) => box.message)).toEqual(["Update download failed"]);
+    // Close quits: nothing is left to stop, so nothing holds it.
+    t.listeners["quit-app"]();
+    expect(t.quits).toEqual([true]);
+  });

@@ -7573,6 +7573,7 @@
   "shell.data_newer_schema": "ውሂብዎ ለመጨረሻ ጊዜ የተከፈተው ከዚህ ቅጂ ({running}) አዲስ በሆነ የ Celerp ስሪት ነው።",
   "shell.data_update_to_open": "ውሂብዎ አልተለወጠም። ለመክፈት Celerp ን ያዘምኑ።",
   "shell.data_no_update": "እስካሁን አዲስ ስሪት የለም።",
+  "shell.update_newer_available": "አዲስ የCelerp ስሪት አለ።",
   "shell.data_not_released": "ውሂብዎ አልተለወጠም። ስሪት {recorded} ወይም ከዚያ በላይ ሲገኝ Celerp ሊከፍተው ይችላል።",
   "shell.data_not_released_schema": "ውሂብዎ አልተለወጠም። አዲስ ስሪት ሲገኝ Celerp ሊከፍተው ይችላል።",
   "shell.data_invalid_record": "Celerp ውሂብዎን ለመጨረሻ ጊዜ የከፈተውን ስሪት ማንበብ ስላልቻለ አልከፈተውም። ውሂብዎ አልተለወጠም።",
