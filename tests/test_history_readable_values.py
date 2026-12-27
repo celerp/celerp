@@ -107,7 +107,8 @@ async def test_created_stays_the_first_events_day_after_a_rebuild(client, sessio
     _h, _vault, _shop, item = await _setup(client)
     added = datetime(2026, 1, 13, 9, tzinfo=timezone.utc)
     company = await session.scalar(select(Projection.company_id).where(Projection.entity_id == item))
-    await lock_company(session, company)
     await session.execute(update(LedgerEntry).where(LedgerEntry.entity_id == item).values(ts=added))
+    await session.commit()
+    await lock_company(session, company)
     await ProjectionEngine.rebuild(session, company_id=company)
     assert await session.scalar(select(Projection.created_at).where(Projection.entity_id == item)) == added
