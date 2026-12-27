@@ -13817,7 +13817,7 @@ async def _return_offer(session: AsyncSession, company_id: str, note: dict) -> l
         unplaced.append((sku_of(got), rest))
     for sku, quantity in unplaced:
         settle(quantity, sorted((i for i, (li, _named) in enumerate(lines) if sku_of(li) == sku),
-                                key=lambda i: not lots[i] or sum(left[lot] for lot in lots[i]) >= due[i]))
+                                key=lambda i: not lots[i] or sum_quantities(left[lot] for lot in lots[i]) >= due[i]))
 
     offer: list[dict] = []
     for (li, named), line_lots, quantity in zip(lines, lots, due):

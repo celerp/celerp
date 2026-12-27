@@ -115,7 +115,7 @@ from ui.i18n import category_label, field_label, item_status_label, price_list_l
 from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_refusal, shown_net_weight, settings_units, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
-from celerp.services.money import money_text, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
+from celerp.services.money import money_net, money_text, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
 from celerp.schemas.numbers import FiniteFloat, WholeCount
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
                                           thumbnail_file_id)
@@ -1403,7 +1403,7 @@ async def query_items(
             if r.get("quantity") is not None:
                 r["quantity"] = to_float(to_decimal(r["quantity"]) - units)
             if r["id"] in relieved and (r.get("cost_total") is not None or r.get("cost_price") is not None):
-                r["cost_total"] = to_float(relieved[r["id"]] - booked)
+                r["cost_total"] = to_stored_float(money_net(relieved[r["id"]], booked))
 
     # category / inventory_type / location_id are schema fields a role may be denied, so
     # they filter over the visibility-stripped dicts: a denied role sees the key absent

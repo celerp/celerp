@@ -40,7 +40,6 @@ from celerp.services.peer_lines import UNRESTRICTED
 from ui.components.funds import ALL as FUND_ALL, DOCUMENT as FUND_DOCUMENT, FundView, document_meta as fund_document_meta, editor as fund_editor, line_cell as fund_line_cell, save_answer as fund_save_answer, set_all as fund_set_all, shows_funds
 from ui.components.pack_fields import add_pack_field_routes, pack_fields_card, pack_fields_state
 from ui.components.table import search_bar, search_results, EMPTY, pagination, per_page_value, server_pager, searchable_select, breadcrumbs, status_cards, empty_state_cta, period_all_time_link, period_empty_text, fmt_money, fmt_rate, format_value, currency_symbol, unwrap_address, col_resize_script, bank_account_options as _bank_account_options, display_cell, editable_cell, empty_mark, display_enum, display_unit, doc_href, doc_status_badge, doc_status_shown
-from celerp.services.auto_je import bill_line_charges
 from celerp.services.background import spawn_background
 from celerp.services.payments import STRIPE, refundable
 from celerp.services.record_quantities import TEMPLATE_DOC_TYPES
@@ -307,6 +306,7 @@ def _credited_charges(bill: dict) -> dict:
     it. Goods go back through Return items, so their lines are left out. The memo is taxed as the
     bill is and discounted by the charges' share of the bill's discount, as the bill booked it
     (bill_line_charges): a line below 0 is part of that discount, so it is no line of the memo."""
+    from celerp.services.auto_je import bill_line_charges
     from celerp_docs.doc_money import unrated_tax
     currency = own_currency(bill, "USD")
     lines, discounts, taxes = [], [], []

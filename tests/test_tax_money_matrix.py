@@ -361,6 +361,8 @@ READERS = {
         (_DOCS + "migration_sink.py", 'total - tax'), (_DOCS + "routes.py", 'bill_line_charges('),
         (_DOCS + "routes.py", 'get("tax"'), (_DOCS + "routes_share.py", 'get("tax"'),
         ("ui/routes/documents.py", 'get("tax"'), ("ui/routes/documents.py", 'total - discount + tax'),
+        # The charges a vendor credit memo starts from, at what the bill booked for them.
+        ("ui/routes/documents.py", 'bill_line_charges('),
         # A synced invoice's line, its price less the tax the other system states inside it: a line's
         # own figures, read before any document holds them.
         (_DOCS + "doc_service.py", 'total) - to_decimal(tax'),
