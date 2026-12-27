@@ -214,16 +214,19 @@ async def test_a_shop_erasure_waits_while_the_relay_cannot_say_which_store_is_li
 
 @pytest.mark.parametrize("session", ["expired", "none"])
 async def test_shop_redact_with_expired_session_keeps_connection(store_owner, real_engine, monkeypatch, session):
-    """A relay session the relay refuses (401), or none held, cannot say which store the
-    install is linked to now: the erasure waits, the connection stays and the company is not
-    told its link was removed."""
+    """A relay session the relay refuses (401), or no way to sign in at all (no session and
+    no installation credential), cannot say which store the install is linked to now: the
+    erasure waits, the connection stays and the company is not told its link was removed."""
     import httpx
     import respx
+
+    from celerp.config import settings
 
     await connected(store_owner.cid, "shopify", {"customers": "inbound"})
     monkeypatch.setattr("celerp.gateway.state.relay_http_url", lambda: "https://relay.test")
     if session == "none":
-        monkeypatch.setattr("celerp.gateway.state.get_session_token", lambda: None)
+        monkeypatch.setattr("celerp.gateway.state._session_token", "")
+        monkeypatch.setattr(settings, "gateway_token", "")
     with respx.mock:
         asked = respx.get("https://relay.test/tokens/shopify/access-token").mock(return_value=httpx.Response(401))
         assert await _deliver("shop/redact", {"shop_id": 42}) == []

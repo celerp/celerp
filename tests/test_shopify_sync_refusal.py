@@ -68,7 +68,7 @@ EXECUTION_TABLE = {
 @pytest.fixture
 def owned_shopify(monkeypatch):
     monkeypatch.setattr("celerp.gateway.state.relay_http_url", lambda: RELAY)
-    monkeypatch.setattr("celerp.gateway.state.relay_session_headers", lambda: {})
+    monkeypatch.setattr("celerp.gateway.state.relay_session_headers", lambda: {"X-Session-Token": "test-session-token"})
     monkeypatch.setattr("celerp.gateway.state.get_session_token", lambda: "session")
     monkeypatch.setattr("celerp.connectors.ownership.connector_owned_by_company", AsyncMock(return_value=True))
 

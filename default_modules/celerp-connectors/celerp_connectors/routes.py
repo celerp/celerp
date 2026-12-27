@@ -38,8 +38,13 @@ log = logging.getLogger(__name__)
 
 
 async def _require_session(request: Request) -> None:
-    """Refuse connector routes while this installation has no active Connect session."""
+    """Refuse connector routes while this installation has no active Connect session. A
+    Shopify connection is billed through Shopify, not Connect: its routes pass, and the
+    relay, asked with this installation's own sign-in, decides whether it syncs."""
+    from celerp.connectors.shopify import ShopifyConnector
     from celerp.session_gate import require_session_token
+    if request.path_params.get("connector_name") == ShopifyConnector.name:
+        return
     await require_session_token(request)
 
 

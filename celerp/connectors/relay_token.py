@@ -140,13 +140,13 @@ class RelayUnavailable(Exception):
 
 
 class RelaySignedOut(RelayUnavailable):
-    """This install cannot ask the relay now: it holds no relay session, or the relay refused
-    the one it holds (401). Not an answer that the connection is missing."""
+    """This install cannot ask the relay now: it holds no credential, or the relay refused
+    the one it signed in with (401). Not an answer that the connection is missing."""
 
 
 # Relay answers that the connection itself is missing or must be authorized again: final.
 # A 403 that says why is the relay holding the connection but refusing its sync
-# (store_sync_refusal). A 401 refuses the install's relay session (RelaySignedOut).
+# (store_sync_refusal). A 401 refuses the install's sign-in (RelaySignedOut).
 _NOT_CONNECTED = frozenset({400, 403, 404})
 
 
@@ -163,7 +163,7 @@ async def store_api_key(connector_name: str, consumer_key: str, consumer_secret:
     """Store a connector's API key on the relay, replacing the one it holds."""
     import httpx
 
-    from celerp.gateway.state import relay_http_url, relay_session_headers
+    from celerp.gateway.state import RelayProtocolError, relay_auth_headers, relay_http_url
 
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
@@ -171,8 +171,12 @@ async def store_api_key(connector_name: str, consumer_key: str, consumer_secret:
                 f"{relay_http_url()}/tokens/{connector_name}",
                 json={"consumer_key": consumer_key, "consumer_secret": consumer_secret,
                       "store_url": store_url or None},
-                headers=relay_session_headers(),
+                headers=await relay_auth_headers(client),
             )
+    except RelayProtocolError as exc:
+        raise RelayStoreError(0, str(exc)) from exc
+    except RuntimeError as exc:  # no credential, or the relay refused it
+        raise RelayStoreError(401, str(exc)) from exc
     except Exception as exc:
         raise RelayStoreError(0, str(exc)) from exc
     if r.status_code != 200:
@@ -185,17 +189,22 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
     serves the connector only to a newer Celerp; ConnectRequired when Connect has ended for a
     connector that pauses then; StoreSyncRefused when it holds the connection but refuses
     its sync, saying why, or a Shopify store whose token must be granted again from Shopify
-    Admin (409); RelaySignedOut when it refused the relay session; RelayUnavailable when it
+    Admin (409); RelaySignedOut when this installation cannot sign in (no credential, or the
+    relay refused it: relay_auth_headers); RelayUnavailable when it
     could not be reached or erred."""
     import httpx
 
     from celerp.connectors.registry import service_name
-    from celerp.gateway.state import relay_http_url, relay_session_headers
+    from celerp.gateway.state import RelayProtocolError, relay_auth_headers, relay_http_url
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as c:
             r = await c.get(f"{relay_http_url()}/tokens/{connector_name}/{endpoint}",
-                            headers=relay_session_headers())
+                            headers=await relay_auth_headers(c))
+    except RelayProtocolError as exc:
+        raise RelayUnavailable(str(exc)) from exc
+    except RuntimeError as exc:  # no credential, or the relay refused it
+        raise RelaySignedOut(f"relay refused this installation for {connector_name}") from exc
     except Exception as exc:
         log.warning("relay token fetch for %s failed: %s", connector_name, exc)
         raise RelayUnavailable(str(exc)) from exc
@@ -253,17 +262,13 @@ async def fetch_context(
 ) -> "ConnectorContext | None":
     """The store context the relay holds for this connection. None when it cannot run: a
     connection the company does not own, or a relay answer that the connection is missing or
-    must be authorized again. RelaySignedOut when no relay session is held or the relay
-    refused it, so whether the relay holds the connection is not known; RelayUnavailable when
+    must be authorized again. RelaySignedOut when this installation cannot sign in to the
+    relay, so whether the relay holds the connection is not known; RelayUnavailable when
     the relay could not be reached or answered with an error, so the work is retried rather
     than dropped."""
     from celerp.connectors.base import ConnectorContext
     from celerp.connectors.ownership import connector_owned_by_company
     from celerp.db import get_session_ctx
-    from celerp.gateway.state import get_session_token
-
-    if not get_session_token():
-        raise RelaySignedOut("no relay session")
 
     if ownership_session is None:
         async with get_session_ctx() as session:
