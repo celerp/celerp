@@ -83,8 +83,8 @@ from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
 from celerp.services.withholding_correction import FIX as WITHHOLDING_FIX
-from celerp.tax_regimes import (cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax, self_assessed,
-                                tax_entries, withheld_on_document)
+from celerp.tax_regimes import (cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax, rate_tax,
+                                self_assessed, tax_entries, withheld_on_document)
 from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
 from sqlalchemy import select as _select
 from ui.i18n import t
@@ -768,15 +768,38 @@ def _ledger_withheld(doc: dict, base_currency: str) -> _Dec:
     return to_decimal(to_base(to_stored_float(withheld), require_doc_rate(doc, base_currency), base_currency))
 
 
+def _amounts_before_tax(doc: dict, amounts: list[_Dec]) -> list[_Dec]:
+    """Each line's part of ``amounts`` before the header discount and without the tax its own
+    price holds: the amount itself on a document whose prices do not include tax. The line's tax
+    was worked out after the discount, so it is put back to what it is on the full price. A
+    document tax held in the prices is the same share of every line's net, so it stays in."""
+    subtotal = money_total(amounts)
+    discount = to_decimal(doc.get("discount_amount") or 0)
+    if not doc.get("prices_include_tax") or subtotal <= discount:
+        return amounts
+    from celerp_docs.doc_money import amounts_holding_line_tax, discounted_line_amounts, line_tax_definition
+    currency = doc.get("currency", "USD")
+    lines = doc.get("line_items") or []
+    bases = amounts_holding_line_tax(lines, discounted_line_amounts(lines, discount, currency), tax_entries(doc.get("doc_taxes")))
+
+    def own_tax(line: dict, base: _Dec) -> _Dec:
+        rate = line_tax_definition(line)[1]
+        return (rate_tax(base, rate, currency, True) if rate else
+                money_total(t.get("amount") or 0 for t in tax_entries(line.get("taxes")) if charged(t)))
+    return [round_money(amount - own_tax(line, base) * subtotal / (subtotal - discount), currency)
+            if isinstance(line, dict) else amount for line, amount, base in zip(lines, amounts, bases, strict=True)]
+
+
 def _line_allocations(doc: dict, base_currency: str, revenue) -> dict[str, dict]:
     """Each line's share of a sale's net (its total less tax), in the document's currency
     and in the books', keyed by the line's index as a string. The header discount and
-    shipping spread over the lines in proportion to their amounts (document_line_amount),
-    and allocate_pro_rata makes the shares sum to the net and to ``revenue`` exactly."""
+    shipping spread over the lines in proportion to their amounts (document_line_amount) without
+    the tax their prices hold (_amounts_before_tax), and allocate_pro_rata makes the shares sum
+    to the net and to ``revenue`` exactly."""
     currency = doc.get("currency", "USD")
     lines = doc.get("line_items") or []
-    weights = [max(document_line_amount(li, currency) or _Dec(0), _Dec(0)) if isinstance(li, dict) else _Dec(0)
-               for li in lines]
+    amounts = [(document_line_amount(li, currency) or _Dec(0)) if isinstance(li, dict) else _Dec(0) for li in lines]
+    weights = [max(amount, _Dec(0)) for amount in _amounts_before_tax(doc, amounts)]
     if not any(weights):
         weights = [_Dec(1), *[_Dec(0)] * (len(weights) - 1)]
     net = round_money(doc.get("total", 0), currency) - round_money(doc.get("tax", 0), currency)
@@ -3437,9 +3460,9 @@ def bill_line_base(doc: dict, base_currency: str) -> dict[int, _Dec]:
 
 def bill_line_charges(doc: dict, kept: Callable[[dict], bool] | None = None) -> list[tuple[_Dec, _Dec, _Dec]]:
     """Per document line, what a bill charged for it in the document's currency: the line's
-    amount, its share of the bill's discount and the tax on it. The discount is shared over
-    the lines in proportion to their amounts, as the bill's entry books it
-    (create_for_bill_conversion). Each line carries the tax computed on it, and tax the bill
+    amount without the tax its price holds (_amounts_before_tax), its share of the bill's
+    discount and the tax on it. The discount is shared over the lines in proportion to those
+    amounts, as the bill's entry books it (create_for_bill_conversion). Each line carries the tax computed on it, and tax the bill
     computed on its total is shared over the lines in proportion to what they cost after
     the discount. A line below 0 (a document allowance stated as its own line, in its VAT group)
     is part of the discount and keeps no tax: what its taxes take off goes to the lines charging
@@ -3448,7 +3471,7 @@ def bill_line_charges(doc: dict, kept: Callable[[dict], bool] | None = None) -> 
     cash_basis_charged: the part the bill booked as pending, _tax_by_target), shared the same way."""
     currency = doc.get("currency", "USD")
     items = doc.get("line_items") or []
-    amounts = [require_line_amount(li, currency) for li in items]
+    amounts = _amounts_before_tax(doc, [require_line_amount(li, currency) for li in items])
     gross = [max(amount, _Dec(0)) for amount in amounts]
     goods = money_total(gross)
     tax = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if items else _Dec(0)

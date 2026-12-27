@@ -43,9 +43,9 @@ async def _revenue(session, auth) -> dict[str, float]:
     return {code: -await _net(session, auth, code, prefix="je:") for code in ("4100", "4200", "4300", "4250")}
 
 
-async def _finalize_entry(session, auth, doc: str) -> dict:
+async def _finalize_entry(session, auth, doc: str, part: str = "fin") -> dict:
     session.expire_all()
-    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": f"je:auto:{doc}:fin"})
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": f"je:auto:{doc}:{part}"})
     assert row is not None and row.state.get("status") == "posted"
     return row.state
 
@@ -154,6 +154,30 @@ async def test_mixed_income_accounts_split_exact(client, session, auth):
         LedgerEntry.event_type == "acc.journal_entry.created"))).scalars().one()
     allocations = created.metadata_["line_allocations"]
     assert {a["line_id"]: a["account"] for a in allocations.values()} == dict(zip(line_ids, ("4200", "4300", "4100")))
+
+
+@pytest.mark.parametrize("fields, taxed, expected", [
+    # Prices holding their tax: 120 is 100 and 20% tax, 100 is zero-rated.
+    ({}, {"taxes": [{"code": "S20", "rate": 20}]}, 100.0),
+    ({}, {"tax_rate": 20}, 100.0),
+    # 10% off: 108 is 90 and 18 of tax, 90 is zero-rated.
+    ({"discount": 10, "discount_type": "percentage"}, {"taxes": [{"code": "S20", "rate": 20}]}, 90.0),
+])
+async def test_prices_holding_tax_split_by_each_lines_own_tax(client, session, auth, fields, taxed, expected):
+    a = await _item(client, auth, "Workshop", income_account="4200")
+    b = await _item(client, auth, "Room hire", income_account="4300")
+    lines = [_line(a, "Workshop", 120.0, **taxed), _line(b, "Room hire", 100.0)]
+    await _issued(client, auth, "invoice", lines, prices_include_tax=True, **fields)
+    assert await _revenue(session, auth) == {"4100": 0.0, "4200": expected, "4300": expected, "4250": 0.0}
+
+    for code in ("6120", "6130"):
+        await _account(client, auth, code, account_type="expense", parent=None)
+    bill = await _issued(client, auth, "bill", [{**line, "item_id": None, "account_code": code}
+                                                for line, code in zip(lines, ("6120", "6130"))],
+                         prices_include_tax=True, **fields)
+    entry = await _finalize_entry(session, auth, bill, "bill")
+    assert {e["account"]: e["debit"] for e in entry["entries"] if e["account"] in ("6120", "6130")} == {
+        "6120": expected, "6130": expected}
 
 
 async def test_credit_note_linked_line_reverses_posted_account(client, session, auth):
