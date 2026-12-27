@@ -4269,7 +4269,6 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-docs/celerp_docs/routes.py::settled_by_credit_only',
            'default_modules/celerp-docs/celerp_docs/routes.py::void_document',
            'ui/routes/docs_import.py::_status_refusal',
-           'ui/routes/documents.py::_doc_detail',
            "value ('set', ('str', 'paid'), ('str', 'partial'))"): _QUEUED,
     _group('celerp/services/physical_codes.py::PHYSICAL_CODE_FIELDS',
            'default_modules/celerp-inventory/celerp_inventory/services.py::<module>',

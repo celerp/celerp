@@ -85,3 +85,35 @@ def test_a_receive_field_refuses_less_than_its_unit_allows(page, ui_server, api)
         assert field.evaluate("e => e.checkValidity()") is False, bad
     field.fill("3")
     assert field.evaluate("e => e.checkValidity()") is True
+
+
+@pytest.mark.parametrize("doc_type", ["bill", "purchase_order"])
+def test_goods_are_received_and_returned_from_buttons_on_the_document(page, ui_server, api, doc_type):
+    """Receive Goods and Return Goods stand with the document's other buttons. Each picks the
+    lines it can act on and opens their quantities; once everything is received only Return
+    Goods is left, on a purchase order too."""
+    r = api.post("/docs", json={"doc_type": doc_type, "line_items": [
+        {"sku": f"RRB-{uuid.uuid4().hex[:6].upper()}", "name": "Goods", "quantity": 10, "unit_price": 5.0}]})
+    assert r.status_code in {200, 201}, r.text
+    doc_id = r.json()["id"]
+    assert api.post(f"/docs/{doc_id}/finalize").status_code == 200
+    answer_confirms(page)
+    page.goto(f"{ui_server}/docs/{doc_id}", wait_until="domcontentloaded")
+    receive, back = page.locator("button[data-line-action=li-fulfill]"), page.locator("button[data-line-action=li-revert]")
+    assert back.count() == 0, "nothing received, nothing to return"
+
+    receive.click()
+    assert page.locator("#li-bulk-fulfill-btn fieldset.receive-row:visible input.li-qty-input").input_value() == "10"
+    with page.expect_navigation():
+        page.click("#li-bulk-fulfill-btn button[type=submit]")
+    assert api.get(f"/docs/{doc_id}").json()["status"] == "received"
+    assert receive.count() == 0, "everything is received"
+
+    back.click()
+    field = page.locator("#li-bulk-revert-btn fieldset.receive-row:visible input.li-qty-input").first
+    assert field.input_value() == "10"
+    field.fill("3")
+    with page.expect_response(lambda r: r.url.endswith(f"/docs/{doc_id}/return-goods"), timeout=10000) as resp:
+        page.click("#li-bulk-revert-btn button[type=submit]")
+    assert resp.value.status == 204, resp.value.headers.get("hx-trigger")
+    assert api.get(f"/docs/{doc_id}").json()["status"] == "partial_returned"

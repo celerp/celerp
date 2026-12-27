@@ -602,6 +602,26 @@ def test_a_supplier_credit_note_keeps_the_tax_of_a_bill_taxed_as_a_whole(api_ser
         note = company.get(f"/docs/{r.headers['HX-Redirect'].rsplit('/', 1)[-1]}").json()
     assert note["doc_type"] == "debit_note"
     assert [tax["code"] for tax in note["doc_taxes"]] == ["VAT 7%"]
+    assert (float(note["tax"]), float(note["total"])) == (14.0, 214.0), "the bill's charge is filled in"
+
+
+def test_a_supplier_credit_note_is_filled_with_the_charges_of_its_bill_and_never_its_goods(api_server, ui_server, api):
+    """Goods go back through the bill's return, and a note holding them cannot be issued, so the
+    note takes the bill's charges, says so on its page and can be issued as it stands."""
+    with _demo_company(api_server, ui_server, api, "TH") as (company, ui, _, _items):
+        supplier = company.post("/crm/contacts", json={"name": "Supplier", "contact_type": "vendor"}).json()["id"]
+        bill = company.post("/docs", json={"doc_type": "bill", "status": "draft", "contact_id": supplier, "line_items": [
+            {"sku": "SCN-GOODS", "name": "Goods", "quantity": 2, "unit_price": 50.0},
+            {"description": "Courier fee", "quantity": 1, "unit_price": 25.0, "receive_as": "expense"}]}).json()["id"]
+        assert company.post(f"/docs/{bill}/finalize", json={}).status_code == 200
+        r = ui.post(f"/docs/{bill}/action/create-supplier-credit-note")
+        note_id = r.headers["HX-Redirect"].rsplit("/", 1)[-1]
+        note = company.get(f"/docs/{note_id}").json()
+        page = ui.get(f"/docs/{note_id}").text
+        issued = company.post(f"/docs/{note_id}/finalize", json={})
+    assert [(li["description"], float(note["total"])) for li in note["line_items"]] == [("Courier fee", 25.0)]
+    assert f'<p class="text-muted">{t("documents.tip_create_supplier_credit_note")}</p>' in page
+    assert issued.status_code == 200, issued.text
 
 
 @pytest.mark.parametrize(("doc_type", "action"), [("invoice", "create-credit-note"),

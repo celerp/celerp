@@ -294,6 +294,13 @@ _CARRIED_LINE_KEYS = ("source_line_id", "asset_id", "asset_returned")
 _NOT_CREDITED_LINE_KEYS = ("id", "line_total", "line_id", "origin", "fund_choice", "fund_id")
 
 
+def _credited_lines(lines: list[dict]) -> list[dict]:
+    """``lines`` of an issued document as the lines of a credit note for it, each naming the
+    line it credits."""
+    return [{**{k: v for k, v in li.items() if k not in _NOT_CREDITED_LINE_KEYS},
+             **({"source_line_id": li["line_id"]} if li.get("line_id") else {})} for li in lines]
+
+
 def _carried_inputs(li: dict) -> list:
     return [Input(type="hidden", value=_json.dumps(li[k]), data_carry=k)
             for k in _CARRIED_LINE_KEYS if li.get(k) not in (None, "", False)]
@@ -4019,11 +4026,7 @@ def setup_routes(app):
                 source = await api.get_doc(token, entity_id)
                 if (named := uncomputable_tax(source)) is not None:
                     return _action_error(unreadable_tax_refusal(named, source).detail)
-                line_items = [
-                    {**{k: v for k, v in li.items() if k not in _NOT_CREDITED_LINE_KEYS},
-                     **({"source_line_id": li["line_id"]} if li.get("line_id") else {})}
-                    for li in (source.get("line_items") or [])
-                ]
+                line_items = _credited_lines(source.get("line_items") or [])
                 cn_payload = {
                     "doc_type": "credit_note",
                     "original_doc_id": entity_id,
@@ -4039,8 +4042,8 @@ def setup_routes(app):
                 return _R("", status_code=204, headers={"HX-Redirect": f"/docs/{cn_id}"})
             elif action == "create-supplier-credit-note":
                 # A draft supplier credit note against this bill, for a price or charge the
-                # supplier gives back, taxed as the bill is taxed as a whole. Goods go back
-                # through Return items, so no lines are copied.
+                # supplier gives back, taxed as the bill is taxed as a whole. It takes the bill's
+                # charges; goods go back through Return items, so their lines are left out.
                 source = await api.get_doc(token, entity_id)
                 if (named := uncomputable_tax({"doc_taxes": source.get("doc_taxes")})) is not None:
                     return _action_error(unreadable_tax_refusal(named, source).detail)
@@ -4050,7 +4053,8 @@ def setup_routes(app):
                     "contact_id": source.get("contact_id"),
                     "currency": source.get("currency"),
                     "conversion_rate": source.get("conversion_rate"),
-                    "line_items": [],
+                    "line_items": _credited_lines(
+                        [li for li in source.get("line_items") or [] if line_receive_kind(li) != "stock"]),
                     "doc_taxes": source.get("doc_taxes") or [],
                 })
                 note_id = result.get("entity_id") or result.get("id", "")
@@ -7383,6 +7387,24 @@ def _receive_remaining(line: dict) -> float:
     return max(0.0, float(line.get("quantity") or 0) - float(line.get("quantity_received") or 0))
 
 
+def _returnable(line: dict) -> float:
+    return float(line.get("returnable_quantity") or 0)
+
+
+def _goods_buttons(line_items: list, receivable: bool) -> list:
+    """Receive Goods and Return Goods beside a purchase document's other buttons, each only
+    while a line has goods for it. A click picks those lines and opens the line toolbar's own
+    form for them (celerpLineAction), so there is one way goods come in and go back."""
+    return [
+        Button(t(label), type="button", cls="btn btn--secondary btn--sm", data_line_action=action,
+               onclick="celerpLineAction(this.dataset.lineAction)")
+        for label, action, shown in (
+            ("doc.receive_goods", "li-fulfill", receivable and any(_receive_remaining(li) > 1e-9 for li in line_items)),
+            ("documents.return_goods", "li-revert", any(_returnable(li) > 1e-9 for li in line_items)),
+        ) if shown
+    ]
+
+
 def _receive_rows(line_items: list, unit_map: dict) -> list:
     """Receive Goods rows: a line still awaiting goods offers what it awaits, in its purchase unit."""
     return _line_action_rows(
@@ -7481,7 +7503,7 @@ def _return_rows(line_items: list, unit_map: dict, item_meta_map: dict) -> list:
     from instead, and says what holds the rest."""
     return _line_action_rows(
         line_items,
-        lambda li: float(li.get("returnable_quantity") or 0),
+        _returnable,
         lambda li: li.get("unit") or "",
         t("documents.nothing_to_return"),
         unit_map,
@@ -8260,24 +8282,15 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
     action_btns_left = []
     action_btns_right = []
     action_btns_print = []
-    if doc_type == "invoice" and status in ("partial", "paid"):
+    if _is_vendor_doc and not is_draft and role_has_permission(_s, role, "fulfill_documents"):
+        action_btns_left += _goods_buttons(line_items, status in RECEIVABLE_STATUSES[doc_type])
+    _credit = {"invoice": ("create-credit-note", "btn.create_credit_note", "documents.tip_create_credit_note"),
+               "bill": ("create-supplier-credit-note", "btn.create_supplier_credit_note",
+                        "documents.tip_create_supplier_credit_note")}.get(doc_type)
+    if _credit and status not in ("draft", "void"):
         action_btns_left.append(
-            Button(t("btn.create_credit_note"),
-                hx_post=f"/docs/{entity_id}/action/create-credit-note",
-                hx_swap="none",
-                cls="btn btn--secondary btn--sm",
-                title=t("documents.tip_create_credit_note"),
-            )
-        )
-    if doc_type == "bill" and status not in ("draft", "void"):
-        action_btns_left.append(
-            Button(t("btn.create_supplier_credit_note"),
-                hx_post=f"/docs/{entity_id}/action/create-supplier-credit-note",
-                hx_swap="none",
-                cls="btn btn--secondary btn--sm",
-                title=t("documents.tip_create_supplier_credit_note"),
-            )
-        )
+            Button(t(_credit[1]), hx_post=f"/docs/{entity_id}/action/{_credit[0]}", hx_swap="none",
+                   cls="btn btn--secondary btn--sm", title=t(_credit[2])))
     if doc_type == "invoice" and status in ("sent", "final", "partial", "awaiting_payment"):
         pass  # Payment section is now a separate component rendered below
     if doc_type == "quotation" and status not in ("void", "converted"):
@@ -8807,6 +8820,9 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
                  and not (_customer_doc and is_cost_list_name(name) and name != _current_pl)]
     if pol["no_money"]:
         _pl_bar = ""  # No-money types carry no pricing.
+    elif doc_type == "debit_note" and is_draft:
+        # Said while the lines are filled in, not first when the note is issued.
+        _pl_bar = P(t("documents.tip_create_supplier_credit_note"), cls="text-muted")
     elif doc_type in SUPPLIER_DOC_TYPES:
         _pl_bar = ""  # Vendor docs use cost price, not price lists
     elif is_draft and _pl_names:
@@ -11561,7 +11577,7 @@ async function celerpCsvImport(input, entityId) {
             and bool(line_items)
             and (doc_type != "purchase_order" or (
                 role_has_permission(settings or {}, role, "fulfill_documents")
-                and any(_receive_remaining(line) > 1e-9 for line in line_items)
+                and any(_receive_remaining(line) > 1e-9 or _returnable(line) > 1e-9 for line in line_items)
             ))
         )
         _fin_show_fulfill = _fulfillable_status or _inbound_receivable
@@ -11815,6 +11831,20 @@ async function celerpCsvImport(input, entityId) {
     if(table) table.querySelectorAll('.li-return-qty').forEach(function(el){
       el.style.display=(action==='li-revert')?'':'none';
     });
+  };
+  // A document button for a line action: picks the lines that have something for it.
+  window.celerpLineAction=function(action){
+    var form=action==='li-revert'?revertBtn:fulfillBtn;
+    if(!form||!table||!sel) return;
+    table.querySelectorAll('.li-select').forEach(function(cb){
+      cb.checked=!!form.querySelector('fieldset.receive-row[data-line-index="'+cb.getAttribute('data-line-index')+'"] .li-qty-input');
+    });
+    _update();
+    sel.value=action;
+    window.liBulkActionSelected(action);
+    form.scrollIntoView({block:'center'});
+    var first=form.querySelector('fieldset.receive-row:enabled .li-qty-input');
+    if(first) first.focus();
   };
   window.liBulkLabelsConfirmed=function(){
     var ids=[], left=[];

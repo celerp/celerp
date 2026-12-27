@@ -1105,7 +1105,7 @@ async def _catalog_unit_price(session: AsyncSession, company_id, line: dict, pri
                 select(Projection).where(
                     Projection.company_id == company_id,
                     Projection.entity_type == "item",
-                    Projection.state["sku"].astext == line["sku"],
+                    Projection.state["sku"].as_string() == line["sku"],
                 )
             )
         ).scalars().first()
