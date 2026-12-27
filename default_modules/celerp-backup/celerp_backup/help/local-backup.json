@@ -6,7 +6,7 @@
   "routes": ["/settings/system-recovery", "/backup/export", "/backup/export/{backup_id}"],
   "permission": null,
   "order": 2,
-  "checked": "a70e8e96b2a8e76dc26c0183e435227fe7287976a22b30cdfbf4582ffdcfafcc",
+  "checked": "1232ffb1e38d6d0847f0ed501075604dac6a9acf0917186e9c5a948829eff074",
   "steps": [
     {
       "text": "Open {recovery} from the installation owner's account; its {local} section works with no Celerp Connect subscription.",
