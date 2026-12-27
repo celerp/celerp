@@ -82,7 +82,7 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
     An imported order takes its goods out of Celerp's stock (draw_shopify_order_stock): each
     line of a linked variant is bound to its stock (_bind_shopify_lines) and the invoice is
     marked ``shopify_stock_draw``. A line of an order placed before its variant's link read the
-    store's figures (the link's ``stock_read_at``) is not bound: those figures count it
+    store's figures (external_stock_read_at) is not bound: those figures count it
     already. Orders imported before stock was drawn never draw. An invoice voided here stays void,
     and one a person issued, settled or put back to draft stays as they left it: what the order
     changed since raises GovernedChange (_issued_invoice_change).
@@ -160,13 +160,13 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
     it Shopify restocked. A variant is resolved by its linked identity only, never by SKU: an
     unlinked or unknown variant's line stays a plain charge line, as does a line not bound
     before of an order placed (or with no time stated) before the link read the store's
-    figures (``stock_read_at``), which count it already."""
+    figures (external_stock_read_at), which count it already."""
     from datetime import datetime
 
-    from celerp.connectors.product_links import external_link_for_state
     from celerp.services.units import is_non_stock_line
     from celerp_inventory.projections import is_item_available
     from celerp_inventory.services import (
+        external_stock_read_at,
         load_catalog_family_rows,
         resolve_catalog_anchor_for_item,
         resolve_external_product,
@@ -192,15 +192,16 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
             session, cid, "shopify", str(li["product_id"]), str(li["variant_id"]) if li.get("variant_id") else None)
         if anchor is None:
             continue
-        read_at = external_link_for_state(anchor.state or {}, "shopify").get("stock_read_at")
+        linked = anchor
         anchor = await resolve_catalog_anchor_for_item(session, cid, anchor.entity_id)
         st = anchor.state or {}
         if is_non_stock_line(st.get("inventory_type"), st.get("sell_by")):
             continue
         prior = stored.get(li["id"]) or {}
-        if not prior.get("item_id") and read_at and (
-                placed is None or placed <= datetime.fromisoformat(read_at)):
-            continue
+        if not prior.get("item_id"):
+            read_at = await external_stock_read_at(session, linked, "shopify")
+            if placed is None or read_at is None or placed <= read_at:
+                continue
         if prior.get("item_id"):
             # The stock the line holds as the draw left it (a carved lot rebinds the line), which
             # a line holding stock never changes.

@@ -57,7 +57,8 @@ async def _linked_variant(session, *, on_hand: float, agreed: float | None = Non
 
 
 def _order(quantity: int = 2, **fields) -> dict:
-    return {"id": 6001, "name": "#2001", "financial_status": "paid", "currency": "USD",
+    """An order of the linked variant, placed after its link was made unless stated."""
+    return {"created_at": _at(datetime.now(timezone.utc), 3600), "id": 6001, "name": "#2001", "financial_status": "paid", "currency": "USD",
             "total_price": f"{10 * quantity}.00",
             "line_items": [{"id": LINE, "title": "Tee", "quantity": quantity, "price": "10.00",
                             "product_id": "701", "variant_id": "7011", "sku": "TEE-S"}],
@@ -266,6 +267,48 @@ async def test_incremental_new_product_with_open_order_counts_sale_once(db):
     assert await _held(db, cid) == 0
     assert await _sellable(db, cid, root) == 8
     later = {**_order(created_at=_at(read, 3600)), "id": 6002, "name": "#2002"}
+    later["line_items"] = [{**later["line_items"][0], "id": "gid://shopify/LineItem/62"}]
+    assert await _import(cid, later) == []
+    assert await _sellable(db, cid, root) == 6
+
+
+@pytest.mark.parametrize("identity", ["link", "legacy_key"])
+async def test_an_order_inside_the_stock_an_earlier_release_imported_is_not_drawn_again(db, identity):
+    """A release before orders drew stock imported a product holding the store's figure and
+    recorded no read time on its link, or kept the store's product in the item's key alone.
+    The ledger says when the link was made: an order placed before that is in the figure
+    already and draws nothing, one placed after it draws. Later changes to the item do not
+    move that moment."""
+    from celerp.connectors.product_links import external_link_for_state
+    from celerp.events.engine import emit_event
+    from celerp.models.ledger import LedgerEntry
+    from celerp.models.projections import Projection
+
+    cid, root = await seed_company(db, "ShopUpgrade"), "item:shopify:701:7011"
+    imported = datetime(2026, 3, 1, tzinfo=timezone.utc)
+    data = {"sku": "TEE-S", "name": "Tee", "sell_by": "piece", "quantity": 8.0,
+            "idempotency_key": "shopify:701:7011"}
+    if identity == "link":
+        data["external_links"] = {"shopify": {
+            "product_id": "701", "variant_id": "7011", "sync_enabled": True, "remote_deleted": False}}
+    created = await emit_event(
+        db, company_id=cid, entity_id=root, entity_type="item", event_type="item.created", data=data,
+        actor_id=None, location_id=None, source="connector", idempotency_key="old-import", metadata_={})
+    created.ts = imported
+    link = external_link_for_state((await db.get(
+        Projection, {"company_id": cid, "entity_id": root})).state, "shopify")
+    await emit_event(
+        db, company_id=cid, entity_id=root, entity_type="item", event_type="item.updated",
+        data={"fields_changed": {"external_links": {
+            "old": data.get("external_links"), "new": {"shopify": {**link, "field_note": "later"}}}}},
+        actor_id=None, location_id=None, source="connector", idempotency_key="old-touch", metadata_={})
+    await db.commit()
+    assert await db.scalar(select(LedgerEntry.ts).where(LedgerEntry.id == created.id)) == imported
+
+    assert await _import(cid, _order(created_at=_at(imported, -3600))) == []
+    assert await _held(db, cid) == 0
+    assert await _sellable(db, cid, root) == 8
+    later = {**_order(created_at=_at(imported, 3600)), "id": 6002, "name": "#2002"}
     later["line_items"] = [{**later["line_items"][0], "id": "gid://shopify/LineItem/62"}]
     assert await _import(cid, later) == []
     assert await _sellable(db, cid, root) == 6

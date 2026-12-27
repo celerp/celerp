@@ -48,8 +48,12 @@ ORDERS = {
 OUT = ("shipped", "part_shipped", "credited", "returned")
 
 
+# When the order was placed: after the products it sells were linked.
+PLACED = "2099-01-01T00:00:00Z"
+
+
 def _node(order: dict) -> dict:
-    node = _plain_node(order)
+    node = {**_plain_node(order), "createdAt": PLACED}
     for line, (line_id, product, sku) in zip(node["lineItems"]["nodes"], LINES):
         line.update({"id": line_id, "sku": sku, "variant": {
             "legacyResourceId": f"{product}1", "product": {"legacyResourceId": product}}})

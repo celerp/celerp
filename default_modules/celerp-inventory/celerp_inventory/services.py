@@ -1382,6 +1382,29 @@ async def resolve_external_product(
     return None
 
 
+async def external_stock_read_at(session: AsyncSession, row: Projection, platform: str) -> datetime | None:
+    """When the store's stock figure that ``row``'s link to its ``platform`` product started from
+    was read. A link made before that moment was recorded on it (``stock_read_at``) takes the
+    time of the first ledger event that states the link: the store's figure was read then."""
+    from celerp.connectors.product_links import external_link_for_state
+
+    link = external_link_for_state(row.state or {}, platform)
+    if link.get("stock_read_at"):
+        return datetime.fromisoformat(link["stock_read_at"])
+    product_id, variation_id = external_identity_key(platform, link)
+    events = await session.execute(
+        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.ts)
+        .where(LedgerEntry.company_id == row.company_id, LedgerEntry.entity_id == row.entity_id,
+               LedgerEntry.event_type.in_(("item.created", "item.updated")))
+        .order_by(LedgerEntry.id))
+    for event_type, data, ts in events:
+        stated = data if event_type == "item.created" else {
+            key: change.get("new") for key, change in (data.get("fields_changed") or {}).items()}
+        if _same_external_identity(platform, external_link_for_state(stated, platform), product_id, variation_id):
+            return ts
+    return None
+
+
 def _connector_event_idem(prefix: str, payload: dict) -> str:
     content = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
     return f"{prefix}:{hashlib.sha1(content.encode()).hexdigest()[:16]}"
