@@ -43367,5 +43367,6 @@
     "tests/test_browser/test_scan_fills_starter_row.py::test_purchase_order_columns_show_their_content[chromium]": 0.808060760027729,
     "tests/test_browser/test_vendor_credit_issue.py::test_browser_issue_vendor_credit_preserves_expense_and_account[chromium]": 1.3973503611050546,
     "tests/test_import_lot_order.py::test_a_credit_note_offers_the_last_recorded_lot_first": 1.2127935719909146,
-    "tests/test_import_lot_order.py::test_a_return_with_no_sale_takes_the_cost_of_the_last_recorded_lot": 0.25671775883529335
+    "tests/test_import_lot_order.py::test_a_return_with_no_sale_takes_the_cost_of_the_last_recorded_lot": 0.25671775883529335,
+    "tests/test_import_lot_order.py::test_units_past_what_a_lot_sold_count_against_the_last_recorded_lot": 0.5
 }
