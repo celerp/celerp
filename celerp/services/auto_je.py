@@ -32,6 +32,7 @@ from celerp.accounting_roles import (
     refusal,
     refused,
 )
+from celerp.db import among
 from celerp.events.engine import emit_event
 from celerp.events.schemas import FEE_ASKERS
 from celerp.json_text import dump_json
@@ -89,7 +90,7 @@ from celerp.services.units import is_non_stock_line, line_receive_kind
 from celerp.services.withholding_correction import FIX as WITHHOLDING_FIX
 from celerp.tax_regimes import (NOTE_TYPES, cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax,
                                 self_assessed, tax_entries, withheld_on_document)
-from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
+from sqlalchemy import String, func, or_
 from sqlalchemy import select as _select
 from ui.i18n import t
 from celerp.services.company_settings import SYSTEM
@@ -5394,7 +5395,8 @@ def _finalize_entry_doc(je_id):
     no other ``:fin``, so this is the doc _finalize_doc finds; matching it to the docs
     asked about reads only their entries, however many the company has posted."""
     start = len("je:auto:") + 1
-    return func.substr(je_id, start, func.length(je_id) - func.strpos(func.reverse(je_id), "nif:") - (start + 2))
+    return func.substr(je_id, start, func.length(je_id) - func.strpos(func.reverse(je_id), "nif:") - (start + 2),
+                       type_=String)
 
 
 async def _created_metadata(session, company_id, je_ids) -> dict[str, tuple[int, dict]]:
@@ -5407,7 +5409,7 @@ async def _created_metadata(session, company_id, je_ids) -> dict[str, tuple[int,
         _select(LedgerEntry.id, LedgerEntry.entity_id, LedgerEntry.metadata_).where(
             LedgerEntry.company_id == company_id,
             LedgerEntry.event_type == "acc.journal_entry.created",
-            LedgerEntry.entity_id.in_(sorted(je_ids)),
+            among(LedgerEntry.entity_id, sorted(je_ids)),
         ).order_by(LedgerEntry.id)
     )).all()
     return {je_id: (seq, metadata_ or {}) for seq, je_id, metadata_ in rows}
@@ -5441,8 +5443,7 @@ async def _recognitions(session, company_id, doc_ids, legacy: dict[str, dict] | 
         query = query.where(Projection.entity_id.startswith(f"je:auto:{next(iter(docs))}:", autoescape=True))
     else:
         query = query.where(Projection.entity_id.like("je:auto:%:fin%"),
-                            _finalize_entry_doc(Projection.entity_id) == any_(
-                                bindparam("recognition_docs", sorted(docs), type_=ARRAY(String))))
+                            among(_finalize_entry_doc(Projection.entity_id), sorted(docs)))
     live: dict[str, tuple[str, datetime | None]] = {}
     for je_id, created_at, status in (await session.execute(query)).all():
         doc_id = _finalize_doc(je_id, docs) if status == "posted" else None
@@ -5835,7 +5836,7 @@ async def _load_rows(session, company_id, entity_ids) -> dict[str, Projection]:
     if not entity_ids:
         return {}
     rows = (await session.execute(_select(Projection).where(
-        Projection.company_id == company_id, Projection.entity_id.in_(sorted(entity_ids))))).scalars().all()
+        Projection.company_id == company_id, among(Projection.entity_id, sorted(entity_ids))))).scalars().all()
     return {r.entity_id: r for r in rows}
 
 
@@ -5851,13 +5852,13 @@ async def _shipments(session, company_id, doc_ids) -> _Shipments:
             LedgerEntry.company_id == company_id,
             LedgerEntry.entity_type == "item",
             LedgerEntry.event_type.in_(SHIPMENT_EVENTS),
-            LedgerEntry.data["source_doc_id"].as_string().in_(sorted(doc_ids)),
+            among(LedgerEntry.data["source_doc_id"].as_string(), sorted(doc_ids)),
         ).order_by(LedgerEntry.id)
     )).all()
     reverted = dict((await session.execute(
         _select(LedgerEntry.entity_id, func.max(LedgerEntry.id)).where(
             LedgerEntry.company_id == company_id,
-            LedgerEntry.entity_id.in_(sorted(doc_ids)),
+            among(LedgerEntry.entity_id, sorted(doc_ids)),
             LedgerEntry.event_type == "doc.reverted_to_draft",
         ).group_by(LedgerEntry.entity_id)
     )).all())
@@ -5917,7 +5918,7 @@ async def credited_quantities(session, company_id, doc_ids) -> dict[str, dict[in
     notes = (await session.execute(_select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "doc",
         Projection.state["doc_type"].as_string() == "credit_note",
-        Projection.state["original_doc_id"].as_string().in_(ids)))).scalars().all()
+        among(Projection.state["original_doc_id"].as_string(), ids)))).scalars().all()
     notes = [n for n in notes if (n.state or {}).get("status") not in ("draft", "void")]
     invoices = await _load_rows(session, company_id, {n.state["original_doc_id"] for n in notes})
     out: dict[str, dict[int, float]] = {}
@@ -6559,7 +6560,7 @@ async def _cost_moves(session, company_id, *, from_jes: set[str] | None = None,
         LedgerEntry.entity_id.like(_COST_MOVE_IDS),
     )
     if from_jes is not None:
-        query = query.where(LedgerEntry.metadata_["from_je"].as_string().in_(sorted(from_jes)))
+        query = query.where(among(LedgerEntry.metadata_["from_je"].as_string(), sorted(from_jes)))
     if doc_id is not None:
         query = query.where(or_(LedgerEntry.metadata_["doc_id"].as_string() == doc_id,
                                 LedgerEntry.metadata_["from_doc_id"].as_string() == doc_id))

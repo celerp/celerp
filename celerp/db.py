@@ -6,7 +6,7 @@ import re
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 
-from sqlalchemy import event
+from sqlalchemy import ARRAY, any_, bindparam, event
 from sqlalchemy import text as _sql_text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
@@ -58,6 +58,14 @@ async def migration_key_async(conn):
     finally:
         _MIGRATION_KEY_HELD.reset(token)
         await conn.execute(_sql_text("SELECT pg_advisory_unlock(:k)"), {"k": _MIGRATION_LOCK_KEY})
+
+
+def among(column, values):
+    """``column`` is one of ``values``, sent as one array: the database driver refuses a
+    query carrying more than 32,767 values, which a list of a large company's records can
+    exceed."""
+    return column == any_(bindparam(None, list(values), type_=ARRAY(column.type), unique=True))
+
 
 # Set on the session while a change that must commit whole runs (one_unit), and when
 # a full rollback inside it threw away the work done before.

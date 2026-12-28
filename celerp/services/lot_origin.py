@@ -68,6 +68,7 @@ from celerp.accounting_roles import (
     no_account_chosen,
     refusal,
 )
+from celerp.db import among
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.projections.engine import Transition
@@ -279,7 +280,7 @@ async def evidence_entries(session: AsyncSession, company_id, settings: dict,
         return entries
     paid = set((await session.execute(select(LedgerEntry.entity_id).where(
         LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
-        LedgerEntry.entity_id.in_(ids),
+        among(LedgerEntry.entity_id, ids),
         LedgerEntry.metadata_["trigger"].as_string().startswith(PAYMENT_TRIGGER)))).scalars())
     return [(je, e) for je, e in entries if je not in paid]
 
@@ -639,7 +640,7 @@ async def _recorded(session: AsyncSession, company_id, item_ids: list[str]) -> s
         return set()
     return set((await session.execute(select(LedgerEntry.entity_id).where(
         LedgerEntry.company_id == company_id,
-        LedgerEntry.idempotency_key.in_([_record_key(i) for i in item_ids])))).scalars())
+        among(LedgerEntry.idempotency_key, [_record_key(i) for i in item_ids])))).scalars())
 
 
 async def _recorded_accounts(session: AsyncSession, company_id, item_ids: list[str], *,
@@ -651,7 +652,7 @@ async def _recorded_accounts(session: AsyncSession, company_id, item_ids: list[s
     by = LedgerEntry.metadata_["placement"].as_string()
     return dict((await session.execute(select(LedgerEntry.entity_id, LedgerEntry.data[LOT_ACCOUNT_FIELD].as_string()).where(
         LedgerEntry.company_id == company_id, LedgerEntry.event_type == RECORDED,
-        LedgerEntry.entity_id.in_(item_ids), by.is_not(None) if placement else by.is_(None)))).all())
+        among(LedgerEntry.entity_id, item_ids), by.is_not(None) if placement else by.is_(None)))).all())
 
 
 async def placed_automatically(session: AsyncSession, company_id, item_ids: list[str]) -> dict[str, str]:
