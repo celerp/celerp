@@ -343,36 +343,70 @@ def _tax_ids_section(contact: dict, settings: dict, *, read_only: bool = False, 
     )
 
 
-async def _invoice_totals(token: str, contact_id: str, company: dict) -> dict[str, float | None]:
-    """The contact's invoice money cards, from the document summary the invoice list's cards use,
-    so each card shows the figure of the list card it opens, over the same invoices (issued, not
-    draft or void) in the company currency: ``invoiced`` (All issued) and ``paid`` (every payment
-    on those invoices, part payments included) over this fiscal year to date, ``outstanding``
-    (Awaiting payment) what the invoices awaiting payment still owe. Each is None when the summary could not be
-    read; an ended session (401) is raised, so the page goes to sign-in. ``open_credit`` is what the contact's open credit notes still have to apply or refund,
-    shown under Outstanding: the aging report nets it, the awaiting-payment list does not."""
+# The two sides of a contact: the document type that states what is owed on it, the credit note
+# that lowers that, the other document types that put a contact on it, and its card labels.
+_MONEY_SIDES = {
+    "customer": {"doc_type": "invoice", "credit": "credit_note", "goods": "memo", "issued": "contacts.total_invoiced",
+                 "paid": "contacts.total_paid", "outstanding": "th.outstanding", "days": "contacts.avg_days_to_pay"},
+    "vendor": {"doc_type": "bill", "credit": "debit_note", "goods": "consignment_in", "issued": "contacts.total_billed",
+               "paid": "contacts.paid_to_vendor", "outstanding": "contacts.owed_to_vendor",
+               "days": "contacts.avg_days_to_pay_vendor"},
+}
+
+
+def _money_sides(contact: dict, docs: list[dict]) -> list[str]:
+    """The sides of _MONEY_SIDES a contact's cards show: its type's, and any it has documents on."""
+    kind = contact.get("contact_type") or "customer"
+    held = {d.get("doc_type") for d in docs}
+    return [side for side, s in _MONEY_SIDES.items() if kind in (side, "both") or held & {s["doc_type"], s["goods"]}]
+
+
+async def _side_totals(token: str, contact_id: str, company: dict, side: str) -> dict[str, float | None]:
+    """The money cards of one side of a contact (``_MONEY_SIDES``), from the document summary the
+    invoice and bill lists' cards use, so each card shows the figure of the list card it opens, over
+    the same documents (issued, not draft or void) in the company currency: ``issued`` (All issued)
+    and ``paid`` (every payment on them, part payments included) over this fiscal year to date,
+    ``outstanding`` (Awaiting payment) what those awaiting payment still owe. Each is None when the
+    summary could not be read; an ended session (401) is raised, so the page goes to sign-in.
+    ``open_credit`` is what the side's open credit notes still have to apply or refund, shown under
+    ``outstanding``: the aging report nets it, the awaiting-payment list does not."""
     date_from, date_to = _resolve_preset("this_fy", company)
-    scope = {"doc_type": "invoice", "contact_id": contact_id}
+    scope = {"doc_type": _MONEY_SIDES[side]["doc_type"], "contact_id": contact_id}
     try:
         ytd, open_, credit = await _asyncio.gather(
             api.get_doc_summary(token, scope | date_params(date_from, date_to)),
             api.get_doc_summary(token, scope),
-            api.get_doc_summary(token, scope | {"doc_type": "credit_note"}),
+            api.get_doc_summary(token, scope | {"doc_type": _MONEY_SIDES[side]["credit"]}),
         )
     except APIError as e:
         if e.status == 401:
             raise
-        return {"invoiced": None, "paid": None, "outstanding": None, "open_credit": None}
-    return {"invoiced": ytd.get("all_issued_total"), "paid": ytd.get("ar_paid"),
+        return dict.fromkeys(("issued", "paid", "outstanding", "open_credit"))
+    return {"issued": ytd.get("all_issued_total"), "paid": ytd.get("issued_paid_total"),
             "outstanding": open_.get("awaiting_payment_total"), "open_credit": credit.get("open_credit_total")}
 
 
-def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: dict | None = None,
-                       consigned_total: float | None = None, on_memo_total: float | None = None) -> FT:
-    """Render the financial summary cards for a contact.
+def _avg_days_to_pay(docs: list[dict], doc_type: str) -> str:
+    """The average days (all-time, not just YTD) from issue to the last active payment of each paid
+    document of ``doc_type``."""
+    days = []
+    for d in docs:
+        paid_on, issued_on = settled_on(d), doc_value(d, "issue_date")
+        if d.get("doc_type") == doc_type and d.get("status") == "paid" and paid_on and issued_on:
+            try:
+                days.append((date.fromisoformat(paid_on) - date.fromisoformat(str(issued_on)[:10])).days)
+            except (ValueError, TypeError):
+                pass
+    return f"{sum(days) // len(days)}d" if days else EMPTY
 
-    invoice_totals holds the Total invoiced, Total paid and Outstanding figures
-    (``_invoice_totals``); a missing figure shows as EMPTY, never as 0.00.
+
+def _financial_summary(contact: dict, docs: list[dict], contact_id: str = "", side_totals: dict | None = None,
+                       consigned_total: float | None = None, on_memo_total: float | None = None) -> FT:
+    """Render the financial summary cards for a contact: what a customer owes the company, what
+    the company owes a vendor, or both (``_money_sides``).
+
+    side_totals holds each side's figures (``_side_totals``); a missing figure shows as EMPTY,
+    never as 0.00.
     consigned_total / on_memo_total are the live value of goods currently held on
     consignment from this supplier (at cost) and currently out on memo to this customer
     (at the price they were quoted). Both come from the contact-scoped holdings filter,
@@ -380,36 +414,6 @@ def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: d
     figure was unavailable (e.g. the caller could not reach the API, or costs are
     hidden from this role), and the card falls back to the document-derived total.
     """
-    totals = invoice_totals or {}
-
-    def _money(key: str) -> str:
-        value = totals.get(key)
-        return fmt_money(value, None) if value is not None else EMPTY
-
-    invoices = [d for d in docs if d.get("doc_type") == "invoice"]
-
-    # Avg days to pay (all-time, not just YTD): from issue to the last active payment of each
-    # paid invoice.
-    days = []
-    for d in invoices:
-        paid_on, issued_on = settled_on(d), doc_value(d, "issue_date")
-        if d.get("status") == "paid" and paid_on and issued_on:
-            try:
-                days.append((date.fromisoformat(paid_on) - date.fromisoformat(str(issued_on)[:10])).days)
-            except (ValueError, TypeError):
-                pass
-    avg_dtp = f"{sum(days) // len(days)}d" if days else EMPTY
-
-    # Consignment: value of goods still held from this supplier. Prefer the live holdings
-    # figure (the value of the items the card links to); fall back to the document totals
-    # when it is unavailable, which reads as the original consigned value.
-    if consigned_total is None:
-        consignment_docs = [d for d in docs if d.get("doc_type") == "consignment_in"]
-        total_consigned = money_total(
-            d.get("total") for d in consignment_docs if d.get("status") not in ("void", "converted"))
-    else:
-        total_consigned = consigned_total
-
     def _card(label: str, value: str, sub_label: str = "", href: str = "") -> FT:
         label_el = Div(
             Span(label),
@@ -421,30 +425,49 @@ def _financial_summary(docs: list[dict], contact_id: str = "", invoice_totals: d
             return A(*content, href=safe_url(href), cls="financial-card financial-card--link")
         return Div(*content, cls="financial-card")
 
-    ytd_filter = "&preset=this_fy"
     contact_filter = f"&contact_id={contact_id}" if contact_id else ""
 
-    return Div(
-        _card(t("contacts.total_invoiced"), _money("invoiced"), sub_label=t("contacts.year_to_date"),
-              href=f"/docs?type=invoice{contact_filter}{ytd_filter}" if contact_id else ""),
-        _card(t("contacts.total_paid"), _money("paid"), sub_label=t("contacts.paid_year_to_date"),
-              href=f"/docs?type=invoice&all_issued=1{contact_filter}{ytd_filter}" if contact_id else ""),
-        _card(t("th.outstanding"), _money("outstanding"),
-              sub_label=t("contacts.open_credit", amount=_money("open_credit")) if to_decimal(totals.get("open_credit")) else "",
-              href=(f"/docs?type=invoice&awaiting_only=1{contact_filter}&preset=all"
-                    if contact_id else "")),
-        _card(t("contacts.avg_days_to_pay"), avg_dtp),
+    def _owed_cards(side: str) -> list[FT]:
+        labels, totals = _MONEY_SIDES[side], (side_totals or {}).get(side) or {}
+        base = f"/docs?type={labels['doc_type']}"
+
+        def _money(key: str) -> str:
+            value = totals.get(key)
+            return fmt_money(value, None) if value is not None else EMPTY
+
+        return [
+            _card(t(labels["issued"]), _money("issued"), sub_label=t("contacts.year_to_date"),
+                  href=f"{base}{contact_filter}&preset=this_fy" if contact_id else ""),
+            _card(t(labels["paid"]), _money("paid"), sub_label=t("contacts.paid_year_to_date"),
+                  href=f"{base}&all_issued=1{contact_filter}&preset=this_fy" if contact_id else ""),
+            _card(t(labels["outstanding"]), _money("outstanding"),
+                  sub_label=t("contacts.open_credit", amount=_money("open_credit")) if to_decimal(totals.get("open_credit")) else "",
+                  href=f"{base}&awaiting_only=1{contact_filter}&preset=all" if contact_id else ""),
+            _card(t(labels["days"]), _avg_days_to_pay(docs, labels["doc_type"])),
+        ]
+
+    rows: list[list[FT]] = []  # one row of cards per side
+    sides = _money_sides(contact, docs)
+    if "customer" in sides:
         # An unavailable figure shows as EMPTY rather than 0.00, which would wrongly read
         # as "this customer is holding nothing of ours".
-        _card(t("inventory.status_on_memo"), fmt_money(on_memo_total, None) if on_memo_total is not None else EMPTY,
-              sub_label=t("contacts.out_to_customer"),
-              href=f"/inventory?on_memo_to={contact_id}" if (contact_id and on_memo_total is not None) else ""),
-        _card(t("contacts.consignment"), fmt_money(total_consigned, None),
-              sub_label=t("contacts.held_from_supplier") if consigned_total is not None else "",
-              href=(f"/inventory?consigned_from={contact_id}" if (contact_id and consigned_total is not None)
-                    else (f"/docs?type=consignment_in{contact_filter}" if contact_id else ""))),
-        cls="financial-cards",
-    )
+        rows.append([*_owed_cards("customer"), _card(
+            t("inventory.status_on_memo"), fmt_money(on_memo_total, None) if on_memo_total is not None else EMPTY,
+            sub_label=t("contacts.out_to_customer"),
+            href=f"/inventory?on_memo_to={contact_id}" if (contact_id and on_memo_total is not None) else "")])
+    if "vendor" in sides:
+        # Consignment: value of goods still held from this supplier. Prefer the live holdings
+        # figure (the value of the items the card links to); fall back to the document totals
+        # when it is unavailable, which reads as the original consigned value.
+        live = consigned_total is not None
+        consigned = consigned_total if live else money_total(
+            d.get("total") for d in docs
+            if d.get("doc_type") == "consignment_in" and d.get("status") not in ("void", "converted"))
+        href = f"/inventory?consigned_from={contact_id}" if live else f"/docs?type=consignment_in{contact_filter}"
+        rows.append([*_owed_cards("vendor"), _card(
+            t("contacts.consignment"), fmt_money(consigned, None),
+            sub_label=t("contacts.held_from_supplier") if live else "", href=href if contact_id else "")])
+    return Div(*(Div(*row, cls="financial-cards") for row in rows))
 
 
 def _address_card(cid: str, addr: dict, names: dict[str, str], *, read_only: bool = False) -> FT:
@@ -791,7 +814,7 @@ def _contacts_content(
     else:
         table_content = data_table(
             schema,
-            [{**c, "_row_read_only": True} if c.get("is_self") else c for c in contacts],
+            contacts,
             entity_type=f"{contact_type}s",
             layout=layout,
             sort_key=sort,
@@ -808,12 +831,7 @@ def _contacts_content(
             edit_url_tpl="/contacts/{id}/field/{field}/edit",
         )
 
-    own = next((c for c in contacts if c.get("is_self")), None)
-    own_note = P(t("contacts.own_record_note", name=own.get("name") or EMPTY), " ",
-                 A(t("settings.company_details"), href=f"/contacts/{own.get('id') or own.get('entity_id')}"), ".",
-                 cls="form-hint") if own else ""
     return Div(
-        own_note,
         table_content,
         pagination(page, total, per_page, base_url,
                    f"type={contact_type}&q={_quote_plus(q)}&sort={sort}&dir={sort_dir}".strip("&")),
@@ -952,7 +970,7 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
                          title: str | None = None,
                          consigned_total: float | None = None,
                          on_memo_total: float | None = None,
-                         invoice_totals: dict | None = None,
+                         side_totals: dict | None = None,
                          docs_error: FT | None = None, read_only: bool = False) -> FT:
     """Shared assembly for the contact detail page. The Company Details page reuses this verbatim with
     show_financials=False / show_delete=False / show_contact_addresses=False (the company is its own
@@ -1017,7 +1035,7 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
         page_header(Span(page_title, id="contact-name-title")),
         action_bar,
         delete_btn,
-        *([_financial_summary(docs, contact_id=cid, invoice_totals=invoice_totals,
+        *([_financial_summary(contact, docs, contact_id=cid, side_totals=side_totals,
                               consigned_total=consigned_total, on_memo_total=on_memo_total)]
           if show_financials and docs_on and docs_error is None else []),
         Div(
@@ -1092,7 +1110,8 @@ def setup_routes(app):
         sort_dir = request.query_params.get("dir", "desc")
         per_page = per_page_value(request.query_params.get("per_page"), _PER_PAGE)
 
-        params = {"limit": per_page, "offset": (page - 1) * per_page, "contact_type": contact_type}
+        params = {"limit": per_page, "offset": (page - 1) * per_page, "contact_type": contact_type,
+                  "exclude_self": True}
         if q:
             params["q"] = q
         try:
@@ -1203,7 +1222,8 @@ def setup_routes(app):
         sort_dir = request.query_params.get("dir", "desc")
         per_page = per_page_value(request.query_params.get("per_page"), _PER_PAGE)
 
-        params = {"limit": per_page, "offset": (page - 1) * per_page, "contact_type": contact_type}
+        params = {"limit": per_page, "offset": (page - 1) * per_page, "contact_type": contact_type,
+                  "exclude_self": True}
         if q:
             params["q"] = q
         try:
@@ -1341,16 +1361,18 @@ def setup_routes(app):
 
         # The money cards show only while the company can open Documents and its documents
         # loaded; otherwise nothing behind them is read.
-        on_memo_total = consigned_total = invoice_totals = None
+        on_memo_total = consigned_total = side_totals = None
         if docs_error is None and can_open(company, "celerp-docs"):
-            on_memo_total, consigned_total, invoice_totals = await _asyncio.gather(
+            sides = _money_sides(contact, docs)
+            on_memo_total, consigned_total, *totals = await _asyncio.gather(
                 _holdings_total("on_memo_to"), _holdings_total("consigned_from"),
-                _invoice_totals(token, contact_id, company),
+                *(_side_totals(token, contact_id, company, side) for side in sides),
             )
+            side_totals = dict(zip(sides, totals))
 
         return await build_contact_detail(contact, docs, vocab, company, request, contact_id=contact_id,
                                           on_memo_total=on_memo_total, consigned_total=consigned_total,
-                                          invoice_totals=invoice_totals, docs_error=docs_error,
+                                          side_totals=side_totals, docs_error=docs_error,
                                           show_financials=not own, show_delete=not own, read_only=own,
                                           extra_sections=[P(t("contacts.own_contact_read_only"),
                                                             cls="form-hint own-contact-note")] if own else None)

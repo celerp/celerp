@@ -55,10 +55,12 @@ def _matches(q: str):
     return sa.or_(*(like(_text(f)) for f in ("name", "email", "phone", "company_name")), tags)
 
 
-def _contact_filter(company_id, q: str, include_deleted: bool, contact_type: str | None) -> list:
+def _contact_filter(company_id, q: str, include_deleted: bool, contact_type: str | None, exclude_self: bool) -> list:
     where = [Projection.company_id == company_id, Projection.entity_type == "contact"]
     if not include_deleted:
         where.append(_not_deleted())
+    if exclude_self:
+        where.append(_text("is_self") != "true")
     if q:
         where.append(_matches(q))
     if contact_type and contact_type in CONTACT_TYPE_FILTER:
@@ -75,6 +77,7 @@ async def search_contacts(
     *,
     include_deleted: bool = False,
     contact_type: str | None = None,
+    exclude_self: bool = False,
     limit: int | None = None,
     offset: int = 0,
 ) -> list[dict]:
@@ -85,7 +88,7 @@ async def search_contacts(
     """
     stmt = (
         select(Projection.entity_id, Projection.state)
-        .where(*_contact_filter(company_id, q, include_deleted, contact_type))
+        .where(*_contact_filter(company_id, q, include_deleted, contact_type, exclude_self))
         .order_by(sa.collate(sa.func.lower(_text("name")), "C"), sa.collate(Projection.entity_id, "C"))
         .offset(max(offset, 0))
     )
@@ -102,10 +105,11 @@ async def count_contacts(
     *,
     include_deleted: bool = False,
     contact_type: str | None = None,
+    exclude_self: bool = False,
 ) -> int:
     """How many contacts search_contacts matches without a limit."""
     stmt = select(sa.func.count()).select_from(Projection).where(
-        *_contact_filter(company_id, q, include_deleted, contact_type))
+        *_contact_filter(company_id, q, include_deleted, contact_type, exclude_self))
     return (await session.execute(stmt)).scalar_one()
 
 

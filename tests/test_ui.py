@@ -22657,13 +22657,9 @@ class TestOwnContactNavigation:
         return stack
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("listing", ["/contacts/customers", "/contacts/vendors"])
-    async def test_an_operator_reads_the_company_contact_from_either_list(self, ui_client, listing):
+    async def test_an_operator_reads_the_company_contact(self, ui_client):
         ui_client.cookies.update(_authed(role="operator"))
         with self._patches():
-            page = await ui_client.get(listing)
-            assert page.status_code == 200, page.text
-            assert 'href="/contacts/contact:self"' in page.text and 'href="/finance/company-details"' not in page.text
             r = await ui_client.get("/contacts/contact:self", follow_redirects=False)
         assert r.status_code == 200, r.headers
         assert html.escape(t("contacts.own_contact_read_only"), quote=False) in r.text

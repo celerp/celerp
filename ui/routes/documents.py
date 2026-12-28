@@ -12554,13 +12554,13 @@ _DOC_CARD_KINDS: dict[str, _DocCard] = {
 }
 
 # The status cards of each list, fixed by its document type (never by the rows), and which totals
-# they show: "receivable" every card's total (the invoice list, where every row is an invoice),
+# they show: "owed" every card's total (the invoice and bill lists, one type of document each),
 # "status" the totals of the cards linked by status (one type's documents in that status), None
 # none (the all-types list would add documents of different types and of both sides).
 _DOC_CARDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "all": (("all", "draft", "awaiting_payment", "paid", "overdue", "void"), None),
-    "invoice": (("pro_forma", "all_issued", "awaiting_payment", "overdue", "unfulfilled", "paid", "void"), "receivable"),
-    "bill": (("draft", "all_issued", "not_stocked", "awaiting_payment", "overdue", "paid", "void"), None),
+    "invoice": (("pro_forma", "all_issued", "awaiting_payment", "overdue", "unfulfilled", "paid", "void"), "owed"),
+    "bill": (("draft", "all_issued", "not_stocked", "awaiting_payment", "overdue", "paid", "void"), "owed"),
     "credit_note": (("draft", "all_issued", "not_restocked", "void"), None),
     "debit_note": (("draft", "all_issued", "void"), None),
     "memo": (("draft", "all_issued", "overdue", "converted", "void"), None),
@@ -12606,7 +12606,7 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
         card = _DOC_CARD_KINDS[kind]
         statuses = [s for k, v in card.link if k in ("status", "status_in") for s in v.split(",")]
         if card.count:
-            count, total = sm.get(card.count, 0), sm.get(card.total, 0.0) if card.total and totals == "receivable" else None
+            count, total = sm.get(card.count, 0), sm.get(card.total, 0.0) if card.total and totals == "owed" else None
         else:
             count = sum(by_count.get(s, 0) for s in statuses)
             total = money_total(by_total.get(s) for s in statuses) if totals else None

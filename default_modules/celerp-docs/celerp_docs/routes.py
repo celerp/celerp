@@ -1381,8 +1381,8 @@ def awaits_stock(doc: dict) -> bool:
             and not (doc.get("received_items") or []) and not doc.get("receipt_unknown"))
 
 
-# Each flag filter's summary figures: the count key, and the receivable total (key, field) its
-# issued invoices add to, or None.
+# Each flag filter's summary figures: the count key, and the total (key, field) its issued
+# invoices, or bills on a list of bills, add to, or None.
 _DOC_FLAG_FIGURES: dict[str, tuple[str, tuple[str, str] | None]] = {
     "overdue_only": ("overdue_count", ("overdue", "amount_outstanding")),
     "awaiting_only": ("awaiting_payment_count", ("awaiting_payment", "amount_outstanding")),
@@ -1597,7 +1597,9 @@ async def get_doc_summary(
     invoice, in ``invoice_unvalued_count``). ``open_credit_total`` is
     what the open credit notes and supplier credit notes still have to apply or refund
     (``is_open_credit``, the rule the aging reports net them by). ``total_by_status`` totals the
-    documents of every type by status. A sort the list refuses is refused here too."""
+    documents of every type by status. The issued, awaiting, overdue and paid totals are the bills'
+    on a list of bills and the invoices' on any other, so the two sides are never added; the ``ar_``
+    figures are the invoices' only. A sort the list refuses is refused here too."""
     _doc_sort_field(filters)
     today = (await company_today(session, company_id)).isoformat()
     company = await session.get(Company, company_id)
@@ -1612,16 +1614,18 @@ async def get_doc_summary(
     def kept(state: dict, test) -> bool:
         return test is None or test(_doc_display(state))
 
-    summary = _doc_summary([s for s, listed in rows if listed and kept(s, keep)], today, base_currency)
+    owed_type = "bill" if filters.doc_type == "bill" else "invoice"
+    summary = _doc_summary([s for s, listed in rows if listed and kept(s, keep)], today, base_currency, owed_type)
     if cards_f == filters:
         return summary | {"cards": summary}
-    return summary | {"cards": _doc_summary([s for s, _l in rows if kept(s, card_keep)], today, base_currency)}
+    return summary | {"cards": _doc_summary([s for s, _l in rows if kept(s, card_keep)], today, base_currency, owed_type)}
 
 
-def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
-    """The counts and totals of ``get_doc_summary`` over the documents ``states``."""
+def _doc_summary(states: list[dict], today: str, base_currency: str, owed_type: str) -> dict:
+    """The counts and totals of ``get_doc_summary`` over the documents ``states``, the payment
+    totals over those of type ``owed_type`` (invoice or bill)."""
     totals = dict.fromkeys((
-        "ar_gross", "ar_paid", "ar_outstanding", "awaiting_payment", "overdue", "paid", "sent",
+        "issued", "issued_paid", "issued_outstanding", "awaiting_payment", "overdue", "paid", "sent",
         "draft", "void", "unfulfilled", "open_credit",
     ), Decimal(0))
     count_by_status: dict[str, int] = {}
@@ -1641,7 +1645,7 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
         count_by_status[st] = count_by_status.get(st, 0) + 1
         dt = state.get("doc_type")
         open_credit = dt != "invoice" and st not in ("void", "draft") and is_open_credit(state)
-        amounts = _doc_base_amounts(state, _DOC_AMOUNTS[:3 if dt == "invoice" else 2 if open_credit else 1], base_currency)
+        amounts = _doc_base_amounts(state, _DOC_AMOUNTS[:3 if dt == owed_type else 2 if open_credit else 1], base_currency)
         total_by_status.setdefault(st, Decimal(0))
         if amounts is None:
             unvalued_count += 1
@@ -1652,26 +1656,28 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
             if rule(shown):
                 flag_counts[flag] += 1
                 money = _DOC_FLAG_FIGURES[flag][1]
-                if money and dt == "invoice":
+                if money and dt == owed_type:
                     add(money[0], amounts, money[1])
-        if dt == "invoice":
+        if dt == owed_type:
             if st == "draft":
                 add("draft", amounts, "total")
                 continue
             if st == "void":
                 add("void", amounts, "total")
                 continue
-            invoice_count += 1
-            invoice_unvalued_count += amounts is None
-            add("ar_gross", amounts, "total")
-            add("ar_paid", amounts, "amount_paid")
-            add("ar_outstanding", amounts, "amount_outstanding")
+            if dt == "invoice":
+                invoice_count += 1
+                invoice_unvalued_count += amounts is None
+            add("issued", amounts, "total")
+            add("issued_paid", amounts, "amount_paid")
+            add("issued_outstanding", amounts, "amount_outstanding")
             if st == "sent":
                 add("sent", amounts, "amount_outstanding")
         elif st not in ("void", "draft"):
             if open_credit:
                 add("open_credit", amounts, "amount_outstanding")
     money = {k: money_text(v, base_currency) for k, v in totals.items()}
+    receivable = money if owed_type == "invoice" else dict.fromkeys(money, money_text(Decimal(0), base_currency))
     draft_count = count_by_status.get("draft", 0)
     total_rows = sum(count_by_status.values())
     live_count = total_rows - draft_count
@@ -1681,7 +1687,8 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
         "draft_count": draft_count,
         "non_void_count": sum(v for k, v in count_by_status.items() if k not in ("void", "draft")),
         "all_issued_count": all_issued_count,
-        "all_issued_total": money["ar_gross"],
+        "all_issued_total": money["issued"],
+        "issued_paid_total": money["issued_paid"],
         **{count_key: flag_counts[flag] for flag, (count_key, _money) in _DOC_FLAG_FIGURES.items()},
         "awaiting_payment_total": money["awaiting_payment"],
         "overdue_total": money["overdue"],
@@ -1689,9 +1696,9 @@ def _doc_summary(states: list[dict], today: str, base_currency: str) -> dict:
         "sent_total": money["sent"],
         "draft_total": money["draft"],
         "void_total": money["void"],
-        "ar_total": money["ar_gross"],
-        "ar_paid": money["ar_paid"],
-        "ar_outstanding": money["ar_outstanding"],
+        "ar_total": receivable["issued"],
+        "ar_paid": receivable["issued_paid"],
+        "ar_outstanding": receivable["issued_outstanding"],
         "invoice_count": invoice_count,
         "unfulfilled_total": money["unfulfilled"],
         "unvalued_count": unvalued_count,

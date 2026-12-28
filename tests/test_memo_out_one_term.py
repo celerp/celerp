@@ -26,7 +26,7 @@ def de():
 
 
 def test_contact_on_memo_card_reads_consignment_in_german(de):
-    html = to_xml(_financial_summary([], contact_id="contact:1", on_memo_total=5.0))
+    html = to_xml(_financial_summary({"contact_type": "customer"}, [], contact_id="contact:1", on_memo_total=5.0))
     assert "In Kommission" in html
     assert "Vermerk" not in html
 
