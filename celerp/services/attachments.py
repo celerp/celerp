@@ -1010,6 +1010,20 @@ async def store_company_file(company_id, name: str, content: bytes) -> str:
     return await get_backend().store(str(company_id), name.rpartition(".")[0], content, mime)
 
 
+_MISSING_PREFIX = "missing-"
+
+
+def missing_file_url(company_id) -> str:
+    """The URL recorded for a file whose contents did not come with the company's records.
+    It names no stored file, so opening it says the file is missing."""
+    return f"{LOCAL_URL_PREFIX}{company_id}/{_MISSING_PREFIX}{uuid.uuid4().hex}"
+
+
+def is_missing_file(url) -> bool:
+    return (isinstance(url, str) and url.startswith(LOCAL_URL_PREFIX)
+            and url.rpartition("/")[2].startswith(_MISSING_PREFIX))
+
+
 async def get_or_create_thumbnail(session: AsyncSession, company_id: str, attachment: dict) -> bytes | None:
     """Return the list thumbnail bytes of a stored image attachment, or None.
 

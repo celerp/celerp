@@ -2995,17 +2995,6 @@ async def test_backup_service_has_no_backend_specific_code():
 
 # ── Refusals before any write ────────────────────────────────────────────────
 
-async def test_tampered_attachment_hash_refused_before_writes(real_engine, real_client, tmp_path, monkeypatch):
-    """An attachment whose bytes no longer match the manifest hash is refused and nothing is written."""
-    _bk_local(monkeypatch, tmp_path)
-    user, cid, tok = await _bk_setup(real_engine)
-    await _bk_point_at(real_engine, cid, _bk_local_file(tmp_path, cid, "photo.png", b"alpha-photo"))
-    parts = members(await download(real_client, tok))
-    parts["attachments/photo.png"] = b"omega-photo"
-    await _bk_refused(real_engine, real_client, tok, user, tmp_path, rezip(parts), "damaged or was changed")
-    assert sorted(p.name for p in (tmp_path / "static" / "attachments").iterdir()) == [str(cid)]
-
-
 async def test_upload_size_limit_refused(real_engine, real_client, tmp_path, monkeypatch):
     """An upload one byte over the upload limit is refused as too large and nothing is written."""
     cb = _bk_cb()
@@ -3249,15 +3238,12 @@ async def test_tampered_archives_refused_before_writes(real_engine, real_client,
     await _bk_refused(real_engine, real_client, tok, user, tmp_path, data, message)
 
 
-@pytest.mark.parametrize("missing", ["tables/locations.jsonl", "attachments/photo.png"])
-async def test_missing_member_refused_before_writes(real_engine, real_client, tmp_path, monkeypatch, missing):
-    """A backup missing a table or attachment member is refused and nothing is written."""
+async def test_missing_table_refused_before_writes(real_engine, real_client, tmp_path, monkeypatch):
+    """A backup missing a table is refused and nothing is written."""
     _bk_local(monkeypatch, tmp_path)
-    user, cid, tok = await _bk_setup(real_engine)
-    await _bk_point_at(real_engine, cid, _bk_local_file(tmp_path, cid, "photo.png", b"alpha-photo"))
+    user, _, tok = await _bk_setup(real_engine)
     parts = members(await download(real_client, tok))
-    assert missing in parts
-    del parts[missing]
+    del parts["tables/locations.jsonl"]
     await _bk_refused(real_engine, real_client, tok, user, tmp_path, rezip(parts), "damaged or was changed")
 
 
@@ -4583,19 +4569,6 @@ def _bk_with_attachment(data: bytes, name: str, url: str, body: bytes) -> bytes:
     return rezip({**parts, "manifest.json": json.dumps(m).encode()})
 
 
-@pytest.mark.parametrize("name", ["evil.html", "evil.svg", "evil.png.html", "evil", ".png"])
-async def test_restore_refuses_attachment_of_unstored_type(real_engine, real_client, tmp_path, monkeypatch, name):
-    """An attachment file whose name does not carry the stored extension of an allowed type
-    is refused before anything is written, so a backup cannot plant a page that runs in the app."""
-    _bk_local(monkeypatch, tmp_path)
-    user, cid, tok = await _bk_setup(real_engine)
-    body = b"<html><body><script>document.title = 'x'</script></body></html>"
-    data = _bk_with_attachment(await download(real_client, tok), name, f"/static/attachments/{cid}/{name}", body)
-    folders = set((tmp_path / "static" / "attachments").glob("*"))
-    await _bk_refused(real_engine, real_client, tok, user, tmp_path, data, "an attached file Celerp can't store")
-    assert set((tmp_path / "static" / "attachments").glob("*")) == folders
-
-
 async def test_restore_refuses_attachment_url_of_another_company(real_engine, real_client, tmp_path, monkeypatch):
     """An attachment listed under a URL that is not a file of the backed-up company is refused."""
     _bk_local(monkeypatch, tmp_path)
@@ -5393,21 +5366,6 @@ async def test_reactivation_failure_issues_no_session(real_engine, real_client, 
     assert status == 500
     assert await _ln_company(real_engine, dest) == state
     assert await count(real_engine, "session_registry") == sessions
-
-
-async def test_restore_refuses_attachment_missing_from_archive(real_engine, real_client, tmp_path, monkeypatch):
-    """A backup whose records point at an attachment file of its company that it does not
-    carry is refused before anything is written."""
-    _bk_local(monkeypatch, tmp_path)
-    user, cid, tok = await _bk_setup(real_engine)
-    await _bk_point_at(real_engine, cid, _bk_local_file(tmp_path, cid, "photo.png", b"alpha-photo"))
-    parts = members(await download(real_client, tok))
-    m = json.loads(parts.pop("manifest.json"))
-    [entry] = m["attachments"]
-    del parts[f"attachments/{entry['name']}"]
-    m["attachments"] = []
-    data = rezip({**parts, "manifest.json": json.dumps(m).encode()})
-    await _bk_refused(real_engine, real_client, tok, user, tmp_path, data, "missing one of its attached files")
 
 
 async def test_reactivate_without_prior_restore_is_stale_preview(real_engine, real_client, tmp_path, monkeypatch):

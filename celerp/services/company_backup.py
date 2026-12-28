@@ -38,6 +38,7 @@ copy takes its place in one transaction.
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import json
 import logging
@@ -176,6 +177,10 @@ INCLUDED = ("records", "settings", "attachments")
 EXCLUDED = ("users", "passwords", "sessions", "connections", "share_links")
 
 # Columns every reader expects to hold a JSON object.
+# Missing files kept with the restored company, and named in its notice.
+FILES_SHOWN, _FILES_NAMED = 50, 10
+# How storing a file fails when this computer cannot hold its name.
+_UNUSABLE_NAME = {errno.EINVAL, errno.ENAMETOOLONG, errno.EILSEQ}
 OBJECT_COLUMNS = {"ledger": "data", "projections": "state"}
 
 MODES = frozenset({"settings", "new_company", "start_company", "bootstrap"})
@@ -223,7 +228,6 @@ UNSAVABLE = "company_backup.err_unsavable"
 DISK_FULL = "company_backup.err_disk_full"
 _DISK_FULL = "53100"  # the SQLSTATE of a server whose disk is full
 ATTACHMENT_FAILED = "company_backup.err_attachment_failed"
-ATTACHMENT_TYPE = "company_backup.err_attachment_type"
 MISMATCH = "company_backup.err_mismatch"
 DISAGREE = "company_backup.err_disagree"
 CHANGED_COPY = "company_backup.err_changed_copy"
@@ -232,7 +236,6 @@ ALREADY_SET_UP = "company_backup.err_already_set_up"
 NOT_A_MEMBER = "company_backup.err_not_a_member"
 DEACTIVATED = "company_backup.err_deactivated"
 STALE_PREVIEW = "company_backup.err_stale_preview"
-ATTACHMENT_MISSING = "company_backup.err_attachment_missing"
 FILES_MISSING = "company_backup.err_files_missing"
 MODULES_REQUIRED = "company_backup.err_modules_required"
 UNIDENTIFIED_EVENTS = "company_backup.err_unidentified_events"
@@ -519,18 +522,6 @@ def _uuids(value, found: set[str]) -> None:
     elif isinstance(value, list):
         for v in value:
             _uuids(v, found)
-
-
-def _strings(value):
-    """Every string in a parsed JSON value, dict keys excepted."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for v in value.values():
-            yield from _strings(v)
-    elif isinstance(value, list):
-        for v in value:
-            yield from _strings(v)
 
 
 def _refuse_constant(name: str):
@@ -938,6 +929,8 @@ class BackupFile:
     sha256: str
     # The kinds of event the copy's ledger records: they name the modules its data belongs to.
     event_types: frozenset[str] = frozenset()
+    # The attached files it refers to but does not hold whole, as _Files.missing gives them.
+    missing_files: tuple[dict, ...] = ()
 
     def summary(self) -> dict:
         m = self.manifest
@@ -945,7 +938,7 @@ class BackupFile:
         return {
             "backup_id": m["backup_id"], "company_name": m["company"]["name"], "created_at": m["created_at"],
             "records": sum(row_counts.values()), "tables": row_counts, "attachments": len(m["attachments"]),
-            "provenance": m.get("provenance"),
+            "provenance": m.get("provenance"), "missing_files": list(self.missing_files),
         }
 
 
@@ -1016,9 +1009,6 @@ def _check_manifest(m) -> None:
             and attachments.company_file_name(company["id"], f["url"]) is not None for f in files)
     if not ok:
         raise BackupError(422, t(DAMAGED))
-    for f in files:
-        if attachments.stored_file_type(f["name"]) is None:
-            raise BackupError(422, t(ATTACHMENT_TYPE, name=f["name"]))
 
 
 def _member_limit(name: str) -> int:
@@ -1049,7 +1039,8 @@ class _Budget:
 
 
 def _check_member(budget: _Budget, zf: zipfile.ZipFile, name: str, sha256: str, *,
-                  rows: int | None = None, size: int | None = None) -> None:
+                  rows: int | None = None, size: int | None = None) -> bool:
+    """Whether a member reads back as the manifest lists it."""
     digest, length, lines, pending, row = hashlib.sha256(), 0, 0, False, 0
     for chunk in budget.chunks(zf, name):
         digest.update(chunk)
@@ -1065,8 +1056,19 @@ def _check_member(budget: _Budget, zf: zipfile.ZipFile, name: str, sha256: str, 
                     lines += pending
                     pending, row = False, 0
     lines += pending
-    if digest.hexdigest() != sha256 or (rows is not None and lines != rows) or (size is not None and length != size):
-        raise BackupError(422, t(DAMAGED))
+    return digest.hexdigest() == sha256 and (rows is None or lines == rows) and (size is None or length == size)
+
+
+def _usable_file(budget: _Budget, zf: zipfile.ZipFile, f: dict) -> bool:
+    """Whether a restore can store this attachment: of a type Celerp stores, in the copy,
+    and whole."""
+    name = f"attachments/{f['name']}"
+    if attachments.stored_file_type(f["name"]) is None or name not in zf.NameToInfo:
+        return False
+    try:
+        return _check_member(budget, zf, name, f["sha256"], size=f["size"])
+    except (zlib.error, EOFError, *ZIP_ERRORS):
+        return False
 
 
 def _read_member(zf: zipfile.ZipFile, name: str) -> bytes:
@@ -1094,7 +1096,8 @@ def _starts_like_zip(path: Path) -> bool:
 def read_backup(path: Path) -> BackupFile:
     """Check a backup file: its format, its size against the limits, and every member
     against its hash. A zip cut short or broken is told apart from a file that never was
-    one, and from one whose contents changed."""
+    one, and from one whose contents changed. An attached file that cannot be used is left
+    out of the manifest and listed; anything else wrong refuses the backup."""
     if not zipfile.is_zipfile(path):
         if _starts_like_zip(path):
             raise BackupError(422, t(INCOMPLETE))
@@ -1118,15 +1121,19 @@ def read_backup(path: Path) -> BackupFile:
             except ValueError:
                 raise BackupError(422, t(NOT_A_BACKUP)) from None
             _check_manifest(manifest)
-            expected = {"manifest.json", *(f"tables/{t}.jsonl" for t in manifest["tables"]),
-                        *(f"attachments/{f['name']}" for f in manifest["attachments"])}
-            if expected != set(names):
+            required = {"manifest.json", *(f"tables/{t}.jsonl" for t in manifest["tables"])}
+            listed = manifest["attachments"]
+            if not required <= set(names) <= required | {f"attachments/{f['name']}" for f in listed}:
                 raise BackupError(422, t(DAMAGED))
             for table, meta in manifest["tables"].items():
-                _check_member(budget, zf, f"tables/{table}.jsonl", meta["sha256"], rows=meta["rows"])
-            for f in manifest["attachments"]:
-                _check_member(budget, zf, f"attachments/{f['name']}", f["sha256"], size=f["size"])
-            event_types = _event_types(zf, manifest)
+                if not _check_member(budget, zf, f"tables/{table}.jsonl", meta["sha256"], rows=meta["rows"]):
+                    raise BackupError(422, t(DAMAGED))
+            manifest["attachments"] = [f for f in listed if _usable_file(budget, zf, f)]
+            event_types, found = _contents(zf, manifest)
+            for f in listed:
+                found.found.setdefault(f["url"], f["name"])
+            usable = {f["url"] for f in manifest["attachments"]}
+            missing_files = tuple(found.missing(url) for url in sorted(found.found) if url not in usable)
             _upgrade_columns(manifest)
     except (zlib.error, EOFError):
         raise BackupError(422, t(INCOMPLETE)) from None
@@ -1136,22 +1143,28 @@ def read_backup(path: Path) -> BackupFile:
     with open(path, "rb") as f:
         while chunk := f.read(_CHUNK):
             whole.update(chunk)
-    return BackupFile(path=path, manifest=manifest, sha256=whole.hexdigest(), event_types=event_types)
+    return BackupFile(path=path, manifest=manifest, sha256=whole.hexdigest(), event_types=event_types,
+                      missing_files=missing_files)
 
 
-def _event_types(zf: zipfile.ZipFile, manifest: dict) -> frozenset[str]:
-    if "ledger" not in manifest["tables"]:
-        return frozenset()
-    found: set[str] = set()
-    for line in _lines(zf, "tables/ledger.jsonl"):
-        try:
-            row = _parse_row(line)
-        except ValueError:
-            raise BackupError(422, t(DAMAGED)) from None
-        if not isinstance(row, dict):
-            raise BackupError(422, t(DAMAGED))
-        found.add(str(row.get("event_type")))
-    return frozenset(found)
+def _contents(zf: zipfile.ZipFile, manifest: dict) -> tuple[frozenset[str], _Files]:
+    """The kinds of event the backup's ledger records, and the files its values refer to."""
+    types: set[str] = set()
+    found = _Files(manifest["company"]["id"])
+    found.collect(manifest["company"]["settings"])
+    for table in manifest["tables"]:
+        for line in _lines(zf, f"tables/{table}.jsonl"):
+            try:
+                row = _parse_row(line)
+            except ValueError:
+                raise BackupError(422, t(DAMAGED)) from None
+            if not isinstance(row, dict) or (
+                    table in OBJECT_COLUMNS and not isinstance(row.get(OBJECT_COLUMNS[table]), dict)):
+                raise BackupError(422, t(DAMAGED))
+            if table == "ledger":
+                types.add(str(row.get("event_type")))
+            found.collect(row, _record_name(table, row))
+    return frozenset(types), found
 
 
 # ── Checking a backup against this installation ──────────────────────────────
@@ -1296,22 +1309,14 @@ def _older(m: dict) -> bool:
 def _scan_rows(backup: BackupFile, order: list[str], plan: _Plan) -> tuple[set[str], dict[str, int], set[str]]:
     """Check every row before anything is written: its shape, its keys, and that every
     reference points at the backup's own company, at a row the backup carries, or nowhere.
-    Every attachment file of the backup's company it refers to must be one it carries.
     Returns the ids to replace, each table's row digest, and every other id-shaped value
     the backup holds, in its rows or its company settings."""
     m = backup.manifest
     source = m["company"]["id"]
     carried = set(order)
     unreadable = t(OLDER) if _older(m) else t(DAMAGED)
-    files = {f["url"] for f in m["attachments"]}
-
-    def check_files(value) -> None:
-        if any(attachments.company_file_name(source, s) is not None and s not in files for s in _strings(value)):
-            raise BackupError(422, t(ATTACHMENT_MISSING))
-
     ids: set[str] = set()
     seen: set[str] = set()
-    check_files(m["company"]["settings"])
     _uuids(m["company"]["settings"], seen)
     digests: dict[str, int] = {}
     refs: dict[tuple[str, tuple[str, ...]], set[tuple]] = {}
@@ -1343,7 +1348,6 @@ def _scan_rows(backup: BackupFile, order: list[str], plan: _Plan) -> tuple[set[s
                     if _is_uuid(value):
                         ids.add(value)
                 _uuids(row, seen)
-                check_files(row)
                 for tcols, bucket in own_keys:
                     bucket.add(tuple(row[c] for c in tcols))
                 for cols, target, tcols in fks:
@@ -1918,6 +1922,27 @@ async def _turn_off_shop_sync(session: AsyncSession, company_id, actor_id) -> No
                          metadata_={})
 
 
+async def _store_file(company_id, name: str, content: bytes) -> str:
+    """Store a copy's file for the new company, under a fresh name when this computer cannot
+    hold a file of its own name."""
+    try:
+        return await attachments.store_company_file(str(company_id), name, content)
+    except OSError as exc:
+        if exc.errno not in _UNUSABLE_NAME:
+            raise
+        fresh = attachments.stored_file_name(uuid.uuid4().hex, attachments.stored_file_type(name))
+        return await attachments.store_company_file(str(company_id), fresh, content)
+
+
+async def _notify_missing(session: AsyncSession, company_id, missing: tuple[dict, ...]) -> None:
+    """Tell the restored company which attached files did not come with it."""
+    from celerp.notifications.service import create_keyed
+    names = [f"{f['name']} ({f['record']})" if f["record"] else f["name"] for f in missing[:_FILES_NAMED]]
+    await create_keyed(session, company_id, "system", "company_backup.files_missing",
+                       {"count": len(missing), "names": ", ".join(names) + ("..." if len(missing) > len(names) else "")},
+                       priority="high")
+
+
 def _chosen_name(name: str) -> str:
     name = name.strip()
     if (error := company_name_error(name)) is not None:
@@ -2052,10 +2077,12 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                 for f in m["attachments"]:
                     content = await asyncio.to_thread(_read_member, zf, f"attachments/{f['name']}")
                     try:
-                        url_map[f["url"]] = await attachments.store_company_file(str(new_id), f["name"], content)
+                        url_map[f["url"]] = await _store_file(new_id, f["name"], content)
                     except Exception:
                         logger.warning("Storing an attachment from a company backup failed", exc_info=True)
                         raise BackupError(422, t(ATTACHMENT_FAILED), TRY_AGAIN) from None
+                missing = backup.missing_files
+                url_map |= {f["url"]: attachments.missing_file_url(new_id) for f in missing}
                 id_map = {source: str(new_id), **{old: str(uuid.uuid4()) for old in checked.ids}, **url_map}
                 settings = remap(_kept_settings(m["company"]["settings"]), id_map)
                 settings = set_enabled(settings, needed_modules(backup))  # the checked list, never the copied key
@@ -2071,6 +2098,9 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     "restored_at": datetime.now(timezone.utc).isoformat(),
                     **({"provenance": m["provenance"]} if m.get("provenance") else {}),
                     "team_policy_carried": plan.role_permissions == "source" or replacing is not None,
+                    # Settings are read on every request, so a long list is kept short.
+                    **({"missing_files": [{"name": f["name"], "record": f["record"]} for f in missing[:FILES_SHOWN]],
+                        "missing_count": len(missing)} if missing else {}),
                 }
                 settings = written_from_copy(settings, m["created_at"])
                 # The carried team keeps what its roles may do in the current company.
@@ -2109,6 +2139,8 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             if replacing is not None or _same_lineage(mode, current_company_id, source):
                 await _rebind_actors(session, new_id)
             await _turn_off_shop_sync(session, new_id, user.id)
+            if missing:
+                await _notify_missing(session, new_id, missing)
             await place_company_stock(session, new_id)
             # Restored data must satisfy each enabled first-party module's current schema
             # before this new company is committed or can replace an existing one.

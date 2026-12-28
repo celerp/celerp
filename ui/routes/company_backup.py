@@ -155,14 +155,22 @@ def _missing_files(e: APIError) -> list[dict]:
     return e.data["missing_files"] if _code(e) == "files_missing" else []
 
 
-def _file_list(files: list[dict]) -> FT | str:
-    """Attached files left out of a copy, each with the record it belongs to."""
+def _file_list(files: list[dict], count: int | None = None) -> FT | str:
+    """Attached files left out of a copy, each with the record it belongs to; ``count`` is how
+    many there are when ``files`` holds only the first."""
     if not files:
         return ""
     shown = [Li(f["name"], f" ({f['record']})" if f.get("record") else "") for f in files[:_FILES_SHOWN]]
-    if len(files) > _FILES_SHOWN:
-        shown.append(Li(t("migration.batch_more", n=len(files) - _FILES_SHOWN)))
+    if (more := (count or len(files)) - len(shown)) > 0:
+        shown.append(Li(t("migration.batch_more", n=more)))
     return Div(P(t("company_backup.files_not_in_copy")), Ul(*shown), cls="flash flash--warning")
+
+
+def _not_restored(restored: dict) -> list:
+    """The files the restored copy did not hold, and what to do about them."""
+    files = restored.get("missing_files") or []
+    return [_file_list(files, restored.get("missing_count")),
+            P(t("company_backup.attach_again"), cls="form-hint")] if files else []
 
 
 def _download_choice(files: list[dict], again: dict) -> list:
@@ -486,6 +494,7 @@ async def _preview_page(request: Request, mode: WizardMode, preview: dict, *, va
         auth_header(preview.get("company_name", ""), t("company_backup.preview_subtitle")),
         flash(error) if error else "",
         wizard_table(Tbody(*[Tr(Td(k), Td(v)) for k, v in rows])),
+        _file_list(preview.get("missing_files") or []),
         *_plan_lines(mode, preview, replace=bool(replace)),
         *_scope_lines(preview),
         P(t("company_backup.nothing_written"), cls="form-hint"),
@@ -1152,6 +1161,7 @@ async def _done(request: Request, mode: WizardMode):
             request,
             auth_header(t("company_backup.replaced_title"), name),
             P(t(notice, company=name, date=date), cls="flash flash--success"),
+            *_not_restored(restored),
             _undo_replace(name, done["kept"]) if done.get("kept") else "",
             await _key_balances(token, company.get("currency")),
             open_company,
@@ -1177,6 +1187,7 @@ async def _done(request: Request, mode: WizardMode):
             P(t("company_backup.prepared_for_you", firm=firm), cls="flash flash--success") if firm else "",
             P(t("company_backup.restored_notice", date=format_value(restored["created_at"], "date")),
               cls="flash flash--success") if restored.get("created_at") else "",
+            *_not_restored(restored),
             P(t("company_backup.team_given_access", count=done["team"]), cls="flash flash--success")
             if created and done["team"] else "",
             P(t("company_backup.integrations_disconnected"), " ",
