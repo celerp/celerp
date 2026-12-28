@@ -8786,6 +8786,8 @@
   "field.decisions": "Keputusan",
   "field.job_id": "Pembacaan rekening koran",
   "field.column_map": "Pemetaan kolom",
+  "field.zero_quantity": "Jumlah kosong sebagai 0",
+  "field.reading": "Cara file dibaca",
   "field.group_keys": "Grup",
   "field.header": "Rincian rekening koran",
   "field.new_bank": "Rekening bank baru",

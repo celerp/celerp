@@ -8786,6 +8786,8 @@
   "field.decisions": "القرارات",
   "field.job_id": "قراءة الكشف",
   "field.column_map": "مطابقة الأعمدة",
+  "field.zero_quantity": "الكميات الفارغة تُحسب 0",
+  "field.reading": "طريقة قراءة الملف",
   "field.group_keys": "المجموعات",
   "field.header": "تفاصيل الكشف",
   "field.new_bank": "حساب بنكي جديد",

@@ -8786,6 +8786,8 @@
   "field.decisions": "判断",
   "field.job_id": "明細書の読み取り",
   "field.column_map": "列の対応付け",
+  "field.zero_quantity": "空欄の数量を 0 とする",
+  "field.reading": "ファイルの読み取り方法",
   "field.group_keys": "グループ",
   "field.header": "明細書の詳細",
   "field.new_bank": "新しい銀行口座",

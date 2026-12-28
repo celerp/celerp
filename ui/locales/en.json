@@ -8786,6 +8786,8 @@
   "field.decisions": "Decisions",
   "field.job_id": "Statement reading",
   "field.column_map": "Column mapping",
+  "field.zero_quantity": "Blank quantities as 0",
+  "field.reading": "How the file is read",
   "field.group_keys": "Groups",
   "field.header": "Statement details",
   "field.new_bank": "New bank account",

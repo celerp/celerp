@@ -8786,6 +8786,8 @@
   "field.decisions": "Décisions",
   "field.job_id": "Lecture du relevé",
   "field.column_map": "Correspondance des colonnes",
+  "field.zero_quantity": "Quantités vides comptées comme 0",
+  "field.reading": "Lecture du fichier",
   "field.group_keys": "Groupes",
   "field.header": "Détails du relevé",
   "field.new_bank": "Nouveau compte bancaire",

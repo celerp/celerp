@@ -8786,6 +8786,8 @@
   "field.decisions": "การตัดสินใจ",
   "field.job_id": "การอ่านใบแจ้งยอด",
   "field.column_map": "การจับคู่คอลัมน์",
+  "field.zero_quantity": "จำนวนที่ว่างนับเป็น 0",
+  "field.reading": "วิธีอ่านไฟล์",
   "field.group_keys": "กลุ่ม",
   "field.header": "รายละเอียดใบแจ้งยอด",
   "field.new_bank": "บัญชีธนาคารใหม่",

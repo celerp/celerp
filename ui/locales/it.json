@@ -8786,6 +8786,8 @@
   "field.decisions": "Decisioni",
   "field.job_id": "Lettura dell'estratto conto",
   "field.column_map": "Mappatura delle colonne",
+  "field.zero_quantity": "Quantità vuote come 0",
+  "field.reading": "Come viene letto il file",
   "field.group_keys": "Gruppi",
   "field.header": "Dettagli dell'estratto conto",
   "field.new_bank": "Nuovo conto bancario",

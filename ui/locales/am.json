@@ -8786,6 +8786,8 @@
   "field.decisions": "ውሳኔዎች",
   "field.job_id": "የመግለጫ ንባብ",
   "field.column_map": "የአምድ ማዛመጃ",
+  "field.zero_quantity": "ባዶ ብዛቶች እንደ 0",
+  "field.reading": "ፋይሉ የሚነበብበት መንገድ",
   "field.group_keys": "ቡድኖች",
   "field.header": "የመግለጫ ዝርዝሮች",
   "field.new_bank": "አዲስ የባንክ ሂሳብ",

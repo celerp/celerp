@@ -8786,6 +8786,8 @@
   "field.decisions": "Decisões",
   "field.job_id": "Leitura do extrato",
   "field.column_map": "Mapeamento de colunas",
+  "field.zero_quantity": "Quantidades em branco como 0",
+  "field.reading": "Como o arquivo é lido",
   "field.group_keys": "Grupos",
   "field.header": "Detalhes do extrato",
   "field.new_bank": "Nova conta bancária",

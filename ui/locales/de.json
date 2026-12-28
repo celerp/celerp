@@ -8786,6 +8786,8 @@
   "field.decisions": "Entscheidungen",
   "field.job_id": "Auslesen des Kontoauszugs",
   "field.column_map": "Spaltenzuordnung",
+  "field.zero_quantity": "Leere Mengen als 0",
+  "field.reading": "Wie die Datei gelesen wird",
   "field.group_keys": "Gruppen",
   "field.header": "Kontoauszugsdetails",
   "field.new_bank": "Neues Bankkonto",

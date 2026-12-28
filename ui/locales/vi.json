@@ -8786,6 +8786,8 @@
   "field.decisions": "Quyết định",
   "field.job_id": "Đọc sao kê",
   "field.column_map": "Ánh xạ cột",
+  "field.zero_quantity": "Số lượng trống tính là 0",
+  "field.reading": "Cách đọc tệp",
   "field.group_keys": "Nhóm",
   "field.header": "Chi tiết sao kê",
   "field.new_bank": "Tài khoản ngân hàng mới",
