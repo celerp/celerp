@@ -61,6 +61,48 @@ async def test_vendor_credit_copies_discounted_charge_share(client, session, aut
     assert float(await _account_net(session, auth["company_id"], "2110")) == -owed
 
 
+_ALLOWANCE = {"description": "Allowance", "quantity": 1, "unit_price": -3.33, "receive_as": "expense"}
+
+
+@pytest.mark.parametrize("lines, fields, total", [
+    ([{**_FEE, "unit_price": 107.0}], {"prices_include_tax": True, "doc_taxes": [_VAT]}, 107.0),
+    ([{**_FEE, "unit_price": 107.0}], {"prices_include_tax": True, "tax_rate": 7.0}, 107.0),
+    ([{**_FEE, "taxes": [_VAT]}, _ALLOWANCE], {}, 103.67),
+    ([{**_FEE, "quantity": 0.5, "unit_price": 99.99, "taxes": [_VAT]}],
+     {"prices_include_tax": True, "discount": 5.0, "discount_type": "percentage"}, 47.5),
+    ([{**_FEE, "unit_price": 4.0}], {"tax": 4.56, "discount": 4.44, "discount_type": "flat"}, 4.56),
+], ids=["inclusive document tax", "inclusive rate", "untaxed allowance", "rounding", "flat tax past the discount"])
+async def test_vendor_credit_of_a_bill_of_charges_credits_it_whole(client, session, auth, lines, fields, total):
+    bill = await _bill(client, auth, lines, **fields)
+    assert (await _issue(client, auth, bill))["total"] == total
+    note = await _credit_from(client, auth, bill)
+    assert (await _doc(client, auth, note))["total"] == total
+    await _issue(client, auth, note)
+    assert (await _doc(client, auth, bill))["amount_outstanding"] == 0
+    for account in ("2110", "1150", "6950"):
+        assert float(await _account_net(session, auth["company_id"], account)) == 0, account
+
+
+@pytest.mark.parametrize("fields, credit", [
+    ({"prices_include_tax": True, "doc_taxes": [_VAT]}, 107.0),
+    ({"prices_include_tax": True, "tax_rate": 7.0, "discount": 10.0, "discount_type": "percentage"}, 96.3),
+], ids=["document tax", "rate and discount"])
+async def test_vendor_credit_beside_goods_holds_the_charges_included_tax(client, auth, fields, credit):
+    lines = [{**_GOODS, "unit_price": 107.0}, {**_FEE, "unit_price": 107.0}]
+    bill = await _bill(client, auth, lines, **fields)
+    assert (await _issue(client, auth, bill))["total"] == 2 * credit
+    note = await _doc(client, auth, await _credit_from(client, auth, bill))
+    assert note["total"] == credit
+    assert [li["description"] for li in note["line_items"]] == ["Courier"]
+
+
+async def test_vendor_credit_beside_goods_leaves_taxed_shipping_out(client, auth):
+    lines = [{**_GOODS, "taxes": [_VAT]}, {**_FEE, "taxes": [_VAT]}]
+    bill = await _bill(client, auth, lines, shipping=10.0, shipping_taxes=[_VAT])
+    assert (await _issue(client, auth, bill))["total"] == 224.7
+    assert (await _doc(client, auth, await _credit_from(client, auth, bill)))["total"] == 107.0
+
+
 async def test_unissued_bill_with_goods_in_has_no_receive_action(client, monkeypatch):
     """A bill an earlier release received goods on before it was issued takes no more goods until
     it is issued, so its page does not offer to; the goods in can still go back."""

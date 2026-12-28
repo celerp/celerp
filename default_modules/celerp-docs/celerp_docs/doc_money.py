@@ -291,8 +291,12 @@ def _build_charge_taxes(doc: dict, key: str, taxes, stored: dict | None, setting
 def build_shipping_taxes(doc: dict, stored: dict | None, settings: dict) -> None:
     """Build in place a draft's ``shipping_taxes`` (_build_charge_taxes). Left out on a document
     with shipping, they are the main supply's (main_supply_taxes); an empty list leaves the
-    shipping untaxed."""
+    shipping untaxed. A tax on shipping is always added to it (document_money), whatever the
+    prices hold, so one copied from a stored document saying so (``inclusive`` false) claims nothing."""
     taxes = doc.get("shipping_taxes")
+    if isinstance(taxes, list):
+        taxes = [{k: v for k, v in tax.items() if (k, v) != ("inclusive", False)} if isinstance(tax, dict) else tax
+                 for tax in taxes]
     if taxes is None and to_decimal(doc.get("shipping") or 0) > 0:
         taxes = main_supply_taxes(doc.get("line_items") or [], doc.get("currency"))
     _build_charge_taxes(doc, "shipping_taxes", taxes, stored, settings)

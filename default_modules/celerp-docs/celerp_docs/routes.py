@@ -15328,12 +15328,27 @@ async def create_audit_list(
     return await create_audit_list_record(payload, company_id, user, session, commit=True)
 
 
+async def _list_made(session: AsyncSession, company_id, idem_key: str | None, list_type: str) -> dict | None:
+    """What an earlier request answered that made a *list_type* list under ``idem_key``, or None when
+    the key is unused; a key used for anything else is refused. Asked under the company lock, before a
+    number is claimed, so of two identical requests at once the second names the first's list."""
+    made = await find_event_by_idempotency(session, company_id, idem_key)
+    if made is None:
+        return None
+    if made.event_type != "list.created" or made.data.get("list_type") != list_type:
+        raise HTTPException(status_code=409, detail=catalog_refusal("documents.err_already_submitted"))
+    return {"event_id": made.id, "id": made.entity_id, "ref_id": made.data["ref_id"],
+            "line_count": len(made.data["line_items"])}
+
+
 async def create_audit_list_record(payload: AuditCreateBody, company_id: str, user, session: AsyncSession, *,
                                   commit: bool = True, entity_id_override: str | None = None) -> dict:
     """Create a location-bound audit as a DRAFT manifest pre-seeded with the location's physical
     items. The manifest is reviewed/extended in draft (scan adds more); Finalize freezes each line's
     on-hand snapshot, then counting happens in the finalized stage."""
     company = await locked_company(session, company_id)
+    if (made := await _list_made(session, company_id, payload.idempotency_key, "audit")) is not None:
+        return made
     rows = (await session.execute(select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "item"))).scalars().all()
     lines: list[dict] = []
@@ -16171,6 +16186,8 @@ async def create_writeoff_list(
     if not payload.entity_ids:
         raise HTTPException(status_code=422, detail=t("documents.err_select_at_least_one_item_write"))
     company = await locked_company(session, company_id)
+    if (made := await _list_made(session, company_id, payload.idempotency_key, "writeoff")) is not None:
+        return made
     lines: list[dict] = []
     for eid in payload.entity_ids:
         item = await session.get(Projection, {"company_id": company_id, "entity_id": eid})

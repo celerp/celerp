@@ -154,3 +154,26 @@ async def test_a_document_with_no_rate_is_left_out_of_revenue_and_the_dashboard_
     async with _browser(_token(auth)) as ui:
         page = (await ui.get("/dashboard")).text
     assert "1 not in the totals (no exchange rate or amount)" in page
+
+
+async def test_tax_inclusive_invoice_with_taxed_shipping_is_credited_whole(client, session):
+    """A tax on shipping is added to it even where the prices hold theirs, so the memo made from the
+    invoice carries it as the invoice does, issues and leaves nothing owed."""
+    from tax_money_support import code, codes, company, contact
+
+    auth = await company(session, "USD")
+    vat = (await codes(client, auth, [code("VAT", 7)]))["VAT"]
+    r = await client.post("/docs", headers=auth["headers"], json={
+        "doc_type": "invoice", "contact_id": await contact(client, auth, "Customer", "customer"),
+        "prices_include_tax": True, "shipping": 10.0, "line_items": [
+            {"description": "Advice", "quantity": 1, "unit_price": 107.0, "taxes": [{"code_id": vat["id"]}]}]})
+    assert r.status_code == 200, r.text
+    inv = r.json()["id"]
+    assert (await _issue(client, auth, inv))["total"] == 117.7
+    async with _browser(_token(auth)) as ui:
+        made = await ui.post(f"/docs/{inv}/action/create-credit-note")
+    assert "HX-Redirect" in made.headers, made.headers
+    memo = made.headers["HX-Redirect"].rsplit("/", 1)[-1]
+    assert (await _doc(client, auth, memo))["total"] == 117.7
+    await _issue(client, auth, memo)
+    assert (await _doc(client, auth, inv))["amount_outstanding"] == 0

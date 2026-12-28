@@ -303,32 +303,48 @@ def _credited_lines(lines: list[dict]) -> list[dict]:
 
 def _credited_charges(bill: dict) -> dict:
     """The charges of an issued ``bill`` as the lines and money inputs of a vendor credit memo for
-    it. Goods go back through Return items, so their lines are left out. The memo is taxed as the
-    bill is and discounted by the charges' share of the bill's discount, as the bill booked it
-    (bill_line_charges): a line below 0 is part of that discount, so it is no line of the memo."""
+    it, whose total is the bill's own less its shipping and its goods. Goods go back through Return
+    items, so their lines are left out. A bill of charges alone is credited line for line as it
+    stands; beside goods, a charge takes its share of the bill's discount as the bill booked it
+    (bill_line_charges), and a line below 0 is part of that discount, so it is no line of the memo."""
     from celerp.services.auto_je import bill_line_charges
-    from celerp_docs.doc_money import unrated_tax
+    from celerp_docs.doc_money import document_money, unrated_tax
     currency = own_currency(bill, "USD")
-    lines, discounts, taxes = [], [], []
-    for li, (charge, discount, tax) in zip(bill.get("line_items") or [], bill_line_charges(bill)):
-        if line_receive_kind(li) == "stock" or charge <= 0:
-            continue
-        lines.append(li)
+    items = bill.get("line_items") or []
+    # The bill without its shipping and the tax on it, which are neither its goods nor its charges.
+    freight_tax = money_total(x.get("amount") or 0 for x in tax_entries(bill.get("shipping_taxes")) if charged(x))
+    owed = round_money(bill.get("total") or 0, currency) - money_total([bill.get("shipping") or 0, freight_tax])
+    bill = {**bill, "shipping": 0, "shipping_taxes": [], "tax": to_decimal(bill.get("tax") or 0) - freight_tax, "total": owed}
+    booked = list(zip(items, bill_line_charges(bill)))
+    goods = [charge - off + tax for li, (charge, off, tax) in booked if line_receive_kind(li) == "stock"]
+    memo = {k: bill[k] for k in ("discount", "discount_type", "tax_rate") if bill.get(k)}
+    memo |= {"doc_taxes": bill.get("doc_taxes") or [], "prices_include_tax": bool(bill.get("prices_include_tax"))}
+    lines = items
+    if goods:
+        shares = [(li, charge, off) for li, (charge, off, _) in booked if line_receive_kind(li) != "stock" and charge > 0]
+        lines = [li for li, _, _ in shares]
         # The line's own amount, which holds its tax on a tax-inclusive bill, in the parts the
         # bill took off and charged.
-        off, _ = allocate_pro_rata(require_line_amount(li, currency), [discount, charge - discount], currency)
-        discounts.append(off)
-        taxes.append(tax)
-    return {
-        "line_items": _credited_lines(lines),
-        "discount": to_stored_float(money_total(discounts)),
-        "discount_type": "flat",
-        "doc_taxes": bill.get("doc_taxes") or [],
-        "prices_include_tax": bool(bill.get("prices_include_tax")),
-        **({"tax_rate": bill["tax_rate"]} if bill.get("tax_rate") else {}),
-        # A tax amount no rate explains is shared over the lines, never computed again.
-        **({"tax": to_stored_float(money_total(taxes))} if unrated_tax(bill) else {}),
-    }
+        memo |= {"discount_type": "flat", "discount": to_stored_float(money_total(
+            allocate_pro_rata(require_line_amount(li, currency), [off, charge - off], currency)[0]
+            for li, charge, off in shares))}
+    if not lines:
+        return {"line_items": [], **memo}
+    owed -= money_total(goods)
+
+    def _money() -> dict:
+        return document_money(memo, [dict(li) for li in lines], currency, keep_unrated_tax=True)
+    if unrated_tax(bill):
+        # A tax amount no rate explains is what the credited total holds past the lines, never computed again.
+        memo["tax"] = to_stored_float(max(owed - to_decimal(_money()["total"]), to_decimal(0)))
+    # The rates may round to another total than the bill's: the discount takes the difference.
+    for _ in range(4):
+        money = _money()
+        if not (over := to_decimal(money["total"]) - owed):
+            break
+        memo |= {"discount_type": "flat",
+                 "discount": to_stored_float(max(to_decimal(money["discount_amount"]) + over, to_decimal(0)))}
+    return {"line_items": _credited_lines(lines), **memo}
 
 
 def _carried_inputs(li: dict, doc_type: str) -> list:
@@ -4070,7 +4086,8 @@ def setup_routes(app):
                 # A draft supplier credit note against this bill, for a price or charge the
                 # supplier gives back, filled with the bill's charges (_credited_charges).
                 source = await api.get_doc(token, entity_id)
-                if (named := uncomputable_tax({"doc_taxes": source.get("doc_taxes")})) is not None:
+                if (named := uncomputable_tax({"doc_taxes": source.get("doc_taxes"), "line_items": [
+                        li for li in source.get("line_items") or [] if line_receive_kind(li) != "stock"]})) is not None:
                     return _action_error(unreadable_tax_refusal(named, source).detail)
                 result = await api.create_doc(token, {
                     "doc_type": "debit_note",
