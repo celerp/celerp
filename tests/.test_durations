@@ -43147,5 +43147,10 @@
     "tests/test_shopify_store_data_connection.py::test_the_connection_may_end_once_the_erasure_is_done[shop/redact]": 0.3187330199871212,
     "tests/test_shopify_store_data_connection.py::test_the_entitlement_answer_connects_a_celerp_holding_a_stores_data[_connection_only]": 0.44457535876426846,
     "tests/test_shopify_store_data_connection.py::test_the_entitlement_answer_connects_a_celerp_holding_a_stores_data[_contacts_only]": 0.42367895308416337,
-    "tests/test_shopify_store_data_connection.py::test_without_a_stores_data_nothing_connects": 0.4572946729604155
+    "tests/test_shopify_store_data_connection.py::test_without_a_stores_data_nothing_connects": 0.4572946729604155,
+    "tests/test_browser/test_shared_sign_in.py::test_a_browser_left_signed_in_to_another_company_is_a_loss[chromium]": 18.867675072862767,
+    "tests/test_browser/test_shared_sign_in.py::test_a_lapsed_access_cookie_is_not_a_loss[chromium]": 0.6431159708881751,
+    "tests/test_browser/test_shared_sign_in.py::test_a_sign_in_lost_between_tests_is_one_error_naming_the_test_before[chromium]": 1.5231584169669077,
+    "tests/test_browser/test_shared_sign_in.py::test_a_test_that_signs_out_on_purpose_is_not_a_loss[chromium-no-cookies]": 0.7095360789680853,
+    "tests/test_browser/test_shared_sign_in.py::test_a_test_that_signs_out_on_purpose_is_not_a_loss[chromium-unreadable-token]": 1.0789080988615751
 }
