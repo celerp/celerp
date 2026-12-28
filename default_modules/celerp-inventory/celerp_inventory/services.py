@@ -1382,6 +1382,11 @@ async def resolve_external_product(
     return None
 
 
+# The ``stock_read_at`` of a link whose item keeps Celerp's own count: no figure of the store is
+# in that count, so every order of the store draws from it.
+OWN_COUNT_READ_AT = datetime.min.replace(tzinfo=timezone.utc).isoformat()
+
+
 async def external_stock_read_at(session: AsyncSession, row: Projection, platform: str) -> datetime | None:
     """When the store's stock figure that ``row``'s link to its ``platform`` product started from
     was read. A link made before that moment was recorded on it (``stock_read_at``) takes the
@@ -1468,9 +1473,10 @@ async def upsert_external_product(
     books a created item's opening stock (a first sync's import batch).
     ``expected_entity`` is the item a reviewed preview showed the product resolving to
     (None: created); when the product now resolves otherwise nothing is written
-    ("unreviewed"). ``read_at`` is when the store's figures this call carries were read: a
-    link this call makes records it (``stock_read_at``), the moment from which the store's
-    orders draw the item's stock, since the store's figure counts every order placed before."""
+    ("unreviewed"). ``read_at`` is when the store's figures this call carries were read: the
+    link of an item this call creates records it (``stock_read_at``), the moment from which the
+    store's orders draw the item's stock, since the store's figure counts every order placed
+    before. An existing item keeps its own count (OWN_COUNT_READ_AT)."""
     from celerp.connectors.product_links import external_link_for_state, link_takes_store_changes, variant_key
     from celerp.db import SessionLocal as AsyncSessionLocal
     from celerp.services.field_fingerprints import HELD_KEY, LINK_KEY, fingerprint
@@ -1510,8 +1516,12 @@ async def upsert_external_product(
         )
         legacy_row = None
         legacy_cleaned = False
+        # When the count of an item this call links was read from the store.
+        counted_at = read_at if row is None else OWN_COUNT_READ_AT
         if row is not None and not _is_product_anchor_state(row.state or {}):
             legacy_row = row
+            if selected_by_identity and (known := await external_stock_read_at(session, row, platform)):
+                counted_at = known.isoformat()  # the link moves to the product with its moment
             row = await resolve_catalog_anchor_for_item(
                 session, cid, legacy_row.entity_id
             )
@@ -1538,7 +1548,7 @@ async def upsert_external_product(
         if variation_id:
             incoming_link[variant_key(platform)] = variation_id
         if read_at is not None and not selected_by_identity:
-            incoming_link["stock_read_at"] = read_at
+            incoming_link["stock_read_at"] = counted_at
         remote_fields: dict = {"sku": sku, "name": name}
         if description is not None:
             remote_fields["description"] = description

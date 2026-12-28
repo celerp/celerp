@@ -1309,7 +1309,6 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     ``take_next_number`` is a person's choice to import a new order whose number
     another record holds under the next free one (_woocommerce_order_number).
     """
-    from datetime import datetime, timezone
 
     from sqlalchemy import select
 
@@ -1325,6 +1324,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     from celerp_inventory.projections import FREE_STOCK, OWN_RESERVED, demand_claim, is_item_available
     from celerp.connectors.product_links import external_link_for_state
     from celerp_inventory.services import (
+        OWN_COUNT_READ_AT,
         external_identity_key,
         load_catalog_family_rows,
         resolve_catalog_anchor_for_item,
@@ -1582,7 +1582,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                             "remote_deleted": False,
                             "manage_stock": None,
                             # The item keeps Celerp's own count, so every order of the store draws from it.
-                            "stock_read_at": datetime.min.replace(tzinfo=timezone.utc).isoformat(),
+                            "stock_read_at": OWN_COUNT_READ_AT,
                         },
                         expected_sku=source_sku,
                         require_unlinked=True,

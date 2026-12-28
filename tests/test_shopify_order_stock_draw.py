@@ -529,3 +529,54 @@ async def test_sync_lists_an_order_whose_stock_could_not_be_drawn_and_retries_it
         mock.post(shopify_graphql_url("draw-store")).mock(return_value=store([]))
         drawn = await ShopifyConnector.sync_orders.__wrapped__(connector, ctx, attention=again.attention)
     assert not [e for e in drawn.attention if e.get("stock_draw")]
+
+
+@pytest.mark.parametrize("link_only", [True, False], ids=["keep_celerps", "take_the_stores"])
+@pytest.mark.parametrize("placed", [-3600, 3600], ids=["before", "after"])
+async def test_an_order_of_a_matched_item_draws_celerps_own_count_once(db, placed, link_only):
+    """An item with Celerp's own count, matched by SKU to a variant, holds nothing of the store's
+    figure: an order placed before the match draws too, once, also after the product is read again."""
+    from celerp_inventory.services import upsert_external_product
+
+    cid, read = await seed_company(db, "ShopMatch"), datetime.now(timezone.utc)
+    _, root = await upsert_external_product(
+        str(cid), platform="woocommerce", product_id="1", variation_id=None, sku="TEE-S", name="Tee",
+        quantity=10, seed_quantity=True, link_fields={})
+    for again in (0, 60):
+        outcome, item = await upsert_external_product(
+            str(cid), platform="shopify", product_id="701", variation_id="7011", sku="TEE-S", name="Tee",
+            quantity=8, seed_quantity=True, link_only=link_only, read_at=_at(read, again))
+        assert (outcome, item) == ("noop" if again else "updated", root)
+        assert await _import(cid, _order(created_at=_at(read, placed))) == []
+        assert await _held(db, cid) == 2
+        assert await _sellable(db, cid, root) == 8
+
+
+async def test_a_link_moved_to_its_product_keeps_when_the_store_was_read(db):
+    """An earlier release kept the link on a lot holding the store's figure. Reading the product
+    again moves the link to the product: an order that figure counted still draws nothing."""
+    from celerp.events.engine import emit_event
+
+    cid, root, lot = await seed_company(db, "ShopLot"), "item:tee", "item:tee-lot"
+    imported = datetime(2026, 3, 1, tzinfo=timezone.utc)
+    base = {"sku": "TEE-S", "name": "Tee", "sell_by": "piece"}
+    for entity_id, data in ((root, base), (lot, {
+            **base, "quantity": 8.0, "lot": True, "parent_item_id": root, "allow_splitting": True,
+            "external_links": {"shopify": {"product_id": "701", "variant_id": "7011", "sync_enabled": True}}})):
+        event = await emit_event(
+            db, company_id=cid, entity_id=entity_id, entity_type="item", event_type="item.created", data=data,
+            actor_id=None, location_id=None, source="connector", idempotency_key=entity_id, metadata_={})
+        event.ts = imported
+    await db.commit()
+    from celerp_inventory.services import upsert_external_product
+
+    _, item = await upsert_external_product(
+        str(cid), platform="shopify", product_id="701", variation_id="7011", sku="TEE-S", name="Tee",
+        quantity=8, seed_quantity=True, read_at=datetime.now(timezone.utc).isoformat())
+    assert item == root
+    assert await _import(cid, _order(created_at=_at(imported, -3600))) == []
+    assert await _sellable(db, cid, root) == 8
+    later = {**_order(created_at=_at(imported, 3600)), "id": 6002, "name": "#2002"}
+    later["line_items"] = [{**later["line_items"][0], "id": "gid://shopify/LineItem/62"}]
+    assert await _import(cid, later) == []
+    assert await _sellable(db, cid, root) == 6

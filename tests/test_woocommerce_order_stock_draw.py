@@ -329,3 +329,53 @@ async def test_the_card_says_the_stock_waits_and_offers_the_mark(store):  # noqa
     html = to_xml(_attention_item("woocommerce", {**entry, "reconciled": True}, "en"))
     assert says not in html and t("btn.undo", "en") in html
     assert t("connectors.attention_retried", "en", service="WooCommerce") not in html
+
+
+async def _matched(store, *, link_only: bool = True) -> str:  # noqa: F811
+    """An item Celerp counts 10 of, matched by SKU to a product the store shows 8 of: the store
+    has sold 2 already."""
+    _, item = await items.upsert_external_product(
+        str(store.cid), platform="shopify", product_id="2", variation_id="20", sku="W-1", name="One",
+        quantity=10, seed_quantity=True, link_fields={})
+    if link_only:
+        store.products = [_woo_product(1, manage_stock=True, stock_quantity=8)]
+        result, _ = await store.sync()
+        assert result.ok, result.errors
+    else:
+        await items.upsert_external_product(
+            str(store.cid), platform="woocommerce", product_id="1", variation_id=None, sku="W-1", name="Store",
+            quantity=8, seed_quantity=True, read_at=datetime.now(timezone.utc).isoformat(),
+            link_fields={"manage_stock": True}, link_only=False)
+    store.session.expire_all()
+    assert (await items.sellable_quantities(store.session, store.cid))[item] == 10
+    return item
+
+
+@pytest.mark.parametrize("link_only", [True, False], ids=["keep_celerps", "take_the_stores"])
+@pytest.mark.parametrize("order", [
+    {"status": "processing", "paid": BEFORE},
+    {"status": "on-hold", "method": "bacs"},
+    {"status": "processing", "created": AFTER, "paid": AFTER},
+], ids=["before", "on_hold_before", "after"])
+async def test_an_order_of_a_matched_item_draws_celerps_own_count_once(store, order, link_only):  # noqa: F811
+    """The item keeps its own count whichever details are taken, so an order placed before the
+    match draws too, once, and what is sent is what is left."""
+    item = await _matched(store, link_only=link_only)
+    for outcome in ("created", "noop"):
+        assert await _import(store, _order(**order)) == outcome
+        assert (await items.sellable_quantities(store.session, store.cid))[item] == 8
+        assert await _sent(store) == [8]
+
+
+@pytest.mark.parametrize("matched", [True, False], ids=["own_count", "stores_figure"])
+async def test_reading_an_unchanged_product_again_keeps_which_orders_draw(store, matched):  # noqa: F811
+    item = await _matched(store) if matched else ITEM
+    if not matched:
+        await _with_eight(store)
+    link = (await item_state(store.session, store.cid, item))["external_links"]["woocommerce"]
+    store.changed = store.products
+    result, _ = await store.sync()
+    assert result.ok, result.errors
+    assert (await item_state(store.session, store.cid, item))["external_links"]["woocommerce"] == link
+    await _import(store, _order("processing", paid=BEFORE))
+    assert (await items.sellable_quantities(store.session, store.cid))[item] == 8
