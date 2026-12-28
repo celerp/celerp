@@ -2935,6 +2935,11 @@ _USER_MENU_JS = """
     if (panel && !e.target.closest('.user-menu')) {
       panel.style.display = 'none';
     }
+    /* On a narrow screen the menu button opens the side menu; a click outside the menu closes it. */
+    var menu = document.querySelector('.sidebar');
+    if (menu && !menu.contains(e.target)) {
+      menu.classList.toggle('sidebar--open', !!e.target.closest('.sidebar-toggle') && !menu.classList.contains('sidebar--open'));
+    }
   });
 })();
 """
@@ -2965,9 +2970,6 @@ _SIDEBAR_JS = """
       });
     }
   });
-  /* Mobile hamburger */
-  var btn = document.querySelector('.sidebar-toggle');
-  if (btn && sb) btn.addEventListener('click', function() { sb.classList.toggle('sidebar--open'); });
   /* The menu stays where the person left it from one page to the next. */
   if (sb) {
     try { sb.scrollTop = +sessionStorage.getItem('celerp_sidebar_scroll') || 0; } catch (e) {}

@@ -1607,10 +1607,16 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .cell-input--xxs { max-width: 60px; font-size: 12px; }
 
 /* ─── Status cards ────────────────────────────────────────────────────── */
-/* Drawn by ui.components.table.status_cards on every page: the cards share the full width. */
+/* Drawn by ui.components.table.status_cards on every page, which sets --cards to their number.
+   The cards share the full width in one row. When one row is too narrow for them all, each
+   takes at least the width that splits them over two even rows, so none is left alone. */
 .status-cards {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: var(--spacing-sm); margin-bottom: var(--spacing-md);
+  --gap: var(--spacing-sm); --card-min: 130px;
+  --two-rows: calc((100% + var(--gap)) / ((var(--cards) + 1.5) / 2) - var(--gap));
+  --one-row-short: calc(var(--cards) * (var(--card-min) + var(--gap)) - var(--gap) - 100%);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(var(--card-min), min(var(--two-rows), var(--one-row-short) * 999)), 1fr));
+  gap: var(--gap); margin-bottom: var(--spacing-md);
 }
 .status-card {
   background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
@@ -1661,7 +1667,6 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .list-filters .search-input { height: var(--control-h); }
 .list-filters .page-search-wrap { width: fit-content; max-width: 100%; }
 @media (max-width: 768px) {
-  .list-filters:has(.filter-field--wide) { margin-inline: -15px; }
   .list-filters .search-input,
   .list-filters .page-search-wrap { width: 100%; }
   .list-filters .filter-field--wide { flex-basis: 100%; }

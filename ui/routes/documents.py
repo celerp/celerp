@@ -6468,7 +6468,7 @@ def _doc_table(
 
     return Div(
         bulk_bar,
-        Table(
+        Div(Table(
             Thead(Tr(
                 *checkbox_th,
                 _th(t("th.number"), "number"), _th(t("th.type"), "type"), _th(t("th.contact"), "contact"), _th(t("th.date"), "date"),
@@ -6479,7 +6479,7 @@ def _doc_table(
             )),
             Tbody(*[_row(d) for d in docs]),
             cls="data-table sticky-head",
-        ),
+        ), cls="table-scroll-wrap"),
         bulk_js,
         id="doc-table",
     )
@@ -11852,7 +11852,7 @@ async function celerpCsvImport(input, entityId) {
         lines_section = Div(
             _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, is_inbound=_is_vendor_doc, can_receive=not bill_not_issued(doc), inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
             (fund_set_all(_fv) if _fv else None),
-            Table(
+            Div(Table(
                 Thead(Tr(*_thead_base)),
                 Tbody(*([_li_row(li, line_offset + i) for i, li in enumerate(line_items)] if line_items else [
                     Tr(Td(t("doc.no_line_items"), colspan=str(_colspan), cls="empty-state-msg"))
@@ -11861,7 +11861,7 @@ async function celerpCsvImport(input, entityId) {
                     + (" doc-lines--no-money" if pol["no_money"] and not pol["customs"] else "")
                     + (" doc-lines--customs" if pol["customs"] else "")
                     + (" doc-lines--audit" if pol["audit"] else ""),
-            ),
+            ), cls="table-scroll-wrap"),
             Script("""
 (function(){
   var CFG = JSON.parse(document.currentScript.dataset.cfg);
@@ -12664,12 +12664,10 @@ def _doc_summary_line(state: dict[str, str], chips: dict, summary: dict, currenc
     def money(key: str) -> str:
         return fmt_money(chips.get(key, 0) or 0, currency)
 
-    count_label = t("chip.invoices", lang) if doc_type == "invoice" else None
     parts = {
         "documents": lambda: f"{t('page.documents', lang)}: {rows}",
         "issued_invoices": lambda: f"{t('chip.issued_invoices', lang)}: {chips.get('invoice_count', 0)}",
-        "count": lambda: (f"{count_label}: {rows}" if count_label else
-                          t("documents.doc_type_count", lang, type=doc_type_label(doc_type), count=rows)),
+        "count": lambda: t("documents.doc_type_count", lang, type=_doc_section_label(doc_type), count=rows),
         "ar": lambda: f"{t('chip.ar', lang)}: {money('ar_outstanding')}",
         "billed": lambda: f"{t('chip.billed', lang)}: {money('ar_total')}",
         "paid": lambda: f"{t('chip.paid', lang)}: {money('ar_paid')}",

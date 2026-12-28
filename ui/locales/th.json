@@ -435,7 +435,6 @@
   "chip.not_in_totals": "{n} รายการไม่รวมในยอดรวม (ไม่มีอัตราแลกเปลี่ยนหรือจำนวนเงิน)",
   "chip.cost": "ต้นทุน",
   "chip.expired": "หมดอายุ",
-  "chip.invoices": "ใบแจ้งหนี้",
   "chip.retail": "ปลีก",
   "chip.sold": "ขายแล้ว",
   "chip.total": "ทั้งหมด",

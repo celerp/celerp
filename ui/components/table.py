@@ -198,7 +198,7 @@ def status_cards(cards: list[dict], base_url: str, active_status: str | None = N
             active_key=c.get("_active_key"),
             title=c.get("title"),
         ))
-    return Div(*els, cls="status-cards")
+    return Div(*els, cls="status-cards", style=f"--cards: {len(els)}")
 
 
 # Shared bulk-action toolbar: [N selected] [Action ▾] [Clear]. Reused across list pages so bulk

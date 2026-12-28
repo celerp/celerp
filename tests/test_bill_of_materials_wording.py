@@ -4,14 +4,16 @@
 import json
 from pathlib import Path
 
-from ui.i18n import doc_type_label, t
+from fasthtml.common import to_xml
+
+from ui.routes.documents import _doc_summary_line
 
 _EN = json.loads((Path(__file__).parents[1] / "ui/locales/en.json").read_text(encoding="utf-8"))
 
 
 def test_production_order_count_is_spelled_once_plural():
-    label = doc_type_label("production_order", "en")
-    assert t("documents.doc_type_count", "en", type=label, count=0) == "Production Orders: 0"
+    line = to_xml(_doc_summary_line({"type": "production_order"}, {}, {}))
+    assert ">Production Orders: 0<" in line
 
 
 def test_the_pages_say_bill_of_materials_not_recipe():

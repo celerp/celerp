@@ -435,7 +435,6 @@
   "chip.not_in_totals": "{n} fora dos totais (sem taxa de câmbio ou valor)",
   "chip.cost": "Custo",
   "chip.expired": "Expirado",
-  "chip.invoices": "Faturas",
   "chip.retail": "Varejo",
   "chip.sold": "Vendido",
   "chip.total": "Total",
