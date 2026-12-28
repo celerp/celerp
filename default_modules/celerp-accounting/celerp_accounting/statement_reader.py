@@ -177,7 +177,7 @@ def _start(amounts: list[Decimal | None], balances: list[Decimal | None], unread
     if first == 0 and amounts[0] is None:
         return None if unread else balances[0]
     before = amounts[:first + 1]
-    return None if None in before else balances[first] - sum(before)
+    return None if None in before else balances[first] - money_total(before)
 
 
 def _reading(opening: Decimal | None, closing: Decimal | None, amounts: list[Decimal | None],

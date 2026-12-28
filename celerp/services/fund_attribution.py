@@ -312,6 +312,7 @@ FUND_COPIES: dict[str, str] = {
     "celerp_fixed_assets.sales:_draft_invoice": DRAFT,
     "celerp_fixed_assets.sources:_bill_lines": READ,
     "celerp_fixed_assets.sources:_manual_lines": READ,
+    "ui.api_client:batch_import.payload": OWN_CHOICE,
     "ui.components.activity:<module>": READ,
     "ui.routes.accounting:setup_routes.journal_new_submit": JOURNAL_LINE,
     "ui.routes.bank:setup_routes.resolve_line": JOURNAL_LINE,

@@ -23,7 +23,6 @@ from celerp.services.business_time import business_today
 from celerp.services.company_settings import NUMBERING_CONFIRMED as CONFIRMED
 from celerp.services.company_lock import lock_company
 from celerp.services.periods import CalendarError, financial_year, financial_year_basis
-from celerp_contacts.references import party_name_sql
 
 _PREFIX_BY_DOC_TYPE = {
     "invoice": "INV",
@@ -526,6 +525,8 @@ class Holder(NamedTuple):
 def of_contact(contact: str):
     """Whether a Document names ``contact``, by the name it holds or the one its contact has
     now, whatever the case and spacing. A Document that names nobody may be anyone's."""
+    from celerp_contacts.references import party_name_sql  # a migration loads this file without Contacts
+
     def same(name):
         return sa.func.lower(sa.func.btrim(sa.func.regexp_replace(name, r"\s+", " ", "g")))
 
