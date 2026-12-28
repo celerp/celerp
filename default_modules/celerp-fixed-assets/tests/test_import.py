@@ -457,6 +457,7 @@ async def test_a_register_with_only_an_acquired_date_column_can_be_mapped(fa):
     await _cutover(fa)
     mapped = await fa._ui("POST", "/fixed-assets/import/preview", files={"csv_file": ("register.csv", (
         "name,class,acquired_date,cost\nBarn,Buildings,2019-05-01,1000\n").encode(), "text/csv")})
+    assert "flash--warning" not in mapped.text  # nothing is missing: the acquired date stands in
     form = {"csv_ref": mapped.text.split('name="csv_ref" value="', 1)[1].split('"', 1)[0],
             **{f"map__{c}": c for c in ("name", "class", "acquired_date", "cost")}}
     review = await fa._ui("POST", "/fixed-assets/import/mapped", data=form, follow_redirects=True)
