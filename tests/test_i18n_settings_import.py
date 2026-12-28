@@ -91,7 +91,7 @@ async def test_import_page_header_and_title_translate(monkeypatch):
     async def _perm(request, key):
         return None
 
-    monkeypatch.setattr(si, "base_shell", _fake_base_shell)
+    monkeypatch.setattr("ui.components.shell.base_shell", _fake_base_shell)
     monkeypatch.setattr(si, "_token", lambda request: "tok")
     monkeypatch.setattr(si, "_check_permission", _perm)
 

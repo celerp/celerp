@@ -12,6 +12,7 @@ string shape whatever the source format, so a single ``validate_cell`` applies.
 
 from __future__ import annotations
 
+import codecs
 import csv
 import datetime
 import io
@@ -22,6 +23,7 @@ import unicodedata
 import zipfile
 import zlib
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
 from typing import IO, Any, Callable, Collection, Iterator, Mapping
 
@@ -130,7 +132,8 @@ class TabularError(ValueError):
     """A file that cannot be turned into a table. Carries the offending cell
     position (``row``/``column``) for formula errors and the available sheet
     names (``sheets``) or the leading lines (``header_lines``) when the caller
-    must choose a sheet or a header row, and for a header that would lose
+    must choose a sheet or a header row, the ways a text can be read
+    (``encodings``: name to sample words) when the caller must choose one, and for a header that would lose
     values a ``code``: ``no_header``, ``extra_columns`` or ``duplicate_header``.
     ``detail`` is the keyed refusal (catalog_refusal); its text is the refusal in the
     language of the request that met it."""
@@ -144,6 +147,7 @@ class TabularError(ValueError):
         sheets: list[str] | None = None,
         code: str | None = None,
         header_lines: list[list[str]] | None = None,
+        encodings: dict[str, str] | None = None,
     ) -> None:
         super().__init__(refusal_text(detail))
         self.detail = detail
@@ -152,6 +156,7 @@ class TabularError(ValueError):
         self.sheets = sheets
         self.code = code
         self.header_lines = header_lines
+        self.encodings = encodings
 
 
 # Columns always shown in the error table (identifiers), even if they have no errors.
@@ -720,6 +725,109 @@ async def read_upload_bytes(upload: Any, limit: int = MAX_TABLE_BYTES) -> bytes:
     return b"".join(chunks)
 
 
+# The ways a text file that is not Unicode may store its letters, as spreadsheet programs save them.
+_ENCODINGS = ("cp1252", "cp1250", "cp1251", "cp1253", "cp1254", "cp1257", "cp1255", "cp1256",
+              "cp874", "cp1258", "cp932", "gb18030", "big5", "cp949")
+_NOT_TEXT = re.compile(rb"[\x00-\x08\x0e-\x1f]")
+_BETWEEN_WORDS = re.compile(rb"[\s,;\"]+")
+
+
+def _oddities(sample: str) -> int:
+    """How many characters of ``sample`` are not letters, marks or digits: a text read in the
+    wrong encoding is full of them, so the likelier readings are offered first."""
+    return sum(1 for c in sample if unicodedata.category(c)[0] not in "LMNZ")
+
+
+def decode_text(data: bytes, filename: str, encoding: str | None = None) -> str:
+    """The text of an uploaded file. Unicode is recognized for certain; any other text is read
+    in ``encoding``, the one chosen, and without a choice raises with a sample of the file's own
+    words in every encoding that can read them (``encodings``), never guessed. When all of them
+    read the same words there is nothing to choose. Every refusal has code ``encoding``."""
+    unreadable = TabularError(catalog_refusal("import.err_decode", file=filename), code="encoding")
+    marked = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    try:
+        return data.decode("utf-16" if marked else "utf-8-sig")
+    except UnicodeDecodeError:
+        if marked or _NOT_TEXT.search(data):
+            raise unreadable from None
+    words = b"\n".join(dict.fromkeys(w for w in _BETWEEN_WORDS.split(data) if not w.isascii()))
+    readings: dict[str, str] = {}  # each different reading of the words, by the first encoding that gives it
+    for name in (encoding,) if encoding in _ENCODINGS else _ENCODINGS:
+        try:
+            readings.setdefault(words.decode(name), name)
+        except UnicodeDecodeError:
+            continue
+    if len(readings) == 1:
+        return data.decode(next(iter(readings.values())))
+    samples = {name: ", ".join(text.split("\n")[:4])[:60] for text, name in readings.items()}
+    unreadable.encodings = dict(sorted(samples.items(), key=lambda s: _oddities(s[1])))
+    raise unreadable
+
+
+def delimiter_of(text: str) -> str:
+    """What separates the cells of ``text``: a comma, or the semicolon or tab that gives more of
+    the leading lines one width of two cells or more. The first line of that width (the header)
+    must hold more cells that way than with commas, and a header under other lines be followed by
+    a line of its width, so a comma file whose cells contain semicolons still reads as commas."""
+    def leading(delimiter: str) -> list[int]:
+        try:
+            return [len(line) for line in islice(csv.reader(_text_lines(text), delimiter=delimiter),
+                                                 HEADER_SEARCH_LINES)]
+        except csv.Error:
+            return []  # not how this file is separated; the read itself reports a broken file
+
+    def agreeing(widths: list[int]) -> tuple[int, int]:
+        """(lines, cells) of the commonest width."""
+        return max(((widths.count(w), w) for w in widths if w > 1), default=(0, 0))
+
+    commas = leading(",")
+    best, most = ",", agreeing(commas)[0]
+    for delimiter in (";", "\t"):
+        widths = leading(delimiter)
+        lines, cells = agreeing(widths)
+        first = widths.index(cells) if lines else 0
+        if lines >= max(most, 2 if first else 1) and (first >= len(commas) or cells > commas[first]):
+            best, most = delimiter, lines
+    return best
+
+
+# A figure with a decimal comma: 1,5 or 1.234,50 or 1 234,50. And one grouped by points: 1.234.
+_COMMA_FIGURE = re.compile(r"-?(?:[0-9]+|[0-9]{1,3}(?:[.\s'][0-9]{3})+),[0-9]+")
+_POINT_GROUPED = re.compile(r"-?[1-9][0-9]{0,2}(?:\.[0-9]{3})+")
+_COMMA_GROUPED = re.compile(r"-?[1-9][0-9]{0,2}(?:,[0-9]{3})+")
+_POINT_FIGURE = re.compile(r"-?[0-9][0-9,]*\.[0-9]+")
+_TEXT_COLS = _IDENTIFIER_COLS | {"barcode", "description", "phone", "tax_id"}
+
+
+def _read_decimal_commas(cols: list[str], rows: list[dict], notes: list[dict]) -> None:
+    """Rewrites the figures of a semicolon file that writes decimals with a comma (1.234,50) as
+    the readers take them (1234.50), and says so in ``notes`` naming the columns. Spreadsheets
+    separate by semicolons exactly because the comma is the decimal mark there; one figure that
+    writes a decimal point contradicts it, and then every cell stays as written. When every such
+    figure has three digits after its mark (1,234 or 1.234) nothing says whether it marks decimals
+    or thousands: they stay as written too, and ``notes`` asks for them to be checked. Codes, names
+    and other text columns stay as written."""
+    figures = [c for c in cols
+               if _COMMON_ALIASES.get(normalize_header(c), normalize_header(c)) not in _TEXT_COLS]
+    cells = [(row, col, row[col].strip()) for row in rows for col in figures]
+    if any(_POINT_FIGURE.fullmatch(v) and not _POINT_GROUPED.fullmatch(v) for _, _, v in cells):
+        return
+    if not any(_COMMA_FIGURE.fullmatch(v) and not _COMMA_GROUPED.fullmatch(v) for _, _, v in cells):
+        unclear = {col: v for _, col, v in cells if _COMMA_GROUPED.fullmatch(v) or _POINT_GROUPED.fullmatch(v)}
+        if unclear:
+            notes.append(catalog_refusal("import.note_unclear_figures", columns=", ".join(unclear),
+                                         written=next(iter(unclear.values()))))
+        return
+    changed: dict[str, tuple[str, str]] = {}
+    for row, col, value in cells:
+        if _COMMA_FIGURE.fullmatch(value) or _POINT_GROUPED.fullmatch(value):
+            row[col] = re.sub(r"[.\s']", "", value).replace(",", ".")
+            changed.setdefault(col, (value, row[col]))
+    written, read = next(iter(changed.values()))
+    notes.append(catalog_refusal("import.note_decimal_comma", columns=", ".join(changed),
+                                 written=written, read=read))
+
+
 def _csv_lines(text: str, delimiter: str = ",") -> list[list[str]]:
     """Every line of CSV text as cells, BOM stripped."""
     if text.startswith("\ufeff"):
@@ -944,17 +1052,31 @@ def read_xlsx(data: bytes, *, sheet: str | None, header_row: int = 0) -> tuple[l
     return _table(_xlsx_lines(data, sheet=sheet), header_row)
 
 
-def _lines(data: bytes, filename: str, *, sheet: str | None) -> list[list[str]]:
-    """Dispatch on the file suffix. CSV and .xlsx are supported; .xlsm/.xls and
-    everything else raise."""
+def is_workbook(filename: str) -> bool:
+    return Path(filename).suffix.lower() in (".xlsx", ".xlsm")
+
+
+def _lines(data: bytes, filename: str, *, sheet: str | None, encoding: str | None = None) -> tuple[list[list[str]], str]:
+    """(lines, delimiter) by file suffix, the delimiter empty for a workbook. A workbook's macros
+    are never read. .xls and everything else raise."""
     if len(data) > MAX_TABLE_BYTES:
         raise TabularError(catalog_refusal("import.err_file_too_large"))
+    if is_workbook(filename):
+        return _xlsx_lines(data, sheet=sheet), ""
     suffix = Path(filename).suffix.lower()
-    if suffix == ".csv":
-        return _csv_lines(data.decode("utf-8-sig"))
-    if suffix == ".xlsx":
-        return _xlsx_lines(data, sheet=sheet)
+    if suffix in (".csv", ".tsv", ".txt"):
+        text = decode_text(data, filename, encoding)
+        delimiter = delimiter_of(text)
+        return _csv_lines(text, delimiter), delimiter
     raise TabularError(catalog_refusal("import.err_unsupported_type", type=suffix or repr(filename)), code="unsupported_type")
+
+
+def _read_table(lines: list[list[str]], delimiter: str, header_row: int,
+                notes: list[dict] | None) -> tuple[list[str], list[dict]]:
+    cols, rows = _table(lines, header_row)
+    if delimiter == ";" and notes is not None:
+        _read_decimal_commas(cols, rows, notes)
+    return cols, rows
 
 
 def read_table(
@@ -963,11 +1085,14 @@ def read_table(
     *,
     sheet: str | None = None,
     header_row: int = 0,
+    notes: list[dict] | None = None,
 ) -> tuple[list[str], list[dict]]:
-    """(header, rows) of a CSV or .xlsx file, line ``header_row`` as the header.
-    Both formats enter the same grid, so a workbook and the same data saved as
-    CSV read identically."""
-    return _table(_lines(data, filename, sheet=sheet), header_row)
+    """(header, rows) of a CSV, text or workbook file, line ``header_row`` as the header.
+    Every format enters the same grid, so a workbook and the same data saved as
+    CSV read identically. What was read differently from how the file writes it is
+    added to ``notes`` (keyed messages), for the caller to show; without ``notes`` every
+    cell reads as written."""
+    return _read_table(*_lines(data, filename, sheet=sheet), header_row, notes)
 
 
 # Lines searched for the header row: a title, a note and a blank line above the
@@ -987,16 +1112,19 @@ def read_table_at_header(
     sheet: str | None = None,
     header_row: int | None = None,
     known: Collection[str] = (),
+    encoding: str | None = None,
+    notes: list[dict] | None = None,
 ) -> tuple[list[str], list[dict], int]:
-    """(header, rows, header row) of a CSV or .xlsx file whose header row is
+    """(header, rows, header row) of a CSV, text or workbook file whose header row is
     chosen (``header_row``) or found among its leading lines (``detect_header_row``).
 
     When no line is clearly the header, raises with code ``header_row`` and the
     leading lines, so the caller can ask which one it is. Every importer that
     reads a file reads it here, so a workbook and a CSV choose their header the
-    same way.
+    same way. ``encoding`` is the one chosen for a text (``decode_text``);
+    ``notes`` as in ``read_table``.
     """
-    lines = _lines(data, filename, sheet=sheet)
+    lines, delimiter = _lines(data, filename, sheet=sheet, encoding=encoding)
     if not any(any(line) for line in lines):
         raise TabularError(catalog_refusal("import.err_empty", file=filename), code="empty")
     if header_row is None:
@@ -1006,7 +1134,7 @@ def read_table_at_header(
                 catalog_refusal("import.err_choose_header_row"), code="header_row",
                 header_lines=lines[:HEADER_SEARCH_LINES],
             )
-    return (*_table(lines, header_row), header_row)
+    return (*_read_table(lines, delimiter, header_row, notes), header_row)
 
 
 def detect_header_row(lines: list[list[str]], known: Collection[str]) -> int | None:

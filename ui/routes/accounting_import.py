@@ -252,7 +252,7 @@ def setup_routes(app):
         original_cols = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
         mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(_CHART_SPEC.cols), required_targets=_CHART_SPEC.required)
         if mapping_errors:
-            csv_ref = await stash_import_csv(token, csv_text)
+            csv_ref = await stash_import_csv(token, csv_text, form=form)
             rows = list(csv.DictReader(io.StringIO(csv_text)))
             return await base_shell(
                 page_header(t("accounting_import.header_chart")),
@@ -273,7 +273,7 @@ def setup_routes(app):
             )
 
         remapped_csv, remapped_cols = apply_column_mapping(form, csv_text)
-        csv_ref = await stash_import_csv(token, remapped_csv)
+        csv_ref = await stash_import_csv(token, remapped_csv, form=form)
         rows = list(csv.DictReader(io.StringIO(remapped_csv)))
         cols = remapped_cols or (list(rows[0].keys()) if rows else _CHART_SPEC.cols)
 
@@ -297,7 +297,7 @@ def setup_routes(app):
         rows = list(csv.DictReader(io.StringIO(csv_data)))
         cols = list(rows[0].keys()) if rows else _CHART_SPEC.cols
         rows = apply_fixes_to_rows(form, rows, cols)
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols))
+        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), form=form)
         return await _chart_review(token, csv_ref, rows, cols)
 
     @app.post("/accounting/import/chart/errors")

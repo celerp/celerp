@@ -2547,7 +2547,7 @@ def setup_routes(app):
         original_cols = list(_csv_mod.DictReader(_io.StringIO(csv_text)).fieldnames or [])
         mapping_errors = _csv_validate_column_mapping(form, original_cols, core_fields=set(_CONTACT_IMPORT_SPEC.cols), required_targets=_CONTACT_IMPORT_SPEC.required)
         if mapping_errors:
-            csv_ref = await stash_import_csv(token, csv_text)
+            csv_ref = await stash_import_csv(token, csv_text, form=form)
             rows = list(_csv_mod.DictReader(_io.StringIO(csv_text)))
             return await base_shell(
                 page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
@@ -2569,7 +2569,7 @@ def setup_routes(app):
             )
 
         remapped_csv, remapped_cols = _csv_apply_column_mapping(form, csv_text)
-        csv_ref = await stash_import_csv(token, remapped_csv)
+        csv_ref = await stash_import_csv(token, remapped_csv, form=form)
         rows = list(_csv_mod.DictReader(_io.StringIO(remapped_csv)))
         cols = remapped_cols or (list(rows[0].keys()) if rows else _CONTACT_IMPORT_SPEC.cols)
 
@@ -2610,7 +2610,7 @@ def setup_routes(app):
         rows = list(_csv_mod.DictReader(_io.StringIO(csv_data)))
         cols = list(rows[0].keys()) if rows else _CONTACT_IMPORT_SPEC.cols
         rows = _csv_apply_fixes(form, rows, cols)
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols))
+        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), form=form)
         return _csv_validation_result(
             col_labels=_csv_translated_labels(_CONTACT_IMPORT_LABEL_KEYS),
             csv_ref=csv_ref,

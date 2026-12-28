@@ -446,7 +446,7 @@ class TestMappingInvariant:
                     seen += 1
                     kws = {k.arg for k in node.keywords}
                     assert {"core_fields", "required_targets"} <= kws, f"{path.name}:{node.lineno}"
-        assert seen >= 7
+        assert seen >= 4  # one of them serves every import that uses the shared steps
 
 
 async def _seed_company(session) -> uuid.UUID:
@@ -1512,7 +1512,7 @@ class TestTabularParityInvariant:
         assert await _read(data, "items.xlsx") == ([{"sku": "A"}], None)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("filename", ["items.xls", "items.xlsm", "items.pdf"])
+    @pytest.mark.parametrize("filename", ["items.xls", "items.pdf"])
     async def test_unsupported_formats_are_refused_with_a_reason(self, filename):
         rows, err = await _read(b"whatever", filename)
         suffix = "." + filename.rsplit(".", 1)[1]
@@ -1526,7 +1526,7 @@ class TestTabularParityInvariant:
 
     def test_upload_form_accepts_csv_and_xlsx(self):
         html = to_xml(ci.upload_form(template_href="/t", preview_action="/p"))
-        assert 'accept=".csv,.xlsx"' in html and "xlsx" in html
+        assert f'accept="{ci.TABLE_ACCEPT}"' in html and "xlsx" in html
         assert 'name="sheet"' not in html
 
     @pytest.mark.asyncio

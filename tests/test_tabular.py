@@ -73,11 +73,11 @@ def test_xlsx_formula_cell_rejected_with_position():
     assert excinfo.value.column == "B"
 
 
-def test_xlsm_xls_rejected():
+def test_xlsm_is_read_and_xls_rejected():
     data = _xlsx_bytes({"Only": [["sku"], ["A1"]]})
-    for filename in ("book.xlsm", "book.xls"):
-        with pytest.raises(tabular.TabularError):
-            tabular.read_table(data, filename)
+    assert tabular.read_table(data, "book.xlsm") == (["sku"], [{"sku": "A1"}])
+    with pytest.raises(tabular.TabularError):
+        tabular.read_table(data, "book.xls")
 
 
 def test_zip_bomb_rejected_before_parse():

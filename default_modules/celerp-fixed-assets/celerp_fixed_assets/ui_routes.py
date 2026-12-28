@@ -61,7 +61,7 @@ from ui.components.table import (EMPTY, select_all_th, breadcrumbs, bulk_toolbar
                                  PARTY_PRELOAD, PARTY_SEARCH_URL)
 from ui.config import get_company_id, get_role, get_token
 from ui.i18n import refusal_text, t
-from ui.routes.csv_import import read_tabular_source
+from ui.routes.csv_import import TABLE_ACCEPT, read_tabular_source
 from celerp.importers import tabular
 from celerp.modules.registry import uses_module
 from celerp.services.money import SIDES, money_number, money_net, to_decimal, to_float
@@ -2270,7 +2270,7 @@ def _revalue_files_card(request: Request, class_id: str, report: dict | None) ->
                        Button(t("fixed_assets.valuer_report_upload"), type="submit", cls="btn btn--secondary"),
                        method="post", action=safe_url(_page_company_action(request, f"{base}/report")), enctype="multipart/form-data", cls=_STACK)
     values_form = Form(_field(t("fixed_assets.fair_values_file"),
-                              Input(type="file", name="csv_file", accept=".csv,.xlsx", cls="form-input",
+                              Input(type="file", name="csv_file", accept=TABLE_ACCEPT, cls="form-input",
                                     aria_label=t("fixed_assets.fair_values_file")),
                               t("fixed_assets.fair_values_file_hint")),
                        Button(t("fixed_assets.fair_values_upload"), type="submit", cls="btn btn--secondary"),

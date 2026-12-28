@@ -1733,7 +1733,8 @@ def setup_routes(app):
         cols = list(dict.fromkeys([*(remapped_cols or spec.cols), *(k for row in rows for k in row)]))
 
         # The mapped rows become the import's draft; every later step reads it.
-        draft = {"upsert": False, "decisions": {}, "source": uploaded.get("source") or {}}
+        draft = {"upsert": False, "decisions": {}, "source": uploaded.get("source") or {},
+                 "notes": uploaded.get("notes") or []}
         csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), draft)
         return RedirectResponse(f"/inventory/import/draft/{csv_ref}", status_code=303)
 
@@ -8020,6 +8021,7 @@ from ui.routes.csv_import import (
     import_result_panel,
     plan_error_report_response,
     plan_review_panel,
+    read_notes,
     reviewed_exclusions,
     stage_tabular_upload,
     upload_form as _csv_upload_form,
@@ -8111,7 +8113,7 @@ async def _item_import_review(token: str, csv_ref: str, *, notice: str = ""):
         cancel_action="/inventory/import/cancel",
         upload_href="/inventory/import",
         notice=notice,
-        extra=_import_cost_changes(plan.get("cost_changes") or []),
+        extra=Div(read_notes(draft.get("notes") or []), _import_cost_changes(plan.get("cost_changes") or [])),
     )
 
 

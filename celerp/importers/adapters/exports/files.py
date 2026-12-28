@@ -82,8 +82,7 @@ def _lines(name: str, data: bytes) -> list[list[str]]:
         if data[:2] == b"PK":
             return tabular.workbook_lines(data, LIMITS)
         text = _text(name, data)
-        first = text.split("\n", 1)[0]
-        return tabular.delimited_lines(text, "\t" if first.count("\t") > first.count(",") else ",", LIMITS)
+        return tabular.delimited_lines(text, tabular.delimiter_of(text), LIMITS)
     except tabular.TabularError as exc:
         raise ScanError(t("migration.err_export_unreadable_because", name=name, reason=str(exc))) from exc
     except (csv.Error, SyntaxError, *CONVERSION_ERRORS) as exc:

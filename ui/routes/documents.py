@@ -2436,10 +2436,8 @@ def setup_routes(app):
         from celerp.importers import tabular
         try:
             fieldnames, rows = tabular.read_table(await tabular.read_upload_bytes(upload), "items.csv")
-        except UnicodeDecodeError:
-            return _J({"error": t("doc.csv_decode_error")}, status_code=400)
         except tabular.TabularError as exc:
-            return _J({"error": str(exc)}, status_code=400)
+            return _J({"error": t("doc.csv_decode_error") if exc.code == "encoding" else str(exc)}, status_code=400)
         if not fieldnames:
             return _J({"error": t("doc.csv_no_headers")}, status_code=400)
         # Read exactly as written, unless the user marks the file as a Celerp export.

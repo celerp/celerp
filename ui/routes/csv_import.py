@@ -62,6 +62,9 @@ from ui.components.encode import call, js_value, safe_url
 
 logger = logging.getLogger(__name__)
 
+# The files every spreadsheet import reads (celerp.importers.tabular._lines).
+TABLE_ACCEPT = ".csv,.tsv,.txt,.xlsx,.xlsm"
+
 async def _company_id(token: str) -> str:
     return str((await api.get_company(token)).get("id") or "")
 
@@ -83,10 +86,32 @@ async def _staged_for(token: str, company_id: str, ref: str) -> str:
     return ref
 
 
-async def stash_import_csv(token: str, csv_text: str, draft: dict | None = None) -> str:
-    """Stage CSV text, and the draft state of its import, for the authenticated company; return its reference."""
+class StagedRef(str):
+    """The reference of a staged import, with what its file was read differently from how it is
+    written (keyed messages), so every step that shows the import can say so."""
+
+    notes: list[dict]
+
+
+async def stash_import_csv(token: str, csv_text: str, draft: dict | None = None, *, form: Any = None) -> StagedRef:
+    """Stage CSV text, and the draft state of its import, for the authenticated company; return its reference.
+    ``form`` is the submitted step the text was made from: the notes of its stage stay with the import."""
     company_id = await _company_id(token)
-    return await _staged_for(token, company_id, import_stage.write_stage(company_id, csv_text, draft))
+    before = import_stage.read_draft(company_id, str(form.get("csv_ref") or "")) if form is not None else None
+    if before is not None and before[1].get("notes"):
+        draft = {**(draft or {}), "notes": before[1]["notes"]}
+    ref = StagedRef(await _staged_for(token, company_id, import_stage.write_stage(company_id, csv_text, draft)))
+    ref.notes = list((draft or {}).get("notes") or [])
+    return ref
+
+
+def _notes_of(csv_ref: str) -> FT | str:
+    return read_notes(getattr(csv_ref, "notes", []))
+
+
+def read_notes(notes: list[dict]) -> FT | str:
+    """What the file was read differently from how it is written, for the person to check."""
+    return Div(*[P(refusal_text(n)) for n in notes], cls="flash flash--info import-read-notes") if notes else ""
 
 
 async def load_import_draft(token: str, ref: str) -> tuple[str, dict, int] | None:
@@ -127,20 +152,24 @@ async def stage_tabular_upload(
         if err:
             return [], "", err
     sheet, header_row = _source_choice(form)
+    encoding = str(form.get("encoding") or "") or None
     celerp_export = bool(form.get(CELERP_EXPORT_FIELD))
+    notes: list[dict] = []
     rows, header_row, err = read_tabular_source(
         content, filename, sheet=sheet, header_row=header_row, known=known, celerp_export=celerp_export,
+        encoding=encoding, notes=notes,
     )
     try:
         if isinstance(err, UploadError) and err.asks:
             err.celerp_export = celerp_export
+            err.encoding = encoding
             err.source_ref = source_ref or await _stage_upload_source(token, content, filename)
             return [], "", err
         if err:
             return rows, "", err
         cols = list(rows[0].keys()) if rows else []
         source = {"filename": filename, "sheet": sheet, "header_row": header_row}
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), {"source": source})
+        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), {"source": source, **({"notes": notes} if notes else {})})
     except OSError:
         logger.exception("Could not stage an uploaded import file")
         return [], "", t("import.err_stage_unavailable")
@@ -295,36 +324,39 @@ def import_back_link(home: str) -> Any:
     return A(t("btn.back"), href=safe_url(home), cls="btn btn--secondary")
 
 
-def import_page_header(title: str, home: str) -> FT:
-    """An upload page's header: Back to ``home`` and the template download at ``home/import/template``.
+def import_page_header(title: str, home: str, base: str | None = None) -> FT:
+    """An upload page's header: Back to ``home`` and the template download under ``base``, by default ``home/import``.
     The same before and after a failed upload."""
     from ui.components.shell import page_header
 
     return page_header(title,
                        import_back_link(home),
-                       A(t("btn.download_template"), href=safe_url(f"{home}/import/template"), cls="btn btn--secondary"))
+                       A(t("btn.download_template"), href=safe_url(f"{base or home + '/import'}/template"),
+                         cls="btn btn--secondary"))
 
 
-def import_upload_form(home: str, spec: CsvImportSpec, error: str | None = None) -> FT:
-    """The upload form of a mapped CSV import under ``home``, with ``error`` after a failed upload."""
+def import_upload_form(base: str, spec: CsvImportSpec, error: str | None = None, hint: str | None = None) -> FT:
+    """The upload form of a mapped CSV import whose steps are under ``base``, with ``error`` after a failed upload."""
     return upload_form(
         cols=spec.cols,
-        template_href=f"{home}/import/template",
-        preview_action=f"{home}/import/preview",
+        template_href=f"{base}/template",
+        preview_action=f"{base}/preview",
         has_mapping=True,
         error=error,
+        hint=hint,
     )
 
 
 async def import_upload_page(request, title_key: str, home: str, spec: CsvImportSpec, nav_active: str,
-                             *extra: Any, error: str | None = None) -> Any:
+                             *extra: Any, error: str | None = None, base: str | None = None,
+                             hint: str | None = None) -> Any:
     """Step 1 of a mapped CSV import under ``home``: its header, the upload form and any ``extra`` panels,
     the same after a failed upload, which shows ``error``."""
     from ui.components.shell import base_shell, page_title
 
     return await base_shell(
-        import_page_header(t(title_key), home),
-        import_upload_form(home, spec, error),
+        import_page_header(t(title_key), home, base),
+        import_upload_form(base or f"{home}/import", spec, error, hint),
         *extra,
         title=page_title(title_key),
         nav_active=nav_active,
@@ -333,26 +365,26 @@ async def import_upload_page(request, title_key: str, home: str, spec: CsvImport
 
 
 def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImportSpec, nav_active: str,
-                              upsert_key: str, upload_extra: Any = None, col_labels: dict[str, str] | None = None,
-                              review_fields: Any = None) -> None:
+                              upsert_key: str | None = None, upload_extra: Any = None,
+                              col_labels: dict[str, str] | None = None, review_fields: Any = None,
+                              base: str | None = None, validate: Any = None) -> None:
     """Serve steps 1 to 3 of a mapped CSV import under ``home``: ``/import/preview`` (upload, then map
     columns), ``/import/mapped`` (apply the mapping, then validate) and ``/import/revalidate`` (on-screen
     fixes). ``upload_extra()`` returns the panels shown beside the upload form; ``review_fields(token, rows,
-    form)`` returns the fields asked for on the review step."""
+    form)`` returns the fields asked for on the review step. ``base`` replaces ``home/import`` as the address of
+    the steps, ``validate(col, value, row)`` the check of a cell against ``spec``."""
     from starlette.requests import Request
     from starlette.responses import RedirectResponse
 
     import ui.config as config
     from ui.components import shell
 
-    base = f"{home}/import"
-
-    def validate(c, v, r):
-        return validate_cell(spec, c, v)
+    base = base or f"{home}/import"
+    validate = validate or (lambda c, v, r: validate_cell(spec, c, v))
 
     async def upload_page(request, error: str) -> Any:
         extra = upload_extra() if upload_extra else ()
-        return await import_upload_page(request, title_key, home, spec, nav_active, *extra, error=error)
+        return await import_upload_page(request, title_key, home, spec, nav_active, *extra, error=error, base=base)
 
     async def step_page(request, body: Any) -> Any:
         return await shell.base_shell(shell.page_header(t(title_key)), body, title=shell.page_title(title_key),
@@ -369,7 +401,7 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
         return validation_result(
             col_labels=col_labels, csv_ref=csv_ref, rows=rows, cols=cols, validate=validate,
             confirm_action=f"{base}/confirm", error_report_action=f"{base}/errors", back_href=base,
-            revalidate_action=f"{base}/revalidate", has_mapping=True, upsert_label=t(upsert_key),
+            revalidate_action=f"{base}/revalidate", has_mapping=True, upsert_label=t(upsert_key) if upsert_key else None,
             form_fields=await review_fields(token, rows, form) if review_fields else "",
         )
 
@@ -398,12 +430,12 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
         mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(spec.cols),
                                                  required_targets=spec.required)
         if mapping_errors:
-            csv_ref = await stash_import_csv(token, csv_text)
+            csv_ref = await stash_import_csv(token, csv_text, form=form)
             rows = list(csv.DictReader(io.StringIO(csv_text)))
             return await step_page(request, mapping_form(original_cols, csv_ref, rows, errors=mapping_errors,
                                                          form_values=dict(form)))
         remapped_csv, remapped_cols = apply_column_mapping(form, csv_text)
-        csv_ref = await stash_import_csv(token, remapped_csv)
+        csv_ref = await stash_import_csv(token, remapped_csv, form=form)
         rows = list(csv.DictReader(io.StringIO(remapped_csv)))
         cols = remapped_cols or (list(rows[0].keys()) if rows else spec.cols)
         return await step_page(request, await review(token, csv_ref, rows, cols, None))
@@ -417,11 +449,11 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
         form = await request.form()
         csv_data = await resolve_import_csv(token, form)
         if not csv_data:
-            return import_upload_form(home, spec, error=t("import.csv_expired"))
+            return import_upload_form(base, spec, error=t("import.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
         cols = list(rows[0].keys()) if rows else spec.cols
         rows = apply_fixes_to_rows(form, rows, cols)
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols))
+        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), form=form)
         return await review(token, csv_ref, rows, cols, form)
 
 
@@ -598,6 +630,7 @@ def column_mapping_form(
             cls="import-hint",
         ),
         error_block,
+        _notes_of(csv_ref),
         warning,
         Form(
             Input(type="hidden", name="csv_ref", value=csv_ref),
@@ -1003,11 +1036,15 @@ def _header_line_label(index: int, line: list[str]) -> str:
 
 
 def _source_choice_form(error: UploadError, preview_action: str) -> FT:
-    """Choose the sheet or header row of the staged file, without uploading it again."""
+    """Choose the letters, sheet or header row of the staged file, without uploading it again."""
     return Form(
         Input(type="hidden", name="source_ref", value=error.source_ref),
         Input(type="hidden", name="sheet", value=error.sheet) if error.sheet else "",
+        Input(type="hidden", name="encoding", value=error.encoding) if error.encoding else "",
         Input(type="hidden", name=CELERP_EXPORT_FIELD, value="1") if error.celerp_export else "",
+        _choice_picker("encoding", t("import.encoding_label"),
+                       [(name, f"{sample} ({name})") for name, sample in error.encodings.items()],
+                       ) if error.encodings else "",
         _choice_picker("sheet", t("import.sheet_label"), error.sheets) if error.sheets else "",
         _choice_picker(
             "header_row", t("import.header_row_label"),
@@ -1036,7 +1073,7 @@ def upload_form(
         _source_choice_form(error, preview_action) if isinstance(error, UploadError) and error.asks else "",
         P(hint, cls="form-hint", style="margin:0 0 8px") if hint else "",
         Form(
-            Input(type="file", id="csv_file", name="csv_file", accept=".csv,.xlsx",
+            Input(type="file", id="csv_file", name="csv_file", accept=TABLE_ACCEPT,
                   required=True, style="display:none"),
             Div(
                 Div(icon("file-text"), cls="import-dropzone-icon"),
@@ -1074,14 +1111,19 @@ class UploadError(str):
     sheet: str | None
     source_ref: str
     celerp_export: bool
+    encodings: dict[str, str]
+    encoding: str | None
 
     def __new__(
         cls, message: str, sheets: list[str] | None = None, *,
         header_lines: list[list[str]] | None = None, filename: str = "", sheet: str | None = None,
+        encodings: dict[str, str] | None = None,
     ) -> "UploadError":
         obj = super().__new__(cls, message)
         obj.sheets = list(sheets or [])
         obj.header_lines = list(header_lines or [])
+        obj.encodings = dict(encodings or {})
+        obj.encoding = None
         obj.filename = filename
         obj.sheet = sheet
         obj.source_ref = ""
@@ -1090,7 +1132,7 @@ class UploadError(str):
 
     @property
     def asks(self) -> bool:
-        return bool(self.sheets or self.header_lines)
+        return bool(self.sheets or self.header_lines or self.encodings)
 
 
 async def _upload_content(form: Any) -> tuple[bytes, str, str | None]:
@@ -1107,9 +1149,9 @@ async def _upload_content(form: Any) -> tuple[bytes, str, str | None]:
 
 def read_tabular_source(
     content: bytes, filename: str, *, sheet: str | None = None, header_row: int | None = None, known: Any = (),
-    celerp_export: bool = False,
+    celerp_export: bool = False, encoding: str | None = None, notes: list[dict] | None = None,
 ) -> tuple[list[dict], int | None, str | None]:
-    """Return (rows, header row, error) for the bytes of a .csv or .xlsx file.
+    """Return (rows, header row, error) for the bytes of a CSV, text or workbook file.
 
     Both formats go through ``tabular.read_table_at_header``, so a workbook and
     the same data saved as CSV yield identical rows and choose their header row
@@ -1118,20 +1160,24 @@ def read_tabular_source(
     then carries what to choose from. Every message names the file, and only a
     CSV file is ever described as CSV.
 
-    Every cell reads exactly as written. Only a CSV file the user marks as a
+    Every cell reads exactly as written, except what ``notes`` receives a message about. A text
+    whose letters could be read more than one way is read in ``encoding`` once chosen. Only a CSV file the user marks as a
     Celerp export (``celerp_export``) has the quote the export put before a
     formula character taken off, so the stored value comes back; a workbook is
     never a Celerp export.
     """
     try:
         fieldnames, rows, header_row = tabular.read_table_at_header(
-            content, filename, sheet=sheet, header_row=header_row, known=known,
+            content, filename, sheet=sheet, header_row=header_row, known=known, encoding=encoding, notes=notes,
         )
-    except UnicodeDecodeError:
-        return [], None, t("import.err_decode", file=filename)
     except csv.Error:
         return [], None, t("import.err_parse", file=filename)
     except tabular.TabularError as exc:
+        if exc.encodings:
+            return [], None, UploadError(t("import.err_choose_encoding", file=filename), encodings=exc.encodings,
+                                         filename=filename)
+        if exc.code == "encoding":
+            return [], None, str(exc)
         if exc.sheets:
             return [], None, UploadError(t("import.err_choose_sheet", file=filename), sheets=exc.sheets,
                                          filename=filename)
@@ -1146,13 +1192,13 @@ def read_tabular_source(
         return [], None, t("import.err_no_header", file=filename)
     if not rows:
         return [], None, t("import.err_empty", file=filename)
-    if celerp_export and Path(filename).suffix.lower() == ".csv":
+    if celerp_export and not tabular.is_workbook(filename):
         csv_unquote_rows(rows)
     return rows, header_row, None
 
 
 async def read_tabular_upload(form: Any, known: Any = ()) -> tuple[list[dict], str | None]:
-    """Return (rows, error) for an uploaded .csv or .xlsx file (``read_tabular_source``)."""
+    """Return (rows, error) for an uploaded CSV, text or workbook file (``read_tabular_source``)."""
     content, filename, err = await _upload_content(form)
     if err:
         return [], err
@@ -1239,6 +1285,7 @@ def _fix_errors_panel(
     has_mapping: bool = False,
     *,
     col_labels: dict[str, str],
+    notes: Any = "",
 ) -> FT:
     """Inline-fix error panel: editable error cells + fill-all bars."""
     ok_count = len(rows) - len(error_row_indices)
@@ -1359,6 +1406,7 @@ def _fix_errors_panel(
         Style(_INLINE_FIX_CSS),
         _step_indicator(review_step, has_mapping=has_mapping),
         Div(
+            notes,
             P(
                 # The count is bolded inside the one translated sentence.
                 *_bold_count(t("import.cells_need_fixing_one" if total_errors == 1 else "import.cells_need_fixing_many",
@@ -1472,6 +1520,7 @@ def validation_result(
             back_href=back_href,
             has_mapping=has_mapping,
             col_labels=col_labels or {},
+            notes=_notes_of(csv_ref),
         )
 
     # Clean - confirm panel with preview table
@@ -1483,7 +1532,7 @@ def validation_result(
         back_href=back_href,
         has_mapping=has_mapping,
         upsert_control=_upsert_control(upsert_label) if upsert_label else "",
-        notes=notes,
+        notes=Div(_notes_of(csv_ref), notes),
         ready=ready,
         col_labels=col_labels or {},
         form_fields=form_fields,

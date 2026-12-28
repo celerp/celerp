@@ -36,6 +36,7 @@ from ui.routes.csv_import import (
     load_import_draft,
     plan_error_report_response,
     plan_review_panel,
+    read_notes,
     reviewed_exclusions,
     save_import_draft,
     stage_tabular_upload,
@@ -181,7 +182,8 @@ async def _review(token: str, ref: str, *, notice: str = "") -> FT:
         rows=rows, cols=cols, col_labels=_labels(), csv_ref=ref, revision=revision,
         plan={**plan, "preview_hash": plan["fingerprint"], "decisions": {"exclude": _excluded(draft)}},
         review_action=f"{_HOME}/review", confirm_action=f"{_HOME}/confirm", error_report_action=f"{_HOME}/errors",
-        cancel_action=f"{_HOME}/cancel", upload_href=_HOME, notice=notice, extra=_review_extra(plan, currency),
+        cancel_action=f"{_HOME}/cancel", upload_href=_HOME, notice=notice, 
+        extra=Div(read_notes(draft.get("notes") or []), _review_extra(plan, currency)),
         money_cols=_MONEY, currency=currency)
 
 
@@ -302,7 +304,8 @@ def setup_import_routes(app) -> None:
         if errors:
             return await _page(request, page_header(t(_TITLE)), _mapping(form, csv_text, ref, errors),
                                title_key=_TITLE)
-        draft = {"filename": (uploaded.get("source") or {}).get("filename") or "", "exclude": []}
+        draft = {"filename": (uploaded.get("source") or {}).get("filename") or "", "exclude": [],
+                 "notes": uploaded.get("notes") or []}
         draft_ref = await stash_import_csv(token, mapped_csv, draft)
         return RedirectResponse(f"{_HOME}/draft/{draft_ref}", status_code=303)
 

@@ -18840,7 +18840,7 @@ class TestInventoryImportDraftReview:
         }, _CLEAN_ROWS_PREVIEW)
         _csv_text, draft, _revision = read_draft(_TEST_COMPANY_ID, ref)
         assert draft["upsert"] is True
-        assert draft["decisions"] == {"exclude": ["3"], "import_summary": [], "separate_lots": ["L1"]}
+        assert draft["decisions"] == {"exclude": [3], "import_summary": [], "separate_lots": ["L1"]}
         assert planner.await_args.kwargs["upsert"] is True
         assert planner.await_args.kwargs["decisions"] == draft["decisions"]
 

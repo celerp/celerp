@@ -335,42 +335,6 @@
       ],
       "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_confirm",
       "approval": "initial inventory"
-    },
-    {
-      "members": [
-        "ui/routes/settings_import.py::setup_routes.import_locations_mapped",
-        "ui/routes/settings_import.py::setup_routes.import_taxes_mapped",
-        "ui/routes/settings_import.py::setup_routes.import_terms_mapped"
-      ],
-      "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_mapped",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
-        "ui/routes/settings_import.py::setup_routes.import_locations_page",
-        "ui/routes/settings_import.py::setup_routes.import_taxes_page",
-        "ui/routes/settings_import.py::setup_routes.import_terms_page"
-      ],
-      "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_page",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
-        "ui/routes/settings_import.py::setup_routes.import_locations_preview",
-        "ui/routes/settings_import.py::setup_routes.import_taxes_preview",
-        "ui/routes/settings_import.py::setup_routes.import_terms_preview"
-      ],
-      "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_preview",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
-        "ui/routes/settings_import.py::setup_routes.import_locations_revalidate",
-        "ui/routes/settings_import.py::setup_routes.import_taxes_revalidate",
-        "ui/routes/settings_import.py::setup_routes.import_terms_revalidate"
-      ],
-      "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_revalidate",
-      "approval": "initial inventory"
     }
   ],
   "jobs": {
