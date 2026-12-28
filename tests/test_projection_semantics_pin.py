@@ -136,7 +136,7 @@ PINNED = {
     "celerp/importers/adapters/manager_io/attachments.py": "64b133a5f64aba51",
     "celerp/importers/adapters/manager_io/book.py": "02572d765a75c0e9",
     "celerp/importers/adapters/manager_io/fields.py": "04b5d5b2cd76a511",
-    "celerp/importers/adapters/manager_io/ledger.py": "4b52eaf627fb8421",
+    "celerp/importers/adapters/manager_io/ledger.py": "7a8988b9de314737",
     "celerp/importers/adapters/manager_io/mappings.py": "f3bff19c068b501f",
     "celerp/importers/adapters/manager_io/protobuf.py": "b0b610ad26009a5f",
     "celerp/importers/adapters/manager_io/reconcile.py": "918595caeb23939f",
