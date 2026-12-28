@@ -6405,6 +6405,7 @@
   "documents.err_apply_over_supplier_credit": "Le montant dépasse le solde disponible de l'avoir fournisseur. Réduisez-le.",
   "documents.err_apply_over_bill": "Le montant dépasse ce qui reste dû sur la facture. Réduisez le montant.",
   "documents.accounting_sync": "Synchronisation comptable",
+  "documents.accounting_sync_hint": "Les enregistrements inclus sont envoyés à QuickBooks, Xero ou une autre société Celerp dès que vous la connectez. Pour en écarter, sélectionnez-les et choisissez « {action} ».",
   "documents.accounting_sync_all": "Tous les enregistrements",
   "documents.accounting_sync_exclude_action": "Exclure de la synchronisation comptable",
   "documents.accounting_sync_exclude_confirm": "Les documents déjà transmis au comptable resteront dans ses livres. Les exclure maintenant ne les rappellera pas. Continuer ?",

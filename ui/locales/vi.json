@@ -6405,6 +6405,7 @@
   "documents.err_apply_over_supplier_credit": "Số tiền vượt quá số dư còn lại trên phiếu ghi có nhà cung cấp. Hãy giảm số tiền.",
   "documents.err_apply_over_bill": "Số tiền vượt quá phần còn nợ trên hóa đơn. Hãy giảm số tiền.",
   "documents.accounting_sync": "Đồng bộ kế toán",
+  "documents.accounting_sync_hint": "Các bản ghi đã bao gồm sẽ được gửi đến QuickBooks, Xero hoặc một công ty Celerp khác khi bạn kết nối. Để bỏ bớt bản ghi, hãy chọn chúng rồi chọn \"{action}\".",
   "documents.accounting_sync_all": "Tất cả bản ghi",
   "documents.accounting_sync_exclude_action": "Loại khỏi đồng bộ kế toán",
   "documents.accounting_sync_exclude_confirm": "Các chứng từ đã gửi cho kế toán sẽ vẫn nằm trong sổ sách của họ. Việc loại trừ bây giờ sẽ không thu hồi chúng. Tiếp tục?",

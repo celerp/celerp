@@ -6405,6 +6405,7 @@
   "documents.err_apply_over_supplier_credit": "Der Betrag übersteigt das verbleibende Guthaben der Lieferantengutschrift. Verringern Sie ihn.",
   "documents.err_apply_over_bill": "Der Betrag ist höher als der noch offene Betrag der Rechnung. Verringern Sie den Betrag.",
   "documents.accounting_sync": "Buchhaltungssynchronisierung",
+  "documents.accounting_sync_hint": "Eingeschlossene Belege werden an QuickBooks, Xero oder ein anderes Celerp-Unternehmen gesendet, sobald Sie es verbinden. Um Belege auszulassen, wählen Sie sie aus und klicken Sie auf „{action}“.",
   "documents.accounting_sync_all": "Alle Datensätze",
   "documents.accounting_sync_exclude_action": "Von der Buchhaltungssynchronisierung ausschließen",
   "documents.accounting_sync_exclude_confirm": "Bereits an die Buchhaltung gesendete Dokumente bleiben dort erfasst. Ein jetziger Ausschluss ruft sie nicht zurück. Fortfahren?",

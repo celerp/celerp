@@ -6405,6 +6405,7 @@
   "documents.err_apply_over_supplier_credit": "المبلغ أكبر من الرصيد المتبقي في الإشعار الدائن من المورّد. خفّض المبلغ.",
   "documents.err_apply_over_bill": "المبلغ أكبر من المستحق المتبقي على الفاتورة. خفّض المبلغ.",
   "documents.accounting_sync": "مزامنة المحاسبة",
+  "documents.accounting_sync_hint": "تُرسل السجلات المضمّنة إلى QuickBooks أو Xero أو شركة أخرى في Celerp بمجرد ربطها. لاستبعاد بعضها، حدّدها واختر \"{action}\".",
   "documents.accounting_sync_all": "كل السجلات",
   "documents.accounting_sync_exclude_action": "استبعاد من مزامنة المحاسبة",
   "documents.accounting_sync_exclude_confirm": "ستبقى المستندات المرسلة بالفعل إلى المحاسب في سجلاته. استبعادها الآن لن يسحبها. هل تريد المتابعة؟",

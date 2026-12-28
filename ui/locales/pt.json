@@ -6405,6 +6405,7 @@
   "documents.err_apply_over_supplier_credit": "O valor é maior que o saldo disponível da nota de crédito de fornecedor. Reduza o valor.",
   "documents.err_apply_over_bill": "O valor é superior ao que ainda está em dívida na fatura. Reduza o valor.",
   "documents.accounting_sync": "Sincronização contabilística",
+  "documents.accounting_sync_hint": "Os registos incluídos são enviados para o QuickBooks, o Xero ou outra empresa Celerp assim que a ligar. Para deixar algum de fora, selecione-o e escolha \"{action}\".",
   "documents.accounting_sync_all": "Todos os registos",
   "documents.accounting_sync_exclude_action": "Excluir da sincronização contabilística",
   "documents.accounting_sync_exclude_confirm": "Os documentos já enviados ao contabilista permanecerão nos seus registos. Excluí-los agora não os retira. Continuar?",

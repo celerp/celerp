@@ -6405,6 +6405,7 @@
   "documents.err_apply_over_supplier_credit": "Jumlahnya melebihi sisa kredit pada nota kredit pemasok. Kurangi jumlahnya.",
   "documents.err_apply_over_bill": "Jumlahnya melebihi sisa utang pada tagihan. Kurangi jumlahnya.",
   "documents.accounting_sync": "Sinkronisasi akuntansi",
+  "documents.accounting_sync_hint": "Catatan yang disertakan dikirim ke QuickBooks, Xero, atau perusahaan Celerp lain setelah Anda menghubungkannya. Untuk mengecualikan sebagian, pilih catatan tersebut lalu pilih \"{action}\".",
   "documents.accounting_sync_all": "Semua catatan",
   "documents.accounting_sync_exclude_action": "Kecualikan dari sinkronisasi akuntansi",
   "documents.accounting_sync_exclude_confirm": "Dokumen yang sudah dikirim ke akuntan tetap ada dalam pembukuannya. Mengecualikannya sekarang tidak akan menariknya kembali. Lanjutkan?",

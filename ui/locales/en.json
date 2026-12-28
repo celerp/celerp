@@ -6516,6 +6516,7 @@
   "documents.err_apply_over_supplier_credit": "The amount is more than what is left on the vendor credit memo. Lower the amount.",
   "documents.err_apply_over_bill": "The amount is more than what is still owed on the bill. Lower the amount.",
   "documents.accounting_sync": "Accounting sync",
+  "documents.accounting_sync_hint": "Included records are sent to QuickBooks, Xero or another Celerp company once you connect it. To leave some out, select them and choose \"{action}\".",
   "documents.accounting_sync_all": "All records",
   "documents.accounting_sync_exclude_action": "Exclude from accounting sync",
   "documents.accounting_sync_exclude_confirm": "Documents already sent to the accountant stay in their books. Excluding them now will not recall them. Continue?",

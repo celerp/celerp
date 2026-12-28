@@ -6405,6 +6405,7 @@
   "documents.err_apply_over_supplier_credit": "จำนวนเงินเกินยอดเครดิตคงเหลือในใบลดหนี้จากผู้จำหน่าย ให้ลดจำนวนเงิน",
   "documents.err_apply_over_bill": "จำนวนเงินมากกว่ายอดที่ยังค้างในบิล ลดจำนวนเงินลง",
   "documents.accounting_sync": "การซิงค์บัญชี",
+  "documents.accounting_sync_hint": "รายการที่รวมไว้จะถูกส่งไปยัง QuickBooks, Xero หรือบริษัทอื่นใน Celerp เมื่อคุณเชื่อมต่อแล้ว หากไม่ต้องการส่งบางรายการ ให้เลือกรายการนั้นแล้วเลือก \"{action}\"",
   "documents.accounting_sync_all": "รายการทั้งหมด",
   "documents.accounting_sync_exclude_action": "ไม่รวมในการซิงค์บัญชี",
   "documents.accounting_sync_exclude_confirm": "เอกสารที่ส่งให้นักบัญชีแล้วจะยังคงอยู่ในบัญชีของผู้รับ การไม่รวมตอนนี้จะไม่เรียกคืนเอกสารดังกล่าว ต้องการดำเนินการต่อหรือไม่",

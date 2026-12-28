@@ -6405,6 +6405,7 @@
   "documents.err_apply_over_supplier_credit": "L'importo supera il credito residuo della nota di credito fornitore. Riducilo.",
   "documents.err_apply_over_bill": "L'importo supera quanto ancora dovuto sulla fattura. Riduci l'importo.",
   "documents.accounting_sync": "Sincronizzazione contabile",
+  "documents.accounting_sync_hint": "I record inclusi vengono inviati a QuickBooks, Xero o a un'altra azienda Celerp quando la colleghi. Per escluderne alcuni, selezionali e scegli \"{action}\".",
   "documents.accounting_sync_all": "Tutti i record",
   "documents.accounting_sync_exclude_action": "Escludi dalla sincronizzazione contabile",
   "documents.accounting_sync_exclude_confirm": "I documenti già inviati al contabile rimarranno nei suoi registri. Escluderli ora non li ritirerà. Continuare?",

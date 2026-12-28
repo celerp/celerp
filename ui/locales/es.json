@@ -6405,6 +6405,7 @@
   "documents.err_apply_over_supplier_credit": "El importe supera el saldo disponible de la nota de crédito de proveedor. Redúzcalo.",
   "documents.err_apply_over_bill": "El importe supera lo que aún se debe en la factura. Reduzca el importe.",
   "documents.accounting_sync": "Sincronización contable",
+  "documents.accounting_sync_hint": "Los registros incluidos se envían a QuickBooks, Xero u otra empresa de Celerp cuando la conecta. Para dejar alguno fuera, selecciónelo y elija «{action}».",
   "documents.accounting_sync_all": "Todos los registros",
   "documents.accounting_sync_exclude_action": "Excluir de la sincronización contable",
   "documents.accounting_sync_exclude_confirm": "Los documentos enviados al contable permanecerán en sus libros. Excluirlos ahora no los retirará. ¿Continuar?",

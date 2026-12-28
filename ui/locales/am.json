@@ -6405,6 +6405,7 @@
   "documents.err_apply_over_supplier_credit": "መጠኑ በአቅራቢ ክሬዲት ማስታወሻው ላይ ከቀረው ክሬዲት ይበልጣል። መጠኑን ይቀንሱ።",
   "documents.err_apply_over_bill": "መጠኑ በመጠየቂያው ላይ ገና ካልተከፈለው ይበልጣል። መጠኑን ይቀንሱ።",
   "documents.accounting_sync": "የሂሳብ ማመሳሰል",
+  "documents.accounting_sync_hint": "የተካተቱ መዝገቦች QuickBooks፣ Xero ወይም ሌላ የCelerp ኩባንያ ሲያገናኙ ወደዚያ ይላካሉ። አንዳንዶቹን ለመተው ይምረጧቸውና \"{action}\" የሚለውን ይምረጡ።",
   "documents.accounting_sync_all": "ሁሉም መዝገቦች",
   "documents.accounting_sync_exclude_action": "ከሂሳብ ማመሳሰል አስወግድ",
   "documents.accounting_sync_exclude_confirm": "አስቀድሞ ወደ ሂሳብ ባለሙያው የተላኩ ሰነዶች በመዝገባቸው ይቆያሉ። አሁን ማስወገድ እነሱን አይመልስም። ይቀጥሉ?",

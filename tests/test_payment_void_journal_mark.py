@@ -76,3 +76,12 @@ async def test_the_void_mark_stands_apart_from_the_description():
 
     description = to_xml(_entry_cells({"ts": "2026-01-05", "source": "INV-1", "memo": "Sale", "status": "void"}, False)[2])
     assert "</span> <span" in " ".join(description.split()), description
+
+
+async def test_a_voided_documents_entry_names_it_by_its_number():
+    """The reason is stored with the document's internal id; the heading shows its number."""
+    entry = {"je_id": "je:x", "ts": "2026-01-05", "memo": "Sale", "status": "void", "lines": [],
+             "source_doc": {"doc_id": "doc:PF-2601-0005", "doc_ref": "INV-2601-0003"},
+             "void_reason": "Reversed: doc:PF-2601-0005 voided"}
+    heading = await _entry_heading({"je:x": entry}, "je:x")
+    assert "Reversed: INV-2601-0003 voided" in heading, heading
