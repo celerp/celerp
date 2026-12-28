@@ -76,8 +76,8 @@ async def import_doc_records(
     """Create imported documents once per per-company idempotency key and entity.
 
     With `upsert`, a replayed key refreshes the document's editable fields through
-    the normal document patch. Lifecycle permissions are checked for every record
-    before the first write. Without `post_ledger`, an issued document is written
+    the normal document patch. A record whose status needs a lifecycle permission the
+    caller lacks is refused by name before it is written, and the others go on. Without `post_ledger`, an issued document is written
     without its normal accounting entry, for a caller that posts the entry the
     source books carry instead. A document the batch creates takes the funds the import
     screen chose for it and its lines (``fund_choices``) before it posts; one it updates or
@@ -110,14 +110,14 @@ async def import_doc_records(
         {r.entity_id: len(li) if isinstance(li := r.data.get("line_items"), list) else 0 for r in records})
     company = await session.get(Company, company_id)
     base_currency = company.settings.get("currency", "USD") if company else "USD"
-    # Fail authorization before the first row writes, so a mixed-status import cannot
-    # partially apply before discovering that the caller lacks a lifecycle permission.
-    for rec in records:
-        if rec.event_type == DOC_CREATED:
-            _assert_doc_import_permissions(settings, role, rec.data)
     for rec in records:
         if rec.event_type != DOC_CREATED:
             outcome.add(rec.entity_id, "rejected", record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
+            continue
+        try:
+            _assert_doc_import_permissions(settings, role, rec.data)
+        except HTTPException as exc:
+            outcome.add(rec.entity_id, "rejected", row_refusal(rec.entity_id, exc))
             continue
 
         # A row names an existing document either by the key an earlier import gave it or,

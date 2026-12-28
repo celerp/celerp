@@ -11607,14 +11607,15 @@ async def batch_import_lists(
 
     created = skipped = updated = 0
     errors: list[str | dict] = []
-    # Authorization is checked for the whole batch before the first write.
-    for rec in body.records:
-        if rec.event_type == "list.created":
-            _assert_list_import_permissions(settings, role, rec.data)
-
     for rec in body.records:
         if rec.event_type != "list.created":
             errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
+            skipped += 1
+            continue
+        try:
+            _assert_list_import_permissions(settings, role, rec.data)
+        except HTTPException as exc:
+            errors.append(row_refusal(rec.entity_id, exc))
             skipped += 1
             continue
         if rec.idempotency_key in existing_keys:
