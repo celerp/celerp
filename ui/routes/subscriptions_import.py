@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
+from collections import Counter
 
 from fasthtml.common import *
 from starlette.requests import Request
@@ -14,6 +15,7 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
+from ui.components.table import display_enum
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
     finite_float,
@@ -25,8 +27,12 @@ from ui.routes.csv_import import (
     import_upload_page,
     serve_mapped_import_steps,
     import_result_panel,
+    import_notes,
+    import_question,
+    translated_labels,
 )
-from ui.i18n import t, get_lang
+from ui.routes.subscriptions import _FREQUENCIES
+from ui.i18n import t
 
 
 _SUB_IMPORT_SPEC = CsvImportSpec(
@@ -42,9 +48,176 @@ _SUB_IMPORT_SPEC = CsvImportSpec(
         "discount",
         "tax",
     ],
-    required={"name", "frequency", "start_date"},
+    required={"name", "start_date"},
     type_map={"shipping": finite_float, "discount": finite_float, "tax": finite_float},
 )
+
+
+# Headings people give the columns, beside the ones of the template.
+_SUB_IMPORT_ALIASES = {
+    **dict.fromkeys(("contact", "contact name", "customer", "customer name", "supplier", "email"), "contact_id"),
+    **dict.fromkeys(("direction", "type"), "doc_type"),
+    **dict.fromkeys(("billing frequency", "billing cycle", "billing period", "interval"), "frequency"),
+}
+
+_DIRECTIONS = {
+    "sales": "subscription_invoice",
+    "purchasing": "subscription_po",
+    "subscription_invoice": "subscription_invoice",
+    "subscription_po": "subscription_po",
+}
+
+_FREQUENCY_WORDS = {
+    **{f: f for f in _FREQUENCIES},
+    **dict.fromkeys(("week", "every week", "per week"), "weekly"),
+    **dict.fromkeys(("fortnightly", "every 2 weeks", "every two weeks"), "biweekly"),
+    **dict.fromkeys(("month", "every month", "per month"), "monthly"),
+    **dict.fromkeys(("quarter", "every quarter", "every 3 months", "every three months"), "quarterly"),
+    **dict.fromkeys(("annual", "yearly", "year", "every year", "per year"), "annually"),
+}
+
+_CONTACT_PAGE = 500
+# What a file can name a contact by, the surest first.
+_CONTACT_KEYS = ("id", "email", "name", "company_name")
+
+
+def _plain(value) -> str:
+    """Text as it is compared: letter case and extra spaces do not count."""
+    return " ".join(str(value or "").split()).casefold()
+
+
+async def _contacts(token: str, rows: list[dict]) -> list[dict]:
+    """The company's contacts when the file names any; none when they cannot be read, so the
+    names are kept as text."""
+    found: list[dict] = []
+    if not any(_plain(r.get("contact_id")) for r in rows):
+        return found
+    try:
+        while True:
+            page = await api.list_contacts(token, {"limit": _CONTACT_PAGE, "offset": len(found), "exclude_self": True})
+            found += page["items"]
+            if not page["items"] or len(found) >= page["total"]:
+                return found
+    except APIError as e:
+        api.raise_if_signed_out(e)
+        return []
+
+
+def _contact_finder(contacts: list[dict]):
+    """The contact an id, email, name or company name fits, when it fits exactly one."""
+    known: dict[str, dict[str, dict]] = {}
+    for field in _CONTACT_KEYS:
+        for c in contacts:
+            if value := _plain(c.get(field)):
+                known.setdefault(f"{field}:{value}", {})[c["id"]] = c
+
+    def find(text: str) -> dict | None:
+        for field in _CONTACT_KEYS:
+            if fits := known.get(f"{field}:{_plain(text)}"):
+                return next(iter(fits.values())) if len(fits) == 1 else None
+        return None
+
+    return find
+
+
+def _answers(rows: list[dict], form, field: str, known: dict[str, str], assumed: str = "") -> tuple[dict, dict]:
+    """What each word the file uses in ``field`` means, and the words the review asks about with
+    their number of rows. ``assumed`` is the answer offered when no row states the field."""
+    words = {_plain(r.get(field)): str(r.get(field) or "").strip() for r in rows}
+    counts = Counter(_plain(r.get(field)) for r in rows)
+    chosen = dict(zip(form.getlist(f"{field}_written"), form.getlist(f"{field}_chosen"))) if form else {}
+    offered = assumed if set(words) == {""} else ""
+    meaning = {w: known.get(w) or chosen.get(w, offered) for w in words}
+    # Only an answer the picker offers counts.
+    meaning = {w: m if m in known.values() else "" for w, m in meaning.items()}
+    return meaning, {w: (words[w], counts[w]) for w in words if w not in known}
+
+
+def _subscription_records(rows: list[dict], contacts: list[dict], directions: dict,
+                          frequencies: dict) -> tuple[list[dict], list[str], list[str]]:
+    """The subscriptions in the spreadsheet as the import sends them, why each one left out is, and
+    the notes on those whose contact is not linked."""
+    find = _contact_finder(contacts)
+    records: list[dict] = []
+    refused: list[str] = []
+    notes: list[str] = []
+    told_apart: list[tuple[str, str]] = []
+    for r in rows:
+        name = str(r.get("name") or "").strip()
+        start_date = str(r.get("start_date") or "").strip()
+        if not name or not start_date:
+            continue
+        doc_type = directions[_plain(r.get("doc_type"))]
+        frequency = frequencies[_plain(r.get("frequency"))]
+        if not doc_type:
+            refused.append(t("subscriptions_import.left_out_direction", name=name))
+            continue
+        if not frequency:
+            refused.append(t("subscriptions_import.left_out_frequency", name=name))
+            continue
+        try:
+            figures = {field: cell_number(r, field) or 0.0 for field in _SUB_IMPORT_SPEC.type_map}
+        except APIError as e:  # a figure the books cannot keep as typed: the subscription is refused
+            refused.append(t("import.record_refused", entity_id=name, refusal=api.error_message(e)))
+            continue
+        written = str(r.get("contact_id") or "").strip()
+        contact = find(written)
+        if written and not contact:
+            notes.append(t("subscriptions_import.contact_unmatched", name=name, contact=written))
+        told_apart.append((doc_type, _plain(written)))
+        records.append({
+            "name": name,
+            "doc_type": doc_type,
+            "frequency": frequency,
+            "custom_interval_days": None,
+            "start_date": start_date,
+            "end_date": str(r.get("end_date") or "").strip() or None,
+            "contact_id": contact["id"] if contact else None,
+            "contact_name": contact.get("name") if contact else written or None,
+            "payment_terms": str(r.get("payment_terms") or "").strip() or None,
+            **figures,
+            "line_items": [],
+            "idempotency_key": f"csv:sub:{name}:{start_date}".lower(),
+        })
+    # Subscriptions of one name and start date are told apart by direction and contact. The first
+    # in that order keeps the plain key, so the order of the rows in the file changes no key.
+    first: dict[str, tuple[str, str]] = {}
+    for record, own in zip(records, told_apart):
+        key = record["idempotency_key"]
+        first[key] = min(first.get(key, own), own)
+    for record, own in zip(records, told_apart):
+        if own != first[record["idempotency_key"]]:
+            record["idempotency_key"] += ":" + ":".join(own)
+    return records, refused, notes
+
+
+async def _read_rows(token: str, rows: list[dict], form):
+    """The records, what is left out, the notes and the two readings of one file."""
+    directions = _answers(rows, form, "doc_type", _DIRECTIONS, assumed="subscription_invoice")
+    frequencies = _answers(rows, form, "frequency", _FREQUENCY_WORDS)
+    return (*_subscription_records(rows, await _contacts(token, rows), directions[0], frequencies[0]),
+            directions, frequencies)
+
+
+async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:
+    """What the review asks and says about the subscriptions before they are imported."""
+    _, refused, notes, (directions, ask_direction), (frequencies, ask_frequency) = await _read_rows(token, rows, form)
+    asked = [
+        import_question("doc_type", w, t("subscriptions_import.direction_unknown", word=word, n=n) if word
+                  else t("subscriptions_import.direction_missing", n=n),
+                  [("subscription_invoice", t("subscriptions.type_sales")),
+                   ("subscription_po", t("subscriptions.type_purchasing"))], directions[w])
+        for w, (word, n) in ask_direction.items()
+    ] + [
+        import_question("frequency", w, t("subscriptions_import.frequency_unknown", word=word, n=n) if word
+                  else t("subscriptions_import.frequency_missing", n=n),
+                  [(f, display_enum(f, "subscription_frequency")) for f in _FREQUENCIES if f != "custom"], frequencies[w])
+        for w, (word, n) in ask_frequency.items()
+    ]
+    parts = [part for part in (Div(*asked, cls="import-decisions") if asked else "",
+                               import_notes("docs_import.left_out", refused, cls="flash--warning"),
+                               import_notes("subscriptions_import.to_check", notes)) if part]
+    return Div(*parts) if parts else ""
 
 
 def setup_routes(app):
@@ -85,7 +258,9 @@ def setup_routes(app):
 
     serve_mapped_import_steps(app, home="/subscriptions", title_key="subscriptions_import.hdr_import",
                               spec=_SUB_IMPORT_SPEC, nav_active="subscriptions", errors_file="subscriptions_errors.csv",
-                              upsert_key="subscriptions_import.upsert_label")
+                              upsert_key="subscriptions_import.upsert_label",
+                              col_labels=translated_labels({"contact_id": "th.contact"}), aliases=_SUB_IMPORT_ALIASES,
+                              review_fields=_review_fields)
 
     @app.post("/subscriptions/import/confirm")
     async def subs_import_confirm(request: Request):
@@ -99,51 +274,23 @@ def setup_routes(app):
             return import_upload_form("/subscriptions/import", _SUB_IMPORT_SPEC, error=t("import.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
-        created = skipped = 0
-        errors: list[str] = []
+        records, errors, notes, *_ = await _read_rows(token, rows, form)
+        created, skipped = 0, len(rows) - len(records) - len(errors)
         uncertain = ""
 
-        for i, r in enumerate(rows):
-            name = str(r.get("name", "")).strip()
-            # Map user-facing direction to internal subscription doc_type
-            _DOC_TYPE_MAP = {
-                "sales": "subscription_invoice",
-                "purchasing": "subscription_po",
-                "subscription_invoice": "subscription_invoice",
-                "subscription_po": "subscription_po",
-            }
-            raw_doc_type = str(r.get("doc_type", "")).strip().lower()
-            doc_type = _DOC_TYPE_MAP.get(raw_doc_type, "subscription_invoice")
-            frequency = str(r.get("frequency", "")).strip() or "monthly"
-            start_date = str(r.get("start_date", "")).strip()
-            if not name or not start_date:
-                skipped += 1
-                continue
-
+        for i, record in enumerate(records):
             try:
-                payload = {
-                    "name": name,
-                    "doc_type": doc_type,
-                    "frequency": frequency,
-                    "custom_interval_days": None,
-                    "start_date": start_date,
-                    "end_date": str(r.get("end_date", "")).strip() or None,
-                    "contact_id": str(r.get("contact_id", "")).strip() or None,
-                    "payment_terms": str(r.get("payment_terms", "")).strip() or None,
-                    "shipping": cell_number(r, "shipping") or 0.0,
-                    "discount": cell_number(r, "discount") or 0.0,
-                    "tax": cell_number(r, "tax") or 0.0,
-                    "line_items": [],
-                    "idempotency_key": f"csv:sub:{name}:{start_date}".lower(),
-                }
-                await api.create_doc(token, payload)
-                created += 1
+                # Only the answer to a record already imported carries its version.
+                if "version" in await api.create_doc(token, record):
+                    skipped += 1
+                else:
+                    created += 1
             except APIError as e:
                 api.raise_if_signed_out(e)
-                if uncertain := api.import_uncertain(e, len(rows) - i, len(rows)):
+                if uncertain := api.import_uncertain(e, len(records) - i, len(records)):
                     errors.append(uncertain)
                     break
-                errors.append(f"{name}: {api.error_message(e)}")
+                errors.append(f"{record['name']}: {api.error_message(e)}")
 
         await discard_import_csv(token, form, {"errors": errors})
         return import_result_panel(
@@ -156,4 +303,5 @@ def setup_routes(app):
             back_href="/subscriptions",
             import_more_href="/subscriptions/import",
             has_mapping=True,
+            extra=import_notes("subscriptions_import.to_check", notes) if created else "",
         )

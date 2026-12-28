@@ -15,6 +15,7 @@ literals in ``ui/routes/subscriptions_import.py``.
 import pytest
 
 from fasthtml.common import to_xml, Div, Span
+from starlette.datastructures import FormData
 
 from ui import i18n
 from ui.routes import subscriptions_import as si
@@ -79,7 +80,7 @@ class _FormReq:
         self.cookies: dict = {}
 
     async def form(self):
-        return self._form
+        return FormData(self._form)
 
 
 async def _fake_base_shell(*content, title="", **kwargs):

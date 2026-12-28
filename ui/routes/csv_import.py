@@ -367,12 +367,13 @@ async def import_upload_page(request, title_key: str, home: str, spec: CsvImport
 def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImportSpec, nav_active: str,
                               upsert_key: str | None = None, upload_extra: Any = None,
                               col_labels: dict[str, str] | None = None, review_fields: Any = None,
-                              base: str | None = None, validate: Any = None, errors_file: str) -> None:
+                              base: str | None = None, validate: Any = None, errors_file: str,
+                              aliases: dict[str, str] | None = None) -> None:
     """Serve steps 1 to 3 of a mapped CSV import under ``home``: ``/import/preview`` (upload, then map
     columns), ``/import/mapped`` (apply the mapping, then validate), ``/import/revalidate`` (on-screen
     fixes) and ``/import/errors`` (the rows with a problem, downloaded as ``errors_file``). ``upload_extra()`` returns the panels shown beside the upload form; ``review_fields(token, rows,
     form)`` returns the fields asked for on the review step. ``base`` replaces ``home/import`` as the address of
-    the steps, ``validate(col, value, row)`` the check of a cell against ``spec``."""
+    the steps, ``validate(col, value, row)`` the check of a cell against ``spec``, ``aliases`` further headings of its columns."""
     from starlette.requests import Request
     from starlette.responses import RedirectResponse
 
@@ -394,7 +395,7 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
         return column_mapping_form(
             csv_cols=csv_cols, target_cols=spec.cols, csv_ref=csv_ref, sample_rows=rows,
             confirm_action=f"{base}/mapped", back_href=base, required_targets=spec.required,
-            col_labels=col_labels, **kw,
+            col_labels=col_labels, aliases=aliases, **kw,
         )
 
     async def review(token: str, csv_ref: str, rows: list[dict], cols: list[str], form: Any) -> FT:
@@ -1699,18 +1700,23 @@ def reviewed_decisions(form, decisions: dict) -> dict:
     }
 
 
+def import_question(field: str, word: str, said: str, options: list[tuple[str, str]], value: str, **attrs: Any) -> FT:
+    """One question of the review: what the rows with ``word`` in ``field`` mean, blank included.
+    The form carries it as ``<field>_written`` and ``<field>_chosen``; nothing chosen is "--"."""
+    return Div(
+        Span(said), Input(type="hidden", name=f"{field}_written", value=word),
+        searchable_select(f"{field}_chosen", [("", "--"), *options], value=value, aria_label=said, **attrs),
+        cls="import-decision flex-row gap-sm",
+    )
+
+
 def _unit_decision(choice: dict, units: list[str], review_action: str) -> FT:
     """The unit to sell by for every row that states none, or one the company has not set up."""
     said = t("import.unit_unknown_decision", unit=choice["unit"], n=len(choice["rows"])) if choice["unit"] \
         else t("import.unit_missing_decision", n=len(choice["rows"]))
-    return Div(
-        Span(said), Input(type="hidden", name="unit_written", value=choice["unit"]),
-        searchable_select("unit_chosen", [("", "--"), *((u, display_unit(u)) for u in units)],
-                          value=choice.get("chosen") or "", aria_label=said,
-                          hx_post=review_action, hx_trigger="change",
-                          hx_target="#import-preview", hx_swap="outerHTML"),
-        cls="import-decision flex-row gap-sm",
-    )
+    return import_question("unit", choice["unit"], said, [(u, display_unit(u)) for u in units],
+                           choice.get("chosen") or "", hx_post=review_action, hx_trigger="change",
+                           hx_target="#import-preview", hx_swap="outerHTML")
 
 
 def _review_decisions(plan: dict, units: list[str], review_action: str) -> FT | str:

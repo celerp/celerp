@@ -1,0 +1,170 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+"""A subscriptions spreadsheet names its contacts as people do, and states no more than it states.
+
+Oracle: a contact is linked only when its id, email or name fits exactly one contact, and is
+otherwise kept as text and named on the review and the result. A direction or billing frequency
+Celerp does not know is asked on the review, per word the file uses; a row whose question is left
+open is not imported and is named. No row changes direction, and two different subscriptions of one
+name and date both come in, once, in whatever order the file lists them.
+"""
+from __future__ import annotations
+
+import re
+from html import escape
+from unittest.mock import AsyncMock
+
+import pytest
+
+from celerp.services import import_stage
+from test_import_stage_invariants import _COMPANY_A, _patched_api, _post
+from ui import api_client as api
+from ui.i18n import t
+from ui.routes.csv_import import column_mapping_form
+from fasthtml.common import to_xml
+
+pytestmark = pytest.mark.asyncio
+
+HEAD = "name,doc_type,frequency,start_date,contact_id\n"
+
+
+@pytest.fixture
+def books(client, auth, monkeypatch, tmp_path):
+    monkeypatch.setattr("celerp.config.settings.data_dir", tmp_path)
+
+    async def create(token, payload):
+        r = await client.post("/docs", headers=auth["headers"], json=payload)
+        if r.status_code != 200:
+            raise api.APIError(r.status_code, r.json()["detail"])
+        return r.json()
+
+    async def contacts(token, params=None):
+        r = await client.get("/crm/contacts", headers=auth["headers"], params=params or {})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    class Books:
+        list_contacts = staticmethod(contacts)
+
+        async def contact(self, **data):
+            r = await client.post("/crm/contacts", headers=auth["headers"], json=data)
+            assert r.status_code == 200, r.text
+            return r.json()["id"]
+
+        async def step(self, step, text, **form):
+            ref = import_stage.write_stage(_COMPANY_A, text)
+            with _patched_api(_COMPANY_A, create_doc=create, list_contacts=self.list_contacts):
+                r = await _post(f"/subscriptions/import/{step}", data={"csv_ref": ref, **form})
+            assert r.status_code == 200, r.text
+            return r.text
+
+        async def subs(self):
+            out = []
+            for kind in ("subscription_invoice", "subscription_po"):
+                r = await client.get(f"/docs?doc_type={kind}", headers=auth["headers"])
+                out += r.json()["items"]
+            return sorted(out, key=lambda d: (d["name"], d["doc_type"], d.get("contact_name") or ""))
+
+    return Books()
+
+
+def _count(page: str, key: str) -> int:
+    found = re.search(r'import-card-value">(\d+)</div>\s*<div class="import-card-label">' + re.escape(t(key)), page)
+    return int(found.group(1))
+
+
+async def test_a_contact_is_found_by_its_name_or_email(books):
+    ann = await books.contact(name="Ann Example", email="ann@example.test")
+    shop = await books.contact(name="Shop Example")
+    page = await books.step("confirm", HEAD + "A,sales,monthly,2026-01-01,ANN@example.test\n"
+                            f"B,sales,monthly,2026-01-01, shop  example\nC,sales,monthly,2026-01-01,{shop}\n")
+    assert _count(page, "msg.created") == 3
+    subs = await books.subs()
+    assert [s["contact_id"] for s in subs] == [ann, shop, shop]
+    assert [s["contact_name"] for s in subs] == ["Ann Example", "Shop Example", "Shop Example"]
+
+
+async def test_a_contact_that_fits_none_or_several_is_kept_as_text_and_named(books):
+    for email in ("one@example.test", "two@example.test"):
+        await books.contact(name="Twin Example", email=email)
+    text = HEAD + "A,sales,monthly,2026-01-01,Twin Example\nB,sales,monthly,2026-01-01,Nobody Example\n"
+    said = [escape(t("subscriptions_import.contact_unmatched", name=n, contact=c), quote=False)
+            for n, c in (("A", "Twin Example"), ("B", "Nobody Example"))]
+    for step in ("revalidate", "confirm"):
+        page = await books.step(step, text)
+        assert all(s in page for s in said), step
+    subs = await books.subs()
+    assert [(s.get("contact_id"), s["contact_name"]) for s in subs] == [(None, "Twin Example"), (None, "Nobody Example")]
+
+
+async def test_contacts_that_cannot_be_read_do_not_stop_the_import(books):
+    books.list_contacts = AsyncMock(side_effect=api.APIError(403, "Not allowed."))
+    page = await books.step("confirm", HEAD + "A,sales,monthly,2026-01-01,Ann Example\n")
+    assert _count(page, "msg.created") == 1
+    assert t("subscriptions_import.contact_unmatched", name="A", contact="Ann Example") in page
+
+
+async def test_a_contact_past_the_first_page_is_found(books, monkeypatch):
+    from ui.routes import subscriptions_import
+    monkeypatch.setattr(subscriptions_import, "_CONTACT_PAGE", 1)
+    await books.contact(name="Aaa Example")
+    last = await books.contact(name="Zzz Example")
+    await books.step("confirm", HEAD + "A,sales,monthly,2026-01-01,Zzz Example\n")
+    assert (await books.subs())[0]["contact_id"] == last
+
+
+async def test_a_frequency_is_read_in_the_words_people_use(books):
+    await books.step("confirm", HEAD + "A,sales,Monthly,2026-01-01,\nB,sales,yearly,2026-01-01,\nC,sales,Every 2 weeks,2026-01-01,\n")
+    assert [s["frequency"] for s in await books.subs()] == ["monthly", "annually", "biweekly"]
+
+
+async def test_a_file_without_a_frequency_is_asked_once_and_never_assumed_monthly(books):
+    text = "name,start_date\nA,2026-01-01\nB,2026-02-01\n"
+    page = await books.step("revalidate", text)
+    assert page.count('name="frequency_written"') == 1
+    assert escape(t("subscriptions_import.frequency_missing", n=2), quote=False) in page
+    page = await books.step("confirm", text, frequency_written="", frequency_chosen="")
+    assert _count(page, "msg.created") == 0 and await books.subs() == []
+    assert t("subscriptions_import.left_out_frequency", name="A") in page
+    page = await books.step("confirm", text, frequency_written="", frequency_chosen="quarterly")
+    assert _count(page, "msg.created") == 2
+    assert {s["frequency"] for s in await books.subs()} == {"quarterly"}
+
+
+async def test_an_unknown_direction_is_asked_and_never_read_as_sales(books):
+    text = HEAD + "A,purchase order,monthly,2026-01-01,\nB,outgoing,monthly,2026-01-01,\nC,sales,monthly,2026-01-01,\n"
+    page = await books.step("revalidate", text)
+    assert escape(t("subscriptions_import.direction_unknown", word="outgoing", n=1), quote=False) in page
+    page = await books.step("confirm", text)
+    assert _count(page, "msg.created") == 1
+    assert t("subscriptions_import.left_out_direction", name="B") in page
+    await books.step("confirm", text, doc_type_written=["purchase order", "outgoing"],
+                     doc_type_chosen=["subscription_po", "subscription_po"])
+    assert [(s["name"], s["doc_type"]) for s in await books.subs()] == [
+        ("A", "subscription_po"), ("B", "subscription_po"), ("C", "subscription_invoice")]
+
+
+async def test_a_blank_direction_beside_stated_ones_is_not_assumed(books):
+    text = HEAD + "A,purchasing,monthly,2026-01-01,\nB,,monthly,2026-01-01,\n"
+    page = await books.step("confirm", text)
+    assert t("subscriptions_import.left_out_direction", name="B") in page
+    assert [s["name"] for s in await books.subs()] == ["A"]
+
+
+async def test_two_subscriptions_of_one_name_and_date_both_come_in_once(books):
+    rows = ["Hosting,sales,monthly,2026-01-01,Ann Example\n", "Hosting,sales,monthly,2026-01-01,Bob Example\n",
+            "Hosting,purchasing,monthly,2026-01-01,Ann Example\n"]
+    page = await books.step("confirm", HEAD + "".join(rows))
+    assert _count(page, "msg.created") == 3
+    page = await books.step("confirm", HEAD + "".join(reversed(rows)))
+    assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (0, 3)
+    assert len(await books.subs()) == 3
+
+
+async def test_the_headings_people_use_are_suggested():
+    from ui.routes.subscriptions_import import _SUB_IMPORT_ALIASES, _SUB_IMPORT_SPEC
+    form = to_xml(column_mapping_form(
+        csv_cols=["Name", "Customer", "Direction", "Billing cycle", "Start date"], target_cols=_SUB_IMPORT_SPEC.cols,
+        csv_ref="x", sample_rows=[], confirm_action="/x", back_href="/", aliases=_SUB_IMPORT_ALIASES))
+    for target in ("contact_id", "doc_type", "frequency", "start_date"):
+        assert re.search(rf'<input[^>]*value="{target}"', form), target
