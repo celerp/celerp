@@ -97,8 +97,10 @@ async def run_connector_sync(
     full = set(plan)
     resources = sorted({_resource_of(entity) for entity in plan} | set(plan_resources(connector, directions)))
     if resource is not None:
-        plan = [entity for entity in plan if _resource_of(entity) == resource]
         resources = [resource]
+    elif purpose != "first_sync":
+        resources = await _admitted(connector, company_id, purpose, resources)
+    plan = [entity for entity in plan if _resource_of(entity) in resources]
     results: list[SyncResult] = []
     async with _sync_execution(connector, company_id, purpose, resources, plan) as ex:
         if any(entity in OUTBOUND_ENTITIES for entity in plan):
@@ -144,6 +146,26 @@ async def run_connector_sync(
             if first_sync is not None and last_of[phase] == entity:
                 await _record_phase(company_id, connector.name, phase, phases[phase])
     return results
+
+
+async def _admitted(connector: ConnectorBase, company_id, purpose: str, resources: list[str]) -> list[str]:
+    """The ``resources`` a whole sync may write now: after a first sync that failed in part,
+    those that may go on (execution.eligible). All of them when none may, so the execution
+    refuses the sync with its reason."""
+    import sqlalchemy as sa
+
+    from celerp.connectors.execution import eligible
+    from celerp.db import get_session_ctx
+    from celerp.models.connector_config import ConnectorConfig
+    from celerp.models.connector_first_sync import ConnectorFirstSync
+
+    async with get_session_ctx() as session:
+        first_sync = await session.get(ConnectorFirstSync, (str(company_id), connector.name))
+        if first_sync is None or first_sync.state != "failed":
+            return resources
+        config = await session.scalar(sa.select(ConnectorConfig).where(
+            ConnectorConfig.company_id == str(company_id), ConnectorConfig.connector == connector.name))
+        return [r for r in resources if eligible(connector, config, first_sync, purpose, r) is None] or resources
 
 
 async def _completed_since_reset(company_id, connector_name: str, entities) -> dict[str, bool]:

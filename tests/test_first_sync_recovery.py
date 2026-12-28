@@ -396,6 +396,33 @@ async def test_a_retry_runs_only_the_phases_that_did_not_complete(real_engine, s
     assert store.products.call_count == product_reads
 
 
+async def test_what_came_in_completely_goes_on_while_another_kind_failed_its_first_sync(
+        real_engine, store, monkeypatch):
+    """Products completed and orders failed: a manual sync and the daily one bring products
+    in again. Orders wait for the retry, and no stock is sent to the store."""
+    from celerp import connectors
+    from celerp.connectors import sync_runner
+    from celerp.connectors.base import SyncDirection, SyncResult
+    from celerp.connectors.daily_scheduler import check_and_run_daily_syncs
+
+    cid = await _started("Partly", {**DIRECTIONS, "stock": "outbound"})
+    store.orders.mock(return_value=httpx.Response(500, json={"message": "store down"}))
+    await _execute(cid)
+    failed = await _first_sync(cid)
+    assert (failed.state, failed.progress["products"]["state"]) == ("failed", "completed"), failed.progress
+    ran = []
+
+    async def _run_sync(_connector, _cid, entity, **_kw):
+        ran.append(entity)
+        return SyncResult(entity=entity, direction=SyncDirection.INBOUND)
+
+    monkeypatch.setattr(sync_runner, "run_sync", _run_sync)
+    await sync_runner.run_connector_sync(connectors.get("woocommerce"), cid, purpose="manual_sync")
+    assert ran == ["products"]
+    assert await check_and_run_daily_syncs(str(cid)) == ["woocommerce"]
+    assert ran == ["products", "products"]
+
+
 async def test_a_failed_phase_stops_only_the_phases_that_depend_on_it(monkeypatch):
     """Contacts fail: journals and documents (which need contacts) do not run, invoices
     (which do not) still do."""
@@ -419,6 +446,7 @@ async def test_a_failed_phase_stops_only_the_phases_that_depend_on_it(monkeypatc
     monkeypatch.setattr(sync_runner, "_directions", AsyncMock(return_value={}))
     monkeypatch.setattr(sync_runner, "sync_plan", lambda *_a: list(plan))
     monkeypatch.setattr(execution, "plan_resources", lambda *_a: [])
+    monkeypatch.setattr(sync_runner, "_admitted", AsyncMock(side_effect=lambda _c, _cid, _p, resources: resources))
     monkeypatch.setattr(execution, "connector_execution", _execution)
     monkeypatch.setattr(sync_runner, "run_sync", _run_sync)
     monkeypatch.setattr(type(connector), "before_outbound", AsyncMock())

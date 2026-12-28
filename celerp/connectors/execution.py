@@ -253,6 +253,14 @@ def plan_resources(connector, directions: dict | None) -> list[str]:
     return sorted({execution_resource("entity", e) for e in sync_plan(connector, directions)})
 
 
+def _sends(connector, directions: dict | None, resource: str) -> bool:
+    """Whether a sync these directions run sends ``resource`` to the store."""
+    from celerp.connectors.sync_runner import OUTBOUND_ENTITIES, sync_plan
+
+    return any(entity in OUTBOUND_ENTITIES and execution_resource("entity", entity) == resource
+               for entity in sync_plan(connector, directions))
+
+
 def eligible(connector, config, first_sync, purpose: str, resource: str) -> str | None:
     """Why ``purpose`` may not write ``resource`` of this connection now, or None.
 
@@ -279,7 +287,11 @@ def eligible(connector, config, first_sync, purpose: str, resource: str) -> str 
             return "products_need_attention"
         if state != "completed" and progress.get("state") != "completed":
             return "first_sync_not_finished"
-    elif state != "completed":
+    elif state != "completed" and not (
+            state == "failed" and progress.get("state") == "completed" and purpose != "outbound_queue"
+            and not _sends(connector, config.entity_directions, resource)):
+        # What came in completely keeps coming in while another part waits to be tried
+        # again; nothing is sent to the store before the whole first sync has settled.
         return "first_sync_not_finished"
     if resource not in plan_resources(connector, config.entity_directions):
         return "direction_off"
