@@ -89,6 +89,8 @@ if path == "api":
             await asyncio.to_thread(hold, asyncio.get_running_loop())
     asyncio.run(run())
 elif path == "ui":
+    import os
+    os.environ["MODULE_DIR"] = ""  # no module tree, so the UI does not wait for an API
     from ui.app import app
     async def run():
         async with app.router.lifespan_context(app):

@@ -523,20 +523,16 @@ async def _serve(_app: FastAPI, held):
             # that is not running has its tables taken off again). Run
             # create_all again so module tables are created (idempotent).
             await create_tables(lifecycle_engine)
-            # The UI process offers only the modules recorded here as running.
-            from celerp.modules.outcome import publish as _publish_outcome
-            async with lifecycle_engine.begin() as conn:
-                await conn.run_sync(_publish_outcome)
-            if _loaded_modules:
-                # A module that fails in the UI process stops here before any
-                # module route answers.
-                from celerp.modules.outcome import await_ui_report
-                await_ui_report()
-            if update_verify:
-                # Verification proves DB/module/runtime startup without external work.
-                await _verify_runtime_dependencies()
-                yield
-                return
+        # The UI process offers only the modules recorded here as running; with none
+        # enabled the record says so.
+        from celerp.modules.outcome import publish as _publish_outcome
+        async with lifecycle_engine.begin() as conn:
+            await conn.run_sync(_publish_outcome)
+        if _loaded_modules:
+            # A module that fails in the UI process stops here before any
+            # module route answers.
+            from celerp.modules.outcome import await_ui_report
+            await_ui_report()
     if update_verify:
         await _verify_runtime_dependencies()
         yield
