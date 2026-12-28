@@ -12,7 +12,10 @@ const { loadAppMain } = require("./app-main-loader.lib");
 const FOLDER = "C:\\ProgramData\\Celerp-S-1-5-21-9";
 
 function refusedWith(reason) {
-  const spawnSync = jest.fn(() => ({ status: 1, stdout: "", stderr: reason && `win_restricted_launch: ${reason}\n` }));
+  return refusedBy(jest.fn(() => ({ status: 1, stdout: "", stderr: reason && `win_restricted_launch: ${reason}\n` })));
+}
+
+function refusedBy(spawnSync) {
   const { windowsPrivateRoot } = loadAppMain({
     platform: "win32",
     extraFakes: { child_process: { ...childProcessReal, spawnSync } },
@@ -40,7 +43,7 @@ test("a folder of the user's own that other accounts can open is kept, never to 
 
 // Whose the folder is, or what is in it, is not known in any of these: the user's own
 // folder shows another owner after an administrator takes it over, a link may lead to a
-// database moved to another drive, and the check itself can fail or time out.
+// database moved to another drive, and the check itself can fail.
 test.each([
   `${FOLDER} belongs to another account (S-1-5-32-544)`,
   `${FOLDER} is a link to another place`,
@@ -59,4 +62,11 @@ test("a file in the folder's place holds no database, so it is to be removed", (
   const message = refusedWith(`${FOLDER} is not a folder`);
   expect(message).toContain("remove that file");
   expect(message).toContain("Your data is not affected");
+});
+
+test("a slow PC gets five minutes, and running out of them says nothing about whose the folder is", () => {
+  const spawnSync = jest.fn(() => ({ status: null, stdout: "", stderr: "",
+    error: Object.assign(new Error("spawnSync python.exe ETIMEDOUT"), { code: "ETIMEDOUT" }) }));
+  expect(refusedBy(spawnSync)).toBe("Windows took too long to prepare Celerp's folder. Start Celerp again.");
+  expect(spawnSync.mock.calls[0][2].timeout).toBe(5 * 60 * 1000);
 });

@@ -341,8 +341,10 @@ function windowsPrivateRoot() {
   const parent = process.env.ProgramData;
   if (!parent) throw new Error("Windows did not say where its ProgramData folder is, so Celerp cannot set up its database.");
   const r = childProcess.spawnSync(pythonBin(), ["-I", RESTRICTED_LAUNCHER, "--private-dir", parent, "Celerp-"],
-    { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" }, timeout: 30000 });
+    { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" }, timeout: 5 * 60 * 1000 });
   if (r.status === 0) return r.stdout.trim();
+  // A slow disk on a first start, not a refusal: nothing is known to be wrong with the folder.
+  if (r.error?.code === "ETIMEDOUT") throw new Error("Windows took too long to prepare Celerp's folder. Start Celerp again.");
   const reason = (r.stderr || r.error?.message || `exit code ${r.status}`).replace(/^win_restricted_launch:\s*/, "").trim();
   // Only a file in the folder's place (private_dir_problem) is sure to hold no database.
   let advice = "It may hold your database, so do not delete it. Start Celerp again. If this message comes " +
