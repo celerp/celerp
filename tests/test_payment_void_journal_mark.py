@@ -68,3 +68,11 @@ async def test_a_voided_entry_still_reads_voided_with_its_reason():
                          "void_reason": "Entered twice", "entries": []}]}
     heading = await _entry_heading({"je:x": data["entries"][0]}, "je:x")
     assert "badge--void" in heading and "Voided: Entered twice" in heading
+
+
+async def test_the_void_mark_stands_apart_from_the_description():
+    from fasthtml.common import to_xml
+    from ui.components.journal import _entry_cells
+
+    description = to_xml(_entry_cells({"ts": "2026-01-05", "source": "INV-1", "memo": "Sale", "status": "void"}, False)[2])
+    assert "</span> <span" in " ".join(description.split()), description

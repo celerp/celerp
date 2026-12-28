@@ -1921,6 +1921,13 @@ async def _current_doc_numbers(session: AsyncSession, company_id, ids) -> dict[s
     return {eid: (str(st.get("ref_id") or st.get("doc_number") or eid), st.get("status")) for eid, st in rows}
 
 
+async def _source_doc_numbers(session: AsyncSession, company_id, state: dict) -> dict:
+    """The current number of each document a shipment ships. A document keeps its draft number
+    in its id once it is issued, so the id alone names a number the customer never saw."""
+    numbers = await _current_doc_numbers(session, company_id, state.get("source_docs") or [])
+    return {"source_doc_numbers": {eid: number for eid, (number, _) in numbers.items()}} if numbers else {}
+
+
 async def _numbers_or_recorded(session: AsyncSession, company_id, ids) -> dict[str, tuple[str, str | None]]:
     """_current_doc_numbers, or nothing when it cannot be read, so each reader shows the number
     it recorded and no status."""
@@ -10106,6 +10113,7 @@ async def get_list(
     places = _named_places(
         await _location_names(session, company_id), await _list_goods_locations(session, company_id, entity_id, state),
         state.get("to_location_id")) if state.get("list_type") in LIST_TYPES_WITHOUT_CUSTOMER else {}
+    places |= await _source_doc_numbers(session, company_id, state)
     return shown_state(state, settings, role) | places | {"id": row.entity_id, "version": row.version,
                     "line_holds": await _line_holds(session, company_id, entity_id),
                     "document_language": document_language(state, await _doc_contact_state(session, company_id, state),
@@ -10175,6 +10183,7 @@ async def get_list_page(
     header = await _fill_list_issue_date(session, company_id, entity_id, shown_state(head.header or {}, settings, role))
     header["id"] = entity_id
     header["version"] = head.version
+    header |= await _source_doc_numbers(session, company_id, header)
     item_meta = await _page_item_meta(session, company_id, items)
     for li in items:
         saved = issued_item(li, header)

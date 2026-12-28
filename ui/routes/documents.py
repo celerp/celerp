@@ -78,6 +78,7 @@ from celerp.output.doc_print import (
     money_step as _money_step,
     input_rate,
     render_doc_print_html,
+    source_doc_refs,
 )
 
 # Free-send quota advertised by the relay's public auth-methods endpoint.
@@ -7228,11 +7229,9 @@ def _shipment_fields(doc: dict, entity_id: str, is_draft: bool) -> list:
         _text_cell("importer"),
         Datalist(*[Option(value=c) for c in COUNTRIES], id="country-options"),
     ]
-    _srcs = [str(s) for s in (doc.get("source_docs") or []) if s]
-    if _srcs:
+    if _srcs := source_doc_refs(doc):
         _links = []
-        for _s in _srcs:
-            _ref = _s.split(":", 1)[1] if ":" in _s else _s
+        for _s, _ref in _srcs:
             if _links:
                 _links.append(Span(", "))
             _links.append(A(_ref, href=f"/docs/{_s}", cls="auth-link"))

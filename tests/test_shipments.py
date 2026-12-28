@@ -200,6 +200,25 @@ async def test_shipment_from_invoice_copies_lines_contact_and_links_source(clien
 
 
 @pytest.mark.asyncio
+async def test_shipment_names_the_issued_number_not_the_draft_one(client: AsyncClient):
+    from fasthtml.common import to_xml
+    from ui.routes.documents import _shipment_fields
+
+    tok = await _token(client)
+    doc_id = await _issued_doc(client, tok, "invoice")
+    issued = (await client.get(f"/docs/{doc_id}", headers=_h(tok))).json()["ref_id"]
+    draft_number = doc_id.split(":", 1)[1]
+    assert issued != draft_number
+    ship_id = (await _ship_docs(client, tok, [doc_id])).json()["id"]
+
+    whole = (await client.get(f"/lists/{ship_id}", headers=_h(tok))).json()
+    page = (await client.get(f"/lists/{ship_id}/page", headers=_h(tok))).json()["list"]
+    paper = render_doc_print_html({"doc_type": "list", **whole}, layout="commercial_invoice")
+    assert issued in paper and draft_number not in paper
+    fields = "".join(to_xml(f) for f in _shipment_fields(page, ship_id, True))
+    assert f'href="/docs/{doc_id}"' in fields and f">{issued}</a>" in fields
+
+
 async def test_shipment_from_memo_defaults_not_for_resale(client: AsyncClient):
     tok = await _token(client)
     doc_id = await _issued_doc(client, tok, "memo")

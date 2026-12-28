@@ -360,7 +360,7 @@ def _entry_cells(row: dict, has_fx: bool, change_fund: dict | None = None) -> li
     cells = [
         Td(row["ts"], cls="cell--mono"),
         Td(_source_cell(row)),
-        Td(*memo_bits, cls="cell--muted"),
+        Td(*[part for bit in memo_bits for part in (bit, " ")], cls="cell--muted"),
         Td("", cls="cell--number"),
         Td("", cls="cell--number"),
     ]
