@@ -3398,6 +3398,7 @@ async def build_import_records(
     unit_choices: dict[str, dict] = {}
     blank_quantity_rows: list[int] = []
     left_out_codes: dict[str, list[str]] = {}
+    item_defaults = functools.cache(category_item_defaults)  # each lookup asks the disk where the library is
 
     def _chosen_unit(written: str, row_no: int) -> str:
         """The company unit the user chose for rows written ``written``, or ""."""
@@ -3507,7 +3508,7 @@ async def build_import_records(
         # blank, as ordinary item creation does. A default weight unit names the
         # unit of a written weight and is never a conversion. Upserts keep the
         # target's own values for blank cells.
-        defaults = category_item_defaults(category)
+        defaults = item_defaults(category)
         stored = (target.state or {}) if target is not None else {}
         if target is None:
             row = {**row, **{

@@ -144,6 +144,16 @@ def test_catalog_is_read_once_per_process():
     assert parse.call_count == 0
 
 
+def test_a_category_is_looked_up_without_copying_the_library():
+    """An item import looks a category up for every row, on the thread that serves every other page."""
+    with patch.object(vp, "deepcopy", wraps=vp.deepcopy) as copied:
+        found = vp.load_category("diamond")
+        assert vp.load_category("not a category") is None
+    assert [call.args[0] for call in copied.call_args_list] == [found, None]
+    found["name"] = "changed"
+    assert vp.load_category("diamond")["name"] == "diamond"
+
+
 def test_cached_catalog_cannot_be_mutated_by_callers():
     vp.load_preset("gemstones")["categories"].append("not-a-category")
     assert "not-a-category" not in vp.load_preset("gemstones")["categories"]
