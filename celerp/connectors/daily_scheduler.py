@@ -17,7 +17,7 @@ import sqlalchemy as sa
 
 from celerp.connectors.base import SyncFrequency
 from celerp.models.connector_config import ConnectorConfig
-from celerp.models.connector_first_sync import ConnectorFirstSync
+from celerp.models.connector_first_sync import ENDED_STATES, ConnectorFirstSync
 
 log = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ async def check_and_run_daily_syncs(company_id: str) -> list[str]:
                 ConnectorFirstSync.connector == ConnectorConfig.connector,
             )).where(
                 ConnectorConfig.company_id == company_id,
-                ConnectorFirstSync.state.in_(("completed", "failed")),
+                ConnectorFirstSync.state.in_(ENDED_STATES),
                 ConnectorConfig.sync_frequency != SyncFrequency.MANUAL.value,
             )
         )

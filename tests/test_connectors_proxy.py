@@ -123,6 +123,36 @@ async def test_connectors_tab_empty_category_degrades_honestly():
 
 
 @pytest.mark.asyncio
+async def test_the_woocommerce_page_shows_its_records_while_accounting_is_off():
+    """With Accounting off there are no bank accounts to choose from: the page leaves that
+    choice out, and still names the records waiting on the person."""
+    from httpx import ASGITransport, AsyncClient
+    from test_helpers import make_test_token
+
+    from celerp.models.connector_config import ConnectorConfig
+    from ui.api_client import APIError
+    from ui.app import app as ui_app
+
+    page = "ui.routes.settings_connectors."
+    company = {"id": "00000000-0000-0000-0000-000000000002", "settings": {}, "current_role": "owner"}
+    waiting = [{"id": "7", "label": "Clay pot", "kind": "no_sku", "reason": "No SKU", "entity": "products"}]
+    async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui",
+                           cookies={"celerp_token": make_test_token(role="owner")}) as ui_client:
+        with patch(page + "_fetch_catalog", AsyncMock(return_value=([], None, False))), \
+             patch(page + "_get_connector_config", AsyncMock(return_value=ConnectorConfig(
+                 company_id=company["id"], connector="woocommerce", entity_directions={},
+                 sync_frequency="daily", daily_sync_hour=2))), \
+             patch(page + "_entity_runs", AsyncMock(return_value={})), \
+             patch(page + "_attention", AsyncMock(return_value=waiting)), \
+             patch("ui.api_client.get_company", AsyncMock(return_value=company)), \
+             patch("ui.api_client.get_bank_accounts", AsyncMock(side_effect=APIError(404, "Not found"))):
+            r = await ui_client.get("/settings/connectors/woocommerce")
+    assert r.status_code == 200
+    assert "Clay pot" in r.text
+    assert "connector-deposit-woocommerce" not in r.text
+
+
+@pytest.mark.asyncio
 async def test_connector_backlinks_target_cloud_tab():
     """Connector detail back-links land on the live Connect settings tabs
     (/settings/cloud?tab={category}); the legacy /settings?tab=connectors target

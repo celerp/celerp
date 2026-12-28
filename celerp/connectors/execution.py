@@ -266,6 +266,8 @@ def eligible(connector, config, first_sync, purpose: str, resource: str) -> str 
 
     The single answer manual syncs, schedules, webhooks, the outbound queue, item
     publishing, undo, conflict resolution and the first sync all take."""
+    from celerp.models.connector_first_sync import ENDED_STATES
+
     if purpose not in PURPOSES:
         raise ValueError(f"unknown execution purpose {purpose!r}")
     if config is None:
@@ -279,7 +281,7 @@ def eligible(connector, config, first_sync, purpose: str, resource: str) -> str 
             return "first_sync_not_started"
         return None
     if purpose in LOCAL_PURPOSES:
-        return None if state in ("completed", "failed") else "first_sync_not_finished"
+        return None if state in ENDED_STATES else "first_sync_not_finished"
     if resource == WEBHOOKS:
         return None if state != "pending" else "first_sync_not_started"
     if purpose == "item_publish":

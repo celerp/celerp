@@ -1533,12 +1533,18 @@ def _reconnect_banner(names: list[str], lang: str = "en") -> FT:
     )
 
 
-async def _deposit_context(token: str) -> dict:
-    """Current deposit-account choice plus the active bank accounts to pick from."""
-    from ui.api_client import get_bank_accounts, get_company
+async def _deposit_context(token: str) -> dict | None:
+    """Current deposit-account choice plus the active bank accounts to pick from; None while
+    Accounting is off, when there are none."""
+    from ui.api_client import APIError, get_bank_accounts, get_company
 
     company = await get_company(token)
-    banks = await get_bank_accounts(token)
+    try:
+        banks = await get_bank_accounts(token)
+    except APIError as exc:
+        if exc.status != 404:
+            raise
+        return None
     return {
         "current": str(company.get("woocommerce_deposit_account") or ""),
         "bank_accounts": list(banks.get("items", [])),
@@ -2329,6 +2335,9 @@ def setup_routes(app):
             return Response(status_code=204, headers={"HX-Redirect": "/settings/accounting/bank-accounts/new"})
 
         deposit = await _deposit_context(token)
+        if deposit is None:  # turned off since the page was opened
+            return P(t("posting.needs_accounting", lang), cls="flash flash--warning",
+                     id=f"connector-deposit-{platform}")
         known = {ba.get("chart_account_code") for ba in deposit["bank_accounts"]}
         if code and code not in known:
             return Div(
