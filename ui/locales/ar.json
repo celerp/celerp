@@ -6685,6 +6685,7 @@
   "connectors.list_unreadable": "لم يرسل {service} القائمة التي طلبها Celerp، لذلك لم تتم قراءة أي شيء منها. حاول مرة أخرى أو انتظر المزامنة التالية.",
   "connectors.attention_item_type": "نوع هذا السجل في {service} هو {type}، ولا يستورد Celerp هذا النوع. إذا كنت تبيعه، فأضفه كصنف في Celerp.",
   "connectors.preview_unread": "عدد سجلات {service} غير الموجودة في القوائم أدناه: {n}. تستورد المزامنة الأولى كل ما عداها وتعرض هذه السجلات في صفحة الموصل.",
+  "connectors.preview_unanswered": "لم يستجب {service} عندما طلب Celerp هذه السجلات: {n}. تطلبها المزامنة الأولى مرة أخرى. إذا لم تصل استجابة، فستتوقف ويمكنك إعادة المحاولة لاحقًا.",
   "connectors.attention_retried": "صحّحه في Celerp أو {service}. ستحاول المزامنة التالية مرة أخرى.",
   "connectors.attention_figure_missing": "لم يقدّم {service} رقمًا يستطيع Celerp قراءته لما يلي: {figure}. لذلك لم تُستورد هذه الفاتورة ولم تُحدَّث. افتحها في {service} وتحقق من هذا الرقم ثم احفظ الفاتورة. ستحاول المزامنة التالية مرة أخرى.",
   "connectors.figure_total": "الإجمالي",

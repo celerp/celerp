@@ -24,6 +24,9 @@ _MALFORMED = (ArithmeticError, AttributeError, LookupError, TypeError, ValueErro
 # The kind of the attention entry of a record that did not come in: each run reads it again
 # (to_retry) and lists it anew while it still does not.
 UNWRITTEN = "unwritten"
+# The kind of a record a preview got no answer for: the first sync asks for it again, and fails
+# while there is none.
+UNANSWERED = "unanswered"
 # The kind of the entry of a product whose item has no quantity: it stays until the item has
 # one, whatever the store sends meanwhile (hold_unknown_stock).
 STOCK_UNKNOWN = "stock_unknown"
@@ -39,13 +42,14 @@ class UnreadRecord:
     label: str
     service: str
     reason: dict | str | None = None  # why it was left out, when it is not that it cannot be read
+    kind: str = UNWRITTEN
 
     @property
     def entry(self) -> dict:
         """Its attention entry."""
         from celerp.accounting_roles import catalog_refusal
 
-        return {"id": self.key or f"{_NO_ID}{self.label}", "label": self.label, "kind": UNWRITTEN,
+        return {"id": self.key or f"{_NO_ID}{self.label}", "label": self.label, "kind": self.kind,
                 "reason": self.reason or catalog_refusal("connectors.record_unreadable", service=self.service)}
 
 

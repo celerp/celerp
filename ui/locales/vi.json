@@ -6685,6 +6685,7 @@
   "connectors.list_unreadable": "{service} không gửi danh sách mà Celerp yêu cầu nên chưa đọc được gì. Hãy thử lại hoặc chờ lần đồng bộ tiếp theo.",
   "connectors.attention_item_type": "Trong {service}, mục này thuộc loại {type} và Celerp không nhập loại đó. Nếu bạn bán mục này, hãy thêm nó làm mặt hàng trong Celerp.",
   "connectors.preview_unread": "{n} bản ghi {service} không có trong các danh sách bên dưới. Lần đồng bộ đầu tiên nhập mọi bản ghi khác và nêu tên các bản ghi này trên trang trình kết nối.",
+  "connectors.preview_unanswered": "{service} không trả lời khi Celerp yêu cầu các bản ghi này: {n}. Lần đồng bộ đầu tiên sẽ yêu cầu lại. Nếu vẫn không có trả lời, quá trình đồng bộ sẽ dừng và bạn có thể thử lại sau.",
   "connectors.attention_retried": "Hãy sửa trong Celerp hoặc {service}. Lần đồng bộ tiếp theo sẽ thử lại.",
   "connectors.attention_figure_missing": "{service} không cung cấp số liệu mà Celerp đọc được cho {figure}, nên hóa đơn này chưa được nhập hoặc cập nhật. Hãy mở hóa đơn trong {service}, kiểm tra số liệu đó rồi lưu lại. Lần đồng bộ tiếp theo sẽ thử lại.",
   "connectors.figure_total": "tổng cộng",

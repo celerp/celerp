@@ -187,6 +187,18 @@ def _xero_item(item: dict) -> tuple[str, dict]:
     return (item.get("Code") or "").strip(), item
 
 
+# Every kind Xero keeps among its invoices; the orders import brings in the first, a sale.
+_INVOICE_TYPES = ("ACCREC", "ACCPAY", "ACCPAYCREDIT", "APOVERPAYMENT", "APPREPAYMENT",
+                  "ACCRECCREDIT", "AROVERPAYMENT", "ARPREPAYMENT")
+
+
+def _xero_invoice(inv: dict) -> dict:
+    """An invoice as the import reads it: itself. One whose type is not known cannot be read."""
+    if inv.get("Type") not in _INVOICE_TYPES:
+        raise ValueError("no known Type")
+    return inv
+
+
 class XeroConnector(ConnectorBase):
     name = "xero"
     display_name = "Xero"
@@ -350,8 +362,9 @@ class XeroConnector(ConnectorBase):
             if state.get("tenant_id") == ctx.store_handle
         }
         for invoice_id, label, inv in _upsert.read_records(
-                self, "Invoice", invoices, id_field="InvoiceID", name_field="InvoiceNumber", unread=unread):
-            if inv.get("Type") != "ACCREC" or inv.get("InvoiceNumber") in unresolved:
+                self, "Invoice", invoices, id_field="InvoiceID", name_field="InvoiceNumber", unread=unread,
+                parse=_xero_invoice):
+            if inv["Type"] != "ACCREC" or inv.get("InvoiceNumber") in unresolved:
                 result.skipped += 1
                 continue
             processed.add(invoice_id)
@@ -390,13 +403,14 @@ class XeroConnector(ConnectorBase):
         invoices = await self._paginate(ctx, "/Invoices", "Invoices", where=_from_date(orders_from))
         unread: list[_upsert.UnreadRecord] = []
         read = _upsert.read_records(
-            self, "Invoice", invoices, id_field="InvoiceID", name_field="InvoiceNumber", unread=unread)
+            self, "Invoice", invoices, id_field="InvoiceID", name_field="InvoiceNumber", unread=unread,
+            parse=_xero_invoice)
         return [*(RemoteOrder(
             id=key, number=str(inv.get("InvoiceNumber") or key),
             status=str(inv.get("Status") or "").lower(),
             created=_xero_when(inv.get("DateString") or inv.get("Date")),
             total=to_float(inv.get("Total"), tolerant=True), currency=inv.get("CurrencyCode"), posts=False,
-        ) for key, _, inv in read if inv.get("Type") == "ACCREC"), *unread]
+        ) for key, _, inv in read if inv["Type"] == "ACCREC"), *unread]
 
     # -- Contacts --------------------------------------------------------------
 

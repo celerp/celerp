@@ -6685,6 +6685,7 @@
   "connectors.list_unreadable": "{service} tidak mengirim daftar yang diminta Celerp, sehingga tidak ada yang dibaca. Coba lagi, atau tunggu sinkronisasi berikutnya.",
   "connectors.attention_item_type": "Di {service} data ini berjenis {type}, dan Celerp tidak mengimpor jenis tersebut. Jika Anda menjualnya, tambahkan sebagai item di Celerp.",
   "connectors.preview_unread": "{n} data {service} tidak ada dalam daftar di bawah. Sinkronisasi pertama mengimpor semua yang lain dan mencantumkan data ini di halaman konektor.",
+  "connectors.preview_unanswered": "{service} tidak menjawab saat Celerp meminta data ini: {n}. Sinkronisasi pertama memintanya lagi. Jika tetap tidak ada jawaban, sinkronisasi berhenti dan Anda dapat mencobanya lagi nanti.",
   "connectors.attention_retried": "Perbaiki di Celerp atau {service}. Sinkronisasi berikutnya akan mencobanya lagi.",
   "connectors.attention_figure_missing": "{service} tidak memberikan angka yang dapat dibaca Celerp untuk {figure}, sehingga faktur ini tidak diimpor atau diperbarui. Buka di {service}, periksa angka tersebut, lalu simpan fakturnya. Sinkronisasi berikutnya akan mencobanya lagi.",
   "connectors.figure_total": "total",

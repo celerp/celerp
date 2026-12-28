@@ -6685,6 +6685,7 @@
   "connectors.list_unreadable": "{service} no envió la lista que Celerp solicitó, por lo que no se leyó nada de ella. Inténtelo de nuevo o espere a la próxima sincronización.",
   "connectors.attention_item_type": "En {service} este registro es de tipo {type}, y Celerp no importa ese tipo. Si lo vende, añádalo como artículo en Celerp.",
   "connectors.preview_unread": "Registros de {service} que no aparecen en las listas siguientes: {n}. La primera sincronización importa todo lo demás y muestra estos en la página del conector.",
+  "connectors.preview_unanswered": "{service} no respondió cuando Celerp pidió estos registros: {n}. La primera sincronización los vuelve a pedir. Si sigue sin haber respuesta, se detiene y puede volver a intentarlo más tarde.",
   "connectors.attention_retried": "Corríjalo en Celerp o en {service}. La próxima sincronización lo intentará de nuevo.",
   "connectors.attention_figure_missing": "{service} no dio una cifra que Celerp pueda leer para {figure}, por lo que esta factura no se importó ni se actualizó. Ábrala en {service}, revise esa cifra y guarde la factura. La próxima sincronización lo intentará de nuevo.",
   "connectors.figure_total": "el total",

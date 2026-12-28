@@ -6685,6 +6685,7 @@
   "connectors.list_unreadable": "{service} から Celerp が要求した一覧が届かなかったため、何も読み取られていません。もう一度試すか、次回の同期をお待ちください。",
   "connectors.attention_item_type": "これは {service} の {type} という種類で、Celerp ではインポートされません。販売している場合は、Celerp で商品として追加してください。",
   "connectors.preview_unread": "{service} の {n} 件のレコードは下の一覧に含まれていません。初回同期ではそれ以外がすべてインポートされ、これらはコネクタのページに表示されます。",
+  "connectors.preview_unanswered": "Celerp が次のレコードを要求したとき、{service} から応答がありませんでした: {n} 件。初回同期でもう一度要求します。それでも応答がない場合は同期が停止し、後でもう一度試すことができます。",
   "connectors.attention_retried": "Celerp または {service} で修正してください。次回の同期で再試行します。",
   "connectors.attention_figure_missing": "{service} から{figure}について Celerp が読み取れる数値が届かなかったため、この請求書はインポートも更新もされませんでした。{service} で請求書を開き、その数値を確認して保存してください。次回の同期で再試行します。",
   "connectors.figure_total": "合計",

@@ -992,7 +992,7 @@ def _product_record(node: dict) -> dict:
         "id": int(node["legacyResourceId"]), "title": node["title"], "updated_at": node.get("updatedAt"),
         "images": [{"id": _tail(m["id"]), "src": m["image"]["url"], "alt": m["image"].get("altText"),
                     "position": position} for position, m in enumerate(images, 1)],
-        "read_at": node.get("readAt"), "variant_nodes": node["variants"]["nodes"],
+        "read_at": node.get("readAt"), "variant_nodes": listed(node["variants"], "nodes", "Shopify"),
     }
 
 

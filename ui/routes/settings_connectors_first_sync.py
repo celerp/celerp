@@ -201,14 +201,19 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
 
 
 def _left_out(platform: str, unread: list[dict], lang: str) -> FT:
-    """The records the tables leave out, each named with its reason and what to do."""
-    if not unread:
-        return Span()
-    return Details(
-        Summary(t("connectors.preview_unread", lang, service=get_connector(platform).display_name, n=len(unread))),
-        Ul(*[Li(Strong(r["label"]), ": ", refusal_text(r["reason"])) for r in unread]),
-        open=len(unread) <= 10, cls="flash flash--warning",
-    )
+    """The records the tables leave out, each named with its reason and what to do; apart from
+    them those the platform gave no answer for."""
+    from celerp.connectors.upsert import UNANSWERED
+
+    def group(key: str, rows: list[dict]) -> FT:
+        return Details(
+            Summary(t(key, lang, service=get_connector(platform).display_name, n=len(rows))),
+            Ul(*[Li(Strong(r["label"]), ": ", refusal_text(r["reason"])) for r in rows]),
+            open=len(rows) <= 10, cls="flash flash--warning",
+        ) if rows else Span()
+
+    return Div(group("connectors.preview_unread", [r for r in unread if r["kind"] != UNANSWERED]),
+               group("connectors.preview_unanswered", [r for r in unread if r["kind"] == UNANSWERED]))
 
 
 def _match_choice(platform: str, preview: dict, lang: str) -> FT:

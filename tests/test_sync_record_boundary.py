@@ -679,6 +679,69 @@ async def test_a_woocommerce_preview_shows_what_was_read_and_names_what_was_not(
     assert _split(orders) == (["9"], ["Order at position 2"])
 
 
+_VARIATIONS_REFUSED = {
+    "404": httpx.Response(404, json={"code": "rest_product_invalid", "message": "Invalid product"}),
+    "400": httpx.Response(400, json={"message": "Bad product data"}),
+    "not-a-list": httpx.Response(200, json={"message": "notice"}),
+    "not-json": httpx.Response(200, text="<p>notice</p>")}
+
+
+async def _shoe(answer, call: str):
+    """A product, and one whose variations are answered with ``answer``."""
+    how = {"side_effect": answer} if isinstance(answer, Exception) else {"return_value": answer}
+    with respx.mock as mock:
+        mock.get(f"{WOO}/products").mock(return_value=httpx.Response(200, json=[
+            _woo_product(1), _woo_product(3, type="variable", name="Shoe")]))
+        mock.get(f"{WOO}/products/3/variations").mock(**how)
+        return await getattr(WooCommerceConnector(), call)(_woo_ctx())
+
+
+@pytest.mark.parametrize("answer", _VARIATIONS_REFUSED.values(), ids=_VARIATIONS_REFUSED)
+async def test_a_product_whose_variations_the_store_refuses_waits_on_the_list(imported, monkeypatch, answer):
+    monkeypatch.setattr(WooCommerceConnector, "_reconcile_missing_product_links", AsyncMock(return_value=0))
+    result = await _shoe(answer, "sync_products")
+    assert (result.ok, list(imported)) == (True, ["W-1"])
+    assert [(e["id"], e["label"], e["kind"]) for e in result.attention] == [("3", "Product Shoe variations", "unwritten")]
+    [shoe] = [r for r in await _shoe(answer, "preview_products") if isinstance(r, UnreadRecord)]
+    assert shoe.entry == result.attention[0]
+
+
+@pytest.mark.parametrize("status", [401, 403, 408, 429, 500, None])
+async def test_variations_the_store_does_not_answer_fail_the_run(imported, monkeypatch, status):
+    monkeypatch.setattr("celerp.connectors.http.asyncio.sleep", AsyncMock())
+    monkeypatch.setattr(WooCommerceConnector, "_reconcile_missing_product_links", AsyncMock(return_value=0))
+    if status is None:
+        with pytest.raises(httpx.ConnectError):
+            await _shoe(httpx.ConnectError("down"), "sync_products")
+        return
+    result = await _shoe(httpx.Response(status, json={}), "sync_products")
+    assert (result.ok, result.attention) == (False, [])
+    [shoe] = [r for r in await _shoe(httpx.Response(status, json={}), "preview_products") if isinstance(r, UnreadRecord)]
+    assert shoe.entry["kind"] == "unanswered"
+
+
+def test_the_preview_says_apart_what_was_left_out_and_what_was_not_answered():
+    from fasthtml.common import to_xml
+
+    from ui.routes.settings_connectors_first_sync import _left_out
+
+    shown = to_xml(_left_out("woocommerce", [
+        UnreadRecord("2", "Product Hat", "WooCommerce").entry,
+        UnreadRecord("3", "Product Shoe variations", "WooCommerce", "HTTP 500", "unanswered").entry], "en"))
+    left_out, unanswered = shown.split("</details>")[:2]
+    assert "Product Hat" in left_out and "names these on the connector page" in left_out and "Shoe" not in left_out
+    assert "Product Shoe variations" in unanswered and "did not answer" in unanswered and "Hat" not in unanswered
+
+
+async def test_a_shopify_product_without_its_list_of_variants_leaves_the_others_to_be_read():
+    card = copy.deepcopy(GQL_PRODUCTS_PAGE_2[0])
+    card["variants"]["nodes"][0]["sku"] = "GC"
+    broken = {**copy.deepcopy(card), "legacyResourceId": "103", "title": "Odd",
+              "variants": {"nodes": None, "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+    read, left_out = _split(await _shopify("preview_products", products=[broken, card]))
+    assert (read, left_out) == (["GC"], ["Product Odd"])
+
+
 async def test_a_shopify_preview_shows_what_was_read_and_names_what_was_not():
     card = copy.deepcopy(GQL_PRODUCTS_PAGE_2[0])
     card["variants"]["nodes"][0]["sku"] = "GC"
@@ -744,6 +807,52 @@ async def test_a_success_answer_without_its_list_is_a_failed_read(monkeypatch, p
         except ValueError as exc:
             said = str(getattr(exc, "detail", exc))
     assert "list_unreadable" in said and connector.display_name in said
+
+
+@pytest.mark.parametrize("answer", [
+    {"Invoice": None}, {"Invoice": {"Id": "9"}}, {"totalCount": 1}, {"Item": [{"Id": "9"}]}, {"Item": []}])
+async def test_a_quickbooks_answer_without_the_list_asked_for_is_a_failed_read(answer):
+    from celerp.connectors.quickbooks import _query
+
+    ctx = ConnectorContext(company_id="test-co", access_token="t", store_handle="1234567890")
+    with respx.mock as mock:
+        mock.route().mock(return_value=httpx.Response(200, json={"QueryResponse": answer}))
+        with pytest.raises(ValueError, match="did not send the list"):
+            await _query(ctx, "SELECT * FROM Invoice")
+
+
+@pytest.mark.parametrize("answer", [
+    {}, {"totalCount": 0}, {"startPosition": 1, "maxResults": 0}, {"Invoice": [], "maxResults": 0}])
+async def test_a_quickbooks_answer_that_states_nothing_was_found_is_empty(answer):
+    from celerp.connectors.quickbooks import _query
+
+    ctx = ConnectorContext(company_id="test-co", access_token="t", store_handle="1234567890")
+    with respx.mock as mock:
+        mock.route().mock(return_value=httpx.Response(200, json={"QueryResponse": answer}))
+        assert await _query(ctx, "SELECT * FROM Invoice WHERE Id IN ('9')") == []
+
+
+@pytest.mark.parametrize("odd", [["Service"], {"value": "Service"}, 7])
+async def test_a_quickbooks_item_with_an_odd_type_leaves_the_others_to_come_in(monkeypatch, odd):
+    connector, ctx, answer = _accounting(monkeypatch, "quickbooks")
+    answer([{"Id": "1", "Name": "Odd", "Sku": "A", "Type": odd}, {"Id": "2", "Name": "Good", "Sku": "B", "Type": "Inventory"}])
+    monkeypatch.setattr("celerp.connectors.upsert.upsert_item", AsyncMock(return_value="created"))
+    result = await connector.sync_products(ctx)
+    assert (result.ok, result.created) == (True, 1)
+    assert [(e["id"], e["kind"]) for e in result.attention] == [("1", "unwritten")]
+    assert _split(await connector.preview_products(ctx)) == (["B"], ["Item Odd"])
+
+
+@pytest.mark.parametrize("fields", [{}, {"Type": None}, {"Type": ["ACCREC"]}, {"Type": "SALE"}])
+async def test_a_xero_invoice_whose_type_cannot_be_read_stays_listed(monkeypatch, fields):
+    connector, ctx, answer = _accounting(monkeypatch, "xero")
+    monkeypatch.setattr("celerp.connectors.upsert.invoices_awaiting_issue", AsyncMock(return_value=[]))
+    answer([{"InvoiceID": "7", "InvoiceNumber": "INV-7", **fields},
+            {"InvoiceID": "8", "InvoiceNumber": "BILL-8", "Type": "ACCPAY"}])
+    listed = [{"id": "7", "label": "Invoice INV-7", "kind": "unwritten", "reason": "The date is locked"}]
+    result = await connector.sync_orders(ctx, attention=listed)
+    assert result.ok and [(e["id"], e["kind"]) for e in result.attention] == [("7", "unwritten")]
+    assert _split(await connector.preview_orders(ctx, SINCE)) == ([], ["Invoice INV-7"])
 
 
 async def test_a_quickbooks_answer_that_found_nothing_is_an_empty_list():

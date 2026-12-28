@@ -462,10 +462,16 @@ class WooCommerceConnector(ConnectorBase):
             try:
                 variations = await self._paginate(ctx, f"/products/{pid}/variations")
             except (httpx.HTTPStatusError, ValueError) as exc:
-                failed.append(_upsert.UnreadRecord(
+                # Refused, or answered without its list, it is this product's to correct.
+                answered = isinstance(exc, ValueError)
+                record = _upsert.UnreadRecord(
                     pid, f"Product {product.get('name') or pid} variations", self.display_name,
-                    stored_refusal(exc, self.name)))
-                incomplete.add(pid)
+                    None if answered else stored_refusal(exc, self.name))
+                if answered or is_request_refused(exc):
+                    unread.append(record)
+                else:
+                    failed.append(replace(record, kind=_upsert.UNANSWERED))
+                    incomplete.add(pid)
                 continue
             missed: list[_upsert.UnreadRecord] = []
             out += [variation for _, _, variation in _upsert.read_records(

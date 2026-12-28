@@ -6685,6 +6685,7 @@
   "connectors.list_unreadable": "{service} Celerp የጠየቀውን ዝርዝር አልላከም፣ ስለዚህ ከእሱ ምንም አልተነበበም። እንደገና ይሞክሩ ወይም ቀጣዩን ማመሳሰል ይጠብቁ።",
   "connectors.attention_item_type": "ይህ በ {service} ውስጥ {type} ዓይነት ነው፣ Celerp ይህን ዓይነት አያስመጣም። የሚሸጡት ከሆነ በ Celerp ውስጥ እንደ ዕቃ ያክሉት።",
   "connectors.preview_unread": "{n} የ {service} መዝገቦች ከታች ባሉት ዝርዝሮች ውስጥ የሉም። የመጀመሪያው ማመሳሰል ሌላውን ሁሉ ያስመጣል፣ እነዚህንም በማገናኛው ገጽ ላይ ያሳያል።",
+  "connectors.preview_unanswered": "Celerp እነዚህን መዝገቦች ሲጠይቅ {service} መልስ አልሰጠም፦ {n}። የመጀመሪያው ማመሳሰል እንደገና ይጠይቃል። አሁንም መልስ ከሌለ ይቆማል፣ በኋላም እንደገና መሞከር ይችላሉ።",
   "connectors.attention_retried": "በ Celerp ወይም በ {service} ውስጥ ያስተካክሉት። ቀጣዩ ማመሳሰል እንደገና ይሞክረዋል።",
   "connectors.attention_figure_missing": "{service} ለሚከተለው Celerp ሊያነበው የሚችል ቁጥር አልሰጠም፦ {figure}። ስለዚህ ይህ ደረሰኝ አልገባም ወይም አልተዘመነም። በ{service} ውስጥ ይክፈቱት፣ ቁጥሩን ያረጋግጡ እና ደረሰኙን ያስቀምጡ። ቀጣዩ ማመሳሰል እንደገና ይሞክረዋል።",
   "connectors.figure_total": "ጠቅላላ ድምር",

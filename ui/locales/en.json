@@ -6798,6 +6798,7 @@
   "connectors.list_unreadable": "{service} did not send the list Celerp asked for, so nothing from it was read. Try again, or wait for the next sync.",
   "connectors.attention_item_type": "This is a {type} in {service}, and Celerp does not import that type. If you sell it, add it as an item in Celerp.",
   "connectors.preview_unread": "{service} records that are not in the lists below: {n}. The first sync brings in everything else and names these on the connector page.",
+  "connectors.preview_unanswered": "{service} did not answer when Celerp asked for these records: {n}. The first sync asks again. If there is still no answer, it stops and you can try it again later.",
   "connectors.attention_retried": "Correct it in Celerp or {service}. The next sync tries it again.",
   "connectors.attention_figure_missing": "{service} gave no figure Celerp can read for {figure}, so this invoice was not brought in or updated. Open it in {service}, check that figure and save the invoice. The next sync tries it again.",
   "connectors.figure_total": "the total",

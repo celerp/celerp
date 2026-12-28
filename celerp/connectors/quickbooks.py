@@ -86,7 +86,7 @@ _QB_ITEM_TYPES = ("Service", "Inventory", "NonInventory")
 
 def _qb_item(item: dict) -> tuple[str, dict]:
     """An item as the import reads it: its SKU and itself. One without a type cannot be read."""
-    if not item.get("Type"):
+    if not item.get("Type") or not isinstance(item["Type"], str):
         raise ValueError("no Type")
     return _qb_sku(item), item
 
@@ -126,21 +126,22 @@ def _headers(ctx: ConnectorContext) -> dict[str, str]:
     }
 
 
-def _answered(data) -> list[dict[str, Any]]:
-    """The rows of one query's answer. QuickBooks answers a query that finds nothing with
-    neither a list nor a count; any other answer without a list is a failed read."""
+def _answered(data, entity: str) -> list[dict[str, Any]]:
+    """The rows of one answer to a query for ``entity``. QuickBooks answers a query that finds
+    nothing with neither a list nor a count; any other answer without the list of ``entity``
+    is a failed read."""
     answer = data.get("QueryResponse") if isinstance(data, dict) else None
-    if isinstance(answer, dict):
-        rows = next((val for val in answer.values() if isinstance(val, list)), None)
-        if rows is None and not answer.get("maxResults"):
-            return []
-        answer = {"rows": rows}
-    return listed(answer, "rows", QuickBooksConnector.display_name)
+    if (isinstance(answer, dict) and entity not in answer
+            and not answer.get("maxResults") and not answer.get("totalCount")
+            and not any(isinstance(value, list) for value in answer.values())):
+        return []
+    return listed(answer, entity, QuickBooksConnector.display_name)
 
 
 async def _query(ctx: ConnectorContext, sql: str) -> list[dict[str, Any]]:
     """Execute a QuickBooks query and return all rows."""
     base = _base_url(ctx)
+    entity = sql.partition(" FROM ")[2].split()[0]
     results: list[dict[str, Any]] = []
     start = 1
     async with RateLimitedClient(require_execution=True) as client:
@@ -152,7 +153,7 @@ async def _query(ctx: ConnectorContext, sql: str) -> list[dict[str, Any]]:
                 params={"query": paginated, "minorversion": "65"},
             )
             resp.raise_for_status()
-            rows = _answered(resp.json())
+            rows = _answered(resp.json(), entity)
             results.extend(rows)
             if len(rows) < _PAGE_SIZE:
                 break
