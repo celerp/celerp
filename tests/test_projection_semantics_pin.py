@@ -393,7 +393,7 @@ PINNED = {
     "default_modules/celerp-accounting/celerp_accounting/migration_sink.py": "bc45f26e3f121ae5",
     "default_modules/celerp-accounting/celerp_accounting/models.py": "550f8641b8065441",
     "default_modules/celerp-accounting/celerp_accounting/projections.py": "db0b848e3b69b6ba",
-    "default_modules/celerp-accounting/celerp_accounting/routes.py": "1fca2258ebaee12d",
+    "default_modules/celerp-accounting/celerp_accounting/routes.py": "1f4ea4ae71701368",
     "default_modules/celerp-accounting/celerp_accounting/statement_lines.py": "00564ba86ec78df3",
     "default_modules/celerp-accounting/celerp_accounting/statement_reader.py": "4b8efefb731bfb8b",
     "default_modules/celerp-accounting/celerp_accounting/stripe_payouts.py": "e23b3b6b2eb48b99",
