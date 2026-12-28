@@ -544,17 +544,18 @@ def _import_form_id(job_id: str) -> str:
     return f"statement-import-{job_id}"
 
 
-def _preview_date(line: dict) -> FT:
-    """The line's date, marked when it was worked out because the file states none."""
-    marked = "date_derived" in (line.get("flags") or [])
-    return Span(line.get("line_date") or EMPTY,
-                *((Br(), Small(t("bank.preview_date_derived"), cls="text-muted")) if marked else ()))
+def _preview_figure(line: dict, shown: str, flag: str, note: str, cls: str = "") -> FT:
+    """A line's date or amount, marked when it was worked out because the file states none."""
+    marked = flag in (line.get("flags") or [])
+    return Span(shown, *((Br(), Small(t(note), cls="text-muted")) if marked else ()), cls=cls)
 
 
 def _preview_status(job_id: str, idx: int, j: int, line: dict) -> FT:
-    """Why a line is left out of the import: already imported, or a possible repeat (of a line
+    """Why a line is left out of the import: no amount, already imported, or a possible repeat (of a line
     of an earlier statement, or of an entry already in the books) with a box tied to the
     Import form that ticks it in."""
+    if line.get("amount") is None:
+        return Span(t("bank.preview_no_amount"))
     if line.get("duplicate"):
         return Span(t("bank.preview_duplicate"))
     if not line.get("probable"):
@@ -594,8 +595,10 @@ def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
             *[P(b["text"], cls="flash flash--error") for b in st.get("blocking") or []],
             *[P(n, cls="text-muted") for n in st.get("notices") or []],
             Div(_head(_PREVIEW_HEAD, "bank-row--preview"),
-                *[_row(_preview_date(l), Span(l.get("description") or EMPTY, cls="bank-cell--text"),
-                       Span(money(l.get("amount"), cur), cls="bank-cell--money"),
+                *[_row(_preview_figure(l, l.get("line_date") or EMPTY, "date_derived", "bank.preview_date_derived"),
+                       Span(l.get("description") or EMPTY, cls="bank-cell--text"),
+                       _preview_figure(l, money(l.get("amount"), cur), "amount_derived", "bank.preview_amount_derived",
+                                       "bank-cell--money"),
                        Span(money(l.get("raw_balance"), cur), cls="bank-cell--money"),
                        _preview_status(job_id, idx, j, l),
                        cls="bank-row bank-row--preview", heads=_PREVIEW_HEAD) for j, l in enumerate(st["lines"])],

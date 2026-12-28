@@ -50,11 +50,11 @@ def test_card_statement_sign_flipped_and_stated():
     assert out["notices"] and "reversed" in " ".join(out["notices"]).lower()
 
 
-def test_row_without_amount_blocks_import():
+def test_row_without_amount_blocks_import_when_the_balances_do_not_tell_it():
     parsed = parse_bank_csv(b"Date,Description,Amount\n2026-01-02,Fee,\n2026-01-03,Wire,50\n")
     assert parsed["lines"][0]["amount"] is None
     assert parsed["lines"][0]["flags"] == ["no_amount"]
-    out = _review({**_HEADER, "closing_balance": "150.00"}, parsed["lines"])
+    out = _review({**_HEADER, "closing_balance": "175.00"}, parsed["lines"])
     assert any(b["code"] == "no_amount" and b["line"] == 0 for b in out["blocking"])
 
 
@@ -320,17 +320,19 @@ def test_counterparty_key_table(desc, ref, amount, expected):
 
 
 @pytest.mark.parametrize("bad", ["NaN", "-NaN", "sNaN", "Infinity", "-Infinity", "1e309"])
-def test_a_balance_or_amount_that_is_no_number_is_unread_and_blocks(bad):
+def test_a_balance_or_amount_that_is_no_number_is_unread(bad):
     """NaN and infinity parse as decimals; they are no amount, so the review reads them as
-    missing and blocks the import, never compares them (a 500 before). A closing balance read
-    as missing falls back to the last running balance, so that case carries none."""
+    missing, never compares them (a 500 before). A missing opening or closing balance blocks the
+    import; a closing balance read as missing falls back to the last running balance, so that
+    case carries none. A missing amount is worked out from the balances and marked."""
     lines = [_line("2026-01-02", "-10.00", balance="90.00")]
     for header, body in (({**_HEADER, "opening_balance": bad, "closing_balance": "90.00"}, lines),
-                         ({**_HEADER, "closing_balance": bad}, [_line("2026-01-02", "-10.00")]),
-                         ({**_HEADER, "closing_balance": "90.00"}, [_line("2026-01-02", bad)])):
+                         ({**_HEADER, "closing_balance": bad}, [_line("2026-01-02", "-10.00")])):
         out = _review(header, body)
         assert out["blocking"] and out["tie"]["ok"] is not True, (header, body)
         assert all(l["amount"] is None or Decimal(l["amount"]).is_finite() for l in out["lines"])
+    out = _review({**_HEADER, "closing_balance": "90.00"}, [_line("2026-01-02", bad)])
+    assert [(l["amount"], l["flags"]) for l in out["lines"]] == [("-10.00", ["amount_derived"])]
     # A running balance is optional: one that is no number reads as none.
     out = _review({**_HEADER, "closing_balance": "90.00"}, [_line("2026-01-02", "-10.00", balance=bad)])
     assert out["lines"][0]["raw_balance"] is None
@@ -507,3 +509,54 @@ def test_a_statement_without_any_date_asks_for_its_last_day():
     assert [b["code"] for b in _review(header, lines)["blocking"]] == ["period_missing"]
     given = _review({**header, "period_end": "2026-01-31"}, lines)
     assert given["blocking"] == [] and given["lines"][0]["line_date"] == "2026-01-31"
+
+
+def _amounts(out: dict) -> list[tuple]:
+    return [(line["amount"], line["flags"], line["ticked"]) for line in out["lines"]]
+
+
+def test_an_amount_that_cannot_be_read_is_worked_out_from_the_balances_and_marked():
+    lines = [_line("2026-01-02", "-10.00", "A", balance="90.00"), _line("2026-01-03", None, "B", balance="70.00"),
+             _line("2026-01-04", "5.00", "C", balance="75.00")]
+    for order in (lines, lines[::-1]):
+        out = _review(_HEADER, order)
+        assert out["blocking"] == [] and out["tie"]["ok"] is True
+        assert _amounts(out) == [("-10.00", [], True), ("-20.00", ["amount_derived"], True), ("5.00", [], True)]
+        assert t("acct.recon_amounts_derived", lines="2") in out["notices"]
+    again = _review(out["header"], out["lines"])
+    assert _amounts(again) == _amounts(out) and t("acct.recon_amounts_derived", lines="2") in again["notices"]
+
+
+def test_a_card_statement_works_an_amount_out_in_the_banks_sign():
+    lines = [_line("2026-01-02", "10.00", "A", balance="90.00"), _line("2026-01-03", None, "B", balance="70.00")]
+    out = _review(_HEADER, lines)
+    assert out["flipped"] is True and [line["amount"] for line in out["lines"]] == ["-10.00", "-20.00"]
+
+
+def test_lines_the_balances_tie_without_are_listed_and_left_out():
+    lines = [_line("2026-01-02", None, "Balance brought forward", balance="100.00"),
+             _line("2026-01-03", "-50.00", "A", balance="50.00"), _line("2026-01-04", None, "Pending"),
+             _line("2026-01-04", None, "Pending")]
+    out = _review(_HEADER, lines)
+    assert out["blocking"] == [] and out["newest_first"] is False
+    assert _amounts(out) == [(None, ["no_amount"], False), ("-50.00", [], True), (None, ["no_amount"], False),
+                             (None, ["no_amount"], False)]
+    assert t("acct.recon_lines_left_out", lines="1, 3, 4") in out["notices"]
+
+
+def test_the_first_line_without_an_amount_waits_for_the_opening_balance():
+    lines = [_line("2026-01-02", None, "Balance brought forward", balance="100.00"),
+             _line("2026-01-03", "-50.00", "A", balance="50.00")]
+    out = _review({**_HEADER, "opening_balance": None}, lines)
+    assert [b["code"] for b in out["blocking"]] == ["balances_missing"]
+
+
+@pytest.mark.parametrize("closing, amounts", [
+    ("40.00", ["-10.00", None]),  # reads as a bank or a card statement, each with another amount
+    ("40.00", [None, "-10.00", None]),  # two amounts share the difference
+])
+def test_an_amount_the_balances_do_not_prove_blocks_and_is_not_invented(closing, amounts):
+    out = _review({**_HEADER, "closing_balance": closing}, [_line("2026-01-02", a, f"L{i}") for i, a in enumerate(amounts)])
+    named = [b["line"] for b in out["blocking"] if b["code"] == "no_amount"]
+    assert named == [i for i, a in enumerate(amounts) if a is None]
+    assert all(out["lines"][i]["amount"] is None for i in named)

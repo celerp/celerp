@@ -249,10 +249,11 @@ def _table_name(filename: str, content_type: str | None) -> str:
 
 def _source_question(exc: TabularError, filename: str) -> dict | None:
     """What the table reader must be told before it can read the file, or None when no answer helps."""
-    for key, message in (("encodings", "import.err_choose_encoding"), ("sheets", "import.err_choose_sheet"),
-                         ("header_lines", "import.err_choose_header")):
+    for key, refusal in (("encodings", catalog_refusal("import.err_choose_encoding", file=filename)),
+                         ("sheets", catalog_refusal("import.err_choose_sheet", file=filename)),
+                         ("header_lines", catalog_refusal("import.err_choose_header", file=filename))):
         if options := getattr(exc, key):
-            return {"kind": "source", key: options, "refusal": catalog_refusal(message, file=filename)}
+            return {"kind": "source", key: options, "refusal": refusal}
     return None
 
 
@@ -622,7 +623,8 @@ async def import_statement(payload: ImportStatement, company_id: uuid.UUID = Dep
                 skipped += 1
                 continue
             sent = lines[i] if i < len(lines) else {}
-            if not sent.get("ticked", line["ticked"]):
+            # A line without an amount is one the balances tie without: no money to record.
+            if line["amount"] is None or not sent.get("ticked", line["ticked"]):
                 continue
             db.add(BankStatementLine(
                 id=uuid.uuid4(), company_id=company_id, reconciliation_id=recon.id, bank_account_id=bank.id,

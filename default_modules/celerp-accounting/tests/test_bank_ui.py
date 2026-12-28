@@ -315,6 +315,19 @@ async def test_what_a_file_leaves_open_is_chosen_on_the_page_beside_the_files_th
     assert preview.await_args.args[-1] == {"f0": {"sheet": "A"}, "f1": {field: value}}
 
 
+async def test_the_preview_marks_a_worked_out_amount_and_a_line_left_out(ui_client):
+    line = {"line_date": "2026-01-02", "description": "A", "raw_balance": None, "duplicate": False, "probable": False}
+    found = {"job_id": "j1", "bank_id": "b1", "receipts": [], "failed_steps": [], "column_map": None, "reading": None,
+             "question": None, "statements": [{
+                 "file_id": "f1", "header": {"currency": "USD"}, "tie": {"ok": True}, "blocking": [], "notices": [],
+                 "lines": [{**line, "amount": "-20.00", "flags": ["amount_derived"], "ticked": True},
+                           {**line, "amount": None, "flags": ["no_amount"], "ticked": False}]}]}
+    _signed_in(ui_client)
+    with patch("ui.api_client.statement_preview", AsyncMock(return_value=found)):
+        page = await ui_client.get("/accounting/reconcile/bank/b1/preview/j1")
+    assert page.text.count("Worked out from the balances") == 1 and page.text.count("Not imported: no amount") == 1
+
+
 @pytest.mark.parametrize("path", ["/accounting/reconcile/bank/b1/preview/j1",
                                   "/accounting/reconcile/bank/b1/preview/j1/import"])
 @pytest.mark.parametrize("state", ["!!!not-json!!!", "[1, 2]", '{"headers": "x"}', '{"column_map": [1]}'])

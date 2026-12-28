@@ -61,7 +61,7 @@ def _file(rng: random.Random) -> tuple[bytes, str, list[str]]:
 
 
 @pytest.mark.parametrize("seed", range(12))
-async def test_generated_statement_files_import_or_refuse_by_key(client, seed):
+async def test_generated_statement_files_import_the_lines_with_an_amount(client, seed):
     rng = random.Random(seed)
     co = await B.company(client)
     bk = await B.bank(client, co["h"])
@@ -83,12 +83,9 @@ async def test_generated_statement_files_import_or_refuse_by_key(client, seed):
         body["column_map"] = preview["column_map"]
     r = await client.post(f"{B.API}/import-statement", json=body, headers=co["h"])
     assert r.status_code < 500, r.text
-    if all(_fits(a) for a in amounts):
-        assert r.status_code == 200, r.text
-        assert r.json()["sessions"][0]["imported"] == len(amounts)
-    else:
-        assert r.status_code == 422, r.text
-        assert r.json()["detail"]["message_key"].startswith("acct.recon_block_no_amount")
+    # The closing balance ties without the lines no amount could be read on: they are left out, though sent ticked.
+    assert r.status_code == 200, r.text
+    assert r.json()["sessions"][0]["imported"] == sum(_fits(a) for a in amounts)
 
 
 def _money_ok(value: float) -> bool:

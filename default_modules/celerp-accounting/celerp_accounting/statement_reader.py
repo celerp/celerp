@@ -132,44 +132,79 @@ def _too_long(values: dict, limits: tuple) -> list[dict]:
             if len(str(values.get(field) or "")) > limit]
 
 
-def _tie(opening: Decimal | None, closing: Decimal | None, amounts: list[Decimal],
-         balances: list[Decimal | None]) -> tuple[bool | None, int | None]:
-    """(ties, first breaking line) for one sign convention. Unknown when a balance is missing."""
+def _tie(opening: Decimal | None, closing: Decimal | None, amounts: list[Decimal | None],
+         balances: list[Decimal | None]) -> tuple[bool | None, int | None, dict[int, Decimal]]:
+    """(ties, first breaking line, amounts worked out) for one sign convention. A line without
+    an amount takes what the balances around it leave for it: nothing when they tie without it,
+    the difference when it is the only such line between them. Unknown when a balance is missing."""
+    worked: dict[int, Decimal] = {}
+    missing: list[int] = []  # the lines without an amount since the last known balance
     running = opening
+
+    def reaches(balance: Decimal) -> bool:
+        left = balance - running
+        if left and len(missing) != 1:
+            return False
+        worked.update(dict.fromkeys(missing, left))
+        return True
+
     for i, (amount, balance) in enumerate(zip(amounts, balances)):
-        if running is not None:
+        if amount is None:
+            missing.append(i)
+        elif running is not None:
             running += amount
         if balance is not None:
-            if running is not None and running != balance:
-                return False, i
-            running = balance
+            if running is not None and not reaches(balance):
+                return False, i, worked
+            running, missing = balance, []
     if opening is None or closing is None:
-        return None, None
-    return opening + money_total(amounts) == closing, None
+        return None, None, worked
+    return reaches(closing), None, worked
 
 
-def _reading(opening: Decimal | None, closing: Decimal | None, amounts: list[Decimal],
-             balances: list[Decimal | None]) -> tuple[bool, bool, Decimal | None, bool | None, int | None]:
-    """(newest first, signs reversed, closing, ties, first breaking line) of the reading the
-    balances prove: as listed, else with every amount reversed (card statements print spending
-    as positive), listed newest first, or both. With an opening balance the statement must tie
-    out that way. Without one its running balances must follow each other that way only: when
-    several readings do, only the opening balance can tell, so it is asked for. None proven:
-    the break as listed stands."""
+def _ends(amounts: list[Decimal | None], balances: list[Decimal | None]) -> list[Decimal | None]:
+    """The balances a statement can begin or end on: those of its lines with an amount or a balance."""
+    return [b for a, b in zip(amounts, balances) if a is not None or b is not None]
+
+
+def _reading(opening: Decimal | None, closing: Decimal | None, amounts: list[Decimal | None],
+             balances: list[Decimal | None]) -> tuple[bool, bool, Decimal | None, bool | None, int | None, dict[int, Decimal]]:
+    """(newest first, signs reversed, closing, ties, first breaking line, amounts worked out by
+    line in the order read) of the reading the balances prove: as listed, else with every amount
+    reversed (card statements print spending as positive), listed newest first, or both. With an
+    opening balance the statement must tie out that way. Without one its running balances must
+    follow each other that way only: when several readings do, only the opening balance can tell,
+    so it is asked for. The reading that works out the fewest amounts comes first; when equal ones
+    work out different amounts, none is proven. None proven: the break as listed stands."""
+    ends = _ends(amounts, balances)
+
     def tie(newest_first: bool, flipped: bool, start: Decimal | None) -> tuple:
         step, end = (-1 if newest_first else 1), closing
         # A file listed newest first has its closing balance on its first line.
-        if newest_first and balances and closing in (None, balances[-1]):
-            end = balances[0]
+        if newest_first and ends and closing in (None, ends[-1]):
+            end = ends[0]
         return (newest_first, flipped, end,
-                *_tie(start, end, [-a if flipped else a for a in amounts[::step]], balances[::step]))
+                *_tie(start, end, [-a if flipped and a is not None else a for a in amounts[::step]], balances[::step]))
+
+    def moved(result: tuple) -> dict[int, Decimal]:
+        """The money worked out, by the line's place in the file."""
+        return {len(amounts) - 1 - i if result[0] else i: a for i, a in result[-1].items() if a}
+
+    def told(result: tuple) -> tuple:
+        """What the reading says of the money: the amounts worked out and the sign of those read."""
+        return moved(result), result[1] and any(amounts)
 
     readings = ((False, False), (False, True), (True, False), (True, True))
     proven = [r for r in readings if tie(*r, opening)[3]]
-    if not proven and opening is None:
+    if proven:
+        found = sorted((tie(*r, opening) for r in proven), key=lambda result: len(moved(result)))
+        if moved(found[0]) and any(told(o) != told(found[0]) for o in found if len(moved(o)) == len(moved(found[0]))):
+            return False, False, closing, False, None, {}
+        return found[0]
+    if opening is None:
         proven = [r for r in readings if tie(*r, None)[3] is not False]
         if len(proven) > 1 and proven[0] != readings[0]:
-            return False, False, closing, None, None
+            return False, False, closing, None, None, {}
     return tie(*(proven or readings)[0], opening)
 
 
@@ -244,14 +279,14 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
     opening = _money(header.get("opening_balance"), bank_currency)
     closing = _money(header.get("closing_balance"), bank_currency)
     balances = [_money(raw.get("raw_balance"), bank_currency) for raw in lines]
-    if closing is None and balances:
-        closing = balances[-1]
+    amounts = [_money(raw.get("amount"), bank_currency) for raw in lines]
+    if closing is None:
+        closing = next(iter(_ends(amounts, balances)[::-1]), None)
     # The order and the sign convention come first, from the opening, the closing and every
     # running balance, every line in them, those already imported too (the balances count them).
     # Only then is each line's identity read, from its amount in the bank's convention, and the
     # duplicates left out of the import.
-    newest_first, flipped, closing, ties, first_break = _reading(
-        opening, closing, [_money(raw.get("amount"), bank_currency) or Decimal(0) for raw in lines], balances)
+    newest_first, flipped, closing, ties, first_break, worked = _reading(opening, closing, amounts, balances)
     if newest_first:
         lines = lines[::-1]
         notices.append(t("acct.recon_newest_first"))
@@ -267,25 +302,34 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
     for i, raw in enumerate(lines):
         amount = _money(raw.get("amount"), bank_currency)
         balance = _money(raw.get("raw_balance"), bank_currency)
-        flags = list(raw.get("flags") or [])
+        # A line sent back from the review keeps its marks: what it holds is still not the bank's own.
+        flags = set(raw.get("flags") or []) - {"no_amount"}
         if amount is None:
-            flags = sorted(set(flags) | {"no_amount"})
-            blocking.append(_block("no_amount", i, n=i + 1))
+            flags.add("amount_derived" if worked.get(i) else "no_amount")
+            # Without the opening balance the lines before the first balance wait for it.
+            if i not in worked and ties is not None:
+                blocking.append(_block("no_amount", i, n=i + 1))
         if i in derived:
-            flags = sorted(set(flags) | {"date_derived"})
+            flags.add("date_derived")
         day = dates[i] or ""
         if day and ((start and day < start) or (end and day > end)):
             blocking.append(_block("outside_period", i, n=i + 1, date=day))
         blocking += [_block("too_long", i, n=i + 1, **params)
                      for params in _too_long({**raw, "fitid": _external_id(raw)}, _LINE_LIMITS)]
         out.append({**{k: v for k, v in raw.items() if not k.startswith("_")}, "line_date": day, "amount": amount,
-                    "raw_balance": balance, "flags": flags})
+                    "raw_balance": balance, "flags": sorted(flags)})
     if flipped:
         for line in out:
             if line["amount"] is not None:
                 line["amount"] = -line["amount"]
         notices.append("The amounts on this statement were reversed to match its balances "
                        "(card statements print spending as positive).")
+    for i, amount in worked.items():
+        out[i]["amount"] = amount or None
+    for flag, notice in (("amount_derived", "acct.recon_amounts_derived"), ("no_amount", "acct.recon_lines_left_out")):
+        named = [i + 1 for i, line in enumerate(out) if flag in line["flags"] and (flag == "amount_derived" or i in worked)]
+        if named:
+            notices.append(t(notice, lines=_some(named)))
 
     held = [(h, _evidence(h)) for h in known or []]
     taken = {h["fingerprint"] for h, _ in held}
@@ -342,7 +386,7 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
             bucket_counts[bucket] -= 1
             probable = True
         line.update(fingerprint=fp, counterparty_key=key, counterparty_account=account,
-                    probable=probable, ticked=not (line["duplicate"] or probable))
+                    probable=probable, ticked=not (line["duplicate"] or probable or line["amount"] is None))
 
     if first_break is not None:
         blocking.append(_block("tie_break", first_break, n=first_break + 1))
