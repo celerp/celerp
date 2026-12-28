@@ -465,8 +465,8 @@ class ShopifyConnector(ConnectorBase):
         _upsert.hold_unread(pending, unread)
         for customer in customers:
             try:
-                result.record(await _upsert.upsert_contact_from_shopify(
-                    ctx.company_id, customer, store=ctx.store_handle))
+                result.record(await _upsert.unless_deleted(_upsert.upsert_contact_from_shopify(
+                    ctx.company_id, customer, store=ctx.store_handle)))
             except Exception as exc:
                 _upsert.hold_unwritten(exc, self, key=str(customer["id"]), label=f"Customer {customer['id']}",
                                        pending=pending, errors=errors)

@@ -9,7 +9,7 @@ light and to respect default-module load order.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -404,6 +404,16 @@ async def hold_missing_woocommerce_order(company_id: str, order_id: str) -> dict
 async def upsert_contact_from_shopify(company_id: str, customer: dict, *, store: str) -> str:
     from celerp_contacts import services as contacts_svc
     return await contacts_svc.upsert_contact_from_shopify(company_id, customer, store=store)
+
+
+async def unless_deleted(write: Awaitable[str]) -> str:
+    """The outcome of writing a platform's customer; "noop" when the person deleted its contact
+    in Celerp: it stays deleted, and nothing about it waits on them."""
+    from celerp_contacts.services import ContactGone
+    try:
+        return await write
+    except ContactGone:
+        return "noop"
 
 
 # A Shopify privacy request reaches the contacts only while Contacts runs; refused before,

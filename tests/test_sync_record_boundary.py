@@ -380,3 +380,39 @@ def test_the_card_names_the_record_the_reason_and_what_to_do():
     assert "Customer 1" in card and "The date is locked" in card
     assert "Correct it in Celerp or Shopify. The next sync tries it again." in card
     assert 'href="/inventory/item:abc"' in card
+
+
+@pytest.mark.parametrize("name", ["shopify", "quickbooks", "xero"])
+async def test_a_customer_whose_contact_was_deleted_in_celerp_counts_as_unchanged(connector_session, monkeypatch, name):
+    """The contact stays deleted, nothing is listed, and the customer's order still comes in."""
+    import uuid
+
+    from celerp.events.engine import emit_event
+    from celerp.models.projections import Projection
+    from sqlalchemy import select
+
+    session = connector_session
+    cid = await seed_company(session)
+    connector, ctx, _, _ = _platform(monkeypatch, name, "sync_contacts")
+    ctx.company_id = str(cid)
+    assert (await connector.sync_contacts(ctx)).created == 1
+    contacts = select(Projection.entity_id, Projection.state).where(
+        Projection.company_id == cid, Projection.entity_type == "contact")
+    [(contact_id, _state)] = (await session.execute(contacts)).all()
+    await emit_event(
+        session, company_id=cid, entity_id=contact_id, entity_type="contact", event_type="crm.contact.updated",
+        data={"fields_changed": {"deleted": {"new": True}}}, actor_id=None, location_id=None, source="api",
+        idempotency_key=str(uuid.uuid4()), metadata_={})
+    await session.commit()
+    session.expire_all()
+    before = (await session.execute(contacts)).all()
+
+    result = await connector.sync_contacts(ctx)
+    assert (result.ok, result.skipped, result.updated, result.attention) == (True, 1, 0, [])
+    session.expire_all()
+    assert (await session.execute(contacts)).all() == before
+
+    connector, ctx, _, _ = _platform(monkeypatch, name, "sync_orders")
+    ctx.company_id = str(cid)
+    orders = await connector.sync_orders(ctx)
+    assert (orders.ok, orders.created, orders.attention) == (True, 1, [])

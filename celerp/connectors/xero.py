@@ -412,7 +412,8 @@ class XeroConnector(ConnectorBase):
         for contact_id, label, contact in _upsert.read_records(
                 self, "Contact", contacts, id_field="ContactID", name_field="Name", unread=unread):
             try:
-                result.record(await _upsert.upsert_contact_from_xero(ctx.company_id, contact))
+                result.record(await _upsert.unless_deleted(
+                    _upsert.upsert_contact_from_xero(ctx.company_id, contact)))
             except Exception as exc:
                 _upsert.hold_unwritten(exc, self, key=contact_id, label=label, pending=pending, errors=errors)
 

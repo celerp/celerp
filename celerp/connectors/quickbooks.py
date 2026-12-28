@@ -382,7 +382,8 @@ class QuickBooksConnector(ConnectorBase):
         for contact_id, label, customer in _upsert.read_records(
                 self, "Customer", customers, id_field="Id", name_field="DisplayName", unread=unread):
             try:
-                result.record(await _upsert.upsert_contact_from_quickbooks(ctx.company_id, customer))
+                result.record(await _upsert.unless_deleted(
+                    _upsert.upsert_contact_from_quickbooks(ctx.company_id, customer)))
             except Exception as exc:
                 _upsert.hold_unwritten(exc, self, key=contact_id, label=label, pending=pending, errors=errors)
 
