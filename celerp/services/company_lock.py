@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import get_history
 
+from celerp.db import among
 from celerp.models.company import Company
 from celerp.models.projections import Projection
 
@@ -215,7 +216,7 @@ async def lock_projections(session: AsyncSession, company_id, entity_ids) -> dic
         return {}
     rows = (await session.execute(
         select(Projection)
-        .where(Projection.company_id == company_id, Projection.entity_id.in_(want))
+        .where(Projection.company_id == company_id, among(Projection.entity_id, want))
         .order_by(Projection.entity_id)
         .with_for_update()
         .execution_options(populate_existing=True)

@@ -1050,3 +1050,23 @@ async def test_upsert_of_an_exported_row_keeps_a_weight_held_in_another_unit(ses
     session.expire_all()
     [item] = await _item_projections(session, company_id)
     assert (float(item.state["quantity"]), float(item.state["weight"]), item.state["weight_unit"]) == (10.0, 2.0, "gram")
+
+
+async def test_a_file_of_forty_thousand_items_fits_every_whole_file_query(session):
+    # The database driver takes at most 32,767 values in one statement.
+    from celerp.accounting_roles import SCHEMA_KEY
+    from celerp.services.company_lock import lock_projections
+    from celerp.services.item_erasure import erase_items
+    from celerp.services.lot_origin import _recorded, _recorded_accounts, recognize_opening_lots
+    company_id, ids = uuid.uuid4(), [f"item:{n}" for n in range(40_000)]
+    session.add(Company(id=company_id, name="Many", slug="many", settings={
+        "currency": "USD", SCHEMA_KEY: 1}))
+    await session.commit()
+    await recognize_opening_lots(session, company_id, ids, None, "op-many")
+    assert await _recorded(session, company_id, ids) == set()
+    assert await _recorded_accounts(session, company_id, ids, placement=True) == {}
+    assert await lock_projections(session, company_id, ids) == {}
+    await erase_items(session, company_id, ids)
+    rows = [{"sku": f"S{n}", "barcode": f"B{n}", "name": "Part", "sell_by": "piece"} for n in range(40_000)]
+    plan = await svc.build_import_plan(session, company_id, "owner", {"currency": "USD"}, rows, upsert=True)
+    assert len(plan.rows) == 40_000

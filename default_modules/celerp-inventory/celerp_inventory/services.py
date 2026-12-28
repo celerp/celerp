@@ -36,6 +36,7 @@ from celerp.inventory_codes import (
     validate_rfid_epc,
     validate_sku,
 )
+from celerp.db import among
 from celerp.models.company import Company, Location
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
@@ -3363,9 +3364,9 @@ async def build_import_records(
         skus = {str(r.get("sku") or "").strip() for r in rows} - {""}
         predicates = []
         if barcodes:
-            predicates.append(Projection.state["barcode"].as_string().in_(barcodes))
+            predicates.append(among(Projection.state["barcode"].as_string(), barcodes))
         if skus:
-            predicates.append(Projection.state["sku"].as_string().in_(skus))
+            predicates.append(among(Projection.state["sku"].as_string(), skus))
         if predicates:
             match_query = select(Projection).where(
                 Projection.company_id == company_id,

@@ -23,6 +23,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import refusal
+from celerp.db import among
 from celerp.models.import_batch import ImportBatch
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
@@ -188,7 +189,7 @@ async def erase_items(session: AsyncSession, company_id, entity_ids) -> None:
     await lock_company(session, company_id)
     await require_unlocked_history(session, company_id, ids)
     keys = {(state or {}).get("idempotency_key") for (state,) in (await session.execute(
-        sa.select(Projection.state).where(Projection.company_id == company_id, Projection.entity_id.in_(ids))))}
+        sa.select(Projection.state).where(Projection.company_id == company_id, among(Projection.entity_id, ids))))}
     keys.discard(None)
     if keys:
         company = await locked_company(session, company_id)
@@ -196,9 +197,9 @@ async def erase_items(session: AsyncSession, company_id, entity_ids) -> None:
         settings[ERASED_CONNECTOR_ITEMS] = sorted(keys | set(settings.get(ERASED_CONNECTOR_ITEMS, [])))
         company.settings = settings
     await session.execute(sa.delete(Projection).where(
-        Projection.company_id == company_id, Projection.entity_id.in_(ids)))
+        Projection.company_id == company_id, among(Projection.entity_id, ids)))
     await session.execute(sa.delete(LedgerEntry).where(
-        LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(ids)))
+        LedgerEntry.company_id == company_id, among(LedgerEntry.entity_id, ids)))
 
 
 def erased_from_connector(settings: dict, idem_key: str) -> bool:

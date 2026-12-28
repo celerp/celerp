@@ -25,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.agent_markers import agent_excluded
-from celerp.db import get_session
+from celerp.db import among, get_session
 from celerp.events.engine import HeldLotCarve, emit_event, find_event_by_idempotency
 from celerp.events.schemas import reject_comma_sku
 from celerp.importers.tabular import HEADER_SEARCH_LINES, MAX_CELLS, MAX_ROWS
@@ -5513,7 +5513,7 @@ async def undo_import_batch(
     for eid, event_type, key, meta, data in (await session.execute(
         select(LedgerEntry.entity_id, LedgerEntry.event_type, LedgerEntry.idempotency_key, LedgerEntry.metadata_,
                LedgerEntry.data)
-        .where(LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(entity_ids)))).all():
+        .where(LedgerEntry.company_id == company_id, among(LedgerEntry.entity_id, entity_ids)))).all():
         if key in created_by_import:
             if event_type == "item.file.attached":
                 own_files.setdefault(eid, {})[(data or {}).get("file_id")] = (data or {}).get("mime", "")
