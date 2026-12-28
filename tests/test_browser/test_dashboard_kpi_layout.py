@@ -35,6 +35,17 @@ def test_kpi_rows_fill_evenly(page: Page, width):
     assert len(widths) == 1, f"KPI groups use different columns: {widths}"
 
 
+def test_quick_links_leave_no_card_alone_on_a_row(page: Page):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.goto("/dashboard")
+    page.wait_for_selector(".quick-links-grid")
+    rows: dict[int, int] = {}
+    for card in page.locator(".quick-links-grid > *").all():
+        y = round(card.bounding_box()["y"])
+        rows[y] = rows.get(y, 0) + 1
+    assert set(rows.values()) == {3}, rows
+
+
 @pytest.mark.parametrize("width", [390, 1280])
 def test_chart_cards_fit_the_screen(page: Page, fresh_company, width):
     """A chart's canvas never pushes its card past the screen edge on a phone."""

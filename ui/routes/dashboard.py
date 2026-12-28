@@ -36,6 +36,7 @@ from celerp.services.money import to_decimal, to_float
 _AR_OVERDUE_HREF = "/docs?type=invoice&overdue_only=1"
 _AR_OUTSTANDING_HREF = "/docs?type=invoice&awaiting_only=1"
 _EXPIRING_LINK = (EXPIRING_PATH, "Expiring Soon", "Items expiring soon")
+_SALES_LINK = ("/docs?type=invoice", "Sales", "Sales invoices")
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +54,7 @@ _DASH_LABEL_KEYS: dict[str, str] = {
     "Cost Basis": "dashboard.cost_basis",
     "AR Outstanding": "dashboard.ar_outstanding",
     "AR Overdue": "dashboard.ar_overdue",
-    "POs Pending": "dashboard.pos_pending",
+    "Purchase Orders Pending": "dashboard.pos_pending",
     "Deal Pipeline": "dashboard.deal_pipeline",
     "Items Reserved": "dashboard.items_reserved",
     "Revenue MTD": "dashboard.revenue_mtd",
@@ -100,7 +101,6 @@ _DASH_LABEL_KEYS: dict[str, str] = {
     "Sourcing": "dashboard.sourcing",
     "Works": "dashboard.works",
     "Collectors": "dashboard.collectors",
-    "Orders": "dashboard.orders",
     "Reports": "nav.reports",
     "Wholesale Accounts": "dashboard.wholesale_accounts",
     "Accounts": "dashboard.accounts",
@@ -194,7 +194,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
             {"key": "cost_basis",     "label": "Cost Basis",       "value_fn": "cost_total",        "sub_fn": "margin_pct_sub",        "href": "/inventory", "permission": "view_inventory_costs"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub", "href": _AR_OUTSTANDING_HREF,         "alert_fn": "ar_positive"},
             {"key": "ar_overdue",     "label": "AR Overdue",       "value_fn": "ar_overdue",        "sub_fn": "past_due_sub",          "href": _AR_OVERDUE_HREF,                "alert_fn": "ar_overdue_positive"},
-            {"key": "pos_pending",    "label": "POs Pending",      "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order&status=pending"},
+            {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
         ],
         "secondary_kpis": [
             {"key": "pipeline",       "label": "Deal Pipeline",    "value_fn": "deal_value_pipeline","sub_fn": "active_deals_sub",     "href": "/crm"},
@@ -218,13 +218,13 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
             {"key": "stock_retail",   "label": "Stock Value (Retail)","value_fn": "retail_total",  "sub_fn": "margin_pct_sub",        "href": "/inventory", "permission": "edit_inventory"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",   "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
             {"key": "memo_out",       "label": "Memo Out",         "value_fn": "memo_balance",     "sub_fn": "memo_count_sub",        "href": "/inventory?status=memo_out"},
-            {"key": "pos_pending",    "label": "POs Pending",      "value_fn": "pending_pos_count","sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order&status=pending"},
+            {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count","sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
             {"key": "revenue_mtd",    "label": "Revenue MTD",      "value_fn": "revenue_mtd",      "sub_fn": None,                    "href": "/reports"},
         ],
         "secondary_kpis": [],
         "quick_links": [
             ("/inventory",               "Stock",           "All stock"),
-            ("/docs?type=invoice",        "Sales",           "Sales invoices"),
+            _SALES_LINK,
             ("/docs?type=purchase_order", "Purchases",       "Supplier orders"),
             ("/crm",                      "Contacts",        "CRM"),
             ("/reports/ar-aging",         "AR Aging",        "Outstanding receivables"),
@@ -240,7 +240,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
             {"key": "memo_out",       "label": "Memo Out",         "value_fn": "memo_balance",      "sub_fn": "memo_count_sub",        "href": "/inventory?status=memo_out",                        "alert_fn": "memo_positive"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
             {"key": "pipeline",       "label": "Pipeline",         "value_fn": "deal_value_pipeline","sub_fn": "active_deals_sub",     "href": "/crm"},
-            {"key": "pos_pending",    "label": "POs Pending",      "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
+            {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
         ],
         "secondary_kpis": [],
         "quick_links": [
@@ -282,16 +282,18 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
             {"key": "inv_value",      "label": "Inventory Value",  "value_fn": "cost_total",        "sub_fn": "active_items_sub",      "href": "/inventory"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
             {"key": "ar_overdue",     "label": "AR Overdue",       "value_fn": "ar_overdue",        "sub_fn": "past_due_sub",          "href": _AR_OVERDUE_HREF,                "alert_fn": "ar_overdue_positive"},
-            {"key": "pos_pending",    "label": "POs Pending",      "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order&status=pending"},
+            {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
         ],
         "secondary_kpis": [
             {"key": "revenue_mtd",    "label": "Revenue MTD",      "value_fn": "revenue_mtd",       "sub_fn": None,                    "href": "/reports"},
+            {"key": "revenue_ytd",    "label": "Revenue YTD",      "value_fn": "revenue_ytd",       "sub_fn": None,                    "href": "/reports"},
+            {"key": "retail_value",   "label": "Stock Value (Retail)", "value_fn": "retail_total",  "sub_fn": None,                    "href": "/inventory"},
         ],
         "quick_links": [
             ("/inventory",                "Stock",           "All inventory"),
             _EXPIRING_LINK,
             ("/inventory?filter=low_stock", "Low Stock",      "At or below reorder"),
-            ("/docs?type=invoice",         "Orders",          "Sales invoices"),
+            _SALES_LINK,
             ("/docs?type=purchase_order",  "Purchase Orders", "Supplier orders"),
             ("/reports",                   "Reports",         "Analytics"),
         ],
@@ -326,7 +328,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
             {"key": "low_stock",      "label": "Low / Out of Stock","value_fn": "low_stock_items",  "sub_fn": "items_at_zero_sub",     "href": "/inventory?filter=low_stock",                      "alert_fn": "low_stock_positive"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
             {"key": "ar_overdue",     "label": "AR Overdue",       "value_fn": "ar_overdue",        "sub_fn": "past_due_sub",          "href": _AR_OVERDUE_HREF,                "alert_fn": "ar_overdue_positive"},
-            {"key": "pos_pending",    "label": "POs Pending",      "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order&status=pending"},
+            {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
         ],
         "secondary_kpis": [
             {"key": "revenue_mtd",    "label": "Revenue MTD",      "value_fn": "revenue_mtd",       "sub_fn": None,                    "href": "/reports"},
@@ -418,7 +420,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
             {"key": "cost_basis",     "label": "Cost Basis",       "value_fn": "cost_total",        "sub_fn": "margin_pct_sub",        "href": "/inventory", "permission": "view_inventory_costs"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
             {"key": "ar_overdue",     "label": "AR Overdue",       "value_fn": "ar_overdue",        "sub_fn": "past_due_sub",          "href": _AR_OVERDUE_HREF,                "alert_fn": "ar_overdue_positive"},
-            {"key": "pos_pending",    "label": "POs Pending",      "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order&status=pending"},
+            {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
             {"key": "revenue_mtd",    "label": "Revenue MTD",      "value_fn": "revenue_mtd",       "sub_fn": "ytd_sub",               "href": "/reports"},
         ],
         "secondary_kpis": [],
@@ -461,7 +463,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
             {"key": "ar_overdue",     "label": "AR Overdue",       "value_fn": "ar_overdue",        "sub_fn": "past_due_sub",          "href": _AR_OVERDUE_HREF,                "alert_fn": "ar_overdue_positive"},
             {"key": "revenue_ytd",    "label": "Revenue YTD",      "value_fn": "revenue_ytd",       "sub_fn": "mtd_sub",               "href": "/reports"},
-            {"key": "pos_pending",    "label": "POs Pending",      "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order&status=pending"},
+            {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
         ],
         "secondary_kpis": [],
         "quick_links": [
@@ -481,7 +483,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
             {"key": "cost_basis",     "label": "Cost Basis",       "value_fn": "cost_total",        "sub_fn": "margin_pct_sub",        "href": "/inventory", "permission": "view_inventory_costs"},
             {"key": "low_stock",      "label": "Low Stock",        "value_fn": "low_stock_items",   "sub_fn": "items_at_zero_sub",     "href": "/inventory?filter=low_stock",                      "alert_fn": "low_stock_positive"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
-            {"key": "pos_pending",    "label": "POs Pending",      "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order&status=pending"},
+            {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
             {"key": "pipeline",       "label": "Pipeline",         "value_fn": "deal_value_pipeline","sub_fn": "active_deals_sub",     "href": "/crm"},
         ],
         "secondary_kpis": [],
@@ -502,7 +504,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
             {"key": "stock_value",    "label": "Stock Value",      "value_fn": "cost_total",        "sub_fn": "active_items_sub",      "href": "/inventory"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
             {"key": "ar_overdue",     "label": "AR Overdue",       "value_fn": "ar_overdue",        "sub_fn": "past_due_sub",          "href": _AR_OVERDUE_HREF,                "alert_fn": "ar_overdue_positive"},
-            {"key": "pos_pending",    "label": "POs Pending",      "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order&status=pending"},
+            {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
             {"key": "revenue_mtd",    "label": "Revenue MTD",      "value_fn": "revenue_mtd",       "sub_fn": "ytd_sub",               "href": "/reports"},
         ],
         "secondary_kpis": [],
@@ -545,7 +547,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
             {"key": "cost_basis",     "label": "Cost Basis",       "value_fn": "cost_total",        "sub_fn": "margin_pct_sub",        "href": "/inventory", "permission": "view_inventory_costs"},
             {"key": "ar_outstanding", "label": "AR Outstanding",   "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF,          "alert_fn": "ar_positive"},
             {"key": "ar_overdue",     "label": "AR Overdue",       "value_fn": "ar_overdue",        "sub_fn": "past_due_sub",          "href": _AR_OVERDUE_HREF,                "alert_fn": "ar_overdue_positive"},
-            {"key": "pos_pending",    "label": "POs Pending",      "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order&status=pending"},
+            {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",    "href": "/docs?type=purchase_order"},
         ],
         "secondary_kpis": [],
         "quick_links": [
@@ -569,7 +571,7 @@ _DEFAULT_CONFIG: dict = {
         {"key": "retail_value",   "label": "Retail Value",        "value_fn": "retail_total",      "sub_fn": "at_retail_sub",        "href": "/inventory"},
         {"key": "ar_outstanding", "label": "AR Outstanding",      "value_fn": "ar_outstanding",    "sub_fn": "invoices_outstanding_sub","href": _AR_OUTSTANDING_HREF, "alert_fn": "ar_positive"},
         {"key": "revenue_mtd",    "label": "Revenue MTD",         "value_fn": "revenue_mtd",       "sub_fn": None,                   "href": "/reports/sales?preset=this_month&group_by=customer"},
-        {"key": "pos_pending",    "label": "POs Pending",         "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",   "href": "/docs?type=purchase_order&status=draft"},
+        {"key": "pos_pending",    "label": "Purchase Orders Pending", "value_fn": "pending_pos_count", "sub_fn": "ap_outstanding_sub",   "href": "/docs?type=purchase_order"},
     ],
     "secondary_kpis": [],
     "quick_links": [

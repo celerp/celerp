@@ -218,7 +218,8 @@ async def display_fields(rows, company_id, session) -> list[dict]:
     for r, named in zip(rows, ids):
         state = states.get(r.entity_id, {})
         fields.append({
-            "name": state.get("name") or state.get("sku") or state.get("doc_number") or state.get("title") or "",
+            "name": state.get("name") or state.get("sku") or state.get("doc_number") or state.get("ref_id")
+            or state.get("title") or "",
             "doc_type": state.get("doc_type") or "",
             "location_names": {i: locations[i] for i in named if i in locations},
             **_actor(r, actor_map),

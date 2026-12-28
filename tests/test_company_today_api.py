@@ -11,12 +11,14 @@ from celerp.services.money import to_float, money_total
 import uuid
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
 from sqlalchemy import select
 
 from celerp.models.company import Company, User
+from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from company_today_support import CASES, freeze
 
@@ -80,6 +82,34 @@ async def test_dashboard_counts_overdue_by_the_company_day(co, client, session):
     kpis = (await client.get("/dashboard/kpis", headers=co.headers)).json()
     assert kpis["sales"]["invoices_overdue"] == 1
     assert kpis["manufacturing"]["orders_overdue"] == 1
+
+
+async def test_dashboard_counts_what_was_finished_this_company_month(co, client, session):
+    """Runs completed and deals won count in the company's month they were finished in; a
+    cancelled run is never overdue."""
+    month_start = datetime(co.day.year, co.day.month, 1, tzinfo=ZoneInfo(co.tz))
+    for kind, prefix, status, event in (("mfg_order", "mfg", "completed", "mfg.order.completed"),
+                                        ("deal", "deal", "won", "crm.deal.won")):
+        for name, at in (("this-month", month_start), ("last-month", month_start - timedelta(minutes=1))):
+            await _seed(session, co, f"{prefix}:{name}", kind, {"status": status})
+            session.add(LedgerEntry(company_id=co.id, entity_id=f"{prefix}:{name}", entity_type=kind,
+                                    event_type=event, data={}, source="test",
+                                    idempotency_key=f"{prefix}:{name}", ts=at))
+            await session.commit()
+    await _seed(session, co, "mfg:cancelled", "mfg_order", {
+        "status": "cancelled", "due_date": (co.day - timedelta(days=1)).isoformat()})
+    kpis = (await client.get("/dashboard/kpis", headers=co.headers)).json()
+    assert kpis["manufacturing"]["orders_completed_mtd"] == 1
+    assert kpis["crm"]["deals_won_mtd"] == 1
+    assert kpis["manufacturing"]["orders_overdue"] == 0
+
+
+async def test_activity_names_a_document_that_holds_only_its_reference(co, client, session):
+    await _seed(session, co, "doc:ref", "doc", {"doc_type": "invoice", "status": "final", "ref_id": "INV-77"})
+    session.add(LedgerEntry(company_id=co.id, entity_id="doc:ref", entity_type="doc", event_type="doc.updated",
+                            data={}, source="test", idempotency_key="doc:ref", ts=datetime.now(timezone.utc)))
+    rows = (await client.get("/dashboard/activity", headers=co.headers)).json()["activities"]
+    assert [r["name"] for r in rows if r["entity_id"] == "doc:ref"] == ["INV-77"]
 
 
 async def test_aging_counts_days_past_due_from_the_company_day(co, client, session):

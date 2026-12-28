@@ -2301,7 +2301,7 @@
   "dashboard.cost_basis": "Cost Basis",
   "dashboard.ar_outstanding": "AR Outstanding",
   "dashboard.ar_overdue": "AR Overdue",
-  "dashboard.pos_pending": "POs Pending",
+  "dashboard.pos_pending": "Purchase Orders Pending",
   "dashboard.deal_pipeline": "Deal Pipeline",
   "dashboard.items_reserved": "Items Reserved",
   "dashboard.revenue_mtd": "Revenue MTD",

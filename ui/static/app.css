@@ -732,7 +732,8 @@ input[type="number"] { text-align: right; }
 .section-title { font-size: 14px; font-weight: 600; margin-bottom: 12px; color: var(--c-text2); }
 /* A heading after a table, a line of text, a list or a form keeps the gap a card leaves. */
 :is(.table-scroll-wrap, .data-table, p, ul, form) + :is(.section-title, .form-subtitle) { margin-top: 20px; }
-.quick-links-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+/* At most three links a row, as the KPI grid: six split 3 + 3. */
+.quick-links-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(200px, calc((100% - 20px) / 3)), 1fr)); gap: 10px; }
 .quick-link-card {
   background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
   padding: 14px 16px; text-decoration: none; color: var(--c-text);
