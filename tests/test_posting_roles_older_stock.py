@@ -393,6 +393,17 @@ async def test_stock_sold_before_the_upgrade_comes_back_on_its_account_when_the_
     await _books(session, client, auth, purchased=0.0, opening=0.0)
 
 
+async def test_a_start_reports_the_older_stock_it_placed(session, client, auth, caplog):
+    """The desktop app gives up on a start that stays quiet too long, so a start that
+    places older stock reports how far it is."""
+    await _older_release(session, auth)
+    await _lot(client, auth, 30.0)
+    await _opening_entry(session, auth, 30.0)
+    with caplog.at_level("INFO", logger="celerp.projections.engine"):
+        await _startup(session)
+    assert "Rebuilding records: 1 of 1 items" in caplog.messages
+
+
 async def test_running_it_again_changes_nothing(session, client, auth):
     from celerp.services.lot_origin import normalize_legacy_inventory_origins
 

@@ -54,6 +54,15 @@ BOOKED_KEY = "booked_values"
 REPLAY_BATCH = 1000
 
 
+def reported(rows: list, what: str):
+    """``rows`` one by one, with their progress logged in the rebuild's words, which the
+    desktop app waits on: a start with many to handle is never taken for a hung one."""
+    for done, row in enumerate(rows, start=1):
+        yield row
+        if done % 100 == 0 or done == len(rows):
+            log.info("Rebuilding records: %d of %d %s", done, len(rows), what)
+
+
 def _not_found(entity_type: str) -> HTTPException:
     return HTTPException(status_code=404, detail=catalog_refusal(
         "inventory.err_item_not_found" if entity_type == "item" else "error.record_not_found"))
