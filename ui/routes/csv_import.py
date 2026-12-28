@@ -366,14 +366,15 @@ async def import_upload_page(request, title_key: str, home: str, spec: CsvImport
 
 def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImportSpec, nav_active: str,
                               upsert_key: str | None = None, upload_extra: Any = None,
-                              col_labels: dict[str, str] | None = None, review_fields: Any = None,
+                              label_keys: dict[str, str] | None = None, review_fields: Any = None,
                               base: str | None = None, validate: Any = None, errors_file: str,
                               aliases: dict[str, str] | None = None) -> None:
     """Serve steps 1 to 3 of a mapped CSV import under ``home``: ``/import/preview`` (upload, then map
     columns), ``/import/mapped`` (apply the mapping, then validate), ``/import/revalidate`` (on-screen
     fixes) and ``/import/errors`` (the rows with a problem, downloaded as ``errors_file``). ``upload_extra()`` returns the panels shown beside the upload form; ``review_fields(token, rows,
     form)`` returns the fields asked for on the review step. ``base`` replaces ``home/import`` as the address of
-    the steps, ``validate(col, value, row)`` the check of a cell against ``spec``, ``aliases`` further headings of its columns."""
+    the steps, ``validate(col, value, row)`` the check of a cell against ``spec``, ``aliases`` further headings of its columns,
+    ``label_keys`` the translation key of each column's name."""
     from starlette.requests import Request
     from starlette.responses import RedirectResponse
 
@@ -395,12 +396,12 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
         return column_mapping_form(
             csv_cols=csv_cols, target_cols=spec.cols, csv_ref=csv_ref, sample_rows=rows,
             confirm_action=f"{base}/mapped", back_href=base, required_targets=spec.required,
-            col_labels=col_labels, aliases=aliases, **kw,
+            col_labels=translated_labels(label_keys or {}), aliases=aliases, **kw,
         )
 
     async def review(token: str, csv_ref: str, rows: list[dict], cols: list[str], form: Any) -> FT:
         return validation_result(
-            col_labels=col_labels, csv_ref=csv_ref, rows=rows, cols=cols, validate=validate,
+            col_labels=translated_labels(label_keys or {}), csv_ref=csv_ref, rows=rows, cols=cols, validate=validate,
             confirm_action=f"{base}/confirm", error_report_action=f"{base}/errors", back_href=base,
             revalidate_action=f"{base}/revalidate", has_mapping=True, upsert_label=t(upsert_key) if upsert_key else None,
             form_fields=await review_fields(token, rows, form) if review_fields else "",

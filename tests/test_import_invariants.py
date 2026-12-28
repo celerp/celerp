@@ -1770,14 +1770,15 @@ async def _run_import_scenario(importer: str, aspect: str) -> tuple[dict, _Impor
 
 
 @pytest.mark.asyncio
-async def test_a_contact_file_credit_limit_is_stored_as_typed_or_the_contact_refused_naming_it(stage_dir, monkeypatch):
+async def test_a_contact_file_credit_limit_is_stored_as_typed_or_left_unset_naming_it(stage_dir, monkeypatch):
     """A credit limit cell is read as typed: one a stored float keeps goes to the API exactly,
-    one it would change (99999999999999.99 kept as ...98) refuses that contact, naming the figure."""
+    one it would change (99999999999999.99 kept as ...98) is not sent, and the result names the figure."""
     monkeypatch.setitem(_IMPORTERS["contacts"], "csv",
                         "name,credit_limit\nKept Buyer,1234567.89\nShort Buyer,99999999999999.99\n")
     result, api = await _run_import_scenario("contacts", "typed_cell")
     [(_, _, records, _)] = api.writes()
-    assert [(r["data"]["name"], r["data"]["credit_limit"]) for r in records] == [("Kept Buyer", 1234567.89)]
+    assert [(r["data"]["name"], r["data"].get("credit_limit")) for r in records] == [
+        ("Kept Buyer", 1234567.89), ("Short Buyer", None)]
     assert "Short Buyer" in result["texts"][0] and "99999999999999.99" in result["texts"][0]
 
 

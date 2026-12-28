@@ -34,6 +34,10 @@ from ui.components.phone import phone_input_td, phone_head_items as _phone_head_
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services.permissions import role_has_permission
 from ui.i18n import doc_ref_label, t, get_lang, lang_label, language_options
+from ui.routes.csv_import import (
+    CsvImportSpec, discard_import_csv, import_notes, import_result_panel, import_upload_form, import_upload_page,
+    resolve_import_csv, serve_mapped_import_steps,
+)
 from ui.routes.reports import _date_filter_bar, _get_company, _parse_dates, _resolve_preset
 from ui.components.encode import call, css_color, EVENT, html_response, inert_media_type, js_value, safe_url, THIS
 from ui.components.table import editable_cell
@@ -1077,6 +1081,58 @@ _CONTACT_IMPORT_LABEL_KEYS = {
     "billing_address": "field.contact_billing_address", "tax_id": "field.contact_tax_id", "tax_ids": "field.contact_tax_ids",
     "credit_limit": "label.credit_limit", "contact_type": "label.contact_type", "payment_terms": "field.payment_terms",
 }
+
+_CONTACT_IMPORT_SPEC = CsvImportSpec(cols=list(_CONTACT_IMPORT_LABEL_KEYS), required=set(), type_map={})
+# Further headings of the name column, which the import does not require.
+_CONTACT_IMPORT_ALIASES = dict.fromkeys(
+    ("contact", "contact name", "customer", "customer name", "full name", "supplier", "supplier name", "vendor",
+     "vendor name"), "name")
+
+
+def _contact_import_records(rows: list[dict]) -> tuple[list[dict], list[str], list[str]]:
+    """The contacts in the spreadsheet as the import sends them, why each row left out is, and the
+    notes on those named from another column or whose credit limit is left unset."""
+    import uuid
+    from celerp_contacts.services import contact_import_identity
+
+    records: list[dict] = []
+    refused: list[str] = []
+    notes: list[str] = []
+    for number, r in enumerate(rows, 1):
+        data = {col: str(r.get(col) or "").strip() or None for col in _CONTACT_IMPORT_SPEC.cols}
+        source = "name" if data["name"] else next((col for col in ("company_name", "email", "phone") if data[col]), None)
+        if source is None:
+            refused.append(t("contacts_import.left_out_nameless", row=number))
+            continue
+        name = data[source]
+        identity = contact_import_identity(data)
+        if source != "name":
+            notes.append(t("contacts_import.name_derived", name=name, field=t(_CONTACT_IMPORT_LABEL_KEYS[source])))
+            # A company name alone does not make two rows one contact.
+            identity = identity or ":".join(str(data[k] or "") for k in ("company_name", "tax_id", "billing_address")).lower()
+        limit = data.pop("credit_limit")
+        if limit:
+            try:
+                data["credit_limit"] = api.typed_amount(limit)
+            except ValueError:
+                notes.append(t("contacts_import.credit_limit_unset", name=name, value=limit))
+        records.append({
+            "entity_id": f"contact:{uuid.uuid4()}",
+            "event_type": "crm.contact.created",
+            "data": data,
+            "name_if_new": None if source == "name" else name,
+            "source": "csv_import",
+            "idempotency_key": f"csv:contact:{identity}",
+        })
+    return records, refused, notes
+
+
+async def _contact_import_review(token: str, rows: list[dict], form=None) -> FT | str:
+    """What the review says about the contacts before they are imported."""
+    _, refused, notes = _contact_import_records(rows)
+    parts = [part for part in (import_notes("docs_import.left_out", refused, cls="flash--warning"),
+                               import_notes("contacts_import.to_check", notes)) if part]
+    return Div(*parts) if parts else ""
 
 
 async def _save_pack_fields(token: str, contact_id: str, edited_from: dict, attributes: dict) -> dict:
@@ -2424,56 +2480,12 @@ def setup_routes(app):
 
     # ── CSV import (kept at original URL for backward compat) ─────────────
 
-    from ui.routes.csv_import import (
-        finite_float,
-        CsvImportSpec, discard_import_csv, import_upload_form, resolve_import_csv, _rows_to_csv, stash_import_csv,
-        upload_form as _csv_upload_form, validate_cell as _csv_validate_cell,
-        stage_tabular_upload, validation_result as _csv_validation_result,
-        serve_import_errors, apply_fixes_to_rows as _csv_apply_fixes,
-        column_mapping_form as _csv_column_mapping_form,
-        validate_column_mapping as _csv_validate_column_mapping,
-        apply_column_mapping as _csv_apply_column_mapping,
-        import_result_panel as _csv_import_result_panel,
-        import_back_link as _csv_import_back_link,
-        translated_labels as _csv_translated_labels,
-    )
-
-    _CONTACT_IMPORT_SPEC = CsvImportSpec(
-        cols=["name", "company_name", "website", "currency", "phone", "email", "billing_address", "tax_id", "tax_ids", "credit_limit", "contact_type", "payment_terms"],
-        required={"name"},
-        type_map={"credit_limit": finite_float},
-    )
-
-    def _expired_form() -> FT:
-        """The upload form again, for a file that is no longer there."""
-        return import_upload_form("/crm/import/contacts", _CONTACT_IMPORT_SPEC, error=t("contacts.csv_expired"))
-
-    async def _expired_page(request: Request) -> FT:
-        return await base_shell(
-            page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
-            _expired_form(),
-            title=page_title("contacts.import_contacts"),
-            nav_active="customers",
-            request=request,
-        )
-
     @app.get("/crm/import/contacts")
     async def crm_import_contacts_page(request: Request):
-        token = _token(request)
-        if not token:
+        if not _token(request):
             return RedirectResponse("/login", status_code=302)
-        return await base_shell(
-            page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
-            _csv_upload_form(
-                cols=_CONTACT_IMPORT_SPEC.cols,
-                template_href="/crm/import/contacts/template",
-                preview_action="/crm/import/contacts/preview",
-                has_mapping=True,
-            ),
-            title=page_title("contacts.import_contacts"),
-            nav_active="customers",
-            request=request,
-        )
+        return await import_upload_page(request, "contacts.import_contacts", "/contacts/customers",
+                                        _CONTACT_IMPORT_SPEC, "customers", base="/crm/import/contacts")
 
     @app.get("/crm/import/contacts/template")
     async def crm_import_contacts_template(request: Request):
@@ -2492,136 +2504,10 @@ def setup_routes(app):
             headers={"Content-Disposition": "attachment; filename=contacts_template.csv"},
         )
 
-    @app.post("/crm/import/contacts/preview")
-    async def crm_import_contacts_preview(request: Request):
-        """Step 1: Upload CSV -> show column mapping form."""
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        rows, csv_ref, err = await stage_tabular_upload(token, form)
-        if err:
-            return await base_shell(
-                page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
-                _csv_upload_form(
-                    cols=_CONTACT_IMPORT_SPEC.cols,
-                    template_href="/crm/import/contacts/template",
-                    preview_action="/crm/import/contacts/preview",
-                    has_mapping=True,
-                    error=err,
-                ),
-                title=page_title("contacts.import_contacts"),
-                nav_active="customers",
-                request=request,
-            )
-        import csv as _csv_mod, io as _io
-        cols = list(rows[0].keys()) if rows else []
-        return await base_shell(
-            page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
-            _csv_column_mapping_form(
-                csv_cols=cols,
-                target_cols=_CONTACT_IMPORT_SPEC.cols,
-                csv_ref=csv_ref,
-                sample_rows=rows,
-                confirm_action="/crm/import/contacts/mapped",
-                back_href="/crm/import/contacts",
-                required_targets=_CONTACT_IMPORT_SPEC.required,
-                col_labels=_csv_translated_labels(_CONTACT_IMPORT_LABEL_KEYS),
-            ),
-            title=page_title("contacts.import_contacts"),
-            nav_active="customers",
-            request=request,
-        )
-
-    @app.post("/crm/import/contacts/mapped")
-    async def crm_import_contacts_mapped(request: Request):
-        """Step 2: Apply column mapping -> validate -> show preview."""
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        import csv as _csv_mod, io as _io
-        form = await request.form()
-        csv_text = await resolve_import_csv(token, form)
-        if not csv_text:
-            return await _expired_page(request)
-
-        original_cols = list(_csv_mod.DictReader(_io.StringIO(csv_text)).fieldnames or [])
-        mapping_errors = _csv_validate_column_mapping(form, original_cols, core_fields=set(_CONTACT_IMPORT_SPEC.cols), required_targets=_CONTACT_IMPORT_SPEC.required)
-        if mapping_errors:
-            csv_ref = await stash_import_csv(token, csv_text, form=form)
-            rows = list(_csv_mod.DictReader(_io.StringIO(csv_text)))
-            return await base_shell(
-                page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
-                _csv_column_mapping_form(
-                    csv_cols=original_cols,
-                    target_cols=_CONTACT_IMPORT_SPEC.cols,
-                    csv_ref=csv_ref,
-                    sample_rows=rows,
-                    confirm_action="/crm/import/contacts/mapped",
-                    back_href="/crm/import/contacts",
-                    required_targets=_CONTACT_IMPORT_SPEC.required,
-                    col_labels=_csv_translated_labels(_CONTACT_IMPORT_LABEL_KEYS),
-                    errors=mapping_errors,
-                    form_values=dict(form),
-                ),
-                title=page_title("contacts.import_contacts"),
-                nav_active="customers",
-                request=request,
-            )
-
-        remapped_csv, remapped_cols = _csv_apply_column_mapping(form, csv_text)
-        csv_ref = await stash_import_csv(token, remapped_csv, form=form)
-        rows = list(_csv_mod.DictReader(_io.StringIO(remapped_csv)))
-        cols = remapped_cols or (list(rows[0].keys()) if rows else _CONTACT_IMPORT_SPEC.cols)
-
-        return await base_shell(
-            page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
-            _csv_validation_result(
-                col_labels=_csv_translated_labels(_CONTACT_IMPORT_LABEL_KEYS),
-                csv_ref=csv_ref,
-                rows=rows,
-                cols=cols,
-                validate=lambda c, v, r: _csv_validate_cell(_CONTACT_IMPORT_SPEC, c, v),
-                confirm_action="/crm/import/contacts/confirm",
-                error_report_action="/crm/import/contacts/errors",
-                back_href="/crm/import/contacts",
-                revalidate_action="/crm/import/contacts/revalidate",
-                has_mapping=True,
-            ),
-            title=page_title("contacts.import_contacts"),
-            nav_active="customers",
-            request=request,
-        )
-
-    @app.post("/crm/import/contacts/revalidate")
-    async def crm_import_contacts_revalidate(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        import csv as _csv_mod, io as _io
-        form = await request.form()
-        csv_data = await resolve_import_csv(token, form)
-        if not csv_data:
-            return _expired_form()
-        rows = list(_csv_mod.DictReader(_io.StringIO(csv_data)))
-        cols = list(rows[0].keys()) if rows else _CONTACT_IMPORT_SPEC.cols
-        rows = _csv_apply_fixes(form, rows, cols)
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), form=form)
-        return _csv_validation_result(
-            col_labels=_csv_translated_labels(_CONTACT_IMPORT_LABEL_KEYS),
-            csv_ref=csv_ref,
-            rows=rows, cols=cols,
-            validate=lambda c, v, r: _csv_validate_cell(_CONTACT_IMPORT_SPEC, c, v),
-            confirm_action="/crm/import/contacts/confirm",
-            error_report_action="/crm/import/contacts/errors",
-            back_href="/crm/import/contacts",
-            revalidate_action="/crm/import/contacts/revalidate",
-            has_mapping=True,
-        )
-
-    serve_import_errors(app, "/crm/import/contacts", _CONTACT_IMPORT_SPEC.cols,
-                        lambda c, v, r=None: _csv_validate_cell(_CONTACT_IMPORT_SPEC, c, v),
-                        "contacts_errors.csv", _expired_page)
+    serve_mapped_import_steps(app, home="/contacts/customers", base="/crm/import/contacts",
+                              title_key="contacts.import_contacts", spec=_CONTACT_IMPORT_SPEC, nav_active="customers",
+                              label_keys=_CONTACT_IMPORT_LABEL_KEYS, aliases=_CONTACT_IMPORT_ALIASES,
+                              review_fields=_contact_import_review, errors_file="contacts_errors.csv")
 
     @app.post("/crm/import/contacts/confirm")
     async def crm_import_contacts_confirm(request: Request):
@@ -2629,55 +2515,13 @@ def setup_routes(app):
         if not token:
             return RedirectResponse("/login", status_code=302)
 
-        import csv, io, uuid
-        from celerp_contacts.services import contact_import_identity
+        import csv, io
 
         form = await request.form()
         csv_data = await resolve_import_csv(token, form)
         if not csv_data:
-            return _expired_form()
-        rows = list(csv.DictReader(io.StringIO(csv_data)))
-
-        records: list[dict] = []
-        refused: list[str] = []
-        for r in rows:
-            name = str(r.get("name", "")).strip()
-            if not name:
-                continue
-            email = str(r.get("email", "")).strip()
-            phone = str(r.get("phone", "")).strip()
-
-            data = {
-                "name": name,
-                "email": email or None,
-                "phone": phone or None,
-                "company_name": str(r.get("company_name", "")).strip() or None,
-                "website": str(r.get("website", "")).strip() or None,
-                "currency": str(r.get("currency", "")).strip() or None,
-                "billing_address": str(r.get("billing_address", "")).strip() or None,
-                "tax_id": str(r.get("tax_id", "")).strip() or None,
-                "tax_ids": str(r.get("tax_ids", "")).strip() or None,
-                "contact_type": str(r.get("contact_type", "")).strip() or None,
-                "payment_terms": str(r.get("payment_terms", "")).strip() or None,
-            }
-            credit_limit_raw = str(r.get("credit_limit", "")).strip()
-            if credit_limit_raw:
-                try:
-                    data["credit_limit"] = api.typed_amount(credit_limit_raw)
-                except APIError as e:  # a figure the books cannot keep as typed: the contact is refused
-                    refused.append(t("import.record_refused", entity_id=name, refusal=api.error_message(e)))
-                    continue
-                except ValueError:
-                    data["credit_limit"] = credit_limit_raw
-
-            idem = f"csv:contact:{contact_import_identity(data)}"
-            records.append({
-                "entity_id": f"contact:{uuid.uuid4()}",
-                "event_type": "crm.contact.created",
-                "data": data,
-                "source": "csv_import",
-                "idempotency_key": idem,
-            })
+            return import_upload_form("/crm/import/contacts", _CONTACT_IMPORT_SPEC, error=t("import.csv_expired"))
+        records, refused, notes = _contact_import_records(list(csv.DictReader(io.StringIO(csv_data))))
 
         try:
             result = await api.batch_import(token, "/crm/contacts/import/batch", records)
@@ -2686,12 +2530,14 @@ def setup_routes(app):
             result = {"created": 0, "skipped": 0, "errors": [e.detail]}
 
         created = int(result.get("created", 0) or 0)
+        updated = int(result.get("updated", 0) or 0)
         skipped = int(result.get("skipped", 0) or 0)
         errors = [*refused, *(result.get("errors", []) or [])]
 
         await discard_import_csv(token, form, {**result, "errors": errors})
-        return _csv_import_result_panel(
+        return import_result_panel(
             created=created,
+            updated=updated,
             skipped=skipped,
             errors=errors,
             uncertain=result.get("uncertain", ""),
@@ -2699,6 +2545,7 @@ def setup_routes(app):
             back_href="/contacts/customers",
             import_more_href="/crm/import/contacts",
             has_mapping=True,
+            extra=import_notes("contacts_import.to_check", notes) if created + updated > 0 else "",
         )
 
     # ── Backward compat: /crm/{contact_id:path} → /contacts/{contact_id} ──

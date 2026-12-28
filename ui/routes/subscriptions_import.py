@@ -29,7 +29,6 @@ from ui.routes.csv_import import (
     import_result_panel,
     import_notes,
     import_question,
-    translated_labels,
 )
 from ui.routes.subscriptions import _FREQUENCIES
 from ui.i18n import t
@@ -259,7 +258,7 @@ def setup_routes(app):
     serve_mapped_import_steps(app, home="/subscriptions", title_key="subscriptions_import.hdr_import",
                               spec=_SUB_IMPORT_SPEC, nav_active="subscriptions", errors_file="subscriptions_errors.csv",
                               upsert_key="subscriptions_import.upsert_label",
-                              col_labels=translated_labels({"contact_id": "th.contact"}), aliases=_SUB_IMPORT_ALIASES,
+                              label_keys={"contact_id": "th.contact"}, aliases=_SUB_IMPORT_ALIASES,
                               review_fields=_review_fields)
 
     @app.post("/subscriptions/import/confirm")

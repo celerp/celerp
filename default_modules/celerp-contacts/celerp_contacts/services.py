@@ -49,6 +49,7 @@ class CRMImportRecord(BaseModel):
     idempotency_key: str
     source_ts: str | None = None
     source_revision: SourceRevision = None  # a connected company's records only
+    name_if_new: str | None = None  # the name of a contact this creates when ``data`` states none
 
 
 def require_contact_fields(values: dict, current: dict | None = None) -> None:
@@ -155,7 +156,7 @@ async def import_contact_records(
     settings = await current_settings(session, company_id)
     outcome = ImportOutcome()
     for rec in records:
-        label = str(rec.data.get("name") or rec.entity_id)
+        label = str(rec.data.get("name") or rec.name_if_new or rec.entity_id)
         if rec.event_type != CONTACT_CREATED:
             outcome.add(rec.entity_id, "rejected", record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
             continue
@@ -189,6 +190,8 @@ async def import_contact_records(
             continue
         contact_id = next(iter(candidates), None)
         state = states[contact_id] if contact_id else None
+        if contact_id is None and rec.name_if_new and not data.get("name"):
+            data = {**data, "name": rec.name_if_new}
         incoming = {k: v for k, v in data.items()
                     if v is not None or (contact_id and allow_null_updates and k in _NULLABLE_CONTACT_FIELDS)}
         try:

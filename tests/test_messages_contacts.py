@@ -68,7 +68,6 @@ def test_prefix_keys_are_gone():
     ("contacts.err_merge_source_merged", "already merged into another contact"),
     ("contacts.delete_failed", "Select Try again"),
     ("contacts.merge_failed", "Select Try again"),
-    ("contacts.csv_expired", "Upload it again."),
     ("contacts.invalid_currency", "Choose a currency from the list."),
 ])
 def test_contact_messages_say_what_to_do(key, says):

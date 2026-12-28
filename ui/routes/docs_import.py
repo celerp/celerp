@@ -34,7 +34,6 @@ from ui.routes.csv_import import (
     import_numbered,
     import_upload_page,
     serve_mapped_import_steps,
-    translated_labels,
 )
 from ui.i18n import get_lang, refusal_text, t
 from celerp.services.auto_je import IMPORTED_ISSUE_STATUSES, SUPPLIER_NUMBERED
@@ -815,7 +814,7 @@ def setup_routes(app):
     serve_mapped_import_steps(app, home="/docs", title_key="docs_import.import_documents", spec=_DOC_IMPORT_SPEC,
                               errors_file="documents_errors.csv", nav_active="docs", upsert_key="docs_import.upsert_label",
                               upload_extra=lambda: (shared_import_panel(),),
-                              col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS), review_fields=_review_fields)
+                              label_keys=_DOC_IMPORT_LABEL_KEYS, review_fields=_review_fields)
 
     @app.post("/docs/import/confirm")
     async def docs_import_confirm(request: Request):
