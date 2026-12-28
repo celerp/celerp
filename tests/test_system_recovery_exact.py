@@ -747,6 +747,31 @@ async def test_recovery_no_safety_confirmation_bound_to_digest(rec, tmp_path, ki
 
 
 @pytest.mark.parametrize("kind", ["local", "cloud"])
+@pytest.mark.parametrize("problem", [ValueError("The backup is damaged."), OSError(28, "No space left on device")])
+async def test_recovery_asks_when_the_safety_archive_fails_its_check(rec, tmp_path, monkeypatch, kind, problem):
+    """A safety archive that was saved but fails its own check leads to the same question as one that
+    could not be made: nothing is restored until the owner continues without it."""
+    from celerp.services import backup_import
+    rec.seed()
+    before = rec.trees()
+    real = backup_import.prepare_recovery
+
+    async def prepare(path):
+        if "recovery-safety" in Path(path).parts:
+            raise problem
+        return await real(path)
+    monkeypatch.setattr(backup_import, "prepare_recovery", prepare)
+    asked = await rec.start(kind, _archive(tmp_path / "src.celerp-backup"), tmp_path)
+    assert asked.ok is False and asked.needs_confirmation is True
+    assert (getattr(problem, "strerror", None) or str(problem).rstrip(".")) in asked.error
+    assert rec.restored == [] and rec.trees() == before
+    rec.cloud_snapshot.assert_not_awaited()
+    done = await backup_import.continue_recovery(asked.confirmation_id, asked.archive_digest)
+    assert done.ok is True, done.error
+    assert rec.restored == [SOURCE_DUMP] and done.safety_archive is None
+
+
+@pytest.mark.parametrize("kind", ["local", "cloud"])
 async def test_recovery_no_safety_confirmation_expires(rec, tmp_path, monkeypatch, kind):
     """A confirmation to continue without a safety archive expires."""
     from celerp.services import backup_import
@@ -2574,10 +2599,11 @@ async def test_a_recovery_without_room_for_the_restore_changes_nothing(tmp_path,
     assert await _company_names(real_engine) == {"Alpha Trading", "Beta Trading"}
 
 
-async def test_a_safety_archive_that_could_not_be_restored_stops_the_recovery(
+async def test_a_safety_archive_that_could_not_be_restored_asks_before_the_recovery(
         tmp_path, monkeypatch, code_config, real_engine):
     """A publication is no object in the public schema to refuse, but a safety archive
-    holding it is not one Celerp could put back."""
+    holding it is not one Celerp could put back: nothing changes until the owner
+    continues without a safety copy, and then the recovery finishes."""
     from celerp.services import backup_export, backup_import
     _set_enabled(["celerp-inventory"])
     rec = _Recovery(tmp_path, monkeypatch, real_database=True)
@@ -2589,16 +2615,18 @@ async def test_a_safety_archive_that_could_not_be_restored_stops_the_recovery(
     await _execute(real_engine, "CREATE PUBLICATION zz_feed")
     try:
         result = await backup_import.run_recovery(source)
+        assert result.ok is False and result.needs_confirmation is True, result.error
+        assert "The safety backup of this installation could not be restored: " in result.error, result.error
+        assert "PUBLICATION - zz_feed" in result.error, result.error
+        assert backup_import.recovery_incomplete() is False
+        assert connector_calls == []
+        rec.cloud_snapshot.assert_not_awaited()
+        assert await _company_names(real_engine) == {"Alpha Trading", "Beta Trading"}
+        done = await backup_import.continue_recovery(result.confirmation_id, result.archive_digest)
+        assert done.ok is True, done.error
+        assert await _company_names(real_engine) == {"Alpha Trading"}
     finally:
         await _execute(real_engine, "DROP PUBLICATION IF EXISTS zz_feed")
-    assert result.ok is False, result.error
-    assert "The safety backup of this installation could not be restored: " in result.error, result.error
-    assert "PUBLICATION - zz_feed" in result.error, result.error
-    assert backup_import.recovery_incomplete() is False
-    assert connector_calls == []
-    rec.cloud_snapshot.assert_not_awaited()
-    assert rec.staging() == []
-    assert await _company_names(real_engine) == {"Alpha Trading", "Beta Trading"}
 
 
 async def test_a_recovery_puts_back_every_table_part_exactly(tmp_path, monkeypatch, code_config, real_engine):

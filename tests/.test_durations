@@ -21801,7 +21801,7 @@
     "tests/test_system_recovery_exact.py::test_a_restore_stopped_part_way_changes_nothing": 13.912,
     "tests/test_system_recovery_exact.py::test_a_restore_that_would_change_another_schema_changes_nothing[foreign key]": 0.573,
     "tests/test_system_recovery_exact.py::test_a_restore_that_would_change_another_schema_changes_nothing[view]": 0.652,
-    "tests/test_system_recovery_exact.py::test_a_safety_archive_that_could_not_be_restored_stops_the_recovery": 0.943,
+    "tests/test_system_recovery_exact.py::test_a_safety_archive_that_could_not_be_restored_asks_before_the_recovery": 0.943,
     "tests/test_system_recovery_exact.py::test_an_update_of_a_database_holding_other_objects_stops_before_anything_changes[enum]": 0.468,
     "tests/test_system_recovery_exact.py::test_an_update_of_a_database_holding_other_objects_stops_before_anything_changes[foreign key from another schema]": 0.419,
     "tests/test_system_recovery_exact.py::test_an_update_of_a_database_holding_other_objects_stops_before_anything_changes[view]": 0.404,

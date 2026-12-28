@@ -1260,8 +1260,9 @@ async def run_recovery(path: Path):
 
     The archive is staged and checked first; then, holding the recovery locks and with
     the database checked, a local safety archive of the current installation is made
-    and checked like the archive before anything is overwritten. When no safety archive can be made nothing is changed: the result
-    has ``needs_confirmation`` and the staged recovery waits CONFIRMATION_TTL for
+    and checked like the archive before anything is overwritten. When no safety archive can
+    be made, or the one made fails its check, nothing is changed: the result has
+    ``needs_confirmation`` and the staged recovery waits CONFIRMATION_TTL for
     ``continue_recovery``.
     """
     prepared, failure = await _prepare_or_fail(path)
@@ -1273,8 +1274,11 @@ async def run_recovery(path: Path):
             if safety.ok:
                 try:
                     _remove_staging((await prepare_recovery(safety.path)).root)
-                except ValueError as exc:
-                    raise Refused("backup.err_safety_restore_failed", reason=refusal_detail(exc)) from exc
+                except Exception as exc:
+                    log.warning("Safety archive %s failed its check: %s", safety.path, exc)
+                    reason = refusal_detail(exc) if isinstance(exc, ValueError) else _reason(exc)
+                    safety = SafetyResult(ok=False, error=t("backup.err_safety_restore_failed", reason=reason))
+            if safety.ok:
                 await _cloud_safety_snapshot()
                 return await commit_recovery(prepared, safety.path)
     except Exception as exc:
