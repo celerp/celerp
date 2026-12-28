@@ -2712,6 +2712,8 @@ class BatchImportResult(_BatchImportResult):
     already_imported: int = 0
     # The import's Import History entry can be undone (ImportBatch.reversible).
     reversible: bool = False
+    # What the items hold that the file does not say (ImportPlan.notes).
+    notes: list[dict] = []
 
 
 class BatchImportRequest(BaseModel):
@@ -3194,9 +3196,9 @@ def _unsupported_item_field_errors(spec: CsvImportSpec, row: dict) -> list[dict]
 _ITEM_CODE_CHECKS = (
     ("sku", validate_sku, "invalid_sku"),
     ("barcode", validate_barcode, "invalid_barcode"),
-    ("gtin", validate_gtin, "invalid_value"),
-    ("rfid_epc", validate_rfid_epc, "invalid_value"),
 )
+# Codes an item can do without: one that is not valid is left out of the item and named.
+_OPTIONAL_CODE_CHECKS = (("gtin", validate_gtin, "GTIN"), ("rfid_epc", validate_rfid_epc, "RFID"))
 
 
 def _item_code_error(row: dict) -> dict | None:
@@ -3210,6 +3212,19 @@ def _item_code_error(row: dict) -> dict | None:
         except Refused as exc:
             return {"field": field, "code": code, **exc.detail}
     return None
+
+
+def _without_invalid_codes(row: dict, n: int, left_out: dict[str, list[str]]) -> dict:
+    """The row with each optional code that is not valid left blank, its text kept in
+    ``left_out`` under the code's name. A blank cell leaves an updated item's own code."""
+    for field, validate, name in _OPTIONAL_CODE_CHECKS:
+        text = str(row.get(field) or "").strip()
+        try:
+            validate(text)
+        except Refused:
+            left_out.setdefault(name, []).append(f"{n} ({text})")
+            row = {**row, field: ""}
+    return row
 
 
 def importable_price_lists(price_lists: list[dict]) -> list[dict]:
@@ -3251,6 +3266,9 @@ class ImportBuild:
     locations_to_create: list[str]
     rows: list[dict]                # input rows with each category resolved to its canonical key
     cost_refused: set[tuple[int, str]]  # (row, cost column) of each cost cell refused unread
+    unit_choices: list[dict]        # {"unit", "rows", "chosen"} for each unit the rows leave blank or the company lacks
+    blank_quantity_rows: list[int]  # new items whose quantity cell is blank
+    left_out_codes: dict[str, list[str]]  # "row (text)" of each optional code left out, by the code's name
 
 
 def import_created_item_id(company_id, key: str) -> str:
@@ -3268,6 +3286,8 @@ async def build_import_records(
     can_change_costs: bool = False,
     create_key: str | None = None,
     skip: frozenset[int] = frozenset(),
+    sell_by_choices: dict[str, str] | None = None,
+    zero_quantity: bool = False,
 ) -> ImportBuild:
     """Transform mapped business rows into semantic item import records.
 
@@ -3291,6 +3311,10 @@ async def build_import_records(
 
     Rows numbered in ``skip`` (1-based) are the ones the user excluded: they are
     neither checked nor written, and every other row keeps its own number.
+
+    ``sell_by_choices`` are the units the user chose for the rows that state none ("") or
+    one the company has not set up; ``zero_quantity`` starts new items whose quantity cell
+    is blank at zero. Both kinds of row are reported whether or not they are settled.
 
     Under the company lock (an import commit) the rows the plan depends on are
     pinned until that commit, in a stable order: the company's locations FOR
@@ -3371,6 +3395,18 @@ async def build_import_records(
     errors: list[dict] = []
     cost_refused: set[tuple[int, str]] = set()
     resolved_rows: list[dict] = []
+    unit_choices: dict[str, dict] = {}
+    blank_quantity_rows: list[int] = []
+    left_out_codes: dict[str, list[str]] = {}
+
+    def _chosen_unit(written: str, row_no: int) -> str:
+        """The company unit the user chose for rows written ``written``, or ""."""
+        chosen = (sell_by_choices or {}).get(_unit_word(written)) or ""
+        choice = unit_choices.setdefault(_unit_word(written), {
+            "unit": written, "rows": [], "chosen": chosen if chosen in unit_canonical.values() else ""})
+        choice["rows"].append(row_no)
+        return choice["chosen"]
+
     for i, row in enumerate(rows):
         if i + 1 in skip:
             resolved_rows.append(row)
@@ -3385,7 +3421,8 @@ async def build_import_records(
         if code_error:
             errors.append({"row": i + 1, **code_error})
             continue
-        sku =str(row.get("sku", "") or "").strip()
+        row = _without_invalid_codes(row, i + 1, left_out_codes)
+        sku = str(row.get("sku", "") or "").strip()
         name = str(row.get("name", "") or "").strip()
         barcode = str(row.get("barcode", "") or "").strip()
         loc_name = str(row.get("location_name", "") or "").strip()
@@ -3486,6 +3523,11 @@ async def build_import_records(
             or (str(stored.get("sell_by") or "") if target is not None else defaults.get("sell_by"))
             or ""
         )
+        stated = target is None or _has_value(row, "sell_by")
+        if stated and (not sell_by or (unit_canonical and sell_by not in unit_canonical.values())):
+            if chosen := _chosen_unit(sell_by, i + 1):
+                sell_by = chosen
+                row = {**row, "sell_by": chosen}
         # The committer rejects these too; reporting them here keeps preview and
         # commit in agreement on every row.
         if target is None and not sell_by:
@@ -3493,32 +3535,33 @@ async def build_import_records(
                 "row": i + 1,
                 "field": "sell_by",
                 "code": "sell_by_unresolved",
-                "message": "No selling unit: add a sell_by value or use a category that has a default unit",
+                "message": "No selling unit: choose one for the rows without a unit, or enter it in the row",
             })
             continue
-        if (sell_by and unit_canonical and sell_by not in unit_canonical.values()
-                and (target is None or _has_value(row, "sell_by"))):
+        if stated and sell_by and unit_canonical and sell_by not in unit_canonical.values():
             errors.append({
                 "row": i + 1,
                 "field": "sell_by",
                 "code": "sell_by_invalid",
                 "message": (
-                    f"Unit '{sell_by}' is not one of the company's units; add it in "
-                    "Settings > Units, or change the cell to a unit the company has"
+                    f"Unit '{sell_by}' is not one of the company's units; choose a unit for it, "
+                    "or add it in Settings > Units"
                 ),
             })
             continue
         # A mapped quantity column left blank is a missing value, not a zero: a
-        # new item needs one, or the row excluded. With no quantity column mapped
+        # new item needs one, zero on the user's say-so, or the row excluded. With no quantity column mapped
         # an item may start at zero. An upsert keeps the current quantity.
         if target is None and ("quantity" in row or "qty" in row) and not any(
             _has_value(row, k) for k in _AMOUNT_SOURCE_KEYS
         ):
-            errors.append({
-                "row": i + 1, "field": "quantity" if "quantity" in row else "qty", "code": "quantity_blank",
-                "message": "Quantity is blank; enter the quantity on hand, or exclude the row",
-            })
-            continue
+            blank_quantity_rows.append(i + 1)
+            if not zero_quantity:
+                errors.append({
+                    "row": i + 1, "field": "quantity" if "quantity" in row else "qty", "code": "quantity_blank",
+                    "message": "Quantity is blank; enter the quantity on hand, or import blank quantities as 0",
+                })
+                continue
         # A weight-sold item's weight is in its own weight unit when the row gives none.
         if stored.get("weight_unit") and stored.get("weight_unit") == sell_by \
                 and _has_value(row, "weight") and not _has_value(row, "weight_unit"):
@@ -3750,6 +3793,8 @@ async def build_import_records(
     return ImportBuild(
         records=records, record_rows=record_rows, errors=errors,
         locations_to_create=loc_names_needed, rows=resolved_rows, cost_refused=cost_refused,
+        unit_choices=list(unit_choices.values()), blank_quantity_rows=blank_quantity_rows,
+        left_out_codes=left_out_codes,
     )
 
 
@@ -3787,6 +3832,9 @@ class ImportPlan:
     summary_rows: list[int]          # rows named like a total, with no SKU
     duplicate_groups: list[dict]     # {"sku", "rows", "quantity", "conflict"} for each SKU on several rows
     cost_changes: list[dict]         # {"row", "sku", "old", "new"}: each lot whose cost (whole value) the rows change
+    unit_choices: list[dict]         # ImportBuild.unit_choices
+    blank_quantity_rows: list[int]   # ImportBuild.blank_quantity_rows
+    notes: list[dict]                # what the items hold that the file does not say, each a keyed message
     operation_key: str
     semantic_fingerprint: str        # changes whenever what the rows would write changes
 
@@ -3816,7 +3864,9 @@ def normalize_import_decisions(decisions: dict | None, row_count: int) -> tuple[
     """The canonical form of a user's row decisions, and an error for each that names no row.
 
     ``exclude`` leaves rows out; ``import_summary`` imports a row that reads as a
-    total as an item; ``separate_lots`` keeps rows sharing a SKU as separate lots.
+    total as an item; ``separate_lots`` keeps rows sharing a SKU as separate lots;
+    ``sell_by`` is the unit chosen for each unit the rows leave blank ("") or the company
+    has not set up; ``zero_quantity`` imports new items with a blank quantity at zero.
     Rows are 1-based ordinals of the mapped rows. The canonical form is sorted
     and duplicate-free, so equal decisions always hash the same.
     """
@@ -3839,6 +3889,10 @@ def normalize_import_decisions(decisions: dict | None, row_count: int) -> tuple[
     canonical["separate_lots"] = sorted(
         {str(sku).strip() for sku in decisions.get("separate_lots") or [] if str(sku).strip()}
     )
+    canonical["sell_by"] = {
+        _unit_word(written): unit for written, unit in (decisions.get("sell_by") or {}).items() if unit
+    }
+    canonical["zero_quantity"] = bool(decisions.get("zero_quantity"))
     return canonical, errors
 
 
@@ -3999,6 +4053,19 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
     if unstorable:
         return unstorable[0], None
     return None, {"old": exported_cost_text(stored.state or {}), "new": figure_text(round_basis(value, refuse=False))}
+
+
+def _import_notes(build: ImportBuild, *, zero_quantity: bool) -> list[dict]:
+    """What the import writes that the file does not state, or leaves out of an item."""
+    notes = [catalog_refusal("inventory.import_code_left_out", field=name, codes=", ".join(texts))
+             for name, texts in build.left_out_codes.items()]
+    notes += [catalog_refusal("inventory.import_unit_chosen", unit=choice["chosen"],
+                              rows=", ".join(map(str, choice["rows"])))
+              for choice in build.unit_choices if choice["chosen"]]
+    if zero_quantity and build.blank_quantity_rows:
+        notes.append(catalog_refusal("inventory.import_quantity_zero",
+                                     rows=", ".join(map(str, build.blank_quantity_rows))))
+    return notes
 
 
 def _semantic_fingerprint(build: ImportBuild, errors: list[dict], decisions: dict) -> str:
@@ -4171,6 +4238,7 @@ async def build_import_plan(
         create_missing_locations=role_has_permission(settings, role, "manage_company_settings"),
         can_change_costs=role_has_permission(settings, role, "view_inventory_costs"),
         create_key=operation_key, skip=frozenset(excluded),
+        sell_by_choices=decisions["sell_by"], zero_quantity=decisions["zero_quantity"],
     )
     # A refused cost cell is not read, so nothing the cell holds is reported about it.
     errors = [e for e in errors if (e["row"], e["field"]) not in build.cost_refused]
@@ -4225,6 +4293,8 @@ async def build_import_plan(
         rows=build.rows, records=build.records, record_rows=build.record_rows, errors=errors,
         locations_to_create=build.locations_to_create, decisions=decisions,
         summary_rows=summary_rows, duplicate_groups=duplicate_groups, cost_changes=cost_changes,
+        unit_choices=build.unit_choices, blank_quantity_rows=build.blank_quantity_rows,
+        notes=_import_notes(build, zero_quantity=decisions["zero_quantity"]),
         operation_key=operation_key, semantic_fingerprint=_semantic_fingerprint(build, errors, decisions),
     )
 
@@ -4348,6 +4418,7 @@ async def import_items(
 
     return BatchImportResult(
         **counts, batch_id=batch_id, already_imported=outcome.count("skipped"), reversible=reversible,
+        notes=plan.notes,
     )
 
 

@@ -34,7 +34,7 @@ import ui.api_client as api
 from celerp.services import import_stage
 from ui.components.icons import icon, import_icon
 from ui.i18n import get_lang, refusal_text, t
-from ui.components.table import empty_mark, searchable_select
+from ui.components.table import display_unit, empty_mark, searchable_select
 
 from celerp.importers import tabular
 from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_unquote_rows
@@ -1688,8 +1688,33 @@ def _review_counters(counts: dict) -> FT:
     ], cls="import-summary-cards")
 
 
-def _review_decisions(plan: dict) -> FT | str:
-    """A checkbox for each decision the plan is waiting on, checked when already made."""
+def reviewed_decisions(form, decisions: dict) -> dict:
+    """The row decisions a submitted review makes, over the draft's saved ``decisions``."""
+    return {
+        "exclude": reviewed_exclusions(form, decisions.get("exclude") or []),
+        "import_summary": form.getlist("import_summary"),
+        "separate_lots": form.getlist("separate_lots"),
+        "sell_by": dict(zip(form.getlist("unit_written"), form.getlist("unit_chosen"))),
+        "zero_quantity": form.get("zero_quantity") == "1",
+    }
+
+
+def _unit_decision(choice: dict, units: list[str], review_action: str) -> FT:
+    """The unit to sell by for every row that states none, or one the company has not set up."""
+    said = t("import.unit_unknown_decision", unit=choice["unit"], n=len(choice["rows"])) if choice["unit"] \
+        else t("import.unit_missing_decision", n=len(choice["rows"]))
+    return Div(
+        Span(said), Input(type="hidden", name="unit_written", value=choice["unit"]),
+        searchable_select("unit_chosen", [("", "--"), *((u, display_unit(u)) for u in units)],
+                          value=choice.get("chosen") or "", aria_label=said,
+                          hx_post=review_action, hx_trigger="change",
+                          hx_target="#import-preview", hx_swap="outerHTML"),
+        cls="import-decision flex-row gap-sm",
+    )
+
+
+def _review_decisions(plan: dict, units: list[str], review_action: str) -> FT | str:
+    """The control for each decision the plan is waiting on, set when already made."""
     decisions = plan.get("decisions") or {}
     items = [
         Label(Input(type="checkbox", name="import_summary", value=str(row),
@@ -1704,7 +1729,12 @@ def _review_decisions(plan: dict) -> FT | str:
               " ", t("import.lots_decision", n=len(g["rows"]), sku=g["sku"], qty=f"{float(g['quantity']):g}"),
               cls="import-decision")
         for g in plan.get("duplicate_groups") or [] if not g.get("conflict")
-    ]
+    ] + [_unit_decision(choice, units, review_action) for choice in plan.get("unit_choices") or []]
+    if blank := plan.get("blank_quantity_rows"):
+        items.append(Label(
+            Input(type="checkbox", name="zero_quantity", value="1", checked=bool(decisions.get("zero_quantity")),
+                  onchange="htmx.trigger(this.form,'submit')"),
+            " ", t("import.zero_quantity_decision", n=len(blank)), cls="import-decision"))
     return Div(*items, cls="import-decisions") if items else ""
 
 
@@ -1736,12 +1766,14 @@ def plan_review_panel(
     extra: Any = "",
     money_cols: Collection[str] = (),
     currency: str | None = None,
+    units: Collection[str] = (),
 ) -> FT:
     """The review of an import, read entirely from the server's plan of its rows.
 
     Every blocker the plan reports is shown against its row and cell: a cell
-    can be corrected in place, a row excluded, and a total row or a SKU shared
-    by several rows settled by the decision offered for it. Any change saves
+    can be corrected in place, a row excluded, and a total row, a SKU shared
+    by several rows, a unit not stated or not among the company's ``units`` or a
+    blank quantity settled by the decision offered for it. Any change saves
     the draft at ``revision`` and checks it again; the import button appears
     only when the plan has no blocker, and carries the plan's hash. While rows
     are blocked, one button leaves all of them out and imports the others. An import
@@ -1796,6 +1828,7 @@ def plan_review_panel(
             P(notice, cls="flash flash--warning") if notice else "",
             _review_counters(counts),
             extra,
+            read_notes(plan.get("notes") or []),
             *[P(e.get("message", ""), cls="flash flash--error") for e in file_errors],
             P(t("import.review_fix_here"), cls="import-hint") if errors else "",
             P(t("import.locations_to_create", names=", ".join(locations)), cls="import-hint") if locations else "",
@@ -1810,7 +1843,7 @@ def plan_review_panel(
                 Input(type="hidden", name="preview_hash", value=str(plan.get("preview_hash") or ""))
                 if not errors else "",
                 _upsert_control(upsert_label, checked=upsert, review_action=review_action) if upsert_label else "",
-                _review_decisions(plan),
+                _review_decisions(plan, list(units), review_action),
                 Div(Table(
                     Thead(Tr(Th(t("import.col_row"), cls="cell--number"), Th(t("import.col_exclude")),
                              *[Th(column_label(c, col_labels), cls="cell--number" if c in money_cols else None)

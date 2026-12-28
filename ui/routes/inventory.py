@@ -1788,11 +1788,7 @@ def setup_routes(app):
         """Save what the submitted review changed; None when the draft changed since it was shown."""
         rows, cols, draft, _revision = _draft_rows(loaded)
         rows = _apply_fixes(form, rows, cols)
-        draft = {**draft, "upsert": form.get("upsert") == "1", "decisions": {
-            "exclude": reviewed_exclusions(form, (draft.get("decisions") or {}).get("exclude") or []),
-            "import_summary": form.getlist("import_summary"),
-            "separate_lots": form.getlist("separate_lots"),
-        }}
+        draft = {**draft, "upsert": form.get("upsert") == "1", "decisions": reviewed_decisions(form, draft.get("decisions") or {})}
         try:
             submitted = int(str(form.get("revision") or ""))
         except ValueError:
@@ -1883,6 +1879,7 @@ def setup_routes(app):
         already = int(result.get("already_imported", 0) or 0)
         batch_id = str(result.get("batch_id") or "")
         extra = Div(
+            read_notes(result.get("notes") or []),
             P(t("inventory.import_already_imported"), cls="flash flash--info")
             if already and not created and not updated else "",
             Button(t("inventory.import_undo"), cls="btn btn--secondary",
@@ -8024,7 +8021,7 @@ from ui.routes.csv_import import (
     plan_error_report_response,
     plan_review_panel,
     read_notes,
-    reviewed_exclusions,
+    reviewed_decisions,
     stage_tabular_upload,
     upload_form as _csv_upload_form,
     validate_column_mapping,
@@ -8094,6 +8091,7 @@ async def _item_import_review(token: str, csv_ref: str, *, notice: str = ""):
     try:
         plan = await _item_import_plan(token, rows, draft)
         price_lists = await api.get_price_lists(token)
+        units = await api.get_units(token) if plan.get("unit_choices") else []
     except APIError as e:
         return _item_import_api_error(e)
     col_labels = {
@@ -8111,6 +8109,7 @@ async def _item_import_review(token: str, csv_ref: str, *, notice: str = ""):
         upsert=bool(draft.get("upsert")),
         upsert_label=t("inventory.upsert_sku_barcode"),
         plan=plan,
+        units=[u["name"] for u in units],
         review_action="/inventory/import/review",
         confirm_action="/inventory/import/confirm",
         error_report_action="/inventory/import/errors",

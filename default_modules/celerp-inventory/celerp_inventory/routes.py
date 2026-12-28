@@ -1941,10 +1941,14 @@ async def _write_import(session, company_id, user_id, role: str, settings: dict,
 
 class ImportDecisions(BaseModel):
     """The user's row decisions: 1-based rows to leave out, rows that read as a
-    total to import as items anyway, and SKUs whose rows are separate lots."""
+    total to import as items anyway, SKUs whose rows are separate lots, the unit for
+    each unit the rows leave blank ("") or the company has not set up, and whether new
+    items with a blank quantity start at zero."""
     exclude: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
     import_summary: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
     separate_lots: list[str] = Field(default_factory=list, max_length=MAX_ROWS)
+    sell_by: dict[str, str] = Field(default_factory=dict, max_length=MAX_ROWS)
+    zero_quantity: bool = False
 
 
 class InventoryImportRows(BaseModel):
@@ -1982,6 +1986,9 @@ class InventoryImportRowsPreview(BaseModel):
     summary_rows: list[int]
     duplicate_groups: list[dict]
     cost_changes: list[dict]
+    unit_choices: list[dict]
+    blank_quantity_rows: list[int]
+    notes: list[dict]
     decisions: dict
     preview_hash: str
 
@@ -2016,7 +2023,8 @@ async def import_rows_preview(
         errors=plan.errors,
         locations_to_create=plan.locations_to_create,
         counts=plan.counts, summary_rows=plan.summary_rows, duplicate_groups=plan.duplicate_groups,
-        cost_changes=plan.cost_changes, decisions=plan.decisions,
+        cost_changes=plan.cost_changes, unit_choices=plan.unit_choices,
+        blank_quantity_rows=plan.blank_quantity_rows, notes=plan.notes, decisions=plan.decisions,
         preview_hash=_rows_preview_hash(body.rows, body.upsert, plan),
     )
 
@@ -2085,6 +2093,9 @@ class InventoryImportPreview(BaseModel):
     locations_to_create: list[str] = Field(default_factory=list)
     counts: dict[str, int] = Field(default_factory=dict)
     decisions: dict = Field(default_factory=dict)
+    unit_choices: list[dict] = Field(default_factory=list)
+    blank_quantity_rows: list[int] = Field(default_factory=list)
+    notes: list[dict] = Field(default_factory=list)
     preview_hash: str
 
 
@@ -2196,6 +2207,8 @@ async def _build_item_preview(
             sample=mapped_rows[:5], errors=errors,
             locations_to_create=plan.locations_to_create if plan else [],
             counts=plan.counts if plan else {}, decisions=plan.decisions if plan else {},
+            unit_choices=plan.unit_choices if plan else [],
+            blank_quantity_rows=plan.blank_quantity_rows if plan else [], notes=plan.notes if plan else [],
             preview_hash=preview_hash,
         ),
         "errors": errors,
