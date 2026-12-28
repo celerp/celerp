@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal
@@ -49,6 +49,9 @@ _KERNEL_PREFIX = "sys."
 # keep_booked): the metadata of the record's last ledger entry, which no projection handler
 # reads, so a release without this key replays that entry as it always did.
 BOOKED_KEY = "booked_values"
+# How many ledger entries or records a rebuild reads at once, so its memory does not grow
+# with the ledger and no query carries more ids than the database driver accepts.
+REPLAY_BATCH = 1000
 
 
 def _not_found(entity_type: str) -> HTTPException:
@@ -366,45 +369,55 @@ class ProjectionEngine:
             raise UnhandledEventsError(unknown)
         fields = _booked_fields() if keep_booked else {}
         held = {(r.company_id, r.entity_id): _held(r.state or {}, fields[r.entity_type])
-                for r in (await session.execute(
+                async for r in await session.stream(
                     select(Projection.company_id, Projection.entity_id, Projection.entity_type, Projection.state)
-                    .where(Projection.company_id.in_(companies), Projection.entity_type.in_(fields)))).all()
+                    .where(Projection.company_id.in_(companies), Projection.entity_type.in_(fields))
+                    .execution_options(yield_per=REPLAY_BATCH))
                 } if fields else {}
         # One delete per company, in id order, so each names the company whose rows it takes.
         for company in sorted(companies, key=str):
             await session.execute(delete(Projection).where(Projection.company_id == company))
-        query = select(LedgerEntry).where(LedgerEntry.company_id.in_(companies)).order_by(LedgerEntry.id.asc())
-        entries = (await session.execute(query)).scalars().all()
-        total = len(entries)
+        in_scope = LedgerEntry.company_id.in_(companies)
+        total = await session.scalar(select(func.count()).select_from(LedgerEntry).where(in_scope))
         # The desktop app reads these lines to show progress while a large company replays.
         log.info("Rebuilding records: %d of %d ledger entries", 0, total)
-        for done, entry in enumerate(entries, start=1):
-            projection = await ProjectionEngine._locked_projection(session, entry)
-            # A change to an item with no birth before it is skipped, as a live write refuses
-            # it live: replaying it would bring back a removed item as a ghost.
-            if not ProjectionEngine._changes_missing_item(entry, projection):
-                await ProjectionEngine._write(session, entry, projection)
-            if done % 1000 == 0 or done == total:
-                log.info("Rebuilding records: %d of %d ledger entries", done, total)
-        if held:
-            await ProjectionEngine._keep_booked(session, held, {(e.company_id, e.entity_id): e for e in entries})
+        done, after, last = 0, 0, {}
+        while entries := (await session.execute(
+                select(LedgerEntry).where(in_scope, LedgerEntry.id > after)
+                .order_by(LedgerEntry.id).limit(REPLAY_BATCH))).scalars().all():
+            for entry in entries:
+                projection = await ProjectionEngine._locked_projection(session, entry)
+                # A change to an item with no birth before it is skipped, as a live write refuses
+                # it live: replaying it would bring back a removed item as a ghost.
+                if not ProjectionEngine._changes_missing_item(entry, projection):
+                    await ProjectionEngine._write(session, entry, projection)
+                if (entry.company_id, entry.entity_id) in held:
+                    last[entry.company_id, entry.entity_id] = entry.id
+            after = entries[-1].id
+            done += len(entries)
+            log.info("Rebuilding records: %d of %d ledger entries", done, total)
+        if last:
+            await ProjectionEngine._keep_booked(session, held, last)
 
     @staticmethod
     async def _keep_booked(session, held: dict, last: dict) -> None:
         """Give each replayed record back the amounts it held before the replay, where they
-        differ, and keep them on its last ledger entry (BOOKED_KEY) so every later replay, a
-        restore of a backup included, gives the same record. A rerun finds nothing to keep."""
-        rows = (await session.execute(select(Projection).where(
-            Projection.company_id.in_({c for c, _ in held}), Projection.entity_id.in_({e for _, e in held})))).scalars()
-        for row in rows:
-            key = (row.company_id, row.entity_id)
-            if key not in held or key not in last:
-                continue
-            booked, entry = held[key], last[key]
-            if _held(row.state or {}, booked) == booked:
-                continue
-            entry.metadata_ = {**(entry.metadata_ or {}), BOOKED_KEY: booked}
-            state = dict(row.state or {})
-            _put_booked(state, booked)
-            row.state = state
-        await session.flush()
+        differ, and keep them on its last ledger entry (``last``, by id; BOOKED_KEY) so every
+        later replay, a restore of a backup included, gives the same record. A rerun finds
+        nothing to keep."""
+        replayed = list(last)
+        for start in range(0, len(replayed), REPLAY_BATCH):
+            keys = replayed[start:start + REPLAY_BATCH]
+            rows = (await session.execute(select(Projection).where(
+                tuple_(Projection.company_id, Projection.entity_id).in_(keys)))).scalars()
+            for row in rows:
+                key = (row.company_id, row.entity_id)
+                booked = held[key]
+                if _held(row.state or {}, booked) == booked:
+                    continue
+                entry = await session.get(LedgerEntry, last[key])
+                entry.metadata_ = {**(entry.metadata_ or {}), BOOKED_KEY: booked}
+                state = dict(row.state or {})
+                _put_booked(state, booked)
+                row.state = state
+            await session.flush()

@@ -149,3 +149,67 @@ async def test_an_open_run_from_the_release_settles_at_what_its_issue_booked(cli
     assert await _value(session, old, "BIG") == Decimal("100000000000000.1")
     await assert_books_carry_stock(session, old["company_id"])
     await assert_wip_carried(session, old["company_id"])
+
+
+async def test_a_rebuild_of_any_size_reads_and_asks_in_batches(session, monkeypatch):
+    """A company's size never sets how much a rebuild holds or asks for at once: at most two
+    batches of ledger entries are in memory, and no query names more records than a batch,
+    since a database driver refuses a query with too many. Every record still keeps what it
+    held, noted on its last ledger entry only."""
+    from weakref import WeakSet
+
+    from sqlalchemy import event
+
+    from celerp.events.engine import emit_event
+    from celerp.models.company import Company
+    from celerp.models.ledger import LedgerEntry
+    from celerp.projections.engine import BOOKED_KEY, ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    batch, items = 10, 60
+    monkeypatch.setattr("celerp.projections.engine.REPLAY_BATCH", batch, raising=False)
+    cid = uuid.uuid4()
+    session.add(Company(id=cid, name="Many items", slug=f"many-{cid.hex[:8]}"))
+    await session.flush()
+    for n in range(items):
+        for event_type, data in (("item.created", {"sku": f"M-{n}", "name": "Part", "quantity": 1, "cost_price": 5}),
+                                 ("item.updated", {"fields_changed": {"name": {"old": "Part", "new": f"Part {n}"}}})):
+            await emit_event(session, company_id=cid, entity_id=f"item:many-{n}", entity_type="item",
+                             event_type=event_type, data=data, actor_id=None, location_id=None, source="test",
+                             idempotency_key=f"{event_type}:{n}", metadata_={})
+    rows = select(Projection).where(Projection.company_id == cid)
+    for row in (await session.scalars(rows)).all()[::2]:  # half were booked at another figure
+        row.state = {**row.state, "cost_total": 5.25}
+    await session.commit()
+    before = {r.entity_id: r.state for r in await session.scalars(rows)}
+    session.expunge_all()
+    await lock_company(session, cid)
+
+    held, most, asked = WeakSet(), 0, 0
+
+    def loaded(entry, _context):
+        nonlocal most
+        held.add(entry)
+        most = max(most, len(held))
+
+    def executed(_conn, _cursor, _statement, parameters, _context, executemany):
+        nonlocal asked
+        asked = max(asked, *map(len, parameters)) if executemany else max(asked, len(parameters))
+
+    connection = (await session.connection()).sync_connection
+    event.listen(LedgerEntry, "load", loaded)
+    event.listen(connection, "before_cursor_execute", executed)
+    try:
+        await ProjectionEngine.rebuild(session, cid, keep_booked=True)
+    finally:
+        event.remove(LedgerEntry, "load", loaded)
+        event.remove(connection, "before_cursor_execute", executed)
+
+    assert most <= 2 * batch + 1, f"{most} of {2 * items} ledger entries held at once"
+    assert asked < items, f"one query carried {asked} values for {items} records"
+    session.expunge_all()
+    assert {r.entity_id: r.state for r in await session.scalars(rows)} == before
+    noted = [(e.entity_id, e.event_type) for e in await session.scalars(
+        select(LedgerEntry).where(LedgerEntry.company_id == cid)) if BOOKED_KEY in (e.metadata_ or {})]
+    assert sorted(noted) == sorted((k, "item.updated") for k, s in before.items() if s["cost_total"] == 5.25)
+    assert len(noted) == items // 2
