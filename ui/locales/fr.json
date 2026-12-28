@@ -6687,6 +6687,7 @@
   "connectors.preview_unread": "Enregistrements {service} absents des listes ci-dessous : {n}. La première synchronisation importe tout le reste et indique ceux-ci sur la page du connecteur.",
   "connectors.preview_unanswered": "{service} n'a pas répondu lorsque Celerp a demandé ces enregistrements : {n}. La première synchronisation les demande à nouveau. S'il n'y a toujours pas de réponse, elle s'arrête et vous pourrez réessayer plus tard.",
   "connectors.attention_retried": "Corrigez-le dans Celerp ou dans {service}. La prochaine synchronisation réessaiera.",
+  "connectors.attention_celerp_values_kept": "Vous avez choisi de reprendre les valeurs de {service}. Si une synchronisation ultérieure importe ce produit, il conservera ses valeurs dans Celerp. Modifiez-les dans l'article si nécessaire.",
   "connectors.attention_figure_missing": "{service} n'a pas donné de chiffre lisible par Celerp pour {figure} ; cette facture n'a donc été ni importée ni mise à jour. Ouvrez-la dans {service}, vérifiez ce chiffre et enregistrez la facture. La prochaine synchronisation réessaiera.",
   "connectors.figure_total": "le total",
   "connectors.figure_balance": "le solde dû",

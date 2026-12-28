@@ -30,6 +30,9 @@ UNANSWERED = "unanswered"
 # The kind of the entry of a product whose item has no quantity: it stays until the item has
 # one, whatever the store sends meanwhile (hold_unknown_stock).
 STOCK_UNKNOWN = "stock_unknown"
+# On the entry of a product whose store values a first sync was to take: its item, which keeps
+# Celerp's values when a later sync brings the product in.
+VALUES_KEPT = "values_kept"
 _NO_ID = "unread:"  # the id of such an entry for a record that states no id of its own
 _RETRY_CHUNK = 50
 
@@ -214,12 +217,13 @@ async def import_store_product(
     # A store product the preview did not show (in the store since) is left alone.
     outcome = "unreviewed" if first_sync is not None and key not in first_sync.reviewed else None
     record = ExternalImportRecord(first_sync=None if first_sync is None else first_sync.record.first_sync)
-    options = {"create": not listed_only} if first_sync is None else {
-        "link_only": first_sync.match == "keep",
-        "create": first_sync.create,
-        "opening_operation": first_sync.batch_id,
-        "expected_entity": first_sync.reviewed.get(key),
-    }
+    options = {"create": not listed_only if first_sync is None else first_sync.create}
+    if first_sync is not None:
+        options |= {
+            "link_only": first_sync.match == "keep",
+            "opening_operation": first_sync.batch_id,
+            "expected_entity": first_sync.reviewed.get(key),
+        }
     entity_id = None
     try:
         if outcome is None:
@@ -229,6 +233,8 @@ async def import_store_product(
     except Exception as exc:
         hold_unwritten(exc, connector, key=key, label=label or f"SKU {sku}", pending=pending, errors=errors,
                        failed=failed)
+        if key in pending and options.get("expected_entity") and not options["link_only"]:
+            pending[key][VALUES_KEPT] = options["expected_entity"]
         return None
     result.record(outcome)
     if outcome == "unreviewed":
@@ -276,7 +282,12 @@ async def hold_unknown_stock(company_id: str, attention: list[dict] | None, pend
 def carried_attention(attention: list[dict] | None, pending: dict, processed: set[str], failed: set[str]) -> list[dict]:
     """This run's entries, then the previous run's for records this run did not read, or whose
     write or product ``failed`` for no reason of their own; one that did not come in (to_retry)
-    or has no quantity (hold_unknown_stock) is otherwise this run's to list."""
+    or has no quantity (hold_unknown_stock) is otherwise this run's to list. One listed again
+    still names the item whose values are kept (VALUES_KEPT)."""
+    for entry in attention or []:
+        if entry.get(VALUES_KEPT) and (again := pending.get(entry["id"])) and again.get("kind") == UNWRITTEN:
+            again[VALUES_KEPT] = entry[VALUES_KEPT]
+
     def carried(entry: dict) -> bool:
         key, kind = str(entry.get("id") or ""), entry.get("kind")
         if not key or kind == STOCK_UNKNOWN:

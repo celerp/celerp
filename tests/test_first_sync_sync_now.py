@@ -183,3 +183,48 @@ async def test_a_listed_product_without_a_sku_stays_listed_until_it_has_one(real
         entries = await attention_entries(str(cid), "woocommerce", "products")
         assert [e["kind"] for e in entries] == listed
     assert (await _item(cid, "item:match"))["external_links"]["woocommerce"]["product_id"] == "1"
+
+
+@pytest.mark.parametrize("match,said", [("take", True), ("keep", False)])
+async def test_a_refused_product_says_its_celerp_values_are_kept_when_a_later_sync_brings_it_in(
+        real_engine, store, match, said):
+    from fasthtml.common import to_xml
+
+    from celerp.connectors.sync_runner import run_connector_sync
+    from celerp.db import get_session_ctx
+    from celerp.events.engine import emit_event
+    from ui.i18n import t
+    from ui.routes.settings_connectors import _attention_item
+
+    async def shown() -> tuple[bool, str]:
+        entry, = await attention_entries(str(cid), "woocommerce", "products")
+        html = to_xml(_attention_item("woocommerce", entry, "en"))
+        return t("connectors.attention_celerp_values_kept", "en", service="WooCommerce") in html, html
+
+    async def second_item(sku: str) -> None:
+        async with get_session_ctx() as session:
+            await emit_event(
+                session, company_id=cid, entity_id="item:second", entity_type="item",
+                event_type="item.created" if sku == "MATCH-1" else "item.updated",
+                data={"sku": sku, "name": "Second", "quantity": 0, "sell_by": "piece"} if sku == "MATCH-1" else {
+                    "fields_changed": {"sku": {"old": "MATCH-1", "new": sku}}},
+                actor_id=None, location_id=None, source="api", idempotency_key=f"second:{sku}", metadata_={})
+            await session.commit()
+
+    store.products.mock(side_effect=lambda request: httpx.Response(
+        200, json=[p for p in PRODUCTS if str(p["id"]) in request.url.params.get("include", "1,2,3").split(",")],
+        headers={"X-WP-TotalPages": "1"}))
+    cid = await _started("Refused", DIRECTIONS, match=match)
+    await second_item("MATCH-1")  # since the preview, two items have the SKU
+    await _execute(cid)
+    assert (await _first_sync(cid)).state == "completed"
+    assert (await shown())[0] is said, await shown()
+    # Still refused by the next sync, it still says so; corrected, it comes in with Celerp's values.
+    await run_connector_sync(connectors.get("woocommerce"), cid, purpose="manual_sync")
+    assert (await shown())[0] is said, await shown()
+    await second_item("SECOND-1")
+    await run_connector_sync(connectors.get("woocommerce"), cid, purpose="manual_sync")
+    item = await _item(cid, "item:match")
+    assert item["external_links"]["woocommerce"]["product_id"] == "1"
+    assert (item["name"], item["sale_price"]) == ("Celerp name", 10.0)
+    assert await attention_entries(str(cid), "woocommerce", "products") == []

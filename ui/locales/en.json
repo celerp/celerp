@@ -6800,6 +6800,7 @@
   "connectors.preview_unread": "{service} records that are not in the lists below: {n}. The first sync brings in everything else and names these on the connector page.",
   "connectors.preview_unanswered": "{service} did not answer when Celerp asked for these records: {n}. The first sync asks again. If there is still no answer, it stops and you can try it again later.",
   "connectors.attention_retried": "Correct it in Celerp or {service}. The next sync tries it again.",
+  "connectors.attention_celerp_values_kept": "You chose to take the values from {service}. If a later sync brings this product in, it keeps the values it has in Celerp. Change them on the item if you need to.",
   "connectors.attention_figure_missing": "{service} gave no figure Celerp can read for {figure}, so this invoice was not brought in or updated. Open it in {service}, check that figure and save the invoice. The next sync tries it again.",
   "connectors.figure_total": "the total",
   "connectors.figure_balance": "the balance due",

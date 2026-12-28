@@ -6687,6 +6687,7 @@
   "connectors.preview_unread": "Registros de {service} que não estão nas listas abaixo: {n}. A primeira sincronização importa todo o resto e mostra estes na página do conector.",
   "connectors.preview_unanswered": "{service} não respondeu quando o Celerp pediu estes registros: {n}. A primeira sincronização pede de novo. Se ainda não houver resposta, ela para e você pode tentar novamente mais tarde.",
   "connectors.attention_retried": "Corrija-o no Celerp ou no {service}. A próxima sincronização tenta novamente.",
+  "connectors.attention_celerp_values_kept": "Você escolheu usar os valores do {service}. Se uma sincronização posterior importar este produto, ele manterá os valores que tem no Celerp. Altere-os no item, se necessário.",
   "connectors.attention_figure_missing": "{service} não informou um valor que o Celerp consiga ler para este dado: {figure}. Por isso, esta fatura não foi importada nem atualizada. Abra-a em {service}, confira o valor e salve a fatura. A próxima sincronização tentará novamente.",
   "connectors.figure_total": "total",
   "connectors.figure_balance": "saldo devedor",

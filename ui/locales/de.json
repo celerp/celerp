@@ -6687,6 +6687,7 @@
   "connectors.preview_unread": "Datensätze aus {service}, die in den Listen unten fehlen: {n}. Die erste Synchronisierung importiert alles andere und führt diese auf der Connector-Seite auf.",
   "connectors.preview_unanswered": "{service} hat nicht geantwortet, als Celerp diese Datensätze abgefragt hat: {n}. Die erste Synchronisierung fragt sie erneut ab. Kommt weiterhin keine Antwort, bricht sie ab und Sie können es später erneut versuchen.",
   "connectors.attention_retried": "Korrigieren Sie ihn in Celerp oder {service}. Die nächste Synchronisierung versucht es erneut.",
+  "connectors.attention_celerp_values_kept": "Sie haben gewählt, die Werte aus {service} zu übernehmen. Wenn eine spätere Synchronisierung dieses Produkt importiert, behält es seine Werte aus Celerp. Ändern Sie sie bei Bedarf im Artikel.",
   "connectors.attention_figure_missing": "{service} hat hier keinen Wert angegeben, den Celerp lesen kann: {figure}. Diese Rechnung wurde daher weder importiert noch aktualisiert. Öffnen Sie sie in {service}, prüfen Sie den Wert und speichern Sie die Rechnung. Die nächste Synchronisierung versucht es erneut.",
   "connectors.figure_total": "Gesamtbetrag",
   "connectors.figure_balance": "offener Betrag",

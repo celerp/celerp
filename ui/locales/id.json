@@ -6687,6 +6687,7 @@
   "connectors.preview_unread": "{n} data {service} tidak ada dalam daftar di bawah. Sinkronisasi pertama mengimpor semua yang lain dan mencantumkan data ini di halaman konektor.",
   "connectors.preview_unanswered": "{service} tidak menjawab saat Celerp meminta data ini: {n}. Sinkronisasi pertama memintanya lagi. Jika tetap tidak ada jawaban, sinkronisasi berhenti dan Anda dapat mencobanya lagi nanti.",
   "connectors.attention_retried": "Perbaiki di Celerp atau {service}. Sinkronisasi berikutnya akan mencobanya lagi.",
+  "connectors.attention_celerp_values_kept": "Anda memilih untuk mengambil nilai dari {service}. Jika sinkronisasi berikutnya mengimpor produk ini, nilainya di Celerp tetap dipertahankan. Ubah pada item jika perlu.",
   "connectors.attention_figure_missing": "{service} tidak memberikan angka yang dapat dibaca Celerp untuk {figure}, sehingga faktur ini tidak diimpor atau diperbarui. Buka di {service}, periksa angka tersebut, lalu simpan fakturnya. Sinkronisasi berikutnya akan mencobanya lagi.",
   "connectors.figure_total": "total",
   "connectors.figure_balance": "sisa tagihan",
