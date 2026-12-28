@@ -7,15 +7,18 @@ from __future__ import annotations
 
 import copy
 import json
+from datetime import datetime, timezone
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 import respx
+from sqlalchemy.exc import OperationalError
 
 from celerp.connectors.base import ConnectorContext
 from celerp.connectors.quickbooks import QuickBooksConnector
 from celerp.connectors.shopify import ShopifyConnector
+from celerp.connectors.upsert import UnreadRecord
 from celerp.connectors.woocommerce import WooCommerceConnector
 from celerp.connectors.xero import XeroConnector
 from celerp_inventory import services as items
@@ -97,7 +100,9 @@ async def test_a_malformed_woocommerce_product_or_variation_is_named_and_never_c
         p3=[{"id": 31, "sku": "V-31", "manage_stock": False}, {"id": 32, "sku": {"odd": 1}}])
 
     assert sorted(imported) == ["V-31", "W-1", "W-4"]
-    assert len(result.errors) == 2 and "Product 2" in result.errors[0] and "32" in result.errors[1]
+    assert result.errors is None
+    assert [(e["id"], e["kind"]) for e in result.attention] == [("2", "unwritten"), ("3:32", "unwritten")]
+    assert "Product 2" in result.attention[0]["label"]
     (_, seen, incomplete), _ = reconciled.await_args
     assert incomplete == {"2", "3"}
 
@@ -107,7 +112,7 @@ async def test_a_woocommerce_record_without_an_id_marks_no_product_deleted(impor
     monkeypatch.setattr(WooCommerceConnector, "_reconcile_missing_product_links", reconciled)
     result = await _woo_sync([_woo_product(1), {"sku": "NO-ID"}, "text"])
     assert list(imported) == ["W-1"]
-    assert len(result.errors) == 2
+    assert result.errors is None and len(result.attention) == 2
     reconciled.assert_not_awaited()
 
 
@@ -134,8 +139,9 @@ async def test_a_malformed_shopify_variant_or_product_leaves_the_others_to_come_
     broken = {**copy.deepcopy(card), "legacyResourceId": "103", "title": "No variants", "variants": None}
     result = await _shopify("sync_products", products=[shirt, broken, card])
     assert sorted(imported) == ["GC", "LS-L"]
-    assert len(result.errors) == 2
-    assert {name for name in ("LS-S", "No variants") for line in result.errors if name in line} == {
+    unread = [e["label"] for e in result.attention if e["kind"] == "unwritten"]
+    assert result.errors is None and len(unread) == 2
+    assert {name for name in ("LS-S", "No variants") for label in unread if name in label} == {
         "LS-S", "No variants"}
 
 
@@ -159,9 +165,9 @@ async def test_a_malformed_shopify_order_or_customer_leaves_the_others_to_come_i
     monkeypatch.setattr("celerp.connectors.upsert.draw_shopify_order_stock", AsyncMock(return_value=[]))
     monkeypatch.setattr("celerp.connectors.upsert.invoices_awaiting_issue", AsyncMock(return_value=[]))
     result = await _shopify("sync_orders", orders=[{**GQL_ORDERS[0], "lineItems": None}, GQL_ORDERS[1]])
-    assert result.created == 1 and len(result.errors) == 1 and "#1001" in result.errors[0]
+    assert result.created == 1 and result.errors is None and "#1001" in result.attention[0]["label"]
     result = await _shopify("sync_contacts", customers=[{**GQL_CUSTOMERS[0], "legacyResourceId": "x"}, GQL_CUSTOMERS[1]])
-    assert result.created == 1 and len(result.errors) == 1
+    assert result.created == 1 and result.errors is None and len(result.attention) == 1
 
 
 def _accounting(monkeypatch, connector: str):
@@ -204,10 +210,12 @@ async def test_an_accounting_record_without_its_id_leaves_the_others_to_come_in(
     result = await getattr(connector, entity)(ctx)
 
     assert result.created == 1 and written.await_count == 1
-    assert len(result.errors) == 2
+    assert result.errors is None
+    listed = [e["label"] for e in result.attention if e["kind"] == "unwritten"]
+    assert len(listed) == 2
     named = "1001" if entity == "sync_orders" else "No id"
-    assert named in result.errors[0]
-    assert "2" in result.errors[1]  # the second record of the list, which has nothing to name it by
+    assert named in listed[0]
+    assert "2" in listed[1]  # the second record of the list, which has nothing to name it by
 
 
 async def test_an_item_whose_stock_is_unknown_is_never_sent_to_the_store_as_none(connector_session):
@@ -223,3 +231,152 @@ async def test_an_item_whose_stock_is_unknown_is_never_sent_to_the_store_as_none
         result = await WooCommerceConnector().sync_inventory_out(_woo_ctx(str(cid)))
     assert not put.called and result.errors is None and result.skipped == 1
     assert (await items.sellable_quantities(session, cid))[eid] is None
+
+
+# -- A record that cannot be written waits on the list and is read again by its id ----------------
+
+SINCE = datetime(2026, 5, 1, tzinfo=timezone.utc)
+_WRITERS = {
+    ("shopify", "sync_orders"): "upsert_order_from_shopify", ("shopify", "sync_contacts"): "upsert_contact_from_shopify",
+    ("quickbooks", "sync_products"): "upsert_item", ("quickbooks", "sync_orders"): "upsert_invoice_from_quickbooks",
+    ("quickbooks", "sync_contacts"): "upsert_contact_from_quickbooks",
+    ("xero", "sync_products"): "upsert_item", ("xero", "sync_orders"): "upsert_invoice_from_xero",
+    ("xero", "sync_contacts"): "upsert_contact_from_xero",
+}
+
+
+def _platform(monkeypatch, name: str, entity: str):
+    """The connector, its context, the id of the one record the platform holds, and the reads made
+    of it: a read since a moment finds nothing changed, one by id or of everything finds it."""
+    reads: list[str] = []
+    monkeypatch.setattr("celerp.connectors.upsert.invoices_awaiting_issue", AsyncMock(return_value=[]))
+    monkeypatch.setattr("celerp.connectors.upsert.draw_shopify_order_stock", AsyncMock(return_value=[]))
+    if name == "shopify":
+        async def read_all(self, ctx, conn, search):
+            reads.append(search or "all")
+            return [] if "updated_at" in (search or "") else copy.deepcopy(
+                [GQL_ORDERS[1] if conn.root == "orders" else GQL_CUSTOMERS[1]])
+        monkeypatch.setattr(ShopifyConnector, "_read_all", read_all)
+        row = GQL_ORDERS[1] if entity == "sync_orders" else GQL_CUSTOMERS[1]
+        return ShopifyConnector(), _shopify_ctx(), str(row["legacyResourceId"]), reads
+    connector, ctx, _ = _accounting(monkeypatch, name)
+    row = _ROWS[name][entity][-1]
+    if name == "quickbooks":
+        async def query(ctx, sql):
+            reads.append(sql)
+            return [] if "LastUpdatedTime" in sql else [row]
+        monkeypatch.setattr("celerp.connectors.quickbooks._query", query)
+    else:
+        async def paginate(self, ctx, path, key, since=None, paginated=True, where=None):
+            reads.append(where or ("since" if since else "all"))
+            return [] if since else [row]
+        monkeypatch.setattr(XeroConnector, "_paginate", paginate)
+    return connector, ctx, "2", reads
+
+
+@pytest.mark.parametrize("name,entity", list(_WRITERS))
+async def test_a_record_that_cannot_be_written_is_listed_and_read_again_by_its_id(monkeypatch, name, entity):
+    connector, ctx, record_id, reads = _platform(monkeypatch, name, entity)
+    writer = AsyncMock(side_effect=ValueError("The date is locked"))
+    monkeypatch.setattr(f"celerp.connectors.upsert.{_WRITERS[name, entity]}", writer)
+
+    first = await getattr(connector, entity)(ctx)
+    assert first.ok
+    [entry] = first.attention
+    assert (entry["id"], entry["kind"], entry["reason"]) == (record_id, "unwritten", "The date is locked")
+
+    again = await getattr(connector, entity)(ctx, since=SINCE, attention=first.attention)
+    assert again.ok and [e["id"] for e in again.attention] == [record_id]
+
+    writer.side_effect, writer.return_value = None, "created"
+    last = await getattr(connector, entity)(ctx, since=SINCE, attention=again.attention)
+    assert (last.ok, last.created, last.attention) == (True, 1, [])
+    if (name, entity) != ("xero", "sync_products"):  # its one answer holds every item
+        assert record_id in reads[-1]
+
+
+@pytest.mark.parametrize("name,entity", list(_WRITERS))
+async def test_a_database_failure_fails_the_run_and_keeps_the_record_listed(monkeypatch, name, entity):
+    connector, ctx, record_id, _ = _platform(monkeypatch, name, entity)
+    lost = OperationalError("SELECT 1", {}, ConnectionResetError("gone"))
+    monkeypatch.setattr(f"celerp.connectors.upsert.{_WRITERS[name, entity]}", AsyncMock(side_effect=lost))
+    listed = [{"id": record_id, "label": "It", "kind": "unwritten", "reason": "The date is locked"}]
+
+    result = await getattr(connector, entity)(ctx, since=SINCE, attention=listed)
+    assert not result.ok and result.attention == listed
+    fresh = await getattr(connector, entity)(ctx)
+    assert not fresh.ok and fresh.attention == []
+
+
+async def test_a_value_a_writer_trips_over_is_explained_in_plain_words(monkeypatch):
+    connector, ctx, _, _ = _platform(monkeypatch, "xero", "sync_contacts")
+    monkeypatch.setattr("celerp.connectors.upsert.upsert_contact_from_xero",
+                        AsyncMock(side_effect=TypeError("'NoneType' object is not subscriptable")))
+    [entry] = (await connector.sync_contacts(ctx)).attention
+    assert entry["reason"]["message_key"] == "connectors.record_unreadable"
+
+
+async def test_a_record_without_an_id_is_looked_for_in_the_whole_list_until_it_can_be_read(monkeypatch):
+    connector, ctx, _, reads = _platform(monkeypatch, "quickbooks", "sync_contacts")
+    monkeypatch.setattr("celerp.connectors.upsert.upsert_contact_from_quickbooks", AsyncMock(return_value="created"))
+    listed = [UnreadRecord(None, "Customer No id", "QuickBooks").entry]
+    result = await connector.sync_contacts(ctx, since=SINCE, attention=listed)
+    assert result.attention == [] and "LastUpdatedTime" not in reads[0]
+
+
+@pytest.mark.parametrize("platform", ["shopify", "woocommerce"])
+async def test_a_store_product_that_cannot_be_written_is_listed_and_read_again_by_its_id(monkeypatch, platform):
+    monkeypatch.setattr(WooCommerceConnector, "_reconcile_missing_product_links", AsyncMock(return_value=0))
+    writer = AsyncMock(side_effect=ValueError("The date is locked"))
+    monkeypatch.setattr(items, "upsert_external_product", writer)
+    asked: list[str] = []
+
+    async def woo(self, ctx, path, params=None):
+        asked.append(str(params))
+        return [] if "modified_after" in (params or {}) else [_woo_product(7)]
+
+    async def shopify(self, ctx, conn, search):
+        asked.append(str(search))
+        return [] if "updated_at" in (search or "") else copy.deepcopy([GQL_PRODUCTS_PAGE_2[0]])
+    monkeypatch.setattr(WooCommerceConnector, "_paginate", woo)
+    monkeypatch.setattr(ShopifyConnector, "_read_all", shopify)
+    connector, ctx = ((ShopifyConnector(), _shopify_ctx()) if platform == "shopify"
+                      else (WooCommerceConnector(), _woo_ctx()))
+    if platform == "shopify":
+        monkeypatch.setitem(GQL_PRODUCTS_PAGE_2[0]["variants"]["nodes"][0], "sku", "GC")
+
+    first = await connector.sync_products(ctx)
+    [entry] = first.attention
+    assert first.ok and (entry["kind"], entry["reason"]) == ("unwritten", "The date is locked")
+    writer.side_effect, writer.return_value = None, ("created", None)
+    last = await connector.sync_products(ctx, since=SINCE, attention=first.attention)
+    assert last.ok and last.created == 1 and last.attention == []
+    assert entry["id"].partition(":")[0] in asked[-1]
+
+
+async def test_a_woocommerce_order_that_cannot_be_read_is_listed_and_the_others_come_in(monkeypatch):
+    monkeypatch.setattr("celerp.connectors.upsert.upsert_order_from_woocommerce", AsyncMock(return_value="created"))
+    monkeypatch.setattr("celerp.connectors.upsert.woocommerce_reconciliation_signature", lambda order: "s")
+    asked = AsyncMock(return_value=[{"number": "55"}, "text", {"id": 9, "number": "9"}])
+    monkeypatch.setattr(WooCommerceConnector, "_paginate", asked)
+    first = await WooCommerceConnector().sync_orders(_woo_ctx())
+    assert first.ok and first.created == 1
+    assert [e["label"] for e in first.attention] == ["Order 55", "Order at position 2"]
+    asked.return_value = [{"id": 8, "number": "55"}]
+    last = await WooCommerceConnector().sync_orders(_woo_ctx(), since=SINCE, attention=first.attention)
+    assert last.ok and last.created == 1 and last.attention == []
+    assert asked.await_args.kwargs["params"] is None  # all of them: neither had an id to be read by
+
+
+def test_the_card_names_the_record_the_reason_and_what_to_do():
+    from fasthtml.common import to_xml
+    from ui.routes.settings_connectors import _attention_list
+
+    card = to_xml(_attention_list("shopify", [
+        {"id": "1", "label": "Customer 1", "kind": "unwritten", "reason": "The date is locked", "entity": "contacts"},
+        {"id": "2", "label": "Shirt", "kind": "stock_unknown", "entity_id": "item:abc", "reason": "No quantity",
+         "entity": "products"}]))
+    assert "Records needing attention" in card
+    assert "Customer 1" in card and "The date is locked" in card
+    assert "Correct it in Celerp or Shopify. The next sync tries it again." in card
+    assert 'href="/inventory/item:abc"' in card

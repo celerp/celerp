@@ -12,6 +12,7 @@ API: WooCommerce REST API v3 (/wp-json/wc/v3/)
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
 from functools import partial
@@ -346,6 +347,7 @@ class WooCommerceConnector(ConnectorBase):
         processed: set[str] = set()
         if reconcile or first_sync is not None:
             since = None
+        ids, since = _upsert.to_retry(attention, since)
         full_scan = since is None
         seen_identities: set[tuple[str, str | None]] = set()
         params: dict = {}
@@ -354,11 +356,12 @@ class WooCommerceConnector(ConnectorBase):
             params["dates_are_gmt"] = "true"
 
         try:
-            products, read_errors, incomplete, unread = await self._store_products(ctx, params)
+            products, read_errors, incomplete, unread = await self._store_products(ctx, params, ids)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
             return result
-        errors += read_errors + [record.line for record in unread]
+        errors += read_errors
+        _upsert.hold_unread(pending, unread)
 
         for remote in products:
             seen_identities.add((remote.product_id, remote.variation_id))
@@ -398,13 +401,14 @@ class WooCommerceConnector(ConnectorBase):
                 errors.append(stored_line(exc, self.name, "Product reconciliation"))
 
         result.errors = errors or None
-        result.attention = _upsert.carried_attention(attention, pending, processed)
+        result.attention = _upsert.carried_attention(
+            attention, pending, processed) + _upsert.still_unwritten(attention, pending, errors)
         return result
 
     async def _store_products(
-        self, ctx: ConnectorContext, params: dict
+        self, ctx: ConnectorContext, params: dict, ids: Sequence[str] = (),
     ) -> tuple[list[RemoteProduct], list[str], set[str], list[_upsert.UnreadRecord]]:
-        """Every sellable product the store returns for ``params``, a variable product's
+        """Every sellable product the store returns for ``params`` or in ``ids``, a variable product's
         variations each as their own: the products, the errors reading variations, the
         products not read in full, and the records that could not be read."""
         out: list[RemoteProduct] = []
@@ -457,9 +461,11 @@ class WooCommerceConnector(ConnectorBase):
                 },
             )
 
+        rows = await _upsert.with_retries(
+            await self._paginate(ctx, "/products", params=params or None), ids, "id",
+            lambda chunk: self._paginate(ctx, "/products", params={"include": ",".join(chunk)}))
         for pid, _, product in _upsert.read_records(
-                self, "Product", await self._paginate(ctx, "/products", params=params or None),
-                id_field="id", name_field="name", unread=unread, parse=_product):
+                self, "Product", rows, id_field="id", name_field="name", unread=unread, parse=_product):
             if isinstance(product, RemoteProduct):
                 out.append(product)
                 continue
@@ -862,7 +868,18 @@ class WooCommerceConnector(ConnectorBase):
                         pending[order_id]["reason"] = catalog_refusal(
                             "connectors.import_as_order_changed", next=exc.number_held["next_number"])
 
-        carried_ids = list(carried)
+        def _readable(rows: list) -> list[dict]:
+            unread: list[_upsert.UnreadRecord] = []
+            orders = [order for _, _, order in _upsert.read_records(
+                self, "Order", rows, id_field="id", name_field="number", unread=unread)]
+            _upsert.hold_unread(pending, unread)
+            processed.update(record.key for record in unread if record.key)
+            return orders
+
+        # An order listed without an id is found again only by reading them all.
+        carried_ids = [order_id for order_id in carried if order_id.isdigit()]
+        if len(carried_ids) < len(carried):
+            since = None
         for start in range(0, len(carried_ids), _PER_PAGE):
             chunk = carried_ids[start:start + _PER_PAGE]
             try:
@@ -878,7 +895,7 @@ class WooCommerceConnector(ConnectorBase):
                     if order_id in pending or order_id not in processed
                 ]
                 return result
-            for order in retried:
+            for order in _readable(retried):
                 await _import(order)
         async def _hold_missing(order_ids: list[str]) -> None:
             for order_id in order_ids:
@@ -887,7 +904,7 @@ class WooCommerceConnector(ConnectorBase):
                 if entry is not None:
                     pending[order_id] = entry
 
-        await _hold_missing([order_id for order_id in carried if order_id not in processed])
+        await _hold_missing([order_id for order_id in carried_ids if order_id not in processed])
 
         params: dict = {}
         if since:
@@ -901,10 +918,10 @@ class WooCommerceConnector(ConnectorBase):
             orders = await self._paginate(ctx, "/orders", params=params or None)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
-            result.attention = list(pending.values())
+            result.attention = [*pending.values(), *_upsert.still_unwritten(attention, pending, result.errors)]
             return result
 
-        for order in orders:
+        for order in _readable(orders):
             if str(order.get("id")) in processed:
                 continue
             await _import(order)

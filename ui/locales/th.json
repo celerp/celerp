@@ -6682,6 +6682,7 @@
   "connectors.attention_no_sku": "สินค้านี้ไม่มี SKU จึงไม่ถูกนำเข้า โปรดเพิ่ม SKU ใน {service} เพื่อนำเข้าสินค้า",
   "connectors.attention_stock_unknown": "{service} ไม่ได้ให้จำนวนสต็อกที่ Celerp อ่านได้สำหรับสินค้านี้ จึงไม่ทราบสต็อก โปรดระบุจำนวนที่รายการสินค้าใน Celerp",
   "connectors.record_unreadable": "{service} ส่งรายการนี้มาในรูปแบบที่ Celerp อ่านไม่ได้ จึงไม่ถูกนำเข้า โปรดเปิดรายการใน {service} ตรวจสอบข้อมูล แล้วบันทึก การซิงค์ครั้งถัดไปจะลองอีกครั้ง",
+  "connectors.attention_retried": "แก้ไขใน Celerp หรือ {service} การซิงค์ครั้งถัดไปจะลองอีกครั้ง",
   "connectors.attention_unreviewed": "สินค้านี้เปลี่ยนแปลงใน {service} หรือ Celerp หลังจากการแสดงตัวอย่างของการซิงค์ครั้งแรก การซิงค์ครั้งแรกจึงไม่ได้แตะต้องสินค้านี้ การซิงค์ครั้งถัดไปจะนำเข้าสินค้านี้เหมือนสินค้าอื่นๆ",
   "connectors.attention_conflict": "มีการแก้ไขทั้งใน Celerp และ {service}: {fields} โดย Celerp ยังคงใช้ค่าของตนเองจนกว่าคุณจะเลือก",
   "connectors.conflict_field_sku": "SKU",

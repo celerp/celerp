@@ -9,7 +9,7 @@ light and to respect default-module load order.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +19,12 @@ log = logging.getLogger(__name__)
 
 # What reading a record of an unexpected shape raises.
 _MALFORMED = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
+
+# The kind of the attention entry of a record that did not come in: each run reads it again
+# (to_retry) and lists it anew while it still does not.
+UNWRITTEN = "unwritten"
+_NO_ID = "unread:"  # the id of such an entry for a record that states no id of its own
+_RETRY_CHUNK = 50
 
 
 @dataclass(frozen=True)
@@ -36,6 +42,70 @@ class UnreadRecord:
         from celerp.connectors.execution import stored_line
 
         return stored_line(Refused("connectors.record_unreadable", service=self.service), self.service, self.label)
+
+    @property
+    def entry(self) -> dict:
+        """Its attention entry."""
+        from celerp.accounting_roles import catalog_refusal
+
+        return {"id": self.key or f"{_NO_ID}{self.label}", "label": self.label, "kind": UNWRITTEN,
+                "reason": catalog_refusal("connectors.record_unreadable", service=self.service)}
+
+
+def hold_unread(pending: dict, unread: list[UnreadRecord]) -> None:
+    """List the records that could not be read."""
+    for record in unread:
+        pending[record.entry["id"]] = record.entry
+
+
+def hold_unwritten(exc: Exception, connector, *, key: str, label: str, pending: dict, errors: list[str]) -> None:
+    """Keep what stopped one record from being written. A problem of the record waits on a
+    person in ``pending``; a failure of anything else (the database, the network, a sign-in, a
+    module being changed) is an error of the run, whose cursor then stays."""
+    from fastapi import HTTPException
+    from sqlalchemy.exc import DataError, IntegrityError
+
+    from celerp.accounting_roles import refusal_detail
+    from celerp.connectors.execution import stored_line
+    from celerp.modules.boundary import ModuleRefused
+
+    log.warning("%s: %s was not imported: %r", connector.name, label, exc)
+    refused = isinstance(exc, HTTPException) and exc.status_code < 500 and not isinstance(exc, ModuleRefused)
+    if not refused and not isinstance(exc, (*_MALFORMED, DataError, IntegrityError)):
+        errors.append(stored_line(exc, connector.name, label))
+        return
+    entry = UnreadRecord(key, label, connector.display_name).entry
+    # A refusal says what to do; what a malformed value raised says nothing to a person.
+    if refused or hasattr(exc, "detail") or type(exc) is ValueError:
+        entry["reason"] = refusal_detail(exc)
+    pending[key] = entry
+
+
+def to_retry(attention: list[dict] | None, since):
+    """The remote ids of the listed records that did not come in, to be read again by id
+    (with_retries), and when this run reads from: the start, which reads them all, when one
+    of them has no id to be read by."""
+    held = [str(entry["id"]) for entry in attention or [] if entry.get("kind") == UNWRITTEN]
+    if since is None or any(key.startswith(_NO_ID) for key in held):
+        return [], None
+    return list(dict.fromkeys(key.partition(":")[0] for key in held)), since
+
+
+async def with_retries(rows: list, ids: Sequence[str], id_field: str, read: Callable[[list[str]], Any]) -> list:
+    """``rows`` and the records of ``ids`` they do not hold, as ``read`` answers them by id. One
+    the platform no longer has is not answered, and so leaves the list."""
+    held = {_text(row.get(id_field)) for row in rows if isinstance(row, dict)}
+    missing = [key for key in ids if key not in held]
+    for start in range(0, len(missing), _RETRY_CHUNK):
+        rows = rows + await read(missing[start:start + _RETRY_CHUNK])
+    return rows
+
+
+def still_unwritten(attention: list[dict] | None, pending: dict, errors: list[str]) -> list[dict]:
+    """The listed records that did not come in, kept by a run with ``errors``: it may not have
+    reached them, and only the list has them read again."""
+    return [entry for entry in attention or []
+            if errors and entry.get("kind") == UNWRITTEN and str(entry["id"]) not in pending]
 
 
 def read_records(connector, kind: str, rows: list, *, id_field: str, name_field: str,
@@ -80,7 +150,6 @@ async def import_store_product(
     product the store counts without giving a figure: it comes in, and waits on a person
     until its item has a quantity in Celerp."""
     from celerp.connectors.base import ExternalImportRecord
-    from celerp.connectors.execution import stored_line
     from celerp_inventory.services import upsert_external_product
     from ui.i18n import t
 
@@ -106,7 +175,7 @@ async def import_store_product(
                 ctx.company_id, platform=connector.name, sku=sku, record=record, **options, **fields,
             )
     except Exception as exc:
-        errors.append(stored_line(exc, connector.name, f"SKU {sku}"))
+        hold_unwritten(exc, connector, key=key, label=label or f"SKU {sku}", pending=pending, errors=errors)
         return None
     result.record(outcome)
     if outcome == "unreviewed":
@@ -136,10 +205,11 @@ async def import_store_product(
 
 
 def carried_attention(attention: list[dict] | None, pending: dict, processed: set[str]) -> list[dict]:
-    """This run's entries, then the previous run's for records this run did not read."""
+    """This run's entries, then the previous run's for records this run did not read; one that
+    did not come in is this run's to list (to_retry)."""
     return list(pending.values()) + [
         entry for entry in (attention or [])
-        if entry.get("id") and str(entry["id"]) not in processed
+        if entry.get("id") and str(entry["id"]) not in processed and entry.get("kind") != UNWRITTEN
     ]
 
 

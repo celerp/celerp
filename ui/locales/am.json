@@ -6682,6 +6682,7 @@
   "connectors.attention_no_sku": "ይህ ምርት SKU ስለሌለው አልገባም። እንዲገባ በ{service} ውስጥ SKU ያክሉ።",
   "connectors.attention_stock_unknown": "{service} ለዚህ ምርት Celerp ሊያነበው የሚችል የክምችት ብዛት ስላልሰጠ ክምችቱ አይታወቅም። በCelerp ውስጥ በእቃው ላይ ብዛቱን ያስገቡ።",
   "connectors.record_unreadable": "{service} ይህን መዝገብ Celerp ሊያነበው በማይችል መልክ ስለላከው አልገባም። በ{service} ውስጥ ይክፈቱት፣ ዝርዝሮቹን ያረጋግጡ እና ያስቀምጡት። ቀጣዩ ማመሳሰል እንደገና ይሞክረዋል።",
+  "connectors.attention_retried": "በ Celerp ወይም በ {service} ውስጥ ያስተካክሉት። ቀጣዩ ማመሳሰል እንደገና ይሞክረዋል።",
   "connectors.attention_unreviewed": "ይህ ምርት ከመጀመሪያው ማመሳሰል ቅድመ እይታ በኋላ በ{service} ወይም በCelerp ተቀይሯል፣ ስለዚህ የመጀመሪያው ማመሳሰል አልነካውም። የሚቀጥለው ማመሳሰል እንደማንኛውም ምርት ያስገባዋል።",
   "connectors.attention_conflict": "በCelerp እና በ{service} ሁለቱም ተለውጠዋል፦ {fields}። እርስዎ እስኪመርጡ ድረስ Celerp የራሱን እሴቶች ያቆያል።",
   "connectors.conflict_field_sku": "SKU",

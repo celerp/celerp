@@ -6795,6 +6795,7 @@
   "connectors.attention_no_sku": "This product has no SKU, so it was not imported. Add a SKU in {service} to import it.",
   "connectors.attention_stock_unknown": "{service} gave no stock quantity Celerp can read for this product, so its stock is unknown. Set the quantity on the item in Celerp.",
   "connectors.record_unreadable": "{service} sent this record in a form Celerp cannot read, so it was not imported. Open it in {service}, check its details and save it. The next sync tries it again.",
+  "connectors.attention_retried": "Correct it in Celerp or {service}. The next sync tries it again.",
   "connectors.attention_unreviewed": "This product changed in {service} or Celerp after the first sync's preview, so the first sync left it alone. The next sync brings it in like any other product.",
   "connectors.attention_conflict": "Changed in both Celerp and {service}: {fields}. Celerp kept its values until you choose.",
   "connectors.conflict_field_sku": "SKU",

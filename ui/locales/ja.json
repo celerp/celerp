@@ -6682,6 +6682,7 @@
   "connectors.attention_no_sku": "この商品には SKU がないため、インポートされませんでした。インポートするには {service} で SKU を設定してください。",
   "connectors.attention_stock_unknown": "{service} からこの商品の在庫数を読み取れなかったため、在庫は不明です。Celerp の品目で数量を設定してください。",
   "connectors.record_unreadable": "{service} から届いたこのレコードは Celerp で読み取れない形式だったため、インポートされませんでした。{service} でレコードを開き、内容を確認して保存してください。次回の同期で再試行されます。",
+  "connectors.attention_retried": "Celerp または {service} で修正してください。次回の同期で再試行します。",
   "connectors.attention_unreviewed": "この商品は最初の同期のプレビュー後に{service}またはCelerpで変更されたため、最初の同期では変更していません。次回の同期でほかの商品と同じように取り込まれます。",
   "connectors.attention_conflict": "Celerp と {service} の両方で変更されています: {fields}。選択するまでは Celerp の値が維持されます。",
   "connectors.conflict_field_sku": "SKU",

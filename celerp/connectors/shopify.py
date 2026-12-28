@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Sequence
 import uuid
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -266,12 +267,13 @@ class ShopifyConnector(ConnectorBase):
             since = None
 
         try:
-            products, unread = await self._store_products(ctx, since)
+            ids, since = _upsert.to_retry(attention, since)
+            products, unread = await self._store_products(ctx, since, ids)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
 
-        errors += [record.line for record in unread]
+        _upsert.hold_unread(pending, unread)
         for remote in products:
             processed.add(remote.key)
             tracked = remote.extra["inventory_management"] == "shopify"
@@ -297,7 +299,8 @@ class ShopifyConnector(ConnectorBase):
         await retry_unpulled_files(ctx, self, attention, pending, processed)
 
         result.errors = errors or None
-        result.attention = _upsert.carried_attention(attention, pending, processed)
+        result.attention = _upsert.carried_attention(
+            attention, pending, processed) + _upsert.still_unwritten(attention, pending, errors)
         log.info(
             "shopify.sync_products company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),
@@ -305,11 +308,11 @@ class ShopifyConnector(ConnectorBase):
         return result
 
     async def _store_products(
-        self, ctx: ConnectorContext, since: datetime | None,
+        self, ctx: ConnectorContext, since: datetime | None, ids: Sequence[str] = (),
     ) -> tuple[list[RemoteProduct], list[_upsert.UnreadRecord]]:
-        """Every variant the store returns, each a sellable product of its own, and the
-        products and variants that could not be read."""
-        products, unread = await self._records(ctx, _PRODUCTS, _search(updated_at=since))
+        """Every variant the store returns, those of the products ``ids`` too, each a sellable
+        product of its own, and the products and variants that could not be read."""
+        products, unread = await self._records(ctx, _PRODUCTS, _search(updated_at=since), ids)
         out: list[RemoteProduct] = []
         for product in products:
             missed: list[_upsert.UnreadRecord] = []
@@ -322,13 +325,17 @@ class ShopifyConnector(ConnectorBase):
         return out, unread
 
     async def _records(self, ctx: ConnectorContext, conn: "_Connection",
-                       search: str | None) -> tuple[list[dict], list[_upsert.UnreadRecord]]:
-        """The records of a top-level connection as the imports read them, and those that
-        could not be read."""
+                       search: str | None, ids: Sequence[str] = (),
+                       ) -> tuple[list[dict], list[_upsert.UnreadRecord]]:
+        """The records of a top-level connection as the imports read them, those of ``ids``
+        too, and those that could not be read."""
         kind, name_field, parse = _RECORDS[conn.root]
         unread: list[_upsert.UnreadRecord] = []
+        nodes = await _upsert.with_retries(
+            await self._read_all(ctx, conn, search), ids, "legacyResourceId",
+            lambda chunk: self._read_all(ctx, conn, " OR ".join(f"id:{key}" for key in chunk)))
         return [record for _, _, record in _upsert.read_records(
-            self, kind, await self._read_all(ctx, conn, search), id_field="legacyResourceId",
+            self, kind, nodes, id_field="legacyResourceId",
             name_field=name_field, unread=unread, parse=parse)], unread
 
     async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct]:
@@ -382,15 +389,16 @@ class ShopifyConnector(ConnectorBase):
         errors: list[str] = []
 
         try:
+            ids, since = _upsert.to_retry(attention, since)
             orders, unread = await self._records(
-                ctx, _ORDERS, _search(updated_at=since, created_at=orders_from))
+                ctx, _ORDERS, _search(updated_at=since, created_at=orders_from), ids)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
 
-        errors += [record.line for record in unread]
         refused: dict[str, Any] = {}
         pending: dict[str, dict] = {}
+        _upsert.hold_unread(pending, unread)
         processed: set[str] = set()
         stock: dict[str, dict] = {}
 
@@ -418,9 +426,7 @@ class ShopifyConnector(ConnectorBase):
                 # Kept as a draft: listed below with the refusal, and issued by a later run.
                 refused[record_id] = exc.detail
             except Exception as exc:
-                msg = f"Order {order.get('name')}: {exc}"
-                log.warning("shopify.sync_orders error: %s", msg)
-                errors.append(msg)
+                _upsert.hold_unwritten(exc, self, key=record_id, label=f"Order {label}", pending=pending, errors=errors)
                 continue
             await draw(record_id, label)
         for entry in attention or []:
@@ -431,7 +437,8 @@ class ShopifyConnector(ConnectorBase):
         result.attention = await _upsert.invoices_awaiting_issue(
             ctx.company_id, self.name, refused
         ) + await _upsert.issued_change_attention(
-            ctx.company_id, self, attention, pending, processed) + list(stock.values())
+            ctx.company_id, self, attention, pending, processed) + list(stock.values()) + _upsert.still_unwritten(
+            attention, pending, errors)
         log.info(
             "shopify.sync_orders company=%s created=%d skipped=%d",
             ctx.company_id, result.created, result.skipped,
@@ -441,26 +448,31 @@ class ShopifyConnector(ConnectorBase):
     # -- Contacts --------------------------------------------------------------
 
     @needs_modules("celerp-contacts")
-    async def sync_contacts(self, ctx: ConnectorContext, since: datetime | None = None) -> SyncResult:
+    async def sync_contacts(self, ctx: ConnectorContext, since: datetime | None = None,
+                            attention: list[dict] | None = None) -> SyncResult:
         """Pull Shopify customers -> Celerp CRM contacts."""
         result = SyncResult(entity=SyncEntity.CONTACTS)
         errors: list[str] = []
 
         try:
-            customers, unread = await self._records(ctx, _CUSTOMERS, _search(updated_at=since))
+            ids, since = _upsert.to_retry(attention, since)
+            customers, unread = await self._records(ctx, _CUSTOMERS, _search(updated_at=since), ids)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
 
-        errors += [record.line for record in unread]
+        pending: dict[str, dict] = {}
+        _upsert.hold_unread(pending, unread)
         for customer in customers:
             try:
                 result.record(await _upsert.upsert_contact_from_shopify(
                     ctx.company_id, customer, store=ctx.store_handle))
             except Exception as exc:
-                errors.append(stored_line(exc, self.name, f"Customer {customer.get('id')}"))
+                _upsert.hold_unwritten(exc, self, key=str(customer["id"]), label=f"Customer {customer['id']}",
+                                       pending=pending, errors=errors)
 
         result.errors = errors or None
+        result.attention = [*pending.values(), *_upsert.still_unwritten(attention, pending, errors)]
         return result
 
     # -- Outbound: Inventory push ----------------------------------------------
