@@ -6,8 +6,8 @@ from datetime import date
 from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.events.types import EventType
 from celerp.services.money import (
-    CURRENCY, allocate_pro_rata, money_net, money_text, money_total, require_line_amount, to_decimal, to_float,
-    to_stored_float,
+    CURRENCY, allocate_pro_rata, money_net, money_text, money_total, require_line_amount, round_places, to_decimal,
+    to_float, to_stored_float, unit_price_from_total,
 )
 from celerp.services.payments import CREATED_FIELD, STRIPE, VOIDED
 from celerp_docs.doc_projections import UNISSUED_STATUSES
@@ -39,24 +39,37 @@ def _figure(value, service: str, name: str, **named):
     return value
 
 
-def _stated_line(name, qty, price, amount, currency: str | None, service: str) -> dict:
-    """One line of an accounting system's invoice. A figure it leaves out is worked out where
-    the other two settle it. An amount alone is one unit at that amount, and a line with no
-    figure at all is a description, which charges nothing."""
-    from celerp.services.money import round_rate
+def _stated_line(name, qty, price, amount, currency: str | None, service: str, *, discount_rate=None,
+                 discount=None) -> dict:
+    """One line of an accounting system's invoice, ``discount_rate`` percent or ``discount`` off
+    its price. A figure it leaves out is worked out where the others settle it. An amount whose
+    quantity or price they do not settle is one unit at that amount, and a line with no figure
+    at all is a description, which charges nothing."""
+    silent = all(value in (None, "") for value in (qty, price, amount))
+    qty, price, amount, rate, off = (
+        to_decimal(value, tolerant=True) for value in (qty, price, amount, discount_rate, discount))
+    share = 1 - (rate or 0) / to_decimal(100)
+    off = 0 if rate else off or 0
 
-    absent = [value in (None, "") for value in (qty, price, amount)]
-    qty, price, amount = (to_decimal(value, tolerant=True) for value in (qty, price, amount))
-    if absent[0] and absent[1] and (absent[2] or amount is not None):
-        amount = amount or to_decimal(0)
-        qty, price = to_decimal(1), amount
+    def charged(units):
+        return units * price * share - off
+
+    if amount is None and (silent or 0 in (qty, price)):
+        amount = to_decimal(0)
     elif amount is None and None not in (qty, price):
-        amount = qty * price
-    elif amount is not None and None in (qty, price) and (known := qty or price):
-        if qty is None and round(amount / known, 6) * known == amount:
-            qty = round(amount / known, 6)
-        elif price is None:
-            price = round_rate(amount / known, currency or "")
+        amount = charged(qty)
+    if amount is not None and None in (qty, price) and not qty == amount == 0:
+        if price and share:
+            near = round_places((amount + off) / share / price, 0)
+            fits = [units for units in (near - 1, near, near + 1)
+                    if _amt(charged(units), currency) == _amt(amount, currency)]
+            qty = fits[0] if len(fits) == 1 else None
+        elif qty and share:
+            price = unit_price_from_total((amount + off) / share, qty, currency or "")
+        if None in (qty, price):
+            qty, price = 1, amount
+    elif price is None and amount is not None:
+        price = amount
     for value in (qty, price, amount):
         _figure(value, service, "connectors.figure_line", line=name or "--")
     return {"name": name or "", "quantity": to_stored_float(qty), "unit_price": to_stored_float(price),
@@ -401,7 +414,7 @@ def _shopify_charges(order: dict, currency: str | None) -> tuple[list[dict], flo
         lines.append({
             "name": li.get("title", ""),
             "quantity": qty,
-            "unit_price": to_stored_float(to_decimal(line_total) / to_decimal(qty)) if qty else price,
+            "unit_price": to_stored_float(unit_price_from_total(line_total, qty, currency or "")) if qty else price,
             "line_total": line_total,
         })
     for name, key in (("Duties", "total_duties"), ("Additional fees", "total_additional_fees")):
@@ -1923,6 +1936,15 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
         return "updated" if changed else "noop"
 
 
+def _adds_up(line: dict, sold) -> bool:
+    """Whether a QuickBooks invoice's ``line`` leaves its total at what its lines ``sold``."""
+    if line.get("DetailType") == "SalesItemLineDetail":
+        detail = line.get("SalesItemLineDetail") or {}
+        return any(value not in (None, "") for value in (line.get("Amount"), detail.get("Qty"), detail.get("UnitPrice")))
+    return line.get("DetailType") == "DescriptionOnly" or (
+        line.get("DetailType") == "SubTotalLineDetail" and to_decimal(line.get("Amount"), tolerant=True) in (None, sold))
+
+
 async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operation: str | None = None) -> str:
     """
     Create/update a doc (invoice) from a QuickBooks Invoice dict.
@@ -1956,15 +1978,15 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
             detail = line.get("SalesItemLineDetail") or {}
             line_items.append(_stated_line(line.get("Description"), detail.get("Qty"), detail.get("UnitPrice"),
                                            line.get("Amount"), currency, "QuickBooks"))
+        sold = money_total(line["line_total"] for line in line_items)
         total = to_decimal(invoice.get("TotalAmt"), tolerant=True)
         tax = to_decimal((invoice.get("TxnTaxDetail") or {}).get("TotalTax"), tolerant=True)
-        # Its lines and tax are the total only where no line is a discount or a group, and no
-        # price holds its tax already.
+        # Its lines and tax are the total only where no line is a discount or a group, or sells
+        # without any figure, the subtotal it states is theirs, and no price holds its tax already.
         if (total is None and tax is not None and line_items
                 and invoice.get("GlobalTaxCalculation") in (None, "TaxExcluded", "NotApplicable")
-                and all(line.get("DetailType") in ("SalesItemLineDetail", "SubTotalLineDetail", "DescriptionOnly")
-                        for line in invoice["Line"])):
-            total = money_total([tax, *(line["line_total"] for line in line_items)])
+                and all(_adds_up(line, sold) for line in invoice["Line"])):
+            total = money_total([tax, sold])
         total = _amt(_figure(total, "QuickBooks", "connectors.figure_total"), currency)
 
         data = {
@@ -2019,7 +2041,8 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
         line_items = []
         for li in invoice.get("LineItems", []):
             line_items.append(_stated_line(li.get("Description"), li.get("Quantity"), li.get("UnitAmount"),
-                                           li.get("LineAmount"), currency, "Xero"))
+                                           li.get("LineAmount"), currency, "Xero",
+                                           discount_rate=li.get("DiscountRate"), discount=li.get("DiscountAmount")))
         total, due, subtotal, tax, paid, credited = (
             to_decimal(invoice.get(key), tolerant=True)
             for key in ("Total", "AmountDue", "SubTotal", "TotalTax", "AmountPaid", "AmountCredited"))

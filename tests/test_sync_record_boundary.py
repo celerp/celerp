@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import respx
+from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
 from celerp.connectors.base import ConnectorContext
@@ -698,10 +699,10 @@ BOTH = pytest.mark.parametrize("platform", ["quickbooks", "xero"])
 @pytest.mark.parametrize("gap,named", [
     ({"total": None}, "the total"), ({"total": "n/a"}, "the total"),
     ({"due": None}, "the balance due"), ({"due": "n/a"}, "the balance due"),
-    ({"lines": [("two dozen", 10, None)]}, "Ring"), ({"lines": [("two dozen", None, 20)]}, "Ring"),
+    ({"lines": [("two dozen", 10, None)]}, "Ring"),
     ({"lines": [(2, "ask", None)]}, "Ring"), ({"lines": [(2, None, None)]}, "Ring"),
     ({"lines": [(None, 10, None)]}, "Ring"), ({"lines": [(2, 10, "n/a")], "total": None}, "the total"),
-], ids=["no-total", "text-total", "no-balance", "text-balance", "text-quantity", "text-quantity-with-amount",
+], ids=["no-total", "text-total", "no-balance", "text-balance", "text-quantity",
         "text-price", "quantity-alone", "price-alone", "text-amount-no-total"])
 async def test_an_invoice_without_a_figure_waits_on_the_list_until_its_system_gives_it(invoices, platform, gap, named):
     other = {**_invoice(platform), "Id": "3", "InvoiceID": "3", "DocNumber": "1003", "InvoiceNumber": "1003"}
@@ -728,8 +729,10 @@ async def test_an_imported_invoice_keeps_its_figures_when_a_later_answer_lacks_o
 @pytest.mark.parametrize("line,stored", [
     ((None, None, None), (1, 0.0, 0.0)), ((None, None, 20), (1, 20.0, 20.0)), ((None, 10, 20), (2, 10.0, 20.0)),
     ((2, None, 20), (2, 10.0, 20.0)), ((2, 10, None), (2, 10.0, 20.0)), ((0, 10, 0), (0, 10.0, 0.0)),
-    ((2, 10, 18), (2, 10.0, 18.0)),
-], ids=["description-only", "amount-alone", "no-quantity", "no-price", "no-amount", "zero-quantity", "discounted"])
+    ((2, 10, 18), (2, 10.0, 18.0)), ((None, 0, 0), (1, 0.0, 0.0)), ((None, 0, None), (1, 0.0, 0.0)),
+    ((0, None, 0), (0, 0.0, 0.0)), ((3, None, 100), (3, 33.333, 100.0)), ((30000, None, 100), (30000, 0.003333, 100.0)),
+], ids=["description-only", "amount-alone", "no-quantity", "no-price", "no-amount", "zero-quantity", "discounted",
+        "free", "free-without-amount", "zero-quantity-without-price", "uneven-price", "price-below-its-decimals"])
 async def test_a_line_its_other_figures_settle_is_an_ordinary_line(invoices, platform, line, stored):
     result, doc = await invoices(platform, _invoice(platform, lines=[line]))
     assert (result.ok, result.created, result.attention) == (True, 1, [])
@@ -738,9 +741,45 @@ async def test_a_line_its_other_figures_settle_is_an_ordinary_line(invoices, pla
 
 
 @BOTH
-async def test_a_line_whose_amount_is_no_multiple_of_its_price_does_not_get_an_invented_quantity(invoices, platform):
-    result, doc = await invoices(platform, _invoice(platform, lines=[(None, 7, 20)]))
-    assert doc is None and "Ring" in result.attention[0]["reason"]["message"]
+@pytest.mark.parametrize("line", [(None, 7, 20), (None, 10, 18), (None, 0.001, 20), (0, None, 20), ("two dozen", None, 20)],
+                         ids=["no-multiple", "fraction", "many-quantities-fit", "zero-quantity", "text-quantity"])
+async def test_a_line_whose_amount_does_not_settle_its_quantity_is_one_unit_at_that_amount(invoices, platform, line):
+    result, doc = await invoices(platform, _invoice(platform, lines=[line]))
+    assert (result.created, result.attention, doc["total"]) == (1, [], 20.0)
+    [kept] = doc["line_items"]
+    assert (kept["quantity"], kept["unit_price"], kept["line_total"]) == (1, float(line[2]), float(line[2]))
+
+
+@pytest.mark.parametrize("discount", [{"DiscountRate": 10}, {"DiscountAmount": 2}], ids=["rate", "amount"])
+@pytest.mark.parametrize("line", [(None, 10, 18), (2, None, 18), (2, 10, None)], ids=["quantity", "price", "amount"])
+async def test_a_figure_left_out_of_a_discounted_xero_line_counts_its_discount(invoices, line, discount):
+    invoice = _invoice("xero", lines=[line], total=18, due=18)
+    invoice["LineItems"][0].update(discount)
+    _, doc = await invoices("xero", invoice)
+    [kept] = doc["line_items"]
+    assert (kept["quantity"], kept["unit_price"], kept["line_total"]) == (2, 10.0, 18.0)
+
+
+async def test_a_discounted_xero_quantity_is_found_through_the_rounding_of_its_amount(invoices):
+    invoice = _invoice("xero", lines=[(None, 9.99, 26.97)], total=26.97, due=26.97)
+    invoice["LineItems"][0]["DiscountRate"] = 10
+    _, doc = await invoices("xero", invoice)
+    assert doc["line_items"][0]["quantity"] == 3
+
+
+async def test_a_shopify_line_whose_discount_does_not_divide_evenly_comes_in(connector_session):
+    from celerp.connectors.upsert import upsert_order_from_shopify
+    from celerp.models.projections import Projection
+
+    cid = await seed_company(connector_session)
+    await upsert_order_from_shopify(str(cid), {
+        "id": 71, "name": "#71", "created_at": "2026-05-02T10:00:00Z", "currency": "USD", "financial_status": "pending",
+        "total_price": "29.00", "line_items": [
+            {"title": "Ring", "quantity": 3, "price": "10.00", "discount_allocations": [{"amount": "1.00"}]}]})
+    [doc] = [row.state for row in (await connector_session.execute(
+        select(Projection).where(Projection.company_id == cid, Projection.entity_type == "doc"))).scalars()]
+    [kept] = doc["line_items"]
+    assert (doc["total"], kept["quantity"], kept["unit_price"], kept["line_total"]) == (29.0, 3, 9.667, 29.0)
 
 
 @pytest.mark.parametrize("platform,stated", [
@@ -752,12 +791,22 @@ async def test_a_total_left_out_is_its_lines_and_tax(invoices, platform, stated)
     assert (result.attention, doc["total"], doc["amount_outstanding"]) == ([], 21.4, 21.4)
 
 
+async def test_a_quickbooks_total_left_out_is_worked_out_when_its_subtotal_agrees(invoices):
+    invoice = _invoice("quickbooks", total=None, due=21.4, TxnTaxDetail={"TotalTax": 1.4})
+    invoice["Line"].append({"DetailType": "SubTotalLineDetail", "Amount": 20})
+    _, doc = await invoices("quickbooks", invoice)
+    assert doc["total"] == 21.4
+
+
 @pytest.mark.parametrize("unsure", [
     {"GlobalTaxCalculation": "TaxInclusive"},
     {"Line": [{"DetailType": "DiscountLineDetail", "Amount": 2}]},
-], ids=["tax-inclusive", "discount"])
+    {"Line": [{"DetailType": "SubTotalLineDetail", "Amount": 45}]},
+    {"Line": [{"DetailType": "SalesItemLineDetail", "Description": "Chain", "SalesItemLineDetail": {}}]},
+], ids=["tax-inclusive", "discount", "another-subtotal", "line-without-figures"])
 async def test_a_quickbooks_total_its_lines_do_not_settle_is_not_worked_out(invoices, unsure):
-    invoice = {**_invoice("quickbooks", total=None, TxnTaxDetail={"TotalTax": 1.4}), **unsure}
+    invoice = _invoice("quickbooks", total=None, TxnTaxDetail={"TotalTax": 1.4})
+    invoice = {**invoice, **unsure, "Line": invoice["Line"] + unsure.get("Line", [])}
     result, doc = await invoices("quickbooks", invoice)
     assert doc is None and "the total" in result.attention[0]["reason"]["message"]
 
