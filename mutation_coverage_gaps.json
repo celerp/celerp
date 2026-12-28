@@ -5,11 +5,6 @@
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE, commit, write delete, write session.add, write session.delete."
  },
  {
-  "route": "api POST /backup/restore/{backup_id}",
-  "class": "requested, no durable write",
-  "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api DELETE, api POST, commit, write delete, write session.add, write session.delete."
- },
- {
   "route": "api POST /backup/trigger",
   "class": "requested, no durable write",
   "reason": "Tests request this route, and none of their requests made a durable write of company data; its source reaches api POST."
