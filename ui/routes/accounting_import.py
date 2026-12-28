@@ -32,6 +32,7 @@ from ui.routes.csv_import import (
     import_result_panel,
     rows_have_errors,
     stage_tabular_upload,
+    running_import_note,
     upload_form,
     validate_cell,
     validate_column_mapping,
@@ -198,6 +199,7 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         return await base_shell(
             page_header(t("accounting_import.header_chart")),
+            await running_import_note(request, "/accounting/import/chart"),
             _chart_upload_form(),
             title=page_title("accounting_import.title_chart"),
             nav_active="accounting",

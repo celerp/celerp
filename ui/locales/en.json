@@ -10449,5 +10449,12 @@
   "import.interrupted": "The import stopped before it finished. At least {done} of {total} records had been processed. Import the same file again to add the rest; records already added are not added twice.",
   "import.interrupted_early": "The import stopped before any records were saved. Import the same file again.",
   "import.interrupted_unknown": "The import stopped before Celerp could confirm the result, so the records may already have been added. Look for them first. If they are not there, import the same file again.",
+  "import.stop": "Stop the import",
+  "import.stopping": "Stopping the import. The result is shown here in a moment.",
+  "import.stopped": "You stopped the import. {done} of {total} records had been processed. Import the same file again to add the rest; records already added are not added twice.",
+  "import.stopped_early": "You stopped the import before any records were saved.",
+  "import.no_stop": "These records are saved together in one step, so this import can no longer be stopped. The result is shown here when it ends.",
+  "import.still_running": "An import you started here is still running.",
+  "import.see_progress": "See its progress",
   "import.left_out_many": "{n} rows had problems and were left out of the import: rows {rows}. Correct them in the file and import those rows again."
 }

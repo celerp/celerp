@@ -10449,5 +10449,12 @@
   "import.interrupted": "Việc nhập đã dừng trước khi hoàn tất. Ít nhất {done} trên {total} bản ghi đã được xử lý. Nhập lại cùng tệp để thêm phần còn lại; các bản ghi đã thêm sẽ không bị thêm hai lần.",
   "import.interrupted_early": "Việc nhập đã dừng trước khi lưu bản ghi nào. Hãy nhập lại cùng tệp.",
   "import.interrupted_unknown": "Việc nhập đã dừng trước khi Celerp xác nhận được kết quả, nên các bản ghi có thể đã được thêm. Hãy tìm chúng trước. Nếu không thấy, hãy nhập lại cùng tệp.",
+  "import.stop": "Dừng nhập",
+  "import.stopping": "Đang dừng nhập. Kết quả sẽ hiển thị tại đây trong giây lát.",
+  "import.stopped": "Bạn đã dừng nhập. {done} trên {total} bản ghi đã được xử lý. Hãy nhập lại cùng tệp đó để thêm phần còn lại; các bản ghi đã thêm sẽ không bị thêm hai lần.",
+  "import.stopped_early": "Bạn đã dừng nhập trước khi có bản ghi nào được lưu.",
+  "import.no_stop": "Các bản ghi này được lưu cùng nhau trong một bước nên không thể dừng lần nhập này nữa. Kết quả sẽ hiển thị tại đây khi kết thúc.",
+  "import.still_running": "Một lần nhập bạn bắt đầu tại đây vẫn đang chạy.",
+  "import.see_progress": "Xem tiến độ",
   "import.left_out_many": "{n} dòng có vấn đề và đã bị bỏ qua khi nhập: các dòng {rows}. Hãy sửa trong tệp rồi nhập lại các dòng đó."
 }

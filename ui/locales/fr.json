@@ -10449,5 +10449,12 @@
   "import.interrupted": "L'importation s'est arrêtée avant la fin. Au moins {done} enregistrements sur {total} avaient été traités. Importez à nouveau le même fichier pour ajouter le reste ; les enregistrements déjà ajoutés ne sont pas ajoutés deux fois.",
   "import.interrupted_early": "L'importation s'est arrêtée avant l'enregistrement de la moindre donnée. Importez à nouveau le même fichier.",
   "import.interrupted_unknown": "L'importation s'est arrêtée avant que Celerp puisse confirmer le résultat ; les enregistrements ont peut-être déjà été ajoutés. Recherchez-les d'abord. S'ils n'y sont pas, importez à nouveau le même fichier.",
+  "import.stop": "Arrêter l'import",
+  "import.stopping": "Arrêt de l'import en cours. Le résultat s'affichera ici dans un instant.",
+  "import.stopped": "Vous avez arrêté l'import. {done} enregistrements sur {total} avaient été traités. Importez à nouveau le même fichier pour ajouter le reste ; les enregistrements déjà ajoutés ne le sont pas deux fois.",
+  "import.stopped_early": "Vous avez arrêté l'import avant l'enregistrement de la moindre donnée.",
+  "import.no_stop": "Ces enregistrements sont sauvegardés ensemble en une seule étape, cet import ne peut donc plus être arrêté. Le résultat s'affichera ici à la fin.",
+  "import.still_running": "Un import que vous avez lancé ici est encore en cours.",
+  "import.see_progress": "Voir sa progression",
   "import.left_out_many": "{n} lignes avaient des problèmes et ont été laissées de côté : lignes {rows}. Corrigez-les dans le fichier et importez de nouveau ces lignes."
 }

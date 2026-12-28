@@ -10449,5 +10449,12 @@
   "import.interrupted": "Impor berhenti sebelum selesai. Setidaknya {done} dari {total} data sudah diproses. Impor file yang sama lagi untuk menambahkan sisanya; data yang sudah ditambahkan tidak ditambahkan dua kali.",
   "import.interrupted_early": "Impor berhenti sebelum ada data yang disimpan. Impor file yang sama lagi.",
   "import.interrupted_unknown": "Impor berhenti sebelum Celerp dapat memastikan hasilnya, jadi data mungkin sudah ditambahkan. Cari dulu data tersebut. Jika tidak ada, impor file yang sama lagi.",
+  "import.stop": "Hentikan impor",
+  "import.stopping": "Impor sedang dihentikan. Hasilnya akan segera ditampilkan di sini.",
+  "import.stopped": "Anda menghentikan impor. {done} dari {total} catatan telah diproses. Impor lagi file yang sama untuk menambahkan sisanya; catatan yang sudah ditambahkan tidak ditambahkan dua kali.",
+  "import.stopped_early": "Anda menghentikan impor sebelum ada catatan yang disimpan.",
+  "import.no_stop": "Catatan ini disimpan bersama dalam satu langkah, sehingga impor ini tidak dapat dihentikan lagi. Hasilnya ditampilkan di sini setelah selesai.",
+  "import.still_running": "Impor yang Anda mulai di sini masih berjalan.",
+  "import.see_progress": "Lihat progresnya",
   "import.left_out_many": "{n} baris bermasalah dan dilewati dari impor: baris {rows}. Perbaiki di file lalu impor baris-baris itu lagi."
 }

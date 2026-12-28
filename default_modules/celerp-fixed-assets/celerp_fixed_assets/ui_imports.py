@@ -28,7 +28,7 @@ from ui.components.shell import page_header, toast_header
 from celerp.importers.tabular import form_mapping, known_headers
 from ui.components.table import breadcrumbs
 from ui.i18n import t
-from ui.import_runs import report
+from ui.import_runs import report, stopping
 from ui.routes.csv_import import (
     _rows_to_csv,
     apply_column_mapping,
@@ -42,6 +42,7 @@ from ui.routes.csv_import import (
     save_import_draft,
     stage_tabular_upload,
     stash_import_csv,
+    running_import_note,
     upload_form,
     validate_column_mapping,
 )
@@ -101,7 +102,7 @@ async def _upload_page(request: Request, token: str, error: str | None = None):
         return await _refused(request, e, _TITLE)
     body = _upload(cutover, error) if cutover else _first_period_card(setup["first_period"], back=_HOME)
     return await _page(request, breadcrumbs([(t("fixed_assets.title"), "/fixed-assets"), (t(_TITLE), None)]),
-                       page_header(t(_TITLE)), body, Div(_earlier_card(earlier), cls="mt-md") if earlier else "",
+                       page_header(t(_TITLE)), await running_import_note(request, _HOME), body, Div(_earlier_card(earlier), cls="mt-md") if earlier else "",
                        title_key=_TITLE)
 
 
@@ -405,6 +406,8 @@ def setup_import_routes(app) -> None:
                 if plan["errors"]:
                     return await _review(token, ref)
                 fingerprint = plan["fingerprint"]
+            if stopping():
+                return await _review(token, ref, notice=t("import.stopped_early"))
             report("sending", 0, len(rows) - len(_excluded(draft)))
             result = await _send_rows(token, ref, rows, draft, fingerprint=fingerprint)
         except APIError as e:

@@ -10449,5 +10449,12 @@
   "import.interrupted": "A importação parou antes de terminar. Pelo menos {done} de {total} registros haviam sido processados. Importe o mesmo arquivo novamente para adicionar o restante; os registros já adicionados não são adicionados duas vezes.",
   "import.interrupted_early": "A importação parou antes de salvar qualquer registro. Importe o mesmo arquivo novamente.",
   "import.interrupted_unknown": "A importação parou antes que o Celerp pudesse confirmar o resultado, por isso os registros talvez já tenham sido adicionados. Procure-os primeiro. Se não estiverem lá, importe o mesmo arquivo novamente.",
+  "import.stop": "Parar a importação",
+  "import.stopping": "Parando a importação. O resultado aparecerá aqui em instantes.",
+  "import.stopped": "Você parou a importação. {done} de {total} registros tinham sido processados. Importe o mesmo arquivo novamente para adicionar o restante; os registros já adicionados não são adicionados duas vezes.",
+  "import.stopped_early": "Você parou a importação antes que qualquer registro fosse salvo.",
+  "import.no_stop": "Estes registros são salvos juntos em uma única etapa, por isso esta importação não pode mais ser parada. O resultado aparecerá aqui quando ela terminar.",
+  "import.still_running": "Uma importação que você iniciou aqui ainda está em andamento.",
+  "import.see_progress": "Ver o progresso",
   "import.left_out_many": "{n} linhas tinham problemas e ficaram de fora da importação: linhas {rows}. Corrija-as no arquivo e importe essas linhas novamente."
 }

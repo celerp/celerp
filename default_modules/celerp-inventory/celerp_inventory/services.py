@@ -4328,6 +4328,15 @@ IMPORT_CHUNK = 500
 # ("preparing" its rows or "booking" its opening stock, how many are done, how many in all). It is
 # committed whole, so a count here is not a saved row.
 import_progress: dict[tuple[str, str], tuple[str, int, int]] = {}
+import_stops: set[tuple[str, str]] = set()  # the ones among them the person asked to stop
+
+
+def _count_import(key: tuple[str, str], phase: str, done: int, total: int) -> None:
+    """Note how far the item import ``key`` is, or end it, with nothing saved, when it was asked to stop."""
+    if key in import_stops:
+        raise HTTPException(status_code=409, detail={"code": "import_stopped", **refusal(
+            "import.stopped_early", "You stopped the import before any records were saved.")})
+    import_progress[key] = (phase, done, total)
 
 
 async def import_items(
@@ -4405,7 +4414,7 @@ async def import_items(
     progress_key = (str(company_id), idempotency_key or batch_key)
     try:
         for i in range(0, len(plan.records), IMPORT_CHUNK):
-            import_progress[progress_key] = ("preparing", i, len(plan.records))
+            _count_import(progress_key, "preparing", i, len(plan.records))
             body = BatchImportRequest(
                 records=[ImportRecord(**r) for r in plan.records[i : i + IMPORT_CHUNK]],
                 filename=filename,
@@ -4419,13 +4428,14 @@ async def import_items(
             batch_id = chunk_batch_id or batch_id
         await recognize_opening_lots(
             session, company_id, [r.entity_id for r in outcome.records if r.status == "created"], actor_id, batch_id,
-            progress=lambda done, total: import_progress.update({progress_key: ("booking", done, total)}))
+            progress=lambda done, total: _count_import(progress_key, "booking", done, total))
         counts = outcome.route_counts()
         reversible = await _record_reversible(
             session, batch_id, counts, bool(plan.locations_to_create or schema_changed or outcome.lasting_effects))
         await session.commit()
     finally:
         import_progress.pop(progress_key, None)
+        import_stops.discard(progress_key)
 
     return BatchImportResult(
         **counts, batch_id=batch_id, already_imported=outcome.count("skipped"), reversible=reversible,

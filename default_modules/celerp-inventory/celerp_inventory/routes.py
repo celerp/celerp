@@ -61,6 +61,7 @@ from .services import (
     company_category_keys,
     import_items,
     import_progress,
+    import_stops,
     lot_fields,
     import_preview_hash,
     amounts_to_write,
@@ -2041,6 +2042,19 @@ async def import_rows_progress(idempotency_key: str, company_id=Depends(get_curr
     """Empty while the rows are being checked and once the import has ended."""
     at = import_progress.get((str(company_id), idempotency_key))
     return dict(zip(("phase", "done", "total"), at)) if at else {}
+
+
+@router.post(
+    "/import/rows/stop", openapi_extra=agent_excluded("internal"),
+    dependencies=[require_permission("import_export_data"), require_permission("edit_inventory")],
+    summary="Stop a running item import before its rows are saved.",
+)
+async def stop_import_rows(idempotency_key: str, company_id=Depends(get_current_company_id)) -> dict[str, bool]:
+    """False while the rows are being checked and once the import has ended."""
+    key = (str(company_id), idempotency_key)
+    if key in import_progress:
+        import_stops.add(key)
+    return {"stopping": key in import_stops}
 
 
 @router.post(

@@ -17,7 +17,7 @@ import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.table import display_enum
 from ui.config import get_token as _token
-from ui.import_runs import report
+from ui.import_runs import report, stopping
 from ui.routes.csv_import import (
     finite_float,
     cell_number,
@@ -285,6 +285,9 @@ def setup_routes(app):
 
         for i, record in enumerate(records):
             report("saving", i, len(records))
+            if stopping():
+                errors.append(uncertain := api.import_stopped(i, len(records)))
+                break
             try:
                 # Only the answer to a record already imported carries its version.
                 if "version" in await api.create_doc(token, record):

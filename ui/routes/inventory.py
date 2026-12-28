@@ -1564,6 +1564,7 @@ def setup_routes(app):
         lang = get_lang(request)
         return await base_shell(
             _import_page_header(),
+            await running_import_note(request, "/inventory/import"),
             _import_upload_form(),
             title=page_title("page.import_inventory"),
             nav_active="inventory",
@@ -1874,7 +1875,8 @@ def setup_routes(app):
                 return await _item_import_review(
                     token, csv_ref, notice=t("inventory.import_review_changed") if stale else "",
                 )
-            return _item_import_api_error(e, api.import_uncertain(e, len(rows), len(rows)))
+            stopped = api.error_message(e) if api.error_code(e) == "import_stopped" else ""
+            return _item_import_api_error(e, stopped or api.import_uncertain(e, len(rows), len(rows)))
 
         await discard_import_csv(token, form, result)
         created = int(result.get("created", 0) or 0)
@@ -8026,6 +8028,7 @@ from ui.routes.csv_import import (
     read_notes,
     reviewed_decisions,
     stage_tabular_upload,
+    running_import_note,
     upload_form as _csv_upload_form,
     validate_column_mapping,
 )

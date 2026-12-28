@@ -34,11 +34,12 @@ class ImportRun:
     total: int = 0
     phase_started: float = field(default_factory=time.time)
     shown: bool = False
+    stopping: bool = False  # the person pressed Stop
     task: asyncio.Task | None = field(default=None, repr=False)
 
     def state(self) -> dict:
         return {"state": "running", "phase": self.phase, "done": self.done, "total": self.total,
-                "phase_started": self.phase_started, "user": self.user, "html": "", "goto": "", **self.page}
+                "phase_started": self.phase_started, "user": self.user, "html": "", "goto": "", "stopping": self.stopping, **self.page}
 
     def keep(self, **changes) -> None:
         """Keep the state on disk once the progress page is in use; a shorter import leaves nothing."""
@@ -66,6 +67,12 @@ def report(phase: str, done: int, total: int) -> None:
     # Only saving changes the books, so only its counts have to outlive this process.
     if phase == "saving" or done == 0:
         run.keep()
+
+
+def stopping() -> bool:
+    """Whether the import running in this context, if any, was asked to stop."""
+    run = current.get()
+    return run is not None and run.stopping
 
 
 async def live_token(token: str) -> str:

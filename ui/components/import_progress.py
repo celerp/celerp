@@ -61,6 +61,14 @@ def progress_bar(ref: str, state: dict, said: str | None = None) -> FT | tuple:
     return bar, Div(_count(state), id="import-progress-said", hx_swap_oob="innerHTML")
 
 
+def stop_control(ref: str, state: dict) -> FT:
+    """What the Stop area holds: the button, or that the import is stopping."""
+    if state["stopping"]:
+        return P(t("import.stopping"))
+    return Button(t("import.stop"), type="button", cls="btn btn--secondary", hx_post=f"/import/progress/{ref}/stop",
+                  hx_target="#import-progress-stop", hx_swap="innerHTML", hx_disabled_elt="this")
+
+
 def progress_panel(ref: str, state: dict) -> FT:
     from ui.routes.csv_import import _step_indicator
     return Div(
@@ -68,5 +76,6 @@ def progress_panel(ref: str, state: dict) -> FT:
         progress_bar(ref, state),
         Div(_count(state), id="import-progress-said", role="status", cls="sr-only"),
         P(t("import.progress_leave")),
+        Div(stop_control(ref, state), id="import-progress-stop", role="status"),
         id="import-preview",
     )

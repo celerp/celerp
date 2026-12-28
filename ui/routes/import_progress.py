@@ -18,7 +18,7 @@ import ui.api_client as api
 from celerp.services import import_stage
 from celerp.services.background import spawn_background
 from ui import import_runs
-from ui.components.import_progress import progress_bar, progress_panel
+from ui.components.import_progress import progress_bar, progress_panel, stop_control
 from ui.config import REFRESH_COOKIE_NAME, get_claims, get_token
 from ui.i18n import t
 from ui.routes.csv_import import _company_id, import_abort_panel, import_back_link
@@ -134,6 +134,26 @@ def setup_routes(app):
             progress_panel(ref, state) if state["state"] == "running" else NotStr(_ended_panel(state)),
             title=page_title(state["title_key"]), nav_active=state["nav_active"], request=request,
         )
+
+    @app.post("/import/progress/{ref}/stop")
+    async def import_progress_stop(request: Request, ref: str):
+        """Stop the import after the records being saved now. One that saves all its records in one
+        step has nothing to stop at: the answer says so."""
+        token = get_token(request)
+        if not token:
+            return _go("/login")
+        try:
+            state = await _state(request, token, ref)
+        except api.APIError as e:
+            api.raise_if_signed_out(e)
+            return api.refusal_response(e)
+        run = import_runs.runs.get(ref)
+        if state is None or run is None:
+            return _go(f"/import/progress/{ref}")
+        if run.phase == "sending" and not run.stopping:
+            return P(t("import.no_stop"))
+        run.stopping = True
+        return stop_control(ref, run.state())
 
     @app.get("/import/progress/{ref}/bar")
     async def import_progress_bar(request: Request, ref: str, said: str = ""):

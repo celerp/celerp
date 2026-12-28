@@ -20,7 +20,7 @@ from celerp.services.auth import CALLER_HEADER, CONNECT_HEADER, connect_caller, 
 from celerp.services.company_settings import BOOKS_KEYS, GENERAL
 from celerp.tax_regimes import doc_side, taxes_on
 from ui.i18n import current_lang, refusal_text, t
-from ui.import_runs import current, live_token, report
+from ui.import_runs import current, live_token, report, stopping
 from celerp.services.money import to_float
 from ui.components.operation_key import FIELD
 
@@ -593,6 +593,11 @@ def import_uncertain(e: APIError, n: int, total: int) -> str:
     return t("import.group_uncertain", n=n, total=total, reason=error_message(e)) if e.status >= 500 else ""
 
 
+def import_stopped(done: int, total: int) -> str:
+    """What an import page says when the person stopped it after ``done`` of ``total`` records."""
+    return t("import.stopped", done=f"{done:,}", total=f"{total:,}") if done else t("import.stopped_early")
+
+
 async def batch_import(token: str, path: str, records: list[dict], upsert: bool = False,
                        fund_choices: dict | None = None) -> dict:
     """POST a CIF batch import payload to an API path, with the funds an import screen chose
@@ -602,7 +607,8 @@ async def batch_import(token: str, path: str, records: list[dict], upsert: bool 
     More than IMPORT_GROUP records go in groups of that size, each saved on its own, and the
     answer adds the groups up. A refused group is reported in ``errors`` and the next ones
     still go; after a group whose outcome is unknown (import_uncertain) nothing more is sent, and
-    the message is in ``errors`` and in ``uncertain``. A sign-in that ends after the first group
+    the message is in ``errors`` and in ``uncertain``, as it is when the person stopped the import
+    (import_stopped). A sign-in that ends after the first group
     stops there and the answer says how many are left; before it, it is raised, and so are the
     refusal of a file sent whole and any failure of a preview, which saves nothing.
     """
@@ -620,6 +626,9 @@ async def batch_import(token: str, path: str, records: list[dict], upsert: bool 
     counts = dict(created=0, skipped=0)
     preview = path.endswith("/preview")
     if not preview:
+        if stopping():
+            stopped = import_stopped(0, total)
+            return {**counts, "errors": [stopped], "uncertain": stopped}
         together = total <= IMPORT_GROUP or path.startswith(_WHOLE_FILE_IMPORTS)
         report("sending" if together else "saving", 0, total)
     if total <= IMPORT_GROUP or path.startswith(_WHOLE_FILE_IMPORTS):
@@ -637,6 +646,9 @@ async def batch_import(token: str, path: str, records: list[dict], upsert: bool 
         group = records[start:start + IMPORT_GROUP]
         if start and not preview:
             report("saving", start, total)
+            if stopping():
+                errors.append(uncertain := import_stopped(start, total))
+                break
         try:
             result = await _post_import(token, path, payload(group))
         except APIError as e:
@@ -706,11 +718,14 @@ async def import_rows(
 
 
 async def _report_prepared(token: str, idempotency_key: str) -> None:
-    """Report how far a running item import is, every two seconds until cancelled."""
+    """Report how far a running item import is, every two seconds until cancelled, and pass on that
+    the person stopped it: the API then ends it with 409 ``import_stopped`` and saves nothing."""
     while True:
         await asyncio.sleep(2)
         try:
             async with _api_client(await live_token(token)) as c:
+                if stopping():
+                    _raise(await c.post("/items/import/rows/stop", params={"idempotency_key": idempotency_key}))
                 at = _raise(await c.get("/items/import/rows/progress",
                                         params={"idempotency_key": idempotency_key})).json()
         except (APIError, httpx.HTTPError):

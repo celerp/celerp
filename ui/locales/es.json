@@ -10449,5 +10449,12 @@
   "import.interrupted": "La importación se detuvo antes de terminar. Se habían procesado al menos {done} de {total} registros. Importe el mismo archivo de nuevo para añadir el resto; los registros ya añadidos no se añaden dos veces.",
   "import.interrupted_early": "La importación se detuvo antes de guardar ningún registro. Importe el mismo archivo de nuevo.",
   "import.interrupted_unknown": "La importación se detuvo antes de que Celerp pudiera confirmar el resultado, por lo que es posible que los registros ya se hayan añadido. Búsquelos primero. Si no están, importe el mismo archivo de nuevo.",
+  "import.stop": "Detener la importación",
+  "import.stopping": "Deteniendo la importación. El resultado se mostrará aquí en un momento.",
+  "import.stopped": "Ha detenido la importación. Se habían procesado {done} de {total} registros. Vuelva a importar el mismo archivo para añadir el resto; los registros ya añadidos no se añaden dos veces.",
+  "import.stopped_early": "Ha detenido la importación antes de que se guardara ningún registro.",
+  "import.no_stop": "Estos registros se guardan juntos en un solo paso, por lo que esta importación ya no se puede detener. El resultado se mostrará aquí cuando termine.",
+  "import.still_running": "Una importación que inició aquí sigue en curso.",
+  "import.see_progress": "Ver su progreso",
   "import.left_out_many": "{n} filas tenían problemas y se dejaron fuera de la importación: filas {rows}. Corríjalas en el archivo e importe esas filas de nuevo."
 }

@@ -35,7 +35,8 @@ import ui.api_client as api
 from celerp.services import import_stage
 from ui.components.icons import icon, import_icon
 from ui.i18n import get_lang, refusal_text, t
-from ui.import_runs import report
+from ui.config import get_claims, get_token
+from ui.import_runs import report, runs, stopping
 from ui.components.table import display_unit, empty_mark, searchable_select
 
 from celerp.importers import tabular
@@ -353,6 +354,19 @@ def import_upload_form(base: str, spec: CsvImportSpec, error: str | None = None,
     )
 
 
+async def running_import_note(request, base: str) -> FT | str:
+    """The way back to the imports the caller started under ``base`` that are still running."""
+    user = str(get_claims(request).get("sub") or "")
+    mine = [r for r in list(runs.values()) if r.shown and r.user == user and r.page["base"] == base]
+    try:
+        company_id = await _company_id(get_token(request)) if mine else ""
+    except api.APIError:
+        return ""  # the upload page itself does not depend on it
+    return Div(*(P(t("import.still_running"), " ", A(t("import.see_progress"), href=f"/import/progress/{r.ref}"))
+                 for r in mine if r.company_id == company_id), cls="flash flash--info") \
+        if any(r.company_id == company_id for r in mine) else ""
+
+
 async def import_upload_page(request, title_key: str, home: str, spec: CsvImportSpec, nav_active: str,
                              *extra: Any, error: str | None = None, base: str | None = None,
                              hint: str | None = None) -> Any:
@@ -362,6 +376,7 @@ async def import_upload_page(request, title_key: str, home: str, spec: CsvImport
 
     return await base_shell(
         import_page_header(t(title_key), home, base),
+        await running_import_note(request, base or f"{home}/import"),
         import_upload_form(base or f"{home}/import", spec, error, hint),
         *extra,
         title=page_title(title_key),
@@ -1991,6 +2006,8 @@ async def import_numbered(token: str, resource: str, records: list[dict], number
     fund_choices: dict = {"records": {}, "lines": {}}
     for i, rec in enumerate(records):
         report("checking", i, len(records))
+        if stopping():
+            break
         chosen = rec.pop("fund_choices", None) or {}
         own_key = rec.pop("own_key", None)
         number = rec["data"][number_field]
@@ -2013,7 +2030,7 @@ async def import_numbered(token: str, resource: str, records: list[dict], number
         sendable.append(rec)
     result = (await api.batch_import(token, f"/{resource}/import/batch", sendable, upsert=upsert,
                                      fund_choices=fund_choices if any(fund_choices.values()) else None)
-              if sendable else {"created": 0, "skipped": 0})
+              if sendable or stopping() else {"created": 0, "skipped": 0})
     return {**result, "errors": errors + list(result.get("errors") or []), "beside": beside}
 
 

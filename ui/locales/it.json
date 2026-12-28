@@ -10449,5 +10449,12 @@
   "import.interrupted": "L'importazione si è interrotta prima della fine. Almeno {done} di {total} record erano stati elaborati. Importa di nuovo lo stesso file per aggiungere il resto; i record già aggiunti non vengono aggiunti due volte.",
   "import.interrupted_early": "L'importazione si è interrotta prima di salvare qualsiasi record. Importa di nuovo lo stesso file.",
   "import.interrupted_unknown": "L'importazione si è interrotta prima che Celerp potesse confermare il risultato, quindi i record potrebbero essere già stati aggiunti. Cercali prima. Se non ci sono, importa di nuovo lo stesso file.",
+  "import.stop": "Interrompi l'importazione",
+  "import.stopping": "Interruzione dell'importazione in corso. Il risultato comparirà qui tra un momento.",
+  "import.stopped": "Ha interrotto l'importazione. Erano stati elaborati {done} record su {total}. Importi di nuovo lo stesso file per aggiungere gli altri; i record già aggiunti non vengono aggiunti due volte.",
+  "import.stopped_early": "Ha interrotto l'importazione prima che venisse salvato alcun record.",
+  "import.no_stop": "Questi record vengono salvati insieme in un unico passaggio, quindi questa importazione non può più essere interrotta. Il risultato comparirà qui al termine.",
+  "import.still_running": "Un'importazione avviata qui è ancora in corso.",
+  "import.see_progress": "Vedi l'avanzamento",
   "import.left_out_many": "{n} righe avevano problemi e sono state lasciate fuori dall'importazione: righe {rows}. Correggile nel file e importa di nuovo quelle righe."
 }

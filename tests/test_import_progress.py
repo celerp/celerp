@@ -323,3 +323,153 @@ async def test_the_api_counts_the_prepared_rows_of_a_running_item_import(client,
             "phase": "booking", "done": 2, "total": 5}
     finally:
         services.import_progress.clear()
+
+
+def _stop(ref: str) -> str:
+    return f"/import/progress/{ref}/stop"
+
+
+async def test_stop_ends_an_import_after_the_records_being_saved(stage_dir):
+    api = _Api()
+    async with _started(api) as (c, ref):
+        shown = await c.post(_CONFIRM, data={"csv_ref": ref})
+        assert f'hx-post="{_stop(ref)}"' in shown.text
+        pressed = await c.post(_stop(ref))
+        assert "Stopping the import" in pressed.text
+        page = await c.get(f"/import/progress/{ref}")
+        assert "Stopping the import" in page.text and _stop(ref) not in page.text, "a reload still says so"
+        api.gate.set()
+        await _settle()
+        ended = await c.get(f"/import/progress/{ref}")
+        assert "You stopped the import. 1,000 of 1,200 records" in ended.text
+        assert re.search(r'import-card-value">1000<', ended.text), ended.text
+        assert import_stage.read_stage(_COMPANY_A, ref) is not None, "the file is kept for another try"
+    assert len(api.tokens) == 2, "the last group was not sent"
+
+
+async def test_only_the_person_who_started_an_import_can_stop_it(stage_dir):
+    from ui import import_runs
+    api = _Api()
+    async with _started(api) as (c, ref):
+        await c.post(_CONFIRM, data={"csv_ref": ref})
+        c.cookies.clear()
+        c.cookies.update({"celerp_token": make_test_token(user_id="00000000-0000-0000-0000-0000000000ff")})
+        await c.post(_stop(ref))
+        assert not import_runs.runs[ref].stopping
+
+
+async def test_stop_says_when_the_records_are_saved_in_one_step(stage_dir):
+    from ui import import_runs
+    async with _started(_Api(free=0), rows=20) as (c, ref):
+        await c.post(_CONFIRM, data={"csv_ref": ref})
+        pressed = await c.post(_stop(ref))
+        assert "can no longer be stopped" in pressed.text
+        assert not import_runs.runs[ref].stopping
+
+
+async def test_stop_while_numbers_are_checked_saves_nothing(stage_dir):
+    from ui import import_runs
+    from ui.routes.csv_import import import_numbered
+    sent = AsyncMock()
+    run = import_runs.ImportRun(ref="r", company_id=_COMPANY_A, user="u", page={}, first_token="", token="",
+                                refresh_token="", stopping=True)
+    held = import_runs.current.set(run)
+    try:
+        with patch("ui.api_client.numbered_ids", AsyncMock(return_value=[])), patch("ui.api_client._post_import", sent):
+            result = await import_numbered("t", "docs", [{"data": {"ref_id": "A1"}}], "ref_id", "doc", upsert=False)
+    finally:
+        import_runs.current.reset(held)
+    assert "before any records were saved" in result["uncertain"] and result["created"] == 0
+    sent.assert_not_awaited()
+
+
+async def test_stop_ends_a_subscriptions_import_and_counts_what_was_added(stage_dir):
+    from ui import import_runs
+    gate, sent = asyncio.Event(), []
+
+    async def create(token, record):
+        sent.append(record)
+        if len(sent) == 3:
+            await gate.wait()
+        return {"id": f"doc:{len(sent)}"}
+
+    with _patched_api(create_doc=create, list_contacts=AsyncMock(return_value={"items": [], "total": 0})), \
+            patch("ui.routes.import_progress.SHOW_AFTER", 0.2):
+        try:
+            ref, _shown = await _subscriptions_import()
+            await _post(_stop(ref))
+            assert import_runs.runs[ref].stopping
+        finally:
+            gate.set()
+            await _settle()
+        done = await _get(f"/import/progress/{ref}")
+    assert "You stopped the import. 3 of 5 records" in done.text and len(sent) == 3
+
+
+async def test_a_running_import_is_shown_on_its_own_upload_page(stage_dir):
+    async with _started(_Api()) as (c, ref):
+        await c.post(_CONFIRM, data={"csv_ref": ref})
+        link = f'href="/import/progress/{ref}"'
+        assert link in (await c.get("/crm/import/contacts")).text
+        for other in ("/docs/import", "/inventory/import", "/accounting/import/chart"):
+            page = await c.get(other)
+            assert page.status_code == 200 and link not in page.text, other
+
+
+async def test_stop_reaches_the_api_for_an_item_import(stage_dir):
+    gate, stopped = asyncio.Event(), []
+
+    async def answer(request):
+        if request.url.path.endswith("/stop"):
+            stopped.append(request.url.params["idempotency_key"])
+            gate.set()
+            return httpx.Response(200, json={"stopping": True})
+        if request.method == "GET":
+            return httpx.Response(200, json={"phase": "preparing", "done": 1000, "total": 4000})
+        await gate.wait()
+        return httpx.Response(409, json={"detail": {
+            "code": "import_stopped", "message": "You stopped the import before any records were saved.",
+            "message_key": "import.stopped_early", "params": {}}})
+
+    def client(*_args, **_kwargs):
+        return AsyncClient(transport=httpx.MockTransport(answer), base_url="http://api")
+
+    real_sleep = asyncio.sleep
+    async with _started(_Api()) as (c, _ref):
+        with patch("ui.api_client._bulk_api_client", client), patch("ui.api_client._api_client", client), \
+                patch("ui.api_client.asyncio.sleep", lambda _s: real_sleep(0.01)):
+            ref = import_stage.write_stage(_COMPANY_A, "sku,name,sell_by\nS1,Widget,piece\n")
+            await c.post("/inventory/import/confirm", data={"csv_ref": ref, "preview_hash": "h"})
+            await c.post(_stop(ref))
+            await _settle()
+            ended = await c.get(f"/import/progress/{ref}")
+    assert stopped and "You stopped the import before any records were saved." in ended.text
+
+
+async def test_a_stopped_item_import_saves_nothing(client, auth, monkeypatch):
+    from celerp_inventory import services
+    write, written = services.write_import_batch, []
+    stop, params = "/items/import/rows/stop", {"idempotency_key": "op-stop"}
+
+    async def stopped(*args, **kwargs):
+        written.append(1)
+        assert (await client.post(stop, headers=auth["headers"], params=params)).json() == {"stopping": True}
+        return await write(*args, **kwargs)
+
+    monkeypatch.setattr(services, "IMPORT_CHUNK", 2)
+    monkeypatch.setattr(services, "write_import_batch", stopped)
+    made = await client.post("/companies/me/locations", headers=auth["headers"],
+                             json={"name": "Shelf", "type": "warehouse"})
+    assert made.status_code == 200, made.text
+    body = {"rows": [{"sku": f"Q{n}", "name": f"Part {n}", "sell_by": "piece", "location_name": "Shelf"}
+                     for n in range(5)],
+            "upsert": False, "idempotency_key": "op-stop"}
+    r = await client.post("/items/import/rows", headers=auth["headers"], json=body)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "import_stopped", r.text
+    assert len(written) == 1 and not services.import_progress and not services.import_stops
+    assert (await client.get("/items", headers=auth["headers"])).json()["total"] == 0
+    # With nothing running there is nothing to stop, and the same import goes in afterwards.
+    assert (await client.post(stop, headers=auth["headers"], params=params)).json() == {"stopping": False}
+    monkeypatch.setattr(services, "write_import_batch", write)
+    again = await client.post("/items/import/rows", headers=auth["headers"], json=body)
+    assert again.status_code == 200 and again.json()["created"] == 5, again.text

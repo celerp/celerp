@@ -792,21 +792,23 @@ async def test_semantic_fingerprint_changes_when_default_location_changes(client
 
 
 async def test_semantic_fingerprint_changes_when_category_default_changes(client, session, perm, monkeypatch):
+    import copy
+
     from celerp.services import vertical_presets
     rows = [{"name": "Stone", "category": "diamond", "quantity": "1"}]
     before = await _plan(session, perm["company_id"], rows, upsert=False)
 
-    real_read_all = vertical_presets._read_all
+    real_library = vertical_presets._library
 
-    def _read_all(kind):
-        items = real_read_all(kind)
+    def _library(kind):
+        items = copy.deepcopy(real_library(kind))
         if kind == "categories":
             for c in items:
                 if c.get("name") == "diamond":
                     c["default_sell_by"] = "carat"
         return items
 
-    monkeypatch.setattr(vertical_presets, "_read_all", _read_all)
+    monkeypatch.setattr(vertical_presets, "_library", _library)
     after = await _plan(session, perm["company_id"], rows, upsert=False)
     assert before.semantic_fingerprint != after.semantic_fingerprint
 
