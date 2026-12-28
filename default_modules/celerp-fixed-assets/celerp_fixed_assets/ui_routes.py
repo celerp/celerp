@@ -39,6 +39,7 @@ and the assets it creates, Confirm does what was reviewed (POST /fixed-assets/op
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -2243,7 +2244,7 @@ async def _fair_value_lines(form) -> tuple[list[tuple[str, str, str]], str | Non
         content = await tabular.read_upload_bytes(file_obj)
     except tabular.TabularError as exc:
         return [], t("import.err_read_file", file=filename, detail=str(exc))
-    rows, _, err = read_tabular_source(content, filename, header_row=0)
+    rows, _, err = await asyncio.to_thread(read_tabular_source, content, filename, header_row=0)
     if err:
         return [], str(err)
     lines = []

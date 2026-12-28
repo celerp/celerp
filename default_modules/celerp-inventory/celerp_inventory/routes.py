@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -2149,8 +2150,8 @@ async def _build_item_preview(
     price_lists, _default_list, _currency = await get_price_config(session, company_id)
     spec = build_item_import_spec(price_lists)
     try:
-        cols, rows, header_row = read_table_at_header(
-            data, filename, sheet=sheet, header_row=header_row, known=known_headers(spec.cols),
+        cols, rows, header_row = await asyncio.to_thread(
+            read_table_at_header, data, filename, sheet=sheet, header_row=header_row, known=known_headers(spec.cols),
         )
     except TabularError as exc:
         detail: dict = {"code": "unreadable_file", **exc.detail}

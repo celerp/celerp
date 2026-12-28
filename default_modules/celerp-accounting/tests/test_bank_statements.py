@@ -1671,3 +1671,29 @@ async def test_a_bank_kept_in_another_currency_is_refused_where_a_statement_line
     assert made.status_code == 200, made.text
     refused(await client.patch(f"/accounting/rules/{made.json()['id']}", json={"target_account_code": eur},
                                headers=co["h"]))
+
+
+async def test_a_statement_file_is_read_beside_other_requests(client, monkeypatch):
+    """Reading a large statement leaves the app answering: the reader finishes only once
+    another task has run."""
+    import asyncio
+    import threading
+
+    from celerp_accounting import bank_statements
+
+    real, started, other, answered = bank_statements._parse_structured, threading.Event(), threading.Event(), []
+
+    def slow(*args, **kw):
+        started.set()
+        answered.append(other.wait(3))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(bank_statements, "_parse_structured", slow)
+    co, bk = await _co_bank(client)
+    reading = asyncio.ensure_future(B.read(
+        client, co, [(B.csv_bytes([("2026-01-05", "FEE", "-5.00")]), "jan.csv", "text/csv")], bank_id=bk["id"]))
+    while not started.is_set() and not reading.done():
+        await asyncio.sleep(0.01)
+    other.set()
+    assert (await reading)["statements"][0]["lines"]
+    assert answered and all(answered)

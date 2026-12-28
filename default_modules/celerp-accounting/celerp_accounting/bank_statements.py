@@ -11,6 +11,7 @@ Every keyed write answers a replay of the same request with its first answer
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -327,7 +328,7 @@ async def _read_job(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uu
             content, meta = load_file(file_id, company_id, user_id)
             try:
                 answers = (reading or {}).get(file_id)
-                first = _parse_structured(content, meta, column_map, answers)
+                first = await asyncio.to_thread(_parse_structured, content, meta, column_map, answers)
             except (TabularError, HTTPException) as exc:  # a file with no table or no lines in it
                 reason = refusal_text(exc.detail)
                 out["failed_steps"].append({"filename": filename, "pages": None, "reason": reason, "retry": False,
@@ -335,7 +336,7 @@ async def _read_job(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uu
                 continue
             cmap = column_map
             if first["needs_mapping"] and cmap is None and (saved := _saved_map(bank, first["headers"])):
-                first, cmap = _parse_structured(content, meta, saved, answers), saved
+                first, cmap = await asyncio.to_thread(_parse_structured, content, meta, saved, answers), saved
                 out["layout_saved"] = True
             out["needs_mapping"] = out["needs_mapping"] or first["needs_mapping"]
             out["column_map"], out["headers"] = cmap, first["headers"] or out["headers"]

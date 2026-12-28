@@ -18,6 +18,7 @@ columns default to "Import as attribute"; the user can also pick "Skip".
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import csv
@@ -155,8 +156,8 @@ async def stage_tabular_upload(
     encoding = str(form.get("encoding") or "") or None
     celerp_export = bool(form.get(CELERP_EXPORT_FIELD))
     notes: list[dict] = []
-    rows, header_row, err = read_tabular_source(
-        content, filename, sheet=sheet, header_row=header_row, known=known, celerp_export=celerp_export,
+    rows, header_row, err = await asyncio.to_thread(
+        read_tabular_source, content, filename, sheet=sheet, header_row=header_row, known=known, celerp_export=celerp_export,
         encoding=encoding, notes=notes,
     )
     try:
@@ -169,7 +170,7 @@ async def stage_tabular_upload(
             return rows, "", err
         cols = list(rows[0].keys()) if rows else []
         source = {"filename": filename, "sheet": sheet, "header_row": header_row}
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), {"source": source, **({"notes": notes} if notes else {})})
+        csv_ref = await stash_import_csv(token, await asyncio.to_thread(_rows_to_csv, rows, cols), {"source": source, **({"notes": notes} if notes else {})})
     except OSError:
         logger.exception("Could not stage an uploaded import file")
         return [], "", t("import.err_stage_unavailable")
@@ -1195,6 +1196,8 @@ def read_tabular_source(
     then carries what to choose from. Every message names the file, and only a
     CSV file is ever described as CSV.
 
+    Reading takes seconds for a large file, so an async caller runs this in a thread.
+
     Every cell reads exactly as written, except what ``notes`` receives a message about. A text
     whose letters could be read more than one way is read in ``encoding`` once chosen. Only a CSV file the user marks as a
     Celerp export (``celerp_export``) has the quote the export put before a
@@ -1238,8 +1241,8 @@ async def read_tabular_upload(form: Any, known: Any = ()) -> tuple[list[dict], s
     if err:
         return [], err
     sheet, header_row = _source_choice(form)
-    rows, _header_row, err = read_tabular_source(
-        content, filename, sheet=sheet, header_row=header_row, known=known,
+    rows, _header_row, err = await asyncio.to_thread(
+        read_tabular_source, content, filename, sheet=sheet, header_row=header_row, known=known,
         celerp_export=bool(form.get(CELERP_EXPORT_FIELD)),
     )
     return rows, err

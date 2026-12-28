@@ -2435,7 +2435,8 @@ def setup_routes(app):
 
         from celerp.importers import tabular
         try:
-            fieldnames, rows = tabular.read_table(await tabular.read_upload_bytes(upload), "items.csv")
+            content = await tabular.read_upload_bytes(upload)
+            fieldnames, rows = await asyncio.to_thread(tabular.read_table, content, "items.csv")
         except tabular.TabularError as exc:
             return _J({"error": t("doc.csv_decode_error") if exc.code == "encoding" else str(exc)}, status_code=400)
         if not fieldnames:
