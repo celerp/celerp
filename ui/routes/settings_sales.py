@@ -32,31 +32,19 @@ from ui.routes.settings import (
     _terms_conditions_tab,
 )
 from ui.routes.reports import _get_company
-from ui.routes.settings_general import _section_breadcrumb
+from ui.routes.settings_general import _section_breadcrumb, _settings_tabs
 
-# The list types are numbered here too. Transfers and audits may move to an Inventory settings
-# tab when the Lists menu is split by type (SAL-001). The old shared "list" counter is listed
-# only while a company has it: quotation and untyped Lists, and transfers until their own row
-# is saved, keep drawing from it.
+# The shared "list" counter is shown while the company still uses it.
 _SALES_DOC_TYPES = frozenset({"invoice", "proforma", "memo", "receipt", "credit_note",
-                              "quotation", "transfer", "audit", "writeoff", "shipping_doc", "list"})
+                              "quotation", "shipping_doc", "list"})
 
 
-def _sales_tabs(active: str, lang: str = "en") -> FT:
-    tabs: list[tuple[str, str]] = [
-        ("taxes", t("settings.tab_taxes", lang)),
-        ("terms-conditions", t("page.terms_conditions", lang)),
-        ("numbering", t("settings_sales.tab_numbering", lang)),
-        ("line-items", t("settings.tab_line_items", lang)),
-    ]
-    return Div(
-        *[
-            A(label, href=f"/settings/sales?tab={key}",
-              cls=f"tab {'tab--active' if key == active else ''}")
-            for key, label in tabs
-        ],
-        cls="settings-tabs",
-    )
+_SALES_TABS = {
+    "taxes": "settings.tab_taxes",
+    "terms-conditions": "page.terms_conditions",
+    "numbering": "settings_sales.tab_numbering",
+    "line-items": "settings.tab_line_items",
+}
 
 
 async def _numbering_content(token: str, doc_types: frozenset[str]) -> FT:
@@ -89,6 +77,7 @@ def _numbering_tab(sequences: list[dict]) -> FT:
             Tbody(*rows),
             cls="data-table",
         ),
+        cls="settings-card",
     )
 
 
@@ -102,7 +91,7 @@ _LINE_IDENT_OPTIONS: tuple[tuple[str, str], ...] = (
 )
 
 # One sample line for the preview rows (a lot barcode over a product-type SKU).
-_LINE_IDENT_SAMPLE = {"sku": "GEM-001", "barcode": "2130060000068"}
+_LINE_IDENT_SAMPLE = {"sku": "SKU-001", "barcode": "2130060000068"}
 
 
 def _line_items_tab(company: dict, lang: str = "en") -> FT:
@@ -317,9 +306,9 @@ def setup_routes(app):
             tab = "taxes"
 
         return await base_shell(
-            _section_breadcrumb(t("dashboard.sales", lang)),
+            _section_breadcrumb("dashboard.sales", request, tab),
             page_header(t("settings_sales.page_title", lang)),
-            _sales_tabs(tab, lang=lang),
+            _settings_tabs("sales", _SALES_TABS, tab, lang),
             content,
             title=page_title("page.settings"),
             nav_active="settings",
@@ -466,8 +455,6 @@ def setup_routes(app):
         except APIError as e:
             return Span(_refusal(e), cls="cell-error")
         return Span(t("msg.saved"))
-
-
 
 
 def _corrections_card(view: dict, refused: list[str], today: str) -> FT:

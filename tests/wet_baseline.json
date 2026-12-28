@@ -320,14 +320,6 @@
     },
     {
       "members": [
-        "ui/routes/settings_accounting.py::_accounting_settings_tabs",
-        "ui/routes/settings_contacts.py::_contacts_tabs"
-      ],
-      "keep": "ui/routes/settings_contacts.py::_contacts_tabs",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
         "ui/routes/settings_accounting.py::setup_routes.cash_flow_field_display",
         "ui/routes/settings_accounting.py::setup_routes.cash_flow_field_edit"
       ],
@@ -386,15 +378,6 @@
         "ui/routes/settings_import.py::setup_routes.import_terms_revalidate"
       ],
       "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_revalidate",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
-        "ui/routes/settings_inventory.py::_inventory_tabs",
-        "ui/routes/settings_purchasing.py::_purchasing_tabs",
-        "ui/routes/settings_sales.py::_sales_tabs"
-      ],
-      "keep": "ui/routes/settings_sales.py::_sales_tabs",
       "approval": "initial inventory"
     }
   ],

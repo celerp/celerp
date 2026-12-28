@@ -987,7 +987,7 @@ def setup_routes(app):
                 content = Div(await _manage_subscription(token, token_bound),
                               _value_prop_page(iid, lang=lang, catalog=catalog))
             return await base_shell(
-                _section_breadcrumb(t("settings_cloud.web_access", lang)),
+                _section_breadcrumb("settings_cloud.web_access", request, tab),
                 page_header(t("settings_cloud.web_access", lang)),
                 *notice_flash,
                 *([_cloud_tabs(tab, can_claim=True, lang=lang, connected=False)] if can_claim else []),
@@ -1050,7 +1050,7 @@ def setup_routes(app):
             tab = "status"
 
         return await base_shell(
-            _section_breadcrumb(t("settings_cloud.web_access", lang)),
+            _section_breadcrumb("settings_cloud.web_access", request, tab),
             page_header(t("settings_cloud.web_access", lang)),
             *notice_flash,
             _cloud_tabs(tab, has_team_features=has_team, can_claim=can_claim, lang=lang),

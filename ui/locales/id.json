@@ -2972,6 +2972,8 @@
   "settings.confirm_delete_term": "Hapus istilah '{name}'?",
   "settings.confirm_delete_tc": "Hapus Syarat & Ketentuan '{name}'?",
   "settings.confirm_delete_price_list": "Hapus daftar harga '{name}'?",
+  "settings.confirm_delete_category": "Hapus kategori “{name}”?",
+  "settings.tab_unavailable": "Tab itu tidak tersedia. Tab bawaan ditampilkan.",
   "settings.confirm_delete_location": "Hapus lokasi '{name}'? Item harus dilepaskan terlebih dahulu.",
   "import.step_upload": "Unggah",
   "import.step_map_columns": "Petakan kolom",

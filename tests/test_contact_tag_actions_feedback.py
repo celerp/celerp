@@ -83,3 +83,41 @@ async def test_a_rename_saves_the_renamed_tag(monkeypatch):
     response = await _calls(_endpoints(monkeypatch, read=_vocab, write=write))["rename"]()
     assert [t["name"] for t in written[0]] == ["Gold", "Wholesale"]
     assert "Gold" in to_xml(response)
+
+
+async def test_tag_save_and_cancel_only_refresh_the_table(monkeypatch):
+    from bs4 import BeautifulSoup
+
+    ends = _endpoints(monkeypatch, read=_vocab, write=None)
+    edit = ends["GET", "/settings/contacts/tags/{tag_name}/edit"]
+    row = BeautifulSoup(to_xml(await edit(Request(), "VIP")), "html.parser")
+    assert not row.tr.has_attr("hx-patch")
+    assert row.select_one('button[hx-patch="/settings/contacts/tags/VIP"][hx-include="closest tr"]')
+    assert row.select_one("input[type=color].input--narrow")
+    panel = BeautifulSoup(to_xml(routes._tags_tab(VOCAB)), "html.parser")
+    for button in [*row.select("button"), panel.select_one("[hx-delete]")]:
+        assert button["hx-target"] == button["hx-select"] == "#tags-table-container table"
+        assert button["hx-swap"] == "outerHTML"
+    empty = BeautifulSoup(to_xml(routes._tags_tab([])), "html.parser")
+    assert empty.select_one('td.empty-state[colspan="4"]')
+    assert empty.select_one('.settings-card form[hx-swap="outerHTML"] input[type=color].input--narrow')
+
+
+async def test_defaults_link_to_price_lists_and_preserve_saved_contact_values(monkeypatch):
+    from bs4 import BeautifulSoup
+    from unittest.mock import AsyncMock
+
+    ends = _endpoints(monkeypatch, read=_vocab, write=None)
+    save = ends["PATCH", "/settings/contacts/defaults"]
+    saved = AsyncMock()
+    monkeypatch.setattr(api_client, "patch_contact_defaults", saved)
+    monkeypatch.setattr(api_client, "get_contact_defaults", AsyncMock(return_value={"default_price_list": "Retail"}))
+    monkeypatch.setattr(api_client, "get_payment_terms", AsyncMock(return_value=[{"name": "Cash"}]))
+    response = await save(Request({"default_payment_terms": "Cash", "default_price_list": "Wholesale"}))
+    assert saved.await_args.args[1]["default_price_list"] == "Retail"
+    panel = BeautifulSoup(to_xml(response), "html.parser")
+    form = panel.select_one('#defaults-tab-container.settings-card form[hx-swap="outerHTML"]')
+    assert form.select_one('a[href="/settings/contacts?tab=price-lists#default-price-list-select"]')
+    assert not form.select_one("[name=default_price_list]")
+    assert form.select_one("option[selected]").text == "Cash"
+    assert form.select_one(".form-card .form-actions button.btn--primary")

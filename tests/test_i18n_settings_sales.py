@@ -19,7 +19,8 @@ from fasthtml.common import to_xml
 from ui import i18n
 from ui.i18n import doc_type_label
 from ui.routes.settings_sales import (
-    _sales_tabs,
+    _SALES_TABS,
+    _settings_tabs,
     _numbering_tab,
     _line_items_tab,
 )
@@ -64,7 +65,7 @@ def test_doc_type_label_unknown_falls_back_to_titlecase():
 
 
 def test_sales_tabs_translate():
-    html = to_xml(_sales_tabs("numbering", lang="xx"))
+    html = to_xml(_settings_tabs("sales", _SALES_TABS, "numbering", "xx"))
     assert "XX_NUMBERING" in html
 
 
@@ -72,6 +73,7 @@ def test_numbering_tab_translates_label_hint_and_chrome():
     seq = {"doc_type": "invoice", "prefix": "INV", "pattern": "{PREFIX}",
            "next": 1, "preview": "INV-0001"}
     html = to_xml(_numbering_tab([seq]))
+    assert 'class="settings-card"' in html
     assert "XX_INVOICE" in html      # module-dict doc-type label
     assert "XX_NUMHINT" in html      # hint text (literal {PREFIX} braces preserved)
     assert "XX_CLICKEDIT" in html    # click-to-edit chrome (title attribute)
@@ -79,5 +81,6 @@ def test_numbering_tab_translates_label_hint_and_chrome():
 
 def test_line_items_options_translate():
     html = to_xml(_line_items_tab({"line_item_identifier": "sku"}, lang="xx"))
+    assert "SKU-001" in html and "GEM-001" not in html
     assert "XX_SKU" in html          # reused field.sku display label
     assert "XX_BCSKU" in html        # minted barcode+sku display label

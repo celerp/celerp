@@ -2972,6 +2972,8 @@
   "settings.confirm_delete_term": "Excluir termo '{name}'?",
   "settings.confirm_delete_tc": "Excluir T&C '{name}'?",
   "settings.confirm_delete_price_list": "Excluir lista de preços '{name}'?",
+  "settings.confirm_delete_category": "Excluir a categoria “{name}”?",
+  "settings.tab_unavailable": "Essa aba não está disponível. A aba padrão foi aberta.",
   "settings.confirm_delete_location": "Excluir localização '{name}'? Os itens devem ser desatribuídos primeiro.",
   "import.step_upload": "Carregar",
   "import.step_map_columns": "Mapear colunas",

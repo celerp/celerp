@@ -2973,6 +2973,8 @@
   "settings.confirm_delete_term": "Eliminare il termine '{name}'?",
   "settings.confirm_delete_tc": "Eliminare i Termini e condizioni '{name}'?",
   "settings.confirm_delete_price_list": "Eliminare il listino prezzi '{name}'?",
+  "settings.confirm_delete_category": "Eliminare la categoria «{name}»?",
+  "settings.tab_unavailable": "Questa scheda non è disponibile. È stata aperta la scheda predefinita.",
   "settings.confirm_delete_location": "Eliminare la sede '{name}'? È necessario prima rimuovere l’assegnazione agli articoli.",
   "import.step_upload": "Carica",
   "import.step_map_columns": "Associa le colonne",

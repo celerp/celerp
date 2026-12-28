@@ -2972,6 +2972,8 @@
   "settings.confirm_delete_term": "用語「{name}」を削除しますか？",
   "settings.confirm_delete_tc": "利用規約「{name}」を削除しますか？",
   "settings.confirm_delete_price_list": "価格表「{name}」を削除しますか？",
+  "settings.confirm_delete_category": "カテゴリー「{name}」を削除しますか？",
+  "settings.tab_unavailable": "指定されたタブは利用できないため、既定のタブを表示しています。",
   "settings.confirm_delete_location": "ロケーション「{name}」を削除しますか？ まず、アイテムの割り当てを解除する必要があります。",
   "import.step_upload": "アップロード",
   "import.step_map_columns": "列の対応付け",

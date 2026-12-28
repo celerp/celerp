@@ -30,7 +30,7 @@ from test_helpers import company_auth, mark_running
 TYPES = ('debit_note', 'production_order', 'subscription_invoice', 'subscription_po')
 NOW = datetime(2026, 11, 7, 3, tzinfo=timezone.utc)
 PAGES = ('/settings/sales?tab=numbering', '/settings/purchasing?tab=numbering',
-         '/settings/manufacturing', '/subscriptions?tab=numbering')
+         '/settings/manufacturing', '/subscriptions?tab=numbering', '/settings/inventory?tab=numbering')
 
 
 @pytest.fixture(autouse=True)
@@ -107,16 +107,17 @@ async def test_each_missing_type_listed_exactly_once(ui):
     assert all(n == 1 for n in counts.values()), counts
 
 
-async def test_existing_tabs_unchanged_except_debit_note(ui):
+async def test_sales_purchasing_and_inventory_counters(ui):
     from ui.routes.settings_sales import _SALES_DOC_TYPES
     from ui.routes.settings_purchasing import _PURCHASING_DOC_TYPES
     assert _SALES_DOC_TYPES == {'invoice', 'proforma', 'memo', 'receipt', 'credit_note', 'list',
-                               'quotation', 'transfer', 'audit', 'writeoff', 'shipping_doc'}
+                               'quotation', 'shipping_doc'}
     assert _PURCHASING_DOC_TYPES == {'purchase_order', 'bill', 'consignment_in', 'debit_note'}
     sales, purchases = [await ui.get(p) for p in PAGES[:2]]
     # No receipt counter in the registry; the shared List counter has a row only while a company has it.
     assert set(_rows(sales.text)) == _SALES_DOC_TYPES - {'receipt', 'list'}
     assert set(_rows(purchases.text)) == _PURCHASING_DOC_TYPES
+    assert set(_rows((await ui.get(PAGES[4])).text)) == {'transfer', 'audit', 'writeoff'}
 
 
 async def test_manufacturing_off_hides_production_numbering(ui, client, session, auth):

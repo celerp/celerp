@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from ui.components.icons import icon
 from fasthtml.common import *
 from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
@@ -43,8 +42,11 @@ from ui.routes.settings import (
     _load_cat_schema_sorted,
     _refusal,
 )
-from ui.routes.settings_general import _section_breadcrumb
+from ui.routes.settings_general import _section_breadcrumb, _settings_tabs
 from ui.routes.settings_cloud import _relay_has_paid_access
+from ui.routes.settings_sales import _numbering_content
+
+_INVENTORY_DOC_TYPES = frozenset({"transfer", "audit", "writeoff"})
 
 
 def _tag_label(tag: str) -> str:
@@ -54,25 +56,15 @@ def _tag_label(tag: str) -> str:
     return t(key) if key else tag
 
 
-def _inventory_tabs(active: str, lang: str = "en") -> FT:
-    tabs: list[tuple[str, str]] = [
-        ("locations", t("settings.tab_locations", lang)),
-        ("categories", t("settings.tab_categories", lang)),
-        ("units", t("page.units", lang)),
-        ("reorder", t("settings_inventory.tab_reorder", lang)),
-        ("bulk-attach", t("settings.tab_bulk_attach", lang)),
-        ("import-history", t("settings.tab_import_history", lang)),
-    ]
-    return Div(
-        *[
-            A(label, href=f"/settings/inventory?tab={key}",
-              cls=f"tab {'tab--active' if key == active else ''}")
-            for key, label in tabs
-        ],
-        cls="settings-tabs",
-    )
-
-
+_INVENTORY_TABS = {
+    "locations": "settings.tab_locations",
+    "categories": "settings.tab_categories",
+    "units": "page.units",
+    "numbering": "settings_sales.tab_numbering",
+    "reorder": "settings_inventory.tab_reorder",
+    "bulk-attach": "settings.tab_bulk_attach",
+    "import-history": "settings.tab_import_history",
+}
 
 
 def _unit_display_cell(unit_name: str, field: str, value) -> FT:
@@ -94,7 +86,7 @@ def _unit_type_select(name_attr: str, selected: str = "quantity") -> FT:
         Option(t("enum.unit_type.pieces"), value="pieces", selected=(selected == "pieces")),
         Option(t("enum.unit_type.quantity"), value="quantity", selected=(selected == "quantity")),
         name=name_attr,
-        cls="input-sm",
+        cls="form-input form-input--sm",
     )
 
 
@@ -111,7 +103,7 @@ def _units_tab(units: list[dict], from_import: str = "") -> FT:
             _unit_display_cell(uname, "unit_type", utype),
             Td(
                 Button(
-                    icon("x"),
+                    t("btn.delete"),
                     cls="btn btn--danger btn--xs",
                     type="button",
                     hx_delete=f"/settings/units/{uname}",
@@ -129,11 +121,11 @@ def _units_tab(units: list[dict], from_import: str = "") -> FT:
     unit_type = _unit_type_select("unit_type")
     unit_type.attrs["form"] = "units-add"
     add_row = Tr(
-        Td(Input(name="name", placeholder=t("settings_inventory.unit_name_placeholder"), required=True, cls="input-sm",
+        Td(Input(name="name", placeholder=t("settings_inventory.unit_name_placeholder"), required=True, cls="form-input form-input--sm",
                  pattern="[a-z0-9_]+", title=t("settings_inventory.unit_name_pattern_title"), form="units-add"),
            cls="cell"),
         Td(Span(t("settings_inventory.unit_label_auto"), cls="settings-auto-unit"), cls="cell"),
-        Td(Input(name="decimals", type="number", min="0", max="6", value="0", cls="input-sm", form="units-add"),
+        Td(Input(name="decimals", type="number", min="0", max="6", value="0", cls="form-input form-input--sm", form="units-add"),
            cls="cell"),
         Td(unit_type, cls="cell"),
         Td(Button(t("btn._add"), type="submit", cls="btn btn--primary btn--xs", form="units-add"), cls="cell"),
@@ -155,7 +147,7 @@ def _units_tab(units: list[dict], from_import: str = "") -> FT:
         H3(t("page.units"), cls="settings-section-title"),
         P(t("inv.configure_measurement_units_available_for_inventor"), cls="settings-hint"),
         Table(
-            Thead(Tr(Th(t("th.name")), Th(t("th.label")), Th(t("th.decimals")), Th(t("th.type")), Th(""))),
+            Thead(Tr(Th(t("th.name")), Th(t("th.label")), Th(t("th.decimals")), Th(t("th.type")), Th(t("th.actions")))),
             Tbody(*rows),
             Tfoot(add_row),
             cls="data-table",
@@ -211,10 +203,10 @@ def _reorder_tab(company: dict, saved: bool = False, upsell: bool = False) -> FT
                 ),
                 cls="form-group",
             ),
+            P(t("settings_inventory.reorder_point_hint"), cls="settings-hint"),
             Div(Button(t("btn.save"), type="submit", cls="btn btn--primary"), cls="form-actions"),
             method="post", action="/settings/inventory/reorder", cls="settings-card",
         ),
-        P(t("settings_inventory.reorder_point_hint"), cls="settings-hint"),
         digest_upsell_modal() if upsell else "",
     )
 
@@ -264,7 +256,7 @@ def _categories_tab(
                 _cat_schema_display_cell(cat, idx, "show_in_table", f),
                 _cat_schema_display_cell(cat, idx, "options", f),
                 Td(
-                    Button(icon("x"), cls="btn btn--danger btn--xs",
+                    Button(t("btn.delete"), cls="btn btn--danger btn--xs",
                            hx_delete=f"/settings/cat-schema/{enc}/{idx}",
                            hx_confirm=t("settings_inventory.delete_field_confirm", name=f.get('key', idx)),
                            hx_target="#cat-fields-result", hx_swap="innerHTML"),
@@ -275,10 +267,10 @@ def _categories_tab(
 
         add_row = Tr(
             Td(
-                Button(t("btn.add_field"), cls="btn btn--secondary btn--xs",
+                Button(t("btn.add_field"), cls="btn btn--primary btn--xs",
                        hx_post=f"/settings/cat-schema/{enc}/add",
                        hx_target="#cat-fields-result", hx_swap="innerHTML"),
-                colspan="9", cls="p-sm",
+                colspan="8", cls="cell",
             ),
         )
 
@@ -295,8 +287,9 @@ def _categories_tab(
             Table(
                 Thead(Tr(Th("#"), Th(t("th.label")), Th(t("th.doc_type")),
                          Th(t("th.required")), Th(t("th.editable")), Th(t("th.show_in_table")),
-                         Th(t("th.options")), Th(""))),
-                Tbody(*[_cat_row(i, f) for i, f in enumerate(sorted_fields)], add_row),
+                         Th(t("th.options")), Th(t("th.actions")))),
+                Tbody(*[_cat_row(i, f) for i, f in enumerate(sorted_fields)]),
+                Tfoot(add_row),
                 cls="data-table sticky-head",
             ),
             # A saved change reloads this page (HX-Redirect); a refused one shows why here.
@@ -312,7 +305,7 @@ def _categories_tab(
         Input(type="text", name="new_category_name",
               placeholder=t("settings.new_category_name"),
               cls="form-input form-input--sm cat-add-input"),
-        Button(t("settings.add_category"), type="submit", cls="btn btn--secondary btn--sm"),
+        Button(t("settings.add_category"), type="submit", cls="btn btn--primary btn--xs"),
         # A new category reloads this page (HX-Redirect); a refused one says why here, the list kept.
         Div(id="cat-add-result", cls="cat-add-result"),
         hx_post="/settings/categories",
@@ -327,8 +320,9 @@ def _categories_tab(
         ]
         add_row = Tr(Td(add_form, colspan="3", cls="cell"))
         your_cats_body = Table(
-            Thead(Tr(Th(t("th.category")), Th(t("page.fields"), cls="th--center your-cats-fields"), Th("", cls="th--action your-cats-action"))),
-            Tbody(*applied_rows, add_row),
+            Thead(Tr(Th(t("th.category")), Th(t("page.fields"), cls="th--center your-cats-fields"), Th(t("th.actions"), cls="th--action your-cats-action"))),
+            Tbody(*applied_rows),
+            Tfoot(add_row),
             cls="data-table your-cats-table",
         )
     else:
@@ -408,7 +402,7 @@ def _categories_tab(
                         cls="vert-group-heading",
                     ),
                     Table(
-                        Thead(Tr(Th(t("th.category")), Th("", cls="th--action"))),
+                        Thead(Tr(Th(t("th.category")), Th(t("th.actions"), cls="th--action"))),
                         Tbody(*rows),
                         cls="data-table vert-cat-table",
                     ),
@@ -467,7 +461,7 @@ def setup_routes(app):
             if cat:
                 dest += f"&cat={cat}"
             return RedirectResponse(dest, status_code=302)
-        if tab not in {"categories", "units", "reorder", "bulk-attach", "import-history"}:
+        if tab not in {"categories", "units", "numbering", "reorder", "bulk-attach", "import-history"}:
             tab = "locations"
 
         try:
@@ -515,6 +509,8 @@ def setup_routes(app):
                                       books)
         elif tab == "units":
             content = _units_tab(units, from_import=from_import)
+        elif tab == "numbering":
+            content = await _numbering_content(token, _INVENTORY_DOC_TYPES)
         elif tab == "reorder":
             content = _reorder_tab(
                 company,
@@ -529,9 +525,9 @@ def setup_routes(app):
             content = _locations_tab(locations, company.get("settings") or {}, lang=lang)
 
         return await base_shell(
-            _section_breadcrumb(t("nav.inventory", lang)),
+            _section_breadcrumb("nav.inventory", request, tab),
             page_header(t("settings_inventory.page_header", lang)),
-            _inventory_tabs(tab, lang=lang),
+            _settings_tabs("inventory", _INVENTORY_TABS, tab, lang),
             content,
             title=page_title("page.settings"),
             nav_active="settings-inventory",
@@ -632,7 +628,7 @@ def setup_routes(app):
         if field == "decimals":
             inp = Input(
                 name="value", type="number", min="0", max="6",
-                value=str(value), cls="input-sm",
+                value=str(value), cls="form-input form-input--sm",
                 hx_patch=f"/settings/units/{name}/{field}",
                 hx_target="closest td", hx_swap="outerHTML", hx_include="this",
                 hx_trigger="blur, keydown[key=='Enter']",
@@ -649,7 +645,7 @@ def setup_routes(app):
             inp = sel
         else:
             inp = Input(
-                name="value", type="text", value=str(value), cls="input-sm",
+                name="value", type="text", value=str(value), cls="form-input form-input--sm",
                 hx_patch=f"/settings/units/{name}/{field}",
                 hx_target="closest td", hx_swap="outerHTML", hx_include="this",
                 hx_trigger="blur, keydown[key=='Enter']",

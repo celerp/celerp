@@ -2972,6 +2972,8 @@
   "settings.confirm_delete_term": "¿Eliminar el término «{name}»?",
   "settings.confirm_delete_tc": "¿Eliminar los términos y condiciones «{name}»?",
   "settings.confirm_delete_price_list": "¿Eliminar la lista de precios «{name}»?",
+  "settings.confirm_delete_category": "¿Eliminar la categoría «{name}»?",
+  "settings.tab_unavailable": "Esa pestaña no está disponible. Se muestra la pestaña predeterminada.",
   "settings.confirm_delete_location": "¿Eliminar la ubicación «{name}»? Primero hay que desasignar los artículos.",
   "import.step_upload": "Cargar",
   "import.step_map_columns": "Asignar columnas",

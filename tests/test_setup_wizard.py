@@ -797,8 +797,8 @@ class TestSettingsSectionTabs:
         assert active_pos != -1 and abs(active_pos - users_pos) < 120
 
     def test_inventory_tabs_present(self):
-        from ui.routes.settings_inventory import _inventory_tabs
-        html = self._xml(_inventory_tabs("locations"))
+        from ui.routes.settings_inventory import _INVENTORY_TABS, _settings_tabs
+        html = self._xml(_settings_tabs("inventory", _INVENTORY_TABS, "locations"))
         for tab in ("locations", "categories", "units", "reorder", "bulk-attach", "import-history"):
             assert f"tab={tab}" in html
 

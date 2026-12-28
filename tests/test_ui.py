@@ -16012,11 +16012,12 @@ class TestProformaNumbering:
         from ui.routes.settings_sales import _SALES_DOC_TYPES
         assert "proforma" in _SALES_DOC_TYPES
 
-    def test_every_list_type_is_numbered_in_sales_settings_with_the_old_counter_while_it_is_kept(self):
-        """SAL-007: the five list types have a Numbering row, and so does the shared List counter,
-        which the API lists only while a company has it."""
+    def test_stock_and_sales_list_counters_have_separate_tabs(self):
         from ui.routes.settings_sales import _SALES_DOC_TYPES
-        assert {"quotation", "transfer", "audit", "writeoff", "shipping_doc", "list"} <= _SALES_DOC_TYPES
+        from ui.routes.settings_inventory import _INVENTORY_DOC_TYPES
+        assert {"quotation", "shipping_doc", "list"} <= _SALES_DOC_TYPES
+        assert _INVENTORY_DOC_TYPES == {"transfer", "audit", "writeoff"}
+        assert _INVENTORY_DOC_TYPES.isdisjoint(_SALES_DOC_TYPES)
 
     def test_list_type_numbering_rows_are_labelled_in_the_users_language(self):
         from ui.i18n import doc_type_label

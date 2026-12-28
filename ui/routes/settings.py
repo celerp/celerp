@@ -10,7 +10,7 @@ import zoneinfo as _zi
 from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from fasthtml.common import *
 from starlette.requests import Request
@@ -162,7 +162,8 @@ def _category_row(key: str, display_name: str, field_count: int) -> FT:
             A(t("settings.edit"),
               href=_cat_fields_url(key),
               cls="btn btn--secondary btn--xs"),
-            Button("x", cls="btn btn--danger btn--xs",
+            Button(t("btn.delete"), cls="btn btn--danger btn--xs",
+                   hx_confirm=t("settings.confirm_delete_category", name=display_name),
                    hx_delete=f"/settings/categories/{_q(key, safe='')}",
                    hx_target="closest tr",
                    hx_swap="outerHTML"),
@@ -988,8 +989,8 @@ def setup_routes(app):
             return RedirectResponse("/settings/cloud", status_code=302)
         if tab == "ai":
             return RedirectResponse("/ai", status_code=302)
-        if tab in {"company", "users", "modules", "backup"}:
-            return RedirectResponse(f"/settings/general?tab={tab}", status_code=302)
+        if tab:
+            return RedirectResponse("/settings/general?" + urlencode({"tab": tab}), status_code=302)
         return RedirectResponse("/settings/general", status_code=302)
 
     # ── Preference endpoints ─────────────────────────────────────────
@@ -2651,24 +2652,7 @@ def setup_routes(app):
         try:
             await api.delete_category(token, category_key)
         except APIError as e:
-            # The in-use refusal is a dict carrying its count; its text is already worded.
-            msg = e.detail["detail"] if isinstance(e.detail, dict) else str(e.detail)
-            return Tr(
-                Td(await _category_name(token, category_key), cls="cell"),
-                Td(
-                    A(t("settings.edit"), href=f"/settings/inventory?tab=category-library&cat={category_key}", cls="auth-link"),
-                    cls="cell",
-                ),
-                Td(
-                    Button(icon("x"), cls="btn btn--danger btn--xs",
-                           hx_delete=f"/settings/categories/{category_key}",
-                           hx_target="closest tr",
-                           hx_swap="outerHTML"),
-                    Span(msg, cls="error-inline"),
-                    cls="cell",
-                ),
-                cls="data-row",
-            )
+            return _action_error(_refusal_message(e))
         return Response("", status_code=200)
 
     @app.get("/settings/categories/{category_key}/edit")
@@ -4342,15 +4326,15 @@ def _locations_tab(locations: list[dict], settings: dict, lang: str = "en") -> F
 
     return Div(
         Div(
-            Button(t("btn.new_location"), cls="btn btn--primary",
-                   hx_post="/settings/locations/new", hx_swap="none"),
             A(import_icon(), t("settings.import_locations_csv"), href="/settings/import/locations", cls="btn btn--secondary ml-sm"),
             cls="page-actions mb-md",
         ),
         Table(
             Thead(Tr(Th(t("th.name")), Th(t("th.doc_type")), Th(t("th.address")), Th(t("label.country")),
-                     Th(t("label.subdivision")), Th(t("th.default")), Th(""))),
+                     Th(t("label.subdivision")), Th(t("th.default")), Th(t("th.actions")))),
             Tbody(*[_row(l) for l in locations]) if locations else Tbody(Tr(Td(t("settings.no_locations_yet"), colspan="7", cls="empty-state-msg"))),
+            Tfoot(Tr(Td(Button(t("btn.new_location"), cls="btn btn--primary btn--xs",
+                               hx_post="/settings/locations/new", hx_swap="none"), colspan="7", cls="cell"))),
             cls="data-table sticky-head",
         ),
         P(t("settings.location_country_hint"), cls="form-hint mt-sm"),
@@ -4942,7 +4926,7 @@ def _import_history_tab(batches: list[dict]) -> FT:
             cls="settings-hint",
         ),
         Table(
-            Thead(Tr(Th(t("th.doc_type")), Th(t("th.filename")), Th(t("th.rows")), Th(t("th.imported_at_utc")), Th(t("th.status")), Th(""))),
+            Thead(Tr(Th(t("th.doc_type")), Th(t("th.filename")), Th(t("th.rows")), Th(t("th.imported_at_utc")), Th(t("th.status")), Th(t("th.actions")))),
             Tbody(*[_row(b) for b in batches]) if batches else Tbody(
                 Tr(Td(t("settings.no_imports_yet"), colspan="6", cls="empty-state-msg"))
             ),
@@ -4991,15 +4975,15 @@ def _bulk_attach_tab() -> FT:
         ),
         Form(
             Div(
-                Label(t("label.zip_archive"), cls="field-label"),
+                Label(t("label.zip_archive"), fr="bulk-zip", cls="form-label"),
                 Input(
-                    type="file",
+                    type="file", id="bulk-zip",
                     name="file",
                     accept=".zip,application/zip",
                     required=True,
-                    cls="field-input",
+                    cls="form-input",
                 ),
-                cls="field-group",
+                cls="form-group",
             ),
             Div(
                 Label(

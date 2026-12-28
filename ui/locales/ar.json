@@ -2972,6 +2972,8 @@
   "settings.confirm_delete_term": "هل تريد حذف المصطلح «{name}»؟",
   "settings.confirm_delete_tc": "هل تريد حذف الشروط والأحكام «{name}»؟",
   "settings.confirm_delete_price_list": "هل تريد حذف قائمة الأسعار «{name}»؟",
+  "settings.confirm_delete_category": "هل تريد حذف الفئة «{name}»؟",
+  "settings.tab_unavailable": "علامة التبويب هذه غير متاحة. تم فتح علامة التبويب الافتراضية.",
   "settings.confirm_delete_location": "هل تريد حذف الموقع '{name}'؟ يجب إلغاء تخصيص العناصر أولاً.",
   "import.step_upload": "تحميل",
   "import.step_map_columns": "تعيين الأعمدة",

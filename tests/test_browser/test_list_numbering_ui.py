@@ -63,7 +63,7 @@ def test_a_draft_list_changed_to_another_type_takes_that_types_number(page: Page
 
 def test_a_refused_numbering_format_stays_in_its_row_and_can_be_changed(page: Page, ui_server, fresh_company):
     _seed_demo_items(fresh_company)
-    page.goto(f"{ui_server}/settings/sales?tab=numbering")
+    page.goto(f"{ui_server}/settings/inventory?tab=numbering")
     wait_for_topbar(page)
     row = page.locator("tr", has=page.locator('[hx-post="/settings/numbering/audit/reset"]'))
     row.locator('[hx-get="/settings/numbering/audit/prefix/edit"]').click()
@@ -84,7 +84,8 @@ def test_a_refused_numbering_format_stays_in_its_row_and_can_be_changed(page: Pa
 
 
 def _numbering_row(page: Page, ui_server: str, doc_type: str):
-    page.goto(f"{ui_server}/settings/sales?tab=numbering")
+    section = "inventory" if doc_type == "audit" else "sales"
+    page.goto(f"{ui_server}/settings/{section}?tab=numbering")
     wait_for_topbar(page)
     return page.locator("tr", has=page.locator(f'[hx-post="/settings/numbering/{doc_type}/reset"]'))
 

@@ -21,7 +21,7 @@ from ui import i18n
 from ui.components.currency import currency_combobox_td
 from ui.components.shell import page_header, page_title
 from ui.routes.settings_general import _section_breadcrumb
-from ui.routes.settings_purchasing import _purchasing_tabs
+from ui.routes.settings_purchasing import _PURCHASING_TABS, _settings_tabs
 
 # Sentinel catalog: one unmistakable value per key this area renders.
 _XX = {
@@ -50,8 +50,8 @@ def _xx_lang():
 
 def test_purchasing_tabs_translate():
     # Module-level list-of-tuples pattern (R1): the tab labels resolve
-    # through t() at render, inside _purchasing_tabs().
-    html = to_xml(_purchasing_tabs("taxes", lang="xx"))
+    # through t() at render, inside _settings_tabs().
+    html = to_xml(_settings_tabs("purchasing", _PURCHASING_TABS, "taxes", "xx"))
     assert "XX_TERMS_CONDITIONS" in html
     assert "XX_NUMBERING" in html
 

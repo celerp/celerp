@@ -40,32 +40,39 @@ from ui.routes.settings import (
 from ui.components.encode import html_response
 
 
+def _settings_tabs(section: str, tabs: dict[str, str], active: str, lang: str | None = None,
+                   *more: FT | None) -> FT:
+    """The tab strip of one settings page: each tab's key and the text it shows, then any
+    links to other pages."""
+    return Div(
+        *[A(t(label, lang), href=f"/settings/{section}?tab={key}",
+            cls=f"tab {'tab--active' if key == active else ''}")
+          for key, label in tabs.items()],
+        *more, cls="settings-tabs")
+
+
+_ADMIN_TABS = {
+    "company": "settings.tab_company",
+    "users": "settings.tab_users",
+    "backup": "settings.tab_backup",
+}
+
+
 def _general_tabs(active: str, lang: str = "en", is_admin: bool = True, is_owner: bool = False) -> FT:
-    tabs: list[tuple[str, str]] = []
-    if is_admin:
-        tabs += [
-            ("company", t("settings.tab_company", lang)),
-            ("users", t("settings.tab_users", lang)),
-            ("backup", t("settings.tab_backup", lang)),
-        ]
-    tabs.append(("password", t("settings.change_password", lang)))
-    links = [
-        A(label, href=f"/settings/general?tab={key}", cls=f"tab {'tab--active' if key == active else ''}")
-        for key, label in tabs
-    ]
-    if is_owner:
-        # Only the owner edits what the menu offers, as only the owner edits role permissions.
-        links.append(A(t("settings_menu.title", lang), href="/settings/menu",
-                       cls=f"tab {'tab--active' if active == 'menu' else ''}"))
-    return Div(*links, cls="settings-tabs")
+    tabs = {**(_ADMIN_TABS if is_admin else {}), "password": "settings.change_password"}
+    # Only the owner edits what the menu offers, as only the owner edits role permissions.
+    menu = A(t("settings_menu.title", lang), href="/settings/menu",
+             cls=f"tab {'tab--active' if active == 'menu' else ''}") if is_owner else None
+    return _settings_tabs("general", tabs, active, lang, menu)
 
 
-
-def _section_breadcrumb(section_key: str) -> FT:
+def _section_breadcrumb(section_key: str = "", request: Request | None = None, tab: str = "") -> FT:
     return Div(
         A(t("nav.settings"), href="/settings/general", cls="breadcrumb-link"),
-        Span(" / ", cls="breadcrumb-sep"),
-        Span(t(section_key), cls="breadcrumb-current"),
+        Span(" / ", cls="breadcrumb-sep") if section_key else None,
+        Span(t(section_key), cls="breadcrumb-current") if section_key else None,
+        P(t("settings.tab_unavailable"), cls="flash flash--warning", role="status")
+        if request is not None and request.query_params.get("tab", tab) != tab else None,
         cls="settings-breadcrumb",
     )
 
@@ -166,11 +173,11 @@ def setup_routes(app):
                 tab = "company"
 
         return await base_shell(
-            _section_breadcrumb("settings_general.breadcrumb_general"),
-            page_header(t("page.settings", lang)),
+            _section_breadcrumb(request=request, tab=tab),
+            page_header(t("nav.settings", lang)),
             _general_tabs(tab, lang=lang, is_admin=is_admin, is_owner=is_owner),
             content,
-            title=page_title("page.settings"),
+            title=page_title("nav.settings"),
             nav_active="settings",
             lang=lang,
             extra_head=_phone_head_items(),

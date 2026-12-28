@@ -18,7 +18,8 @@ from fasthtml.common import to_xml
 from ui import i18n
 from ui.components.shell import page_title
 from ui.routes.settings_accounting import (
-    _accounting_settings_tabs,
+    _ACCOUNTING_TABS,
+    _settings_tabs,
     _bank_account_row,
     _chart_table,
     _rules_tab,
@@ -140,7 +141,7 @@ def test_account_form_translates_type_and_status_options():
 
 
 def test_tabs_and_click_to_edit_translate():
-    tabs_html = to_xml(_accounting_settings_tabs("chart"))
+    tabs_html = to_xml(_settings_tabs("accounting", _ACCOUNTING_TABS, "chart"))
     assert "XX_TABBANK" in tabs_html
     assert "XX_COA" in tabs_html
     cell_html = to_xml(_cash_flow_display_cell("1000", "operating"))

@@ -659,7 +659,8 @@ def test_the_add_asset_form_keeps_what_was_typed_and_shows_its_refusal_in_view(p
     expect(page.locator("input[name=cost]")).to_have_value("900")
     expect(picker.locator(".combobox-input")).to_have_value("Vehicles")
     expect(picker.locator("input[name=class_id]")).to_have_value(_classes(c)["Vehicles"]["id"])
-    assert "900" not in page.url and "van" not in page.url
+    address = page.url.split("/", 3)[3]  # the server's port may hold the same digits
+    assert "900" not in address and "van" not in address
     # The kept picker still works.
     picker.locator(".combobox-input").fill("Comp")
     picker.locator(".combobox-option:visible", has_text="Computer").first.click()
