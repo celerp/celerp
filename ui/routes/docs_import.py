@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import csv
 import io
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from datetime import date
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
@@ -36,7 +36,7 @@ from ui.routes.csv_import import (
     translated_labels,
 )
 from ui.i18n import get_lang, refusal_text, t
-from celerp.services.auto_je import IMPORTED_ISSUE_STATUSES
+from celerp.services.auto_je import IMPORTED_ISSUE_STATUSES, SUPPLIER_NUMBERED
 from ui.components.encode import safe_url
 from ui.components.funds import fund_options
 
@@ -67,18 +67,28 @@ def _group_documents(rows: list[dict], currency: str | None) -> tuple[OrderedDic
     """The documents in the spreadsheet, keyed by (doc_type, doc_number): one row per line
     item, the document's own fields taken from its first row; and, by the same key, the notes
     on each document whose total or quantities were filled in or do not agree
-    (_settle_quantities, _settle_total)."""
+    (_settle_quantities, _settle_total). Rows with one number and different contacts are
+    different documents: the first has the plain key, each later one its contact after the
+    number. A row without a contact belongs to the document above it with its number."""
     doc_map: OrderedDict = OrderedDict()
+    contacts: dict[tuple, dict[str, tuple]] = {}  # each number's keys, by contact
+    above: dict[tuple, tuple] = {}
     for r in rows:
         doc_type = str(r.get("doc_type", "")).strip().lower()
         doc_number = str(r.get("doc_number", "")).strip()
         if not doc_type or not doc_number:
             continue
-        key = (doc_type, doc_number)
+        numbered = key = (doc_type, doc_number)
+        named = contacts.setdefault(numbered, {})
+        if contact := _contact_key(r.get("contact_name")):
+            key = named.setdefault(contact, (doc_type, f"{doc_number}:{contact}") if named else numbered)
+        else:
+            key = above.get(numbered, numbered)
+        above[numbered] = key
         try:
             _group_row(doc_map, key, r)
         except APIError as e:
-            _refuse_figure(doc_map, key, e)
+            _refuse_figure(doc_map, key, doc_number, e)
     notes: dict = {}
     for key, doc in doc_map.items():
         try:
@@ -86,13 +96,24 @@ def _group_documents(rows: list[dict], currency: str | None) -> tuple[OrderedDic
                     said := [n for n in (_settle_quantities(doc), _settle_total(doc, currency)) if n]):
                 notes[key] = said
         except APIError as e:
-            _refuse_figure(doc_map, key, e)
+            _refuse_figure(doc_map, key, doc["doc_number"], e)
+    for (doc_type, doc_number), named in contacts.items():
+        if len(named) > 1 and doc_type in SUPPLIER_NUMBERED:
+            said = t("docs_import.number_shared", number=doc_number, n=len(named),
+                     contacts=", ".join(str(doc_map[key].get("contact_name") or EMPTY) for key in named.values()))
+            for key in named.values():
+                notes.setdefault(key, []).append(said)
     return doc_map, notes
 
 
-def _refuse_figure(doc_map: OrderedDict, key: tuple, e: APIError) -> None:
+def _contact_key(name) -> str:
+    """A contact's name as documents with one number are told apart by it."""
+    return " ".join(str(name or "").split()).lower()
+
+
+def _refuse_figure(doc_map: OrderedDict, key: tuple, doc_number: str, e: APIError) -> None:
     """Refuse the document a figure the books cannot keep belongs to, naming the figure."""
-    doc_type, doc_number = key
+    doc_type = key[0]
     doc_map.setdefault(key, {"doc_type": doc_type, "doc_number": doc_number, "line_items": []})
     doc_map[key]["refusal"] = t("import.record_refused", entity_id=doc_number, refusal=api.error_message(e))
 
@@ -139,7 +160,9 @@ def _settle_total(doc: dict, currency: str | None) -> str | None:
 
 
 def _document_notes(notes: list[str]) -> FT | str:
-    """What the review or the result flags on the documents, each note saying what was done."""
+    """What the review or the result flags on the documents, each note saying what was done.
+    A note on several documents is shown once."""
+    notes = list(dict.fromkeys(notes))
     return Div(Details(Summary(t("docs_import.documents_to_check", n=len(notes))), *(P(n) for n in notes), open=True),
                cls="flash flash--info mt-sm") if notes else ""
 
@@ -152,11 +175,10 @@ _LINE_FIGURES = {"weight": "line_weight_ct", "quantity": "line_qty", "unit_price
 
 def _group_row(doc_map: OrderedDict, key: tuple, r: dict) -> None:
     """Add one spreadsheet row to its document in ``doc_map``."""
-    doc_type, doc_number = key
     if key not in doc_map:
         doc_map[key] = {
-            "doc_type": doc_type,
-            "doc_number": doc_number,
+            "doc_type": key[0],
+            "doc_number": str(r["doc_number"]).strip(),
             "issue_date": str(r.get("date", "")).strip() or None,
             "due_date": str(r.get("due_date", "")).strip() or None,
             "contact_name": str(r.get("contact_name", "")).strip() or None,
@@ -167,6 +189,8 @@ def _group_row(doc_map: OrderedDict, key: tuple, r: dict) -> None:
         outstanding = cell_number(r, "amount_outstanding")
         if outstanding is not None:
             doc_map[key]["amount_outstanding"] = outstanding
+    elif not doc_map[key].get("contact_name"):
+        doc_map[key]["contact_name"] = str(r.get("contact_name", "")).strip() or None
     names = {field: text for field, col in _LINE_NAMES.items() if (text := str(r.get(col) or "").strip())}
     figures = {field: value for field, col in _LINE_FIGURES.items() if (value := cell_number(r, col)) is not None}
     if names or any(figures.values()):  # a line of zeros alone, with nothing named, says nothing
@@ -230,7 +254,9 @@ def _status_refusal(data: dict, treatment: str) -> str | None:
 
 
 # The form field carrying a document's treatment, and the treatments the import accepts.
-_TREATMENT_FIELD = "treatment:{doc_type}:{doc_number}"
+# ``ref`` is the document's place in _group_documents: its number, with its contact when the
+# file has the number for more than one.
+_TREATMENT_FIELD = "treatment:{doc_type}:{ref}"
 _TREATMENTS = (("opening_balances", "docs_import.treatment_opening"),
                ("record_now", "docs_import.treatment_record_now"))
 
@@ -306,15 +332,15 @@ def _treatment_choice(docs: list[dict], opening: date | None, submitted) -> FT |
 
 # The form fields carrying the fund every imported document takes and a line's own fund.
 _FUND_ALL_FIELD = "fund_all"
-_FUND_LINE_FIELD = "fund_line:{doc_type}:{doc_number}:{line}"
+_FUND_LINE_FIELD = "fund_line:{doc_type}:{ref}:{line}"
 
 
-def _fund_fields(form, doc_type: str, doc_number: str, data: dict) -> dict | None:
+def _fund_fields(form, doc_type: str, ref: str, data: dict) -> dict | None:
     """The fund choices ``form`` makes for one document, as the import sends them: the
     document's (Set all imported documents) and each line's own by line number. None when
     nothing is chosen."""
     lines = {str(n): value for n in range(1, len(data["line_items"]) + 1)
-             if (value := str(form.get(_FUND_LINE_FIELD.format(doc_type=doc_type, doc_number=doc_number,
+             if (value := str(form.get(_FUND_LINE_FIELD.format(doc_type=doc_type, ref=ref,
                                                                  line=n)) or ""))}
     document = str(form.get(_FUND_ALL_FIELD) or "") or None
     return {"document": document, "lines": lines} if document or lines else None
@@ -375,7 +401,7 @@ async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:
     except APIError:
         company = {}
     doc_map, notes = _group_documents(rows, company.get("currency"))
-    docs = [d for d in doc_map.values() if "refusal" not in d]
+    docs = [{**d, "ref": ref} for (_, ref), d in doc_map.items() if "refusal" not in d]
     submitted = form or {}
     parts = [part for part in (_document_notes([n for said in notes.values() for n in said]),
                                _treatment_choice(docs, _iso_date(company.get("opening_balance_date")), submitted),
@@ -773,21 +799,28 @@ def setup_routes(app):
         records: list[dict] = []
         refused: list[str] = []
         flagged: list[str] = []
-        for (doc_type, doc_number), data in doc_map.items():
-            chosen = str(form.get(_TREATMENT_FIELD.format(doc_type=doc_type, doc_number=doc_number)) or "")
+        shared = Counter((data["doc_type"], data["doc_number"]) for data in doc_map.values())
+        for (doc_type, ref), data in doc_map.items():
+            doc_number = data["doc_number"]
+            chosen = str(form.get(_TREATMENT_FIELD.format(doc_type=doc_type, ref=ref)) or "")
             refusal = data.get("refusal") or _status_refusal(data, chosen)
             if refusal:
                 refused.append(refusal)
                 continue
             if chosen:
                 data["import_treatment"] = chosen
-            flagged += notes.get((doc_type, doc_number), [])
+            flagged += notes.get((doc_type, ref), [])
+            plain_key = f"csv:doc:{doc_type}:{doc_number}".lower()
+            contact = _contact_key(data.get("contact_name"))
+            in_file = shared[doc_type, doc_number] > 1
+            own_key = f"{plain_key}:{contact}" if contact and (in_file or doc_type in SUPPLIER_NUMBERED) else None
             records.append({
                 "event_type": "doc.created",
                 "data": data,
                 "source": "csv_import",
-                "idempotency_key": f"csv:doc:{doc_type}:{doc_number}".lower(),
-                "fund_choices": _fund_fields(form, doc_type, doc_number, data),
+                "idempotency_key": own_key if own_key and in_file else plain_key,
+                "own_key": own_key,
+                "fund_choices": _fund_fields(form, doc_type, ref, data),
             })
 
         try:
@@ -817,7 +850,7 @@ def setup_routes(app):
             back_href="/docs",
             import_more_href="/docs/import",
             has_mapping=True,
-            extra=Div(_document_notes(flagged) if created + updated > 0 else "",
+            extra=Div(_document_notes(flagged + (result.get("beside") or [])) if created + updated > 0 else "",
                       P(A(t("docs_import.check_opening"), href="/reports/opening-tie-out",
                           cls="drilldown-link"), cls="mt-md") if opening else ""),
         )

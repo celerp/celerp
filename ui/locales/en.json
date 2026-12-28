@@ -3635,6 +3635,7 @@
   "docs_import.total_from_outstanding": "{number}: the file gives no total, so Celerp takes the amount still owed ({outstanding}). Open the document to change it.",
   "docs_import.total_unknown": "{number}: the file gives no total and nothing to work it out from. Celerp imports it as {status} with a total of 0. Open the document to enter the amounts.",
   "docs_import.number_shared": "{number}: the file has this number for {n} different contacts, so Celerp keeps a separate document for each: {contacts}.",
+  "docs_import.number_of_another_contact": "{number}: another contact already has a document with this number, so the one from {contact} is kept as a separate document.",
   "docs_import.treatment_column": "How it enters the books",
   "docs_import.treatment_opening": "Already in my opening balances",
   "docs_import.treatment_record_now": "Record it now",

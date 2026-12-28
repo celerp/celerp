@@ -3297,6 +3297,7 @@
   "docs_import.total_from_outstanding": "{number}: ไฟล์ไม่มียอดรวม Celerp จึงใช้ยอดที่ยังค้างชำระ ({outstanding}) เปิดเอกสารเพื่อเปลี่ยน",
   "docs_import.total_unknown": "{number}: ไฟล์ไม่มียอดรวมและไม่มีข้อมูลให้คำนวณ Celerp นำเข้าเป็น {status} โดยมียอดรวม 0 เปิดเอกสารเพื่อกรอกยอดเงิน",
   "docs_import.number_shared": "{number}: ไฟล์ใช้เลขที่นี้กับผู้ติดต่อ {n} รายที่ต่างกัน Celerp จึงแยกเอกสารให้แต่ละราย: {contacts}",
+  "docs_import.number_of_another_contact": "{number}: ผู้ติดต่อรายอื่นมีเอกสารที่ใช้เลขที่นี้อยู่แล้ว จึงเก็บเอกสารของ {contact} แยกเป็นอีกฉบับ",
   "docs_import.treatment_column": "วิธีเข้าสู่บัญชี",
   "docs_import.treatment_opening": "อยู่ในยอดยกมาของฉันแล้ว",
   "docs_import.treatment_record_now": "บันทึกตอนนี้",

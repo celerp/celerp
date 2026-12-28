@@ -97,7 +97,7 @@ from celerp.services.permissions import assert_role_permission, get_current_comp
 from celerp_docs.sequences import (
     series_key,
     branch_numbered, claim_number, draft_counter, free_number, list_sequence_key, number_holder, numbering_rows,
-    peek_draft_ref, require_doc_type, require_number_free, require_storable_number, update_sequence,
+    of_contact, peek_draft_ref, require_doc_type, require_number_free, require_storable_number, update_sequence,
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import NET_WEIGHT_WRITES, WEIGHT_FIELDS, build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, plain_number, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
@@ -1528,8 +1528,8 @@ async def list_docs(
 
 
 async def _ids_numbered(session: AsyncSession, company_id, kind: Literal["doc", "list"], number: str,
-                        doc_type: str | None = None) -> list[str]:
-    """Every Document (of doc_type, when given) or List whose number is ``number``, both compared
+                        doc_type: str | None = None, contact: str | None = None) -> list[str]:
+    """Every Document (of doc_type and naming contact (of_contact), when given) or List whose number is ``number``, both compared
     in their canonical form as numbering compares them. A blank number is no number and
     names no record, as free_number reads it."""
     number = strip_number(number)
@@ -1544,6 +1544,8 @@ async def _ids_numbered(session: AsyncSession, company_id, kind: Literal["doc", 
     )
     if doc_type:
         query = query.where(Projection.state["doc_type"].as_string() == doc_type)
+    if contact:
+        query = query.where(of_contact(contact))
     return sorted((await session.execute(query)).scalars().all())
 
 
@@ -1556,7 +1558,8 @@ async def free_import_numbers(session: AsyncSession, company_id, entity_id: str,
     is checked against every record, whatever its type."""
     data = dict(data)
     for field in set(NUMBER_FIELDS) & data.keys():
-        data[field] = await free_number(session, company_id, data[field], doc_type=doc_type)
+        data[field] = await free_number(session, company_id, data[field], doc_type=doc_type,
+                                        contact=data.get("contact_name"))
     await free_number(session, company_id,
                       (await session.execute(select(key_number(_sa.literal(entity_id, _sa.Text))))).scalar_one())
     return data
@@ -1574,11 +1577,12 @@ async def free_patched_numbers(session: AsyncSession, company_id, entity_id: str
 async def docs_numbered(
     number: str = Query(min_length=1),
     doc_type: str | None = None,
+    contact: str | None = None,
     company_id: str = Depends(get_current_company_id),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """The ids of the documents numbered exactly ``number``."""
-    return {"ids": await _ids_numbered(session, company_id, "doc", number, doc_type)}
+    """The ids of the documents numbered exactly ``number``, those of ``contact`` when given."""
+    return {"ids": await _ids_numbered(session, company_id, "doc", number, doc_type, contact)}
 
 
 @router.get("/summary", summary="Count and total the documents that match the document list filters, such as how much is unpaid or overdue.", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True})

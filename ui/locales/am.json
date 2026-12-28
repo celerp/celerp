@@ -3540,6 +3540,7 @@
   "docs_import.total_from_outstanding": "{number}: ፋይሉ ድምር አልሰጠም፣ ስለዚህ Celerp ገና ያልተከፈለውን መጠን ({outstanding}) ይወስዳል። ለመቀየር ሰነዱን ይክፈቱ።",
   "docs_import.total_unknown": "{number}: ፋይሉ ድምርም ሆነ ድምሩን ለማስላት የሚያስችል ነገር አልሰጠም። Celerp በ{status} ሁኔታ ከ0 ድምር ጋር ያስገባዋል። መጠኖቹን ለማስገባት ሰነዱን ይክፈቱ።",
   "docs_import.number_shared": "{number}: ፋይሉ ይህን ቁጥር ለ{n} የተለያዩ እውቂያዎች ይጠቀማል፣ ስለዚህ Celerp ለእያንዳንዳቸው የተለየ ሰነድ ይይዛል፦ {contacts}።",
+  "docs_import.number_of_another_contact": "{number}: ሌላ እውቂያ ይህ ቁጥር ያለው ሰነድ አስቀድሞ አለው፣ ስለዚህ የ{contact} ሰነድ እንደ የተለየ ሰነድ ይቀመጣል።",
   "docs_import.treatment_column": "ወደ መዝገቦቹ እንዴት እንደሚገባ",
   "docs_import.treatment_opening": "በመክፈቻ ቀሪ ሂሳቤ ውስጥ አለ",
   "docs_import.treatment_record_now": "አሁን መዝግብ",

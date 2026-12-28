@@ -3298,6 +3298,7 @@
   "docs_import.total_from_outstanding": "{number} : le fichier n'indique pas de total, Celerp reprend donc le montant restant dû ({outstanding}). Ouvrez le document pour le modifier.",
   "docs_import.total_unknown": "{number} : le fichier n'indique ni total ni de quoi le calculer. Celerp l'importe avec le statut {status} et un total de 0. Ouvrez le document pour saisir les montants.",
   "docs_import.number_shared": "{number} : le fichier utilise ce numéro pour {n} contacts différents, Celerp conserve donc un document distinct pour chacun : {contacts}.",
+  "docs_import.number_of_another_contact": "{number} : un autre contact a déjà un document avec ce numéro, celui de {contact} est donc conservé comme un document distinct.",
   "docs_import.treatment_column": "Comment il entre dans les comptes",
   "docs_import.treatment_opening": "Déjà dans mes soldes d'ouverture",
   "docs_import.treatment_record_now": "L'enregistrer maintenant",

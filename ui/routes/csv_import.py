@@ -1921,14 +1921,29 @@ async def import_numbered(token: str, resource: str, records: list[dict], number
     record with exactly its number, or a new id when there is none, so a re-imported row updates
     the record it matched. A row whose number several records already share is reported as an
     error and not sent. A record's ``fund_choices`` ({"document": choice, "lines": {line number:
-    choice}}) go with the batch under the id it is sent with."""
+    choice}}) go with the batch under the id it is sent with.
+
+    A record that carries ``own_key`` is told apart by its contact too: it matches only a
+    record of its ``contact_name``. Where another contact's record has the number it is sent
+    under ``own_key``, the import key that names the contact, and a new one is named in the
+    result's ``beside``."""
     sendable: list[dict] = []
     errors: list[str] = []
+    beside: list[str] = []
     fund_choices: dict = {"records": {}, "lines": {}}
     for rec in records:
         chosen = rec.pop("fund_choices", None) or {}
+        own_key = rec.pop("own_key", None)
         number = rec["data"][number_field]
         ids = await api.numbered_ids(token, resource, number, rec["data"].get("doc_type"))
+        if ids and own_key:
+            contact = rec["data"]["contact_name"]
+            own = await api.numbered_ids(token, resource, number, rec["data"].get("doc_type"), contact=contact)
+            if own != ids:
+                rec["idempotency_key"] = own_key
+            if not own:
+                beside.append(t("docs_import.number_of_another_contact", number=number, contact=contact))
+            ids = own
         if len(ids) > 1:
             errors.append(t("msg.import_number_shared", number=number, count=len(ids)))
             continue
@@ -1940,7 +1955,7 @@ async def import_numbered(token: str, resource: str, records: list[dict], number
     result = (await api.batch_import(token, f"/{resource}/import/batch", sendable, upsert=upsert,
                                      fund_choices=fund_choices if any(fund_choices.values()) else None)
               if sendable else {"created": 0, "skipped": 0})
-    return {**result, "errors": errors + list(result.get("errors") or [])}
+    return {**result, "errors": errors + list(result.get("errors") or []), "beside": beside}
 
 
 def import_result_panel(

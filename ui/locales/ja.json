@@ -3297,6 +3297,7 @@
   "docs_import.total_from_outstanding": "{number}: ファイルに合計がないため、Celerp は未払いの金額 ({outstanding}) を合計とします。変更するには書類を開いてください。",
   "docs_import.total_unknown": "{number}: ファイルに合計がなく、計算に使える情報もありません。Celerp は合計 0 の{status}として取り込みます。金額を入力するには書類を開いてください。",
   "docs_import.number_shared": "{number}: ファイルではこの番号が {n} 件の異なる連絡先に使われているため、Celerp はそれぞれ別の書類として保存します: {contacts}",
+  "docs_import.number_of_another_contact": "{number}: 別の連絡先にこの番号の書類がすでにあるため、{contact} の書類は別の書類として保存します。",
   "docs_import.treatment_column": "帳簿への計上方法",
   "docs_import.treatment_opening": "期首残高に含まれている",
   "docs_import.treatment_record_now": "今すぐ計上する",

@@ -238,8 +238,8 @@ class _Routes:
 
 
 def _numbered_via(client, headers):
-    async def numbered_ids(_tok, resource, number, doc_type=None):
-        params = {"number": number, **({"doc_type": doc_type} if doc_type else {})}
+    async def numbered_ids(_tok, resource, number, doc_type=None, contact=None):
+        params = {k: v for k, v in (("number", number), ("doc_type", doc_type), ("contact", contact)) if v}
         r = await client.get(f"/{resource}/numbered", headers=headers, params=params)
         assert r.status_code == 200, r.text
         return r.json()["ids"]

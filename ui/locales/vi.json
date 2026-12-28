@@ -3297,6 +3297,7 @@
   "docs_import.total_from_outstanding": "{number}: tệp không có tổng, nên Celerp lấy số tiền còn nợ ({outstanding}). Hãy mở chứng từ để thay đổi.",
   "docs_import.total_unknown": "{number}: tệp không có tổng và không có dữ liệu để tính. Celerp nhập chứng từ với trạng thái {status} và tổng bằng 0. Hãy mở chứng từ để nhập số tiền.",
   "docs_import.number_shared": "{number}: tệp dùng số này cho {n} liên hệ khác nhau, nên Celerp giữ một chứng từ riêng cho mỗi liên hệ: {contacts}.",
+  "docs_import.number_of_another_contact": "{number}: một liên hệ khác đã có chứng từ mang số này, nên chứng từ của {contact} được giữ thành một chứng từ riêng.",
   "docs_import.treatment_column": "Cách vào sổ sách",
   "docs_import.treatment_opening": "Đã có trong số dư đầu kỳ của tôi",
   "docs_import.treatment_record_now": "Ghi nhận ngay",

@@ -3298,6 +3298,7 @@
   "docs_import.total_from_outstanding": "{number}: Die Datei enthält keine Summe, daher übernimmt Celerp den noch offenen Betrag ({outstanding}). Öffnen Sie das Dokument, um sie zu ändern.",
   "docs_import.total_unknown": "{number}: Die Datei enthält keine Summe und nichts, woraus sie sich berechnen lässt. Celerp importiert das Dokument als {status} mit der Summe 0. Öffnen Sie das Dokument, um die Beträge einzugeben.",
   "docs_import.number_shared": "{number}: Die Datei enthält diese Nummer für {n} verschiedene Kontakte, daher führt Celerp für jeden ein eigenes Dokument: {contacts}.",
+  "docs_import.number_of_another_contact": "{number}: Ein anderer Kontakt hat bereits ein Dokument mit dieser Nummer, daher wird das Dokument von {contact} als eigenes Dokument geführt.",
   "docs_import.treatment_column": "Wie es in die Bücher kommt",
   "docs_import.treatment_opening": "Bereits in meinen Eröffnungssalden",
   "docs_import.treatment_record_now": "Jetzt erfassen",

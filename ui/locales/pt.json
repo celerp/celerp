@@ -3297,6 +3297,7 @@
   "docs_import.total_from_outstanding": "{number}: o arquivo não informa um total, então o Celerp usa o valor ainda em aberto ({outstanding}). Abra o documento para alterá-lo.",
   "docs_import.total_unknown": "{number}: o arquivo não informa um total nem dados para calculá-lo. O Celerp o importa como {status} com total 0. Abra o documento para inserir os valores.",
   "docs_import.number_shared": "{number}: o arquivo usa este número para {n} contatos diferentes, então o Celerp mantém um documento separado para cada um: {contacts}.",
+  "docs_import.number_of_another_contact": "{number}: outro contato já tem um documento com este número, então o de {contact} é mantido como um documento separado.",
   "docs_import.treatment_column": "Como entra nos livros",
   "docs_import.treatment_opening": "Já está nos meus saldos de abertura",
   "docs_import.treatment_record_now": "Registrar agora",
