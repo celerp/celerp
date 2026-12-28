@@ -7145,7 +7145,6 @@
   "perm.name.manage_permissions": "Editar permissões de funções",
   "perm.name.manage_company_lifecycle": "Desativar, redefinir e recriar os dados iniciais da empresa",
   "perm.name.manage_billing": "Gerenciar faturamento",
-  "contacts.new_both": "Novo contato",
   "table.confirm_delete_drafts_selected": "Excluir os rascunhos selecionados? Um rascunho que não é usado por nenhum outro registro será excluído permanentemente e não poderá ser recuperado. Se outro registro ainda fizer referência a ele, o rascunho será movido para Excluídos, onde poderá ser recuperado com Restaurar.",
   "error.email_invalid": "Informe um único endereço de e-mail, como name@example.com.",
   "contacts.err_own_contact_kept": "Este é o cadastro da sua própria empresa, exibido como remetente nos seus documentos. Ele não pode ser excluído nem mesclado com outro contato. Altere os dados em Dados da empresa.",

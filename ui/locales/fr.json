@@ -7145,7 +7145,6 @@
   "perm.name.manage_permissions": "Modifier les autorisations des rôles",
   "perm.name.manage_company_lifecycle": "Désactiver, réinitialiser et recréer les données initiales de l’entreprise",
   "perm.name.manage_billing": "Gérer la facturation",
-  "contacts.new_both": "Nouveau contact",
   "table.confirm_delete_drafts_selected": "Supprimer les brouillons sélectionnés ? Un brouillon auquel aucun autre enregistrement ne fait référence est définitivement supprimé et ne peut pas être récupéré. Un brouillon encore référencé par un autre enregistrement passe dans « Supprimés », d'où vous pouvez le restaurer avec « Restaurer ».",
   "error.email_invalid": "Saisissez une seule adresse e-mail, par exemple name@example.com.",
   "contacts.err_own_contact_kept": "Il s'agit de la fiche de votre propre entreprise, affichée comme expéditeur sur vos documents. Elle ne peut être ni supprimée ni fusionnée avec un autre contact. Modifiez ses informations dans « Coordonnées de l'entreprise ».",

@@ -7145,7 +7145,6 @@
   "perm.name.manage_permissions": "Editar permisos de roles",
   "perm.name.manage_company_lifecycle": "Desactivar, restablecer y reinicializar la empresa",
   "perm.name.manage_billing": "Gestionar facturación",
-  "contacts.new_both": "Nuevo contacto",
   "table.confirm_delete_drafts_selected": "¿Eliminar los borradores seleccionados? Un borrador que no utiliza ningún otro registro se elimina de forma permanente y no se puede recuperar. Si otro registro todavía hace referencia al borrador, este pasa a Eliminados, desde donde puede recuperarlo con Restaurar.",
   "error.email_invalid": "Introduzca una sola dirección de correo electrónico, por ejemplo, name@example.com.",
   "contacts.err_own_contact_kept": "Este es el registro de su propia empresa, que figura como remitente en sus documentos. No se puede eliminar ni fusionar con otro contacto. Modifique sus datos en Datos de la empresa.",

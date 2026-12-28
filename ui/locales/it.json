@@ -7145,7 +7145,6 @@
   "perm.name.manage_permissions": "Modifica autorizzazioni dei ruoli",
   "perm.name.manage_company_lifecycle": "Disattiva, reimposta e reinizializza i dati aziendali",
   "perm.name.manage_billing": "Gestisci la fatturazione",
-  "contacts.new_both": "Nuovo contatto",
   "table.confirm_delete_drafts_selected": "Eliminare le bozze selezionate? Una bozza non utilizzata da altri record viene eliminata definitivamente e non può essere recuperata. Una bozza ancora richiamata da un altro record viene spostata in Eliminati, da dove puoi recuperarla con Ripristina.",
   "error.email_invalid": "Inserisci un solo indirizzo email, ad esempio name@example.com.",
   "contacts.err_own_contact_kept": "Questo è il contatto della tua azienda, indicato come mittente sui tuoi documenti. Non può essere eliminato né unito a un altro contatto. Modifica i suoi dati in Dati aziendali.",

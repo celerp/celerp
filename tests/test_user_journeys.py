@@ -676,7 +676,7 @@ class TestCRUDCreate:
             "ui.api_client.list_contacts": AsyncMock(return_value={"items": [], "total": 0}),
             "ui.api_client.create_contact": AsyncMock(return_value={"id": "contact:new", "event_id": 1}),
         }):
-            r = await ui.post("/contacts/create?type=customer")
+            r = await ui.post("/contacts/create?type=customer", data={"name": "Harbor Supply"})
         assert r.status_code in (200, 204, 302, 303)
 
     @pytest.mark.asyncio

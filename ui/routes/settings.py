@@ -25,7 +25,7 @@ from ui.components.cards import section_card
 from ui.components.tax_upgrade import tax_upgrade_links
 from ui.components.operation_key import operation_key_input
 from ui.components.preview_confirm import binding_input
-from ui.components.table import EMPTY, bulk_toolbar, editable_cell, searchable_select, select_all_th, unwrap_address
+from ui.components.table import EMPTY, bulk_toolbar, editable_cell, name_first_button, name_first_form, name_first_slot, searchable_select, select_all_th, unwrap_address
 from celerp.localization.subdivision import subdivision_label, subdivision_names
 from celerp.localization.taxcodes import NoRateInForce, TaxCode, list_fingerprint, version_on
 from celerp.tax_regimes import TAX_LIST_PAGES, TAX_TYPES, country_name, taxes_on
@@ -1882,16 +1882,25 @@ def setup_routes(app):
         return _R("", status_code=204, headers={"HX-Redirect": _cat_fields_url(category)})
 
     # ── Module toggle endpoints ──────────────────────────────────────
+    @app.get("/settings/locations/new")
+    async def new_location_form(request: Request):
+        """The new location's name, asked before anything is saved."""
+        return name_first_form("/settings/locations/new", t("btn.new_location"))
+
     @app.post("/settings/locations/new")
     async def create_location_route(request: Request):
         from starlette.responses import Response as _R
         token = _token(request)
         if not token:
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
+        name = str((await request.form()).get("name", "")).strip()
+        if not name:
+            return P(t("settings.name_required"), cls="cell-error")
         try:
-            await api.create_location(token, {"name": "New Location", "type": "warehouse", "address": None})
+            await api.create_location(token, {"name": name, "type": "warehouse", "address": None})
         except APIError as e:
-            return api.refusal_response(e)
+            api.raise_if_signed_out(e)
+            return _refusal(e)
         return _R("", status_code=204, headers={"HX-Redirect": "/settings/inventory?tab=locations"})
 
     @app.get("/settings/locations/{location_id}/{field}/edit")
@@ -4342,11 +4351,11 @@ def _locations_tab(locations: list[dict], settings: dict, lang: str = "en") -> F
 
     return Div(
         Div(
-            Button(t("btn.new_location"), cls="btn btn--primary",
-                   hx_post="/settings/locations/new", hx_swap="none"),
+            name_first_button(t("btn.new_location"), "/settings/locations/new"),
             A(import_icon(), t("settings.import_locations_csv"), href="/settings/import/locations", cls="btn btn--secondary ml-sm"),
             cls="page-actions mb-md",
         ),
+        name_first_slot(),
         Table(
             Thead(Tr(Th(t("th.name")), Th(t("th.doc_type")), Th(t("th.address")), Th(t("label.country")),
                      Th(t("label.subdivision")), Th(t("th.default")), Th(""))),

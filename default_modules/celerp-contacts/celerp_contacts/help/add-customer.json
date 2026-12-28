@@ -6,7 +6,7 @@
   "routes": ["/contacts/customers", "/contacts/{contact_id}"],
   "permission": "view_contacts",
   "order": 1,
-  "checked": "fa2488290084b5e1e505945460bc59207272c177e2763ca073de6033b82f030b",
+  "checked": "fd32b4e8ab4876a534feaaa1509af1ada9a18e8906f833a3df007ad2c08b7ac3",
   "steps": [
     {
       "text": "Open {cust} from the sidebar to see the customer list.",
@@ -15,7 +15,7 @@
       "capture": {"route": "/contacts/customers", "selector": "main", "actions": [], "evidence": ["{cust}"]}
     },
     {
-      "text": "Click {new} to create a blank customer. Its detail page opens so you can fill in addresses, people and other fields.",
+      "text": "Click {new}, type the name and save. The customer's page opens so you can fill in addresses, people and other fields.",
       "labels": {"new": "contacts.new_customer"},
       "image": "img/add-customer-2.webp",
       "capture": {"route": "/contacts/customers", "selector": "main", "actions": [], "evidence": ["{new}"]}

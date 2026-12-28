@@ -24,7 +24,7 @@ from ui.components.attrs import hx_vals
 from ui.components.pack_fields import add_pack_field_routes, pack_fields_card, pack_fields_state
 from ui.components.shell import base_shell, info_tip, page_header, page_title, toast_header
 from ui.components.list_page import filter_field, filter_panel, list_page_header
-from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
+from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, name_first_button, name_first_form, name_first_slot, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.files import files_error, files_error_block, files_section as _shared_files_section, files_session_expired, linked_files, _DOCUMENT_TAGS
 from celerp.services.doc_balance import doc_value, settled_on
@@ -70,11 +70,15 @@ _CONTACT_SCHEMA_BASE = [
 ]
 
 # The name a new contact starts with until someone types its real one, in the reader's language.
-_PLACEHOLDER_KEYS = {"customer": "contacts.new_customer", "vendor": "contacts.new_vendor", "both": "contacts.new_both"}
 
 
-def _placeholder_name(contact_type: str) -> str:
-    return t(_PLACEHOLDER_KEYS[contact_type])
+def _contact_type(request: Request) -> str:
+    """The kind of contact a list or a New button is for; customer unless the URL says vendor."""
+    return "vendor" if request.query_params.get("type") == "vendor" else "customer"
+
+
+def _tab_title(name: str) -> str:
+    return f"{name} - Celerp"
 
 
 def _identity_read_only(contact: dict, company: dict) -> bool:
@@ -781,7 +785,7 @@ def _contacts_content(
                 t("contacts.empty_none", type=label),
                 t("contacts.add_type", type=label),
                 create_url,
-                hx_post=True,
+                name_first=True,
             ),
         )
     else:
@@ -843,10 +847,11 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
         Div(
             list_page_header(
                 label,
-                Button(t(f"contacts.new_{contact_type}"), hx_post=create_url, hx_swap="none", cls="btn btn--primary") if _can_edit else "",
+                name_first_button(t(f"contacts.new_{contact_type}"), create_url) if _can_edit else "",
                 A(t("btn.export_csv"), href=f"{base_url}/export/csv", cls="btn btn--secondary") if _can_import_export else "",
                 A(import_icon(), t("btn.import"), href="/crm/import/contacts", cls="btn btn--secondary", data_import_hint=True) if _can_import_export else "",
             ),
+            name_first_slot(),
             filter_panel(base_url, filter_field(t(f"contacts.search_{nav_key}"), search, field_id="search-input", wide=True),
                          reset_href=base_url, panel_id="contact-filters"),
             Div(column_manager(schema, et, layout=layout), cls="column-manager-row"),
@@ -973,11 +978,6 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
     page_title = title or contact_name
     docs_on = can_open(company, "celerp-docs")
 
-    autofocus_script = (
-        Script("document.querySelector('.cell--clickable')?.click();")
-        if contact_name in {_placeholder_name(kind) for kind in _PLACEHOLDER_KEYS} else ""
-    )
-
     delete_btn = "" if (is_deleted or not show_delete) else Script("""
 (function(){
   var CFG = JSON.parse(document.currentScript.dataset.cfg);
@@ -1015,7 +1015,6 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
         breadcrumbs([(t("nav.dashboard"), "/dashboard"), (back_label, back_href),
                      (Span(page_title, id="contact-name-crumb"), None)]),
         page_header(Span(page_title, id="contact-name-title")),
-        autofocus_script,
         action_bar,
         delete_btn,
         *([_financial_summary(docs, contact_id=cid, invoice_totals=invoice_totals,
@@ -1046,7 +1045,7 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
             _files_section(contact, cid, read_only=read_only),
             id="tab-content",
         ),
-        title=f"{page_title} - Celerp",
+        title=_tab_title(page_title),
         nav_active=nav_active_key,
         extra_head=_phone_head_items(),
         request=request,
@@ -1078,8 +1077,8 @@ def setup_routes(app):
     async def contacts_landing(request: Request):
         return RedirectResponse("/contacts/customers", status_code=302)
 
-    @app.get("/contacts/customers")
-    async def customers_page(request: Request):
+    async def _list_page(request: Request, contact_type: str):
+        """The Customers or Vendors list."""
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
@@ -1093,7 +1092,7 @@ def setup_routes(app):
         sort_dir = request.query_params.get("dir", "desc")
         per_page = per_page_value(request.query_params.get("per_page"), _PER_PAGE)
 
-        params = {"limit": per_page, "offset": (page - 1) * per_page, "contact_type": "customer"}
+        params = {"limit": per_page, "offset": (page - 1) * per_page, "contact_type": contact_type}
         if q:
             params["q"] = q
         try:
@@ -1110,49 +1109,15 @@ def setup_routes(app):
         contacts = resp.get("items", [])
         total = resp.get("total", len(contacts))
         currency = company.get("currency")
-        # Placeholder entries bubble to the top so users notice them
-        _placeholder = _placeholder_name("customer")
-        contacts = sorted(contacts, key=lambda c: (0 if (c.get("name") or "").strip() == _placeholder else 1))
-        return await _contacts_page_shell("customer", contacts, request, q, page, total, per_page, sort, sort_dir, currency, settings=company.get("settings") or {})
+        return await _contacts_page_shell(contact_type, contacts, request, q, page, total, per_page, sort, sort_dir, currency, settings=company.get("settings") or {})
 
-    # ── /contacts/vendors ─────────────────────────────────────────────────
+    @app.get("/contacts/customers")
+    async def customers_page(request: Request):
+        return await _list_page(request, "customer")
 
     @app.get("/contacts/vendors")
     async def vendors_page(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        from ui.routes.settings import _check_permission
-        denied = await _check_permission(request, "view_contacts", page_view=True)
-        if denied:
-            return denied
-        q = request.query_params.get("q", "")
-        page = int(request.query_params.get("page", 1))
-        sort = request.query_params.get("sort", "created_at")
-        sort_dir = request.query_params.get("dir", "desc")
-        per_page = per_page_value(request.query_params.get("per_page"), _PER_PAGE)
-
-        params = {"limit": per_page, "offset": (page - 1) * per_page, "contact_type": "vendor"}
-        if q:
-            params["q"] = q
-        try:
-            resp = await api.list_contacts(token, params)
-        except APIError as e:
-            if e.status == 401:
-                return RedirectResponse("/login", status_code=302)
-            resp = {"items": [], "total": 0}
-        try:
-            company = await api.get_company(token)
-        except APIError:
-            company = {}
-
-        contacts = resp.get("items", [])
-        total = resp.get("total", len(contacts))
-        currency = company.get("currency")
-        # Placeholder entries bubble to the top so users notice them
-        _placeholder = _placeholder_name("vendor")
-        contacts = sorted(contacts, key=lambda c: (0 if (c.get("name") or "").strip() == _placeholder else 1))
-        return await _contacts_page_shell("vendor", contacts, request, q, page, total, per_page, sort, sort_dir, currency, settings=company.get("settings") or {})
+        return await _list_page(request, "vendor")
 
     # ── /contacts/search-options ──────────────────────────────────────────
 
@@ -1232,9 +1197,7 @@ def setup_routes(app):
         if not token:
             return RedirectResponse("/login", status_code=302)
         q = request.query_params.get("q", "")
-        contact_type = request.query_params.get("type", "customer")
-        if contact_type not in ("customer", "vendor"):
-            contact_type = "customer"
+        contact_type = _contact_type(request)
         page = int(request.query_params.get("page", 1))
         sort = request.query_params.get("sort", "created_at")
         sort_dir = request.query_params.get("dir", "desc")
@@ -1257,9 +1220,6 @@ def setup_routes(app):
         contacts = resp.get("items", [])
         total = resp.get("total", len(contacts))
         currency = company.get("currency")
-        # Placeholder entries bubble to the top so users notice them
-        _placeholder = f"New {contact_type.title()}"
-        contacts = sorted(contacts, key=lambda c: (0 if (c.get("name") or "").strip() == _placeholder else 1))
         page_query = urlencode([(k, v) for k, v in request.query_params.multi_items() if k != "type"])
         return search_results(
             _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency,
@@ -1269,32 +1229,27 @@ def setup_routes(app):
 
     # ── /contacts/create ─────────────────────────────────────────────────
 
+    @app.get("/contacts/create")
+    async def create_contact_form(request: Request):
+        """The new contact's name, asked before anything is saved."""
+        contact_type = _contact_type(request)
+        return name_first_form(f"/contacts/create?type={contact_type}", t(f"contacts.new_{contact_type}"))
+
     @app.post("/contacts/create")
     async def create_contact_route(request: Request):
         from starlette.responses import Response as _R
         token = _token(request)
         if not token:
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
-        contact_type = request.query_params.get("type", "customer")
-        if contact_type not in ("customer", "vendor", "both"):
-            contact_type = "customer"
-        default_name = _placeholder_name(contact_type)
-        # Prevent duplicate placeholder entries
+        name = str((await request.form()).get("name", "")).strip()
+        if not name:
+            return P(t("contacts.err_name_required"), cls="cell-error")
         try:
-            existing_resp = await api.list_contacts(token, {"contact_type": contact_type, "limit": 500})
-            existing = existing_resp.get("items", [])
-            dup = next((c for c in existing if (c.get("name") or "").strip() == default_name), None)
-            if dup:
-                dup_id = dup.get("entity_id") or dup.get("id", "")
-                return _R("", status_code=204, headers={"HX-Redirect": f"/contacts/{dup_id}"})
+            result = await api.create_contact(token, {"name": name, "contact_type": _contact_type(request)})
         except APIError as e:
-            # A check that could not run creates nothing: it exists to stop a second placeholder.
-            return api.refusal_response(e)
-        try:
-            result = await api.create_contact(token, {"name": default_name, "contact_type": contact_type})
-            contact_id = result.get("entity_id") or result.get("id", "")
-        except APIError as e:
-            return api.refusal_response(e)
+            api.raise_if_signed_out(e)
+            return P(api.error_message(e), cls="cell-error")
+        contact_id = result.get("entity_id") or result.get("id", "")
         return _R("", status_code=204, headers={"HX-Redirect": f"/contacts/{contact_id}"})
 
     # ── /contacts/sales (Sales Funnel page — registered before {contact_id} catch-all) ──
@@ -2109,7 +2064,10 @@ def setup_routes(app):
         if field == "name":
             # The page's heading and breadcrumb carry the name too (absent on Company Details).
             name = contact.get("name") or ""
-            return cell, Span(name, id="contact-name-title", hx_swap_oob="true"), Span(name, id="contact-name-crumb", hx_swap_oob="true")
+            return (cell, Span(name, id="contact-name-title", hx_swap_oob="true"),
+                    Span(name, id="contact-name-crumb", hx_swap_oob="true"),
+                    # The browser tab too; Company Details keeps its own title.
+                    "" if contact.get("is_self") else Title(_tab_title(name)))
         return cell
 
     # ── Tax numbers: one click-to-edit row per dated number ──────────────

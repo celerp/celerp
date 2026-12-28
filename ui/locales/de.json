@@ -7145,7 +7145,6 @@
   "perm.name.manage_permissions": "Rollenberechtigungen bearbeiten",
   "perm.name.manage_company_lifecycle": "Unternehmen deaktivieren, zurücksetzen und mit Ausgangsdaten neu befüllen",
   "perm.name.manage_billing": "Abrechnung verwalten",
-  "contacts.new_both": "Neuer Kontakt",
   "table.confirm_delete_drafts_selected": "Ausgewählte Entwürfe löschen? Ein Entwurf, auf den kein anderer Datensatz verweist, wird endgültig gelöscht und kann nicht wiederhergestellt werden. Ein Entwurf, auf den noch ein anderer Datensatz verweist, wird nach „Gelöscht“ verschoben und kann dort über „Wiederherstellen“ zurückgeholt werden.",
   "error.email_invalid": "Geben Sie eine einzelne E-Mail-Adresse ein, z. B. name@example.com.",
   "contacts.err_own_contact_kept": "Dies ist der eigene Unternehmenskontakt, der auf Ihren Dokumenten als Absender erscheint. Er kann weder gelöscht noch mit einem anderen Kontakt zusammengeführt werden. Ändern Sie seine Angaben unter „Unternehmensdaten“.",

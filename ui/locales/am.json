@@ -7145,7 +7145,6 @@
   "perm.name.manage_permissions": "የሚና ፈቃዶችን ያርትዑ",
   "perm.name.manage_company_lifecycle": "ኩባንያውን ያሰናክሉ፣ ዳግም ያስጀምሩ እና የመጀመሪያ ውሂቡን እንደገና ይፍጠሩ",
   "perm.name.manage_billing": "የክፍያ መጠየቂያዎችን ያስተዳድሩ",
-  "contacts.new_both": "አዲስ እውቂያ",
   "table.confirm_delete_drafts_selected": "የተመረጡትን ረቂቆች ይሰርዙ? ሌላ መዝገብ የማይጠቀምበት ረቂቅ ለዘላለም ይሰረዛል እና መመለስ አይቻልም። ሌላ መዝገብ አሁንም የሚጠቅሰው ረቂቅ ግን ወደ «የተሰረዙ» ይዛወራል፤ በ«መመለስ» እንደገና ማግኘት ይቻላል።",
   "error.email_invalid": "እንደ name@example.com ያለ አንድ የኢሜይል አድራሻ ያስገቡ።",
   "contacts.err_own_contact_kept": "ይህ በሰነዶችዎ ላይ እንደ ላኪ የሚታየው የራስዎ ኩባንያ መዝገብ ነው። መሰረዝ ወይም ከሌላ እውቂያ ጋር ማዋሃድ አይቻልም። መረጃውን በ«የኩባንያ ዝርዝሮች» ውስጥ ይቀይሩ።",

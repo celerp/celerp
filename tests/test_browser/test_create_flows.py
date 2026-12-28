@@ -181,25 +181,28 @@ def test_create_location(page, ui_server, api):
 
 def test_create_contact_via_form(page, ui_server, api):
     """
-    CREATE-07: Navigate to /contacts/customers, click New Customer → blank-create → redirected to detail.
+    CREATE-07: Navigate to /contacts/customers, click New Customer, type a name, save: its page opens.
     """
     page.goto(f"{ui_server}/contacts/customers", wait_until="domcontentloaded")
     _assert_no_crash(page, "contacts/customers page load")
 
-    # Click "New Customer" button (hx_post="/contacts/create?type=customer")
-    add_btn = page.locator("button:has-text('New Customer'), button[hx-post*='/contacts/create']").first
+    add_btn = page.locator("button[hx-get*='/contacts/create']").first
     add_btn.wait_for(state="visible", timeout=5000)
+    add_btn.click()
+    name = page.locator("#name-first-slot input[name=name]:focus")
+    name.wait_for(state="visible", timeout=5000)
+    name.fill("Harbor Supply")
     # The list page's own URL is under /contacts/ too: wait for the create and the new contact's page.
     with page.expect_response(lambda r: r.request.method == "POST" and "/contacts/create" in r.url):
-        add_btn.click()
+        name.press("Enter")
     page.wait_for_url(f"{ui_server}/contacts/contact:*", timeout=10000)
-    _assert_no_crash(page, "after blank-create redirect")
+    _assert_no_crash(page, "after the new contact is saved")
     entity_id = page.url.rsplit("/contacts/", 1)[1]
 
     # Assert via API
     r = api.get(f"/crm/contacts/{entity_id}")
     assert r.status_code == 200, "The new contact was not created"
-    assert r.json().get("contact_type") == "customer", r.json()
+    assert (r.json()["name"], r.json()["contact_type"]) == ("Harbor Supply", "customer"), r.json()
 
 
 # ── CREATE-08: list via the New List button ───────────────────────────────────

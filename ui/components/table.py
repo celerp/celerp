@@ -705,8 +705,10 @@ def empty_state_cta(
     icon: FT | None = None,
     hint: str | None = None,
     more: tuple = (),
+    name_first: bool = False,
 ) -> FT:
-    """Centered card with message + optional action button for empty pages. ``icon``
+    """Centered card with message + optional action button for empty pages. With
+    ``name_first`` the button is a ``name_first_button`` for ``action_url``. ``icon``
     goes on the button's left (an import action passes the spreadsheet icon); ``hint``
     is a line under the message saying what the page is for; ``more`` are further
     actions beside the button."""
@@ -715,7 +717,9 @@ def empty_state_cta(
     if hint:
         inner.append(P(hint, cls="empty-state-cta-hint"))
     if action_label:
-        if hx_post and action_url:
+        if name_first:
+            inner.append(name_first_button(action_label, action_url, cls="empty-state-cta-btn"))
+        elif hx_post and action_url:
             inner.append(
                 Button(*label, hx_post=action_url, hx_swap="none", cls="empty-state-cta-btn")
             )
@@ -724,6 +728,34 @@ def empty_state_cta(
     if more:
         inner.append(Div(inner.pop(), *more, cls="empty-state-cta-actions"))
     return Div(*inner, cls="empty-state-cta")
+
+
+NAME_FIRST_SLOT = "name-first-slot"
+
+
+def name_first_button(label: str, url: str, cls: str = "btn btn--primary") -> FT:
+    """A New button that asks for the name before anything is saved: it opens
+    ``name_first_form`` (GET ``url``) in the page's ``name_first_slot``."""
+    return Button(label, type="button", hx_get=url, hx_target=f"#{NAME_FIRST_SLOT}", hx_swap="innerHTML", cls=cls)
+
+
+def name_first_slot() -> FT:
+    return Div(id=NAME_FIRST_SLOT)
+
+
+def name_first_form(url: str, label: str) -> FT:
+    """The unsaved new record: a name, Save (POST ``url``) and Cancel. The POST answers with
+    HX-Redirect once saved, or with the reason it was not, shown under the name."""
+    return Form(
+        Input(type="text", name="name", placeholder=t("th.name"), aria_label=f"{label}: {t('th.name')}",
+              autofocus=True, autocomplete="off", cls="form-input form-input--sm cat-add-input"),
+        Button(t("btn.save"), type="submit", cls="btn btn--primary btn--sm"),
+        Button(t("btn.cancel"), type="button", onclick="this.closest('form').remove()", cls="btn btn--secondary btn--sm"),
+        Div(id="name-first-result", cls="cat-add-result"),
+        hx_post=url, hx_target="#name-first-result", hx_swap="innerHTML", hx_disabled_elt="find button[type=submit]",
+        onkeydown="if(event.key==='Escape')this.remove()",
+        cls="cat-add-form mb-md",
+    )
 
 
 def period_empty_text(period: tuple[str, str, str] | None, lang: str | None = None) -> str:

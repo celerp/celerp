@@ -7145,7 +7145,6 @@
   "perm.name.manage_permissions": "Edit izin peran",
   "perm.name.manage_company_lifecycle": "Nonaktifkan, atur ulang, dan isi kembali data awal perusahaan",
   "perm.name.manage_billing": "Kelola penagihan",
-  "contacts.new_both": "Kontak Baru",
   "table.confirm_delete_drafts_selected": "Hapus draf yang dipilih? Draf yang tidak dirujuk oleh catatan lain akan dihapus secara permanen dan tidak dapat dipulihkan. Draf yang masih dirujuk oleh catatan lain akan dipindahkan ke Dihapus, tempat Anda dapat memulihkannya melalui Pulihkan.",
   "error.email_invalid": "Masukkan satu alamat email, misalnya name@example.com.",
   "contacts.err_own_contact_kept": "Ini adalah catatan perusahaan Anda sendiri yang ditampilkan sebagai pengirim pada dokumen Anda. Catatan ini tidak dapat dihapus atau digabungkan ke kontak lain. Ubah rinciannya di Detail Perusahaan.",

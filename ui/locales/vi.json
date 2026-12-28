@@ -7145,7 +7145,6 @@
   "perm.name.manage_permissions": "Chỉnh sửa quyền của vai trò",
   "perm.name.manage_company_lifecycle": "Vô hiệu hóa, đặt lại và khởi tạo lại dữ liệu công ty",
   "perm.name.manage_billing": "Quản lý lập hóa đơn",
-  "contacts.new_both": "Liên hệ mới",
   "table.confirm_delete_drafts_selected": "Xóa các bản nháp đã chọn? Bản nháp không được bản ghi nào khác sử dụng sẽ bị xóa vĩnh viễn và không thể khôi phục. Bản nháp vẫn được bản ghi khác tham chiếu sẽ chuyển vào mục Đã xóa, nơi có thể khôi phục bằng chức năng Khôi phục.",
   "error.email_invalid": "Nhập một địa chỉ email, ví dụ name@example.com.",
   "contacts.err_own_contact_kept": "Đây là hồ sơ của chính công ty bạn, được hiển thị là người gửi trên các chứng từ. Không thể xóa hồ sơ này hoặc gộp vào liên hệ khác. Hãy sửa thông tin trong mục Thông tin công ty.",

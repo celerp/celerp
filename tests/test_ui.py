@@ -8289,7 +8289,7 @@ class TestSprint5ContactCreation:
             patch("ui.api_client.list_contacts", new=AsyncMock(return_value={"items": [], "total": 0})),
             patch("ui.api_client.create_contact", new=AsyncMock(return_value={"entity_id": "ct:new1"})),
         ):
-            r = await ui_client.post("/contacts/create?type=customer")
+            r = await ui_client.post("/contacts/create?type=customer", data={"name": "Harbor Supply"})
         assert r.status_code == 204
         assert "/contacts/ct:new1" in r.headers["HX-Redirect"]
 

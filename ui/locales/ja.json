@@ -7145,7 +7145,6 @@
   "perm.name.manage_permissions": "ロール権限の編集",
   "perm.name.manage_company_lifecycle": "会社の無効化・リセット・初期データの再作成",
   "perm.name.manage_billing": "請求の管理",
-  "contacts.new_both": "新規取引先",
   "table.confirm_delete_drafts_selected": "選択した下書きを削除しますか？ほかの記録から参照されていない下書きは完全に削除され、復元できません。ほかの記録から参照されている下書きは「削除済み」に移動し、そこから「復元」で元に戻せます。",
   "error.email_invalid": "name@example.comのように、メールアドレスを1件入力してください。",
   "contacts.err_own_contact_kept": "これは自社の登録情報で、書類の差出人として表示されます。削除したり、別の取引先に統合したりすることはできません。「会社情報」で内容を変更してください。",

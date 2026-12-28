@@ -93,22 +93,19 @@ async def test_audit_page_shows_a_failed_location_load():
     assert t("documents.audit_no_locations") not in body
 
 
-# ── Contact create duplicate check (X4a) ───────────────────────────────────
+# ── Contact create (X4a) ───────────────────────────────────────────────────
 
 
-async def test_contact_create_shows_a_failed_duplicate_check():
-    create = AsyncMock(return_value={"entity_id": "contact:new"})
-    with patch("ui.api_client.list_contacts", new=AsyncMock(side_effect=APIError(500, "Contacts could not be read."))), \
-         patch("ui.api_client.create_contact", new=create):
-        r = await _ui("post", "/contacts/create?type=customer", headers={"HX-Request": "true"})
-    assert r.status_code == 500
-    assert r.text == "Contacts could not be read."
-    create.assert_not_called()
-    with patch("ui.api_client.list_contacts", new=AsyncMock(side_effect=APIError(401, "Session expired"))), \
-         patch("ui.api_client.create_contact", new=create):
-        r = await _ui("post", "/contacts/create?type=customer", headers={"HX-Request": "true"})
+async def test_contact_create_shows_a_refusal_at_the_form():
+    async def post(error):
+        with patch("ui.api_client.create_contact", new=AsyncMock(side_effect=error)):
+            return await _ui("post", "/contacts/create?type=customer", headers={"HX-Request": "true"},
+                             data={"name": "Harbor Supply"})
+
+    r = await post(APIError(500, "Contacts could not be saved."))
+    assert "Contacts could not be saved." in r.text and 'class="cell-error"' in r.text
+    r = await post(APIError(401, "Session expired"))
     assert _signed_out(r), (r.status_code, dict(r.headers))
-    create.assert_not_called()
 
 
 # ── Journal form settings read (X4b) ───────────────────────────────────────
