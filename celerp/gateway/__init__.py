@@ -56,8 +56,17 @@ def ensure_running() -> None:
         gateway_url=settings.gateway_url,
     )
     _client.set_client(gw)
-    _run_task = asyncio.create_task(gw.run())
+    _run_task = asyncio.create_task(_run_after(_run_task, gw))
     log.info("Gateway client started (instance_id=%s)", instance_id)
+
+
+async def _run_after(previous: asyncio.Task | None, gw) -> None:
+    """Run ``gw`` once the client before it has ended. One that let go by itself may still
+    be closing: its end clears the session the two share, and the relay admits one
+    connection per installation."""
+    if previous is not None and not previous.done():
+        await asyncio.wait({previous})
+    await gw.run()
 
 
 async def shutdown(*, expected_client=None) -> bool:

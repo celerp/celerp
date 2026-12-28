@@ -248,7 +248,7 @@ def _personal():
     for field, blank in anonymized_customer("").items():
         value = Projection.state[field].as_string()
         left.append(value.is_not(None) if blank is None
-                    else value != sa.func.replace(_import_key(), customer_key(""), blank))
+                    else value != sa.literal(blank) + sa.func.substr(_import_key(), len(customer_key("")) + 1))
     return sa.or_(*left, *(Projection.state[("attributes", place)].as_string().is_not(None)
                            for place in CUSTOMER_PLACE))
 

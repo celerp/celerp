@@ -466,9 +466,10 @@ class GatewayClient:
                 return
             if await self._should_reap():
                 log.info("Gateway: tunnel not needed and idle past grace; dropping tunnel.")
-                await self.close()
+                # The slot empties first: close() ends run(), which cancels this task.
                 if get_client() is self:
                     set_client(None)
+                await self.close()
                 return
 
     @property
@@ -542,6 +543,8 @@ class GatewayClient:
             async with websockets.connect(
                 self._url, ssl=_ssl_ctx, ping_interval=20, ping_timeout=20, max_size=160 * 1024 * 1024
             ) as ws:
+                if not self._running:
+                    return  # stopped while connecting: close() had no socket to close
                 self._ws = ws
                 # Read current TOS version from config
                 from celerp.config import read_config
