@@ -26,7 +26,7 @@ from celerp_fixed_assets.operations import (
     WRITTEN_OFF_OVER_COST, _create_asset, _date, _effects, _money_in, _move, _next_numbers,
     _run, _undo, after_cutover, tag_taken)
 from celerp_fixed_assets.store import _emit, _entities, _state
-from ui.i18n import t
+from ui.i18n import refusal_text, t
 
 KEYS = ("manage_accounting",)
 MAX_ROWS = 10_000
@@ -197,7 +197,7 @@ def _check(books: _Books, numbered: list[tuple[int, RegisterRow]], excluded: set
             try:
                 return call()
             except HTTPException as exc:
-                bad(field, str(exc.detail))
+                bad(field, refusal_text(exc.detail))
                 return None
 
         out.append(row)
@@ -297,7 +297,7 @@ def _policy(books: _Books, cls: dict, v: dict, bad) -> dict:
     try:
         setup.check_policy(policy, books.settings)
     except HTTPException as exc:
-        bad("method" if "method" in given else given[0], str(exc.detail))
+        bad("method" if "method" in given else given[0], refusal_text(exc.detail))
     return policy
 
 

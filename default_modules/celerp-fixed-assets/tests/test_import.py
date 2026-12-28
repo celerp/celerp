@@ -126,6 +126,7 @@ async def test_j5_row_errors_named(fa):
     assert f"{car['number']} is already" in errors[(12, "number")]
     assert (13, "available_date") in errors
     assert (14, "method") in errors
+    assert not [m for m in errors.values() if "message_key" in m]  # words, never the refusal as code
     # A confirm with rows still in error is refused, whatever its fingerprint.
     preview = await _preview(fa, rows[:2])
     refused = await fa.post("/imports", {"rows": rows[:2], "as_at": cut, "op_key": "bad",
