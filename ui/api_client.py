@@ -4299,7 +4299,7 @@ async def list_import_batches(token: str) -> dict:
 
 async def undo_import_batch(token: str, batch_id: str) -> dict:
     """POST /items/import/batches/{batch_id}/undo — undo an import batch."""
-    async with _api_client(token) as c:
+    async with _bulk_api_client(token, timeout=1800.0) as c:
         return _raise(await c.post(f"/items/import/batches/{batch_id}/undo")).json()
 
 

@@ -18,8 +18,11 @@ An erased item that came from a connector stays erased: its connector identity i
 in the company settings, and a later sync of that record writes nothing."""
 from __future__ import annotations
 
+import re
+
 import sqlalchemy as sa
 from fastapi import HTTPException
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.accounting_roles import refusal
@@ -30,6 +33,7 @@ from celerp.models.projections import Projection
 from celerp.services.company_lock import lock_company, locked_company
 
 _CHUNK = 200
+_UUID = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 
 # The connector identities (state "idempotency_key") of erased items, sorted.
 ERASED_CONNECTOR_ITEMS = "erased_connector_items"
@@ -92,6 +96,20 @@ async def _mentions(session: AsyncSession, company_id, needles: dict[str, list[s
     own = set(needles) | set(besides)
     pairs = [(eid, n) for eid, ns in needles.items() for n in ns if n]
     found: dict[str, set[str]] = {}
+    if len(pairs) > _CHUNK:
+        # Reading every record again for each chunk takes time with the square of a large
+        # import, so the needles that hold a UUID, as item ids do, are found in one read.
+        by_uuid: dict[str, list[tuple[str, str]]] = {}
+        rest = []
+        for pair in pairs:
+            held = re.search(_UUID, pair[1])
+            (by_uuid.setdefault(held.group(), []) if held else rest).append(pair)
+        pairs = rest
+        for other, text in await _texts_holding(session, company_id, list(by_uuid), own) if by_uuid else ():
+            for held in set(re.findall(_UUID, text)) & by_uuid.keys():
+                for eid, n in by_uuid[held]:
+                    if n in text:
+                        found.setdefault(eid, set()).add(other)
     for start in range(0, len(pairs), _CHUNK):
         chunk = pairs[start:start + _CHUNK]
         terms = sorted({n for _, n in chunk})
@@ -111,6 +129,23 @@ async def _mentions(session: AsyncSession, company_id, needles: dict[str, list[s
             if hits:
                 found.setdefault(eid, set()).update(hits)
     return found
+
+
+async def _texts_holding(session: AsyncSession, company_id, uuids: list[str], own: set[str]) -> list[tuple[str, str]]:
+    """The id and text of each record and ledger row outside ``own`` that holds one of ``uuids``."""
+    def listed(values):
+        return sa.select(sa.func.unnest(sa.literal(list(values), ARRAY(sa.Text))))
+
+    texts: list[tuple[str, str]] = []
+    for model, text in ((Projection, Projection.entity_id + "\n" + sa.cast(Projection.state, sa.Text)),
+                        (LedgerEntry, sa.cast(LedgerEntry.data, sa.Text))):
+        held = sa.func.regexp_matches(text, _UUID, "g").table_valued(
+            sa.column("held", ARRAY(sa.Text))).render_derived()
+        texts += [(eid, body) for eid, body in (await session.execute(sa.select(model.entity_id, text).where(
+            model.company_id == company_id, model.entity_id.not_in(listed(own)),
+            sa.exists(sa.select(sa.literal(1)).select_from(held).where(held.c.held[1].in_(listed(uuids)))),
+        ))).all()]
+    return texts
 
 
 async def release_from_imports(session: AsyncSession, company_id, entity_ids) -> None:
@@ -190,7 +225,8 @@ async def erase_items(session: AsyncSession, company_id, entity_ids) -> None:
     await require_unlocked_history(session, company_id, ids)
     keys = {(state or {}).get("idempotency_key") for (state,) in (await session.execute(
         sa.select(Projection.state).where(Projection.company_id == company_id, among(Projection.entity_id, ids))))}
-    keys.discard(None)
+    # A file import's own row keys (celerp_inventory.services.import_operation_key) name nothing a connector syncs.
+    keys = {k for k in keys if k and not k.startswith("import:")}
     if keys:
         company = await locked_company(session, company_id)
         settings = dict(company.settings or {})
