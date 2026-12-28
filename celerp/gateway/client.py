@@ -543,7 +543,7 @@ class GatewayClient:
             async with websockets.connect(
                 self._url, ssl=_ssl_ctx, ping_interval=20, ping_timeout=20, max_size=160 * 1024 * 1024
             ) as ws:
-                if not self._running:
+                if self._stop_event.is_set():
                     return  # stopped while connecting: close() had no socket to close
                 self._ws = ws
                 # Read current TOS version from config
