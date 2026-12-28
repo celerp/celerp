@@ -77,7 +77,7 @@ from celerp.services.auth import HAS_COMPANY, hold_companyless_login, password_a
 from celerp.services.business_time import business_today
 from celerp.services.company_settings import NUMBERING_CONFIRMED, RETURNS_HELD, SET_BY_KEYS
 from celerp.services import company_backup_files as files
-from celerp.services.company_backup_files import private_file
+from celerp.services.company_backup_files import TRY_AGAIN, private_file
 from celerp.services.company_lock import hold_company, lock_company, lock_company_for_deletion, locked_company
 from celerp.services.locations import make_default_location
 from celerp.services.lot_origin import place_company_stock
@@ -233,6 +233,7 @@ NOT_A_MEMBER = "company_backup.err_not_a_member"
 DEACTIVATED = "company_backup.err_deactivated"
 STALE_PREVIEW = "company_backup.err_stale_preview"
 ATTACHMENT_MISSING = "company_backup.err_attachment_missing"
+FILES_MISSING = "company_backup.err_files_missing"
 MODULES_REQUIRED = "company_backup.err_modules_required"
 UNIDENTIFIED_EVENTS = "company_backup.err_unidentified_events"
 NAME_TAKEN = "company_backup.err_name_taken"
@@ -257,9 +258,6 @@ _KEY_TYPES = frozenset({"uuid", "text", "varchar"})
 _CHUNK = 1024 * 1024
 
 
-TRY_AGAIN = "try_again"
-
-
 class BackupError(Exception):
     """A refusal, with nothing restored. One with a ``code`` is one the owner can put right
     and continue with the same upload (``TRY_AGAIN``: a temporary problem, so the same request
@@ -281,6 +279,14 @@ class StalePreview(BackupError):
     def __init__(self, plan: RestorePlan) -> None:
         super().__init__(409, t(STALE_PREVIEW), "stale_preview")
         self.plan = plan
+
+
+class FilesMissing(BackupError):
+    """A copy would be made without ``files``, which cannot be read; asked before it is."""
+
+    def __init__(self, files: list[dict]) -> None:
+        super().__init__(409, t(FILES_MISSING), "files_missing")
+        self.files = files
 
 
 class ReplaceUnfinished(BackupError):
@@ -677,33 +683,58 @@ def _without(columns: list[str]) -> str:
 
 # ── Export ───────────────────────────────────────────────────────────────────
 
-def _collect_urls(value, company_id, found: dict[str, str], types: dict[str, str]) -> None:
-    """Record every attachment URL stored for ``company_id`` in a value, by stored name, and
-    the type recorded beside a URL in the same object."""
-    if isinstance(value, str):
-        name = attachments.company_file_name(company_id, value)
-        if name is not None and found.setdefault(name, value) != value:
-            raise BackupError(409, t("company_backup.err_attachment_name_twice", name=name))
-    elif isinstance(value, dict):
-        if isinstance(value.get("url"), str) and isinstance(value.get("mime"), str):
-            types.setdefault(value["url"], value["mime"])
-        for v in value.values():
-            _collect_urls(v, company_id, found, types)
-    elif isinstance(value, list):
-        for v in value:
-            _collect_urls(v, company_id, found, types)
+class _Files:
+    """The attachment files a company's values refer to: each URL's stored name, what is
+    recorded beside it (its type and the name it was uploaded with), and its record."""
+
+    def __init__(self, company_id) -> None:
+        self.company_id = company_id
+        self.found: dict[str, str] = {}
+        self.facts: dict[str, dict] = {}
+        self.records: dict[str, str] = {}
+
+    def collect(self, value, record: str = "") -> None:
+        if isinstance(value, str):
+            name = attachments.company_file_name(self.company_id, value)
+            if name is not None:
+                self.found[value] = name
+                if record:
+                    self.records.setdefault(value, record)
+        elif isinstance(value, dict):
+            if isinstance(value.get("url"), str) and (value.get("mime") or value.get("filename")):
+                self.facts.setdefault(value["url"], value)
+            for v in value.values():
+                self.collect(v, record)
+        elif isinstance(value, list):
+            for v in value:
+                self.collect(v, record)
+
+    def backup_name(self, url: str, taken) -> str | None:
+        """The name a stored file travels under: its own when it ends in its type's stored
+        extension, otherwise renamed to the stored extension of the type recorded beside it
+        (files stored before extensions were derived from the type), and a fresh one when
+        another file has it. None when neither gives an allowed type, since a restore would
+        not store the file."""
+        name = self.found[url]
+        mime = attachments.stored_file_type(name) or self.facts.get(url, {}).get("mime")
+        backup_name = attachments.stored_file_name(name, mime) if isinstance(mime, str) else None
+        if backup_name in taken:
+            return attachments.stored_file_name(uuid.uuid4().hex, mime)
+        return backup_name
+
+    def missing(self, url: str) -> dict:
+        """How a file left out of the copy is listed: by the name it was uploaded with and
+        its record's."""
+        return {"url": url, "name": str(self.facts.get(url, {}).get("filename") or self.found[url]),
+                "record": self.records.get(url, "")}
 
 
-def _backup_name(name: str, url: str, types: dict[str, str]) -> str:
-    """The name a stored file travels under: its own when it ends in its type's stored
-    extension, otherwise renamed to the stored extension of the type recorded beside it
-    (files stored before extensions were derived from the type). Refused when neither
-    gives an allowed type, since a restore would refuse the file."""
-    mime = attachments.stored_file_type(name) or types.get(url)
-    backup_name = attachments.stored_file_name(name, mime) if mime else None
-    if backup_name is None:
-        raise BackupError(409, t("company_backup.err_attachment_type_unstored", url=url))
-    return backup_name
+def _record_name(table: str, row: dict) -> str:
+    """What a person knows a record by; "" for a row that is not one."""
+    if table != "projections":
+        return ""
+    state = row.get("state") or {}
+    return str(state.get("ref_id") or state.get("name") or row.get("entity_id") or "")
 
 
 async def _share_schema(session: AsyncSession, *, restoring: bool) -> None:
@@ -817,9 +848,8 @@ async def _export_company(session: AsyncSession, company_id, partial: Path, *, p
                 raise error
         tables = [name for name in plan.order if name not in plan.owners or await holds_rows(name)]
         settings = _kept_settings(company.settings)
-        found: dict[str, str] = {}
-        types: dict[str, str] = {}
-        _collect_urls(settings, company_id, found, types)
+        found = _Files(company_id)
+        found.collect(settings)
         # A module enabled in settings but not installed here is not something this company's
         # data depends on, so it is not a requirement of the backup.
         enabled = {name for name in company_modules(settings) if name in modules.manifests}
@@ -853,27 +883,30 @@ async def _export_company(session: AsyncSession, company_id, partial: Path, *, p
                             if len(body) > MAX_ROW_BYTES or _row_too_large(body):
                                 logger.warning("Company backup refused: a row of %s is too large", name)
                                 raise BackupError(409, t(ROW_TOO_LARGE_TO_BACK_UP))
-                            _collect_urls(json.loads(line), company_id, found, types)
+                            row = json.loads(line)
+                            found.collect(row, _record_name(name, row))
                             body += b"\n"
                             digest.update(body)
                             fh.write(body)
                         rows += len(batch)
                 manifest["tables"][name] = {"columns": table.insertable, "rows": rows, "sha256": digest.hexdigest()}
-            names: dict[str, str] = {}
-            for name in sorted(found):
-                backup_name = _backup_name(name, found[name], types)
-                if names.setdefault(backup_name, name) != name:
-                    raise BackupError(409, t("company_backup.err_attachment_name_twice", name=backup_name))
-            for backup_name, name in sorted(names.items()):
-                url = found[name]
-                try:
-                    body = await attachments.read_company_file(company_id, url,
-                                                              _member_limit(f"attachments/{backup_name}"))
-                except OSError:
-                    logger.warning("Reading an attachment for a company backup failed", exc_info=True)
-                    body = None
+            names: set[str] = set()
+            cloud_down = False
+            for url in sorted(found.found):
+                backup_name, in_cloud = found.backup_name(url, names), url.startswith("http")
+                body = None
+                if backup_name is not None and not (in_cloud and cloud_down):
+                    try:
+                        body = await attachments.read_company_file(company_id, url,
+                                                                  _member_limit(f"attachments/{backup_name}"))
+                    except Exception as exc:
+                        logger.warning("Reading an attachment for a company backup failed", exc_info=True)
+                        # Storage that gave no answer is not asked again for every other file.
+                        cloud_down = in_cloud and not hasattr(exc, "response")
                 if body is None:
-                    raise BackupError(409, t("company_backup.err_attachment_unreadable", url=url))
+                    manifest.setdefault("missing_attachments", []).append(found.missing(url))
+                    continue
+                names.add(backup_name)
                 zf.writestr(f"attachments/{backup_name}", body)
                 manifest["attachments"].append({"url": url, "name": backup_name, "size": len(body),
                                                 "sha256": hashlib.sha256(body).hexdigest()})
@@ -2305,9 +2338,8 @@ async def _as_kept(session: AsyncSession, company: Company, kept: dict) -> bool:
     between this check and the replace."""
     plan = await _classify(session, installed_modules(), strict=True)
     tables: dict[str, str] = {}
-    found: dict[str, str] = {}
-    types: dict[str, str] = {}
-    _collect_urls(_kept_settings(company.settings), company.id, found, types)
+    found = _Files(company.id)
+    found.collect(_kept_settings(company.settings))
     for name in plan.order:
         table = plan.schema[name]
         where = (f"t.company_id = CAST(CAST(:c AS text) AS "
@@ -2318,7 +2350,7 @@ async def _as_kept(session: AsyncSession, company: Company, kept: dict) -> bool:
         digest, rows = hashlib.sha256(), 0
         async for batch in _batches(session, table, company.id, _row_expr(plan, name)):
             for line in batch:
-                _collect_urls(json.loads(line), company.id, found, types)
+                found.collect(json.loads(line))
                 digest.update(line.encode() + b"\n")
             rows += len(batch)
         if rows:
@@ -2326,7 +2358,10 @@ async def _as_kept(session: AsyncSession, company: Company, kept: dict) -> bool:
     if tables != {name: m["sha256"] for name, m in kept["tables"].items() if m["rows"]}:
         return False
     kept_files = {a["url"]: a for a in kept["attachments"]}
-    if set(found.values()) != set(kept_files):
+    missing = [f["url"] for f in kept.get("missing_attachments", [])]
+    if set(found.found) != {*kept_files, *missing}:
+        return False
+    if any([await _still_stored(company.id, url) for url in missing]):
         return False
     for url, entry in kept_files.items():
         try:
@@ -2367,21 +2402,36 @@ async def _settle_replaced(session: AsyncSession, closure, task_id) -> None:
         await run_cleanup_task(session, task_id)
 
 
+async def _still_stored(company_id, url: str) -> bool:
+    """Whether a file may still be in storage; storage that does not answer may hold it."""
+    try:
+        return await attachments.company_file_size(company_id, url) is not None
+    except Exception:
+        return True
+
+
 async def _keep_backup(company_id, name: str) -> tuple[str, dict]:
-    """Back up the company about to be replaced into its lineage's kept backups."""
+    """Back up the company about to be replaced into its lineage's kept backups. A file
+    already gone is listed there; one still stored that could not be saved stops the
+    replace, which would delete it."""
     async with AsyncSession(bind=celerp.db.engine) as session:
         company = await session.get(Company, company_id)
         lineage = lineage_of(company) if company is not None else _first_lineage(company_id)
     kept_id, path = files.new_kept(lineage)
     try:
         manifest = await export_company_snapshot(company_id, path)
+        for file in manifest.get("missing_attachments", []):
+            if await _still_stored(company_id, file["url"]):
+                files.discard_kept(lineage, kept_id)
+                raise BackupError(409, t("company_backup.err_file_not_saved", name=file["name"]))
     except BackupError as exc:
         reason = exc.detail if isinstance(exc.detail, str) else t("company_backup.err_damaged")
         raise BackupError(409, t(REPLACE_NOT_BACKED_UP, company=name,
                                  reason=reason.removesuffix(_NO_COPY_MADE).strip()), "not_backed_up") from None
     files.remember_kept(lineage, kept_id, {
         "company_name": name, "created_at": manifest["created_at"],
-        "kept_at": datetime.now(timezone.utc).isoformat(), "size": path.stat().st_size})
+        "kept_at": datetime.now(timezone.utc).isoformat(), "size": path.stat().st_size,
+        "missing_files": manifest.get("missing_attachments", [])})
     return kept_id, manifest
 
 

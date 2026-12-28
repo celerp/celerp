@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from celerp import db_catalog
 from company_backup_support import manifest, members, token
 from migration_support import auth, maker, real_client, real_engine  # noqa: F401
-from ui.i18n import refusal_text
 from test_company_backup import (
     _bk_cb,
     _bk_cloud,
@@ -244,9 +243,9 @@ async def test_export_snapshot_reads_through_one_dedicated_session(real_engine, 
 
 
 @pytest.mark.parametrize("failure", ["missing", "read_error"])
-async def test_export_unreadable_attachment_removes_partial(real_engine, real_client, tmp_path, monkeypatch, failure):
-    """An attachment that cannot be read stops the backup with a plain message on both downloads and
-    from the service; the unfinished file is removed and no backup file is ever exposed."""
+async def test_export_lists_an_unreadable_attachment(real_engine, real_client, tmp_path, monkeypatch, failure):
+    """An attachment that cannot be read is listed on both downloads, with no backup file left
+    behind; the service makes the copy without it."""
     from celerp.config import settings
     cb = _bk_cb()
     fake = _bk_cloud(monkeypatch, tmp_path)
@@ -267,14 +266,12 @@ async def test_export_unreadable_attachment_removes_partial(real_engine, real_cl
     for params in (None, {"run_id": str(await _bk_run(real_engine, user, cid))}):
         r = await real_client.get("/company-backups/download", params=params, headers=auth(tok))
         assert r.status_code == 409, (params, r.text)
-        detail = refusal_text(r.json()["detail"])
-        assert url in detail and "No copy was made." in detail, detail
+        assert [f["url"] for f in r.json()["missing_files"]] == [url]
         assert not [p for p in folder.rglob("*") if p.is_file()]
     out = tmp_path / "bk-out" / "books.celerp-company"
-    with pytest.raises(cb.BackupError) as err:
-        await cb.export_company_snapshot(cid, out)
-    assert err.value.status_code == 409 and url in err.value.detail
-    assert list(out.parent.iterdir()) == []
+    made = await cb.export_company_snapshot(cid, out)
+    assert [f["url"] for f in made["missing_attachments"]] == [url] and made["attachments"] == []
+    assert list(out.parent.iterdir()) == [out]
     assert len(seen_while_reading) == 3
     assert all(len(names) == 1 and names[0].endswith(".export.partial")
                for names in seen_while_reading[:2]), seen_while_reading
