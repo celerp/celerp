@@ -8635,6 +8635,7 @@
   "acct.recon_reason_client": "クライアントは「{answer}」と言いました。",
   "ai.warn_credits": "AIクレジットを使って{count}個のファイルを読み取ります。",
   "ai.warn_credits_one": "AIクレジットを使って1個のファイルを読み取ります。",
+  "ai.warn_other_currency": "これは{currency}建てですが、会社の帳簿の通貨は{base}です。正しいことを確かめてから確定してください。",
   "acct.recon_block_currency": "この明細書は{currency}にあり、銀行口座は{bank_currency}にあります。",
   "acct.recon_block_no_amount": "行 {n} には読み取れる金額がありません。",
   "acct.recon_block_outside_period": "行 {n} ({date}) は明細期間外です。",

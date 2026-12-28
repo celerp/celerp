@@ -8635,6 +8635,7 @@
   "acct.recon_reason_client": "ลูกค้าตอบว่า: {answer}",
   "ai.warn_credits": "การดำเนินการนี้จะอ่านไฟล์ {count} ไฟล์โดยใช้เครดิต AI",
   "ai.warn_credits_one": "การดำเนินการนี้จะอ่านไฟล์ 1 ไฟล์โดยใช้เครดิต AI",
+  "ai.warn_other_currency": "รายการนี้เป็นสกุลเงิน {currency} แต่บริษัทของคุณใช้ {base} ในบัญชี ตรวจสอบว่าถูกต้องก่อนยืนยัน",
   "acct.recon_block_currency": "ใบแจ้งยอดนี้เป็นสกุลเงิน {currency} แต่บัญชีธนาคารเป็นสกุลเงิน {bank_currency}",
   "acct.recon_block_no_amount": "บรรทัด {n} ไม่มีจำนวนเงินที่อ่านได้",
   "acct.recon_block_outside_period": "บรรทัด {n} ({date}) อยู่นอกช่วงเวลาของใบแจ้งยอด",

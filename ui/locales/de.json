@@ -8635,6 +8635,7 @@
   "acct.recon_reason_client": "Der Mandant sagte: {answer}.",
   "ai.warn_credits": "Dabei werden {count} Dateien mit KI-Credits gelesen.",
   "ai.warn_credits_one": "Dabei wird 1 Datei mit KI-Credits gelesen.",
+  "ai.warn_other_currency": "Dies ist in {currency}, Ihre Bücher werden aber in {base} geführt. Prüfen Sie vor dem Bestätigen, ob das stimmt.",
   "acct.recon_block_currency": "Dieser Kontoauszug lautet auf {currency}; das Bankkonto auf {bank_currency}.",
   "acct.recon_block_no_amount": "In Zeile {n} ist kein Betrag lesbar.",
   "acct.recon_block_outside_period": "Zeile {n} ({date}) liegt außerhalb des Zeitraums des Kontoauszugs.",

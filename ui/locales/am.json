@@ -8635,6 +8635,7 @@
   "acct.recon_reason_client": "ደንበኛው እንዲህ ብሏል፦ {answer}።",
   "ai.warn_credits": "ይህ የ{count} ፋይሎችን ከAI ክሬዲቶች ጋር ያነባል",
   "ai.warn_credits_one": "ይህ 1 ፋይል ከAI ክሬዲቶች ጋር ያነባል.",
+  "ai.warn_other_currency": "ይህ በ{currency} ነው፣ የኩባንያዎ የሂሳብ መዝገቦች ግን በ{base} ናቸው። ከማረጋገጥዎ በፊት ይህ ትክክል መሆኑን ያረጋግጡ።",
   "acct.recon_block_currency": "ይህ መግለጫ በ{currency} ነው፤ የባንክ አካውንቱ በ{bank_currency} ነው።",
   "acct.recon_block_no_amount": "መስመር {n} ሊነበብ የሚችል መጠን የለውም።",
   "acct.recon_block_outside_period": "መስመር {n} ({date}) ከመግለጫው ጊዜ ውጪ ነው።",

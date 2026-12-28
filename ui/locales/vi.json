@@ -8635,6 +8635,7 @@
   "acct.recon_reason_client": "Khách hàng nói: {answer}.",
   "ai.warn_credits": "Thao tác này đọc {count} tệp bằng tín dụng AI.",
   "ai.warn_credits_one": "Thao tác này đọc 1 tệp bằng tín dụng AI.",
+  "ai.warn_other_currency": "Nội dung này bằng {currency}, nhưng sổ sách của công ty bạn dùng {base}. Hãy kiểm tra xem có đúng không trước khi xác nhận.",
   "acct.recon_block_currency": "Bản sao kê này bằng {currency}; tài khoản ngân hàng bằng {bank_currency}.",
   "acct.recon_block_no_amount": "Dòng {n} không có số tiền nào đọc được.",
   "acct.recon_block_outside_period": "Dòng {n} ({date}) nằm ngoài khoảng thời gian của bản sao kê.",
