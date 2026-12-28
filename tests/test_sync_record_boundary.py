@@ -187,12 +187,12 @@ _ROWS = {
     "quickbooks": {
         "sync_products": [{"Name": "No id", "Sku": "A", "Type": "Inventory"}, "text",
                           {"Id": "2", "Name": "Good", "Sku": "B", "Type": "Inventory"}],
-        "sync_orders": [{"DocNumber": "1001"}, "text", {"Id": "2", "DocNumber": "1002"}],
+        "sync_orders": [{"DocNumber": "1001"}, "text", {"Id": "2", "DocNumber": "1002", "TotalAmt": 20, "Balance": 20}],
         "sync_contacts": [{"DisplayName": "No id"}, "text", {"Id": "2", "DisplayName": "Good"}]},
     "xero": {
         "sync_products": [{"Code": "A", "Name": "No id"}, "text", {"ItemID": "2", "Code": "B", "Name": "Good"}],
         "sync_orders": [{"Type": "ACCREC", "InvoiceNumber": "1001"}, "text",
-                        {"Type": "ACCREC", "InvoiceID": "2", "InvoiceNumber": "1002"}],
+                        {"Type": "ACCREC", "InvoiceID": "2", "InvoiceNumber": "1002", "Total": 20, "AmountDue": 20}],
         "sync_contacts": [{"Name": "No id"}, "text", {"ContactID": "2", "Name": "Good"}]},
 }
 
@@ -532,3 +532,126 @@ async def test_an_accounting_item_left_out_is_named_with_what_to_do(monkeypatch,
     if platform == "quickbooks":
         assert "Bundle" in str(result.attention[0]["reason"])
         assert [r.label for r in await connector.preview_products(ctx) if isinstance(r, UnreadRecord)] == ["Item Gift set"]
+
+
+# -- An invoice whose figures its accounting system does not give --------------------------------
+
+
+def _invoice(platform: str, *, lines=((2, 10, 20),), **figures) -> dict:
+    """An open invoice of 20 with ``lines`` of (quantity, price, amount), None being a figure the
+    system leaves out, and ``figures`` changed the same way."""
+    def stated(fields: dict) -> dict:
+        return {name: value for name, value in fields.items() if value is not None}
+
+    if platform == "quickbooks":
+        figures = {"total": 20, "due": 20, **figures}
+        return stated({
+            "Id": "2", "DocNumber": "1002", "TxnDate": "2026-05-02", "CurrencyRef": {"value": "USD"},
+            "TotalAmt": figures.pop("total"), "Balance": figures.pop("due"), **figures,
+            "Line": [stated({"DetailType": "SalesItemLineDetail", "Description": "Ring", "Amount": amount,
+                             "SalesItemLineDetail": stated({"Qty": qty, "UnitPrice": price})})
+                     for qty, price, amount in lines]})
+    figures = {"total": 20, "due": 20, **figures}
+    return stated({
+        "Type": "ACCREC", "InvoiceID": "2", "InvoiceNumber": "1002", "Status": "AUTHORISED",
+        "DateString": "2026-05-02T00:00:00", "CurrencyCode": "USD",
+        "Total": figures.pop("total"), "AmountDue": figures.pop("due"), **figures,
+        "LineItems": [stated({"Description": "Ring", "Quantity": qty, "UnitAmount": price, "LineAmount": amount})
+                      for qty, price, amount in lines]})
+
+
+@pytest.fixture
+async def invoices(connector_session, monkeypatch):
+    """``sync(platform, *invoices)`` imports what the system answers; it returns the run's result
+    and the stored document of invoice 2, None when there is none."""
+    from celerp.models.projections import Projection
+
+    cid = await seed_company(connector_session)
+
+    async def sync(platform: str, *rows: dict, attention=None):
+        connector, ctx, answer = _accounting(monkeypatch, platform)
+        ctx.company_id = str(cid)
+        answer(list(rows))
+        result = await connector.sync_orders(ctx, attention=attention)
+        connector_session.expire_all()
+        row = await connector_session.get(Projection, (cid, f"doc:{platform}:invoice:2"))
+        return result, row and copy.deepcopy(row.state)
+    return sync
+
+
+BOTH = pytest.mark.parametrize("platform", ["quickbooks", "xero"])
+
+
+@BOTH
+@pytest.mark.parametrize("gap,named", [
+    ({"total": None}, "the total"), ({"total": "n/a"}, "the total"),
+    ({"due": None}, "the balance due"), ({"due": "n/a"}, "the balance due"),
+    ({"lines": [("two dozen", 10, None)]}, "Ring"), ({"lines": [("two dozen", None, 20)]}, "Ring"),
+    ({"lines": [(2, "ask", None)]}, "Ring"), ({"lines": [(2, None, None)]}, "Ring"),
+    ({"lines": [(None, 10, None)]}, "Ring"), ({"lines": [(2, 10, "n/a")], "total": None}, "the total"),
+], ids=["no-total", "text-total", "no-balance", "text-balance", "text-quantity", "text-quantity-with-amount",
+        "text-price", "quantity-alone", "price-alone", "text-amount-no-total"])
+async def test_an_invoice_without_a_figure_waits_on_the_list_until_its_system_gives_it(invoices, platform, gap, named):
+    other = {**_invoice(platform), "Id": "3", "InvoiceID": "3", "DocNumber": "1003", "InvoiceNumber": "1003"}
+    result, doc = await invoices(platform, _invoice(platform, **gap), other)
+    assert (result.ok, result.created, doc) == (True, 1, None)
+    [entry] = result.attention
+    assert (entry["id"], entry["label"], entry["kind"]) == ("2", "Invoice 1002", "unwritten")
+    assert named in entry["reason"]["message"] and "save" in entry["reason"]["message"]
+
+    result, doc = await invoices(platform, _invoice(platform), attention=result.attention)
+    assert (result.created, result.attention) == (1, [])
+    assert (doc["status"], doc["total"], doc["amount_outstanding"]) == ("open", 20.0, 20.0)
+
+
+@BOTH
+async def test_an_imported_invoice_keeps_its_figures_when_a_later_answer_lacks_one(invoices, platform):
+    _, before = await invoices(platform, _invoice(platform))
+    result, after = await invoices(platform, _invoice(platform, due=None))
+    assert after == before
+    assert [entry["id"] for entry in result.attention] == ["2"]
+
+
+@BOTH
+@pytest.mark.parametrize("line,stored", [
+    ((None, None, None), (1, 0.0, 0.0)), ((None, None, 20), (1, 20.0, 20.0)), ((None, 10, 20), (2, 10.0, 20.0)),
+    ((2, None, 20), (2, 10.0, 20.0)), ((2, 10, None), (2, 10.0, 20.0)), ((0, 10, 0), (0, 10.0, 0.0)),
+    ((2, 10, 18), (2, 10.0, 18.0)),
+], ids=["description-only", "amount-alone", "no-quantity", "no-price", "no-amount", "zero-quantity", "discounted"])
+async def test_a_line_its_other_figures_settle_is_an_ordinary_line(invoices, platform, line, stored):
+    result, doc = await invoices(platform, _invoice(platform, lines=[line]))
+    assert (result.ok, result.created, result.attention) == (True, 1, [])
+    [kept] = doc["line_items"]
+    assert (kept["name"], kept["quantity"], kept["unit_price"], kept["line_total"]) == ("Ring", *stored)
+
+
+@BOTH
+async def test_a_line_whose_amount_is_no_multiple_of_its_price_does_not_get_an_invented_quantity(invoices, platform):
+    result, doc = await invoices(platform, _invoice(platform, lines=[(None, 7, 20)]))
+    assert doc is None and "Ring" in result.attention[0]["reason"]["message"]
+
+
+@pytest.mark.parametrize("platform,stated", [
+    ("quickbooks", {"TxnTaxDetail": {"TotalTax": 1.4}}),
+    ("xero", {"SubTotal": 20, "TotalTax": 1.4}),
+])
+async def test_a_total_left_out_is_its_lines_and_tax(invoices, platform, stated):
+    result, doc = await invoices(platform, _invoice(platform, total=None, due=21.4, **stated))
+    assert (result.attention, doc["total"], doc["amount_outstanding"]) == ([], 21.4, 21.4)
+
+
+@pytest.mark.parametrize("unsure", [
+    {"GlobalTaxCalculation": "TaxInclusive"},
+    {"Line": [{"DetailType": "DiscountLineDetail", "Amount": 2}]},
+], ids=["tax-inclusive", "discount"])
+async def test_a_quickbooks_total_its_lines_do_not_settle_is_not_worked_out(invoices, unsure):
+    invoice = {**_invoice("quickbooks", total=None, TxnTaxDetail={"TotalTax": 1.4}), **unsure}
+    result, doc = await invoices("quickbooks", invoice)
+    assert doc is None and "the total" in result.attention[0]["reason"]["message"]
+
+
+@pytest.mark.parametrize("stated,due", [
+    ({"AmountPaid": 5, "AmountCredited": 3}, 12.0), ({"Status": "PAID"}, 0.0)], ids=["part-paid", "paid"])
+async def test_a_xero_balance_left_out_is_what_its_payments_leave(invoices, stated, due):
+    result, doc = await invoices("xero", {**_invoice("xero", due=None), **stated})
+    assert (result.attention, doc["amount_outstanding"]) == ([], due)

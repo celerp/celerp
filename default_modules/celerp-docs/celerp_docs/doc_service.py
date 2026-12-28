@@ -30,6 +30,39 @@ def _line_total(li_total, qty: float, unit_price: float, currency: str | None) -
     return _amt(base, currency)
 
 
+def _figure(value, service: str, name: str, **named):
+    """``value``, a figure of an invoice of the accounting system ``service``. None is one it
+    neither gives nor settles by its others: the invoice is then refused by the figure's
+    ``name``, for the sync to list, never written with a zero."""
+    if value is None:
+        raise Refused("connectors.attention_figure_missing", service=service, figure=catalog_refusal(name, **named))
+    return value
+
+
+def _stated_line(name, qty, price, amount, currency: str | None, service: str) -> dict:
+    """One line of an accounting system's invoice. A figure it leaves out is worked out where
+    the other two settle it. An amount alone is one unit at that amount, and a line with no
+    figure at all is a description, which charges nothing."""
+    from celerp.services.money import round_rate
+
+    absent = [value in (None, "") for value in (qty, price, amount)]
+    qty, price, amount = (to_decimal(value, tolerant=True) for value in (qty, price, amount))
+    if absent[0] and absent[1] and (absent[2] or amount is not None):
+        amount = amount or to_decimal(0)
+        qty, price = to_decimal(1), amount
+    elif amount is None and None not in (qty, price):
+        amount = qty * price
+    elif amount is not None and None in (qty, price) and (known := qty or price):
+        if qty is None and round(amount / known, 6) * known == amount:
+            qty = round(amount / known, 6)
+        elif price is None:
+            price = round_rate(amount / known, currency or "")
+    for value in (qty, price, amount):
+        _figure(value, service, "connectors.figure_line", line=name or "--")
+    return {"name": name or "", "quantity": to_stored_float(qty), "unit_price": to_stored_float(price),
+            "line_total": _amt(amount, currency)}
+
+
 def _source_rate(value, *, invert: bool = False):
     if value in (None, ""):
         return None
@@ -1912,7 +1945,8 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
     async with SessionLocal() as session:
         ref_id = str(invoice.get("DocNumber") or f"quickbooks-{invoice['Id']}")
         currency = (invoice.get("CurrencyRef") or {}).get("value")
-        balance = _amt(invoice.get("Balance"), currency)
+        balance = _amt(_figure(
+            to_decimal(invoice.get("Balance"), tolerant=True), "QuickBooks", "connectors.figure_balance"), currency)
         status = "closed" if balance == 0 else "open"
 
         line_items = []
@@ -1920,16 +1954,18 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
             if line.get("DetailType") != "SalesItemLineDetail":
                 continue  # skip subtotal/discount/other detail rows
             detail = line.get("SalesItemLineDetail") or {}
-            qty = (q if (q := to_float(detail.get("Qty"), tolerant=True)) is not None else 1)
-            unit_price = (to_float(detail.get("UnitPrice"), tolerant=True) or 0.0)
-            line_total = _line_total(line.get("Amount"), qty, unit_price, currency)
-            line_items.append({
-                "name": line.get("Description", ""),
-                "quantity": qty,
-                "unit_price": unit_price,
-                "line_total": line_total,
-            })
-        total = _amt(invoice.get("TotalAmt"), currency)
+            line_items.append(_stated_line(line.get("Description"), detail.get("Qty"), detail.get("UnitPrice"),
+                                           line.get("Amount"), currency, "QuickBooks"))
+        total = to_decimal(invoice.get("TotalAmt"), tolerant=True)
+        tax = to_decimal((invoice.get("TxnTaxDetail") or {}).get("TotalTax"), tolerant=True)
+        # Its lines and tax are the total only where no line is a discount or a group, and no
+        # price holds its tax already.
+        if (total is None and tax is not None and line_items
+                and invoice.get("GlobalTaxCalculation") in (None, "TaxExcluded", "NotApplicable")
+                and all(line.get("DetailType") in ("SalesItemLineDetail", "SubTotalLineDetail", "DescriptionOnly")
+                        for line in invoice["Line"])):
+            total = money_total([tax, *(line["line_total"] for line in line_items)])
+        total = _amt(_figure(total, "QuickBooks", "connectors.figure_total"), currency)
 
         data = {
             "doc_type": "invoice",
@@ -1982,18 +2018,19 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
 
         line_items = []
         for li in invoice.get("LineItems", []):
-            qty = (q if (q := to_float(li.get("Quantity"), tolerant=True)) is not None else 1)
-            unit_price = (to_float(li.get("UnitAmount"), tolerant=True) or 0.0)
-            line_total = _line_total(li.get("LineAmount"), qty, unit_price, currency)
-            line_items.append({
-                "name": li.get("Description", ""),
-                "quantity": qty,
-                "unit_price": unit_price,
-                "line_total": line_total,
-            })
-        total = _amt(invoice.get("Total"), currency)
-        due = to_decimal(invoice.get("AmountDue"), tolerant=True)
-        amount_due = _amt(due if due is not None else (total if status == "open" else 0.0), currency)
+            line_items.append(_stated_line(li.get("Description"), li.get("Quantity"), li.get("UnitAmount"),
+                                           li.get("LineAmount"), currency, "Xero"))
+        total, due, subtotal, tax, paid, credited = (
+            to_decimal(invoice.get(key), tolerant=True)
+            for key in ("Total", "AmountDue", "SubTotal", "TotalTax", "AmountPaid", "AmountCredited"))
+        if total is None and None not in (subtotal, tax):
+            total = subtotal + tax + (to_decimal(invoice.get("RoundingAmount"), tolerant=True) or 0)
+        total = _amt(_figure(total, "Xero", "connectors.figure_total"), currency)
+        if due is None and status == "closed":
+            due = 0
+        elif due is None and None not in (paid, credited):
+            due = to_decimal(total) - paid - credited
+        amount_due = _amt(_figure(due, "Xero", "connectors.figure_balance"), currency)
 
         data = {
             "doc_type": "invoice",
