@@ -814,7 +814,15 @@ async def test_shared_sku_needs_a_lots_decision_and_disagreeing_rows_block(sessi
     assert _codes(plan) == [(1, "duplicate_sku_lots"), (2, "duplicate_sku_lots")]
     assert plan.duplicate_groups == [{"sku": "D-1", "rows": [1, 2], "quantity": 3.0, "conflict": False}]
 
-    conflict = [lots[0], {**lots[1], "cost_price": "12"}]
+    # Lots of one product are often bought at different costs: a choice, not a conflict.
+    bought_twice = [lots[0], {**lots[1], "cost_price": "12"}]
+    plan = await svc.build_import_plan(session, company_id, "admin", {}, bought_twice, upsert=False)
+    assert _codes(plan) == [(1, "duplicate_sku_lots"), (2, "duplicate_sku_lots")]
+    plan = await svc.build_import_plan(session, company_id, "admin", {}, bought_twice, upsert=False,
+                                       decisions={"separate_lots": ["D-1"]})
+    assert (_codes(plan), [r["data"]["cost_price"] for r in plan.records]) == ([], [10.0, 12.0])
+
+    conflict = [{**lots[0], "retail_price": "20"}, {**lots[1], "retail_price": "25"}]
     plan = await svc.build_import_plan(session, company_id, "admin", {}, conflict, upsert=False,
                                        decisions={"separate_lots": ["D-1"]})
     assert _codes(plan) == [(1, "duplicate_sku_conflict"), (2, "duplicate_sku_conflict")]

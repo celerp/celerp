@@ -4049,10 +4049,12 @@ def _summary_rows(rows: list[dict], included: list[int]) -> list[int]:
 
 
 def _identity(row: dict) -> tuple:
-    """What two rows must agree on to be lots of one product: category and prices.
+    """What two rows must agree on to be lots of one product: category and selling prices.
 
-    Lots of one SKU often carry their own names, so the name is not compared."""
-    prices = sorted((k, to_float(v, tolerant=True)) for k, v in row.items() if k.endswith(PRICE_SUFFIXES))
+    Lots of one SKU often carry their own names and are bought at their own costs, so
+    neither is compared."""
+    prices = sorted((k, to_float(v, tolerant=True)) for k, v in row.items()
+                    if k.endswith(PRICE_SUFFIXES) and not is_cost_price_type(k.removesuffix("_total")))
     return (str(row.get("category") or ""), prices)
 
 
@@ -4185,7 +4187,7 @@ async def build_import_plan(
         if group["conflict"]:
             code, message = "duplicate_sku_conflict", (
                 f"SKU '{group['sku']}' is on rows {', '.join(map(str, group['rows']))} with a different "
-                "category or price; correct the rows or exclude the wrong ones"
+                "category or selling price; correct the rows or exclude the wrong ones"
             )
         elif group["sku"] not in decisions["separate_lots"]:
             code, message = "duplicate_sku_lots", (
