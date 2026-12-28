@@ -90,6 +90,18 @@ async def woocommerce_order_anchor_ids(session: AsyncSession, company_id, doc) -
     return anchors
 
 
+async def linked_identities(session: AsyncSession, company_id, platform: str, identities: list[str]) -> list[str]:
+    """Those of the store products ``identities`` (outbound_queue.link_identity) an item is linked
+    to. None while Inventory is not running: no stock is sent then."""
+    if not is_running("celerp-inventory"):
+        return []
+    from celerp_inventory.services import resolve_external_product
+
+    return [identity for identity in identities
+            if await resolve_external_product(session, company_id, platform,
+                                              *(part or None for part in identity.partition(":")[::2])) is not None]
+
+
 async def woocommerce_products_awaiting_reconciliation(session: AsyncSession, company_id) -> set[str]:
     """Catalog products on any WooCommerce order still waiting for a person to
     reconcile it. Outbound stock sync stays paused for each of them. Reads the

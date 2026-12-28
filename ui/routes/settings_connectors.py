@@ -700,7 +700,7 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
     for an exchange rate) links to that draft; one the lock date holds links to Period lock.
     ``error`` explains why the
     last action did not apply."""
-    from celerp.connectors.upsert import STOCK_UNKNOWN, UNWRITTEN, VALUES_KEPT
+    from celerp.connectors.upsert import STOCK_HELD, STOCK_UNKNOWN, UNWRITTEN, VALUES_KEPT
 
     record_id = str(entry.get("id", ""))
     item_id = f"connector-attention-{platform}-{record_id}"
@@ -763,10 +763,12 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
         label = A(label, href=safe_url(f"/inventory/{entry['entity_id']}"))
     reason = entry.get("reason", "")
     # A record that could not be read says itself what to do.
-    if entry.get("kind") == UNWRITTEN and not (
+    if entry.get("kind") == UNWRITTEN and not entry.get("reconciled") and not (
             isinstance(reason, dict) and reason.get("message_key") == "connectors.record_unreadable"):
-        action = Span(" ", t("connectors.attention_retried", lang, service=get_connector(platform).display_name))
+        action = Span(" ", t("connectors.attention_retried", lang, service=get_connector(platform).display_name), action)
     kept = Span()
+    if entry.get(STOCK_HELD) and not entry.get("reconciled"):
+        kept = Span(" ", t("connectors.attention_stock_held", lang, service=get_connector(platform).display_name))
     if entry.get(VALUES_KEPT):  # the first sync's choice, which a later sync does not act on
         label = A(label, href=safe_url(f"/inventory/{entry[VALUES_KEPT]}"))
         kept = Span(" ", t("connectors.attention_celerp_values_kept", lang,

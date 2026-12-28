@@ -219,8 +219,9 @@ async def _ready_config(session: AsyncSession, company_id, connector, entity: st
                      else [execution_resource("entity", entity)])
         reasons = [eligible(connector, config, row, "manual_sync", r) for r in resources]
         if None not in reasons:
+            reason = reasons[0] if reasons else "first_sync_not_finished"
             with _execution_refusals(connector):
-                raise ExecutionRefused(reasons[0] if reasons else "first_sync_not_finished")
+                raise ExecutionRefused(reason)
     return config
 
 
@@ -1156,6 +1157,8 @@ async def _set_order_reconciled(
         connector = connectors.get(connector_name)
     except KeyError:
         raise HTTPException(status_code=404, detail=t("connectors.unknown_connector", platform=connector_name))
+    from celerp.connectors.upsert import STOCK_HELD, held_stock, send_freed_stock
+
     woocommerce = connector_name == "woocommerce"
     require_on(await company_settings(company_id), "celerp-docs")
     from celerp_docs.doc_service import (
@@ -1171,8 +1174,9 @@ async def _set_order_reconciled(
         missing=t("error.order_no_attention"),
     )
     try:
-        # An order whose number another record holds was never imported: the list holds its mark.
-        if woocommerce and not entry.get("number_held"):
+        # An order whose number another record holds, or that could not come in, was never
+        # imported in this state: the list holds its mark.
+        if woocommerce and not (entry.get("number_held") or entry.get(STOCK_HELD)):
             await set_woocommerce_order_reconciled(
                 session, str(company_id), order_id,
                 signature=entry["signature"], reconciled=signature is not None,
@@ -1185,6 +1189,7 @@ async def _set_order_reconciled(
         await session.rollback()
         raise HTTPException(status_code=404, detail=refusal_detail(exc)) from exc
     await session.commit()
+    await send_freed_stock(company_id, connector_name, set(entry.get(STOCK_HELD) or ()) - held_stock([entry]))
     return {"entry": entry}
 
 

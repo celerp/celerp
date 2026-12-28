@@ -137,6 +137,7 @@ async def run_connector_sync(
                 continue
             # An entity whose dependency did not complete does not run; the rest still do.
             waits_for = sorted(dep for dep in dependencies.get(entity, ()) if completed.get(dep) is not True)
+            waits_for += sorted(dep for dep in connector.outbound_after.get(entity, ()) if completed.get(dep) is False)
             if waits_for:
                 completed[entity] = False
                 if off := [dep for dep in waits_for if dep not in full]:
@@ -685,6 +686,7 @@ async def run_sync(
     import sqlalchemy as sa
 
     from celerp.connectors.execution import ExecutionError
+    from celerp.connectors.upsert import held_stock, send_freed_stock
     from celerp.db import get_session_ctx
     from celerp.models.connector_config import ConnectorConfig
 
@@ -702,6 +704,7 @@ async def run_sync(
         started_at = datetime.now(timezone.utc)
         run_id = await _begin_run(company_id, connector.name, entity, effective_direction.value, started_at)
         decided: dict = {}
+        held: set[str] = set()
         try:
             async with get_session_ctx() as session:
                 config = await session.scalar(sa.select(ConnectorConfig).where(
@@ -732,6 +735,7 @@ async def run_sync(
                     if "attention" in accepts:
                         options["attention"] = await attention_entries(company_id, connector.name, entity)
                         decided = _decisions(options["attention"])
+                        held = held_stock(options["attention"])
                     if reconcile and "reconcile" in accepts:
                         options["reconcile"] = True
                     if "orders_from" in accepts:
@@ -785,6 +789,8 @@ async def run_sync(
             status,
             decided,
         )
+        if held and result.attention is not None:
+            await send_freed_stock(company_id, connector.name, held - held_stock(result.attention))
 
         log.info(
             "sync_run %s.%s company=%s status=%s created=%d updated=%d skipped=%d errors=%d",

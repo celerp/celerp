@@ -33,6 +33,10 @@ STOCK_UNKNOWN = "stock_unknown"
 # On the entry of a product whose store values a first sync was to take: its item, which keeps
 # Celerp's values when a later sync brings the product in.
 VALUES_KEPT = "values_kept"
+# On the entry of a store order that did not come in: the linked products it names, whose stock
+# is not sent to the store while the order waits, because the store took its goods and Celerp's
+# figure does not count them yet (hold_order_stock).
+STOCK_HELD = "stock_held"
 _NO_ID = "unread:"  # the id of such an entry for a record that states no id of its own
 _RETRY_CHUNK = 50
 
@@ -84,6 +88,49 @@ def hold_unwritten(exc: Exception, connector, *, key: str, label: str, pending: 
     # A refusal says what to do; what a malformed value raised says nothing to a person.
     says = refused or hasattr(exc, "detail") or type(exc) is ValueError
     pending[key] = UnreadRecord(key, label, connector.display_name, refusal_detail(exc) if says else None).entry
+
+
+async def hold_order_stock(ctx, connector, entry: dict, order: dict, signature: str | None) -> None:
+    """Keep the stock of the linked products ``order`` names from being sent while its ``entry``
+    waits. A person who dealt with the order by hand marks that ``signature`` reconciled; an
+    order whose state cannot be read has none, and is corrected in the store."""
+    from celerp.connectors.outbound_queue import link_identity
+    from celerp.connectors.product_links import linked_identities
+    from celerp.db import SessionLocal
+
+    lines = order.get("line_items")
+    # WooCommerce writes 0 for a line without a variation.
+    named = {link_identity({**line, "variation_id": line.get("variation_id") or None})
+             for line in (lines if isinstance(lines, list) else ()) if isinstance(line, dict) and line.get("product_id")}
+    async with SessionLocal() as session:
+        held = await linked_identities(session, ctx.company_id, connector.name, sorted(named))
+    if held:
+        entry.update({STOCK_HELD: held, **({"signature": signature} if signature else {})})
+
+
+def held_stock(entries: list[dict]) -> set[str]:
+    """The products whose stock the waiting orders in ``entries`` hold."""
+    return {key for entry in entries if not entry.get("reconciled") for key in entry.get(STOCK_HELD) or ()}
+
+
+async def send_freed_stock(company_id: str, platform: str, products) -> None:
+    """Queue the stock of ``products`` an order no longer holds: what changed while it waited
+    was not sent. One that another order still holds is left out when its turn comes."""
+    from celerp.connectors.outbound_queue import enqueue_outbound
+
+    for product in sorted(products):
+        await enqueue_outbound(str(company_id), platform, "inventory", product)
+
+
+async def _without_held_stock(company_id: str, platform: str, rows: list[dict]) -> list[dict]:
+    """The stock ``rows`` to send, without those of products a waiting order holds."""
+    from celerp.connectors.outbound_queue import link_identity
+    from celerp.connectors.sync_runner import attention_entries
+
+    if not rows or platform != "woocommerce":
+        return rows
+    held = held_stock(await attention_entries(str(company_id), platform, "orders"))
+    return [row for row in rows if link_identity(row["external_link"]) not in held]
 
 
 def to_retry(attention: list[dict] | None, since) -> tuple[list[dict], Any]:
@@ -543,16 +590,17 @@ async def upsert_contact_from_xero(company_id: str, contact: dict) -> str:
 
 async def list_items_with_external_id(company_id: str, platform: str) -> list:
     from celerp_inventory import services as items_svc
-    return await items_svc.list_items_with_external_id(company_id, platform=platform)
+    return await _without_held_stock(
+        company_id, platform, await items_svc.list_items_with_external_id(company_id, platform=platform))
 
 
 async def list_item_for_external_identity(
     company_id: str, platform: str, product_id: str, variation_id: str | None
 ) -> list:
     from celerp_inventory import services as items_svc
-    return await items_svc.list_item_for_external_identity(
+    return await _without_held_stock(company_id, platform, await items_svc.list_item_for_external_identity(
         company_id, platform, product_id, variation_id
-    )
+    ))
 
 
 async def list_items_modified_since_last_sync(company_id: str, platform: str) -> list:

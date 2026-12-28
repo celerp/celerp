@@ -11,10 +11,13 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 import respx
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 import celerp.connectors.upsert as u
+from celerp.connectors.outbound_queue import queued_outbound
+from celerp.connectors.sync_runner import attention_entries, run_connector_sync, run_sync
 from celerp.connectors.woocommerce import WooCommerceConnector
+from celerp.models.connector_config import ConnectorConfig, OutboundQueue
 from celerp.models.projections import Projection
 from celerp_docs.doc_service import WooCommerceReconciliationRequired, set_woocommerce_order_reconciled
 from celerp_inventory import services as items
@@ -188,3 +191,140 @@ async def test_an_order_bound_before_stays_bound(store):  # noqa: F811
     assert await _sellable(store) == 6
     assert len((await store.session.scalars(select(Projection).where(
         Projection.company_id == store.cid, Projection.entity_type == "doc"))).all()) == 1
+
+
+_NOT_MAPPED = {"product_id": 77, "variation_id": 0, "sku": "NOT-HERE", "name": "Other", "quantity": 1,
+               "total": "5.00", "total_tax": "0"}
+
+
+def _with_unmapped() -> dict:
+    """An order of 2 of product 1, taken by the store just now, and of a product Celerp does not have."""
+    order = _order("processing", created=AFTER, paid=AFTER)
+    return {**order, "total": "15.00", "line_items": [*order["line_items"], _NOT_MAPPED]}
+
+
+async def _run(store, orders, *, status: int = 200, plan: bool = False, sent: list | None = None):  # noqa: F811
+    """Orders sync, or the whole ``plan``, with the store answering ``orders``; ``sent`` takes the
+    stock quantities the store is given, by product."""
+    config = await store.session.scalar(select(ConnectorConfig).where(ConnectorConfig.company_id == str(store.cid)))
+    config.entity_directions = {"products": "off", "stock": "outbound", "orders": "inbound", "customers": "off"}
+    await store.session.commit()
+
+    def put(request):
+        if sent is not None:
+            sent.append((request.url.path.rsplit("/", 1)[1], json.loads(request.content)["stock_quantity"]))
+        return httpx.Response(200, json={})
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{WOO}/orders").mock(return_value=httpx.Response(status, json=orders, headers={"X-WP-TotalPages": "1"}))
+        mock.put(url__startswith=f"{WOO}/products/").mock(side_effect=put)
+        if plan:
+            await run_connector_sync(store.connector, str(store.cid), purpose="manual_sync")
+        else:
+            await run_sync(store.connector, str(store.cid), "orders", purpose="manual_sync")
+    store.session.expire_all()
+    return await attention_entries(str(store.cid), "woocommerce", "orders")
+
+
+async def _with_two_products(store) -> None:  # noqa: F811
+    store.products = [_woo_product(n, manage_stock=True, stock_quantity=8) for n in (1, 2)]
+    result, _ = await store.sync()
+    assert result.ok, result.errors
+
+
+async def test_the_stock_of_an_order_that_did_not_come_in_is_not_sent_until_it_does(store):  # noqa: F811
+    await _with_two_products(store)
+    sent: list = []
+    [entry] = await _run(store, [_with_unmapped()], plan=True, sent=sent)
+    # The store sold 2 of product 1 that Celerp still counts; product 2 is not in the order.
+    assert sent == [("2", 8)], (entry, sent)
+    queued = await WooCommerceConnector().sync_inventory_identity_out(_woo_ctx(str(store.cid)), "1")
+    assert queued.skipped == 1 and not queued.errors
+
+    # Another order that comes in does not free the product.
+    other = {**_order("processing", created=AFTER, paid=AFTER), "id": 901, "number": "901"}
+    sent.clear()
+    assert [e["id"] for e in await _run(store, [_with_unmapped(), other], plan=True, sent=sent)] == ["900"]
+    assert sent == [("2", 8)]
+
+    # Corrected in the store, it comes in, draws its goods, and the stock goes out again.
+    sent.clear()
+    assert await _run(store, [_order("processing", created=AFTER, paid=AFTER), other], plan=True, sent=sent) == []
+    assert sorted(sent) == [("1", 4), ("2", 8)]
+
+
+async def test_stock_changed_while_an_order_waited_is_sent_when_it_comes_in(store):  # noqa: F811
+    await _with_eight(store)
+    await _run(store, [_with_unmapped()])
+    company = str(store.cid)
+    await store.session.execute(delete(OutboundQueue).where(OutboundQueue.company_id == company))
+    await store.session.commit()
+    # Still waiting: nothing is queued. Once it comes in, here before it is paid, it is.
+    await _run(store, [_with_unmapped()])
+    assert await queued_outbound(company, "woocommerce", "inventory") == []
+    assert await _run(store, [_order("pending", created=AFTER)]) == []
+    assert await queued_outbound(company, "woocommerce", "inventory") == ["1"]
+
+
+async def test_an_order_dealt_with_by_hand_no_longer_holds_its_stock(store):  # noqa: F811
+    from celerp_connectors.routes import _set_order_reconciled
+
+    await _with_eight(store)
+    [entry] = await _run(store, [_with_unmapped()])
+    assert await _sent(store) == []
+    await store.count(ITEM, 6)
+    company = str(store.cid)
+    marked = await _set_order_reconciled(store.session, company, "woocommerce", "900", entry["signature"], None)
+    assert marked["entry"]["reconciled"] and await _sent(store) == [6]
+    # What changed while it waited goes out now, not with the next full sync.
+    assert "1" in await queued_outbound(company, "woocommerce", "inventory")
+
+    # Read again unchanged, it stays marked and is not imported; undone, it holds the stock again.
+    [again] = await _run(store, [_with_unmapped()])
+    assert again["reconciled"] and await _sent(store) == [6]
+    assert await store.session.get(Projection, {"company_id": store.cid, "entity_id": DOC}) is None
+    await _set_order_reconciled(store.session, company, "woocommerce", "900", None, None)
+    assert await _sent(store) == []
+
+
+async def test_an_order_whose_number_is_held_keeps_its_stock_from_being_sent(store):  # noqa: F811
+    await _with_eight(store)
+    store.session.add(Projection(
+        company_id=store.cid, entity_id="doc:WOO-900", entity_type="doc", version=1,
+        updated_at=datetime.now(timezone.utc),
+        state={"doc_type": "invoice", "ref_id": "WOO-900", "status": "draft"}))
+    await store.session.commit()
+    [entry] = await _run(store, [_order("processing", created=AFTER, paid=AFTER)])
+    assert entry["number_held"] and await _sent(store) == []
+
+
+async def test_an_order_of_products_not_linked_holds_nothing(store):  # noqa: F811
+    await _with_eight(store)
+    order = {**_order("processing", created=AFTER, paid=AFTER), "line_items": [_NOT_MAPPED]}
+    [entry] = await _run(store, [order])
+    assert not entry.get("signature") and await _sent(store) == [8]
+
+
+async def test_stock_waits_when_the_orders_could_not_be_read(store):  # noqa: F811
+    await _with_eight(store)
+    sent: list = []
+    await _run(store, {"message": "no"}, status=403, plan=True, sent=sent)
+    assert sent == []
+    await _run(store, [], plan=True, sent=sent)
+    assert sent == [("1", 8)]
+
+
+async def test_the_card_says_the_stock_waits_and_offers_the_mark(store):  # noqa: F811
+    from fasthtml.common import to_xml
+
+    from ui.i18n import t
+    from ui.routes.settings_connectors import _attention_item
+
+    entry = {"id": "900", "label": "Order 900", "kind": "unwritten", "reason": "No product NOT-HERE.",
+             "signature": "s", "stock_held": ["1"]}
+    says = t("connectors.attention_stock_held", "en", service="WooCommerce")
+    html = to_xml(_attention_item("woocommerce", entry, "en"))
+    assert says in html and t("connectors.attention_mark_reconciled", "en") in html
+    html = to_xml(_attention_item("woocommerce", {**entry, "reconciled": True}, "en"))
+    assert says not in html and t("btn.undo", "en") in html
+    assert t("connectors.attention_retried", "en", service="WooCommerce") not in html

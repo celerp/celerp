@@ -6687,6 +6687,7 @@
   "connectors.preview_unread": "عدد سجلات {service} غير الموجودة في القوائم أدناه: {n}. تستورد المزامنة الأولى كل ما عداها وتعرض هذه السجلات في صفحة الموصل.",
   "connectors.preview_unanswered": "لم يستجب {service} عندما طلب Celerp هذه السجلات: {n}. تطلبها المزامنة الأولى مرة أخرى. إذا لم تصل استجابة، فستتوقف ويمكنك إعادة المحاولة لاحقًا.",
   "connectors.attention_retried": "صحّحه في Celerp أو {service}. ستحاول المزامنة التالية مرة أخرى.",
+  "connectors.attention_stock_held": "طالما بقي هذا الطلب في الانتظار هنا، لا يرسل Celerp مخزون منتجاته إلى {service}.",
   "connectors.attention_celerp_values_kept": "لقد اخترت أخذ القيم من {service}. إذا استوردت مزامنة لاحقة هذا المنتج، فسيحتفظ بقيمه الموجودة في Celerp. غيّرها في الصنف إذا لزم الأمر.",
   "connectors.attention_figure_missing": "لم يقدّم {service} رقمًا يستطيع Celerp قراءته لما يلي: {figure}. لذلك لم تُستورد هذه الفاتورة ولم تُحدَّث. افتحها في {service} وتحقق من هذا الرقم ثم احفظ الفاتورة. ستحاول المزامنة التالية مرة أخرى.",
   "connectors.figure_total": "الإجمالي",

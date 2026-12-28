@@ -6687,6 +6687,7 @@
   "connectors.preview_unread": "{n} bản ghi {service} không có trong các danh sách bên dưới. Lần đồng bộ đầu tiên nhập mọi bản ghi khác và nêu tên các bản ghi này trên trang trình kết nối.",
   "connectors.preview_unanswered": "{service} không trả lời khi Celerp yêu cầu các bản ghi này: {n}. Lần đồng bộ đầu tiên sẽ yêu cầu lại. Nếu vẫn không có trả lời, quá trình đồng bộ sẽ dừng và bạn có thể thử lại sau.",
   "connectors.attention_retried": "Hãy sửa trong Celerp hoặc {service}. Lần đồng bộ tiếp theo sẽ thử lại.",
+  "connectors.attention_stock_held": "Khi đơn hàng này còn chờ ở đây, Celerp không gửi tồn kho của các sản phẩm trong đơn đến {service}.",
   "connectors.attention_celerp_values_kept": "Bạn đã chọn lấy giá trị từ {service}. Nếu một lần đồng bộ sau nhập sản phẩm này, sản phẩm sẽ giữ các giá trị hiện có trong Celerp. Hãy thay đổi trên mặt hàng nếu cần.",
   "connectors.attention_figure_missing": "{service} không cung cấp số liệu mà Celerp đọc được cho {figure}, nên hóa đơn này chưa được nhập hoặc cập nhật. Hãy mở hóa đơn trong {service}, kiểm tra số liệu đó rồi lưu lại. Lần đồng bộ tiếp theo sẽ thử lại.",
   "connectors.figure_total": "tổng cộng",

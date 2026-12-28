@@ -69,6 +69,7 @@ class _Stub:
     reviewed_first_sync = False
     entity_flows = {"orders": EntityFlow(inbound=("orders",))}
     outbound_dependencies: dict = {}
+    outbound_after: dict = {}
     default_directions = {"orders": "inbound"}
 
     def __init__(self, on_run=None, boom=False):
@@ -151,6 +152,7 @@ class _AttentionStub:
     reviewed_first_sync = False
     entity_flows = {"orders": EntityFlow(inbound=("orders",))}
     outbound_dependencies: dict = {}
+    outbound_after: dict = {}
     default_directions = {"orders": "inbound"}
 
     def __init__(self, returns):
@@ -357,6 +359,7 @@ class _ProductsStub:
     reviewed_first_sync = False
     entity_flows = {"products": EntityFlow(inbound=("products",), outbound=("products_out",))}
     outbound_dependencies: dict = {}
+    outbound_after: dict = {}
     default_directions = {"products": "both"}
 
     def __init__(self):

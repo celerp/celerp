@@ -520,6 +520,9 @@ class ConnectorBase(ABC):
     # Syncs that send records referring to records another sync sends (a journal names
     # its contacts): each runs only once the syncs it needs have completed.
     outbound_dependencies: dict[str, frozenset[str]] = {}
+    # Syncs that wait, in a run that has them, for another that failed. Unlike a dependency,
+    # the other may be Off.
+    outbound_after: dict[str, frozenset[str]] = {}
     # The platform's words for an order's status, each with the label a person reads it
     # by (connectors.order_status_<label>); a status not named reads as the platform's word.
     order_statuses: dict[str, str] = {}

@@ -206,6 +206,8 @@ class WooCommerceConnector(ConnectorBase):
         "orders": EntityFlow(inbound=("orders",)),
         "customers": EntityFlow(),
     }
+    # Stock Celerp has not taken the new orders from yet is not sent over the store's.
+    outbound_after = {"inventory_out": frozenset({"orders"})}
     order_statuses = {
         "pending": "pending", "processing": "processing", "on-hold": "on_hold", "completed": "completed",
         "cancelled": "cancelled", "refunded": "refunded", "failed": "failed", "draft": "draft",
@@ -869,8 +871,9 @@ class WooCommerceConnector(ConnectorBase):
                 signature = _upsert.woocommerce_reconciliation_signature(order)
                 if entry.get("reconciled") and entry.get("signature") == signature:
                     pending[order_id] = entry
-                    if entry.get("number_held"):
-                        # Never imported: the person found the record holding its number is this order.
+                    if entry.get("number_held") or entry.get(_upsert.STOCK_HELD):
+                        # Never imported: the person found the record holding its number is this
+                        # order, or dealt with it by hand.
                         return
                 result.record(await _upsert.upsert_order_from_woocommerce(
                     ctx.company_id, order, first_sync, take_next_number=chosen == signature))
@@ -884,6 +887,8 @@ class WooCommerceConnector(ConnectorBase):
                     if entry and (order_id in failed
                                   or signature is None and (chosen or entry.get("reconciled"))):
                         pending[order_id] = entry
+                    elif order_id in pending:
+                        await _upsert.hold_order_stock(ctx, self, pending[order_id], order, signature)
                     return
                 log.warning("woocommerce.sync_orders order %s needs attention: %s", order_id, exc)
                 # A change only a person can reconcile carries the signature
@@ -893,6 +898,7 @@ class WooCommerceConnector(ConnectorBase):
                 # A number another record holds names it and the next free number.
                 if getattr(exc, "number_held", None):
                     pending[order_id]["number_held"] = exc.number_held
+                    await _upsert.hold_order_stock(ctx, self, pending[order_id], order, signature)
                     # Import as was chosen for a state the order no longer has: ask again.
                     if chosen and chosen != signature:
                         pending[order_id]["reason"] = catalog_refusal(

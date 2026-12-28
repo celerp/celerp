@@ -6687,6 +6687,7 @@
   "connectors.preview_unread": "Record di {service} non presenti negli elenchi seguenti: {n}. La prima sincronizzazione importa tutto il resto e indica questi nella pagina del connettore.",
   "connectors.preview_unanswered": "{service} non ha risposto quando Celerp ha richiesto questi record: {n}. La prima sincronizzazione li richiede di nuovo. Se non c'è ancora risposta, si interrompe e potrai riprovare più tardi.",
   "connectors.attention_retried": "Correggilo in Celerp o in {service}. La prossima sincronizzazione riproverà.",
+  "connectors.attention_stock_held": "Finché questo ordine è in attesa qui, Celerp non invia le giacenze dei suoi prodotti a {service}.",
   "connectors.attention_celerp_values_kept": "Hai scelto di prendere i valori da {service}. Se una sincronizzazione successiva importa questo prodotto, manterrà i valori che ha in Celerp. Modificali nell'articolo se necessario.",
   "connectors.attention_figure_missing": "{service} non ha fornito un valore leggibile da Celerp per questo dato: {figure}. La fattura non è stata quindi importata né aggiornata. Aprila in {service}, controlla il valore e salva la fattura. La prossima sincronizzazione riproverà.",
   "connectors.figure_total": "totale",
