@@ -10440,6 +10440,8 @@
   "import.progress_starting": "Iniciando a importação",
   "import.progress_checking": "Verificando registros: {done} de {total}",
   "import.progress_saving": "Salvando registros: {done} de {total}",
+  "import.progress_preparing": "Preparando registros: {done} de {total}. Eles são salvos juntos no final.",
+  "import.progress_booking": "Contabilizando o estoque inicial: {done} de {total}. A importação é salva no final.",
   "import.progress_sending": "Importando {n} registros. Eles são salvos juntos, por isso não há contagem até o final.",
   "import.progress_under_minute": "Falta menos de um minuto nesta etapa",
   "import.progress_minutes": "Faltam cerca de {n} minutos nesta etapa",

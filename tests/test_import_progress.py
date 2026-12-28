@@ -16,6 +16,7 @@ import time
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, patch
 
+import httpx
 from httpx import ASGITransport, AsyncClient
 
 from celerp.services import import_stage
@@ -254,3 +255,71 @@ def test_the_time_left_is_only_given_once_it_is_measured():
     assert time_left({"done": 50, "total": 100, "phase_started": now - 1}) == ""
     assert "minute" in time_left({"done": 90, "total": 100, "phase_started": now - 60})
     assert "3 minutes" in time_left({"done": 50, "total": 100, "phase_started": now - 150})
+
+
+async def test_a_long_item_import_counts_its_prepared_records(stage_dir):
+    """Items are saved together, so a cut-off item import never claims that nothing was saved."""
+    from ui import import_runs
+    gate, asked = asyncio.Event(), []
+
+    async def answer(request):
+        if request.method == "GET":
+            asked.append(request.url.params["idempotency_key"])
+            return httpx.Response(200, json={"phase": "preparing", "done": 1000, "total": 4000})
+        await gate.wait()
+        return httpx.Response(200, json={"created": 4000, "skipped": 0, "updated": 0, "errors": []})
+
+    def client(*_args, **_kwargs):
+        return AsyncClient(transport=httpx.MockTransport(answer), base_url="http://api")
+
+    real_sleep = asyncio.sleep
+    async with _started(_Api()) as (c, _ref):
+        with patch("ui.api_client._bulk_api_client", client), patch("ui.api_client._api_client", client), \
+                patch("ui.api_client.asyncio.sleep", lambda _s: real_sleep(0.01)):
+            ref = import_stage.write_stage(_COMPANY_A, "sku,name,sell_by\nS1,Widget,piece\n")
+            shown = await c.post("/inventory/import/confirm", data={"csv_ref": ref, "preview_hash": "h"})
+            assert f"/import/progress/{ref}/bar" in shown.text
+            await real_sleep(0.1)
+            bar = await c.get(f"/import/progress/{ref}/bar")
+            assert "Preparing records: 1,000 of 4,000" in bar.text and asked[0]
+            import_runs.runs[ref].task.cancel()
+            await _settle()
+            ended = await c.get(f"/import/progress/{ref}")
+            assert "may already have been added" in ended.text
+            gate.set()
+
+
+async def test_the_api_counts_the_prepared_rows_of_a_running_item_import(client, auth, monkeypatch):
+    from celerp_inventory import services
+    from celerp.services import lot_origin
+    write, seen, record, booked = services.write_import_batch, [], lot_origin._record, []
+
+    async def counted(*args, **kwargs):
+        seen.append(dict(services.import_progress))
+        return await write(*args, **kwargs)
+
+    async def counted_lot(*args, **kwargs):
+        booked.append(dict(services.import_progress))
+        return await record(*args, **kwargs)
+
+    monkeypatch.setattr(lot_origin, "_record", counted_lot)
+    monkeypatch.setattr(services, "IMPORT_CHUNK", 2)
+    monkeypatch.setattr(services, "write_import_batch", counted)
+    made = await client.post("/companies/me/locations", headers=auth["headers"],
+                             json={"name": "Shelf", "type": "warehouse"})
+    assert made.status_code == 200, made.text
+    r = await client.post("/items/import/rows", headers=auth["headers"], json={
+        "rows": [{"sku": f"P{n}", "name": f"Part {n}", "sell_by": "piece", "quantity": "1", "location_name": "Shelf"}
+                 for n in range(5)], "upsert": False, "idempotency_key": "op-1"})
+    assert r.status_code == 200 and r.json()["created"] == 5, r.text
+    key = (str(auth["company_id"]), "op-1")
+    assert seen == [{key: ("preparing", n, 5)} for n in (0, 2, 4)]
+    assert booked == [{key: ("booking", n, 5)} for n in range(5)]
+    url, params = "/items/import/rows/progress", {"idempotency_key": "op-1"}
+    assert (await client.get(url, headers=auth["headers"], params=params)).json() == {}
+    services.import_progress[key] = ("booking", 2, 5)
+    try:
+        assert (await client.get(url, headers=auth["headers"], params=params)).json() == {
+            "phase": "booking", "done": 2, "total": 5}
+    finally:
+        services.import_progress.clear()

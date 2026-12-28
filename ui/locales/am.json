@@ -10440,6 +10440,8 @@
   "import.progress_starting": "ማስመጣቱ በመጀመር ላይ ነው",
   "import.progress_checking": "መዝገቦችን በማረጋገጥ ላይ፦ {done} ከ{total}",
   "import.progress_saving": "መዝገቦችን በማስቀመጥ ላይ፦ {done} ከ{total}",
+  "import.progress_preparing": "መዝገቦችን በማዘጋጀት ላይ፦ {done} ከ{total}። በመጨረሻ ሁሉም በአንድ ላይ ይቀመጣሉ።",
+  "import.progress_booking": "የመክፈቻ ክምችት በመመዝገብ ላይ፦ {done} ከ{total}። ማስገባቱ በመጨረሻ ይቀመጣል።",
   "import.progress_sending": "{n} መዝገቦችን በማስመጣት ላይ። ሁሉም በአንድ ላይ ስለሚቀመጡ እስኪያበቃ ድረስ ቆጠራ የለም።",
   "import.progress_under_minute": "ለዚህ ደረጃ ከአንድ ደቂቃ ያነሰ ይቀራል",
   "import.progress_minutes": "ለዚህ ደረጃ ወደ {n} ደቂቃ ገደማ ይቀራል",

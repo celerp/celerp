@@ -10440,6 +10440,8 @@
   "import.progress_starting": "Starting the import",
   "import.progress_checking": "Checking records: {done} of {total}",
   "import.progress_saving": "Saving records: {done} of {total}",
+  "import.progress_preparing": "Preparing records: {done} of {total}. They are saved together at the end.",
+  "import.progress_booking": "Booking opening stock: {done} of {total}. The import is saved at the end.",
   "import.progress_sending": "Importing {n} records. They are saved together, so there is no count until the end.",
   "import.progress_under_minute": "Less than a minute left in this step",
   "import.progress_minutes": "About {n} minutes left in this step",

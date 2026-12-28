@@ -10440,6 +10440,8 @@
   "import.progress_starting": "กำลังเริ่มนำเข้า",
   "import.progress_checking": "กำลังตรวจสอบรายการ: {done} จาก {total}",
   "import.progress_saving": "กำลังบันทึกรายการ: {done} จาก {total}",
+  "import.progress_preparing": "กำลังเตรียมรายการ: {done} จาก {total} รายการทั้งหมดจะบันทึกพร้อมกันในตอนท้าย",
+  "import.progress_booking": "กำลังลงบัญชีสินค้าคงเหลือยกมา: {done} จาก {total} การนำเข้าจะบันทึกในตอนท้าย",
   "import.progress_sending": "กำลังนำเข้า {n} รายการ รายการทั้งหมดจะบันทึกพร้อมกัน จึงไม่มีการนับจนกว่าจะเสร็จสิ้น",
   "import.progress_under_minute": "ขั้นตอนนี้เหลือเวลาไม่ถึงหนึ่งนาที",
   "import.progress_minutes": "ขั้นตอนนี้เหลือเวลาประมาณ {n} นาที",

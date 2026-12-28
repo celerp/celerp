@@ -10440,6 +10440,8 @@
   "import.progress_starting": "Import wird gestartet",
   "import.progress_checking": "Datensätze werden geprüft: {done} von {total}",
   "import.progress_saving": "Datensätze werden gespeichert: {done} von {total}",
+  "import.progress_preparing": "Datensätze werden vorbereitet: {done} von {total}. Sie werden am Ende zusammen gespeichert.",
+  "import.progress_booking": "Anfangsbestand wird gebucht: {done} von {total}. Der Import wird am Ende gespeichert.",
   "import.progress_sending": "{n} Datensätze werden importiert. Sie werden zusammen gespeichert, daher gibt es bis zum Ende keine Zählung.",
   "import.progress_under_minute": "Noch weniger als eine Minute für diesen Schritt",
   "import.progress_minutes": "Noch etwa {n} Minuten für diesen Schritt",

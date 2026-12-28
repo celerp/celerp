@@ -29,7 +29,7 @@ class ImportRun:
     first_token: str
     token: str
     refresh_token: str
-    phase: str = ""  # "checking", "saving" or "sending" (all records in one step); "" until one is reported
+    phase: str = ""  # "checking", "saving", "preparing" and "booking" (counted, then saved together) or "sending" (saved together, no count); "" until one is reported
     done: int = 0
     total: int = 0
     phase_started: float = field(default_factory=time.time)

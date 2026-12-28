@@ -21,8 +21,9 @@ def _count(state: dict) -> str:
         return t("import.progress_starting")
     if state["phase"] == "sending":
         return t("import.progress_sending", n=f"{state['total']:,}")
-    return t("import.progress_checking" if state["phase"] == "checking" else "import.progress_saving",
-             done=f"{state['done']:,}", total=f"{state['total']:,}")
+    key = {"checking": "import.progress_checking", "preparing": "import.progress_preparing",
+           "booking": "import.progress_booking"}.get(state["phase"], "import.progress_saving")
+    return t(key, done=f"{state['done']:,}", total=f"{state['total']:,}")
 
 
 def time_left(state: dict) -> str:

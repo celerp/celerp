@@ -4323,6 +4323,11 @@ async def _create_missing_locations(session: AsyncSession, company_id, names: li
 # Records per write_import_batch call; one import still commits once.
 IMPORT_CHUNK = 500
 
+# How far the item imports running in this process are: (company id, idempotency key) ->
+# ("preparing" its rows or "booking" its opening stock, how many are done, how many in all). It is
+# committed whole, so a count here is not a saved row.
+import_progress: dict[tuple[str, str], tuple[str, int, int]] = {}
+
 
 async def import_items(
     session: AsyncSession,
@@ -4396,25 +4401,30 @@ async def import_items(
     user = SimpleNamespace(id=actor_id)
     outcome = ImportOutcome()
     batch_id: str | None = None
-    for i in range(0, len(plan.records), IMPORT_CHUNK):
-        body = BatchImportRequest(
-            records=[ImportRecord(**r) for r in plan.records[i : i + IMPORT_CHUNK]],
-            filename=filename,
-            upsert=upsert,
-        )
-        chunk_outcome, chunk_batch_id = await write_import_batch(
-            session, company_id, user, role, settings, body, operation_key=batch_key,
-        )
-        outcome.records.extend(chunk_outcome.records)
-        outcome.lasting_effects |= chunk_outcome.lasting_effects
-        batch_id = chunk_batch_id or batch_id
-    await recognize_opening_lots(
-        session, company_id, [r.entity_id for r in outcome.records if r.status == "created"], actor_id, batch_id)
-
-    counts = outcome.route_counts()
-    reversible = await _record_reversible(
-        session, batch_id, counts, bool(plan.locations_to_create or schema_changed or outcome.lasting_effects))
-    await session.commit()
+    progress_key = (str(company_id), idempotency_key or batch_key)
+    try:
+        for i in range(0, len(plan.records), IMPORT_CHUNK):
+            import_progress[progress_key] = ("preparing", i, len(plan.records))
+            body = BatchImportRequest(
+                records=[ImportRecord(**r) for r in plan.records[i : i + IMPORT_CHUNK]],
+                filename=filename,
+                upsert=upsert,
+            )
+            chunk_outcome, chunk_batch_id = await write_import_batch(
+                session, company_id, user, role, settings, body, operation_key=batch_key,
+            )
+            outcome.records.extend(chunk_outcome.records)
+            outcome.lasting_effects |= chunk_outcome.lasting_effects
+            batch_id = chunk_batch_id or batch_id
+        await recognize_opening_lots(
+            session, company_id, [r.entity_id for r in outcome.records if r.status == "created"], actor_id, batch_id,
+            progress=lambda done, total: import_progress.update({progress_key: ("booking", done, total)}))
+        counts = outcome.route_counts()
+        reversible = await _record_reversible(
+            session, batch_id, counts, bool(plan.locations_to_create or schema_changed or outcome.lasting_effects))
+        await session.commit()
+    finally:
+        import_progress.pop(progress_key, None)
 
     return BatchImportResult(
         **counts, batch_id=batch_id, already_imported=outcome.count("skipped"), reversible=reversible,

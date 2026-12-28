@@ -10440,6 +10440,8 @@
   "import.progress_starting": "インポートを開始しています",
   "import.progress_checking": "レコードを確認中: {total} 件中 {done} 件",
   "import.progress_saving": "レコードを保存中: {total} 件中 {done} 件",
+  "import.progress_preparing": "レコードを準備中: {total} 件中 {done} 件。最後にまとめて保存されます。",
+  "import.progress_booking": "期首在庫を記帳中: {total} 件中 {done} 件。インポートは最後に保存されます。",
   "import.progress_sending": "{n} 件のレコードをインポートしています。まとめて保存されるため、完了するまで件数は表示されません。",
   "import.progress_under_minute": "このステップの残り時間は 1 分未満です",
   "import.progress_minutes": "このステップの残り時間は約 {n} 分です",

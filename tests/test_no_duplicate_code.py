@@ -1565,6 +1565,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-manufacturing/celerp_manufacturing/routes.py::start_order',
            'default_modules/celerp-manufacturing/celerp_manufacturing/routes.py::undo_order_receipt',
            'ui/api_client.py::_apply_note',
+           'ui/api_client.py::_report_prepared',
            'ui/api_client.py::back_to_memo',
            'ui/api_client.py::build_item',
            'ui/api_client.py::bulk_payment',

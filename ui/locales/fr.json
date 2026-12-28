@@ -10440,6 +10440,8 @@
   "import.progress_starting": "Démarrage de l'importation",
   "import.progress_checking": "Vérification des enregistrements : {done} sur {total}",
   "import.progress_saving": "Enregistrement des données : {done} sur {total}",
+  "import.progress_preparing": "Préparation des données : {done} sur {total}. Elles sont enregistrées ensemble à la fin.",
+  "import.progress_booking": "Comptabilisation du stock initial : {done} sur {total}. L'importation est enregistrée à la fin.",
   "import.progress_sending": "Importation de {n} enregistrements. Ils sont enregistrés ensemble, il n'y a donc pas de décompte avant la fin.",
   "import.progress_under_minute": "Moins d'une minute restante pour cette étape",
   "import.progress_minutes": "Environ {n} minutes restantes pour cette étape",

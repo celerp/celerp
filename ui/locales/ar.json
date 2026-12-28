@@ -10440,6 +10440,8 @@
   "import.progress_starting": "جارٍ بدء الاستيراد",
   "import.progress_checking": "جارٍ التحقق من السجلات: {done} من {total}",
   "import.progress_saving": "جارٍ حفظ السجلات: {done} من {total}",
+  "import.progress_preparing": "جارٍ تجهيز السجلات: {done} من {total}. تُحفظ كلها معًا في النهاية.",
+  "import.progress_booking": "جارٍ قيد المخزون الافتتاحي: {done} من {total}. يُحفظ الاستيراد في النهاية.",
   "import.progress_sending": "جارٍ استيراد {n} من السجلات. تُحفظ جميعها معًا، لذلك لا يظهر العدد حتى النهاية.",
   "import.progress_under_minute": "تبقى أقل من دقيقة لهذه الخطوة",
   "import.progress_minutes": "الوقت المتبقي لهذه الخطوة بالدقائق: {n} تقريبًا",

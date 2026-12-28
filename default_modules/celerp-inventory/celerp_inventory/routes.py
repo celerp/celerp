@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from celerp.agent_markers import agent_excluded
 from celerp.db import get_session
 from celerp.events.engine import HeldLotCarve, emit_event, find_event_by_idempotency
 from celerp.events.schemas import reject_comma_sku
@@ -59,6 +60,7 @@ from .services import (
     commit_import_batch,
     company_category_keys,
     import_items,
+    import_progress,
     lot_fields,
     import_preview_hash,
     amounts_to_write,
@@ -2028,6 +2030,17 @@ async def import_rows_preview(
         blank_quantity_rows=plan.blank_quantity_rows, notes=plan.notes, decisions=plan.decisions,
         preview_hash=_rows_preview_hash(body.rows, body.upsert, plan),
     )
+
+
+@router.get(
+    "/import/rows/progress", dependencies=[require_permission("import_export_data")],
+    openapi_extra=agent_excluded("internal"),
+    summary="Show how far a running item import is; its rows are saved together at its end.",
+)
+async def import_rows_progress(idempotency_key: str, company_id=Depends(get_current_company_id)) -> dict[str, str | int]:
+    """Empty while the rows are being checked and once the import has ended."""
+    at = import_progress.get((str(company_id), idempotency_key))
+    return dict(zip(("phase", "done", "total"), at)) if at else {}
 
 
 @router.post(

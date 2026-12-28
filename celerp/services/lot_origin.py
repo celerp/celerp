@@ -1552,7 +1552,7 @@ async def book_resulting_value(session: AsyncSession, company_id, actor_id, code
 
 
 async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, actor_id, operation_id: str,
-                                 at=None) -> None:
+                                 at=None, progress=None) -> None:
     """Book the stock one operation brought in with no purchase behind it (an import, a
     store sync, the sample items) as opening stock, in the operation's own transaction.
     Each of the named lots that is the company's own, holds stock and records no account
@@ -1562,7 +1562,8 @@ async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, ac
     accounts are checked before anything is written, so a refusal leaves the operation
     to roll back whole. With Accounting off nothing is recorded or booked: the stock is
     opening stock when Accounting is turned on (open_inventory_origins). The entry is
-    keyed by the operation and the lots it booked, so a retry books nothing more."""
+    keyed by the operation and the lots it booked, so a retry books nothing more.
+    ``progress(done, total)``, when given, is told each lot before it is booked."""
     from celerp.services.auto_je import entry_day
     from celerp.services.company_lock import locked_company
 
@@ -1583,7 +1584,9 @@ async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, ac
     code = await opening_lot_account(session, company_id)
     await resolve_many(session, company_id, [AccountRole.RETAINED_EARNINGS.value])
     day = await entry_day(session, company_id, at)
-    for lot in lots:
+    for done, lot in enumerate(lots):
+        if progress:
+            progress(done, len(lots))
         await _record(session, company_id, lot.entity_id, code, "opening stock", actor_id)
     digest = _hash("\n".join(lot.entity_id for lot in lots))
     key = f"opening-stock:{operation_id}:{digest}"

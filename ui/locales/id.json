@@ -10440,6 +10440,8 @@
   "import.progress_starting": "Memulai impor",
   "import.progress_checking": "Memeriksa data: {done} dari {total}",
   "import.progress_saving": "Menyimpan data: {done} dari {total}",
+  "import.progress_preparing": "Menyiapkan data: {done} dari {total}. Semuanya disimpan bersama di akhir.",
+  "import.progress_booking": "Membukukan stok awal: {done} dari {total}. Impor disimpan di akhir.",
   "import.progress_sending": "Mengimpor {n} data. Semuanya disimpan sekaligus, jadi tidak ada hitungan sampai selesai.",
   "import.progress_under_minute": "Kurang dari satu menit lagi untuk langkah ini",
   "import.progress_minutes": "Sekitar {n} menit lagi untuk langkah ini",

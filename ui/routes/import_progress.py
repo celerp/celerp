@@ -110,8 +110,8 @@ def _ended_panel(state: dict) -> str:
     if state["state"] == "done":
         return state["html"]
     message = (t("import.interrupted", done=f"{state['done']:,}", total=f"{state['total']:,}")
-               if state["phase"] == "saving" else t("import.interrupted_unknown") if state["phase"] == "sending"
-               else t("import.interrupted_early"))
+               if state["phase"] == "saving" else t("import.interrupted_early") if state["phase"] == "checking"
+               else t("import.interrupted_unknown"))
     return to_xml(import_abort_panel(message=message, import_more_href=state["base"], back_href=state["home"],
                                      has_mapping=True))
 

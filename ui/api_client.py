@@ -20,7 +20,7 @@ from celerp.services.auth import CALLER_HEADER, CONNECT_HEADER, connect_caller, 
 from celerp.services.company_settings import BOOKS_KEYS, GENERAL
 from celerp.tax_regimes import doc_side, taxes_on
 from ui.i18n import current_lang, refusal_text, t
-from ui.import_runs import live_token, report
+from ui.import_runs import current, live_token, report
 from celerp.services.money import to_float
 from ui.components.operation_key import FIELD
 
@@ -667,7 +667,7 @@ async def plan_import_rows(
     every blocker, the locations that would be created, the row counts, rows
     that read as totals, SKUs shared by several rows, and the hash a commit of
     exactly these rows and decisions must echo."""
-    async with _bulk_api_client(token, timeout=300.0) as c:
+    async with _bulk_api_client(token, timeout=1800.0) as c:
         r = _raise(await c.post(
             "/items/import/rows/preview",
             json={"rows": rows, "upsert": upsert, "idempotency_key": idempotency_key,
@@ -690,13 +690,33 @@ async def import_rows(
     ``preview_hash`` the server also refuses, with 409 ``preview_stale``, a
     commit that no longer matches its own preview. Rides the
     bulk pool for the same reason batch_import does: a large import holds its
-    write connection.
+    write connection. The import running in this context, if any, is told how far
+    it is.
     """
     body = {"rows": rows, "upsert": upsert, "idempotency_key": idempotency_key, "preview_hash": preview_hash,
             "decisions": decisions or {}}
-    async with _bulk_api_client(token, timeout=300.0) as c:
-        r = _raise(await c.post("/items/import/rows", json=body))
-        return r.json()
+    asking = asyncio.create_task(_report_prepared(token, idempotency_key)) if idempotency_key and current.get() else None
+    try:
+        async with _bulk_api_client(token, timeout=1800.0) as c:
+            r = _raise(await c.post("/items/import/rows", json=body))
+            return r.json()
+    finally:
+        if asking:
+            asking.cancel()
+
+
+async def _report_prepared(token: str, idempotency_key: str) -> None:
+    """Report how far a running item import is, every two seconds until cancelled."""
+    while True:
+        await asyncio.sleep(2)
+        try:
+            async with _api_client(await live_token(token)) as c:
+                at = _raise(await c.get("/items/import/rows/progress",
+                                        params={"idempotency_key": idempotency_key})).json()
+        except (APIError, httpx.HTTPError):
+            continue  # the import itself says what went wrong
+        if at:
+            report(at["phase"], at["done"], at["total"])
 
 
 # ---------------------------------------------------------------------------

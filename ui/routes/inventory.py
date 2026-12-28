@@ -52,6 +52,7 @@ from ui.security import attachment_sender, not_permitted_redirect
 from celerp.services.permissions import missing_permission_text, role_has_permission
 from celerp.accounting_roles import INCOME_ACCOUNT_FIELD, RECOGNIZE_FIELD
 from ui.components.posting_accounts import income_account_view
+from ui.routes.import_progress import background_import
 from ui.routes.recognition import flag_view
 from ui.module_slots import (
     connected_connector_ids, module_contribution_visible, required_connectors, visible_slot_contributions,
@@ -1827,6 +1828,8 @@ def setup_routes(app):
         return Response("", headers={"HX-Redirect": "/inventory"})
 
     @app.post("/inventory/import/confirm")
+    @background_import(home="/inventory", base="/inventory/import", title_key="page.import_inventory",
+                       nav_active="inventory")
     async def inventory_import_confirm(request: Request):
         token = _token(request)
         if not token:

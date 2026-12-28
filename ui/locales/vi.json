@@ -10440,6 +10440,8 @@
   "import.progress_starting": "Đang bắt đầu nhập",
   "import.progress_checking": "Đang kiểm tra bản ghi: {done} trên {total}",
   "import.progress_saving": "Đang lưu bản ghi: {done} trên {total}",
+  "import.progress_preparing": "Đang chuẩn bị bản ghi: {done} trên {total}. Tất cả được lưu cùng lúc khi kết thúc.",
+  "import.progress_booking": "Đang ghi sổ tồn kho đầu kỳ: {done} trên {total}. Lần nhập được lưu khi kết thúc.",
   "import.progress_sending": "Đang nhập {n} bản ghi. Các bản ghi được lưu cùng một lúc nên chưa có số đếm cho đến khi xong.",
   "import.progress_under_minute": "Còn chưa đến một phút cho bước này",
   "import.progress_minutes": "Còn khoảng {n} phút cho bước này",
