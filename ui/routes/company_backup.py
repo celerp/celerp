@@ -163,7 +163,7 @@ def _file_list(files: list[dict], count: int | None = None) -> FT | str:
     shown = [Li(f["name"], f" ({f['record']})" if f.get("record") else "") for f in files[:_FILES_SHOWN]]
     if (more := (count or len(files)) - len(shown)) > 0:
         shown.append(Li(t("migration.batch_more", n=more)))
-    return Div(P(t("company_backup.files_not_in_copy")), Ul(*shown), cls="flash flash--warning")
+    return Div(P(t("company_backup.files_not_in_copy")), Ul(*shown, cls="list-disc"), cls="flash flash--warning")
 
 
 def _left_off(labels: list[str]) -> FT | str:
