@@ -10456,5 +10456,8 @@
   "import.no_stop": "Diese Datensätze werden gemeinsam in einem Schritt gespeichert, daher kann dieser Import nicht mehr gestoppt werden. Das Ergebnis erscheint hier, sobald er beendet ist.",
   "import.still_running": "Ein Import, den Sie hier gestartet haben, läuft noch.",
   "import.see_progress": "Fortschritt anzeigen",
+  "import.limit_hint": "Eine Datei kann bis zu {rows} Zeilen und {mb} MB enthalten. Bei mehr als {cols} Spalten sind es weniger Zeilen.",
+  "import.err_file_size": "Diese Datei ist {size} MB groß. Die Grenze liegt bei {mb} MB. Teilen Sie sie in kleinere Dateien auf, jeweils mit der Überschriftenzeile, und importieren Sie sie nacheinander.",
+  "import.progress_company_busy": "Bis dieser Import abgeschlossen ist, können in diesem Unternehmen keine anderen Änderungen gespeichert werden. Ansehen lässt sich weiterhin alles.",
   "import.left_out_many": "{n} Zeilen hatten Probleme und wurden beim Import ausgelassen: Zeilen {rows}. Korrigieren Sie sie in der Datei und importieren Sie diese Zeilen erneut."
 }

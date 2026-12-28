@@ -10456,5 +10456,8 @@
   "import.no_stop": "Catatan ini disimpan bersama dalam satu langkah, sehingga impor ini tidak dapat dihentikan lagi. Hasilnya ditampilkan di sini setelah selesai.",
   "import.still_running": "Impor yang Anda mulai di sini masih berjalan.",
   "import.see_progress": "Lihat progresnya",
+  "import.limit_hint": "Satu file dapat memuat hingga {rows} baris dan {mb} MB. Dengan lebih dari {cols} kolom, jumlah baris yang dapat dimuat berkurang.",
+  "import.err_file_size": "File ini berukuran {size} MB. Batasnya {mb} MB. Bagi menjadi beberapa file yang lebih kecil, masing-masing dengan baris judul kolom, lalu impor satu per satu.",
+  "import.progress_company_busy": "Sampai impor ini selesai, perubahan lain di perusahaan ini tidak dapat disimpan. Semuanya tetap dapat dilihat.",
   "import.left_out_many": "{n} baris bermasalah dan dilewati dari impor: baris {rows}. Perbaiki di file lalu impor baris-baris itu lagi."
 }

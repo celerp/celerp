@@ -128,6 +128,15 @@ def upload_sender(path: str, check: Callable[[Request], Awaitable[Response | Non
     UPLOAD_SENDERS.append((compile_path(path)[0], check))
 
 
+def table_sender(path: str, permission: str) -> None:
+    """Name the check of the page at *path* that takes a table file over the one body limit
+    (celerp.middleware._TABLE_FILE): a signed-in caller whose role holds *permission*."""
+    async def check(request: Request) -> Response | None:
+        from ui.routes.settings import _check_permission
+        return await _check_permission(request, permission)
+    upload_sender(path, check)
+
+
 def attachment_sender(path: str, permission: str | None = None,
                       record: Callable[[Request, dict], Awaitable[Response | None]] | None = None) -> None:
     """Name the check of the page at *path* that hands one attached file to the API

@@ -42,10 +42,12 @@ ValidateFn = Callable[[str, str, dict], bool]
 # Size guards. MAX_TABLE_BYTES bounds every uploaded table, CSV or workbook,
 # before it is read into memory; the uncompressed and entry-count guards stop a
 # zip bomb before openpyxl ever parses the workbook.
-MAX_ROWS = 10_000
-MAX_CELLS = 200_000
-MAX_TABLE_BYTES = 10 * 1024 * 1024
-MAX_XLSX_UNCOMPRESSED = 50 * 1024 * 1024
+# Importing 50,000 items of 20 columns added about 1.4 GB to the memory of the two processes
+# together; these sizes keep an import under 1 GB.
+MAX_ROWS = 30_000
+MAX_CELLS = 600_000
+MAX_TABLE_BYTES = 25 * 1024 * 1024
+MAX_XLSX_UNCOMPRESSED = 150 * 1024 * 1024
 MAX_XLSX_ENTRIES = 4096
 # Every way the zipfile module fails on a damaged archive, opening it or unpacking a file from
 # it: an index or header it cannot parse, a zip version or method it cannot unpack, a name

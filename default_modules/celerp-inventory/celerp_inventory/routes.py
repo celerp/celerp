@@ -17,10 +17,11 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -77,7 +78,7 @@ from .services import (
 from celerp.accounting_roles import (
     INCOME_ACCOUNT_FIELD, LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, RECOGNIZE_FIELD, Refused, catalog_refusal, refusal)
 from celerp.services.journal_accounts import require_income_account
-from celerp.services.company_lock import lock_company, lock_projections
+from celerp.services.company_lock import end_before_waiting, lock_company, lock_projections
 from celerp.services.item_erasure import depended_on, erase_items, holding_files, referrers, release_from_imports
 from celerp.services.lot_origin import (
     DELETED, RECORDED, RETIRED, book_resulting_value, booked_value, ever_became_stock, in_stock, is_authoring_event, is_draft, is_stock_type,
@@ -1997,6 +1998,27 @@ class InventoryImportRowsPreview(BaseModel):
     preview_hash: str
 
 
+def _rows_body(model: type[BaseModel]):
+    """The request body of an item rows import as *model*, read only after the route's permission
+    checks: it may pass the one body limit (celerp.middleware.body_limit), and FastAPI reads a
+    body parameter before any dependency runs."""
+    async def read(request: Request, session: AsyncSession = Depends(get_session)):
+        await end_before_waiting(session, "the rows of an import are read")
+        try:
+            return model.model_validate_json(await request.body())
+        except ValidationError as exc:
+            raise RequestValidationError(
+                [{**e, "loc": ("body", *e["loc"])} for e in exc.errors(include_url=False)]) from None
+    return Depends(read)
+
+
+def _rows_body_doc(model: type[BaseModel]) -> dict:
+    """The OpenAPI request body of a route that reads *model* with _rows_body."""
+    schema = model.model_json_schema()
+    schema["properties"]["decisions"] = schema.pop("$defs")["ImportDecisions"]
+    return {"requestBody": {"required": True, "content": {"application/json": {"schema": schema}}}}
+
+
 async def _rows_plan(session, company_id, role: str, settings: dict, body) -> ImportPlan:
     return await build_import_plan(
         session, company_id, role, settings, body.rows, upsert=body.upsert,
@@ -2007,11 +2029,11 @@ async def _rows_plan(session, company_id, role: str, settings: dict, body) -> Im
 @router.post(
     "/import/rows/preview", response_model=InventoryImportRowsPreview,
     dependencies=[require_permission("import_export_data")],
-    openapi_extra={"x-celerp-agent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-confirm": False, "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
+    openapi_extra={**_rows_body_doc(InventoryImportRowsPreviewRequest), "x-celerp-agent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-confirm": False, "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
     summary="Check mapped item import rows before anything is saved, showing which are new, which update items and which have errors.",
 )
 async def import_rows_preview(
-    body: InventoryImportRowsPreviewRequest,
+    body: InventoryImportRowsPreviewRequest = _rows_body(InventoryImportRowsPreviewRequest),
     company_id=Depends(get_current_company_id),
     role: str = Depends(get_current_role),
     settings: dict = Depends(get_current_company_settings),
@@ -2060,11 +2082,11 @@ async def stop_import_rows(idempotency_key: str, company_id=Depends(get_current_
 @router.post(
     "/import/rows", response_model=BatchImportResult,
     dependencies=[require_permission("import_export_data"), require_permission("edit_inventory")],
-    openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
+    openapi_extra={**_rows_body_doc(InventoryImportRows), "x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
     summary="Import mapped item rows that were already checked.",
 )
 async def import_rows(
-    body: InventoryImportRows,
+    body: InventoryImportRows = _rows_body(InventoryImportRows),
     company_id=Depends(get_current_company_id),
     role: str = Depends(get_current_role),
     settings: dict = Depends(get_current_company_settings),

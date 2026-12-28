@@ -48,7 +48,7 @@ from ui.config import get_token as _token, get_role as _get_role
 from celerp.services import import_stage
 from celerp.services.ledger_display import run_reference
 from celerp.services.record_quantities import extra_to_receive, run_outputs
-from ui.security import attachment_sender, not_permitted_redirect
+from ui.security import attachment_sender, not_permitted_redirect, table_sender
 from celerp.services.permissions import missing_permission_text, role_has_permission
 from celerp.accounting_roles import INCOME_ACCOUNT_FIELD, RECOGNIZE_FIELD
 from ui.components.posting_accounts import income_account_view
@@ -1599,6 +1599,8 @@ def setup_routes(app):
             media_type="text/csv",
             headers={"Content-Disposition": "attachment; filename=items_template.csv"},
         )
+
+    table_sender("/inventory/import/preview", "import_export_data")
 
     @app.post("/inventory/import/preview")
     async def inventory_import_preview(request: Request):

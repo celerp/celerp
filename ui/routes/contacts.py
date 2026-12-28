@@ -2508,7 +2508,8 @@ def setup_routes(app):
     serve_mapped_import_steps(app, home="/contacts/customers", base="/crm/import/contacts",
                               title_key="contacts.import_contacts", spec=_CONTACT_IMPORT_SPEC, nav_active="customers",
                               label_keys=_CONTACT_IMPORT_LABEL_KEYS, aliases=_CONTACT_IMPORT_ALIASES,
-                              review_fields=_contact_import_review, errors_file="contacts_errors.csv")
+                              review_fields=_contact_import_review, errors_file="contacts_errors.csv",
+                              upload_permission="import_export_data")
 
     @app.post("/crm/import/contacts/confirm")
     @background_import(home="/contacts/customers", base="/crm/import/contacts", title_key="contacts.import_contacts",

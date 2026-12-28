@@ -4244,7 +4244,9 @@ async def build_import_plan(
     )
     # A refused cost cell is not read, so nothing the cell holds is reported about it.
     errors = [e for e in errors if (e["row"], e["field"]) not in build.cost_refused]
-    errors.extend(e for e in build.errors if e not in errors)  # a cell the cell check refused is named once
+    named = {(e["row"], e["field"], e["code"], e["message"]) for e in errors}
+    # A cell the cell check refused is named once.
+    errors.extend(e for e in build.errors if (e["row"], e["field"], e["code"], e["message"]) not in named)
 
     # A SKU shared by rows the import creates is either several lots of one
     # product, kept apart only on the user's say-so, or rows that disagree

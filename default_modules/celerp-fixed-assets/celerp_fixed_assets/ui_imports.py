@@ -49,7 +49,7 @@ from ui.routes.csv_import import (
 
 from ui.routes.import_progress import background_import
 
-from celerp_fixed_assets.imports import COLUMNS, ROW_STATUSES
+from celerp_fixed_assets.imports import COLUMNS, MAX_ROWS, ROW_STATUSES
 from celerp_fixed_assets.ui_routes import (_context, _detail_table, _error_text, _first_period_card, _input, _op_form,
                                            _opening_table, _page, _refused, _send, _start_panel, _text, _token)
 
@@ -87,7 +87,8 @@ def _batch_href(batch_id: str) -> str:
 
 def _upload(cutover: str, error: str | None = None) -> FT:
     return upload_form(cols=list(COLUMNS), template_href=f"{_HOME}/template", preview_action=f"{_HOME}/preview",
-                       has_mapping=True, hint=t("fixed_assets.import_hint", cutover=cutover), error=error)
+                       has_mapping=True, hint=t("fixed_assets.import_hint", cutover=cutover), error=error,
+                       max_rows=MAX_ROWS)
 
 
 async def _upload_page(request: Request, token: str, error: str | None = None):

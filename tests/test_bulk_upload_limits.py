@@ -465,6 +465,27 @@ def test_one_attached_file_takes_one_size_limit_on_every_door(path):
     assert body_limit(path) == MAX_FILE_BYTES + 256 * 1024, path
 
 
+def test_a_table_file_the_reader_takes_is_never_refused_by_the_body_limit():
+    """The upload page, the item rows sent on to the API and the size the page states follow the
+    one limit of the table reader; a page left on the one body limit states that one."""
+    from fasthtml.common import to_xml
+    from celerp.importers.tabular import MAX_ROWS, MAX_TABLE_BYTES
+    from celerp.middleware import MAX_BODY_BYTES, _TABLE_FILE, _TABLE_ROWS, body_limit
+    from ui.app import app as ui_app
+    from ui.routes.csv_import import upload_form
+    assert MAX_TABLE_BYTES > MAX_BODY_BYTES
+    assert set(_TABLE_FILE) <= {getattr(r, "path", "") for r in ui_app.routes}
+    for path in _TABLE_FILE:
+        assert body_limit(path) > MAX_TABLE_BYTES, path
+        page = to_xml(upload_form(template_href="/t", preview_action=path))
+        assert f"{MAX_ROWS:,} rows and {MAX_TABLE_BYTES >> 20} MB" in page
+        assert f'data-max-mb="{MAX_TABLE_BYTES >> 20}"' in page
+    for path in _TABLE_ROWS:
+        assert body_limit(path) >= 4 * MAX_TABLE_BYTES, path
+    other = to_xml(upload_form(template_href="/t", preview_action="/settings/import/taxes/preview"))
+    assert f"{MAX_ROWS:,} rows and {MAX_BODY_BYTES >> 20} MB" in other
+
+
 def test_every_attachment_door_is_a_route_and_every_ui_door_checks_its_sender():
     """Each entry of the attachment table names a POST route of the API or the UI, and each
     UI page in it names the check it runs before it reads the file."""

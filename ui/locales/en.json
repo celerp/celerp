@@ -10456,5 +10456,8 @@
   "import.no_stop": "These records are saved together in one step, so this import can no longer be stopped. The result is shown here when it ends.",
   "import.still_running": "An import you started here is still running.",
   "import.see_progress": "See its progress",
+  "import.limit_hint": "One file can hold up to {rows} rows and {mb} MB. With more than {cols} columns, it can hold fewer rows.",
+  "import.err_file_size": "This file is {size} MB. The limit is {mb} MB. Split it into smaller files, each with the heading row, and import them one after the other.",
+  "import.progress_company_busy": "Until this import is finished, other changes in this company cannot be saved. Everything can still be viewed.",
   "import.left_out_many": "{n} rows had problems and were left out of the import: rows {rows}. Correct them in the file and import those rows again."
 }

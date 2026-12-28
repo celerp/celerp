@@ -815,7 +815,8 @@ def setup_routes(app):
     serve_mapped_import_steps(app, home="/docs", title_key="docs_import.import_documents", spec=_DOC_IMPORT_SPEC,
                               errors_file="documents_errors.csv", nav_active="docs", upsert_key="docs_import.upsert_label",
                               upload_extra=lambda: (shared_import_panel(),),
-                              label_keys=_DOC_IMPORT_LABEL_KEYS, review_fields=_review_fields)
+                              label_keys=_DOC_IMPORT_LABEL_KEYS, review_fields=_review_fields,
+                              upload_permission="edit_documents")
 
     @app.post("/docs/import/confirm")
     @background_import(home="/docs", base="/docs/import", title_key="docs_import.import_documents", nav_active="docs")

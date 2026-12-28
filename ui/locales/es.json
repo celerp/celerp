@@ -10456,5 +10456,8 @@
   "import.no_stop": "Estos registros se guardan juntos en un solo paso, por lo que esta importación ya no se puede detener. El resultado se mostrará aquí cuando termine.",
   "import.still_running": "Una importación que inició aquí sigue en curso.",
   "import.see_progress": "Ver su progreso",
+  "import.limit_hint": "Un archivo puede tener hasta {rows} filas y {mb} MB. Con más de {cols} columnas, admite menos filas.",
+  "import.err_file_size": "Este archivo ocupa {size} MB. El límite es de {mb} MB. Divídalo en archivos más pequeños, cada uno con la fila de encabezados, e impórtelos uno tras otro.",
+  "import.progress_company_busy": "Hasta que termine esta importación, no se pueden guardar otros cambios en esta empresa. Todo se puede seguir consultando.",
   "import.left_out_many": "{n} filas tenían problemas y se dejaron fuera de la importación: filas {rows}. Corríjalas en el archivo e importe esas filas de nuevo."
 }

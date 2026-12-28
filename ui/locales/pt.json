@@ -10456,5 +10456,8 @@
   "import.no_stop": "Estes registros são salvos juntos em uma única etapa, por isso esta importação não pode mais ser parada. O resultado aparecerá aqui quando ela terminar.",
   "import.still_running": "Uma importação que você iniciou aqui ainda está em andamento.",
   "import.see_progress": "Ver o progresso",
+  "import.limit_hint": "Um arquivo pode ter até {rows} linhas e {mb} MB. Com mais de {cols} colunas, ele comporta menos linhas.",
+  "import.err_file_size": "Este arquivo tem {size} MB. O limite é de {mb} MB. Divida-o em arquivos menores, cada um com a linha de cabeçalho, e importe-os um após o outro.",
+  "import.progress_company_busy": "Até que esta importação termine, não é possível salvar outras alterações nesta empresa. Tudo ainda pode ser consultado.",
   "import.left_out_many": "{n} linhas tinham problemas e ficaram de fora da importação: linhas {rows}. Corrija-as no arquivo e importe essas linhas novamente."
 }

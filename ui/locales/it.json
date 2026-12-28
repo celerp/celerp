@@ -10456,5 +10456,8 @@
   "import.no_stop": "Questi record vengono salvati insieme in un unico passaggio, quindi questa importazione non può più essere interrotta. Il risultato comparirà qui al termine.",
   "import.still_running": "Un'importazione avviata qui è ancora in corso.",
   "import.see_progress": "Vedi l'avanzamento",
+  "import.limit_hint": "Un file può contenere fino a {rows} righe e {mb} MB. Con più di {cols} colonne, può contenere meno righe.",
+  "import.err_file_size": "Questo file è di {size} MB. Il limite è di {mb} MB. Dividilo in file più piccoli, ciascuno con la riga delle intestazioni, e importali uno dopo l'altro.",
+  "import.progress_company_busy": "Finché questa importazione non è terminata, non è possibile salvare altre modifiche in questa azienda. Tutto resta consultabile.",
   "import.left_out_many": "{n} righe avevano problemi e sono state lasciate fuori dall'importazione: righe {rows}. Correggile nel file e importa di nuovo quelle righe."
 }

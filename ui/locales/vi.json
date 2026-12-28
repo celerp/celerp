@@ -10456,5 +10456,8 @@
   "import.no_stop": "Các bản ghi này được lưu cùng nhau trong một bước nên không thể dừng lần nhập này nữa. Kết quả sẽ hiển thị tại đây khi kết thúc.",
   "import.still_running": "Một lần nhập bạn bắt đầu tại đây vẫn đang chạy.",
   "import.see_progress": "Xem tiến độ",
+  "import.limit_hint": "Một tệp có thể chứa tối đa {rows} hàng và {mb} MB. Nếu có hơn {cols} cột, số hàng tối đa sẽ ít hơn.",
+  "import.err_file_size": "Tệp này có dung lượng {size} MB. Giới hạn là {mb} MB. Hãy chia thành các tệp nhỏ hơn, mỗi tệp đều có hàng tiêu đề, rồi nhập lần lượt từng tệp.",
+  "import.progress_company_busy": "Cho đến khi việc nhập này hoàn tất, không thể lưu các thay đổi khác trong công ty này. Bạn vẫn có thể xem mọi thứ.",
   "import.left_out_many": "{n} dòng có vấn đề và đã bị bỏ qua khi nhập: các dòng {rows}. Hãy sửa trong tệp rồi nhập lại các dòng đó."
 }

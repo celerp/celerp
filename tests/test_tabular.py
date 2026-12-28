@@ -165,7 +165,8 @@ def test_xlsx_reads_every_cell_whatever_the_stored_dimension_says():
 def test_xlsx_cell_bound_counts_the_width_of_rows_wider_than_the_header():
     """A one-column header over wide rows is bounded by the cells actually read,
     as CSV is, not by the header's width or the stored dimension."""
-    n_cols, n_rows = 250, 900
+    n_rows = 900
+    n_cols = tabular.MAX_CELLS // n_rows + 1
     assert n_cols * n_rows > tabular.MAX_CELLS and n_rows <= tabular.MAX_ROWS
     cells = [["sku"]] + [["v"] * n_cols for _ in range(n_rows)]
     csv_file, (xlsx_name, xlsx_data) = _both_formats(cells)
@@ -212,8 +213,8 @@ def test_row_and_cell_bounds():
         tabular.read_csv(too_many_rows)
     assert "rows" in str(rows_err.value).lower()
 
-    n_cols = 210
     n_rows = 1000  # under MAX_ROWS, but n_cols * n_rows exceeds MAX_CELLS
+    n_cols = tabular.MAX_CELLS // n_rows + 1
     assert n_rows <= tabular.MAX_ROWS
     assert n_cols * n_rows > tabular.MAX_CELLS
     header = ",".join(f"c{i}" for i in range(n_cols))

@@ -40,6 +40,7 @@ from ui.import_runs import report, runs, stopping
 from ui.components.table import display_unit, empty_mark, searchable_select
 
 from celerp.importers import tabular
+from celerp.middleware import body_limit
 from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_unquote_rows
 from celerp.output.doc_print import fmt_money
 from celerp.importers.tabular import (  # re-exported for the existing CSV importers
@@ -62,6 +63,7 @@ from celerp.importers.tabular import (  # re-exported for the existing CSV impor
     validate_column_mapping,
 )
 from ui.components.encode import call, js_value, safe_url
+from ui.security import table_sender
 
 logger = logging.getLogger(__name__)
 
@@ -389,13 +391,14 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
                               upsert_key: str | None = None, upload_extra: Any = None,
                               label_keys: dict[str, str] | None = None, review_fields: Any = None,
                               base: str | None = None, validate: Any = None, errors_file: str,
-                              aliases: dict[str, str] | None = None) -> None:
+                              aliases: dict[str, str] | None = None, upload_permission: str | None = None) -> None:
     """Serve steps 1 to 3 of a mapped CSV import under ``home``: ``/import/preview`` (upload, then map
     columns), ``/import/mapped`` (apply the mapping, then validate), ``/import/revalidate`` (on-screen
     fixes) and ``/import/errors`` (the rows with a problem, downloaded as ``errors_file``). ``upload_extra()`` returns the panels shown beside the upload form; ``review_fields(token, rows,
     form)`` returns the fields asked for on the review step. ``base`` replaces ``home/import`` as the address of
     the steps, ``validate(col, value, row)`` the check of a cell against ``spec``, ``aliases`` further headings of its columns,
-    ``label_keys`` the translation key of each column's name."""
+    ``label_keys`` the translation key of each column's name, ``upload_permission`` the permission
+    checked before a file over the one body limit is read (celerp.middleware._TABLE_FILE)."""
     from starlette.requests import Request
     from starlette.responses import RedirectResponse
 
@@ -403,6 +406,8 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
     from ui.components import shell
 
     base = base or f"{home}/import"
+    if upload_permission:
+        table_sender(f"{base}/preview", upload_permission)
     validate = validate or (lambda c, v, r: validate_cell(spec, c, v))
 
     async def upload_page(request, error: str) -> Any:
@@ -1053,7 +1058,12 @@ _DROPZONE_JS = """
     if(e.dataTransfer.files.length){fi.files=e.dataTransfer.files;_showFile(fi.files[0])}
   });
   fi.addEventListener('change',function(){if(fi.files.length) _showFile(fi.files[0])});
+  var big=document.getElementById('dropzone-too-big');
+  fi.form.addEventListener('submit',function(e){if(big.textContent) e.preventDefault()});
   function _showFile(f){
+    var mb=f.size/1048576;
+    big.textContent=mb>Number(dz.dataset.maxMb)?dz.dataset.tooBig.replace('{size}',(Math.ceil(mb*10)/10).toLocaleString(document.documentElement.lang||undefined)):'';
+    big.style.display=big.textContent?'':'none';
     var kb=(f.size/1024).toFixed(1);
     info.textContent=f.name+' ('+kb+' KB)';
     info.style.display='inline-flex';
@@ -1118,7 +1128,9 @@ def upload_form(
     error: str | None = None,
     hint: str | None = None,
     has_mapping: bool = False,
+    max_rows: int = tabular.MAX_ROWS,
 ) -> FT:
+    mb = min(tabular.MAX_TABLE_BYTES, body_limit(preview_action)) // (1024 * 1024)
     return Div(
         _step_indicator(1, has_mapping=has_mapping),
         P(error, cls="flash flash--error") if error else "",
@@ -1131,6 +1143,8 @@ def upload_form(
                 Div(icon("file-text"), cls="import-dropzone-icon"),
                 Div(t("msg.drag_your_file_here_or_click_to_browse"), cls="import-dropzone-text"),
                 Div(t("msg.accepted_formats_import"), cls="import-dropzone-hint"),
+                Div(t("import.limit_hint", rows=f"{max_rows:,}", mb=mb, cols=tabular.MAX_CELLS // max_rows),
+                    cls="import-dropzone-hint"),
                 Span(id="dropzone-file-info", cls="import-dropzone-file", style="display:none"),
                 Div(
                     A(t("btn.download_template"), href=safe_url(template_href), cls="link",
@@ -1139,7 +1153,10 @@ def upload_form(
                 ),
                 id="import-dropzone",
                 cls="import-dropzone",
+                data_max_mb=str(mb),
+                data_too_big=t("import.err_file_size", mb=mb, size="{size}"),
             ),
+            P(id="dropzone-too-big", cls="flash flash--error", role="alert", style="display:none"),
             Label(Input(type="checkbox", name=CELERP_EXPORT_FIELD, value="1"), " " + t("import.celerp_export_label"),
                   title=t("import.celerp_export_hint"), cls="form-hint", style="display:block;margin-top:8px"),
             Button(t("btn.preview"), id="csv-preview-btn", cls="btn btn--primary btn--disabled", type="submit", disabled=True, title=t("import.upload_first_hint"), style="margin-top: 12px;"),

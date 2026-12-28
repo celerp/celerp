@@ -108,7 +108,7 @@ def setup_routes(app):
 
     serve_mapped_import_steps(app, home="/lists", title_key="lists_import.import_lists", spec=_LIST_IMPORT_SPEC,
                               errors_file="lists_errors.csv", nav_active="lists", upsert_key="lists_import.upsert_label",
-                              review_fields=_review_fields)
+                              review_fields=_review_fields, upload_permission="edit_documents")
 
     @app.post("/lists/import/confirm")
     @background_import(home="/lists", base="/lists/import", title_key="lists_import.import_lists", nav_active="lists")
