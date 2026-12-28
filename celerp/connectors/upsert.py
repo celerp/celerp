@@ -24,6 +24,9 @@ _MALFORMED = (ArithmeticError, AttributeError, LookupError, TypeError, ValueErro
 # The kind of the attention entry of a record that did not come in: each run reads it again
 # (to_retry) and lists it anew while it still does not.
 UNWRITTEN = "unwritten"
+# The kind of the entry of a product whose item has no quantity: it stays until the item has
+# one, whatever the store sends meanwhile (hold_unknown_stock).
+STOCK_UNKNOWN = "stock_unknown"
 _NO_ID = "unread:"  # the id of such an entry for a record that states no id of its own
 _RETRY_CHUNK = 50
 
@@ -217,20 +220,36 @@ async def import_store_product(
     if outcome in ("disabled", "skipped"):
         return None
     if stock_unknown and key not in pending:
-        rows = await list_item_for_external_identity(
-            ctx.company_id, connector.name, fields["product_id"], fields["variation_id"])
-        if rows and rows[0]["quantity"] is None:
-            pending[key] = {"id": key, "label": label, "kind": "stock_unknown", "entity_id": entity_id,
-                            "reason": t("connectors.attention_stock_unknown", service=connector.display_name)}
+        pending[key] = {"id": key, "label": label, "kind": STOCK_UNKNOWN, "entity_id": entity_id,
+                        "reason": t("connectors.attention_stock_unknown", service=connector.display_name)}
     return entity_id
+
+
+async def hold_unknown_stock(company_id: str, attention: list[dict] | None, pending: dict) -> None:
+    """Keep listed the products, of this run and of the runs before it, whose item has no
+    quantity in Celerp; one that has a quantity, or whose item is gone, leaves the list."""
+    waiting = {str(entry["id"]): entry for entry in [*(attention or []), *pending.values()]
+               if entry.get("kind") == STOCK_UNKNOWN}
+    if not waiting:
+        return
+    from celerp.db import SessionLocal
+    from celerp_inventory.services import sellable_quantities
+
+    async with SessionLocal() as session:
+        quantities = await sellable_quantities(session, company_id)
+    for key, entry in waiting.items():
+        if quantities.get(entry["entity_id"], 0) is None:
+            pending.setdefault(key, entry)
+        elif pending.get(key) is entry:
+            del pending[key]
 
 
 def carried_attention(attention: list[dict] | None, pending: dict, processed: set[str]) -> list[dict]:
     """This run's entries, then the previous run's for records this run did not read; one that
-    did not come in is this run's to list (to_retry)."""
+    did not come in (to_retry) or has no quantity (hold_unknown_stock) is this run's to list."""
     return list(pending.values()) + [
         entry for entry in (attention or [])
-        if entry.get("id") and str(entry["id"]) not in processed and entry.get("kind") != UNWRITTEN
+        if entry.get("id") and str(entry["id"]) not in processed and entry.get("kind") not in (UNWRITTEN, STOCK_UNKNOWN)
     ]
 
 

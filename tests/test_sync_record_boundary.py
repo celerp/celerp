@@ -54,8 +54,8 @@ def imported(monkeypatch):
         got[fields["sku"]] = fields
         return "created", f"item:{fields['sku']}"
     monkeypatch.setattr(items, "upsert_external_product", _upsert)
-    monkeypatch.setattr("celerp.connectors.upsert.list_item_for_external_identity",
-                        AsyncMock(return_value=[{"quantity": None}]))
+    monkeypatch.setattr(items, "sellable_quantities",
+                        AsyncMock(side_effect=lambda *_: {f"item:{sku}": None for sku in got}))
     return got
 
 
@@ -82,14 +82,6 @@ async def test_a_woocommerce_product_with_an_unreadable_quantity_comes_in_with_i
     [entry] = result.attention
     assert (entry["id"], entry["label"], entry["kind"]) == ("2", "Product 2", "stock_unknown")
     assert entry["entity_id"] == "item:W-2"
-
-
-async def test_a_flagged_quantity_clears_once_the_item_has_one_in_celerp(imported, monkeypatch):
-    monkeypatch.setattr(WooCommerceConnector, "_reconcile_missing_product_links", AsyncMock(return_value=0))
-    monkeypatch.setattr("celerp.connectors.upsert.list_item_for_external_identity",
-                        AsyncMock(return_value=[{"quantity": 6.0}]))
-    result = await _woo_sync([_woo_product(2, stock_quantity="N/A")])
-    assert result.attention == [] and result.errors is None
 
 
 async def test_a_malformed_woocommerce_product_or_variation_is_named_and_never_counts_as_deleted(imported, monkeypatch):

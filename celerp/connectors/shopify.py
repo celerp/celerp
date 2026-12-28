@@ -303,6 +303,7 @@ class ShopifyConnector(ConnectorBase):
         await retry_unpulled_files(ctx, self, attention, pending, processed)
 
         result.errors = errors or None
+        await _upsert.hold_unknown_stock(ctx.company_id, attention, pending)
         result.attention = _upsert.carried_attention(
             attention, pending, processed) + _upsert.still_unwritten(attention, pending, errors)
         log.info(

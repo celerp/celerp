@@ -1,0 +1,141 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: BUSL-1.1
+"""The list of records needing attention, through real imports and real sync runs: what puts a
+record on it, what takes it off, and what is sent to the store meanwhile."""
+from __future__ import annotations
+
+import copy
+import json
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+import respx
+
+from celerp.connectors.shopify import ShopifyConnector
+from celerp.connectors.sync_runner import attention_entries, run_sync
+from celerp.connectors.woocommerce import WooCommerceConnector
+from celerp.events.engine import emit_event
+from celerp_inventory import services as items
+from connector_test_support import _gql_product, connect, connector_session, item_state, seed_company  # noqa: F401
+from test_sync_record_boundary import WOO, _execution, _shopify_ctx, _woo_ctx, _woo_product  # noqa: F401
+
+
+def _shopify_product(n: int, **variant) -> dict:
+    return _gql_product({"id": n, "title": f"Product {n}", "updated_at": "2026-05-01T00:00:00Z", "variants": [
+        {"id": n * 10, "title": "Default Title", "sku": f"S-{n}", "price": "5.00",
+         "inventory_management": "shopify", "inventory_quantity": 4, **variant}]})
+
+
+class Store:
+    """A connected store: ``products`` is what it holds, ``changed`` what its change feed names."""
+
+    def __init__(self, session, company_id, connector):
+        self.session, self.cid, self.connector = session, company_id, connector
+        self.products: list[dict] = []
+        self.changed: list[dict] = []
+
+    def _woo_products(self, request):
+        query = dict(request.url.params)
+        rows = self.changed if "modified_after" in query else self.products
+        if "include" in query:
+            rows = [p for p in self.products if str(p["id"]) in query["include"].split(",")]
+        return httpx.Response(200, json=copy.deepcopy(rows), headers={"X-WP-TotalPages": "1"})
+
+    async def shopify_read(self, _connector, ctx, conn, search):
+        if conn.root != "products":
+            return []
+        if search is None:
+            return copy.deepcopy(self.products)
+        if "updated_at" in search:
+            return copy.deepcopy(self.changed)
+        return [copy.deepcopy(p) for p in self.products if p["legacyResourceId"] in search]
+
+    async def sync(self, **options):
+        with respx.mock(assert_all_called=False) as mock:
+            mock.get(f"{WOO}/products").mock(side_effect=self._woo_products)
+            result = await run_sync(self.connector, str(self.cid), "products", purpose="manual_sync", **options)
+        self.session.expire_all()
+        return result, await attention_entries(str(self.cid), self.connector.name, "products")
+
+    async def count(self, entity_id: str, quantity: float) -> None:
+        """A person gives the item its quantity in Celerp."""
+        await emit_event(
+            self.session, company_id=self.cid, entity_id=entity_id, entity_type="item",
+            event_type="item.quantity.adjusted", data={"new_qty": quantity}, actor_id=None, location_id=None,
+            source="api", idempotency_key=f"count:{entity_id}:{quantity}", metadata_={})
+        await self.session.commit()
+
+
+@pytest.fixture
+async def store(request, connector_session, monkeypatch):  # noqa: F811
+    connector, ctx = {"shopify": (ShopifyConnector(), _shopify_ctx),
+                      "woocommerce": (WooCommerceConnector(), _woo_ctx)}[request.param]
+    cid = await seed_company(connector_session)
+    await connect(connector_session, cid, connector.name, {"products": "both", "stock": "outbound"},
+                  first_sync="completed")
+    monkeypatch.setattr("celerp.connectors.relay_token.fetch_context", AsyncMock(return_value=ctx(str(cid))))
+    shop = Store(connector_session, cid, connector)
+    monkeypatch.setattr(ShopifyConnector, "_read_all", lambda self, *a: shop.shopify_read(self, *a))
+    return shop
+
+
+SHOPIFY, WOOCOMMERCE = (pytest.mark.parametrize("store", [name], indirect=True) for name in ("shopify", "woocommerce"))
+BOTH = pytest.mark.parametrize("store,product,none,some", [
+    ("shopify", _shopify_product, {"inventory_quantity": None}, {"inventory_quantity": 9}),
+    ("woocommerce", _woo_product, {"stock_quantity": "N/A"}, {"stock_quantity": 9}),
+], indirect=["store"], ids=["shopify", "woocommerce"])
+
+
+@BOTH
+async def test_unknown_stock_is_listed_until_the_item_has_a_quantity(store, product, none, some):
+    store.products = [product(1, **none), product(2)]
+    result, listed = await store.sync()
+    assert result.ok and [e["kind"] for e in listed] == ["stock_unknown"], (result.errors, listed)
+    [entry] = listed
+    assert (await item_state(store.session, store.cid, entry["entity_id"])).get("quantity") is None
+
+    # The store's own figure does not reach an item already in Celerp: it still has none.
+    store.products[0] = product(1, **some)
+    store.changed = [store.products[0]]
+    result, listed = await store.sync()
+    assert result.ok and listed == [entry]
+
+    # Nothing changes in the store; the person sets the quantity.
+    store.changed = []
+    await store.count(entry["entity_id"], 7)
+    result, listed = await store.sync()
+    assert result.ok and listed == []
+
+
+@pytest.mark.parametrize("counted", [None, 3])
+async def test_an_item_is_published_with_the_quantity_celerp_has_or_none(connector_session, counted):  # noqa: F811
+    session = connector_session
+    cid = await seed_company(session)
+    await connect(session, cid, "woocommerce", first_sync="completed")
+    _, item = await items.upsert_external_product(
+        str(cid), platform="shopify", product_id="2", variation_id="20", sku="S-2", name="Two",
+        quantity=counted, seed_quantity=True, link_fields={})
+    with respx.mock as mock:
+        mock.get(f"{WOO}/products").mock(return_value=httpx.Response(200, json=[]))
+        post = mock.post(f"{WOO}/products").mock(return_value=httpx.Response(201, json={
+            "id": 9, "type": "simple", "sku": "S-2", "status": "publish", "manage_stock": True}))
+        await WooCommerceConnector().ensure_product_link(_woo_ctx(str(cid)), item)
+    sent = json.loads(post.calls.last.request.content)
+    # The store counts it either way, so the quantity set later is sent.
+    assert sent["manage_stock"] is True and sent.get("stock_quantity") == counted
+    assert ("stock_quantity" in sent) is (counted is not None)
+
+
+@BOTH
+async def test_unknown_stock_of_an_item_deleted_in_celerp_leaves_the_list(store, product, none, some):
+    store.products = [product(1, **none)]
+    _, [entry] = await store.sync()
+    await emit_event(
+        store.session, company_id=store.cid, entity_id=entry["entity_id"], entity_type="item",
+        event_type="item.status.set", data={"new_status": "deleted"}, actor_id=None, location_id=None,
+        source="api", idempotency_key="deleted", metadata_={})
+    await store.session.commit()
+    assert (await item_state(store.session, store.cid, entry["entity_id"]))["status"] == "deleted"
+    result, listed = await store.sync()
+    assert result.ok and listed == []

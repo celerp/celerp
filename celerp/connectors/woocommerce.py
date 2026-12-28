@@ -389,6 +389,7 @@ class WooCommerceConnector(ConnectorBase):
                 errors.append(stored_line(exc, self.name, "Product reconciliation"))
 
         result.errors = errors or None
+        await _upsert.hold_unknown_stock(ctx.company_id, attention, pending)
         result.attention = _upsert.carried_attention(
             attention, pending, processed) + _upsert.still_unwritten(attention, pending, errors)
         return result
@@ -590,8 +591,8 @@ class WooCommerceConnector(ConnectorBase):
         from sqlalchemy import select
         from celerp.connectors.product_links import external_link_for_state
         from celerp_inventory.services import (
-            aggregate_sellable_quantity_for_anchor,
             resolve_catalog_anchor_for_item,
+            sellable_quantities,
             set_external_link,
             set_external_link_state,
         )
@@ -603,9 +604,7 @@ class WooCommerceConnector(ConnectorBase):
             if not sku:
                 raise ValueError("A SKU is required before this item can sync with WooCommerce")
             link = external_link_for_state(state, "woocommerce")
-            qty = await aggregate_sellable_quantity_for_anchor(
-                session, ctx.company_id, anchor
-            )
+            qty = (await sellable_quantities(session, ctx.company_id)).get(anchor_id)
             config = await session.scalar(
                 select(ConnectorConfig).where(
                     ConnectorConfig.company_id == str(ctx.company_id),
@@ -676,15 +675,16 @@ class WooCommerceConnector(ConnectorBase):
                             direction=direction_label(self, products_direction),
                         )
                     stocked = str(state.get("inventory_type") or "stocked") == "stocked"
-                    q = Decimal(str(qty))
-                    if stocked and q != q.to_integral_value():
+                    # Stock Celerp was never given is not sent as none.
+                    q = Decimal(str(qty)) if stocked and qty is not None else None
+                    if q is not None and q != q.to_integral_value():
                         raise ValueError(f"Fractional stock {q} cannot be published to WooCommerce without losing quantity")
                     payload: dict = {"name": state.get("name") or sku, "sku": sku, "type": "simple",
                                      "status": "publish", "description": state.get("description") or "",
                                      "manage_stock": stocked}
                     price = state.get("sale_price", state.get("retail_price"))
                     if price is not None: payload["regular_price"] = str(price)
-                    if stocked: payload["stock_quantity"] = int(q)
+                    if q is not None: payload["stock_quantity"] = int(q)
                     create = await client.post(f"{base_url}/products", auth=auth, json=payload)
                     _raise_for_status(create)
                     remote = create.json()

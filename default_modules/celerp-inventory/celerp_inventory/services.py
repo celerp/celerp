@@ -2483,12 +2483,13 @@ def _outbound_totals(
 
 async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float | None]:
     """Each item's sellable quantity as the stock push sends it: its catalog family's total,
-    None when Celerp was never given one, which is not sent."""
+    None when Celerp was never given one, which is not sent. A deleted item is not among them."""
     rows = list((await session.execute(select(Projection).where(
         Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item",
     ))).scalars().all())
     family_keys, sellable_by_family, _ = _outbound_totals(rows)
-    return {r.entity_id: sellable_by_family.get(family_keys.get(r.entity_id)) for r in rows}
+    return {r.entity_id: sellable_by_family.get(family_keys.get(r.entity_id))
+            for r in rows if not is_deleted(r.state or {})}
 
 
 def _outbound_rows(

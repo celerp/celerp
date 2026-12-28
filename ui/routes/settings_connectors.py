@@ -700,7 +700,7 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
     for an exchange rate) links to that draft; one the lock date holds links to Period lock.
     ``error`` explains why the
     last action did not apply."""
-    from celerp.connectors.upsert import UNWRITTEN
+    from celerp.connectors.upsert import STOCK_UNKNOWN, UNWRITTEN
 
     record_id = str(entry.get("id", ""))
     item_id = f"connector-attention-{platform}-{record_id}"
@@ -759,7 +759,7 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
     holder = Span(" ", A(t("connectors.attention_open_holder", lang, holder=opens[0]),
                          href=safe_url(doc_href(opens[1])))) if opens else Span()
     label = Strong(str(entry.get("label", record_id)))
-    if entry.get("kind") == "stock_unknown":  # its quantity is set on the item
+    if entry.get("kind") == STOCK_UNKNOWN:  # its quantity is set on the item
         label = A(label, href=safe_url(f"/inventory/{entry['entity_id']}"))
     reason = entry.get("reason", "")
     # A record that could not be read says itself what to do.
