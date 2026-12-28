@@ -121,7 +121,7 @@ def token_needs_refresh(access_token: str) -> bool:
     import time
 
     try:
-        # JWT: header.payload.signature — payload is base64url-encoded
+        # JWT: header.payload.signature, where the payload is base64url-encoded
         payload_b64 = access_token.split(".")[1]
         # Pad to a multiple of 4
         padding = 4 - len(payload_b64) % 4
