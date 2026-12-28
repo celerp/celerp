@@ -24,6 +24,7 @@ from ui.components.table import EMPTY, breadcrumbs, display_enum, doc_href, fmt_
 from ui.config import get_token as _token
 from ui.routes.import_progress import background_import
 from ui.routes.csv_import import (
+    MAX_QUESTIONS,
     finite_float,
     CsvImportSpec,
     cell_number,
@@ -290,6 +291,11 @@ def _settled_record_now(doc: dict, treatment: str) -> str | None:
 # ``ref`` is the document's place in _group_documents: its number, with its contact when the
 # file has the number for more than one.
 _TREATMENT_FIELD = "treatment:{doc_type}:{ref}"
+# Past MAX_QUESTIONS documents, one field carries the treatment of every further document of one
+# type, one settled state and one treatment offered; the opening balance date it was offered by
+# travels along, so Import finds the same groups the review showed.
+_TREATMENT_REST_FIELD = "treatment_rest:{doc_type}:{settled}:{offered}"
+_TREATMENT_OPENING_FIELD = "treatment_opening"
 _TREATMENTS = (("opening_balances", "docs_import.treatment_opening"),
                ("record_now", "docs_import.treatment_record_now"))
 
@@ -318,6 +324,20 @@ def _prefilled(data: dict, opening: date | None) -> str:
     return "record_now"
 
 
+def _rest_field(doc: dict, opening: date | None) -> str:
+    return _TREATMENT_REST_FIELD.format(doc_type=doc["doc_type"], settled="settled" if _settled(doc) else "open",
+                                        offered=_prefilled(doc, opening) or "ask")
+
+
+def _chosen_treatment(form, doc: dict) -> str:
+    """The treatment ``form`` gives a document: its own choice, or its group's when the review
+    did not list it."""
+    field = _TREATMENT_FIELD.format(**doc)
+    if field not in form:
+        field = _rest_field(doc, _iso_date(form.get(_TREATMENT_OPENING_FIELD)))
+    return str(form.get(field) or "")
+
+
 def _newest_first(docs: list[dict]) -> list[dict]:
     return sorted(docs, key=lambda d: (_iso_date(d.get("issue_date")) is not None, _iso_date(d.get("issue_date")) or date.min),
                   reverse=True)
@@ -326,7 +346,8 @@ def _newest_first(docs: list[dict]) -> list[dict]:
 def _treatment_choice(docs: list[dict], opening: date | None, submitted) -> FT | str:
     """Per document that posts (a bill, invoice or credit note), newest first, how it enters
     the books: what the user already chose when the review is shown again (``submitted``),
-    otherwise pre-filled from the company's opening balance date. Empty when none posts."""
+    otherwise pre-filled from the company's opening balance date. Only the newest MAX_QUESTIONS
+    are listed; the others are chosen by group (_rest_field). Empty when none posts."""
     from celerp.services.auto_je import imported_issue_kind
 
     docs = [d for d in docs if imported_issue_kind(d) in ("bill", "invoice", "credit_note")]
@@ -334,13 +355,12 @@ def _treatment_choice(docs: list[dict], opening: date | None, submitted) -> FT |
         return ""
     known = {"", *(value for value, _ in _TREATMENTS)}
 
-    def _row(d: dict) -> FT:
-        field = _TREATMENT_FIELD.format(**d)
+    def _row(d: dict, field: str, name: str, dated: str) -> FT:
         chosen = submitted.get(field) if submitted.get(field) in known else _prefilled(d, opening)
         return Tr(
             Td(display_enum(d["doc_type"])),
-            Td(d["doc_number"]),
-            Td(d.get("issue_date") or EMPTY),
+            Td(name),
+            Td(dated or EMPTY),
             Td(Select(
                 Option(EMPTY, value="", selected=chosen == ""),
                 *[Option(t(key), value=value, selected=chosen == value) for value, key in _TREATMENTS],
@@ -349,16 +369,30 @@ def _treatment_choice(docs: list[dict], opening: date | None, submitted) -> FT |
             ), P(t("docs_import.settled_choice"), cls="import-hint") if _settled(d) else ""),
         )
 
+    docs = _newest_first(docs)
+    rest: dict[str, list[dict]] = {}
+    for d in docs[MAX_QUESTIONS:]:
+        rest.setdefault(_rest_field(d, opening), []).append(d)
+
+    def _group_row(field: str, group: list[dict]) -> FT:
+        dates = list(dict.fromkeys(d.get("issue_date") or EMPTY for d in (group[-1], group[0])))
+        return _row(group[0], field, t("docs_import.treatment_rest", n=f"{len(group):,}"), " - ".join(dates))
+
     hint = (t("docs_import.treatment_hint_dated", date=opening.isoformat()) if opening is not None
             else t("docs_import.treatment_hint_undated"))
     return Div(
         H3(t("docs_import.treatment_title")),
         P(hint, cls="import-hint"),
         P(t("docs_import.treatment_note"), cls="import-hint"),
+        *([P(t("docs_import.treatment_rest_note", shown=MAX_QUESTIONS), cls="import-hint"),
+           Input(type="hidden", name=_TREATMENT_OPENING_FIELD, value=opening.isoformat() if opening else "")]
+          if rest else []),
         Table(
             Thead(Tr(Th(t("th.document_type")), Th(t("th.number")), Th(t("th.date")),
                      Th(t("docs_import.treatment_column")))),
-            Tbody(*[_row(d) for d in _newest_first(docs)]),
+            Tbody(*[_row(d, _TREATMENT_FIELD.format(**d), d["doc_number"], d.get("issue_date"))
+                    for d in docs[:MAX_QUESTIONS]],
+                  *[_group_row(field, group) for field, group in rest.items()]),
             cls="data-table",
         ),
         cls="mt-sm mb-sm",
@@ -383,7 +417,8 @@ def _fund_fields(form, doc_type: str, ref: str, data: dict) -> dict | None:
 
 async def _fund_choice(token: str, docs: list[dict], company: dict, submitted) -> FT | str:
     """With funds on, the fund the imported documents take (Set all imported documents) and
-    a Fund per document line, newest document first; a line left at -- takes its document's.
+    a Fund per document line, newest document first; a line left at -- takes its document's, and
+    so does a line past the first MAX_QUESTIONS, which are the only ones listed.
     The options are Unrestricted and the active funds; a choice already made survives the
     review being shown again. Empty with funds off, nothing to import, or no funds to read."""
     from celerp.services.journal_accounts import funds_enabled
@@ -402,8 +437,10 @@ async def _fund_choice(token: str, docs: list[dict], company: dict, submitted) -
         return searchable_select(field, options, value=value if value in known else "", placeholder=EMPTY,
                                  aria_label=label)
 
-    def _rows(d: dict) -> list[FT]:
-        return [Tr(
+    lines = [(d, n, line) for d in _newest_first(docs) for n, line in enumerate(d["line_items"], 1)]
+
+    def _row(d: dict, n: int, line: dict) -> FT:
+        return Tr(
             Td(display_enum(d["doc_type"])),
             Td(d["doc_number"]),
             Td(str(n)),
@@ -411,17 +448,19 @@ async def _fund_choice(token: str, docs: list[dict], company: dict, submitted) -
             Td(fmt_money(document_line_amount(line, d.get("currency") or company.get("currency")),
                          company.get("currency")), cls="cell--number"),
             Td(_select(_FUND_LINE_FIELD.format(line=n, **d), t("th.fund"))),
-        ) for n, line in enumerate(d["line_items"], 1)]
+        )
 
     return Div(
         H3(t("docs_import.fund_title")),
         P(t("docs_import.fund_hint"), cls="import-hint"),
+        P(t("docs_import.fund_rest_note", shown=MAX_QUESTIONS, n=f"{len(lines) - MAX_QUESTIONS:,}",
+            field=t("docs_import.fund_set_all")), cls="import-hint") if len(lines) > MAX_QUESTIONS else "",
         Label(t("docs_import.fund_set_all"), _select(_FUND_ALL_FIELD, t("docs_import.fund_set_all")),
               cls="form-label"),
         Table(
             Thead(Tr(Th(t("th.document_type")), Th(t("th.number")), Th(t("th.line")), Th(t("th.item")),
                      Th(t("label.amount"), cls="cell--number"), Th(t("th.fund")))),
-            Tbody(*[row for d in _newest_first(docs) for row in _rows(d)]),
+            Tbody(*[_row(*line) for line in lines[:MAX_QUESTIONS]]),
             cls="data-table",
         ),
         cls="mt-sm mb-sm",
@@ -842,7 +881,7 @@ def setup_routes(app):
         shared = Counter((data["doc_type"], data["doc_number"]) for data in doc_map.values())
         for (doc_type, ref), data in doc_map.items():
             doc_number = data["doc_number"]
-            chosen = str(form.get(_TREATMENT_FIELD.format(doc_type=doc_type, ref=ref)) or "")
+            chosen = "" if "refusal" in data else _chosen_treatment(form, {**data, "ref": ref})
             refusal = data.get("refusal") or _settled_record_now(data, chosen)
             if refusal:
                 refused.append(refusal)
