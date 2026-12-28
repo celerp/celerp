@@ -89,23 +89,29 @@ class FA:
         """A UI form post as this company's owner sends it."""
         return await self._ui("POST", path, data=data)
 
-    async def _ui(self, method: str, path: str, headers=None, **kwargs):
+    @staticmethod
+    def bridge():
+        """Every UI client into the API (interactive and file transfers), answered by the API in this process."""
         from unittest.mock import patch
 
         from httpx import ASGITransport, AsyncClient
 
         from celerp.main import app
-        from ui.app import app as ui_app
-
-        token = (headers or self.h)["Authorization"].removeprefix("Bearer ")
 
         def bridged(tok=None, *, timeout=10.0, follow_redirects=True, bulk=False, headers=None):
             auth = {"Authorization": f"Bearer {tok}"} if tok else {}
             return AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
                                headers={**auth, **(headers or {})}, follow_redirects=follow_redirects)
 
-        # Every UI client into the API (interactive and file transfers) is built here.
-        with patch("ui.api_client._local_client", bridged):
+        return patch("ui.api_client._local_client", bridged)
+
+    async def _ui(self, method: str, path: str, headers=None, **kwargs):
+        from httpx import ASGITransport, AsyncClient
+
+        from ui.app import app as ui_app
+
+        token = (headers or self.h)["Authorization"].removeprefix("Bearer ")
+        with self.bridge():
             async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui",
                                    cookies={"celerp_token": token}) as ui:
                 return await ui.request(method, path, **kwargs)

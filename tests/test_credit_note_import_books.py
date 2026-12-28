@@ -7,10 +7,15 @@ value the books first recognize does. After any import 1120 equals open invoices
 credit note balances, and the customer owes exactly total less paid less credited."""
 from __future__ import annotations
 
+import re
 import uuid
+from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy import event
+from sqlalchemy.engine import Engine
 
+from celerp.models.projections import Projection
 from test_cost_restatement import _state
 from test_credit_note_settlement_owned import _ar, _pay, _post
 from test_set_aside_older_paths import _net
@@ -125,3 +130,45 @@ async def test_batch_import_posts_the_same(client, session, auth):
          "data": _note(cn, inv, 40.0, 0.0, 0.0, "paid")}]})
     assert r.status_code == 200, r.text
     assert await _tie(session, auth) == 30.0
+
+
+def _records(docs):
+    return {"records": [{"entity_id": eid, "event_type": "doc.created", "source": "csv",
+                         "idempotency_key": uuid.uuid4().hex, "data": data} for eid, data in docs]}
+
+
+async def test_a_batch_settles_an_invoice_whose_credit_note_an_older_release_imported_first(client, session, auth):
+    inv, cn = _ids("O")
+    session.add(Projection(company_id=auth["company_id"], entity_id=cn, entity_type="doc", version=1,
+                           state=_note(cn, inv, 40.0, 0.0, 0.0, "paid"), updated_at=datetime.now(timezone.utc)))
+    await session.commit()
+    r = await client.post("/docs/import/batch", headers=auth["headers"], json=_records(
+        [(inv, _invoice(inv, 100.0, 0.0, 60.0, "partial"))]))
+    assert r.status_code == 200 and r.json()["created"] == 1, r.text
+    assert float((await _state(session, auth, inv))["credited"]) == 40.0
+
+
+async def test_a_batch_does_not_search_every_document_for_each_invoice(client, session, auth):
+    """A search of the documents by a field no index covers reads all of them, so one for each
+    invoice makes a large file take time in line with its square."""
+    async def searches(n):
+        seen = []
+
+        def note(conn, cursor, statement, parameters, context, executemany):
+            where = statement.partition("WHERE")[2]
+            if "FROM projections" in statement and re.search(r"state ->", where) and not re.search(
+                    r"btrim|projections\.entity_id (=|IN)", where):
+                seen.append(statement)
+
+        docs = [(eid, _invoice(eid, 100.0, 0.0, 100.0, "awaiting_payment")) for eid in (_ids("Q")[0] for _ in range(n))]
+        event.listen(Engine, "before_cursor_execute", note)
+        try:
+            r = await client.post("/docs/import/batch", headers=auth["headers"], json=_records(docs))
+        finally:
+            event.remove(Engine, "before_cursor_execute", note)
+        assert r.status_code == 200 and r.json()["created"] == n, r.text
+        return seen
+
+    await searches(1)
+    few, many = await searches(2), await searches(8)
+    assert len(many) == len(few), "\n\n".join(sorted(set(many)))

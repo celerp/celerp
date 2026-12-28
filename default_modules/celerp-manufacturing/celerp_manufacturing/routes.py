@@ -1403,8 +1403,7 @@ async def batch_import_manufacturing(
     errors: list[str | dict] = []
     for rec in body.records:
         if rec.event_type != "mfg.order.created":
-            if len(errors) < 10:
-                errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
+            errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
             skipped += 1
             continue
         try:
@@ -1420,8 +1419,7 @@ async def batch_import_manufacturing(
             )
             created += 1
         except Exception as exc:
-            if len(errors) < 10:
-                errors.append(row_refusal(rec.entity_id, exc))
+            errors.append(row_refusal(rec.entity_id, exc))
 
     await session.commit()
     return BatchImportResult(created=created, skipped=skipped, errors=errors)

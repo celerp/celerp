@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import get_history
 
+from celerp.db import among
 from celerp.models.company import Company
 from celerp.models.projections import Projection
 
@@ -21,14 +22,15 @@ from celerp.models.projections import Projection
 # each transaction takes its company's lock; the refusal, once raised, blocks the commit.
 AUTHORITY = "celerp_request_authority"
 _REFUSED = "celerp_authority_refused"
-# What the locks taken in this transaction proved or found, each with the (sub)transaction
-# that took it: "locked" (lock_company held its row, company id), "loaded" (locked_company,
-# company id), "deleting" (lock_company_for_deletion holds its row, company id), "judged"
-# (the authority judged again, company id as text), "modules" (the modules judged,
-# (company id as text, names)), "held" (hold_company, company id), "wrote" (a flush wrote rows,
-# None) and "locked_state" (each document lock_projections locked, as
-# it stood then: (entity id, its state as JSON), read back by locked_state). PostgreSQL releases a lock taken in a
-# savepoint when that savepoint rolls back, so what it proved goes with it (_proofs_released).
+# What the locks taken in this transaction proved or found, by kind and each with the
+# (sub)transaction that took it, so a lock looks only at its own kind however many writes an
+# import noted: "locked" (lock_company held its row, company id), "loaded" (locked_company,
+# company id), "deleting" (lock_company_for_deletion holds its row, company id), "judged" (the
+# authority judged again, company id as text), "modules" (the modules judged, (company id as
+# text, names)), "held" (hold_company, company id), "wrote" (a flush wrote rows, None) and
+# "locked_state" (each document lock_projections locked, as it stood then: (entity id, its
+# state as JSON), read back by locked_state). PostgreSQL releases a lock taken in a savepoint
+# when that savepoint rolls back, so what it proved goes with it (_proofs_released).
 _PROOFS = "celerp_lock_proofs"
 
 
@@ -37,11 +39,11 @@ def note(session, kind: str, key) -> None:
     savepoint lasts: gone when that savepoint rolls back or the transaction ends."""
     sync = getattr(session, "sync_session", session)
     taken_in = sync.get_nested_transaction() or sync.get_transaction()
-    session.info.setdefault(_PROOFS, []).append((kind, key, taken_in))
+    session.info.setdefault(_PROOFS, {}).setdefault(kind, []).append((key, taken_in))
 
 
 def noted(session, kind: str) -> list:
-    return [key for k, key, _ in session.info.get(_PROOFS, ()) if k == kind]
+    return [key for key, _ in session.info.get(_PROOFS, {}).get(kind, ())]
 
 
 async def lock_company(session: AsyncSession, *company_ids) -> bool:
@@ -215,7 +217,7 @@ async def lock_projections(session: AsyncSession, company_id, entity_ids) -> dic
         return {}
     rows = (await session.execute(
         select(Projection)
-        .where(Projection.company_id == company_id, Projection.entity_id.in_(want))
+        .where(Projection.company_id == company_id, among(Projection.entity_id, want))
         .order_by(Projection.entity_id)
         .with_for_update()
         .execution_options(populate_existing=True)
@@ -367,7 +369,10 @@ def holds_work(session) -> bool:
 
 def _wrote(session: Session) -> None:
     taken_in = session.get_nested_transaction() or session.get_transaction()
-    if not any(k == "wrote" and t is taken_in for k, _, t in session.info.get(_PROOFS, ())):
+    # The open savepoint's note is the last one: an import writes each row in a savepoint of
+    # its own, so reading the earlier ones too would cost the square of its rows.
+    notes = session.info.get(_PROOFS, {}).get("wrote")
+    if not notes or notes[-1][1] is not taken_in:
         note(session, "wrote", None)
 
 
@@ -419,4 +424,5 @@ def _proofs_released(session: Session, transaction) -> None:
             taken_in = taken_in.parent
         return False
 
-    proofs[:] = [p for p in proofs if not _inside(p[2])]
+    for taken in proofs.values():
+        taken[:] = [p for p in taken if not _inside(p[1])]

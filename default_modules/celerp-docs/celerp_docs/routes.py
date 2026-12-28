@@ -25,7 +25,7 @@ from sqlalchemy import select, func as _func, text
 import sqlalchemy as _sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.db import get_session
+from celerp.db import among, get_session
 from celerp.downloads import content_disposition
 from celerp.events.engine import (emit_event, find_event_by_idempotency, is_stripe_receipt,
                                   refuse_stripe_payment_removal, stripe_held_refusal, stripe_payment_indexes,
@@ -97,7 +97,7 @@ from celerp.services.permissions import assert_role_permission, get_current_comp
 from celerp_docs.sequences import (
     series_key,
     branch_numbered, claim_number, draft_counter, free_number, list_sequence_key, number_holder, numbering_rows,
-    peek_draft_ref, require_doc_type, require_number_free, require_storable_number, update_sequence,
+    of_contact, peek_draft_ref, require_doc_type, require_number_free, require_storable_number, update_sequence,
 )
 from celerp_docs.search import doc_q_clause
 from celerp.services.units import NET_WEIGHT_WRITES, WEIGHT_FIELDS, build_unit_map, default_receive_as, get_company_units, is_non_stock_line, is_pieces_unit, is_weight_unit, line_receive_kind, read_company_units, require_moving_fits, plain_number, require_moving_fits_units, sum_quantities, unit_decimals, validate_line_quantity
@@ -1528,8 +1528,8 @@ async def list_docs(
 
 
 async def _ids_numbered(session: AsyncSession, company_id, kind: Literal["doc", "list"], number: str,
-                        doc_type: str | None = None) -> list[str]:
-    """Every Document (of doc_type, when given) or List whose number is ``number``, both compared
+                        doc_type: str | None = None, contact: str | None = None) -> list[str]:
+    """Every Document (of doc_type and naming contact (of_contact), when given) or List whose number is ``number``, both compared
     in their canonical form as numbering compares them. A blank number is no number and
     names no record, as free_number reads it."""
     number = strip_number(number)
@@ -1544,6 +1544,8 @@ async def _ids_numbered(session: AsyncSession, company_id, kind: Literal["doc", 
     )
     if doc_type:
         query = query.where(Projection.state["doc_type"].as_string() == doc_type)
+    if contact:
+        query = query.where(of_contact(contact))
     return sorted((await session.execute(query)).scalars().all())
 
 
@@ -1556,7 +1558,8 @@ async def free_import_numbers(session: AsyncSession, company_id, entity_id: str,
     is checked against every record, whatever its type."""
     data = dict(data)
     for field in set(NUMBER_FIELDS) & data.keys():
-        data[field] = await free_number(session, company_id, data[field], doc_type=doc_type)
+        data[field] = await free_number(session, company_id, data[field], doc_type=doc_type,
+                                        contact=data.get("contact_name"))
     await free_number(session, company_id,
                       (await session.execute(select(key_number(_sa.literal(entity_id, _sa.Text))))).scalar_one())
     return data
@@ -1574,11 +1577,12 @@ async def free_patched_numbers(session: AsyncSession, company_id, entity_id: str
 async def docs_numbered(
     number: str = Query(min_length=1),
     doc_type: str | None = None,
+    contact: str | None = Query(None, description="Only documents of the contact with this name."),
     company_id: str = Depends(get_current_company_id),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """The ids of the documents numbered exactly ``number``."""
-    return {"ids": await _ids_numbered(session, company_id, "doc", number, doc_type)}
+    """The ids of the documents numbered exactly ``number``, those of ``contact`` when given."""
+    return {"ids": await _ids_numbered(session, company_id, "doc", number, doc_type, contact)}
 
 
 @router.get("/summary", summary="Count and total the documents that match the document list filters, such as how much is unpaid or overdue.", dependencies=[require_permission("view_documents")], openapi_extra={"x-celerp-agent": True})
@@ -3989,6 +3993,15 @@ async def _issued_credit_note_rows(session, company_id, invoice_id: str,
             not in (None, "draft", "void")]
 
 
+async def invoices_credited(session, company_id, invoice_ids: list[str]) -> set[str]:
+    """Which of ``invoice_ids`` a credit note of the company names, whatever its status: one
+    search for a batch, where _issued_credit_note_rows makes one for each invoice."""
+    original = Projection.state["original_doc_id"].as_string()
+    return set((await session.execute(select(original).where(
+        Projection.company_id == company_id, Projection.entity_type == "doc",
+        Projection.state["doc_type"].as_string() == "credit_note", among(original, invoice_ids)))).scalars())
+
+
 async def refund_credit_awaited(session, company_id, invoice_id: str, state: dict) -> Decimal:
     """The room an invoice (*state*) has for an online payment beyond what it owes: what its
     issued credit notes settled on it for refunds their source made (``settled_refunds``)
@@ -4080,7 +4093,8 @@ def imported_settlement_free(data: dict) -> dict:
     return {k: v for k, v in data.items() if k != "credited"} if "credited" in data else data
 
 
-async def check_imported_snapshot(session, company_id, entity_id: str, data: dict, base_currency: str) -> None:
+async def check_imported_snapshot(session, company_id, entity_id: str, data: dict, base_currency: str, *,
+                                  credited: bool = True) -> None:
     """Refuse (422) an imported invoice or credit note whose figures cannot be true, before
     anything is written: more paid (refunded, on a credit note) than its total or less than
     0, which no posting could book without inventing a figure, or a credit note in another
@@ -4120,7 +4134,7 @@ async def check_imported_snapshot(session, company_id, entity_id: str, data: dic
             f"refunded amount cannot exceed the credit memo total.", **params))
     if (invoice := await credit_note_original(session, company_id, data)) is not None:
         credit_note_currency(invoice.state, base_currency, data.get("currency"), data.get("conversion_rate"))
-    elif doc_type == "invoice" and data.get("status") not in (None, "draft"):
+    elif credited and doc_type == "invoice" and data.get("status") not in (None, "draft"):
         for row in await _issued_credit_note_rows(session, company_id, entity_id):
             credit_note_currency(data, base_currency, row.state.get("currency"), row.state.get("conversion_rate"))
 
@@ -11603,15 +11617,15 @@ async def batch_import_lists(
 
     created = skipped = updated = 0
     errors: list[str | dict] = []
-    # Authorization is checked for the whole batch before the first write.
-    for rec in body.records:
-        if rec.event_type == "list.created":
-            _assert_list_import_permissions(settings, role, rec.data)
-
     for rec in body.records:
         if rec.event_type != "list.created":
-            if len(errors) < 10:
-                errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
+            errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
+            skipped += 1
+            continue
+        try:
+            _assert_list_import_permissions(settings, role, rec.data)
+        except HTTPException as exc:
+            errors.append(row_refusal(rec.entity_id, exc))
             skipped += 1
             continue
         if rec.idempotency_key in existing_keys:
@@ -11626,8 +11640,7 @@ async def batch_import_lists(
                     refuse_reused_import_key(replay, event_type="list.created", entity_id=rec.entity_id,
                                              data=rec.data)
             except HTTPException as exc:
-                if len(errors) < 10:
-                    errors.append(row_refusal(rec.entity_id, exc))
+                errors.append(row_refusal(rec.entity_id, exc))
                 skipped += 1
                 continue
             if not body.upsert:
@@ -11654,8 +11667,7 @@ async def batch_import_lists(
                 else:
                     updated += 1
             except Exception as exc:
-                if len(errors) < 10:
-                    errors.append(row_refusal(replay.entity_id, exc))
+                errors.append(row_refusal(replay.entity_id, exc))
             continue
         if rec.entity_id in existing_entities:
             skipped += 1
@@ -11679,8 +11691,7 @@ async def batch_import_lists(
             else:
                 created += 1
         except Exception as exc:
-            if len(errors) < 10:
-                errors.append(row_refusal(rec.entity_id, exc))
+            errors.append(row_refusal(rec.entity_id, exc))
 
     await session.commit()
     return BatchImportResult(created=created, skipped=skipped, updated=updated, errors=errors)

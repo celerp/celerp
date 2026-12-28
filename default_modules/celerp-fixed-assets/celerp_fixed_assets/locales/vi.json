@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "Nhập sổ đăng ký",
   "fixed_assets.import_hint": "Đưa vào các tài sản từ sổ khác, mỗi tài sản kèm nguyên giá và khấu hao lũy kế tại ngày chuyển đổi {cutover}. Tài sản đã thanh lý được giữ làm lịch sử. Tải mẫu để xem các cột.",
   "fixed_assets.import_rows_as_at": "Các dòng được nhập tính đến ngày chuyển đổi, {cutover}.",
+  "fixed_assets.import_available_from_acquired": "Các dòng {rows} không có ngày sẵn sàng sử dụng nên ngày mua được dùng thay. Nếu ngày đó không đúng với một tài sản, hãy điều chỉnh ngày của tài sản sau khi nhập.",
   "fixed_assets.earlier_imports": "Các lần nhập trước",
   "fixed_assets.import_state.imported": "Đã nhập",
   "fixed_assets.import_state.undone": "Đã hoàn tác",

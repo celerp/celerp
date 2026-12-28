@@ -50,10 +50,13 @@ from starlette.staticfiles import StaticFiles
 from starlette.requests import Request
 from starlette.responses import Response
 
-from ui.config import COOKIE_NAME, REFRESH_COOKIE_NAME, clear_session_cookies, cookie_domain, get_claims, is_stale_cookie
+from ui.config import (
+    COOKIE_NAME, REFRESH_COOKIE_NAME, clear_session_cookies, cookie_domain, get_claims, is_stale_cookie,
+    token_needs_refresh as _token_needs_refresh,
+)
 from ui.security import NoticeMiddleware, hx_redirect
 from ui.routes import (
-    auth, setup, search, settings, settings_import,
+    auth, setup, search, settings, settings_import, import_progress,
     settings_general, settings_cloud, settings_connectors, settings_payments, notifications, events, stars,
     modules_page, account, commercial, system_update, migrations, company_backup, doctor, firm_view,
     sync_accounts, help, settings_menu, tax_compliance, tax_returns,
@@ -111,38 +114,6 @@ def _auth_guard(req: Request):
         return hx_redirect(f"/login?reason=expired{_next_qs(req)}")
     nxt = _next_qs(req)
     return RedirectResponse(f"/login?{nxt[1:]}" if nxt else "/login", status_code=302)
-
-
-def _token_needs_refresh(access_token: str) -> bool:
-    """Return True if the access token has consumed more than half its lifetime.
-
-    Decodes the JWT payload without signature verification (the API already
-    verified it). If decoding fails for any reason, returns False (safe default:
-    let the route handler deal with it).
-    """
-    import base64
-    import json as _json
-    import time
-
-    try:
-        # JWT: header.payload.signature — payload is base64url-encoded
-        payload_b64 = access_token.split(".")[1]
-        # Pad to a multiple of 4
-        padding = 4 - len(payload_b64) % 4
-        payload_bytes = base64.urlsafe_b64decode(payload_b64 + "=" * (padding % 4))
-        claims = _json.loads(payload_bytes)
-        exp = claims.get("exp")
-        if not isinstance(exp, (int, float)):
-            return False
-        now = time.time()
-        # iat is not always present; estimate iss time from settings TTL
-        from celerp.config import settings as _settings
-        total_ttl = int(_settings.access_token_expire_minutes) * 60
-        issued_at = exp - total_ttl
-        elapsed = now - issued_at
-        return elapsed > total_ttl / 2
-    except Exception:
-        return False
 
 
 def _use_renewed_session(scope, access_token: str, refresh_token: str) -> None:
@@ -701,7 +672,7 @@ if _MODULE_DIR:
         _OFFERED_MODULES = {m.name for m in _admission.admitted}
 
 # Kernel UI routes — always registered
-for mod in (auth, setup, search, settings, settings_import,
+for mod in (auth, setup, search, settings, settings_import, import_progress,
             settings_general, settings_cloud, settings_connectors, settings_payments,
             notifications, events, stars, modules_page, account, commercial, system_update, doctor,
             firm_view, sync_accounts, help, settings_menu, tax_compliance, tax_returns):

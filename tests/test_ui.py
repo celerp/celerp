@@ -8581,7 +8581,6 @@ class TestColumnMappingValidation:
             back_href="/test",
             required_targets={"available_date"},
             col_labels={"available_date": "In use from"},
-            custom_fields=False,
         ))
         assert f'name="map__Asset no" value="{MAPPING_SKIP}"' in html
         assert f'"value": "{MAPPING_ATTRIBUTE}"' not in html
@@ -8631,6 +8630,7 @@ class TestColumnMappingValidation:
             csv_ref="test-ref",
             sample_rows=rows,
             confirm_action="/test/mapped",
+            custom_fields=True,
             back_href="/test",
         ))
         # All 3 sample rows visible
@@ -8679,6 +8679,7 @@ class TestColumnMappingValidation:
             csv_ref="test-ref",
             sample_rows=rows,
             confirm_action="/test/mapped",
+            custom_fields=True,
             back_href="/test",
             category_attrs=["stone_type", "clarity", "origin"],
         ))
@@ -18844,7 +18845,7 @@ class TestInventoryImportDraftReview:
         }, _CLEAN_ROWS_PREVIEW)
         _csv_text, draft, _revision = read_draft(_TEST_COMPANY_ID, ref)
         assert draft["upsert"] is True
-        assert draft["decisions"] == {"exclude": ["3"], "import_summary": [], "separate_lots": ["L1"]}
+        assert draft["decisions"] == {"exclude": [3], "import_summary": [], "separate_lots": ["L1"], "sell_by": {}, "zero_quantity": False}
         assert planner.await_args.kwargs["upsert"] is True
         assert planner.await_args.kwargs["decisions"] == draft["decisions"]
 

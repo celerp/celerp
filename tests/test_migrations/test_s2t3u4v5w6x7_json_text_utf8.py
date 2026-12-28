@@ -226,6 +226,7 @@ _ROUNDTRIP = "read straight back with json.loads, so only the parsed value is ke
 # Every json.dumps in the app's sources (shipped_sources) that may write \u escapes, by (file, function), and why that is
 # safe: none of them puts JSON into the database, where dump_json is the one writer.
 _ASCII_DUMPS = {
+    ("celerp/services/import_stage.py", "write_progress"): _FILE,
     ("celerp/ai/files.py", "save_upload"): _FILE,
     ("celerp/ai/jobs.py", "digest"): _DIGEST,
     ("celerp/ai/llm.py", "_relay_request"): _WIRE,

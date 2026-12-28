@@ -238,8 +238,8 @@ class _Routes:
 
 
 def _numbered_via(client, headers):
-    async def numbered_ids(_tok, resource, number, doc_type=None):
-        params = {"number": number, **({"doc_type": doc_type} if doc_type else {})}
+    async def numbered_ids(_tok, resource, number, doc_type=None, contact=None):
+        params = {k: v for k, v in (("number", number), ("doc_type", doc_type), ("contact", contact)) if v}
         r = await client.get(f"/{resource}/numbered", headers=headers, params=params)
         assert r.status_code == 200, r.text
         return r.json()["ids"]
@@ -795,31 +795,29 @@ async def test_import_spec_required_fields():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_import_malformed_csv_shows_error(client):
-    """CSV with extra columns beyond the header (causes None key in DictReader rows)
-    must return a clean upload error, not a 500."""
+async def test_a_row_with_an_extra_comma_is_named_and_the_file_goes_on(client, tmp_path, monkeypatch):
+    """A row with more cells than the header is left out by its number; the other rows
+    reach the mapping page, never a 500 or a refusal of the file."""
+    from html import escape
+    from unittest.mock import AsyncMock, patch
     from httpx import AsyncClient
     from httpx._transports.asgi import ASGITransport
     from ui.app import app as ui_app
+    from ui.i18n import t
     from test_helpers import make_test_token
 
-    async with AsyncClient(
-        transport=ASGITransport(app=ui_app),
-        base_url="http://ui",
-        follow_redirects=False,
-    ) as c:
-        # More columns than header → DictReader emits None key for overflow columns
-        malformed = b"name,sell_by\nfoo,piece,extra_unexpected_col\n"
-        c.cookies.update({"celerp_token": make_test_token(role="manager")})
-        r = await c.post(
-            "/inventory/import/preview",
-            files={"csv_file": ("items.csv", malformed, "text/csv")},
-        )
+    monkeypatch.setattr("celerp.config.settings.data_dir", tmp_path)
+    company = {"id": "company-a", "currency": "USD", "current_role": "manager", "settings": {}}
+    with patch("ui.api_client.get_company", new=AsyncMock(return_value=company)), \
+         patch("ui.api_client.get_price_lists", new=AsyncMock(return_value=[{"name": "Retail"}])), \
+         patch("ui.api_client.get_all_category_schemas", new=AsyncMock(return_value={})):
+        async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as c:
+            c.cookies.update({"celerp_token": make_test_token(role="manager")})
+            r = await c.post("/inventory/import/preview", files={
+                "csv_file": ("items.csv", b"name,sell_by\nbar,piece\nfoo,piece,extra\n", "text/csv")})
     assert r.status_code == 200
-    body = r.text
-    assert "unexpected error" not in body.lower()
-    # Must show a user-friendly CSV error, not fall through to the column mapping step
-    assert "more columns than" in body or "valid CSV" in body or "upload" in body.lower()
+    assert escape(t("import.note_long_rows", rows="3")) in r.text
+    assert 'name="csv_ref"' in r.text
 
 
 @pytest.mark.asyncio

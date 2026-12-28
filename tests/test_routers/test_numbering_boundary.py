@@ -965,6 +965,7 @@ _NOT_A_RECORD_NUMBER = {
         ("celerp-docs/celerp_docs/routes.py", "_attach_memo_takes"),
         ("celerp-docs/celerp_docs/routes.py", "doc_email"),
         ("celerp-docs/celerp_docs/routes.py", "_list_columns"),
+        ("celerp-docs/celerp_docs/routes.py", "_list_made"),
         ("celerp-docs/celerp_docs/routes.py", "_draw_bill"),
         ("celerp-docs/celerp_docs/routes.py", "_draw_preview"),
         ("celerp-docs/celerp_docs/routes.py", "send_list"),

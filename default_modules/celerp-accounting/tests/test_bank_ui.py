@@ -6,6 +6,7 @@ every bank input. API answers are mocked; the API is covered in test_bank_statem
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from urllib.parse import quote
@@ -15,6 +16,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
+from celerp.accounting_roles import catalog_refusal
 from test_helpers import make_test_token
 
 pytestmark = pytest.mark.asyncio
@@ -161,6 +163,43 @@ async def test_an_import_refusal_shows_on_the_preview_and_keeps_what_was_entered
     assert 'value="1234.00"' in r.text and 'data-testid="statement-preview"' in r.text
 
 
+def _two_statements(**second) -> dict:
+    """A review of two files: the first cannot be imported, the second as ``second`` says."""
+    def one(name, end, **more):
+        return {"file_id": name, "filename": name, "imported": False, "header": {
+            "opening_balance": "1000.00", "closing_balance": "800.00", "period_start": "2026-01-01",
+            "period_end": end, "currency": "USD"}, "lines": [_LINE], "tie": {"ok": True}, "blocking": [],
+            "notices": [], **more}
+    return {"job_id": "j1", "bank_id": "b1", "receipts": [], "failed_steps": [], "statements": [
+        one("jan.csv", "2026-01-31", blocking=[{"code": "tie_out", "text": "January does not tie."}]),
+        one("feb.csv", "2026-02-28", **second)]}
+
+
+async def test_import_is_offered_while_one_statement_of_several_can_be_imported(ui_client):
+    with patch("ui.api_client.statement_preview", AsyncMock(return_value=_two_statements())):
+        html = (await _get(ui_client, "/accounting/reconcile/bank/b1/preview/j1", _TABLE)).text
+    assert "jan.csv" in html and "feb.csv" in html and "January does not tie." in html
+    assert 'hx-post="/accounting/reconcile/bank/b1/preview/j1/import"' in html
+    assert "Statements that cannot be imported yet stay on this page" in html
+    # The one left is not importable: no button that could only be refused, and the imported one links to its lines.
+    with patch("ui.api_client.statement_preview", AsyncMock(return_value=_two_statements(imported=True))):
+        html = (await _get(ui_client, "/accounting/reconcile/bank/b1/preview/j1", _TABLE)).text
+    assert "/preview/j1/import" not in html and "/accounting/reconcile/bank/b1?view=all" in html
+
+
+async def test_a_partial_import_stays_on_the_review_and_names_the_file_left_out(ui_client):
+    imp = AsyncMock(return_value={"bank_id": "b1", "sessions": [{"id": "s2"}],
+                                  "refused": [{"filename": "jan.csv", "reason": "January does not tie."}]})
+    _signed_in(ui_client)
+    state = json.dumps({"headers": [{}, {}], "column_map": None})
+    with patch("ui.api_client.statement_preview", AsyncMock(return_value=_two_statements(imported=True))), \
+         patch("ui.api_client.import_statement", imp):
+        r = await ui_client.post("/accounting/reconcile/bank/b1/preview/j1/import",
+                                 data={"state": state, "idempotency_key": "k1"})
+    assert r.status_code == 200 and "HX-Redirect" not in r.headers, r.text
+    assert "Imported 1 of 2 statements." in r.text and "jan.csv: January does not tie." in r.text
+
+
 async def test_the_preview_import_button_carries_the_spreadsheet_icon(ui_client):
     """Every spreadsheet import button carries the shared icon (celerp PR #429 round 21:
     the statement preview's Import button lost it when the old reconciliation screen, and
@@ -268,8 +307,80 @@ async def test_named_columns_read_the_file_again_by_them(ui_client):
             "state": state})
     assert r.status_code == 200, r.text
     assert preview.await_args.args[1:] == ("j1", [{"header": {"opening_balance": "0.00"}}],
-                                           {"date": "Col A", "description": "Col B", "amount": "Col C"})
+                                           {"date": "Col A", "description": "Col B", "amount": "Col C"}, None)
     imp.assert_not_called()
+
+
+async def test_dates_that_fit_both_ways_are_asked_with_one_button_each_and_the_answer_is_carried(ui_client):
+    asked = {"job_id": "j1", "bank_id": "b1", "receipts": [], "failed_steps": [], "column_map": {"date": "D"}, "reading": None,
+             "question": {"kind": "date_order", "date": "03/02/2026", "day": "2026-02-03",
+                          "month": "2026-03-02", "file_id": "f1",
+                          "refusal": catalog_refusal("bank.date_order_question", filename="feb.csv", date="03/02/2026")},
+             "statements": [{"file_id": "f1", "header": {}, "lines": [], "tie": {}, "blocking": [], "notices": []}]}
+    preview = AsyncMock(return_value=asked)
+    _signed_in(ui_client)
+    with patch("ui.api_client.statement_preview", preview):
+        page = await ui_client.get("/accounting/reconcile/bank/b1/preview/j1")
+        assert "Day 3, month 2, 2026" in page.text and "Day 2, month 3, 2026" in page.text
+        assert "03/02/2026" in page.text and "/import" not in page.text
+        r = await ui_client.post("/accounting/reconcile/bank/b1/preview/j1", data={
+            "date_order": "day", "file_id": "f1", "state": '{"headers": [{}], "column_map": {"date": "D"}, "reading": null}'})
+    assert r.status_code == 200, r.text
+    assert preview.await_args.args[1:] == ("j1", [{"header": {}}], {"date": "D"}, {"f1": {"date_order": "day"}})
+
+
+@pytest.mark.parametrize("field,options,shown,value", [
+    ("encoding", {"encodings": {"cp874": "ค่าเช่า", "cp1252": "¤èÒ"}}, "ค่าเช่า (cp874)", "cp874"),
+    ("sheet", {"sheets": ["March", "Notes"]}, "March", "March"),
+    ("header_row", {"header_lines": [["Statement"], ["Posted", "Value"]]}, "Posted | Value", "1"),
+])
+async def test_what_a_file_leaves_open_is_chosen_on_the_page_beside_the_files_that_failed(
+        ui_client, field, options, shown, value):
+    asked = {"job_id": "j1", "bank_id": "b1", "receipts": [], "column_map": None, "reading": {"f0": {"sheet": "A"}},
+             "failed_steps": [{"filename": "x.csv", "text": "x.csv holds no lines."}],
+             "question": {"kind": "source", "file_id": "f1", **options,
+                          "refusal": catalog_refusal("import.err_choose_sheet", file="feb.csv")},
+             "statements": [{"file_id": "f1", "header": {}, "lines": [], "tie": {}, "blocking": [], "notices": []}]}
+    preview = AsyncMock(return_value=asked)
+    _signed_in(ui_client)
+    with patch("ui.api_client.statement_preview", preview):
+        page = await ui_client.get("/accounting/reconcile/bank/b1/preview/j1")
+        assert shown in page.text and "feb.csv" in page.text and "x.csv holds no lines." in page.text
+        assert "/import" not in page.text
+        r = await ui_client.post("/accounting/reconcile/bank/b1/preview/j1", data={
+            field: value, "file_id": "f1", "state": '{"headers": [{}], "reading": {"f0": {"sheet": "A"}}}'})
+    assert r.status_code == 200, r.text
+    assert preview.await_args.args[-1] == {"f0": {"sheet": "A"}, "f1": {field: value}}
+
+
+async def test_the_preview_marks_a_worked_out_amount_and_a_line_left_out(ui_client):
+    line = {"line_date": "2026-01-02", "description": "A", "raw_balance": None, "duplicate": False, "probable": False}
+    found = {"job_id": "j1", "bank_id": "b1", "receipts": [], "failed_steps": [], "column_map": None, "reading": None,
+             "question": None, "statements": [{
+                 "file_id": "f1", "header": {"currency": "USD"}, "tie": {"ok": True}, "blocking": [], "notices": [],
+                 "lines": [{**line, "amount": "-20.00", "flags": ["amount_derived"], "ticked": True},
+                           {**line, "amount": None, "flags": ["no_amount"], "ticked": False}]}]}
+    _signed_in(ui_client)
+    with patch("ui.api_client.statement_preview", AsyncMock(return_value=found)):
+        page = await ui_client.get("/accounting/reconcile/bank/b1/preview/j1")
+    assert page.text.count("Worked out from the balances") == 1 and page.text.count("Not imported: no amount") == 1
+
+
+async def test_the_preview_marks_a_worked_out_opening_balance_and_an_amount_stated_twice(ui_client):
+    """The opening balance is shown and marked, and is not carried on as if it had been typed."""
+    line = {"line_date": "2026-01-02", "description": "A", "raw_balance": "90.00", "duplicate": False, "probable": False}
+    found = {"job_id": "j1", "bank_id": "b1", "receipts": [], "failed_steps": [], "column_map": None, "reading": None,
+             "question": None, "statements": [{
+                 "file_id": "f1", "header": {"currency": "USD", "opening_balance": "100.00", "opening_derived": True},
+                 "tie": {"ok": True}, "blocking": [], "notices": [],
+                 "lines": [{**line, "amount": "-10.00", "flags": ["amount_conflict"], "ticked": True}]}]}
+    _signed_in(ui_client)
+    with patch("ui.api_client.statement_preview", AsyncMock(return_value=found)):
+        page = await ui_client.get("/accounting/reconcile/bank/b1/preview/j1")
+    assert page.text.count("Worked out from the balances") == 1 and page.text.count("The file states two amounts") == 1
+    assert 'value="100.00"' in page.text
+    state = html.unescape(re.search(r'name="state" value=(["\'])(.*?)\1', page.text)[2])
+    assert json.loads(state)["headers"][0]["opening_balance"] is None
 
 
 @pytest.mark.parametrize("path", ["/accounting/reconcile/bank/b1/preview/j1",
@@ -450,7 +561,6 @@ async def test_post_ticked_with_nothing_ticked_sends_nothing_and_says_so(ui_clie
 
 
 async def test_a_refused_line_answer_shows_its_reason_on_the_form(ui_client):
-    from celerp.accounting_roles import catalog_refusal
     from ui.i18n import refusal_text
 
     reason = catalog_refusal("acct.err_transfer_same_bank")
@@ -532,7 +642,6 @@ async def test_an_ask_whose_answer_did_not_come_back_shows_its_stored_state_not_
 async def test_a_stop_on_a_lookalike_entry_offers_match_it_and_post_anyway(ui_client):
     """A line stopped on an entry that only shares its money and date re-renders with the entry
     carried along: "Post anyway" sends it as separate_from, "Match it" matches it instead."""
-    from celerp.accounting_roles import catalog_refusal
     from ui.i18n import t
 
     reason = catalog_refusal("acct.recon_reason_looks_like", count=1, date="2026-01-09")

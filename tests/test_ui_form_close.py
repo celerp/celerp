@@ -38,7 +38,7 @@ async def test_uploaded_file_is_closed_when_the_request_ends(stage_dir, uploads,
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=ui_app), base_url="http://ui") as c:
             if signed_in:
                 c.cookies.update(authed_cookies(role="owner"))
-            r = await c.post("/docs/import/preview",
+            r = await c.post("/subscriptions/import/preview",
                              files={"csv_file": ("orders.csv", io.BytesIO(b"Ref\nA-1\n"), "text/csv")})
     assert r.status_code == status, r.text
     assert len(uploads) == 1

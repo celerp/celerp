@@ -48,10 +48,11 @@ from ui.config import get_token as _token, get_role as _get_role
 from celerp.services import import_stage
 from celerp.services.ledger_display import run_reference
 from celerp.services.record_quantities import extra_to_receive, run_outputs
-from ui.security import attachment_sender, not_permitted_redirect
+from ui.security import attachment_sender, not_permitted_redirect, table_sender
 from celerp.services.permissions import missing_permission_text, role_has_permission
 from celerp.accounting_roles import INCOME_ACCOUNT_FIELD, RECOGNIZE_FIELD
 from ui.components.posting_accounts import income_account_view
+from ui.routes.import_progress import background_import
 from ui.routes.recognition import flag_view
 from ui.module_slots import (
     connected_connector_ids, module_contribution_visible, required_connectors, visible_slot_contributions,
@@ -1563,6 +1564,7 @@ def setup_routes(app):
         lang = get_lang(request)
         return await base_shell(
             _import_page_header(),
+            await running_import_note(request, "/inventory/import"),
             _import_upload_form(),
             title=page_title("page.import_inventory"),
             nav_active="inventory",
@@ -1597,6 +1599,8 @@ def setup_routes(app):
             media_type="text/csv",
             headers={"Content-Disposition": "attachment; filename=items_template.csv"},
         )
+
+    table_sender("/inventory/import/preview", "import_export_data")
 
     @app.post("/inventory/import/preview")
     async def inventory_import_preview(request: Request):
@@ -1652,6 +1656,7 @@ def setup_routes(app):
                 col_labels=_import_field_labels(price_lists, cat_schemas),
                 mutex_groups=item_price_mutex_groups(price_lists),
                 skip_cols=spec.skip_cols,
+                custom_fields=True,
             ),
             title=page_title("page.import_inventory"),
             nav_active="inventory",
@@ -1721,6 +1726,7 @@ def setup_routes(app):
                     col_labels=_import_field_labels(price_lists, cat_schemas),
                     mutex_groups=item_price_mutex_groups(price_lists),
                     skip_cols=spec.skip_cols,
+                    custom_fields=True,
                 ),
                 title=page_title("page.import_inventory"),
                 nav_active="inventory",
@@ -1733,7 +1739,8 @@ def setup_routes(app):
         cols = list(dict.fromkeys([*(remapped_cols or spec.cols), *(k for row in rows for k in row)]))
 
         # The mapped rows become the import's draft; every later step reads it.
-        draft = {"upsert": False, "decisions": {}, "source": uploaded.get("source") or {}}
+        draft = {"upsert": False, "decisions": {}, "source": uploaded.get("source") or {},
+                 "notes": uploaded.get("notes") or []}
         csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), draft)
         return RedirectResponse(f"/inventory/import/draft/{csv_ref}", status_code=303)
 
@@ -1776,21 +1783,21 @@ def setup_routes(app):
             return _import_upload_form(error=t("inventory.csv_expired"))
         if "revision" not in form:
             return await _item_import_review(token, csv_ref)
+        saved = await _save_review(token, form, csv_ref, loaded)
+        return await _item_import_review(
+            token, csv_ref, notice="" if saved else t("inventory.import_draft_changed"),
+        )
+
+    async def _save_review(token: str, form, csv_ref: str, loaded: tuple[str, dict, int]) -> int | None:
+        """Save what the submitted review changed; None when the draft changed since it was shown."""
         rows, cols, draft, _revision = _draft_rows(loaded)
         rows = _apply_fixes(form, rows, cols)
-        draft = {**draft, "upsert": form.get("upsert") == "1", "decisions": {
-            "exclude": form.getlist("exclude"),
-            "import_summary": form.getlist("import_summary"),
-            "separate_lots": form.getlist("separate_lots"),
-        }}
+        draft = {**draft, "upsert": form.get("upsert") == "1", "decisions": reviewed_decisions(form, draft.get("decisions") or {})}
         try:
             submitted = int(str(form.get("revision") or ""))
         except ValueError:
             submitted = -1
-        saved = await save_import_draft(token, csv_ref, _rows_to_csv(rows, cols), draft, submitted)
-        return await _item_import_review(
-            token, csv_ref, notice="" if saved else t("inventory.import_draft_changed"),
-        )
+        return await save_import_draft(token, csv_ref, _rows_to_csv(rows, cols), draft, submitted)
 
     @app.post("/inventory/import/errors")
     async def inventory_import_errors(request: Request):
@@ -1824,6 +1831,8 @@ def setup_routes(app):
         return Response("", headers={"HX-Redirect": "/inventory"})
 
     @app.post("/inventory/import/confirm")
+    @background_import(home="/inventory", base="/inventory/import", title_key="page.import_inventory",
+                       nav_active="inventory")
     async def inventory_import_confirm(request: Request):
         token = _token(request)
         if not token:
@@ -1836,8 +1845,19 @@ def setup_routes(app):
         loaded = await load_import_draft(token, csv_ref)
         if loaded is None:
             return _import_upload_form(error=t("inventory.csv_expired"))
-        rows, _cols, draft, _revision = _draft_rows(loaded)
         preview_hash = str(form.get("preview_hash") or "")
+        if form.get("exclude_blocked"):
+            reviewed = await _save_review(token, form, csv_ref, loaded)
+            loaded = await load_import_draft(token, csv_ref) or loaded
+            try:
+                plan = await _item_import_plan(token, *_draft_rows(loaded)[::2]) if reviewed else {}
+            except APIError as e:
+                return _item_import_api_error(e)
+            if not reviewed or plan.get("errors"):
+                return await _item_import_review(token, csv_ref,
+                                                 notice="" if reviewed else t("inventory.import_draft_changed"))
+            preview_hash = str(plan["preview_hash"])
+        rows, _cols, draft, _revision = _draft_rows(loaded)
         if not preview_hash:
             return await _item_import_review(token, csv_ref)
 
@@ -1857,14 +1877,16 @@ def setup_routes(app):
                 return await _item_import_review(
                     token, csv_ref, notice=t("inventory.import_review_changed") if stale else "",
                 )
-            return _item_import_api_error(e)
+            stopped = api.error_message(e) if api.error_code(e) == "import_stopped" else ""
+            return _item_import_api_error(e, stopped or api.import_uncertain(e, len(rows), len(rows)))
 
-        await discard_import_csv(token, form, result)
+        read = discard_import_csv(form, result)
         created = int(result.get("created", 0) or 0)
         updated = int(result.get("updated", 0) or 0)
         already = int(result.get("already_imported", 0) or 0)
         batch_id = str(result.get("batch_id") or "")
         extra = Div(
+            read_notes(result.get("notes") or []),
             P(t("inventory.import_already_imported"), cls="flash flash--info")
             if already and not created and not updated else "",
             Button(t("inventory.import_undo"), cls="btn btn--secondary",
@@ -1875,6 +1897,7 @@ def setup_routes(app):
             cls="flex-col gap-sm mt-sm",
         )
         return import_result_panel(
+            read=read,
             created=created,
             skipped=int(result.get("skipped", 0) or 0) - already,
             updated=updated,
@@ -1884,6 +1907,7 @@ def setup_routes(app):
             import_more_href="/inventory/import",
             has_mapping=True,
             extra=extra,
+            left_out=[int(n) for n in decisions.get("exclude") or []],
         )
 
     # ── Blank-create: /inventory/create-blank ──────────────────────────────────
@@ -8004,7 +8028,10 @@ from ui.routes.csv_import import (
     import_result_panel,
     plan_error_report_response,
     plan_review_panel,
+    read_notes,
+    reviewed_decisions,
     stage_tabular_upload,
+    running_import_note,
     upload_form as _csv_upload_form,
     validate_column_mapping,
 )
@@ -8019,7 +8046,9 @@ def _import_operation_key(rows: list[dict], upsert: bool) -> str:
     return f"ui-import:{fingerprint}"
 
 
-def _item_import_api_error(e: APIError):
+def _item_import_api_error(e: APIError, uncertain: str = ""):
+    """The page for an import the API failed; ``uncertain`` (api.import_uncertain) is what it
+    says when the rows were sent and may have been saved."""
     if e.status == 401:
         return import_abort_panel(
             message=t("error.session_expired"),
@@ -8028,7 +8057,7 @@ def _item_import_api_error(e: APIError):
             has_mapping=True,
         )
     return import_abort_panel(
-        message=t("inventory.import_failed", detail=e.detail),
+        message=uncertain or t("inventory.import_failed", detail=e.detail),
         import_more_href="/inventory/import",
         back_href="/inventory",
         has_mapping=True,
@@ -8071,6 +8100,7 @@ async def _item_import_review(token: str, csv_ref: str, *, notice: str = ""):
     try:
         plan = await _item_import_plan(token, rows, draft)
         price_lists = await api.get_price_lists(token)
+        units = await api.get_units(token) if plan.get("unit_choices") else []
     except APIError as e:
         return _item_import_api_error(e)
     col_labels = {
@@ -8088,13 +8118,14 @@ async def _item_import_review(token: str, csv_ref: str, *, notice: str = ""):
         upsert=bool(draft.get("upsert")),
         upsert_label=t("inventory.upsert_sku_barcode"),
         plan=plan,
+        units=[u["name"] for u in units],
         review_action="/inventory/import/review",
         confirm_action="/inventory/import/confirm",
         error_report_action="/inventory/import/errors",
         cancel_action="/inventory/import/cancel",
         upload_href="/inventory/import",
         notice=notice,
-        extra=_import_cost_changes(plan.get("cost_changes") or []),
+        extra=Div(read_notes(draft.get("notes") or []), _import_cost_changes(plan.get("cost_changes") or [])),
     )
 
 

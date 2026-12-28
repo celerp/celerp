@@ -979,7 +979,7 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "computes a fiscal fixture's money by the document rule and writes nothing; where Documents "
         "cannot be imported the fixture counts as could not compare (gate.compare), which holds the "
         "release and refuses governed issue",
-    ("ui/routes/contacts.py", "setup_routes"): _OWN_UI,
+    ("ui/routes/contacts.py", "_contact_import_records"): _OWN_UI,
     **{(_DOCS_UI, name): _OWN_UI for name in (
         "_hold_refusal", "_physical_lots", "_drawable_lots", "_doc_line_actions",
         "_writeoff_account_choices", "_payment_actions", "_doc_detail", "_line_skip_strings",

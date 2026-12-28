@@ -22,7 +22,8 @@ THE INVARIANT: the raw primitives are named only in the encoder module.
   PY-RAW       an import or reference of NotStr, Safe, Markup, __html__, to_xml, to_html,
                HTMLResponse or Js (raw and Markup when imported from a framework), any
                do_escape other than the constant True, a def __html__; raw_html(...) with
-               anything but one string constant; a lowercase tag builder (ft, ft_hx,
+               anything but one string constant; kept_markup outside the page that shows the
+               kept result of an import (KEPT_MARKUP_READER); a lowercase tag builder (ft, ft_hx,
                ft_html) with a computed tag; a computed attribute NAME (**{k: v}, a mapping
                child with a computed key, el.attrs[k] = v, a mapping an in-repo helper
                returns into **helper(...), which is checked attribute by attribute like
@@ -73,7 +74,7 @@ THE INVARIANT: the raw primitives are named only in the encoder module.
   JS-SCHEME    a javascript:, vbscript: or data:text/html URL literal
 
 There is no allowlist. The exemption is the encoder module, one file per language:
-ui/components/encode.py (raw_html, call, js_value, safe_url, inert_media_type, to_markup,
+ui/components/encode.py (raw_html, kept_markup, call, js_value, safe_url, inert_media_type, to_markup,
 html_response, library_markup; nothing in it is reported) and ui/static/celerp-dom.js
 (celerpNode, celerpSetUrl, celerpGo, celerpOpen; its JS-HTML, JS-NAV and JS-COMPUTED hits are not
 reported). No template with a value in it reaches a script or markup sink, so there is no
@@ -135,6 +136,7 @@ RAW_STRINGS = {"NotStr", "Safe", "Markup", "__html__"}
 ENCODERS_JS = {"call", "as_js"}  # what a script position takes besides a string constant
 ENCODERS_URL = {"safe_url"}
 ENCODERS_CSS = {"css_color"}
+KEPT_MARKUP_READER = "ui/routes/import_progress.py"  # reads back only what to_markup rendered
 LOWER_BUILDERS = {"ft", "ft_hx", "ft_html", "ft_datastar"}
 RESPONSES = {"Response", "StreamingResponse", "FileResponse"}
 URL_ATTR_TAG = {"data": "object", "poster": "video"}  # these names are URLs only on one element
@@ -660,6 +662,8 @@ class PyScan(ast.NodeVisitor):
             self._check_method_write(node)
         if name == "raw_html" and not (len(node.args) == 1 and not node.keywords
                                        and self._const_str(node.args[0]) is not None):
+            hit("PY-RAW", self.path, node.lineno, self.snip(node))
+        if name == "kept_markup" and self.path != KEPT_MARKUP_READER:
             hit("PY-RAW", self.path, node.lineno, self.snip(node))
         if self._encoder(node, "call") and not (
                 node.args and not node.keywords

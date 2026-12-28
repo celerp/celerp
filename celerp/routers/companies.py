@@ -896,8 +896,7 @@ async def batch_import_settings(
         # to the system-event namespace. User/API-key/backup/migration events have
         # different owners and must never be emitted against the company projection.
         if rec.event_type != "sys.company.created":
-            if len(errors) < 10:
-                errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
+            errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
             skipped += 1
             continue
         if rec.idempotency_key in existing_keys:
@@ -924,8 +923,7 @@ async def batch_import_settings(
             else:
                 created += 1
         except Exception as exc:
-            if len(errors) < 10:
-                errors.append(row_refusal(rec.entity_id, exc))
+            errors.append(row_refusal(rec.entity_id, exc))
 
     await session.commit()
     return BatchImportResult(created=created, skipped=skipped, errors=errors)

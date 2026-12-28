@@ -6,7 +6,7 @@ import re
 from contextlib import asynccontextmanager, contextmanager
 from contextvars import ContextVar
 
-from sqlalchemy import event
+from sqlalchemy import ARRAY, any_, event, literal
 from sqlalchemy import text as _sql_text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
@@ -112,6 +112,12 @@ _DB_CREDENTIALS_RE = re.compile(r"(://[^:]+:)[^@]+(@)")
 def mask_db_credentials(text: str) -> str:
     """Return text with any database URL password replaced by ``***``."""
     return _DB_CREDENTIALS_RE.sub(r"\1***\2", text)
+
+
+def among(column, values):
+    """``column`` is one of ``values``, sent as one parameter. ``in_`` sends one a value, and a
+    statement carries at most 32,767: any list as long as a file or a company goes through here."""
+    return column == any_(literal(list(values), ARRAY(column.type)))
 
 
 def sqlstate(exc: BaseException) -> str | None:

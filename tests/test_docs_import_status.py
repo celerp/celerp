@@ -11,8 +11,9 @@ Oracle for every documents row: under "Already in my opening balances" nothing p
 document reads the status, paid amount and amount outstanding its file gives; under "Record
 it now" the receivable (1120) or payable (2110) equals the document's amount outstanding, and
 a document the file says was paid, which names no payment, is refused rather than booked
-without one. A status the file's columns cannot back, or one its amount outstanding
-contradicts, refuses that row with its reason in the reader's language and writes nothing.
+without one. A status the file's columns cannot back comes in as a draft, and one its amount
+outstanding contradicts as the status that amount proves; both are named on the review, before
+Import, and on the result. Only an amount outstanding outside 0 to the total refuses its row.
 """
 from __future__ import annotations
 
@@ -266,18 +267,33 @@ async def test_a_void_document_imports_void_and_posts_nothing(client, session, a
     assert await _posted_for(session, auth, doc["id"]) == 0
 
 
-@pytest.mark.parametrize("doc_type,status", [("invoice", "received"), ("invoice", "shipped"),
+async def _review(csv_text: str, form=None) -> str:
+    from ui.routes import docs_import
+
+    return to_xml(await docs_import._review_fields("tok", list(csv.DictReader(io.StringIO(csv_text))), form))
+
+
+@pytest.mark.parametrize("doc_type,status", [("invoice", "received"), ("invoice", "cancelled"),
                                              ("bill", "received"), ("bill", "partially_received")])
-async def test_a_status_the_file_cannot_back_is_refused(client, session, auth, monkeypatch, doc_type, status):
-    """RED before the change: any status was written as it came, so an invoice "shipped" read as
-    issued while nothing was booked for it, and a bill "received" held no goods."""
+@pytest.mark.parametrize("outstanding", ["", "0"])
+async def test_a_status_the_file_cannot_back_comes_in_as_a_draft_and_is_named(
+        client, session, auth, monkeypatch, doc_type, status, outstanding):
+    """RED before the change: the document was refused, after Import was pressed. An unknown status
+    is never read from the amount outstanding: a cancelled invoice owing 0 was not paid."""
+    from ui.components.table import display_enum
+
     routes = _screen(monkeypatch, client, auth)
     number = f"U-{uuid.uuid4().hex[:6]}"
-    html = await _confirm(routes, _HEAD + _row(doc_type, number, status, ""),
-                          **{f"treatment:{doc_type}:{number}": "opening_balances"})
-    assert f"{number} was not imported" in html and status in html, html
-    assert "doc_import.status_not_importable" not in html, html
-    assert await _doc(client, auth, number) == {}
+    csv_text = _HEAD + _row(doc_type, number, status, outstanding)
+    flag = t("docs_import.status_as_draft", number=number, status=display_enum(status))
+    review = await _review(csv_text)
+    assert flag in review and f"treatment:{doc_type}:{number}" not in review, review
+    html = await _confirm(routes, csv_text)
+    assert "import-card--error" not in html and flag in html, html
+    doc = await _doc(client, auth, number)
+    assert doc["status"] == "draft" and float(doc["total"]) == 100.0, doc
+    assert await _posted_for(session, auth, doc["id"]) == 0
+    assert await _net(session, auth, _CONTROL[doc_type], prefix="je:") == 0.0
 
 
 async def test_a_figure_no_float_keeps_refuses_its_document_naming_it_as_typed(client, session, auth, monkeypatch):
@@ -319,7 +335,7 @@ async def test_a_file_line_carries_every_column_it_names():
             "line_stone_type": "Ruby", "line_weight_ct": "1.5", "line_qty": "2", "line_unit_price": "3.25",
             "line_total_price": "6.5", "line_cost_basis": "4"}
     bare = {"doc_type": "invoice", "doc_number": "L-1", "line_total_price": "7"}
-    lines = docs_import._group_documents([full, bare])[("invoice", "L-1")]["line_items"]
+    lines = docs_import._group_documents([full, bare], None)[0][("invoice", "L-1")]["line_items"]
     assert lines == [{"sku": "SKU-1", "barcode": "B-1", "description": "Ruby", "weight": 1.5, "quantity": 2.0,
                       "unit_price": 3.25, "line_total": 6.5, "cost_basis": 4.0},
                      {"quantity": 1.0, "line_total": 7.0}]
@@ -363,40 +379,98 @@ async def test_an_unpaid_or_overdue_document_imports_as_awaiting_payment(
 
 
 @pytest.mark.parametrize("doc_type", ["invoice", "bill"])
-async def test_an_overdue_document_owing_less_than_its_total_is_still_refused(
-        client, session, auth, monkeypatch, doc_type):
-    """An overdue document owes its whole total; one whose file says it owes part was part
-    paid, which the figures check refuses as it does for awaiting_payment."""
-    routes = _screen(monkeypatch, client, auth)
-    number = f"P-{uuid.uuid4().hex[:6]}"
-    html = await _confirm(routes, _HEAD + _row(doc_type, number, "Overdue", "40"),
-                          **{f"treatment:{doc_type}:{number}": "opening_balances"})
-    assert f"{number} was not imported" in html and "amount outstanding" in html, html
-    assert await _doc(client, auth, number) == {}
+@pytest.mark.parametrize("status,outstanding,read_as", [
+    ("Overdue", "40", "partial"), ("awaiting_payment", "40", "partial"), ("paid", "30", "partial"),
+    ("partial", "0", "paid"), ("partial", "100", "awaiting_payment"), ("paid", "100", "awaiting_payment")])
+async def test_a_status_its_amount_outstanding_contradicts_takes_the_one_it_proves(
+        client, session, auth, monkeypatch, doc_type, status, outstanding, read_as):
+    """RED before the change: the document was refused, after Import was pressed. What it still owes
+    says which of paid, part paid and unpaid it is."""
+    from ui.components.table import display_enum, fmt_money
 
-
-@pytest.mark.parametrize("status,outstanding", [("paid", "30"), ("partial", "0"), ("partial", "100"),
-                                                ("partial", ""), ("awaiting_payment", "40")])
-async def test_a_status_its_amount_outstanding_contradicts_is_refused(
-        client, session, auth, monkeypatch, status, outstanding):
     routes = _screen(monkeypatch, client, auth)
     number = f"D-{uuid.uuid4().hex[:6]}"
-    html = await _confirm(routes, _HEAD + _row("invoice", number, status, outstanding),
-                          **{f"treatment:invoice:{number}": "opening_balances"})
-    assert f"{number} was not imported" in html and "amount outstanding" in html, html
-    assert await _doc(client, auth, number) == {}
+    csv_text = _HEAD + _row(doc_type, number, status, outstanding)
+    flag = t("docs_import.status_from_outstanding", number=number, status=display_enum(status.lower()),
+             outstanding=fmt_money(Decimal(outstanding), None), total=fmt_money(Decimal(100), None),
+             read_as=display_enum(read_as))
+    review = await _review(csv_text)
+    assert flag in review and f"treatment:{doc_type}:{number}" in review, review
+    html = await _confirm(routes, csv_text, **{f"treatment:{doc_type}:{number}": "opening_balances"})
+    assert "import-card--error" not in html and flag in html, html
+    doc = await _doc(client, auth, number)
+    assert doc["status"] == read_as and float(doc["amount_outstanding"]) == float(outstanding), doc
+    assert float(doc.get("amount_paid") or 0) == 100.0 - float(outstanding), doc
+    assert await _posted_for(session, auth, doc["id"]) == 0
+
+    # Recorded now, the whole total books when all of it is owed; a payment the file does not date never does.
+    now = f"W-{uuid.uuid4().hex[:6]}"
+    html = await _confirm(routes, _HEAD + _row(doc_type, now, status, outstanding),
+                          **{f"treatment:{doc_type}:{now}": "record_now"})
+    booked = abs(await _net(session, auth, _CONTROL[doc_type], prefix="je:"))
+    if read_as == "awaiting_payment":
+        assert "import-card--error" not in html and booked == 100.0, html
+    else:
+        assert t("doc_import.settled_record_now", number=now, status=read_as) in html, html
+        assert booked == 0.0 and await _doc(client, auth, now) == {}
+
+
+async def test_a_part_paid_document_that_does_not_say_what_it_owes_comes_in_as_a_draft(
+        client, session, auth, monkeypatch):
+    """RED before the change: it was refused. Nothing says how much is owed, so nothing is booked."""
+    from ui.components.table import display_enum
+
+    routes = _screen(monkeypatch, client, auth)
+    number = f"P-{uuid.uuid4().hex[:6]}"
+    csv_text = _HEAD + _row("invoice", number, "partial", "")
+    flag = t("docs_import.partial_unknown", number=number, status=display_enum("partial"))
+    assert flag in await _review(csv_text)
+    html = await _confirm(routes, csv_text)
+    assert "import-card--error" not in html and flag in html, html
+    doc = await _doc(client, auth, number)
+    assert doc["status"] == "draft" and float(doc["total"]) == 100.0, doc
+    assert await _posted_for(session, auth, doc["id"]) == 0
+
+
+@pytest.mark.parametrize("outstanding", ["150", "-5"])
+async def test_an_impossible_amount_outstanding_refuses_that_document_alone_and_says_so_on_the_review(
+        client, auth, monkeypatch, outstanding):
+    """RED before the change: the review said nothing about it."""
+    routes = _screen(monkeypatch, client, auth)
+    bad, good = (f"X-{uuid.uuid4().hex[:6]}" for _ in range(2))
+    csv_text = _HEAD + _row("invoice", bad, "partial", outstanding) + _row("invoice", good, "awaiting_payment", "100")
+    review = await _review(csv_text)
+    assert t("docs_import.left_out", n=1) in review and f"Document {bad} cannot be imported" in review, review
+    html = await _confirm(routes, csv_text)
+    assert f"Document {bad} cannot be imported" in html, html
+    assert await _doc(client, auth, bad) == {}
+    assert (await _doc(client, auth, good))["status"] == "awaiting_payment"
+
+
+@pytest.mark.parametrize("opening,chosen", [(None, ""), ("2026-02-01", ""), ("2026-12-31", "opening_balances")])
+async def test_the_review_says_a_paid_document_cannot_be_recorded_now(client, auth, monkeypatch, opening, chosen):
+    """RED before the change: the review filled in Record it now for a paid invoice, a choice Import
+    then refused."""
+    _screen(monkeypatch, client, auth)
+    monkeypatch.setattr(api_client, "get_company", AsyncMock(return_value={
+        "id": str(auth["company_id"]), "opening_balance_date": opening}))
+    paid = await _review(_HEAD + _row("invoice", "Q-1", "paid", "0"))
+    assert t("docs_import.settled_choice") in paid, paid
+    assert re.findall(r'<option value="([^"]*)" selected', paid) == [chosen], paid
+    assert t("docs_import.settled_choice") not in await _review(_HEAD + _row("invoice", "Q-2", "sent", ""))
 
 
 async def test_every_refusal_reads_in_every_language():
-    for key in ("doc_import.status_not_importable", "doc_import.status_figures_disagree",
-                "doc_import.settled_record_now", "lists_import.status_not_importable"):
+    for key in ("doc_import.status_figures_disagree", "doc_import.settled_record_now"):
         for path in sorted(LOCALES.glob("*.json")):
             assert key in json.loads(path.read_text(encoding="utf-8")), f"{path.name} has no {key}"
 
 
 @pytest.mark.parametrize("status,kept", [("finalized", True), ("void", True), ("sent", False), ("paid", False)])
-async def test_a_list_keeps_a_list_status_and_refuses_any_other(client, auth, monkeypatch, status, kept):
-    """RED before the change: with status mapped, a list took any status the file gave."""
+async def test_a_list_keeps_a_list_status_and_takes_any_other_as_a_draft(client, auth, monkeypatch, status, kept):
+    """RED before the change: a list with a status Celerp does not use was refused, after Import was
+    pressed."""
+    from ui.components.table import display_enum
     from ui.routes import lists_import
 
     async def _batch(_tok, path, records, upsert=False, fund_choices=None):
@@ -412,15 +486,13 @@ async def test_a_list_keeps_a_list_status_and_refuses_any_other(client, auth, mo
     routes = _Routes()
     lists_import.setup_routes(routes)
     ref = f"L-{uuid.uuid4().hex[:6]}"
-    html = to_xml(await routes.post_routes["/lists/import/confirm"](
-        await _staged_form("tok", f"ref_id,status,total\n{ref},{status},10\n")))
+    csv_text = f"ref_id,status,total\n{ref},{status},10\n"
+    flag = t("docs_import.status_as_draft", number=ref, status=display_enum(status))
+    review = to_xml(await lists_import._review_fields("tok", list(csv.DictReader(io.StringIO(csv_text)))))
+    html = to_xml(await routes.post_routes["/lists/import/confirm"](await _staged_form("tok", csv_text)))
     rows = (await client.get("/lists", headers=auth["headers"], params={"q": ref})).json()["items"]
-    if kept:
-        assert "flash--error" not in html and [r["status"] for r in rows] == [status], (html, rows)
-    else:
-        assert t("lists_import.status_not_importable", ref=ref, status=status,
-                 allowed="closed, draft, finalized, void") in html, html
-        assert rows == []
+    assert "import-card--error" not in html and [r["status"] for r in rows] == [status if kept else "draft"], (html, rows)
+    assert (flag in review, flag in html) == (not kept, not kept), (review, html)
 
 
 async def test_no_importer_stores_a_line_amount_under_a_key_no_reader_takes():
@@ -444,9 +516,9 @@ async def test_a_figure_in_the_file_that_is_no_number_refuses_its_document_namin
     from ui.routes import docs_import
 
     doc = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-1", "total": "100",
-                                         "amount_outstanding": figure}])[("invoice", "N-1")]
+                                         "amount_outstanding": figure}], None)[0][("invoice", "N-1")]
     assert f'"{figure}"' in doc["refusal"]
-    kept = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-2", "total": "1,234.56"}])
+    kept = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-2", "total": "1,234.56"}], None)[0]
     assert kept[("invoice", "N-2")]["total"] == 1234.56
 
 
@@ -458,5 +530,133 @@ async def test_a_part_paid_document_owing_no_finite_figure_is_refused_naming_it(
 
     data = {"doc_type": "invoice", "doc_number": "L1-2", "total": 100.0, "status": "partial",
             "amount_outstanding": outstanding}
-    why = docs_import._status_refusal(data, "opening_balances")
-    assert "L1-2 was not imported" in why and "amount outstanding" in why, why
+    assert docs_import._settle_owed(data, "partial", None) is None
+    assert "L1-2 cannot be imported" in data["refusal"] and "amount outstanding" in data["refusal"], data
+
+
+# G4: a header total its lines contradict is carried and flagged; a blank one is worked out
+
+_LINES_HEAD = "doc_type,doc_number,date,contact_name,status,total,amount_outstanding,line_stone_type,line_qty,line_total_price\n"
+
+
+def _two_lines(number: str, total, status="draft", outstanding=""):
+    return (f"invoice,{number},2026-03-01,Acme Corp,{status},{total},{outstanding},Service,1,50\n"
+            f"invoice,{number},2026-03-01,Acme Corp,{status},{total},{outstanding},Repair,1,30\n")
+
+
+async def test_a_header_total_its_lines_contradict_is_imported_and_flagged(client, session, auth, monkeypatch):
+    """RED before the change: an invoice whose file total is 90 while its lines come to 80 was
+    imported at 90 with nothing on the review or the result saying the two disagree."""
+    from ui.routes import docs_import
+    from ui.components.table import fmt_money
+
+    routes = _screen(monkeypatch, client, auth)
+    odd, even, unpriced = (f"T-{uuid.uuid4().hex[:6]}" for _ in range(3))
+    csv_text = (_LINES_HEAD + _two_lines(odd, 90) + _two_lines(even, 80)
+                + f"invoice,{unpriced},2026-03-01,Acme Corp,draft,70,,Service,1,\n")
+    flag = t("docs_import.total_differs", number=odd, total=fmt_money(Decimal("90"), None),
+             lines=fmt_money(Decimal("80"), None), difference=fmt_money(Decimal("10"), None))
+
+    review = to_xml(await docs_import._review_fields("tok", list(csv.DictReader(io.StringIO(csv_text)))))
+    assert flag in review, review
+    html = await _confirm(routes, csv_text)
+    assert flag in html, html
+    assert even not in review and even not in html and unpriced not in html, html
+
+    assert float((await _doc(client, auth, odd))["total"]) == 90.0
+    assert float((await _doc(client, auth, unpriced))["total"]) == 70.0
+
+
+@pytest.mark.parametrize("status,treatment", [("draft", ""), ("awaiting_payment", "opening_balances")])
+async def test_a_document_the_file_gives_no_total_takes_its_lines_flagged(
+        client, session, auth, monkeypatch, status, treatment):
+    """RED before the change: a blank total was read as 0, so the invoice was imported worth
+    nothing (and owing nothing) while its lines came to 80."""
+    from ui.routes import docs_import
+    from ui.components.table import fmt_money
+
+    routes = _screen(monkeypatch, client, auth)
+    number = f"B-{uuid.uuid4().hex[:6]}"
+    csv_text = _LINES_HEAD + _two_lines(number, "", status=status)
+    flag = t("docs_import.total_from_lines", number=number, lines=fmt_money(Decimal("80"), None))
+
+    review = to_xml(await docs_import._review_fields("tok", list(csv.DictReader(io.StringIO(csv_text)))))
+    assert flag in review, review
+    html = await _confirm(routes, csv_text, **({f"treatment:invoice:{number}": treatment} if treatment else {}))
+    assert "flash--error" not in html and flag in html, html
+    doc = await _doc(client, auth, number)
+    assert float(doc["total"]) == 80.0, doc
+    if status != "draft":
+        assert float(doc["amount_outstanding"]) == 80.0, doc
+
+
+# A line is kept for whatever the file says about it, a stated 0 is a 0, and what was filled in is named
+
+
+async def test_a_line_with_only_quantity_and_price_or_a_description_is_kept():
+    from ui.routes import docs_import
+
+    head = {"doc_type": "invoice", "doc_number": "K-1", "total": "26"}
+    docs, notes = docs_import._group_documents([
+        {**head, "line_qty": "2", "line_unit_price": "13"},
+        {**head, "line_stone_type": "Free sample", "line_qty": "1", "line_unit_price": "0", "line_total_price": "0",
+         "line_weight_ct": "0", "line_cost_basis": "0"},
+        {**head, "line_qty": "0", "line_total_price": "0"}], None)
+    assert docs[("invoice", "K-1")]["line_items"] == [
+        {"quantity": 2.0, "unit_price": 13.0},
+        {"description": "Free sample", "quantity": 1.0, "unit_price": 0.0, "line_total": 0.0, "weight": 0.0,
+         "cost_basis": 0.0}]
+    assert notes == {}
+
+
+async def test_a_quantity_the_file_leaves_out_is_worked_out_or_1_and_named():
+    from ui.routes import docs_import
+
+    head = {"doc_type": "invoice", "doc_number": "Q-1", "total": "107"}
+    docs, notes = docs_import._group_documents([
+        {**head, "line_sku": "A", "line_unit_price": "25", "line_total_price": "100"},
+        {**head, "line_sku": "B", "line_total_price": "7"},
+        {**head, "line_sku": "C", "line_qty": "3", "line_total_price": "0"}], None)
+    assert [line["quantity"] for line in docs[("invoice", "Q-1")]["line_items"]] == [4.0, 1.0, 3.0]
+    assert notes == {("invoice", "Q-1"): [t("docs_import.quantity_filled_in", number="Q-1", n=2)]}
+
+
+@pytest.mark.parametrize("status,outstanding", [("draft", ""), ("awaiting_payment", ""), ("paid", "0")])
+async def test_a_document_with_no_amounts_at_all_comes_in_as_a_draft_and_is_named(
+        client, session, auth, monkeypatch, status, outstanding):
+    from ui.components.table import display_enum
+    from ui.routes import docs_import
+
+    routes = _screen(monkeypatch, client, auth)
+    number = f"Z-{uuid.uuid4().hex[:6]}"
+    csv_text = _LINES_HEAD + f"invoice,{number},2026-03-01,Acme Corp,{status},,{outstanding},Service,1,\n"
+    flag = t("docs_import.total_unknown", number=number, status=display_enum("draft"))
+    assert flag in to_xml(await docs_import._review_fields("tok", list(csv.DictReader(io.StringIO(csv_text)))))
+    html = await _confirm(routes, csv_text)
+    assert "flash--error" not in html and flag in html, html
+    doc = await _doc(client, auth, number)
+    assert (doc["status"], float(doc["total"]), len(doc["line_items"])) == ("draft", 0.0, 1), doc
+
+
+async def test_an_unpaid_document_with_no_total_takes_what_it_owes(client, session, auth, monkeypatch):
+    from ui.components.table import fmt_money
+
+    routes = _screen(monkeypatch, client, auth)
+    number = f"O-{uuid.uuid4().hex[:6]}"
+    html = await _confirm(routes, _LINES_HEAD + f"invoice,{number},2026-03-01,Acme Corp,unpaid,,80,Service,1,\n")
+    assert t("docs_import.total_from_outstanding", number=number, outstanding=fmt_money(Decimal("80"), None)) in html
+    doc = await _doc(client, auth, number)
+    assert (float(doc["total"]), float(doc["amount_outstanding"])) == (80.0, 80.0), doc
+    assert doc["status"] != "draft"
+
+
+@pytest.mark.parametrize("treatment", ["record_now", "opening_balances"])
+async def test_an_issued_document_with_an_unpriced_line_still_comes_in(client, session, auth, monkeypatch, treatment):
+    routes = _screen(monkeypatch, client, auth)
+    number = f"U-{uuid.uuid4().hex[:6]}"
+    html = await _confirm(routes, _LINES_HEAD + f"invoice,{number},2026-03-01,Acme Corp,unpaid,70,,Service,1,\n",
+                          **{f"treatment:invoice:{number}": treatment})
+    doc = await _doc(client, auth, number)
+    assert "flash--error" not in html and "import-card--error" not in html, html
+    assert (float(doc["total"]), doc["line_items"][0]["description"]) == (70.0, "Service"), doc
+    assert await _posted_for(session, auth, doc["id"]) == (1 if treatment == "record_now" else 0)

@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "Impor daftar",
   "fixed_assets.import_hint": "Masukkan aset dari daftar lain, masing-masing dengan biaya dan penyusutan hingga tanggal peralihan {cutover}. Aset yang dilepas disimpan sebagai riwayat. Unduh templat untuk melihat kolomnya.",
   "fixed_assets.import_rows_as_at": "Baris diimpor per tanggal peralihan, {cutover}.",
+  "fixed_assets.import_available_from_acquired": "Baris {rows} tidak memiliki tanggal siap digunakan, jadi tanggal perolehan yang dipakai. Jika tidak tepat untuk suatu aset, koreksi tanggalnya setelah impor.",
   "fixed_assets.earlier_imports": "Impor sebelumnya",
   "fixed_assets.import_state.imported": "Diimpor",
   "fixed_assets.import_state.undone": "Dibatalkan",

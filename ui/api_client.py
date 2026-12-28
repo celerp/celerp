@@ -20,6 +20,7 @@ from celerp.services.auth import CALLER_HEADER, CONNECT_HEADER, connect_caller, 
 from celerp.services.company_settings import BOOKS_KEYS, GENERAL
 from celerp.tax_regimes import doc_side, taxes_on
 from ui.i18n import current_lang, refusal_text, t
+from ui.import_runs import current, live_token, report, stopping
 from celerp.services.money import to_float
 from ui.components.operation_key import FIELD
 
@@ -360,7 +361,7 @@ async def _api_client(token: str, timeout: float | httpx.Timeout = 10.0):
     connection failures.
     """
     async with _local_error_mapping():
-        async with _client(token, timeout=timeout) as c:
+        async with _client(await live_token(token), timeout=timeout) as c:
             yield c
 
 
@@ -402,7 +403,7 @@ async def _bulk_api_client(token: str, timeout: float | httpx.Timeout = 10.0):
     """
     async with _local_error_mapping():
         async with _local_client(
-            token,
+            await live_token(token),
             timeout=timeout,
             follow_redirects=True,
             bulk=True,
@@ -560,22 +561,115 @@ def _raise(r: httpx.Response) -> httpx.Response:
 # Generic helpers
 # ---------------------------------------------------------------------------
 
+# The most records an import route takes in one request (each route's ``records`` limit).
+IMPORT_GROUP = 500
+# Sent whole, whatever its size: an account's parent can be anywhere in the chart file.
+_WHOLE_FILE_IMPORTS = "/accounting/accounts/import/"
+
+
+async def _post_import(token: str, path: str, payload: dict) -> dict:
+    """POST one import payload. Timeout is set high (300s) because it involves many DB writes
+    server-side; the request holds its connection for the whole write, so it rides the bulk
+    pool rather than pinning an interactive slot a page fan-out needs."""
+    async with _bulk_api_client(token, timeout=300.0) as c:
+        return _raise(await c.post(path, json=payload)).json()
+
+
+def _later_rows(error, by: int):
+    """A group's refusal with the file rows it names (``import.row_n``) counted from the
+    start of the file, ``by`` rows before the group."""
+    if not isinstance(error, dict) or not isinstance(error.get("params"), dict):
+        return error
+    params = {k: _later_rows(v, by) for k, v in error["params"].items()}
+    if error.get("message_key") in ("import.row_n", "import.row_n_code"):
+        params["n"] += by
+    return {**error, "params": params}
+
+
+def import_uncertain(e: APIError, n: int, total: int) -> str:
+    """What an import page says when ``e`` leaves it unknown whether the last ``n`` of ``total``
+    records were saved (a time-out, a lost connection, a server fault); "" when the API refused
+    them, so nothing of them was saved."""
+    return t("import.group_uncertain", n=n, total=total, reason=error_message(e)) if e.status >= 500 else ""
+
+
+def import_stopped(done: int, total: int) -> str:
+    """What an import page says when the person stopped it after ``done`` of ``total`` records."""
+    return t("import.stopped", done=f"{done:,}", total=f"{total:,}") if done else t("import.stopped_early")
+
+
 async def batch_import(token: str, path: str, records: list[dict], upsert: bool = False,
                        fund_choices: dict | None = None) -> dict:
     """POST a CIF batch import payload to an API path, with the funds an import screen chose
     for its records when given.
 
     This is intentionally generic so UI routes can reuse it for items/docs/lists/crm/etc.
-    Timeout is set high (300s) because large batches involve many DB writes server-side.
-    A large import holds its connection for the whole write, so it rides the bulk pool
-    rather than pinning an interactive slot a page fan-out needs.
+    More than IMPORT_GROUP records go in groups of that size, each saved on its own, and the
+    answer adds the groups up. A refused group is reported in ``errors`` and the next ones
+    still go; after a group whose outcome is unknown (import_uncertain) nothing more is sent, and
+    the message is in ``errors`` and in ``uncertain``, as it is when the person stopped the import
+    (import_stopped). A sign-in that ends after the first group
+    stops there and the answer says how many are left; before it, it is raised, and so are the
+    refusal of a file sent whole and any failure of a preview, which saves nothing.
     """
-    async with _bulk_api_client(token, timeout=300.0) as c:
-        payload = {"records": records, "upsert": upsert}
-        if fund_choices:
-            payload["fund_choices"] = fund_choices
-        r = _raise(await c.post(path, json=payload))
-        return r.json()
+    def payload(group: list[dict]) -> dict:
+        body = {"records": group, "upsert": upsert}
+        if fund_choices and len(group) < len(records):
+            ids = {r.get("entity_id") for r in group}
+            chosen = {
+                "records": {k: v for k, v in (fund_choices.get("records") or {}).items() if k in ids},
+                "lines": {k: v for k, v in (fund_choices.get("lines") or {}).items() if k.rpartition(":")[0] in ids}}
+            return {**body, "fund_choices": chosen} if any(chosen.values()) else body
+        return {**body, "fund_choices": fund_choices} if fund_choices else body
+
+    total = len(records)
+    counts = dict(created=0, skipped=0)
+    preview = path.endswith("/preview")
+    if not preview:
+        if stopping():
+            stopped = import_stopped(0, total)
+            return {**counts, "errors": [stopped], "uncertain": stopped}
+        together = total <= IMPORT_GROUP or path.startswith(_WHOLE_FILE_IMPORTS)
+        report("sending" if together else "saving", 0, total)
+    if total <= IMPORT_GROUP or path.startswith(_WHOLE_FILE_IMPORTS):
+        try:
+            return await _post_import(token, path, payload(records))
+        except APIError as e:
+            uncertain = "" if preview else import_uncertain(e, total, total)
+            if not uncertain:
+                raise
+            return {**counts, "errors": [uncertain], "uncertain": uncertain}
+    errors: list = []
+    refused: dict[str, int] = {}
+    uncertain = ""
+    for start in range(0, total, IMPORT_GROUP):
+        group = records[start:start + IMPORT_GROUP]
+        if start and not preview:
+            report("saving", start, total)
+            if stopping():
+                errors.append(uncertain := import_stopped(start, total))
+                break
+        try:
+            result = await _post_import(token, path, payload(group))
+        except APIError as e:
+            if preview or not start:
+                raise_if_signed_out(e)
+            if uncertain := import_uncertain(e, total - start, total):
+                errors.append(uncertain)
+                break
+            reason = error_message(e)
+            if signed_out(e):
+                refused[reason] = refused.get(reason, 0) + total - start
+                break
+            refused[reason] = refused.get(reason, 0) + len(group)
+            continue
+        for key, n in result.items():
+            if isinstance(n, int):
+                counts[key] = counts.get(key, 0) + n
+        errors += [_later_rows(e, start) for e in result.get("errors") or []]
+    # What stopped whole groups comes first: the result page lists only the first reasons.
+    return {**counts, "uncertain": uncertain, "errors": [
+        *(t("import.group_refused", n=n, total=total, reason=reason) for reason, n in refused.items()), *errors]}
 
 
 async def plan_import_rows(
@@ -585,7 +679,7 @@ async def plan_import_rows(
     every blocker, the locations that would be created, the row counts, rows
     that read as totals, SKUs shared by several rows, and the hash a commit of
     exactly these rows and decisions must echo."""
-    async with _bulk_api_client(token, timeout=300.0) as c:
+    async with _bulk_api_client(token, timeout=1800.0) as c:
         r = _raise(await c.post(
             "/items/import/rows/preview",
             json={"rows": rows, "upsert": upsert, "idempotency_key": idempotency_key,
@@ -608,13 +702,36 @@ async def import_rows(
     ``preview_hash`` the server also refuses, with 409 ``preview_stale``, a
     commit that no longer matches its own preview. Rides the
     bulk pool for the same reason batch_import does: a large import holds its
-    write connection.
+    write connection. The import running in this context, if any, is told how far
+    it is.
     """
     body = {"rows": rows, "upsert": upsert, "idempotency_key": idempotency_key, "preview_hash": preview_hash,
             "decisions": decisions or {}}
-    async with _bulk_api_client(token, timeout=300.0) as c:
-        r = _raise(await c.post("/items/import/rows", json=body))
-        return r.json()
+    asking = asyncio.create_task(_report_prepared(token, idempotency_key)) if idempotency_key and current.get() else None
+    try:
+        async with _bulk_api_client(token, timeout=1800.0) as c:
+            r = _raise(await c.post("/items/import/rows", json=body))
+            return r.json()
+    finally:
+        if asking:
+            asking.cancel()
+
+
+async def _report_prepared(token: str, idempotency_key: str) -> None:
+    """Report how far a running item import is, every two seconds until cancelled, and pass on that
+    the person stopped it: the API then ends it with 409 ``import_stopped`` and saves nothing."""
+    while True:
+        await asyncio.sleep(2)
+        try:
+            async with _api_client(await live_token(token)) as c:
+                if stopping():
+                    _raise(await c.post("/items/import/rows/stop", params={"idempotency_key": idempotency_key}))
+                at = _raise(await c.get("/items/import/rows/progress",
+                                        params={"idempotency_key": idempotency_key})).json()
+        except (APIError, httpx.HTTPError):
+            continue  # the import itself says what went wrong
+        if at:
+            report(at["phase"], at["done"], at["total"])
 
 
 # ---------------------------------------------------------------------------
@@ -2468,14 +2585,16 @@ async def read_statement(token: str, data: dict) -> dict:
 
 
 async def statement_preview(token: str, job_id: str, statements: list[dict] | None = None,
-                            column_map: dict | None = None) -> dict:
+                            column_map: dict | None = None, reading: dict | None = None) -> dict:
     """The reading job's statements checked for import; ``statements`` re-checks them
-    with edited header figures, ``column_map`` with a tabular file's columns named."""
+    with edited header figures, ``column_map`` with a tabular file's columns named and
+    ``reading`` with the answers to what the file leaves open."""
     path = f"{_RECON}/statement-preview/{_segment(job_id)}"
     async with _api_client(token) as c:
         if statements is None:
             return _raise(await c.get(path)).json()
-        return _raise(await c.post(path, json={"statements": statements, "column_map": column_map})).json()
+        return _raise(await c.post(path, json={"statements": statements, "column_map": column_map,
+                                               "reading": reading})).json()
 
 
 async def import_statement(token: str, data: dict) -> dict:
@@ -3075,9 +3194,11 @@ async def export_contacts_csv(token: str, params: dict | None = None) -> bytes:
 # Lists
 # ---------------------------------------------------------------------------
 
-async def numbered_ids(token: str, resource: str, number: str, doc_type: str | None = None) -> list[str]:
-    """Ids of the ``resource`` ("docs" or "lists") records numbered exactly ``number``."""
-    params = {"number": number, **({"doc_type": doc_type} if doc_type else {})}
+async def numbered_ids(token: str, resource: str, number: str, doc_type: str | None = None,
+                       contact: str | None = None) -> list[str]:
+    """Ids of the ``resource`` ("docs" or "lists") records numbered exactly ``number``, of
+    ``contact`` when given (documents only)."""
+    params = {k: v for k, v in (("number", number), ("doc_type", doc_type), ("contact", contact)) if v}
     async with _api_client(token) as c:
         return _raise(await c.get(f"/{resource}/numbered", params=params)).json()["ids"]
 
@@ -4178,7 +4299,7 @@ async def list_import_batches(token: str) -> dict:
 
 async def undo_import_batch(token: str, batch_id: str) -> dict:
     """POST /items/import/batches/{batch_id}/undo — undo an import batch."""
-    async with _api_client(token) as c:
+    async with _bulk_api_client(token, timeout=1800.0) as c:
         return _raise(await c.post(f"/items/import/batches/{batch_id}/undo")).json()
 
 
@@ -5483,8 +5604,10 @@ async def fixed_assets_get(token: str, path: str, params: dict | None = None) ->
 
 
 async def fixed_assets_send(token: str, method: str, path: str, data: dict) -> dict:
-    """Write to the fixed assets API (POST or PATCH); ``path`` is relative to it."""
-    async with _api_client(token) as c:
+    """Write to the fixed assets API (POST or PATCH); ``path`` is relative to it. A register is
+    reviewed, imported and undone whole: at the 10,000 assets one import may hold, 4 to 6
+    minutes on a fast computer."""
+    async with _bulk_api_client(token, timeout=1800.0) if path.startswith("/imports") else _api_client(token) as c:
         return _raise(await c.request(method, f"{_FIXED_ASSETS_API}{path}", json=data)).json()
 
 

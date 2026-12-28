@@ -72,6 +72,7 @@ def test_column_mapping_form_translates_label_js_and_count():
         sample_rows=sample,
         confirm_action="/import/confirm",
         back_href="/items",
+        custom_fields=True,
     ))
     # Render-time intro label.
     assert "XX_MAP_INTRO" in html

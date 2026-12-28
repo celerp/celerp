@@ -200,3 +200,72 @@ async def test_an_imported_document_keeps_its_date_and_posts_on_it(client, sessi
         assert not (await client.get("/docs", headers=auth["headers"], params={"q": locked})).json()["items"]
     finally:
         await client.post("/accounting/period-lock", headers=auth["headers"], json={"lock_date": None})
+
+
+def _sent(html: str) -> dict[str, str]:
+    """What the browser sends for the choices of the review as they stand."""
+    form = re.search(r"<form.*?</form>", html, re.S).group(0)
+    sent = {name: (re.search(r'<option value="([^"]*)" selected', options) or [None, ""])[1]
+            for name, options in re.findall(r'<select[^>]*name="([^"]+)"[^>]*>(.*?)</select>', form, re.S)}
+    hidden = {re.search(r'name="([^"]+)"', tag)[1]: re.search(r'value="([^"]*)"', tag)[1]
+              for tag in re.findall(r'<input[^>]*type="hidden"[^>]*>', form)}
+    return {**hidden, **sent}
+
+
+async def test_a_file_of_more_documents_than_a_form_carries_is_imported_with_the_choices_made(monkeypatch):
+    """1,300 documents that post are more than the 1,000 fields a request may hold. The newest
+    are asked one by one and the others by group, so the import can be sent, and each document is
+    imported with the choice of its own row or of its group."""
+    from ui.routes import docs_import
+
+    company = {"id": str(uuid.uuid4()), "opening_balance_date": "2026-01-31"}
+    routes = _screen(monkeypatch, company)
+    csv_text = "doc_type,doc_number,date,status,total\n" + "".join(
+        [f"invoice,N-{i},2026-02-{i % 28 + 1:02d},sent,50\n" for i in range(600)]
+        + [f"invoice,O-{i},2026-01-{i % 28 + 1:02d},sent,50\n" for i in range(600)]
+        + [f"bill,B-{i},2026-01-05,awaiting_payment,50\n" for i in range(100)])
+    html = to_xml(await routes["/docs/import/revalidate"](await _staged_form("tok", csv_text)))
+    sent = _sent(html)
+    assert len(sent) < 200, len(sent)
+    groups = {name: value for name, value in sent.items() if name.startswith("treatment_rest:")}
+    assert sorted(groups.values()) == ["opening_balances", "opening_balances", "record_now"], groups
+    assert "500" in html and "600" in html  # how many documents each group holds
+
+    imported: list[dict] = []
+
+    async def _import(_tok, _resource, records, *_a, **_k):
+        imported.extend(r["data"] for r in records)
+        return {"created": len(records), "skipped": 0, "errors": []}
+
+    monkeypatch.setattr(docs_import, "import_numbered", _import)
+    bills = next(name for name in groups if ":bill:" in name)
+    one = next(name for name in sent if name.startswith("treatment:invoice:N-"))
+    # The opening balance date is changed before Import is pressed: the choices made still hold.
+    company["opening_balance_date"] = "2026-03-31"
+    sent = {**sent, bills: "record_now", one: "opening_balances"}
+    await routes["/docs/import/confirm"](await _staged_form("tok", csv_text, **{
+        k: v for k, v in sent.items() if k != "csv_ref"}))
+    chosen = {d["doc_number"]: d.get("import_treatment") for d in imported}
+    assert len(chosen) == 1300
+    assert {v for n, v in chosen.items() if n.startswith("B-")} == {"record_now"}
+    assert {v for n, v in chosen.items() if n.startswith("O-")} == {"opening_balances"}
+    number = one.rsplit(":", 1)[1]
+    assert chosen.pop(number) == "opening_balances"
+    assert {v for n, v in chosen.items() if n.startswith("N-")} == {"record_now"}
+    # Shown again, the review keeps the choice of a group.
+    company["opening_balance_date"] = "2026-01-31"
+    again = _sent(to_xml(await routes["/docs/import/revalidate"](await _staged_form("tok", csv_text, **{
+        k: v for k, v in sent.items() if k != "csv_ref"}))))
+    assert again[bills] == "record_now"
+
+
+async def test_with_funds_on_the_review_lists_the_first_lines_and_says_what_the_others_take(monkeypatch):
+    """1,300 document lines with funds on: 100 are listed with a fund of their own, and the
+    review says that the other 1,200 take the fund chosen for all documents."""
+    routes = _screen(monkeypatch, {"id": str(uuid.uuid4()), "settings": {"funds_enabled": True}})
+    monkeypatch.setattr(api_client, "list_funds", AsyncMock(return_value={"items": []}))
+    csv_text = "doc_type,doc_number,date,status,total,line_sku,line_qty,line_total_price\n" + "".join(
+        f"invoice,F-{i},2026-02-01,draft,50,S,1,50\n" for i in range(1300))
+    html = to_xml(await routes["/docs/import/revalidate"](await _staged_form("tok", csv_text)))
+    assert len(set(re.findall(r'name="(fund_line:[^"]+)"', html))) == 100
+    assert 'name="fund_all"' in html and "The other 1,200 take the fund" in html

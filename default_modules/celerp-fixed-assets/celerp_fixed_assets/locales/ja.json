@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "台帳をインポート",
   "fixed_assets.import_hint": "別の台帳の資産を、切替日 {cutover} 時点の取得原価と減価償却累計額とともに取り込みます。処分済みの資産は履歴として保存されます。列はテンプレートで確認できます。",
   "fixed_assets.import_rows_as_at": "行は移行日 {cutover} 時点で取り込まれます。",
+  "fixed_assets.import_available_from_acquired": "行 {rows} には使用可能日がないため、取得日を使用します。正しくない資産がある場合は、取り込み後にその日付を修正してください。",
   "fixed_assets.earlier_imports": "過去のインポート",
   "fixed_assets.import_state.imported": "インポート済み",
   "fixed_assets.import_state.undone": "取り消し済み",

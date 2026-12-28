@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "Importa registro",
   "fixed_assets.import_hint": "Porta i cespiti di un altro registro, ciascuno con costo e ammortamento accumulato alla data di passaggio {cutover}. I cespiti dismessi restano come storico. Scarica il modello per vedere le colonne.",
   "fixed_assets.import_rows_as_at": "Le righe vengono importate alla data di passaggio, {cutover}.",
+  "fixed_assets.import_available_from_acquired": "Nelle righe {rows} manca la data di disponibilità all'uso, quindi si usa la data di acquisto. Se per un cespite non è giusta, rettificane la data dopo l'importazione.",
   "fixed_assets.earlier_imports": "Importazioni precedenti",
   "fixed_assets.import_state.imported": "Importato",
   "fixed_assets.import_state.undone": "Annullato",

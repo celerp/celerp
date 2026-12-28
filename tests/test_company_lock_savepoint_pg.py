@@ -30,6 +30,7 @@ from celerp.models.company import Company, User
 from celerp.models.ledger import LedgerEntry
 from celerp.modules.boundary import ModuleOff, module_use
 from celerp.modules.registry import set_enabled
+from celerp.services import company_lock
 from celerp.services.company_lock import lock_company, locked_company
 from celerp.services.permissions import authorize_request
 from test_helpers import mark_running
@@ -261,3 +262,36 @@ async def test_a_lock_already_held_is_not_asked_for_again(factory, committed_eng
             assert len(sent) == 3
     finally:
         event.remove(committed_engine.sync_engine, "before_cursor_execute", _count)
+
+
+async def test_a_lock_and_a_write_do_not_read_the_notes_of_every_earlier_row():
+    """An import of thousands of rows writes each in a savepoint of its own and asks for the
+    company lock each time: neither may read the notes of the earlier rows, or the import's
+    time grows with the square of its rows."""
+    reads = []
+
+    class Notes(list):
+        def __iter__(self):
+            reads.append(len(self))
+            return super().__iter__()
+
+        def __reversed__(self):
+            reads.append(len(self))
+            return super().__reversed__()
+
+    class FakeSession:
+        info = {company_lock._PROOFS: {"wrote": Notes()}}
+        savepoint = object()
+
+        def get_nested_transaction(self):
+            return self.savepoint
+
+    session, n, company = FakeSession(), 1000, uuid.uuid4()
+    company_lock.note(session, "locked", company)
+    for _ in range(n):
+        session.savepoint = object()
+        company_lock._wrote(session)
+        company_lock._wrote(session)
+        assert company_lock.holds_company_lock(session, company)
+    assert not reads
+    assert len(company_lock.noted(session, "wrote")) == n

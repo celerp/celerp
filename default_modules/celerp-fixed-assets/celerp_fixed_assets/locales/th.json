@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "นำเข้าทะเบียน",
   "fixed_assets.import_hint": "นำสินทรัพย์จากทะเบียนอื่นเข้ามา แต่ละรายการพร้อมราคาทุนและค่าเสื่อมราคาสะสม ณ วันตัดยอด {cutover} สินทรัพย์ที่จำหน่ายแล้วจะเก็บเป็นประวัติ ดาวน์โหลดแม่แบบเพื่อดูคอลัมน์",
   "fixed_assets.import_rows_as_at": "แถวเหล่านี้นำเข้า ณ วันตัดยอด {cutover}",
+  "fixed_assets.import_available_from_acquired": "แถว {rows} ไม่มีวันที่พร้อมใช้งาน จึงใช้วันที่ได้มาแทน หากไม่ถูกต้องสำหรับสินทรัพย์ใด ให้แก้ไขวันที่ของสินทรัพย์นั้นหลังนำเข้า",
   "fixed_assets.earlier_imports": "การนำเข้าก่อนหน้า",
   "fixed_assets.import_state.imported": "นำเข้าแล้ว",
   "fixed_assets.import_state.undone": "ยกเลิกแล้ว",

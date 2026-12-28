@@ -186,6 +186,9 @@ IMPORTED_ISSUE_STATUSES: dict[str, frozenset[str]] = {
     "bill": frozenset({"awaiting_payment", "partial", "paid", "final", "received", "partially_received"}),
 }
 
+# Document types a supplier numbers: imported, two suppliers' may carry one number.
+SUPPLIER_NUMBERED = frozenset({"bill"})
+
 
 def imported_issue_kind(data: dict) -> str | None:
     """What an imported snapshot was issued as, or None for one not issued.

@@ -1350,6 +1350,12 @@
   "POST /items/import/batches/{batch_id}/undo": {
     "path:batch_id": "Identifier of the import batch."
   },
+  "GET /items/import/rows/progress": {
+    "query:idempotency_key": "Key the running item import was sent with."
+  },
+  "POST /items/import/rows/stop": {
+    "query:idempotency_key": "Key the running item import was sent with."
+  },
   "POST /lists/{entity_id}/adjust": {
     "path:entity_id": "Identifier of the requested Celerp record."
   },

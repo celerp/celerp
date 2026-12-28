@@ -18,6 +18,7 @@ from celerp.models.company import Company
 from celerp.models.projections import (
     KEY_NUMBER, NUMBER_KEPT, NUMBER_KEYED, NUMBER_SHOWN, Projection, canonical_number, strip_number,
 )
+from celerp.services.auto_je import SUPPLIER_NUMBERED
 from celerp.services.business_time import business_today
 from celerp.services.company_settings import NUMBERING_CONFIRMED as CONFIRMED
 from celerp.services.company_lock import lock_company
@@ -521,9 +522,22 @@ class Holder(NamedTuple):
     entity_id: str
 
 
+def of_contact(contact: str):
+    """Whether a Document names ``contact``, by the name it holds or the one its contact has
+    now, whatever the case and spacing. A Document that names nobody may be anyone's."""
+    from celerp_contacts.references import party_name_sql  # a migration loads this file without Contacts
+
+    def same(name):
+        return sa.func.lower(sa.func.btrim(sa.func.regexp_replace(name, r"\s+", " ", "g")))
+
+    held, shown = Projection.state["contact_name"].as_string(), party_name_sql()
+    wanted = same(sa.literal(contact, sa.Text))
+    return or_(same(held) == wanted, same(shown) == wanted, sa.func.coalesce(shown, "") == "")
+
+
 async def number_holder(session: AsyncSession, company_id, number: str, *,
                         exclude_entity_id: str | None = None,
-                        doc_type: str | None = None) -> Holder | None:
+                        doc_type: str | None = None, contact: str | None = None) -> Holder | None:
     """The Holder (kind, number shown, id) for the Document or List other than
     ``exclude_entity_id`` that shows, keeps or is stored under ``number``, both sides compared in
     their canonical form; None when the number is free. A number a record is stored under stays
@@ -531,14 +545,17 @@ async def number_holder(session: AsyncSession, company_id, number: str, *,
     and Lists share one number space, so every number is checked against this one rule.
     ``doc_type`` narrows only the Documents whose shown or kept number counts to that type, for
     imported books, where another system's bill and invoice may carry the same number; every List
-    still counts, and a number any record is stored under counts whatever its type, since its
+    still counts. ``contact`` narrows them further to that contact's (of_contact), for a type
+    the supplier numbers (SUPPLIER_NUMBERED). A number any record is stored under counts whatever its type, since its
     storage key can hold one record only. The holder is named by the first number it has, without
     the spaces it may be stored with."""
     candidate = canonical_number(sa.literal(strip_number(number), sa.Text))
     shown_or_kept = or_(NUMBER_SHOWN == candidate, NUMBER_KEPT == candidate)
     if doc_type:
-        shown_or_kept = and_(shown_or_kept, or_(Projection.entity_type == "list",
-                                                Projection.state["doc_type"].as_string() == doc_type))
+        same_series = Projection.state["doc_type"].as_string() == doc_type
+        if contact and doc_type in SUPPLIER_NUMBERED:
+            same_series = and_(same_series, of_contact(contact))
+        shown_or_kept = and_(shown_or_kept, or_(Projection.entity_type == "list", same_series))
     query = select(Projection.entity_type, Projection.entity_id, Projection.state["ref_id"].as_string(),
                    Projection.state["doc_number"].as_string(), KEY_NUMBER).where(
         Projection.company_id == company_id,
@@ -556,7 +573,8 @@ async def number_holder(session: AsyncSession, company_id, number: str, *,
 
 
 async def require_number_free(session: AsyncSession, company_id, number: object, *,
-                              exclude_entity_id: str | None = None, doc_type: str | None = None) -> str:
+                              exclude_entity_id: str | None = None, doc_type: str | None = None,
+                              contact: str | None = None) -> str:
     """Return ``number`` as a record stores it (strip_number) once no other
     Document or List holds it (number_holder); refuse it while one does, naming which kind holds
     it and the number as that record shows it. Every writer stores the returned number. The
@@ -567,7 +585,7 @@ async def require_number_free(session: AsyncSession, company_id, number: object,
     require_storable_number(number)
     await lock_company(session, company_id)
     holder = await number_holder(session, company_id, number, exclude_entity_id=exclude_entity_id,
-                                 doc_type=doc_type)
+                                 doc_type=doc_type, contact=contact)
     if holder is not None:
         raise HTTPException(status_code=409, detail=catalog_refusal(
             "documents.err_doc_number_taken" if holder.kind == "doc" else "documents.err_list_number_taken",

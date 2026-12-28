@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "መዝገብ አስገባ",
   "fixed_assets.import_hint": "ሌላ መዝገብ የያዛቸውን ንብረቶች እያንዳንዱን ከወጪውና እስከ ዛሬ ካለው የዋጋ ቅናሽ ጋር በመቁረጫ ቀን {cutover} ያስገቡ። የተወገዱ ንብረቶች እንደ ታሪክ ይቀመጣሉ። ዓምዶቹን ለማየት አብነቱን ያውርዱ።",
   "fixed_assets.import_rows_as_at": "ረድፎቹ በሽግግር ቀኑ {cutover} ይገባሉ።",
+  "fixed_assets.import_available_from_acquired": "በረድፎች {rows} ለአገልግሎት ዝግጁ የሆነበት ቀን የለም፣ ስለዚህ የተገኘበት ቀን ጥቅም ላይ ውሏል። ለአንድ ንብረት ትክክል ካልሆነ፣ ከገባ በኋላ ቀኑን ያርሙ።",
   "fixed_assets.earlier_imports": "ቀደም ያሉ ማስገቢያዎች",
   "fixed_assets.import_state.imported": "ገብቷል",
   "fixed_assets.import_state.undone": "ተቀልብሷል",

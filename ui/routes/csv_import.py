@@ -18,6 +18,7 @@ columns default to "Import as attribute"; the user can also pick "Skip".
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import csv
@@ -26,7 +27,7 @@ import json
 import logging
 import uuid
 from pathlib import Path
-from typing import Any, Collection
+from typing import Any, Callable, Collection
 
 from fasthtml.common import *
 from starlette.responses import StreamingResponse
@@ -34,9 +35,12 @@ import ui.api_client as api
 from celerp.services import import_stage
 from ui.components.icons import icon, import_icon
 from ui.i18n import get_lang, refusal_text, t
-from ui.components.table import empty_mark, searchable_select
+from ui.config import get_claims, get_token
+from ui.import_runs import current, report, runs, stopping
+from ui.components.table import display_unit, empty_mark, searchable_select
 
 from celerp.importers import tabular
+from celerp.middleware import body_limit
 from celerp.services.csv_export import CELERP_EXPORT_FIELD, csv_unquote_rows
 from celerp.output.doc_print import fmt_money
 from celerp.importers.tabular import (  # re-exported for the existing CSV importers
@@ -59,8 +63,12 @@ from celerp.importers.tabular import (  # re-exported for the existing CSV impor
     validate_column_mapping,
 )
 from ui.components.encode import call, js_value, safe_url
+from ui.security import table_sender
 
 logger = logging.getLogger(__name__)
+
+# The files every spreadsheet import reads (celerp.importers.tabular._lines).
+TABLE_ACCEPT = ".csv,.tsv,.txt,.xlsx,.xlsm"
 
 async def _company_id(token: str) -> str:
     return str((await api.get_company(token)).get("id") or "")
@@ -83,10 +91,32 @@ async def _staged_for(token: str, company_id: str, ref: str) -> str:
     return ref
 
 
-async def stash_import_csv(token: str, csv_text: str, draft: dict | None = None) -> str:
-    """Stage CSV text, and the draft state of its import, for the authenticated company; return its reference."""
+class StagedRef(str):
+    """The reference of a staged import, with what its file was read differently from how it is
+    written (keyed messages), so every step that shows the import can say so."""
+
+    notes: list[dict]
+
+
+async def stash_import_csv(token: str, csv_text: str, draft: dict | None = None, *, form: Any = None) -> StagedRef:
+    """Stage CSV text, and the draft state of its import, for the authenticated company; return its reference.
+    ``form`` is the submitted step the text was made from: the notes of its stage stay with the import."""
     company_id = await _company_id(token)
-    return await _staged_for(token, company_id, import_stage.write_stage(company_id, csv_text, draft))
+    before = import_stage.read_draft(company_id, str(form.get("csv_ref") or "")) if form is not None else None
+    if before is not None and before[1].get("notes"):
+        draft = {**(draft or {}), "notes": before[1]["notes"]}
+    ref = StagedRef(await _staged_for(token, company_id, import_stage.write_stage(company_id, csv_text, draft)))
+    ref.notes = list((draft or {}).get("notes") or [])
+    return ref
+
+
+def _notes_of(csv_ref: str) -> FT | str:
+    return read_notes(getattr(csv_ref, "notes", []))
+
+
+def read_notes(notes: list[dict]) -> FT | str:
+    """What the file was read differently from how it is written, for the person to check."""
+    return Div(*[P(refusal_text(n)) for n in notes], cls="flash flash--info import-read-notes") if notes else ""
 
 
 async def load_import_draft(token: str, ref: str) -> tuple[str, dict, int] | None:
@@ -127,20 +157,24 @@ async def stage_tabular_upload(
         if err:
             return [], "", err
     sheet, header_row = _source_choice(form)
+    encoding = str(form.get("encoding") or "") or None
     celerp_export = bool(form.get(CELERP_EXPORT_FIELD))
-    rows, header_row, err = read_tabular_source(
-        content, filename, sheet=sheet, header_row=header_row, known=known, celerp_export=celerp_export,
+    notes: list[dict] = []
+    rows, header_row, err = await asyncio.to_thread(
+        read_tabular_source, content, filename, sheet=sheet, header_row=header_row, known=known, celerp_export=celerp_export,
+        encoding=encoding, notes=notes,
     )
     try:
         if isinstance(err, UploadError) and err.asks:
             err.celerp_export = celerp_export
+            err.encoding = encoding
             err.source_ref = source_ref or await _stage_upload_source(token, content, filename)
             return [], "", err
         if err:
             return rows, "", err
         cols = list(rows[0].keys()) if rows else []
         source = {"filename": filename, "sheet": sheet, "header_row": header_row}
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), {"source": source})
+        csv_ref = await stash_import_csv(token, await asyncio.to_thread(_rows_to_csv, rows, cols), {"source": source, **({"notes": notes} if notes else {})})
     except OSError:
         logger.exception("Could not stage an uploaded import file")
         return [], "", t("import.err_stage_unavailable")
@@ -215,19 +249,35 @@ def import_result_errors(result: dict) -> list[str]:
     return [t("settings_import.records_failed", n=failed)] if failed else []
 
 
-async def discard_import_csv(token: str, form, result: dict) -> None:
-    """Remove the caller's own stage once its import finished cleanly.
+def discard_import_csv(form, result: dict) -> FT | str:
+    """Remove the stage of the import running here once its import finished cleanly, and return what its file
+    was read differently from how it is written, for the result page to say (``read``).
 
     ``result`` is the terminal import result. A result carrying errors (including
     an API or connection error, whose outcome on the server is unknown) or
     failed rows keeps the stage until it expires, so the user can go back and
     retry the same file.
     """
-    if import_result_errors(result):
-        return
     ref = str(form.get("csv_ref", "") or "")
-    if await load_import_csv(token, ref) is not None:
-        import_stage.delete_ref(ref)
+    run = current.get()
+    found = import_stage.read_draft(run.company_id, ref) if run else None
+    if found is None:
+        return ""
+    if not import_result_errors(result):
+        import_stage.discard_rows(ref)
+    return read_notes(found[1].get("notes") or [])
+
+
+def _row_numbers(value: Any) -> set[int]:
+    return {int(n) for n in str(value or "").split(",") if n.isdigit()}
+
+
+def reviewed_exclusions(form, before: Collection[int]) -> list[int]:
+    """The rows left out after a review was submitted: those ticked, those left out ``before``
+    that the review had no room to show, and every blocked row when that was the choice."""
+    ticked = {int(v) for v in form.getlist("exclude") if str(v).isdigit()}
+    unseen = {int(n) for n in before} - _row_numbers(form.get("shown_rows"))
+    return sorted(ticked | unseen | _row_numbers(form.get("exclude_blocked")))
 
 
 async def resolve_import_csv(token: str, form) -> str:
@@ -283,36 +333,53 @@ def import_back_link(home: str) -> Any:
     return A(t("btn.back"), href=safe_url(home), cls="btn btn--secondary")
 
 
-def import_page_header(title: str, home: str) -> FT:
-    """An upload page's header: Back to ``home`` and the template download at ``home/import/template``.
+def import_page_header(title: str, home: str, base: str | None = None) -> FT:
+    """An upload page's header: Back to ``home`` and the template download under ``base``, by default ``home/import``.
     The same before and after a failed upload."""
     from ui.components.shell import page_header
 
     return page_header(title,
                        import_back_link(home),
-                       A(t("btn.download_template"), href=safe_url(f"{home}/import/template"), cls="btn btn--secondary"))
+                       A(t("btn.download_template"), href=safe_url(f"{base or home + '/import'}/template"),
+                         cls="btn btn--secondary"))
 
 
-def import_upload_form(home: str, spec: CsvImportSpec, error: str | None = None) -> FT:
-    """The upload form of a mapped CSV import under ``home``, with ``error`` after a failed upload."""
+def import_upload_form(base: str, spec: CsvImportSpec, error: str | None = None, hint: str | None = None) -> FT:
+    """The upload form of a mapped CSV import whose steps are under ``base``, with ``error`` after a failed upload."""
     return upload_form(
         cols=spec.cols,
-        template_href=f"{home}/import/template",
-        preview_action=f"{home}/import/preview",
+        template_href=f"{base}/template",
+        preview_action=f"{base}/preview",
         has_mapping=True,
         error=error,
+        hint=hint,
     )
 
 
+async def running_import_note(request, base: str) -> FT | str:
+    """The way back to the imports the caller started under ``base`` that are still running."""
+    user = str(get_claims(request).get("sub") or "")
+    mine = [r for r in list(runs.values()) if r.shown and r.user == user and r.page["base"] == base]
+    try:
+        company_id = await _company_id(get_token(request)) if mine else ""
+    except api.APIError:
+        return ""  # the upload page itself does not depend on it
+    return Div(*(P(t("import.still_running"), " ", A(t("import.see_progress"), href=f"/import/progress/{r.ref}"))
+                 for r in mine if r.company_id == company_id), cls="flash flash--info") \
+        if any(r.company_id == company_id for r in mine) else ""
+
+
 async def import_upload_page(request, title_key: str, home: str, spec: CsvImportSpec, nav_active: str,
-                             *extra: Any, error: str | None = None) -> Any:
+                             *extra: Any, error: str | None = None, base: str | None = None,
+                             hint: str | None = None) -> Any:
     """Step 1 of a mapped CSV import under ``home``: its header, the upload form and any ``extra`` panels,
     the same after a failed upload, which shows ``error``."""
     from ui.components.shell import base_shell, page_title
 
     return await base_shell(
-        import_page_header(t(title_key), home),
-        import_upload_form(home, spec, error),
+        import_page_header(t(title_key), home, base),
+        await running_import_note(request, base or f"{home}/import"),
+        import_upload_form(base or f"{home}/import", spec, error, hint),
         *extra,
         title=page_title(title_key),
         nav_active=nav_active,
@@ -321,26 +388,31 @@ async def import_upload_page(request, title_key: str, home: str, spec: CsvImport
 
 
 def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImportSpec, nav_active: str,
-                              upsert_key: str, upload_extra: Any = None, col_labels: dict[str, str] | None = None,
-                              review_fields: Any = None) -> None:
+                              upsert_key: str | None = None, upload_extra: Any = None,
+                              label_keys: dict[str, str] | None = None, review_fields: Any = None,
+                              base: str | None = None, validate: Any = None, errors_file: str,
+                              aliases: dict[str, str] | None = None, upload_permission: str | None = None) -> None:
     """Serve steps 1 to 3 of a mapped CSV import under ``home``: ``/import/preview`` (upload, then map
-    columns), ``/import/mapped`` (apply the mapping, then validate) and ``/import/revalidate`` (on-screen
-    fixes). ``upload_extra()`` returns the panels shown beside the upload form; ``review_fields(token, rows,
-    form)`` returns the fields asked for on the review step."""
+    columns), ``/import/mapped`` (apply the mapping, then validate), ``/import/revalidate`` (on-screen
+    fixes) and ``/import/errors`` (the rows with a problem, downloaded as ``errors_file``). ``upload_extra()`` returns the panels shown beside the upload form; ``review_fields(token, rows,
+    form)`` returns the fields asked for on the review step. ``base`` replaces ``home/import`` as the address of
+    the steps, ``validate(col, value, row)`` the check of a cell against ``spec``, ``aliases`` further headings of its columns,
+    ``label_keys`` the translation key of each column's name, ``upload_permission`` the permission
+    checked before a file over the one body limit is read (celerp.middleware._TABLE_FILE)."""
     from starlette.requests import Request
     from starlette.responses import RedirectResponse
 
     import ui.config as config
     from ui.components import shell
 
-    base = f"{home}/import"
-
-    def validate(c, v, r):
-        return validate_cell(spec, c, v)
+    base = base or f"{home}/import"
+    if upload_permission:
+        table_sender(f"{base}/preview", upload_permission)
+    validate = validate or (lambda c, v, r: validate_cell(spec, c, v))
 
     async def upload_page(request, error: str) -> Any:
         extra = upload_extra() if upload_extra else ()
-        return await import_upload_page(request, title_key, home, spec, nav_active, *extra, error=error)
+        return await import_upload_page(request, title_key, home, spec, nav_active, *extra, error=error, base=base)
 
     async def step_page(request, body: Any) -> Any:
         return await shell.base_shell(shell.page_header(t(title_key)), body, title=shell.page_title(title_key),
@@ -350,14 +422,14 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
         return column_mapping_form(
             csv_cols=csv_cols, target_cols=spec.cols, csv_ref=csv_ref, sample_rows=rows,
             confirm_action=f"{base}/mapped", back_href=base, required_targets=spec.required,
-            col_labels=col_labels, **kw,
+            col_labels=translated_labels(label_keys or {}), aliases=aliases, **kw,
         )
 
     async def review(token: str, csv_ref: str, rows: list[dict], cols: list[str], form: Any) -> FT:
         return validation_result(
-            col_labels=col_labels, csv_ref=csv_ref, rows=rows, cols=cols, validate=validate,
+            col_labels=translated_labels(label_keys or {}), csv_ref=csv_ref, rows=rows, cols=cols, validate=validate,
             confirm_action=f"{base}/confirm", error_report_action=f"{base}/errors", back_href=base,
-            revalidate_action=f"{base}/revalidate", has_mapping=True, upsert_label=t(upsert_key),
+            revalidate_action=f"{base}/revalidate", has_mapping=True, upsert_label=t(upsert_key) if upsert_key else None,
             form_fields=await review_fields(token, rows, form) if review_fields else "",
         )
 
@@ -386,12 +458,12 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
         mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(spec.cols),
                                                  required_targets=spec.required)
         if mapping_errors:
-            csv_ref = await stash_import_csv(token, csv_text)
+            csv_ref = await stash_import_csv(token, csv_text, form=form)
             rows = list(csv.DictReader(io.StringIO(csv_text)))
             return await step_page(request, mapping_form(original_cols, csv_ref, rows, errors=mapping_errors,
                                                          form_values=dict(form)))
         remapped_csv, remapped_cols = apply_column_mapping(form, csv_text)
-        csv_ref = await stash_import_csv(token, remapped_csv)
+        csv_ref = await stash_import_csv(token, remapped_csv, form=form)
         rows = list(csv.DictReader(io.StringIO(remapped_csv)))
         cols = remapped_cols or (list(rows[0].keys()) if rows else spec.cols)
         return await step_page(request, await review(token, csv_ref, rows, cols, None))
@@ -405,12 +477,36 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
         form = await request.form()
         csv_data = await resolve_import_csv(token, form)
         if not csv_data:
-            return import_upload_form(home, spec, error=t("import.csv_expired"))
+            return import_upload_form(base, spec, error=t("import.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
         cols = list(rows[0].keys()) if rows else spec.cols
         rows = apply_fixes_to_rows(form, rows, cols)
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols))
+        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), form=form)
         return await review(token, csv_ref, rows, cols, form)
+
+    serve_import_errors(app, base, spec.cols, validate, errors_file,
+                        lambda request: upload_page(request, t("import.csv_expired")))
+
+
+def serve_import_errors(app, base: str, cols: list[str], validate: ValidateFn, filename: str,
+                        expired_page: Callable) -> None:
+    """Serve ``base/errors``: the rows with a problem, downloaded as ``filename``, or
+    ``expired_page(request)`` when the upload is gone."""
+    from starlette.requests import Request
+    from starlette.responses import RedirectResponse
+
+    import ui.config as config
+
+    @app.post(f"{base}/errors")
+    async def import_errors(request: Request):
+        token = config.get_token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        csv_data = await resolve_import_csv(token, await request.form())
+        if not csv_data:
+            return await expired_page(request)
+        rows = list(csv.DictReader(io.StringIO(csv_data)))
+        return error_report_response(rows, list(rows[0].keys()) if rows else cols, validate, filename)
 
 
 def _mapping_js_labels() -> dict[str, str]:
@@ -459,7 +555,7 @@ def column_mapping_form(
     col_labels: dict[str, str] | None = None,
     mutex_groups: list[list[str]] | None = None,
     skip_cols: frozenset[str] = SYSTEM_SKIP_COLS,
-    custom_fields: bool = True,
+    custom_fields: bool = False,
     aliases: dict[str, str] | None = None,
 ) -> FT:
     """Render a horizontal spreadsheet-style column mapping UI.
@@ -467,9 +563,9 @@ def column_mapping_form(
     Each CSV column stays as a visual column with a searchable mapping dropdown
     and 3-5 sample data rows below - matching the user's spreadsheet mental model.
     ``col_labels`` names core and category targets in the reader's language; ``skip_cols``
-    are the file's columns the importer manages itself, suggested as Skip. Without
-    ``custom_fields`` the records hold no custom fields, so a column no target matches
-    is suggested as Skip and custom is not offered. ``aliases`` are further header names
+    are the file's columns the importer manages itself, suggested as Skip. ``custom_fields``
+    is for records that hold custom fields: a column no target matches is suggested as one.
+    For any other record it is suggested as Skip and custom is not offered. ``aliases`` are further header names
     suggested as their target, such as the headers of the importer's own template.
     """
     attrs = category_attrs or []
@@ -586,6 +682,7 @@ def column_mapping_form(
             cls="import-hint",
         ),
         error_block,
+        _notes_of(csv_ref),
         warning,
         Form(
             Input(type="hidden", name="csv_ref", value=csv_ref),
@@ -961,7 +1058,12 @@ _DROPZONE_JS = """
     if(e.dataTransfer.files.length){fi.files=e.dataTransfer.files;_showFile(fi.files[0])}
   });
   fi.addEventListener('change',function(){if(fi.files.length) _showFile(fi.files[0])});
+  var big=document.getElementById('dropzone-too-big');
+  fi.form.addEventListener('submit',function(e){if(big.textContent) e.preventDefault()});
   function _showFile(f){
+    var mb=f.size/1048576;
+    big.textContent=mb>Number(dz.dataset.maxMb)?dz.dataset.tooBig.replace('{size}',(Math.ceil(mb*10)/10).toLocaleString(document.documentElement.lang||undefined)):'';
+    big.style.display=big.textContent?'':'none';
     var kb=(f.size/1024).toFixed(1);
     info.textContent=f.name+' ('+kb+' KB)';
     info.style.display='inline-flex';
@@ -990,17 +1092,26 @@ def _header_line_label(index: int, line: list[str]) -> str:
     return t("import.header_row_option", n=index + 1, cells=cells[:80] + ("..." if len(cells) > 80 else ""))
 
 
+def source_choices(encodings: dict[str, str], sheets: list[str], header_lines: list[list[str]]) -> list[FT]:
+    """A picker for each thing a file leaves open: its letters, its sheet, its header row."""
+    return [
+        *([_choice_picker("encoding", t("import.encoding_label"),
+                          [(name, f"{sample} ({name})") for name, sample in encodings.items()])] if encodings else []),
+        *([_choice_picker("sheet", t("import.sheet_label"), sheets)] if sheets else []),
+        *([_choice_picker("header_row", t("import.header_row_label"),
+                          [(str(i), _header_line_label(i, line)) for i, line in enumerate(header_lines)],
+                          )] if header_lines else []),
+    ]
+
+
 def _source_choice_form(error: UploadError, preview_action: str) -> FT:
-    """Choose the sheet or header row of the staged file, without uploading it again."""
+    """Choose the letters, sheet or header row of the staged file, without uploading it again."""
     return Form(
         Input(type="hidden", name="source_ref", value=error.source_ref),
         Input(type="hidden", name="sheet", value=error.sheet) if error.sheet else "",
+        Input(type="hidden", name="encoding", value=error.encoding) if error.encoding else "",
         Input(type="hidden", name=CELERP_EXPORT_FIELD, value="1") if error.celerp_export else "",
-        _choice_picker("sheet", t("import.sheet_label"), error.sheets) if error.sheets else "",
-        _choice_picker(
-            "header_row", t("import.header_row_label"),
-            [(str(i), _header_line_label(i, line)) for i, line in enumerate(error.header_lines)],
-        ) if error.header_lines else "",
+        *source_choices(error.encodings, error.sheets, error.header_lines),
         Button(t("btn.continue"), cls="btn btn--primary", type="submit"),
         method="post",
         action=safe_url(preview_action),
@@ -1017,19 +1128,23 @@ def upload_form(
     error: str | None = None,
     hint: str | None = None,
     has_mapping: bool = False,
+    max_rows: int = tabular.MAX_ROWS,
 ) -> FT:
+    mb = min(tabular.MAX_TABLE_BYTES, body_limit(preview_action)) // (1024 * 1024)
     return Div(
         _step_indicator(1, has_mapping=has_mapping),
         P(error, cls="flash flash--error") if error else "",
         _source_choice_form(error, preview_action) if isinstance(error, UploadError) and error.asks else "",
         P(hint, cls="form-hint", style="margin:0 0 8px") if hint else "",
         Form(
-            Input(type="file", id="csv_file", name="csv_file", accept=".csv,.xlsx",
+            Input(type="file", id="csv_file", name="csv_file", accept=TABLE_ACCEPT,
                   required=True, style="display:none"),
             Div(
                 Div(icon("file-text"), cls="import-dropzone-icon"),
                 Div(t("msg.drag_your_file_here_or_click_to_browse"), cls="import-dropzone-text"),
                 Div(t("msg.accepted_formats_import"), cls="import-dropzone-hint"),
+                Div(t("import.limit_hint", rows=f"{max_rows:,}", mb=mb, cols=tabular.MAX_CELLS // max_rows),
+                    cls="import-dropzone-hint"),
                 Span(id="dropzone-file-info", cls="import-dropzone-file", style="display:none"),
                 Div(
                     A(t("btn.download_template"), href=safe_url(template_href), cls="link",
@@ -1038,7 +1153,10 @@ def upload_form(
                 ),
                 id="import-dropzone",
                 cls="import-dropzone",
+                data_max_mb=str(mb),
+                data_too_big=t("import.err_file_size", mb=mb, size="{size}"),
             ),
+            P(id="dropzone-too-big", cls="flash flash--error", role="alert", style="display:none"),
             Label(Input(type="checkbox", name=CELERP_EXPORT_FIELD, value="1"), " " + t("import.celerp_export_label"),
                   title=t("import.celerp_export_hint"), cls="form-hint", style="display:block;margin-top:8px"),
             Button(t("btn.preview"), id="csv-preview-btn", cls="btn btn--primary btn--disabled", type="submit", disabled=True, title=t("import.upload_first_hint"), style="margin-top: 12px;"),
@@ -1062,14 +1180,19 @@ class UploadError(str):
     sheet: str | None
     source_ref: str
     celerp_export: bool
+    encodings: dict[str, str]
+    encoding: str | None
 
     def __new__(
         cls, message: str, sheets: list[str] | None = None, *,
         header_lines: list[list[str]] | None = None, filename: str = "", sheet: str | None = None,
+        encodings: dict[str, str] | None = None,
     ) -> "UploadError":
         obj = super().__new__(cls, message)
         obj.sheets = list(sheets or [])
         obj.header_lines = list(header_lines or [])
+        obj.encodings = dict(encodings or {})
+        obj.encoding = None
         obj.filename = filename
         obj.sheet = sheet
         obj.source_ref = ""
@@ -1078,7 +1201,7 @@ class UploadError(str):
 
     @property
     def asks(self) -> bool:
-        return bool(self.sheets or self.header_lines)
+        return bool(self.sheets or self.header_lines or self.encodings)
 
 
 async def _upload_content(form: Any) -> tuple[bytes, str, str | None]:
@@ -1095,9 +1218,9 @@ async def _upload_content(form: Any) -> tuple[bytes, str, str | None]:
 
 def read_tabular_source(
     content: bytes, filename: str, *, sheet: str | None = None, header_row: int | None = None, known: Any = (),
-    celerp_export: bool = False,
+    celerp_export: bool = False, encoding: str | None = None, notes: list[dict] | None = None,
 ) -> tuple[list[dict], int | None, str | None]:
-    """Return (rows, header row, error) for the bytes of a .csv or .xlsx file.
+    """Return (rows, header row, error) for the bytes of a CSV, text or workbook file.
 
     Both formats go through ``tabular.read_table_at_header``, so a workbook and
     the same data saved as CSV yield identical rows and choose their header row
@@ -1106,20 +1229,26 @@ def read_tabular_source(
     then carries what to choose from. Every message names the file, and only a
     CSV file is ever described as CSV.
 
-    Every cell reads exactly as written. Only a CSV file the user marks as a
+    Reading takes seconds for a large file, so an async caller runs this in a thread.
+
+    Every cell reads exactly as written, except what ``notes`` receives a message about. A text
+    whose letters could be read more than one way is read in ``encoding`` once chosen. Only a CSV file the user marks as a
     Celerp export (``celerp_export``) has the quote the export put before a
     formula character taken off, so the stored value comes back; a workbook is
     never a Celerp export.
     """
     try:
         fieldnames, rows, header_row = tabular.read_table_at_header(
-            content, filename, sheet=sheet, header_row=header_row, known=known,
+            content, filename, sheet=sheet, header_row=header_row, known=known, encoding=encoding, notes=notes,
         )
-    except UnicodeDecodeError:
-        return [], None, t("import.err_decode", file=filename)
     except csv.Error:
         return [], None, t("import.err_parse", file=filename)
     except tabular.TabularError as exc:
+        if exc.encodings:
+            return [], None, UploadError(t("import.err_choose_encoding", file=filename), encodings=exc.encodings,
+                                         filename=filename)
+        if exc.code == "encoding":
+            return [], None, str(exc)
         if exc.sheets:
             return [], None, UploadError(t("import.err_choose_sheet", file=filename), sheets=exc.sheets,
                                          filename=filename)
@@ -1134,19 +1263,19 @@ def read_tabular_source(
         return [], None, t("import.err_no_header", file=filename)
     if not rows:
         return [], None, t("import.err_empty", file=filename)
-    if celerp_export and Path(filename).suffix.lower() == ".csv":
+    if celerp_export and not tabular.is_workbook(filename):
         csv_unquote_rows(rows)
     return rows, header_row, None
 
 
 async def read_tabular_upload(form: Any, known: Any = ()) -> tuple[list[dict], str | None]:
-    """Return (rows, error) for an uploaded .csv or .xlsx file (``read_tabular_source``)."""
+    """Return (rows, error) for an uploaded CSV, text or workbook file (``read_tabular_source``)."""
     content, filename, err = await _upload_content(form)
     if err:
         return [], err
     sheet, header_row = _source_choice(form)
-    rows, _header_row, err = read_tabular_source(
-        content, filename, sheet=sheet, header_row=header_row, known=known,
+    rows, _header_row, err = await asyncio.to_thread(
+        read_tabular_source, content, filename, sheet=sheet, header_row=header_row, known=known,
         celerp_export=bool(form.get(CELERP_EXPORT_FIELD)),
     )
     return rows, err
@@ -1227,6 +1356,7 @@ def _fix_errors_panel(
     has_mapping: bool = False,
     *,
     col_labels: dict[str, str],
+    notes: Any = "",
 ) -> FT:
     """Inline-fix error panel: editable error cells + fill-all bars."""
     ok_count = len(rows) - len(error_row_indices)
@@ -1347,6 +1477,7 @@ def _fix_errors_panel(
         Style(_INLINE_FIX_CSS),
         _step_indicator(review_step, has_mapping=has_mapping),
         Div(
+            notes,
             P(
                 # The count is bolded inside the one translated sentence.
                 *_bold_count(t("import.cells_need_fixing_one" if total_errors == 1 else "import.cells_need_fixing_many",
@@ -1460,6 +1591,7 @@ def validation_result(
             back_href=back_href,
             has_mapping=has_mapping,
             col_labels=col_labels or {},
+            notes=_notes_of(csv_ref),
         )
 
     # Clean - confirm panel with preview table
@@ -1471,7 +1603,7 @@ def validation_result(
         back_href=back_href,
         has_mapping=has_mapping,
         upsert_control=_upsert_control(upsert_label) if upsert_label else "",
-        notes=notes,
+        notes=Div(_notes_of(csv_ref), notes),
         ready=ready,
         col_labels=col_labels or {},
         form_fields=form_fields,
@@ -1598,8 +1730,48 @@ def _review_counters(counts: dict) -> FT:
     ], cls="import-summary-cards")
 
 
-def _review_decisions(plan: dict) -> FT | str:
-    """A checkbox for each decision the plan is waiting on, checked when already made."""
+def reviewed_decisions(form, decisions: dict) -> dict:
+    """The row decisions a submitted review makes, over the draft's saved ``decisions``."""
+    return {
+        "exclude": reviewed_exclusions(form, decisions.get("exclude") or []),
+        "import_summary": form.getlist("import_summary"),
+        "separate_lots": form.getlist("separate_lots"),
+        "sell_by": question_answers(form, "unit"),
+        "zero_quantity": form.get("zero_quantity") == "1",
+    }
+
+
+# The most words of one column a review asks about, so its form stays inside the field limit of a
+# request. More than this is a column mapped to the wrong field; the rows are named instead.
+MAX_QUESTIONS = 100
+
+
+def question_answers(form, field: str) -> dict[str, str]:
+    """What the person chose for each word import_question asked about in ``field``."""
+    return dict(zip(form.getlist(f"{field}_written"), form.getlist(f"{field}_chosen")))
+
+
+def import_question(field: str, word: str, said: str, options: list[tuple[str, str]], value: str, **attrs: Any) -> FT:
+    """One question of the review: what the rows with ``word`` in ``field`` mean, blank included.
+    The form carries it as ``<field>_written`` and ``<field>_chosen``; nothing chosen is "--"."""
+    return Div(
+        Span(said), Input(type="hidden", name=f"{field}_written", value=word),
+        searchable_select(f"{field}_chosen", [("", "--"), *options], value=value, aria_label=said, **attrs),
+        cls="import-decision flex-row gap-sm",
+    )
+
+
+def _unit_decision(choice: dict, units: list[str], review_action: str) -> FT:
+    """The unit to sell by for every row that states none, or one the company has not set up."""
+    said = t("import.unit_unknown_decision", unit=choice["unit"], n=len(choice["rows"])) if choice["unit"] \
+        else t("import.unit_missing_decision", n=len(choice["rows"]))
+    return import_question("unit", choice["unit"], said, [(u, display_unit(u)) for u in units],
+                           choice.get("chosen") or "", hx_post=review_action, hx_trigger="change",
+                           hx_target="#import-preview", hx_swap="outerHTML")
+
+
+def _review_decisions(plan: dict, units: list[str], review_action: str) -> FT | str:
+    """The control for each decision the plan is waiting on, set when already made."""
     decisions = plan.get("decisions") or {}
     items = [
         Label(Input(type="checkbox", name="import_summary", value=str(row),
@@ -1614,7 +1786,12 @@ def _review_decisions(plan: dict) -> FT | str:
               " ", t("import.lots_decision", n=len(g["rows"]), sku=g["sku"], qty=f"{float(g['quantity']):g}"),
               cls="import-decision")
         for g in plan.get("duplicate_groups") or [] if not g.get("conflict")
-    ]
+    ] + [_unit_decision(choice, units, review_action) for choice in (plan.get("unit_choices") or [])[:MAX_QUESTIONS]]
+    if blank := plan.get("blank_quantity_rows"):
+        items.append(Label(
+            Input(type="checkbox", name="zero_quantity", value="1", checked=bool(decisions.get("zero_quantity")),
+                  onchange="htmx.trigger(this.form,'submit')"),
+            " ", t("import.zero_quantity_decision", n=len(blank)), cls="import-decision"))
     return Div(*items, cls="import-decisions") if items else ""
 
 
@@ -1646,14 +1823,17 @@ def plan_review_panel(
     extra: Any = "",
     money_cols: Collection[str] = (),
     currency: str | None = None,
+    units: Collection[str] = (),
 ) -> FT:
     """The review of an import, read entirely from the server's plan of its rows.
 
     Every blocker the plan reports is shown against its row and cell: a cell
-    can be corrected in place, a row excluded, and a total row or a SKU shared
-    by several rows settled by the decision offered for it. Any change saves
+    can be corrected in place, a row excluded, and a total row, a SKU shared
+    by several rows, a unit not stated or not among the company's ``units`` or a
+    blank quantity settled by the decision offered for it. Any change saves
     the draft at ``revision`` and checks it again; the import button appears
-    only when the plan has no blocker, and carries the plan's hash. An import
+    only when the plan has no blocker, and carries the plan's hash. While rows
+    are blocked, one button leaves all of them out and imports the others. An import
     that can update existing records names them in ``upsert_label``, which
     offers the choice; ``extra`` is what else the importer shows above the rows.
     Each of ``money_cols`` reads as an amount in ``currency``, right-aligned.
@@ -1667,10 +1847,12 @@ def plan_review_panel(
         *(c for c in cols if c in col_labels),
         *(str(e.get("field")) for e in errors if e.get("row") and str(e.get("field")) in cols),
     ]))
-    error_rows = [n for n in sorted(by_row) if n][:_REVIEW_ROW_LIMIT]
-    other_rows = [n for n in range(1, len(rows) + 1) if n not in by_row][:_REVIEW_CLEAN_ROWS]
+    blocked = [n for n in sorted(by_row) if n]
+    flagged = [*blocked, *sorted(excluded - by_row.keys())][:_REVIEW_ROW_LIMIT]
+    other_rows = [n for n in range(1, len(rows) + 1) if n not in by_row and n not in excluded][:_REVIEW_CLEAN_ROWS]
+    shown_rows = sorted({*flagged, *other_rows})
     body = []
-    for n in sorted({*error_rows, *other_rows}):
+    for n in shown_rows:
         row = rows[n - 1]
         bad = {str(e.get("field")): str(e.get("message") or "") for e in by_row.get(n, [])}
         cells = [
@@ -1694,6 +1876,7 @@ def plan_review_panel(
     file_errors = by_row.get(0, [])
     counts = plan.get("counts") or {}
     ready = int(counts.get("create", 0) or 0) + int(counts.get("update", 0) or 0)
+    without_problems = len(rows) - len(excluded.union(blocked))
     locations = list(plan.get("locations_to_create") or [])
     return Div(
         Style(_INLINE_FIX_CSS),
@@ -1702,6 +1885,7 @@ def plan_review_panel(
             P(notice, cls="flash flash--warning") if notice else "",
             _review_counters(counts),
             extra,
+            read_notes(plan.get("notes") or []),
             *[P(e.get("message", ""), cls="flash flash--error") for e in file_errors],
             P(t("import.review_fix_here"), cls="import-hint") if errors else "",
             P(t("import.locations_to_create", names=", ".join(locations)), cls="import-hint") if locations else "",
@@ -1712,10 +1896,11 @@ def plan_review_panel(
                 Input(type="hidden", name="csv_ref", value=csv_ref),
                 Input(type="hidden", name="revision", value=str(revision)),
                 Input(type="hidden", name="fixes_json", value=""),
+                Input(type="hidden", name="shown_rows", value=",".join(map(str, shown_rows))),
                 Input(type="hidden", name="preview_hash", value=str(plan.get("preview_hash") or ""))
                 if not errors else "",
                 _upsert_control(upsert_label, checked=upsert, review_action=review_action) if upsert_label else "",
-                _review_decisions(plan),
+                _review_decisions(plan, list(units), review_action),
                 Div(Table(
                     Thead(Tr(Th(t("import.col_row"), cls="cell--number"), Th(t("import.col_exclude")),
                              *[Th(column_label(c, col_labels), cls="cell--number" if c in money_cols else None)
@@ -1733,6 +1918,12 @@ def plan_review_panel(
                            hx_post=confirm_action, hx_target="#import-preview", hx_swap="outerHTML",
                            hx_disabled_elt="this", hx_indicator="#import-spinner")
                     if not errors else "",
+                    # One field for all the rows: a form takes at most 1,000 fields.
+                    Button(t("import.leave_out_and_import", ok=without_problems, bad=len(blocked)), type="button",
+                           name="exclude_blocked", value=",".join(map(str, blocked)), cls="btn btn--primary",
+                           hx_post=confirm_action, hx_target="#import-preview", hx_swap="outerHTML",
+                           hx_disabled_elt="this", hx_indicator="#import-spinner")
+                    if blocked and without_problems and not file_errors else "",
                     Span(Div(cls="spinner"), " ", t("import.importing"), id="import-spinner",
                          cls="htmx-indicator import-spinner-label"),
                     A(t("msg.download_error_report"), href="#", cls="btn btn--ghost btn--sm",
@@ -1820,14 +2011,32 @@ async def import_numbered(token: str, resource: str, records: list[dict], number
     record with exactly its number, or a new id when there is none, so a re-imported row updates
     the record it matched. A row whose number several records already share is reported as an
     error and not sent. A record's ``fund_choices`` ({"document": choice, "lines": {line number:
-    choice}}) go with the batch under the id it is sent with."""
+    choice}}) go with the batch under the id it is sent with.
+
+    A record that carries ``own_key`` is told apart by its contact too: it matches only a
+    record of its ``contact_name``. Where another contact's record has the number it is sent
+    under ``own_key``, the import key that names the contact, and a new one is named in the
+    result's ``beside``."""
     sendable: list[dict] = []
     errors: list[str] = []
+    beside: list[str] = []
     fund_choices: dict = {"records": {}, "lines": {}}
-    for rec in records:
+    for i, rec in enumerate(records):
+        report("checking", i, len(records))
+        if stopping():
+            break
         chosen = rec.pop("fund_choices", None) or {}
+        own_key = rec.pop("own_key", None)
         number = rec["data"][number_field]
         ids = await api.numbered_ids(token, resource, number, rec["data"].get("doc_type"))
+        if ids and own_key:
+            contact = rec["data"]["contact_name"]
+            own = await api.numbered_ids(token, resource, number, rec["data"].get("doc_type"), contact=contact)
+            if own != ids:
+                rec["idempotency_key"] = own_key
+            if not own:
+                beside.append(t("docs_import.number_of_another_contact", number=number, contact=contact))
+            ids = own
         if len(ids) > 1:
             errors.append(t("msg.import_number_shared", number=number, count=len(ids)))
             continue
@@ -1838,8 +2047,16 @@ async def import_numbered(token: str, resource: str, records: list[dict], number
         sendable.append(rec)
     result = (await api.batch_import(token, f"/{resource}/import/batch", sendable, upsert=upsert,
                                      fund_choices=fund_choices if any(fund_choices.values()) else None)
-              if sendable else {"created": 0, "skipped": 0})
-    return {**result, "errors": errors + list(result.get("errors") or [])}
+              if sendable or stopping() else {"created": 0, "skipped": 0})
+    return {**result, "errors": errors + list(result.get("errors") or []), "beside": beside}
+
+
+def import_notes(title_key: str, notes: list[str], cls: str = "flash--info") -> FT | str:
+    """What the review or the result says about the records of a file, under one heading that
+    counts them. A note on several records is shown once."""
+    notes = list(dict.fromkeys(notes))
+    return Div(Details(Summary(t(title_key, n=len(notes))), *(P(n) for n in notes), open=True),
+               cls=f"flash {cls} mt-sm") if notes else ""
 
 
 def import_result_panel(
@@ -1854,31 +2071,52 @@ def import_result_panel(
     has_mapping: bool = False,
     extra: Any = "",
     updated: int = 0,
+    left_out: Collection[int] = (),
+    uncertain: str = "",
+    read: Any = "",
 ) -> FT:
     """Shared import result panel with summary cards.
+
+    ``read`` is what the file was read differently from how it is written, rows left out
+    included (discard_import_csv).
+
+    ``left_out`` are the file's row numbers the review left out of the import: counted
+    on a card and named, so they are corrected and imported later.
+
+    ``uncertain`` is the one of ``errors`` that says the outcome of some records is unknown
+    (api.import_uncertain): it is shown above the counts, and a count of 0 is left out, since
+    it is not known to be 0.
 
     ``extra`` is an optional FT element inserted after the summary cards
     (e.g. schema-merge info for inventory).
     ``updated`` shows a blue "Updated" card when > 0 (upsert mode).
     """
-    cards = [
-        Div(
+    errors = [e for e in errors if not uncertain or e != uncertain]
+    cards = []
+    if created or not uncertain:
+        cards.append(Div(
             Div(str(created), cls="import-card-value"),
             Div(t("msg.created"), cls="import-card-label"),
             cls="import-card import-card--success",
-        ),
-    ]
+        ))
     if updated > 0:
         cards.append(Div(
             Div(str(updated), cls="import-card-value"),
             Div(t("msg.updated"), cls="import-card-label"),
             cls="import-card import-card--info",
         ))
-    cards.append(Div(
-        Div(str(skipped), cls="import-card-value"),
-        Div(t("msg.skipped"), cls="import-card-label"),
-        cls="import-card import-card--warning",
-    ))
+    if skipped or not uncertain:
+        cards.append(Div(
+            Div(str(skipped), cls="import-card-value"),
+            Div(t("msg.skipped"), cls="import-card-label"),
+            cls="import-card import-card--warning",
+        ))
+    if left_out:
+        cards.append(Div(
+            Div(str(len(left_out)), cls="import-card-value"),
+            Div(t("import.count_excluded"), cls="import-card-label"),
+            cls="import-card import-card--warning", data_count="excluded",
+        ))
     if errors:
         cards.append(Div(
             Div(str(len(errors)), cls="import-card-value"),
@@ -1891,14 +2129,19 @@ def import_result_panel(
     if details:
         error_block = Details(
             Summary(t("import.error_details", n=len(details))),
-            *(P(refusal_text(e)) for e in details[:10]),
+            *(P(refusal_text(e)) for e in details),
             cls="mt-sm",
         )
 
     label_title = entity_label.title()
     return Div(
         _step_indicator(1, has_mapping=has_mapping, all_done=True),
+        P(uncertain, cls="flash flash--warning") if uncertain else "",
         Div(*cards, cls="import-summary-cards"),
+        P(t("import.left_out_one" if len(left_out) == 1 else "import.left_out_many",
+            n=len(left_out), rows=", ".join(map(str, sorted(left_out)))),
+          cls="flash flash--warning") if left_out else "",
+        read,
         extra,
         error_block,
         Div(

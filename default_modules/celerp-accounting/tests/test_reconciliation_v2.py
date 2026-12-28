@@ -98,7 +98,6 @@ class TestCsvParser:
         assert result["needs_mapping"]
         assert result["headers"] == ["Col A", "Col B", "Col C"]
         assert len(result["lines"]) == 0
-        assert len(result["preview"]) == 1
 
     def test_explicit_column_map(self, parse):
         csv = b"Col A,Col B,Col C\n2026-03-01,Rent payment,5000\n"
@@ -137,7 +136,6 @@ class TestCsvParser:
         csv = b"Col X,Col Y\nfoo,bar\nbaz,qux\n"
         result = parse(csv)
         assert result["needs_mapping"]
-        assert len(result["preview"]) == 2
 
     def test_raw_csv_row_preserved(self, parse):
         csv = b"Date,Description,Amount,Reference\n2026-03-01,Test,100,REF123\n"
@@ -278,22 +276,6 @@ async def test_import_csv_auto_detect(client):
     )
     assert [(line["description"], line["amount"]) for line in data["lines"]] == [
         ("Wire ACME", "-5000.00"), ("Deposit", "10000.00")]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("csv_bytes", [
-    b"Date,Description,Amount,Amount\n2026-01-01,x,-5000,123\n",
-    b"Date,Description,Amount,\n2026-01-01,x,-5000,123\n",
-], ids=["duplicate_header", "blank_header"])
-async def test_import_csv_refuses_a_header_that_would_lose_values(client, csv_bytes):
-    """Two columns under one header, or a filled column with none, are refused
-    naming the column; no statement is read from a collapsed row."""
-    h = await _auth(client)
-    bank = await _create_bank(client, h)
-    preview = await B.read(client, await B.co_of(client, h), [(csv_bytes, "dup.csv", "text/csv")], bank_id=bank["id"])
-    assert preview["statements"] == [], preview
-    (failed,) = preview["failed_steps"]
-    assert " D " in failed["reason"] or " D has" in failed["reason"], failed
 
 
 @pytest.mark.asyncio

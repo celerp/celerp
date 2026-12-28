@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "Verzeichnis importieren",
   "fixed_assets.import_hint": "Übernehmen Sie die Anlagen eines anderen Verzeichnisses, jeweils mit Anschaffungskosten und bisheriger Abschreibung zum Stichtag {cutover}. Abgegangene Anlagen bleiben als Historie erhalten. Laden Sie die Vorlage herunter, um die Spalten zu sehen.",
   "fixed_assets.import_rows_as_at": "Die Zeilen werden zum Stichtag {cutover} importiert.",
+  "fixed_assets.import_available_from_acquired": "In den Zeilen {rows} fehlt das Datum der Betriebsbereitschaft, daher gilt das Anschaffungsdatum. Stimmt es bei einer Anlage nicht, korrigieren Sie ihr Datum nach dem Import.",
   "fixed_assets.earlier_imports": "Frühere Importe",
   "fixed_assets.import_state.imported": "Importiert",
   "fixed_assets.import_state.undone": "Rückgängig gemacht",

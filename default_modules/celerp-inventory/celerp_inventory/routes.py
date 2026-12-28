@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -16,14 +17,16 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.db import get_session
+from celerp.agent_markers import agent_excluded
+from celerp.db import among, get_session
 from celerp.events.engine import HeldLotCarve, emit_event, find_event_by_idempotency
 from celerp.events.schemas import reject_comma_sku
 from celerp.importers.tabular import HEADER_SEARCH_LINES, MAX_CELLS, MAX_ROWS
@@ -58,6 +61,8 @@ from .services import (
     commit_import_batch,
     company_category_keys,
     import_items,
+    import_progress,
+    import_stops,
     lot_fields,
     import_preview_hash,
     amounts_to_write,
@@ -73,7 +78,7 @@ from .services import (
 from celerp.accounting_roles import (
     INCOME_ACCOUNT_FIELD, LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, RECOGNIZE_FIELD, Refused, catalog_refusal, refusal)
 from celerp.services.journal_accounts import require_income_account
-from celerp.services.company_lock import lock_company, lock_projections
+from celerp.services.company_lock import end_before_waiting, lock_company, lock_projections
 from celerp.services.item_erasure import depended_on, erase_items, holding_files, referrers, release_from_imports
 from celerp.services.lot_origin import (
     DELETED, RECORDED, RETIRED, book_resulting_value, booked_value, ever_became_stock, in_stock, is_authoring_event, is_draft, is_stock_type,
@@ -1941,10 +1946,14 @@ async def _write_import(session, company_id, user_id, role: str, settings: dict,
 
 class ImportDecisions(BaseModel):
     """The user's row decisions: 1-based rows to leave out, rows that read as a
-    total to import as items anyway, and SKUs whose rows are separate lots."""
+    total to import as items anyway, SKUs whose rows are separate lots, the unit for
+    each unit the rows leave blank ("") or the company has not set up, and whether new
+    items with a blank quantity start at zero."""
     exclude: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
     import_summary: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
     separate_lots: list[str] = Field(default_factory=list, max_length=MAX_ROWS)
+    sell_by: dict[str, str] = Field(default_factory=dict, max_length=MAX_ROWS)
+    zero_quantity: bool = False
 
 
 class InventoryImportRows(BaseModel):
@@ -1982,8 +1991,32 @@ class InventoryImportRowsPreview(BaseModel):
     summary_rows: list[int]
     duplicate_groups: list[dict]
     cost_changes: list[dict]
+    unit_choices: list[dict]
+    blank_quantity_rows: list[int]
+    notes: list[dict]
     decisions: dict
     preview_hash: str
+
+
+def _rows_body(model: type[BaseModel]):
+    """The request body of an item rows import as *model*, read only after the route's permission
+    checks: it may pass the one body limit (celerp.middleware.body_limit), and FastAPI reads a
+    body parameter before any dependency runs."""
+    async def read(request: Request, session: AsyncSession = Depends(get_session)):
+        await end_before_waiting(session, "the rows of an import are read")
+        try:
+            return model.model_validate_json(await request.body())
+        except ValidationError as exc:
+            raise RequestValidationError(
+                [{**e, "loc": ("body", *e["loc"])} for e in exc.errors(include_url=False)]) from None
+    return Depends(read)
+
+
+def _rows_body_doc(model: type[BaseModel]) -> dict:
+    """The OpenAPI request body of a route that reads *model* with _rows_body."""
+    schema = model.model_json_schema()
+    schema["properties"]["decisions"] = schema.pop("$defs")["ImportDecisions"]
+    return {"requestBody": {"required": True, "content": {"application/json": {"schema": schema}}}}
 
 
 async def _rows_plan(session, company_id, role: str, settings: dict, body) -> ImportPlan:
@@ -1996,11 +2029,11 @@ async def _rows_plan(session, company_id, role: str, settings: dict, body) -> Im
 @router.post(
     "/import/rows/preview", response_model=InventoryImportRowsPreview,
     dependencies=[require_permission("import_export_data")],
-    openapi_extra={"x-celerp-agent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-confirm": False, "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
+    openapi_extra={**_rows_body_doc(InventoryImportRowsPreviewRequest), "x-celerp-agent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-confirm": False, "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
     summary="Check mapped item import rows before anything is saved, showing which are new, which update items and which have errors.",
 )
 async def import_rows_preview(
-    body: InventoryImportRowsPreviewRequest,
+    body: InventoryImportRowsPreviewRequest = _rows_body(InventoryImportRowsPreviewRequest),
     company_id=Depends(get_current_company_id),
     role: str = Depends(get_current_role),
     settings: dict = Depends(get_current_company_settings),
@@ -2016,19 +2049,44 @@ async def import_rows_preview(
         errors=plan.errors,
         locations_to_create=plan.locations_to_create,
         counts=plan.counts, summary_rows=plan.summary_rows, duplicate_groups=plan.duplicate_groups,
-        cost_changes=plan.cost_changes, decisions=plan.decisions,
+        cost_changes=plan.cost_changes, unit_choices=plan.unit_choices,
+        blank_quantity_rows=plan.blank_quantity_rows, notes=plan.notes, decisions=plan.decisions,
         preview_hash=_rows_preview_hash(body.rows, body.upsert, plan),
     )
+
+
+@router.get(
+    "/import/rows/progress", dependencies=[require_permission("import_export_data")],
+    openapi_extra=agent_excluded("internal"),
+    summary="Show how far a running item import is; its rows are saved together at its end.",
+)
+async def import_rows_progress(idempotency_key: str, company_id=Depends(get_current_company_id)) -> dict[str, str | int]:
+    """Empty while the rows are being checked and once the import has ended."""
+    at = import_progress.get((str(company_id), idempotency_key))
+    return dict(zip(("phase", "done", "total"), at)) if at else {}
+
+
+@router.post(
+    "/import/rows/stop", openapi_extra=agent_excluded("internal"),
+    dependencies=[require_permission("import_export_data"), require_permission("edit_inventory")],
+    summary="Stop a running item import before its rows are saved.",
+)
+async def stop_import_rows(idempotency_key: str, company_id=Depends(get_current_company_id)) -> dict[str, bool]:
+    """False while the rows are being checked and once the import has ended."""
+    key = (str(company_id), idempotency_key)
+    if key in import_progress:
+        import_stops.add(key)
+    return {"stopping": key in import_stops}
 
 
 @router.post(
     "/import/rows", response_model=BatchImportResult,
     dependencies=[require_permission("import_export_data"), require_permission("edit_inventory")],
-    openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
+    openapi_extra={**_rows_body_doc(InventoryImportRows), "x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
     summary="Import mapped item rows that were already checked.",
 )
 async def import_rows(
-    body: InventoryImportRows,
+    body: InventoryImportRows = _rows_body(InventoryImportRows),
     company_id=Depends(get_current_company_id),
     role: str = Depends(get_current_role),
     settings: dict = Depends(get_current_company_settings),
@@ -2085,6 +2143,9 @@ class InventoryImportPreview(BaseModel):
     locations_to_create: list[str] = Field(default_factory=list)
     counts: dict[str, int] = Field(default_factory=dict)
     decisions: dict = Field(default_factory=dict)
+    unit_choices: list[dict] = Field(default_factory=list)
+    blank_quantity_rows: list[int] = Field(default_factory=list)
+    notes: list[dict] = Field(default_factory=list)
     preview_hash: str
 
 
@@ -2138,8 +2199,8 @@ async def _build_item_preview(
     price_lists, _default_list, _currency = await get_price_config(session, company_id)
     spec = build_item_import_spec(price_lists)
     try:
-        cols, rows, header_row = read_table_at_header(
-            data, filename, sheet=sheet, header_row=header_row, known=known_headers(spec.cols),
+        cols, rows, header_row = await asyncio.to_thread(
+            read_table_at_header, data, filename, sheet=sheet, header_row=header_row, known=known_headers(spec.cols),
         )
     except TabularError as exc:
         detail: dict = {"code": "unreadable_file", **exc.detail}
@@ -2196,6 +2257,8 @@ async def _build_item_preview(
             sample=mapped_rows[:5], errors=errors,
             locations_to_create=plan.locations_to_create if plan else [],
             counts=plan.counts if plan else {}, decisions=plan.decisions if plan else {},
+            unit_choices=plan.unit_choices if plan else [],
+            blank_quantity_rows=plan.blank_quantity_rows if plan else [], notes=plan.notes if plan else [],
             preview_hash=preview_hash,
         ),
         "errors": errors,
@@ -5472,7 +5535,7 @@ async def undo_import_batch(
     for eid, event_type, key, meta, data in (await session.execute(
         select(LedgerEntry.entity_id, LedgerEntry.event_type, LedgerEntry.idempotency_key, LedgerEntry.metadata_,
                LedgerEntry.data)
-        .where(LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(entity_ids)))).all():
+        .where(LedgerEntry.company_id == company_id, among(LedgerEntry.entity_id, entity_ids)))).all():
         if key in created_by_import:
             if event_type == "item.file.attached":
                 own_files.setdefault(eid, {})[(data or {}).get("file_id")] = (data or {}).get("mime", "")

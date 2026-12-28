@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "Importar registo",
   "fixed_assets.import_hint": "Traga os ativos de outro registo, cada um com o custo e a depreciação acumulada à data de transição {cutover}. Os ativos alienados ficam como histórico. Descarregue o modelo para ver as colunas.",
   "fixed_assets.import_rows_as_at": "As linhas são importadas na data de corte, {cutover}.",
+  "fixed_assets.import_available_from_acquired": "As linhas {rows} não têm data de disponível para uso, por isso é usada a data de aquisição. Se estiver errada para um ativo, corrija a data depois da importação.",
   "fixed_assets.earlier_imports": "Importações anteriores",
   "fixed_assets.import_state.imported": "Importado",
   "fixed_assets.import_state.undone": "Anulado",
