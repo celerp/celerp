@@ -154,7 +154,8 @@ def _headers() -> dict[str, str]:
 
 
 def _with_ids(field: str, ids: list[str]) -> str:
-    """The Xero filter for the records of ``ids``."""
+    """The Xero filter for the records of ``ids``. The relay passes ``where`` on and refuses
+    Xero's own ``IDs`` parameter."""
     return " OR ".join(f'{field}==guid("{key}")' for key in ids)
 
 
@@ -256,8 +257,8 @@ class XeroConnector(ConnectorBase):
 
         try:
             # Every item comes in one answer: with one to read again, that answer is all of them.
-            ids, since = _upsert.to_retry(attention, since)
-            items = await self._paginate(ctx, "/Items", "Items", since=None if ids else since, paginated=False)
+            held, since = _upsert.to_retry(attention, since)
+            items = await self._paginate(ctx, "/Items", "Items", since=None if held else since, paginated=False)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"Xero API error: {exc}"]
             return result
@@ -328,13 +329,14 @@ class XeroConnector(ConnectorBase):
         errors: list[str] = []
         pending: dict[str, dict] = {}
         processed: set[str] = set()
+        unread: list[_upsert.UnreadRecord] = []
 
         try:
-            ids, since = _upsert.to_retry(attention, since)
+            held, since = _upsert.to_retry(attention, since)
             invoices = await _upsert.with_retries(
-                await self._paginate(ctx, "/Invoices", "Invoices", since=since, where=_from_date(orders_from)),
-                ids, "InvoiceID",
-                lambda chunk: self._paginate(ctx, "/Invoices", "Invoices", where=_with_ids("InvoiceID", chunk)))
+                self, await self._paginate(ctx, "/Invoices", "Invoices", since=since, where=_from_date(orders_from)),
+                held, "InvoiceID",
+                lambda chunk: self._paginate(ctx, "/Invoices", "Invoices", where=_with_ids("InvoiceID", chunk)), unread)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"Xero API error: {exc}"]
             return result
@@ -346,7 +348,6 @@ class XeroConnector(ConnectorBase):
             for state in await queued_payloads(str(ctx.company_id), self.name, "invoice")
             if state.get("tenant_id") == ctx.store_handle
         }
-        unread: list[_upsert.UnreadRecord] = []
         for invoice_id, label, inv in _upsert.read_records(
                 self, "Invoice", invoices, id_field="InvoiceID", name_field="InvoiceNumber", unread=unread):
             if inv.get("Type") != "ACCREC" or inv.get("InvoiceNumber") in unresolved:
@@ -406,17 +407,17 @@ class XeroConnector(ConnectorBase):
         result = SyncResult(entity=SyncEntity.CONTACTS)
         errors: list[str] = []
         pending: dict[str, dict] = {}
+        unread: list[_upsert.UnreadRecord] = []
 
         try:
-            ids, since = _upsert.to_retry(attention, since)
+            held, since = _upsert.to_retry(attention, since)
             contacts = await _upsert.with_retries(
-                await self._paginate(ctx, "/Contacts", "Contacts", since=since), ids, "ContactID",
-                lambda chunk: self._paginate(ctx, "/Contacts", "Contacts", where=_with_ids("ContactID", chunk)))
+                self, await self._paginate(ctx, "/Contacts", "Contacts", since=since), held, "ContactID",
+                lambda chunk: self._paginate(ctx, "/Contacts", "Contacts", where=_with_ids("ContactID", chunk)), unread)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"Xero API error: {exc}"]
             return result
 
-        unread: list[_upsert.UnreadRecord] = []
         for contact_id, label, contact in _upsert.read_records(
                 self, "Contact", contacts, id_field="ContactID", name_field="Name", unread=unread):
             try:

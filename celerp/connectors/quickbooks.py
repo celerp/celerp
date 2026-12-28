@@ -254,17 +254,17 @@ class QuickBooksConnector(ConnectorBase):
         errors: list[str] = []
         pending: dict[str, dict] = {}
         processed: set[str] = set()
+        unread: list[_upsert.UnreadRecord] = []
 
         try:
-            ids, since = _upsert.to_retry(attention, since)
+            held, since = _upsert.to_retry(attention, since)
             sql = f"SELECT * FROM Item{_where('Active = true', _since(since))}"
             items = await _upsert.with_retries(
-                await _query(ctx, sql), ids, "Id", partial(_by_ids, ctx, "Item"))
+                self, await _query(ctx, sql), held, "Id", partial(_by_ids, ctx, "Item"), unread)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"QuickBooks API error: {exc}"]
             return result
 
-        unread: list[_upsert.UnreadRecord] = []
         for item_id, label, (sku, qb_item) in _upsert.read_records(
                 self, "Item", items, id_field="Id", name_field="Name", unread=unread,
                 parse=_qb_item):
@@ -360,17 +360,17 @@ class QuickBooksConnector(ConnectorBase):
         errors: list[str] = []
         pending: dict[str, dict] = {}
         processed: set[str] = set()
+        unread: list[_upsert.UnreadRecord] = []
 
         try:
-            ids, since = _upsert.to_retry(attention, since)
+            held, since = _upsert.to_retry(attention, since)
             sql = f"SELECT * FROM Invoice{_where(_since(since), _from_date(orders_from))}"
             invoices = await _upsert.with_retries(
-                await _query(ctx, sql), ids, "Id", partial(_by_ids, ctx, "Invoice"))
+                self, await _query(ctx, sql), held, "Id", partial(_by_ids, ctx, "Invoice"), unread)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"QuickBooks API error: {exc}"]
             return result
 
-        unread: list[_upsert.UnreadRecord] = []
         for invoice_id, label, inv in _upsert.read_records(
                 self, "Invoice", invoices, id_field="Id", name_field="DocNumber", unread=unread):
             processed.add(invoice_id)
@@ -403,17 +403,17 @@ class QuickBooksConnector(ConnectorBase):
         result = SyncResult(entity=SyncEntity.CONTACTS)
         errors: list[str] = []
         pending: dict[str, dict] = {}
+        unread: list[_upsert.UnreadRecord] = []
 
         try:
-            ids, since = _upsert.to_retry(attention, since)
+            held, since = _upsert.to_retry(attention, since)
             sql = f"SELECT * FROM Customer{_where('Active = true', _since(since))}"
             customers = await _upsert.with_retries(
-                await _query(ctx, sql), ids, "Id", partial(_by_ids, ctx, "Customer"))
+                self, await _query(ctx, sql), held, "Id", partial(_by_ids, ctx, "Customer"), unread)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"QuickBooks API error: {exc}"]
             return result
 
-        unread: list[_upsert.UnreadRecord] = []
         for contact_id, label, customer in _upsert.read_records(
                 self, "Customer", customers, id_field="Id", name_field="DisplayName", unread=unread):
             try:

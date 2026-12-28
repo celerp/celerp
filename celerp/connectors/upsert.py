@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from celerp.connectors.http import is_request_refused
 from celerp.modules.boundary import needs_modules
 
 log = logging.getLogger(__name__)
@@ -72,23 +73,45 @@ def hold_unwritten(exc: Exception, connector, *, key: str, label: str, pending: 
     pending[key] = UnreadRecord(key, label, connector.display_name, refusal_detail(exc) if says else None).entry
 
 
-def to_retry(attention: list[dict] | None, since):
-    """The remote ids of the listed records that did not come in, to be read again by id
+def to_retry(attention: list[dict] | None, since) -> tuple[list[dict], Any]:
+    """The entries of the listed records that did not come in, to be read again by id
     (with_retries), and when this run reads from: the start, which reads them all, when one
     of them has no id to be read by."""
-    held = [str(entry["id"]) for entry in attention or [] if entry.get("kind") == UNWRITTEN]
-    if since is None or any(key.startswith(_NO_ID) for key in held):
+    held = [entry for entry in attention or [] if entry.get("kind") == UNWRITTEN]
+    if since is None or any(str(entry["id"]).startswith(_NO_ID) for entry in held):
         return [], None
-    return list(dict.fromkeys(key.partition(":")[0] for key in held)), since
+    return held, since
 
 
-async def with_retries(rows: list, ids: Sequence[str], id_field: str, read: Callable[[list[str]], Any]) -> list:
-    """``rows`` and the records of ``ids`` they do not hold, as ``read`` answers them by id. One
-    the platform no longer has is not answered, and so leaves the list."""
-    held = {_text(row.get(id_field)) for row in rows if isinstance(row, dict)}
-    missing = [key for key in ids if key not in held]
-    for start in range(0, len(missing), _RETRY_CHUNK):
-        rows = rows + await read(missing[start:start + _RETRY_CHUNK])
+def reread_refused(connector) -> dict:
+    """Why a listed record waits when the platform did not accept being asked for it by id."""
+    from celerp.accounting_roles import catalog_refusal
+
+    return catalog_refusal("connectors.attention_reread_refused", service=connector.display_name)
+
+
+async def with_retries(connector, rows: list, held: Sequence[dict], id_field: str,
+                       read: Callable[[list[str]], Any], unread: list[UnreadRecord]) -> list:
+    """``rows`` and the records of the ``held`` entries they do not hold, as ``read`` answers
+    them by id. One the platform no longer has is not answered, and so leaves the list; those of
+    a request it does not accept are kept on ``unread``, and the rest of the run goes on."""
+    came = {_text(row.get(id_field)) for row in rows if isinstance(row, dict)}
+    missing: dict[str, list[dict]] = {}
+    for entry in held:
+        key = str(entry["id"]).partition(":")[0]
+        if key not in came:
+            missing.setdefault(key, []).append(entry)
+    keys = list(missing)
+    for start in range(0, len(keys), _RETRY_CHUNK):
+        chunk = keys[start:start + _RETRY_CHUNK]
+        try:
+            rows = rows + await read(chunk)
+        except Exception as exc:
+            if not is_request_refused(exc):
+                raise
+            log.warning("%s: %d listed records could not be read by id: %r", connector.name, len(chunk), exc)
+            unread += [UnreadRecord(str(entry["id"]), entry["label"], connector.display_name, reread_refused(connector))
+                       for key in chunk for entry in missing[key]]
     return rows
 
 

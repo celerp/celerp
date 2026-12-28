@@ -308,6 +308,126 @@ async def test_a_database_failure_fails_the_run_and_keeps_the_record_listed(monk
     assert not fresh.ok and fresh.attention == []
 
 
+def _answered(status: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("GET", "https://example.com")
+    return httpx.HTTPStatusError(f"HTTP {status}", request=request, response=httpx.Response(status, request=request))
+
+
+_BY_ID = [key for key in _WRITERS if key != ("xero", "sync_products")] + [
+    ("shopify", "sync_products"), ("woocommerce", "sync_products"), ("woocommerce", "sync_orders")]
+
+
+def _by_id_fails(monkeypatch, name: str, entity: str, failure: Exception):
+    """The connector and its context: a read since a moment finds one record that comes in, and
+    the read by id of record 99 meets ``failure``."""
+    if entity == "sync_products" and name != "quickbooks":
+        monkeypatch.setattr(WooCommerceConnector, "_reconcile_missing_product_links", AsyncMock(return_value=0))
+        monkeypatch.setattr(items, "upsert_external_product", AsyncMock(return_value=("created", None)))
+    if name == "woocommerce":
+        monkeypatch.setattr("celerp.connectors.upsert.upsert_order_from_woocommerce", AsyncMock(return_value="created"))
+        monkeypatch.setattr("celerp.connectors.upsert.woocommerce_reconciliation_signature", lambda order: "s")
+        row = _woo_product(7) if entity == "sync_products" else {"id": 7, "number": "7"}
+
+        async def paginate(self, ctx, path, params=None):
+            if "include" in (params or {}):
+                raise failure
+            return [row]
+        monkeypatch.setattr(WooCommerceConnector, "_paginate", paginate)
+        return WooCommerceConnector(), _woo_ctx()
+    if (name, entity) in _WRITERS:
+        connector, ctx, _, _ = _platform(monkeypatch, name, entity)
+        monkeypatch.setattr(f"celerp.connectors.upsert.{_WRITERS[name, entity]}", AsyncMock(return_value="created"))
+    else:
+        connector, ctx = ShopifyConnector(), _shopify_ctx()
+    if name == "shopify":
+        rows = {"orders": GQL_ORDERS[1], "customers": GQL_CUSTOMERS[1], "products": GQL_PRODUCTS_PAGE_2[0]}
+
+        async def read_all(self, ctx, conn, search):
+            if "id:99" in search:
+                raise failure
+            return [copy.deepcopy(rows[conn.root])]
+        monkeypatch.setattr(ShopifyConnector, "_read_all", read_all)
+        monkeypatch.setitem(GQL_PRODUCTS_PAGE_2[0]["variants"]["nodes"][0], "sku", "GC")
+    elif name == "quickbooks":
+        async def query(ctx, sql):
+            if "'99'" in sql:
+                raise failure
+            return [_ROWS[name][entity][-1]]
+        monkeypatch.setattr("celerp.connectors.quickbooks._query", query)
+    else:
+        async def xero(self, ctx, path, key, since=None, paginated=True, where=None):
+            if "guid" in (where or ""):
+                raise failure
+            return [_ROWS[name][entity][-1]]
+        monkeypatch.setattr(XeroConnector, "_paginate", xero)
+    return connector, ctx
+
+
+_LISTED = [{"id": "99", "label": "The old one", "kind": "unwritten", "reason": "The date is locked"}]
+
+
+@pytest.mark.parametrize("name,entity", _BY_ID)
+async def test_a_refused_read_by_id_keeps_the_record_listed_and_the_others_come_in(monkeypatch, name, entity):
+    connector, ctx = _by_id_fails(monkeypatch, name, entity, _answered(400))
+    result = await getattr(connector, entity)(ctx, since=SINCE, attention=_LISTED)
+    assert (result.ok, result.created) == (True, 1)
+    [entry] = result.attention
+    assert (entry["id"], entry["label"], entry["kind"]) == ("99", "The old one", "unwritten")
+    assert entry["reason"]["message_key"] == "connectors.attention_reread_refused"
+
+
+@pytest.mark.parametrize("status", [401, 403, 429, 503])
+@pytest.mark.parametrize("name,entity", _BY_ID)
+async def test_a_service_failure_in_the_read_by_id_fails_the_run_and_keeps_the_list(monkeypatch, name, entity, status):
+    connector, ctx = _by_id_fails(monkeypatch, name, entity, _answered(status))
+    result = await getattr(connector, entity)(ctx, since=SINCE, attention=_LISTED)
+    assert not result.ok
+    assert (result.attention or _LISTED) == _LISTED  # None leaves the stored list as it is
+
+
+async def test_a_refused_read_keeps_what_a_person_chose_for_a_woocommerce_order(monkeypatch):
+    connector, ctx = _by_id_fails(monkeypatch, "woocommerce", "sync_orders", _answered(400))
+    missing = AsyncMock(return_value=None)
+    monkeypatch.setattr("celerp.connectors.upsert.hold_missing_woocommerce_order", missing)
+    done = {"id": "98", "label": "Order 98", "reason": "Changed", "signature": "s", "reconciled": True}
+    saved = {"id": "7", "label": "Order 7", "kind": "unwritten", "reason": "The date is locked"}
+    result = await connector.sync_orders(ctx, since=SINCE, attention=[done, saved])
+    assert result.ok and result.created == 1  # order 7 was saved in the store, so it was read as changed
+    assert result.attention == [done]
+    missing.assert_not_awaited()
+
+
+@respx.mock
+@pytest.mark.parametrize("code,ok", [(None, True), ("INTERNAL_SERVER_ERROR", False), ("ACCESS_DENIED", False)])
+async def test_only_a_request_shopify_does_not_accept_counts_as_a_refused_read(monkeypatch, code, ok):
+    monkeypatch.setattr("celerp.connectors.upsert.upsert_contact_from_shopify", AsyncMock(return_value="created"))
+
+    def answer(request):
+        if "id:99" in json.dumps(json.loads(request.content)["variables"]):
+            return httpx.Response(200, json={"errors": [
+                {"message": "No", **({"extensions": {"code": code}} if code else {})}]})
+        return httpx.Response(200, json={"data": {"customers": _conn([GQL_CUSTOMERS[1]])}})
+    respx.post(GRAPHQL).mock(side_effect=answer)
+    result = await ShopifyConnector().sync_contacts(_shopify_ctx(), since=SINCE, attention=_LISTED)
+    assert result.ok is ok
+
+
+@respx.mock
+@pytest.mark.parametrize("entity,path,key", [
+    ("sync_orders", "/Invoices", "Invoices"), ("sync_contacts", "/Contacts", "Contacts")])
+async def test_xero_is_asked_for_listed_records_with_a_filter_the_relay_passes_on(monkeypatch, entity, path, key):
+    connector, ctx, _ = _accounting(monkeypatch, "xero")
+    monkeypatch.setattr("celerp.connectors.upsert.invoices_awaiting_issue", AsyncMock(return_value=[]))
+    route = respx.get(url__regex=rf".*{path}(\?.*)?$").mock(return_value=httpx.Response(200, json={key: []}))
+    listed = [_LISTED[0] | {"id": record_id} for record_id in ("a-1", "b-2")]
+    assert (await getattr(connector, entity)(ctx, since=SINCE, attention=listed)).ok
+    asked = route.calls.last.request
+    assert set(asked.url.params) <= {"page", "pageSize", "where", "summaryOnly"}  # what the relay lets through
+    field = key.removesuffix("s") + "ID"
+    assert asked.url.params["where"] == f'{field}==guid("a-1") OR {field}==guid("b-2")'
+    assert "If-Modified-Since" not in asked.headers
+
+
 async def test_a_value_a_writer_trips_over_is_explained_in_plain_words(monkeypatch):
     connector, ctx, _, _ = _platform(monkeypatch, "xero", "sync_contacts")
     monkeypatch.setattr("celerp.connectors.upsert.upsert_contact_from_xero",

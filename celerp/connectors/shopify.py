@@ -27,7 +27,7 @@ from typing import Any
 
 import httpx
 
-from celerp.connectors.http import RateLimitedClient, raise_for_store_status
+from celerp.connectors.http import RateLimitedClient, RequestRefused, raise_for_store_status
 from celerp.connectors.execution import ExecutionRefused, store_context, stored_line
 from celerp.connectors.images import pull_store_files, retry_unpulled_files
 from celerp.connectors.product_links import INVENTORY
@@ -187,7 +187,8 @@ class ShopifyConnector(ConnectorBase):
                 await asyncio.sleep(wait)
                 continue
             if body.get("errors"):
-                raise ValueError(f"Shopify refused the request: {_shopify_reason(body)}")
+                kind = ValueError if _error_codes(body) & _SERVICE_ERRORS else RequestRefused
+                raise kind(f"Shopify refused the request: {_shopify_reason(body)}")
             return body.get("data") or {}
 
     async def _refetch_token(self, ctx: ConnectorContext) -> bool:
@@ -270,8 +271,8 @@ class ShopifyConnector(ConnectorBase):
             since = None
 
         try:
-            ids, since = _upsert.to_retry(attention, since)
-            products, unread = await self._store_products(ctx, since, ids)
+            held, since = _upsert.to_retry(attention, since)
+            products, unread = await self._store_products(ctx, since, held)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
@@ -311,11 +312,11 @@ class ShopifyConnector(ConnectorBase):
         return result
 
     async def _store_products(
-        self, ctx: ConnectorContext, since: datetime | None, ids: Sequence[str] = (),
+        self, ctx: ConnectorContext, since: datetime | None, held: Sequence[dict] = (),
     ) -> tuple[list[RemoteProduct], list[_upsert.UnreadRecord]]:
-        """Every variant the store returns, those of the products ``ids`` too, each a sellable
+        """Every variant the store returns, those of the ``held`` entries too, each a sellable
         product of its own, and the products and variants that could not be read."""
-        products, unread = await self._records(ctx, _PRODUCTS, _search(updated_at=since), ids)
+        products, unread = await self._records(ctx, _PRODUCTS, _search(updated_at=since), held)
         out: list[RemoteProduct] = []
         for product in products:
             missed: list[_upsert.UnreadRecord] = []
@@ -328,15 +329,15 @@ class ShopifyConnector(ConnectorBase):
         return out, unread
 
     async def _records(self, ctx: ConnectorContext, conn: "_Connection",
-                       search: str | None, ids: Sequence[str] = (),
+                       search: str | None, held: Sequence[dict] = (),
                        ) -> tuple[list[dict], list[_upsert.UnreadRecord]]:
-        """The records of a top-level connection as the imports read them, those of ``ids``
-        too, and those that could not be read."""
+        """The records of a top-level connection as the imports read them, those of the ``held``
+        entries too, and those that could not be read."""
         kind, name_field, parse = _RECORDS[conn.root]
         unread: list[_upsert.UnreadRecord] = []
         nodes = await _upsert.with_retries(
-            await self._read_all(ctx, conn, search), ids, "legacyResourceId",
-            lambda chunk: self._read_all(ctx, conn, " OR ".join(f"id:{key}" for key in chunk)))
+            self, await self._read_all(ctx, conn, search), held, "legacyResourceId",
+            lambda chunk: self._read_all(ctx, conn, " OR ".join(f"id:{key}" for key in chunk)), unread)
         return [record for _, _, record in _upsert.read_records(
             self, kind, nodes, id_field="legacyResourceId",
             name_field=name_field, unread=unread, parse=parse)], unread
@@ -390,9 +391,9 @@ class ShopifyConnector(ConnectorBase):
         errors: list[str] = []
 
         try:
-            ids, since = _upsert.to_retry(attention, since)
+            held, since = _upsert.to_retry(attention, since)
             orders, unread = await self._records(
-                ctx, _ORDERS, _search(updated_at=since, created_at=orders_from), ids)
+                ctx, _ORDERS, _search(updated_at=since, created_at=orders_from), held)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
@@ -456,8 +457,8 @@ class ShopifyConnector(ConnectorBase):
         errors: list[str] = []
 
         try:
-            ids, since = _upsert.to_retry(attention, since)
-            customers, unread = await self._records(ctx, _CUSTOMERS, _search(updated_at=since), ids)
+            held, since = _upsert.to_retry(attention, since)
+            customers, unread = await self._records(ctx, _CUSTOMERS, _search(updated_at=since), held)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
@@ -864,12 +865,21 @@ def _user_errors(payload: dict | None) -> str | None:
     return "; ".join(str(e.get("message")) for e in errors) or None
 
 
+# The error codes of an answer that says nothing about the request itself.
+_SERVICE_ERRORS = {"THROTTLED", "INTERNAL_SERVER_ERROR", "ACCESS_DENIED", "SHOP_INACTIVE"}
+
+
+def _error_codes(body) -> set:
+    """The codes of the errors in an Admin GraphQL answer."""
+    errors = body.get("errors") if isinstance(body, dict) else None
+    return {(e.get("extensions") or {}).get("code") for e in errors if isinstance(e, dict)
+            } if isinstance(errors, list) else set()
+
+
 def _throttle_wait(body) -> float | None:
     """Seconds until Shopify's cost bucket holds a throttled request's cost, or None when
     the request was not throttled."""
-    errors = body.get("errors") if isinstance(body, dict) else None
-    if not isinstance(errors, list) or not any(
-            isinstance(e, dict) and (e.get("extensions") or {}).get("code") == "THROTTLED" for e in errors):
+    if "THROTTLED" not in _error_codes(body):
         return None
     cost = (body.get("extensions") or {}).get("cost") or {}
     status = cost.get("throttleStatus") or {}
