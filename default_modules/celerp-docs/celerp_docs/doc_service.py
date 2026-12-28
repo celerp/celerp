@@ -127,9 +127,8 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
 
     An imported order takes its goods out of Celerp's stock (draw_shopify_order_stock): each
     line of a linked variant is bound to its stock (_bind_shopify_lines) and the invoice is
-    marked ``shopify_stock_draw``. A line of an order placed before its variant's link read the
-    store's figures (external_stock_read_at) is not bound: those figures count it
-    already. Orders imported before stock was drawn never draw. An invoice voided here stays void,
+    marked ``shopify_stock_draw``. Goods the item's starting count left out (_left_before_count)
+    are not bound. Orders imported before stock was drawn never draw. An invoice voided here stays void,
     and one a person issued, settled or put back to draft stays as they left it: what the order
     changed since raises GovernedChange (_issued_invoice_change).
     """
@@ -155,7 +154,7 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
 
         line_items, shipping, tax = _shopify_charges(order, currency)
         if draws:
-            await _bind_shopify_lines(session, cid, order, line_items, existing)
+            await _bind_shopify_lines(session, cid, order, line_items, existing, currency)
         total = _amt(order.get("total_price"), currency)
         if unitemized := _amt(money_net(total, money_total(
                 [*(require_line_amount(li, currency or "") for li in line_items), shipping, tax])), currency):
@@ -197,28 +196,54 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
 _SHOPIFY_RESTOCKS = frozenset({"return", "cancel", "legacy_restock"})
 
 
-async def _in_store_figure(session, linked, platform: str, taken) -> bool:
-    """Whether the ``platform`` figure ``linked``'s stock started from was read once the store
-    had taken an order's goods (``taken``): that figure leaves them out already, so the order
-    draws nothing here."""
+async def _left_before_count(session, linked, platform: str, quantity: float, taken, shipped: list[tuple]) -> float:
+    """How many of the ``quantity`` an order line sells were out of the count ``linked``'s stock
+    started from, and so are not drawn from it. Celerp's own count is what lay on the shelf when
+    the item was linked (``own_count_at``): the goods ``shipped`` ([(when, how many)]) by then
+    are out of it. The store's figure leaves out every order the store had taken when it was
+    read (``taken``, None when not stated); a product whose stock the store does not manage has
+    no such figure."""
+    from datetime import datetime
+
+    from celerp.connectors.product_links import external_link_for_state
     from celerp_inventory.services import external_stock_read_at
 
+    link = external_link_for_state(linked.state or {}, platform)
+    if link.get("own_count_at"):
+        linked_at = datetime.fromisoformat(link["own_count_at"])
+        return min(quantity, sum(count for when, count in shipped if when and when <= linked_at))
+    if link.get("manage_stock") in (False, "parent"):
+        return 0
     read_at = await external_stock_read_at(session, linked, platform)
-    return read_at is None or taken <= read_at
+    return quantity if read_at is None or taken is None or taken <= read_at else 0
 
 
-async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict], existing) -> None:
+def _shopify_shipped(order: dict, line_id: str, quantity: float) -> list[tuple]:
+    """When goods of a line of a Shopify ``order`` left, as [(when, how many)]: its fulfillments,
+    and what a fulfilled order states no fulfillment for at its last change."""
+    from datetime import datetime
+
+    changed = order.get("updated_at") or order.get("created_at")
+    shipped = [(f.get("created_at") or changed, float(fl.get("quantity") or 0))
+               for f in order.get("fulfillments") or [] for fl in f["line_items"] if fl.get("id") == line_id]
+    if order.get("fulfillment_status") == "fulfilled":
+        shipped.append((changed, max(quantity - sum(count for _, count in shipped), 0)))
+    return [(datetime.fromisoformat(when) if when else None, count) for when, count in shipped]
+
+
+async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict], existing, currency) -> None:
     """Bind each line of ``order`` (the first lines of ``line_items``, _shopify_charges's) whose
     variant is linked to a Celerp stock item to the stock it draws, in place: the lot the stored
     line with the same Shopify line id is bound to, else the product itself when it has free
     stock, else a free lot of its family, else the product (whose free lots a later draw takes).
     Each bound line names its product (``catalog_item_id``), its Shopify line id and how many of
     it Shopify restocked. A variant is resolved by its linked identity only, never by SKU: an
-    unlinked or unknown variant's line stays a plain charge line, as does a line not bound
-    before of an order placed (or with no time stated) before the link read the store's
-    figures (external_stock_read_at), which count it already."""
+    unlinked or unknown variant's line stays a plain charge line. So do the goods the item's
+    starting count left out (_left_before_count), as a line of their own when they are part of
+    the line; how many is kept on it (``shopify_left_before``), so a later reading never draws them."""
     from datetime import datetime
 
+    from celerp.services.money import allocate_pro_rata, to_stored_float
     from celerp.services.units import is_non_stock_line
     from celerp_inventory.projections import is_item_available
     from celerp_inventory.services import (
@@ -227,8 +252,10 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
         resolve_external_product,
     )
 
-    stored = {li.get("shopify_line_id"): li for li in (existing.state if existing else {}).get("line_items") or []
-              if li.get("shopify_line_id")}
+    stored: dict[str, dict] = {}  # the bound part last, over the part that had left
+    for li in (existing.state if existing else {}).get("line_items") or []:
+        if li.get("shopify_line_id"):
+            stored.setdefault(li["shopify_line_id"], {}).update(li)
     restocked: dict[str, float] = {}
     for refund in order.get("refunds") or []:
         for rl in refund.get("refund_line_items") or []:
@@ -240,7 +267,7 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
 
     placed = datetime.fromisoformat(order["created_at"]) if order.get("created_at") else None
 
-    for li, line in zip(order.get("line_items") or [], line_items):
+    for li, line in list(zip(order.get("line_items") or [], line_items)):
         if not li.get("id") or not li.get("product_id"):
             continue
         anchor = await resolve_external_product(
@@ -253,9 +280,18 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
         if is_non_stock_line(st.get("inventory_type"), st.get("sell_by")):
             continue
         prior = stored.get(li["id"]) or {}
-        if not prior.get("item_id") and (
-                placed is None or await _in_store_figure(session, linked, "shopify", placed)):
-            continue
+        quantity = float(line["quantity"])
+        left = min(quantity, prior.get("shopify_left_before") or 0) if prior else await _left_before_count(
+            session, linked, "shopify", quantity, placed, _shopify_shipped(order, li["id"], quantity))
+        if left:
+            gone = {**line, "shopify_line_id": li["id"], "shopify_left_before": left}
+            if left >= quantity:
+                line.update(gone)
+                continue
+            totals = allocate_pro_rata(line["line_total"], [left, quantity - left], currency)
+            line_items.insert(next(i for i, other in enumerate(line_items) if other is line),
+                              {**gone, "quantity": left, "line_total": to_stored_float(totals[0])})
+            line.update({"quantity": quantity - left, "line_total": to_stored_float(totals[1])})
         if prior.get("item_id"):
             # The stock the line holds as the draw left it (a carved lot rebinds the line), which
             # a line holding stock never changes.
@@ -529,12 +565,18 @@ def _issued_on(day: str) -> dict:
 
 
 def _as_ordered(state: dict) -> tuple:
-    """What an order sells, as a platform's mapping and the invoice both state it."""
+    """What an order sells, as a platform's mapping and the invoice both state it: a line in two
+    parts, one of which had left before the item was linked, counts as the one line it is."""
     from celerp.services.money import to_decimal
 
-    return (state.get("currency"), to_decimal(state.get("total") or 0), [
-        (li.get("name") or "", to_decimal(li.get("quantity") or 0), to_decimal(li.get("unit_price") or 0))
-        for li in state.get("line_items") or []])
+    sold, last = [], None
+    for li in state.get("line_items") or []:
+        quantity, line_id = to_decimal(li.get("quantity") or 0), li.get("shopify_line_id")
+        if line_id and line_id == last:
+            quantity += sold.pop()[1]
+        sold.append((li.get("name") or "", quantity, to_decimal(li.get("unit_price") or 0)))
+        last = line_id
+    return state.get("currency"), to_decimal(state.get("total") or 0), sold
 
 
 def _left_by_a_person(state: dict) -> bool:
@@ -1303,17 +1345,19 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     Draft source data may be refreshed until issuance. Once finalized, commercial
     fields are immutable: only supported lifecycle progress is applied, and a changed
     source fingerprint fails visibly rather than rewriting posted accounting.
-    A product line of a new order whose goods WooCommerce took before the product's link read
-    the store's figure is not bound to stock (``woocommerce_stock_counted``): that figure
-    leaves them out already. When the store may have put them back, a person sets the stock.
+    A product line whose goods the item's starting count left out (_left_before_count) is not
+    bound to stock (``woocommerce_stock_counted``). When the store may have put them back, a person sets the stock.
     ``take_next_number`` is a person's choice to import a new order whose number
     another record holds under the next free one (_woocommerce_order_number).
     """
+
+    from datetime import datetime, timezone
 
     from sqlalchemy import select
 
     from celerp.db import SessionLocal
     from celerp.connectors.base import first_sync_metadata
+    from celerp.connectors.woocommerce import gmt_time
     from celerp.events.engine import connector_upsert, emit_event, find_event_by_idempotency
     from celerp.models.company import Company
     from celerp.models.projections import Projection
@@ -1324,7 +1368,6 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     from celerp_inventory.projections import FREE_STOCK, OWN_RESERVED, demand_claim, is_item_available
     from celerp.connectors.product_links import external_link_for_state
     from celerp_inventory.services import (
-        OWN_COUNT_READ_AT,
         external_identity_key,
         load_catalog_family_rows,
         resolve_catalog_anchor_for_item,
@@ -1526,7 +1569,10 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
 
             line_items: list[dict] = []
             product_totals: list[float] = []
-            taken = _woocommerce_stock_taken_at(order) if existing is None else None
+            # An order met before, or stating no time, is one the store's figure does not count.
+            taken = (_woocommerce_stock_taken_at(order) if existing is None else None) or datetime.now(timezone.utc)
+            shipped_at = gmt_time(order.get("date_completed_gmt") or order.get("date_modified_gmt")
+                                  or order.get("date_created_gmt")) if wc_status == "completed" else None
             resolved_skus: set[str] = set()
             for source_line in grouped.values():
                 product_id = str(source_line.get("product_id") or "")
@@ -1581,13 +1627,13 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                             "sync_enabled": True,
                             "remote_deleted": False,
                             "manage_stock": None,
-                            # The item keeps Celerp's own count, so every order of the store draws from it.
-                            "stock_read_at": OWN_COUNT_READ_AT,
                         },
                         expected_sku=source_sku,
                         require_unlinked=True,
                         source="connector",
                     )
+                    linked = await session.get(
+                        Projection, {"company_id": cid, "entity_id": anchor.entity_id}, populate_existing=True)
 
                 sku = str(anchor_state.get("sku") or source_sku).strip()
                 if not sku:
@@ -1618,13 +1664,10 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                         "sell_by": anchor_state.get("sell_by"),
                     })
                 else:
-                    in_figure = (
-                        wc_status in stock_reduced_statuses and taken is not None
-                        and bool(link) and link.get("manage_stock") not in (False, "parent")
-                        and await _in_store_figure(session, linked, "woocommerce", taken)
-                    )
+                    in_figure = wc_status in stock_reduced_statuses and bool(await _left_before_count(
+                        session, linked, "woocommerce", qty, taken, [(shipped_at, qty)]))
                     if in_figure or wc_status not in stock_reduced_statuses:
-                        # The store's figure left the goods out already, or Woo has not reduced stock for this status. Keep the
+                        # The starting count left the goods out already, or Woo has not reduced stock for this status. Keep the
                         # commercial line unbound; a later stock-reduced status
                         # rebuilds the draft against then-current sellable stock.
                         # The catalog product is recorded so the order still

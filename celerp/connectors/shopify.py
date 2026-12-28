@@ -1044,7 +1044,12 @@ def _order_record(node: dict) -> dict:
              "restock_type": (rl.get("restockType") or "").lower()}
             for rl in (r.get("refundLineItems") or {}).get("nodes") or []]}
             for r in node.get("refunds") or []],
-        "created_at": node.get("createdAt"),
+        "created_at": node.get("createdAt"), "updated_at": node.get("updatedAt"),
+        "fulfillment_status": (node.get("displayFulfillmentStatus") or "").lower(),
+        "fulfillments": [{"created_at": f.get("createdAt"), "line_items": [
+            {"id": (fl.get("lineItem") or {}).get("id"), "quantity": fl.get("quantity")}
+            for fl in (f.get("fulfillmentLineItems") or {}).get("nodes") or []]}
+            for f in node.get("fulfillments") or [] if f.get("status") == "SUCCESS"],
         "taxes_included": bool(node.get("taxesIncluded")),
         "total_tax": _money_amount(node.get("totalTaxSet"), currency),
         "total_duties": _money_amount(node.get("originalTotalDutiesSet"), currency),
@@ -1137,7 +1142,9 @@ _PRODUCTS = _Connection("products", 4, "id legacyResourceId title updatedAt", (
                                         "stockedAt: location { id } } } }"),
 ))
 _REFUND_LINES = _Nested("Refund", "refundLineItems", 50, "quantity restockType lineItem { id }")
-_ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialStatus currencyCode createdAt "
+_FULFILLED_LINES = _Nested("Fulfillment", "fulfillmentLineItems", 10, "quantity lineItem { id }")
+_ORDERS = _Connection("orders", 3, "id legacyResourceId name displayFinancialStatus currencyCode createdAt "
+                                   "updatedAt displayFulfillmentStatus "
                                    "totalPriceSet { shopMoney { amount currencyCode } } "
                                    "currentTotalPriceSet { shopMoney { amount currencyCode } } "
                                    "totalReceivedSet { shopMoney { amount currencyCode } } "
@@ -1145,13 +1152,14 @@ _ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialSta
                                    "totalOutstandingSet { shopMoney { amount currencyCode } } "
                                    "cancelledAt transactions(first: 100) { kind status processedAt } "
                                    f"refunds {{ id legacyResourceId {_REFUND_LINES.connection()} }} taxesIncluded "
+                                   f"fulfillments(first: 10) {{ id createdAt status {_FULFILLED_LINES.connection()} }} "
                                    f"totalTaxSet {_SHOP_MONEY} originalTotalDutiesSet {_SHOP_MONEY} "
                                    f"originalTotalAdditionalFeesSet {_SHOP_MONEY}", (
     _Nested("Order", "lineItems", 50, f"id title quantity sku "
                                       f"variant {{ legacyResourceId product {{ legacyResourceId }} }} originalUnitPriceSet {_SHOP_MONEY} "
                                       f"discountAllocations {{ allocatedAmountSet {_SHOP_MONEY} }} {_TAX_LINES}"),
     _Nested("Order", "shippingLines", 10, f"title discountedPriceSet {_SHOP_MONEY} {_TAX_LINES}"),
-), listed=(("refunds", _REFUND_LINES),))
+), listed=(("refunds", _REFUND_LINES), ("fulfillments", _FULFILLED_LINES)))
 _CUSTOMERS = _Connection("customers", 50, "id legacyResourceId firstName lastName "
                                           "defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber }", (
     _Nested("Customer", "addressesV2", 1, "phone city country"),

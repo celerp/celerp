@@ -160,6 +160,32 @@ async def test_shopify_orders_draw_by_the_rule(db, count, taken, state, reading)
     assert await shopify_sellable(db, cid, root) == start - _wanted(count, taken, state, reading)
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("connector_modules_running")
+async def test_a_partly_shipped_line_keeps_its_amounts_and_counts_as_one_line(db):  # noqa: F811
+    """The part that had left before the link is a line of its own: the invoice adds up to the
+    same amount, and the order does not read as changed."""
+    from celerp.models.projections import Projection
+    from celerp_docs.doc_service import _as_ordered
+
+    async def lines() -> dict:
+        db.expire_all()
+        return (await db.get(Projection, {"company_id": cid, "entity_id": "doc:shopify:order:6001"})).state
+
+    cid = await seed_company(db, "ShopSplit")
+    order = _shopify_order("before", "part_before")
+    await u.upsert_order_from_shopify(str(cid), order)
+    whole = await lines()
+    await _shopify_link(db, cid, "own_match")
+    for _ in range(2):
+        await u.upsert_order_from_shopify(str(cid), order)
+        assert await u.draw_shopify_order_stock(str(cid), "6001") == []
+        split = await lines()
+        assert [(li["quantity"], li["line_total"], bool(li.get("item_id"))) for li in split["line_items"]] == [
+            (PART, 10.0, False), (QTY - PART, 20.0, True)]
+        assert split["total"] == whole["total"] and _as_ordered(split) == _as_ordered(whole)
+
+
 # -- WooCommerce ---------------------------------------------------------------
 
 
