@@ -144,7 +144,6 @@ NON_JOURNAL_EMITTERS: dict[str, str] = {
     "celerp_docs.routes:_reverse_whole_lines": "doc_event_type literals doc.*",
     "celerp_docs.routes:complete_finalize": "doc.finalized / doc.converted_to_bill literals",
     "celerp_docs.routes:record_historical_delivery": "doc.fulfilled / doc.partially_fulfilled literals",
-    "celerp_docs.routes:unvoid_doc": "doc.fulfilled / doc.partially_fulfilled literals",
     "celerp_fixed_assets.setup:_emit": "callers pass only fa.class.* literals",
     "celerp_fixed_assets.store:_emit": "callers pass only fa.* literals",
     "celerp_inventory.routes:patch_item": "event dict with event_type item.updated",
