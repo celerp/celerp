@@ -33,10 +33,13 @@ async def _carry_out(run: import_runs.ImportRun, handler, request: Request):
     import_runs.current.set(run)
     try:
         result = await handler(request)
-        # A redirect (an ended sign-in) is no result: the kept state stays "running", which reads
-        # as cut off once the run is gone.
+        # A result is a page part, or the address of the page that shows it. Any other answer (an
+        # ended sign-in) is none: the kept state stays "running", which reads as cut off once the
+        # run is gone.
         if run.shown and not isinstance(result, Response):
             run.keep(state="done", html=to_xml(result))
+        elif run.shown and result.headers.get("HX-Redirect", "/login") != "/login":
+            run.keep(state="done", goto=result.headers["HX-Redirect"])
         return result
     except Exception:
         if not run.shown:
@@ -68,7 +71,7 @@ def background_import(*, home: str, base: str, title_key: str, nav_active: str):
                 if import_stage.read_stage(company_id, ref) is None:
                     kept = import_stage.read_progress(company_id, ref)
                     if kept and kept["user"] == user and kept["state"] == "done":
-                        return HTMLResponse(kept["html"])
+                        return _go(kept["goto"]) if kept["goto"] else HTMLResponse(kept["html"])
                 run = import_runs.ImportRun(ref=ref, company_id=company_id, user=user, page=page, first_token=token,
                                             token=token, refresh_token=request.cookies.get(REFRESH_COOKIE_NAME) or "")
                 import_runs.runs[ref] = run
@@ -83,6 +86,10 @@ def background_import(*, home: str, base: str, title_key: str, nav_active: str):
                                 headers={"HX-Push-Url": f"/import/progress/{ref}"})
         return confirm
     return decorate
+
+
+def _go(address: str) -> Response:
+    return Response("", headers={"HX-Redirect": address})
 
 
 async def _state(request: Request, token: str, ref: str) -> dict | None:
@@ -103,7 +110,8 @@ def _ended_panel(state: dict) -> str:
     if state["state"] == "done":
         return state["html"]
     message = (t("import.interrupted", done=f"{state['done']:,}", total=f"{state['total']:,}")
-               if state["phase"] == "saving" else t("import.interrupted_early"))
+               if state["phase"] == "saving" else t("import.interrupted_unknown") if state["phase"] == "sending"
+               else t("import.interrupted_early"))
     return to_xml(import_abort_panel(message=message, import_more_href=state["base"], back_href=state["home"],
                                      has_mapping=True))
 
@@ -119,6 +127,8 @@ def setup_routes(app):
         state = await _state(request, token, ref)
         if state is None:
             raise HTTPException(404)
+        if state["goto"]:
+            return RedirectResponse(state["goto"], status_code=302)
         return await base_shell(
             page_header(t(state["title_key"]), import_back_link(state["home"])),
             progress_panel(ref, state) if state["state"] == "running" else NotStr(_ended_panel(state)),
@@ -129,15 +139,17 @@ def setup_routes(app):
     async def import_progress_bar(request: Request, ref: str, said: str = ""):
         token = get_token(request)
         if not token:
-            return Response("", headers={"HX-Redirect": "/login"})
+            return _go("/login")
         try:
             state = await _state(request, token, ref)
         except api.APIError as e:
             api.raise_if_signed_out(e)
             return Response(status_code=204)  # busy with the import: the bar stays and asks again
         if state is None:
-            return Response("", headers={"HX-Redirect": f"/import/progress/{ref}"})
+            return _go(f"/import/progress/{ref}")
         if state["state"] == "running":
             return progress_bar(ref, state, said)
+        if state["goto"]:
+            return _go(state["goto"])
         return HTMLResponse(_ended_panel(state),
                             headers={"HX-Retarget": "#import-preview", "HX-Reswap": "outerHTML"})

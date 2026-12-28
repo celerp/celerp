@@ -10440,10 +10440,12 @@
   "import.progress_starting": "Import wird gestartet",
   "import.progress_checking": "Datensätze werden geprüft: {done} von {total}",
   "import.progress_saving": "Datensätze werden gespeichert: {done} von {total}",
+  "import.progress_sending": "{n} Datensätze werden importiert. Sie werden zusammen gespeichert, daher gibt es bis zum Ende keine Zählung.",
   "import.progress_under_minute": "Noch weniger als eine Minute für diesen Schritt",
   "import.progress_minutes": "Noch etwa {n} Minuten für diesen Schritt",
   "import.progress_leave": "Sie können diese Seite verlassen. Der Import läuft weiter, solange Celerp geöffnet ist, und diese Seite zeigt das Ergebnis.",
   "import.interrupted": "Der Import wurde vor dem Abschluss unterbrochen. Mindestens {done} von {total} Datensätzen waren verarbeitet. Importieren Sie dieselbe Datei erneut, um den Rest hinzuzufügen; bereits hinzugefügte Datensätze werden nicht doppelt angelegt.",
   "import.interrupted_early": "Der Import wurde unterbrochen, bevor Datensätze gespeichert wurden. Importieren Sie dieselbe Datei erneut.",
+  "import.interrupted_unknown": "Der Import wurde unterbrochen, bevor Celerp das Ergebnis bestätigen konnte. Die Datensätze wurden möglicherweise bereits hinzugefügt. Suchen Sie zuerst danach. Wenn sie nicht vorhanden sind, importieren Sie dieselbe Datei erneut.",
   "import.left_out_many": "{n} Zeilen hatten Probleme und wurden beim Import ausgelassen: Zeilen {rows}. Korrigieren Sie sie in der Datei und importieren Sie diese Zeilen erneut."
 }

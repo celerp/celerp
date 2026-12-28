@@ -10440,10 +10440,12 @@
   "import.progress_starting": "Démarrage de l'importation",
   "import.progress_checking": "Vérification des enregistrements : {done} sur {total}",
   "import.progress_saving": "Enregistrement des données : {done} sur {total}",
+  "import.progress_sending": "Importation de {n} enregistrements. Ils sont enregistrés ensemble, il n'y a donc pas de décompte avant la fin.",
   "import.progress_under_minute": "Moins d'une minute restante pour cette étape",
   "import.progress_minutes": "Environ {n} minutes restantes pour cette étape",
   "import.progress_leave": "Vous pouvez quitter cette page. L'importation continue tant que Celerp est ouvert, et cette page affiche le résultat.",
   "import.interrupted": "L'importation s'est arrêtée avant la fin. Au moins {done} enregistrements sur {total} avaient été traités. Importez à nouveau le même fichier pour ajouter le reste ; les enregistrements déjà ajoutés ne sont pas ajoutés deux fois.",
   "import.interrupted_early": "L'importation s'est arrêtée avant l'enregistrement de la moindre donnée. Importez à nouveau le même fichier.",
+  "import.interrupted_unknown": "L'importation s'est arrêtée avant que Celerp puisse confirmer le résultat ; les enregistrements ont peut-être déjà été ajoutés. Recherchez-les d'abord. S'ils n'y sont pas, importez à nouveau le même fichier.",
   "import.left_out_many": "{n} lignes avaient des problèmes et ont été laissées de côté : lignes {rows}. Corrigez-les dans le fichier et importez de nouveau ces lignes."
 }

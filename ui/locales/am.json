@@ -10440,10 +10440,12 @@
   "import.progress_starting": "ማስመጣቱ በመጀመር ላይ ነው",
   "import.progress_checking": "መዝገቦችን በማረጋገጥ ላይ፦ {done} ከ{total}",
   "import.progress_saving": "መዝገቦችን በማስቀመጥ ላይ፦ {done} ከ{total}",
+  "import.progress_sending": "{n} መዝገቦችን በማስመጣት ላይ። ሁሉም በአንድ ላይ ስለሚቀመጡ እስኪያበቃ ድረስ ቆጠራ የለም።",
   "import.progress_under_minute": "ለዚህ ደረጃ ከአንድ ደቂቃ ያነሰ ይቀራል",
   "import.progress_minutes": "ለዚህ ደረጃ ወደ {n} ደቂቃ ገደማ ይቀራል",
   "import.progress_leave": "ከዚህ ገጽ መውጣት ይችላሉ። Celerp እየሠራ እስካለ ድረስ ማስመጣቱ ይቀጥላል፣ ውጤቱም በዚህ ገጽ ላይ ይታያል።",
   "import.interrupted": "ማስመጣቱ ሳይጠናቀቅ ቆሟል። ከ{total} መዝገቦች ቢያንስ {done} ተሠርተዋል። የቀሩትን ለመጨመር ያንኑ ፋይል እንደገና ያስመጡ፤ ቀድሞ የተጨመሩ መዝገቦች ሁለት ጊዜ አይጨመሩም።",
   "import.interrupted_early": "ምንም መዝገብ ሳይቀመጥ ማስመጣቱ ቆሟል። ያንኑ ፋይል እንደገና ያስመጡ።",
+  "import.interrupted_unknown": "Celerp ውጤቱን ከማረጋገጡ በፊት ማስመጣቱ ቆሟል፣ ስለዚህ መዝገቦቹ ቀድሞውኑ ታክለው ሊሆን ይችላል። መጀመሪያ ይፈልጓቸው። ከሌሉ ያንኑ ፋይል እንደገና ያስመጡ።",
   "import.left_out_many": "{n} ረድፎች ችግር ስለነበራቸው ከማስገባቱ ተትተዋል፦ ረድፎች {rows}። በፋይሉ ውስጥ አስተካክለው እነዚያን ረድፎች እንደገና ያስገቡ።"
 }

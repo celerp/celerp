@@ -355,6 +355,49 @@ async def test_rows_without_problems_import_in_one_step_and_the_others_wait_on_t
     assert "FA-0060" in page.text and "Shed" in page.text and "Fix and import rows" in page.text
 
 
+async def test_a_long_register_import_shows_its_progress_and_then_its_page(fa, monkeypatch):
+    from ui import import_runs
+
+    await _cutover(fa)
+    mapped = await fa._ui("POST", "/fixed-assets/import/preview", files={"csv_file": ("register.csv", (
+        "number,name,class,available_date,cost\nFA-0070,Barn,Buildings,2020-01-01,1000\n").encode(), "text/csv")})
+    form = {"csv_ref": mapped.text.split('name="csv_ref" value="', 1)[1].split('"', 1)[0],
+            **{f"map__{c}": c for c in ("number", "name", "class", "available_date", "cost")}}
+    review = await fa._ui("POST", "/fixed-assets/import/mapped", data=form, follow_redirects=True)
+    ref = str(review.url).rsplit("/", 1)[1]
+    monkeypatch.setattr("ui.routes.import_progress.SHOW_AFTER", 0)
+    confirm = {"csv_ref": ref, "preview_hash": review.text.split('name="preview_hash" value="', 1)[1].split('"', 1)[0]}
+    with fa.bridge():
+        shown = await fa.submit("/fixed-assets/import/confirm", confirm)
+        assert 'role="progressbar"' in shown.text, shown.text
+        await import_runs.runs[ref].task
+    batch = (await fa.ok(await fa.get("/imports")))["items"][0]["id"].removeprefix("fa:import:")
+    bar = await fa.page(f"/import/progress/{ref}/bar")
+    assert batch in bar.headers["hx-redirect"]
+    page = await fa.page(f"/import/progress/{ref}")
+    assert batch in page.headers["location"]
+    late = await fa.submit("/fixed-assets/import/confirm", confirm)
+    assert batch in late.headers["hx-redirect"], "a second press opens the import, and adds nothing"
+    assert len((await fa.ok(await fa.get("/imports")))["items"]) == 1
+
+
+async def test_a_large_register_has_minutes_to_be_reviewed_and_imported(monkeypatch):
+    from httpx import AsyncClient, MockTransport, Response
+
+    from ui import api_client
+
+    given = []
+
+    def client(token=None, *, timeout=10.0, **_):
+        given.append(timeout)
+        return AsyncClient(transport=MockTransport(lambda r: Response(200, json={})), base_url="http://test")
+
+    monkeypatch.setattr("ui.api_client._local_client", client)
+    await api_client.fixed_assets_send("t", "POST", "/imports", {"rows": []})
+    await api_client.fixed_assets_send("t", "POST", "/imports/fa:import:1/undo", {})
+    assert min(given) >= 300
+
+
 async def test_u41_the_template_reads_in_field_labels_maps_itself_and_shows_money_as_money(fa):
     import csv
     import io

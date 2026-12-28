@@ -29,7 +29,7 @@ class ImportRun:
     first_token: str
     token: str
     refresh_token: str
-    phase: str = ""  # "checking" or "saving"; "" until the first record is counted
+    phase: str = ""  # "checking", "saving" or "sending" (all records in one step); "" until one is reported
     done: int = 0
     total: int = 0
     phase_started: float = field(default_factory=time.time)
@@ -38,7 +38,7 @@ class ImportRun:
 
     def state(self) -> dict:
         return {"state": "running", "phase": self.phase, "done": self.done, "total": self.total,
-                "phase_started": self.phase_started, "user": self.user, "html": "", **self.page}
+                "phase_started": self.phase_started, "user": self.user, "html": "", "goto": "", **self.page}
 
     def keep(self, **changes) -> None:
         """Keep the state on disk once the progress page is in use; a shorter import leaves nothing."""

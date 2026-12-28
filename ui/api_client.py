@@ -620,7 +620,8 @@ async def batch_import(token: str, path: str, records: list[dict], upsert: bool 
     counts = dict(created=0, skipped=0)
     preview = path.endswith("/preview")
     if not preview:
-        report("saving", 0, total)
+        together = total <= IMPORT_GROUP or path.startswith(_WHOLE_FILE_IMPORTS)
+        report("sending" if together else "saving", 0, total)
     if total <= IMPORT_GROUP or path.startswith(_WHOLE_FILE_IMPORTS):
         try:
             return await _post_import(token, path, payload(records))
@@ -5565,8 +5566,9 @@ async def fixed_assets_get(token: str, path: str, params: dict | None = None) ->
 
 
 async def fixed_assets_send(token: str, method: str, path: str, data: dict) -> dict:
-    """Write to the fixed assets API (POST or PATCH); ``path`` is relative to it."""
-    async with _api_client(token) as c:
+    """Write to the fixed assets API (POST or PATCH); ``path`` is relative to it. A register is
+    reviewed, imported and undone whole, which takes minutes for thousands of assets."""
+    async with _bulk_api_client(token, timeout=600.0) if path.startswith("/imports") else _api_client(token) as c:
         return _raise(await c.request(method, f"{_FIXED_ASSETS_API}{path}", json=data)).json()
 
 

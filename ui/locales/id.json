@@ -10440,10 +10440,12 @@
   "import.progress_starting": "Memulai impor",
   "import.progress_checking": "Memeriksa data: {done} dari {total}",
   "import.progress_saving": "Menyimpan data: {done} dari {total}",
+  "import.progress_sending": "Mengimpor {n} data. Semuanya disimpan sekaligus, jadi tidak ada hitungan sampai selesai.",
   "import.progress_under_minute": "Kurang dari satu menit lagi untuk langkah ini",
   "import.progress_minutes": "Sekitar {n} menit lagi untuk langkah ini",
   "import.progress_leave": "Anda dapat meninggalkan halaman ini. Impor tetap berjalan selama Celerp aktif, dan halaman ini menampilkan hasilnya.",
   "import.interrupted": "Impor berhenti sebelum selesai. Setidaknya {done} dari {total} data sudah diproses. Impor file yang sama lagi untuk menambahkan sisanya; data yang sudah ditambahkan tidak ditambahkan dua kali.",
   "import.interrupted_early": "Impor berhenti sebelum ada data yang disimpan. Impor file yang sama lagi.",
+  "import.interrupted_unknown": "Impor berhenti sebelum Celerp dapat memastikan hasilnya, jadi data mungkin sudah ditambahkan. Cari dulu data tersebut. Jika tidak ada, impor file yang sama lagi.",
   "import.left_out_many": "{n} baris bermasalah dan dilewati dari impor: baris {rows}. Perbaiki di file lalu impor baris-baris itu lagi."
 }

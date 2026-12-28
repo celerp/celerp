@@ -19,6 +19,8 @@ def _count(state: dict) -> str:
     """Where the import is, in words."""
     if not state["phase"]:
         return t("import.progress_starting")
+    if state["phase"] == "sending":
+        return t("import.progress_sending", n=f"{state['total']:,}")
     return t("import.progress_checking" if state["phase"] == "checking" else "import.progress_saving",
              done=f"{state['done']:,}", total=f"{state['total']:,}")
 

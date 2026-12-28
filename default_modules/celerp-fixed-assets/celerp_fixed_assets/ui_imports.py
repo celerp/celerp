@@ -28,6 +28,7 @@ from ui.components.shell import page_header, toast_header
 from celerp.importers.tabular import form_mapping, known_headers
 from ui.components.table import breadcrumbs
 from ui.i18n import t
+from ui.import_runs import report
 from ui.routes.csv_import import (
     _rows_to_csv,
     apply_column_mapping,
@@ -44,6 +45,8 @@ from ui.routes.csv_import import (
     upload_form,
     validate_column_mapping,
 )
+
+from ui.routes.import_progress import background_import
 
 from celerp_fixed_assets.imports import COLUMNS, ROW_STATUSES
 from celerp_fixed_assets.ui_routes import (_context, _detail_table, _error_text, _first_period_card, _input, _op_form,
@@ -377,6 +380,7 @@ def setup_import_routes(app) -> None:
         return Response("", headers={"HX-Redirect": _HOME})
 
     @app.post(f"{_HOME}/confirm")
+    @background_import(home="/fixed-assets", base=_HOME, title_key=_TITLE, nav_active="fixed_assets")
     async def import_confirm(request: Request):
         """Import exactly the reviewed draft: the API refuses when its preview no longer matches."""
         from celerp.services import import_stage
@@ -401,10 +405,11 @@ def setup_import_routes(app) -> None:
                 if plan["errors"]:
                     return await _review(token, ref)
                 fingerprint = plan["fingerprint"]
+            report("sending", 0, len(rows) - len(_excluded(draft)))
             result = await _send_rows(token, ref, rows, draft, fingerprint=fingerprint)
         except APIError as e:
             return await _review(token, ref, notice=_error_text(e))
-        import_stage.delete_ref(ref)
+        import_stage.discard_rows(ref)
         return Response("", headers={"HX-Redirect": _batch_href(result["batch"]["id"]),
                                      **toast_header(t("fixed_assets.toast.imported"))})
 

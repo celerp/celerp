@@ -139,6 +139,19 @@ async def test_an_import_cut_off_half_way_says_how_far_it_got(stage_dir):
         assert import_stage.read_stage(_COMPANY_A, ref), "the file is still there to import again"
 
 
+async def test_a_file_sent_whole_that_is_cut_off_does_not_say_what_was_saved(stage_dir):
+    """Its records are saved in one step, so Celerp cannot know from here whether they are in."""
+    from ui import import_runs
+    api = _Api(free=0)
+    async with _started(api, rows=20) as (c, ref):
+        shown = await c.post(_CONFIRM, data={"csv_ref": ref})
+        assert "20 records" in shown.text and "0 of 20" not in shown.text
+        import_runs.runs[ref].task.cancel()
+        await _settle()
+        r = await c.get(f"/import/progress/{ref}")
+        assert "may already have been added" in r.text and "before any records were saved" not in r.text
+
+
 async def test_the_sign_in_is_renewed_during_a_long_import(stage_dir):
     from ui import api_client, import_runs
     run = import_runs.ImportRun(ref="imp_" + "0" * 32, company_id=_COMPANY_A, user="u", page={},

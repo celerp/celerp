@@ -10440,10 +10440,12 @@
   "import.progress_starting": "Đang bắt đầu nhập",
   "import.progress_checking": "Đang kiểm tra bản ghi: {done} trên {total}",
   "import.progress_saving": "Đang lưu bản ghi: {done} trên {total}",
+  "import.progress_sending": "Đang nhập {n} bản ghi. Các bản ghi được lưu cùng một lúc nên chưa có số đếm cho đến khi xong.",
   "import.progress_under_minute": "Còn chưa đến một phút cho bước này",
   "import.progress_minutes": "Còn khoảng {n} phút cho bước này",
   "import.progress_leave": "Bạn có thể rời trang này. Việc nhập vẫn tiếp tục khi Celerp đang chạy và trang này sẽ hiển thị kết quả.",
   "import.interrupted": "Việc nhập đã dừng trước khi hoàn tất. Ít nhất {done} trên {total} bản ghi đã được xử lý. Nhập lại cùng tệp để thêm phần còn lại; các bản ghi đã thêm sẽ không bị thêm hai lần.",
   "import.interrupted_early": "Việc nhập đã dừng trước khi lưu bản ghi nào. Hãy nhập lại cùng tệp.",
+  "import.interrupted_unknown": "Việc nhập đã dừng trước khi Celerp xác nhận được kết quả, nên các bản ghi có thể đã được thêm. Hãy tìm chúng trước. Nếu không thấy, hãy nhập lại cùng tệp.",
   "import.left_out_many": "{n} dòng có vấn đề và đã bị bỏ qua khi nhập: các dòng {rows}. Hãy sửa trong tệp rồi nhập lại các dòng đó."
 }
