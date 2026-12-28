@@ -1072,3 +1072,167 @@ def test_the_card_says_once_what_to_do_about_a_record_that_did_not_come_in(key, 
              "reason": catalog_refusal(key, service="WooCommerce", **params)}
     html = to_xml(_attention_item("woocommerce", entry, "en"))
     assert (t("connectors.attention_retried", "en", service="WooCommerce") in html) is told
+
+
+# -- Text and values the database cannot keep ----------------------------------------------------
+
+_NUL = "Go\x00od"
+
+
+def _with_nul(platform: str, entity: str) -> dict:
+    """The one record the platform answers, a NUL character in the text a person reads."""
+    if platform == "shopify":
+        row = copy.deepcopy({"sync_products": GQL_PRODUCTS_PAGE_1[0], "sync_orders": GQL_ORDERS[1],
+                             "sync_contacts": GQL_CUSTOMERS[1]}[entity])
+        if entity == "sync_products":
+            row["title"] = _NUL
+            row["media"] = _conn([])
+        elif entity == "sync_orders":
+            row["lineItems"]["nodes"][0]["title"] = _NUL
+        else:
+            row["firstName"] = _NUL
+        return row
+    if platform == "woocommerce":
+        return _woo_product(2, name=_NUL)
+    if entity == "sync_orders":
+        [line] = (row := _invoice(platform)).get("Line") or row["LineItems"]
+        line["Description"] = _NUL
+        return row
+    row = _ROWS[platform][entity][-1]
+    return {**row, "DisplayName" if "DisplayName" in row else "Name": _NUL}
+
+
+def _answers(mock, platform: str, entity: str, row: dict) -> None:
+    """The platform's own answer to each read of its list, as it is sent."""
+    if platform == "shopify":
+        mock.post(GRAPHQL).mock(side_effect=_shop(**{
+            {"sync_products": "products", "sync_orders": "orders", "sync_contacts": "customers"}[entity]: [row]}))
+    elif platform == "woocommerce":
+        mock.get(f"{WOO}/products").mock(return_value=httpx.Response(200, json=[row]))
+    elif platform == "quickbooks":
+        name = {"sync_products": "Item", "sync_orders": "Invoice", "sync_contacts": "Customer"}[entity]
+        mock.get(QBO).mock(return_value=httpx.Response(200, json={"QueryResponse": {name: [row], "maxResults": 1}}))
+    else:
+        name = {"sync_products": "Items", "sync_orders": "Invoices", "sync_contacts": "Contacts"}[entity]
+        mock.get(url__regex=rf".*/{name}(\?.*)?$").mock(return_value=httpx.Response(200, json={name: [row]}))
+
+
+@pytest.mark.parametrize("since", [None, SINCE], ids=["first", "later"])
+@pytest.mark.parametrize("platform,entity", [("woocommerce", "sync_products"), ("shopify", "sync_products"), *_WRITERS])
+async def test_a_record_with_a_nul_character_in_its_text_comes_in_without_it(
+        connector_session, monkeypatch, platform, entity, since):
+    from celerp.models.projections import Projection
+
+    cid = str(await seed_company(connector_session))
+    if platform in ("quickbooks", "xero"):
+        connector, ctx, _ = _accounting(monkeypatch, platform)
+    else:
+        connector, ctx = ((ShopifyConnector(), _shopify_ctx()) if platform == "shopify"
+                          else (WooCommerceConnector(), _woo_ctx()))
+    ctx.company_id = cid
+    with respx.mock(assert_all_called=False) as mock:
+        _answers(mock, platform, entity, _with_nul(platform, entity))
+        result = await getattr(connector, entity)(ctx, since=since)
+    assert result.ok and result.created >= 1, (result.errors, result.attention)
+    assert not [e for e in result.attention or [] if e.get("kind") == "unwritten"]
+    stored = json.dumps([row.state for row in (await connector_session.scalars(
+        select(Projection).where(Projection.company_id == ctx.company_id))).all()])
+    assert "Good" in stored and "\\u0000" not in stored
+
+
+async def test_a_nul_character_on_a_later_page_of_an_orders_lines_is_left_out(connector_session):
+    order = copy.deepcopy(GQL_ORDERS[1])
+    [line] = order["lineItems"]["nodes"]
+    order["lineItems"]["pageInfo"] = {"hasNextPage": True, "endCursor": "c0"}
+
+    def answer(request):
+        if "orders(" in json.loads(request.content)["query"]:
+            return httpx.Response(200, json={"data": {"orders": _conn([order])}})
+        return httpx.Response(200, json={"data": {"node": {"lineItems": _conn([{**line, "title": _NUL}])}}})
+    ctx = _shopify_ctx(str(await seed_company(connector_session)))
+    with respx.mock as mock:
+        mock.post(GRAPHQL).mock(side_effect=answer)
+        result = await ShopifyConnector().sync_orders(ctx)
+    assert (result.ok, result.created, result.attention) == (True, 1, []), (result.errors, result.attention)
+
+
+def test_text_is_kept_as_it_was_sent_but_for_what_no_database_text_can_hold():
+    from celerp.connectors.base import listed
+
+    rows = [{"a\x00": ["x\x00y", {"b": "half \ud83d pair"}], "n": 1, "t": True, "none": None, "name": "Zoë 💎"}]
+    assert listed({"rows": rows}, "rows", "Xero") == [
+        {"a": ["xy", {"b": "half ? pair"}], "n": 1, "t": True, "none": None, "name": "Zoë 💎"}]
+
+
+async def _database_error(session, statement: str, **values) -> Exception:
+    """What the database driver raises for ``statement``."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    with pytest.raises(DBAPIError) as raised:
+        await session.execute(text(statement), values)
+    await session.rollback()
+    return raised.value
+
+
+_VALUE_ERRORS = {
+    "number-too-large": ("SELECT '99999999999'::int", {}),
+    "unreadable-date": ("SELECT '2026-02-31'::date", {}),
+    "nul": ("SELECT CAST(:v AS jsonb)", {"v": '"a\\u0000"'}),
+    "number-the-driver-refuses": ("SELECT CAST(:v AS int)", {"v": 99999999999}),
+}
+
+
+def _connected(monkeypatch, platform: str, entity: str, writer) -> tuple:
+    """The connector and context of a platform that holds one record, handed to ``writer``."""
+    if (platform, entity) in _WRITERS:
+        monkeypatch.setattr(f"celerp.connectors.upsert.{_WRITERS[platform, entity]}", writer)
+        return _platform(monkeypatch, platform, entity)[:2]
+    if platform == "shopify":
+        monkeypatch.setattr(items, "upsert_external_product", writer)
+        product = copy.deepcopy(GQL_PRODUCTS_PAGE_2[0])
+        product["variants"]["nodes"][0]["sku"] = "GC"
+        monkeypatch.setattr(ShopifyConnector, "_read_all", AsyncMock(return_value=[product]))
+        return ShopifyConnector(), _shopify_ctx()
+    if entity == "sync_products":
+        monkeypatch.setattr(items, "upsert_external_product", writer)
+        monkeypatch.setattr(WooCommerceConnector, "_reconcile_missing_product_links", AsyncMock(return_value=0))
+        rows = [_woo_product(7)]
+    else:
+        monkeypatch.setattr("celerp.connectors.upsert.upsert_order_from_woocommerce", writer)
+        rows = [{"id": 9, "number": "9"}]
+    monkeypatch.setattr(WooCommerceConnector, "_paginate", AsyncMock(return_value=rows))
+    return WooCommerceConnector(), _woo_ctx("00000000-0000-0000-0000-000000000001")
+
+
+_EVERY_LIST = [("woocommerce", "sync_products"), ("woocommerce", "sync_orders"), ("shopify", "sync_products"), *_WRITERS]
+
+
+@pytest.mark.parametrize("problem", list(_VALUE_ERRORS))
+@pytest.mark.parametrize("platform,entity", _EVERY_LIST)
+async def test_a_value_the_database_does_not_take_is_its_records_problem(
+        connector_session, monkeypatch, platform, entity, problem):
+    statement, values = _VALUE_ERRORS[problem]
+    writer = AsyncMock(side_effect=await _database_error(connector_session, statement, **values))
+    connector, ctx = _connected(monkeypatch, platform, entity, writer)
+    listed = None
+    for since in (None, SINCE):
+        result = await getattr(connector, entity)(ctx, since=since, attention=listed)
+        assert result.ok, result.errors
+        [entry] = listed = result.attention
+        assert (entry["kind"], entry["reason"]["message_key"]) == ("unwritten", "connectors.record_unreadable")
+        assert "SELECT" not in json.dumps(entry)
+
+
+@pytest.mark.parametrize("platform,entity", _EVERY_LIST)
+@pytest.mark.parametrize("state", ["55P03", "40P01", "57014", "08006", "53300", None])
+async def test_a_failure_of_the_database_itself_still_fails_the_run(monkeypatch, platform, entity, state):
+    from sqlalchemy.exc import DBAPIError, InterfaceError
+
+    behind = Exception("connection is closed")
+    if state:
+        behind.sqlstate = state
+    failure = (DBAPIError if state else InterfaceError)("SELECT 1", {}, behind)
+    connector, ctx = _connected(monkeypatch, platform, entity, AsyncMock(side_effect=failure))
+    result = await getattr(connector, entity)(ctx)
+    assert not result.ok and not result.attention

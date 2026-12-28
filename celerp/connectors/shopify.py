@@ -46,6 +46,7 @@ from celerp.connectors.base import (
     SyncResult,
     follow_pages,
     listed,
+    storable,
 )
 import celerp.connectors.upsert as _upsert
 from celerp.accounting_roles import Refused, catalog_refusal
@@ -211,7 +212,7 @@ class ShopifyConnector(ConnectorBase):
             async def ask(variables: dict) -> tuple[list, dict | None]:
                 page = (await self._graphql(ctx, client, conn.query, variables)).get(conn.root)
                 nodes = listed(page, "nodes", self.display_name)
-                _read_now(page)
+                _read_now({"nodes": nodes})
                 for node in nodes:
                     try:
                         for nested in conn.nested:
@@ -234,7 +235,7 @@ class ShopifyConnector(ConnectorBase):
         async def ask(variables: dict) -> tuple[list, dict | None]:
             more = _read_now(
                 ((await self._graphql(ctx, client, nested.page_query, variables)).get("node") or {})[nested.field])
-            return more["nodes"], _next_page(more, variables)
+            return storable(more["nodes"]), _next_page(more, variables)
 
         first = _next_page(inner, {"id": node["id"]})
         if first is not None:

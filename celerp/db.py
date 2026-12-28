@@ -8,6 +8,7 @@ from contextvars import ContextVar
 
 from sqlalchemy import event
 from sqlalchemy import text as _sql_text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
@@ -122,6 +123,14 @@ def sqlstate(exc: BaseException) -> str | None:
         if code:
             return str(code)
     return None
+
+
+def is_value_error(exc: BaseException) -> bool:
+    """Whether the database, or its driver before sending it, did not take a value it was given
+    (a number too large, an unreadable date), as against a failure of the database itself."""
+    return isinstance(exc, DBAPIError) and (
+        (sqlstate(exc) or "").startswith("22") or isinstance(getattr(exc.orig, "__cause__", None), ValueError))
+
 
 # Request-connection timeouts (ms). One source of truth: the engine sets them in
 # server_settings, and lifecycle_timeouts_disabled restores exactly these values

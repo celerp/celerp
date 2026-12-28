@@ -84,15 +84,16 @@ def hold_unwritten(exc: Exception, connector, *, key: str, label: str, pending: 
     module being changed) is an error of the run, whose cursor then stays, and the record is
     listed as it was (``failed``, carried_attention)."""
     from fastapi import HTTPException
-    from sqlalchemy.exc import DataError, IntegrityError
+    from sqlalchemy.exc import IntegrityError
 
     from celerp.accounting_roles import refusal_detail
     from celerp.connectors.execution import stored_line
+    from celerp.db import is_value_error
     from celerp.modules.boundary import ModuleRefused
 
     log.warning("%s: %s was not imported: %r", connector.name, label, exc)
     refused = isinstance(exc, HTTPException) and exc.status_code < 500 and not isinstance(exc, ModuleRefused)
-    if not refused and not isinstance(exc, (*_MALFORMED, DataError, IntegrityError)):
+    if not refused and not isinstance(exc, (*_MALFORMED, IntegrityError)) and not is_value_error(exc):
         errors.append(stored_line(exc, connector.name, label))
         failed.add(key)
         return

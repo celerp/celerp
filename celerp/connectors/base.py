@@ -465,16 +465,28 @@ class SyncResult:
             self.skipped += 1
 
 
+def storable(value):
+    """``value`` of a platform's answer with the characters no database text can hold taken
+    care of: a NUL is left out, half of a character pair becomes "?"."""
+    if isinstance(value, str):
+        return value.replace("\0", "").encode("utf-8", "replace").decode()
+    if isinstance(value, list):
+        return [storable(entry) for entry in value]
+    if isinstance(value, dict):
+        return {storable(key): storable(entry) for key, entry in value.items()}
+    return value
+
+
 def listed(answer, key: str, service: str) -> list:
-    """The list under ``key`` of a platform's answer. An answer that does not hold it is a
-    failed read, never an empty list: a run that took it for one would move past what it
-    did not read."""
+    """The list under ``key`` of a platform's answer, its text ``storable``. An answer that
+    does not hold it is a failed read, never an empty list: a run that took it for one would
+    move past what it did not read."""
     from celerp.accounting_roles import Refused
 
     rows = answer.get(key) if isinstance(answer, dict) else None
     if not isinstance(rows, list):
         raise Refused("connectors.list_unreadable", service=service)
-    return rows
+    return storable(rows)
 
 
 async def follow_pages(ask: Callable[[dict[str, Any]], Awaitable[tuple[list, dict[str, Any] | None]]],

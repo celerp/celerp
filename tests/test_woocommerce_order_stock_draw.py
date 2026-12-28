@@ -379,3 +379,18 @@ async def test_reading_an_unchanged_product_again_keeps_which_orders_draw(store,
     assert (await item_state(store.session, store.cid, item))["external_links"]["woocommerce"] == link
     await _import(store, _order("processing", paid=BEFORE))
     assert (await items.sellable_quantities(store.session, store.cid))[item] == 8
+
+
+@pytest.mark.parametrize("where", ["billing", "line", "note"])
+async def test_an_order_with_a_nul_character_comes_in_and_stock_is_sent(store, where):  # noqa: F811
+    await _with_two_products(store)
+    odd = _order("processing", created=AFTER, paid=AFTER)
+    odd["billing"] = {"first_name": "Ann", "last_name": "L\x00ee" if where == "billing" else "Lee",
+                      "email": "ann@example.com"}
+    if where == "line":
+        odd["line_items"][0]["name"] = "O\x00ne"
+    if where == "note":
+        odd["customer_note"] = "Hel\x00lo"
+    sent: list = []
+    assert await _run(store, [odd], plan=True, sent=sent) == []
+    assert sorted(sent) == [("1", 6), ("2", 8)]
