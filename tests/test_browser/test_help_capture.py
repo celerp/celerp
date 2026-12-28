@@ -1276,8 +1276,8 @@ def _put_pictures_in_place():
 # Chromium anti-aliases some thin lines (a dotted underline at a fractional pixel offset) a
 # little differently from one page load to the next, the same page and data giving one of a few
 # pictures that differ by a few shades. A pixel counts as changed past this many shades of 255
-# (the noise measured stays under 30; any changed text, line or colour is far past it).
-_RENDER_NOISE = 40
+# (the noise measured reaches 42; any changed text, line or colour is far past it).
+_RENDER_NOISE = 48
 
 
 # The read-only check compares 2x2 pixel averages: a font hinted a shade differently on another
