@@ -540,14 +540,18 @@ def reading_question(bank_id: str, job_id: str, question: dict, state: str) -> F
         hx_swap="outerHTML", onkeydown=call("celerpGoOnEscape", EVENT, bank_url(bank_id)), data_testid="reading-question")
 
 
+_AMOUNT_NOTES = {"amount_derived": "bank.preview_amount_derived", "amount_conflict": "bank.preview_amount_conflict"}
+
+
 def _import_form_id(job_id: str) -> str:
     return f"statement-import-{job_id}"
 
 
-def _preview_figure(line: dict, shown: str, flag: str, note: str, cls: str = "") -> FT:
-    """A line's date or amount, marked when it was worked out because the file states none."""
-    marked = flag in (line.get("flags") or [])
-    return Span(shown, *((Br(), Small(t(note), cls="text-muted")) if marked else ()), cls=cls)
+def _preview_figure(line: dict, shown: str, notes: dict[str, str], cls: str = "") -> FT:
+    """A line's date or amount with the note of each of its flags: worked out because the file
+    states none, or stated twice and not the same."""
+    marks = [note for flag, note in notes.items() if flag in (line.get("flags") or [])]
+    return Span(shown, *[part for note in marks for part in (Br(), Small(t(note), cls="text-muted"))], cls=cls)
 
 
 def _preview_status(job_id: str, idx: int, j: int, line: dict) -> FT:
@@ -571,7 +575,9 @@ def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
     whether it ties, what blocks Import, and its lines. A tabular file whose columns were
     not recognised asks for them first, then for what else it leaves open. Import confirms
     first."""
-    headers = [{f: st["header"].get(f) for f, _ in PREVIEW_FIELDS} for st in preview["statements"]]
+    # An opening balance that was worked out is not carried as given: every check works it out again.
+    headers = [{f: None if f == "opening_balance" and h.get("opening_derived") else h.get(f)
+                for f, _ in PREVIEW_FIELDS} for h in (st["header"] for st in preview["statements"])]
     state = preview_state(headers, preview.get("column_map"), preview.get("reading"))
     steps = preview.get("failed_steps") or []
     failed = [Div(P(t("bank.failed_steps", n=len(steps))), *[P(s["text"]) for s in steps],
@@ -584,21 +590,23 @@ def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
                    cls="bank-preview settings-card", data_testid="statement-preview")
     blocks = []
     for idx, st in enumerate(preview["statements"]):
-        cur = st["header"].get("currency")
+        header = st["header"]
+        cur = header.get("currency")
         tie = st.get("tie") or {}
         blocks.append(Div(
             Div(*[Div(Span(t(label), cls="form-label"),
-                      header_cell(bank_id, job_id, idx, f, st["header"].get(f), state), cls="form-field")
+                      header_cell(bank_id, job_id, idx, f, header.get(f), state),
+                      Small(t("bank.preview_amount_derived"), cls="text-muted")
+                      if f == "opening_balance" and header.get("opening_derived") else None, cls="form-field")
                   for f, label in PREVIEW_FIELDS], cls="bank-preview__header"),
             P(t("bank.preview_ties") if tie.get("ok") else t("bank.preview_not_tied"),
               cls="flash flash--success" if tie.get("ok") else "flash flash--warning"),
             *[P(b["text"], cls="flash flash--error") for b in st.get("blocking") or []],
             *[P(n, cls="text-muted") for n in st.get("notices") or []],
             Div(_head(_PREVIEW_HEAD, "bank-row--preview"),
-                *[_row(_preview_figure(l, l.get("line_date") or EMPTY, "date_derived", "bank.preview_date_derived"),
+                *[_row(_preview_figure(l, l.get("line_date") or EMPTY, {"date_derived": "bank.preview_date_derived"}),
                        Span(l.get("description") or EMPTY, cls="bank-cell--text"),
-                       _preview_figure(l, money(l.get("amount"), cur), "amount_derived", "bank.preview_amount_derived",
-                                       "bank-cell--money"),
+                       _preview_figure(l, money(l.get("amount"), cur), _AMOUNT_NOTES, "bank-cell--money"),
                        Span(money(l.get("raw_balance"), cur), cls="bank-cell--money"),
                        _preview_status(job_id, idx, j, l),
                        cls="bank-row bank-row--preview", heads=_PREVIEW_HEAD) for j, l in enumerate(st["lines"])],

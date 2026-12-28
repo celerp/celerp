@@ -1049,7 +1049,7 @@ ALLOWED_DUPLICATES = {
            'default_modules/celerp-accounting/celerp_accounting/bank_statements.py::import_statement x4',
            'default_modules/celerp-accounting/celerp_accounting/statement_reader.py::review_statement',
            'default_modules/celerp-fixed-assets/celerp_fixed_assets/fixaccount.py::<module> x2',
-           'ui/components/bank_groups.py::statement_preview x3',
+           'ui/components/bank_groups.py::statement_preview x2',
            'ui/routes/bank.py::setup_routes.preview_edit',
            'ui/routes/bank.py::setup_routes.preview_import',
            "value ('str', 'header')"): _QUEUED,

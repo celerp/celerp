@@ -595,6 +595,18 @@ async def test_a_newest_first_file_imports_and_a_line_left_out_by_its_place_in_t
     assert sorted(l["description"] for l in B.all_lines(await B.groups(client, co, bk["id"], view="all"))) == ["A", "B"]
 
 
+async def test_a_file_without_an_opening_balance_imports_with_the_one_its_running_balances_prove(client):
+    co, bk = await _co_bank(client)
+    content = (b"Date,Description,Amount,Balance\n2026-01-05,A,-10.00,90.00\n2026-01-10,B,-5.00,85.00\n"
+               b"2026-01-20,C,30.00,115.00\n")
+    preview = await B.read(client, co, [(content, "jan.csv", "text/csv")], bank_id=bk["id"])
+    header = preview["statements"][0]["header"]
+    assert header["opening_balance"] == "100.00" and header["opening_derived"] is True
+    await B.import_statement(client, co, preview, bank_id=bk["id"], header={"opening_balance": None})
+    (held,) = (await B.groups(client, co, bk["id"], view="all"))["statements"]
+    assert (float(held["opening_balance"]), float(held["closing_balance"])) == (100.0, 115.0), held
+
+
 async def test_a_file_with_a_header_and_no_rows_is_named_as_holding_no_transactions(client):
     """A file with nothing to import is reported as that file, never shown as an empty statement."""
     from ui.i18n import t

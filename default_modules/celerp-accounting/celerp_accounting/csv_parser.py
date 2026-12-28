@@ -87,16 +87,23 @@ def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int) -> dict
     description = get("description")
 
     # Amount resolution: prefer combined amount, fall back to debit/credit
-    amount: Decimal | None = None
-    if "amount" in col_map:
-        amount = _parse_decimal(get("amount"))
+    amount = _parse_decimal(get("amount"))
+    debit, credit = _parse_decimal(get("debit")), _parse_decimal(get("credit"))
+    # A debit or credit cell that states no figure leaves the row unread, never read as zero.
+    unread = (debit is None and get("debit")) or (credit is None and get("credit"))
+    # Debit = outflow (negative), credit = inflow (positive)
+    net = (credit or Decimal("0")) - (debit or Decimal("0")) if not unread and (debit or credit) else None
+    flags = []
     if amount is None:
-        debit, credit = _parse_decimal(get("debit")), _parse_decimal(get("credit"))
-        # A debit or credit cell that states no figure leaves the row unread, never read as zero.
-        unread = (debit is None and get("debit")) or (credit is None and get("credit"))
-        if not unread and (debit or credit):
-            # Debit = outflow (negative), credit = inflow (positive)
-            amount = (credit or Decimal("0")) - (debit or Decimal("0"))
+        amount = net
+        if amount is None:
+            flags = ["no_amount", *(["amount_unread"] if unread or get("amount") else [])]
+    # A debit printed as a negative figure says the same as the amount beside it.
+    elif net is not None and amount != net and not (amount < 0 and amount == debit and not credit):
+        flags = ["amount_conflict"]
+        # One figure, two directions: the column it stands in says which. Else the amount as stated.
+        if abs(amount) == abs(net):
+            amount = net
 
     raw_balance = _parse_decimal(get("balance")) if "balance" in col_map else None
     reference = get("reference") or None
@@ -108,7 +115,7 @@ def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int) -> dict
         "amount": str(amount) if amount is not None else None,
         "raw_balance": str(raw_balance) if raw_balance is not None else None,
         "reference": reference,
-        "flags": [] if amount is not None else ["no_amount"],
+        "flags": flags,
         "raw_csv_row": dict(row),
         "_row_idx": idx,
     }

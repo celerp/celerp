@@ -167,44 +167,69 @@ def _ends(amounts: list[Decimal | None], balances: list[Decimal | None]) -> list
     return [b for a, b in zip(amounts, balances) if a is not None or b is not None]
 
 
+def _start(amounts: list[Decimal | None], balances: list[Decimal | None], unread: bool) -> Decimal | None:
+    """The opening balance the first running balance gives: what stood before the lines up to it.
+    A first line that states no amount (a balance brought forward) stands on it already; one whose
+    amount is ``unread`` may have moved money, so it gives none."""
+    first = next((i for i, b in enumerate(balances) if b is not None), None)
+    if first is None:
+        return None
+    if first == 0 and amounts[0] is None:
+        return None if unread else balances[0]
+    before = amounts[:first + 1]
+    return None if None in before else balances[first] - sum(before)
+
+
 def _reading(opening: Decimal | None, closing: Decimal | None, amounts: list[Decimal | None],
-             balances: list[Decimal | None]) -> tuple[bool, bool, Decimal | None, bool | None, int | None, dict[int, Decimal]]:
-    """(newest first, signs reversed, closing, ties, first breaking line, amounts worked out by
-    line in the order read) of the reading the balances prove: as listed, else with every amount
+             balances: list[Decimal | None], unread: set[int]) -> tuple[
+                 Decimal | None, bool, bool, Decimal | None, bool | None, int | None, dict[int, Decimal]]:
+    """(opening, newest first, signs reversed, closing, ties, first breaking line, amounts worked
+    out by line in the order read) of the reading the balances prove: as listed, else with every amount
     reversed (card statements print spending as positive), listed newest first, or both. With an
     opening balance the statement must tie out that way. Without one its running balances must
-    follow each other that way only: when several readings do, only the opening balance can tell,
-    so it is asked for. The reading that works out the fewest amounts comes first; when equal ones
+    follow each other that way only, and the opening is worked out from the first of them (see
+    ``_start``; ``unread`` holds the lines whose amount cannot be read): when several readings do,
+    only the opening balance can tell, so it is asked for. The reading that works out the fewest amounts comes first; when equal ones
     work out different amounts, none is proven. None proven: the break as listed stands."""
     ends = _ends(amounts, balances)
 
+    def ordered(newest_first: bool, flipped: bool) -> tuple[list, list]:
+        step = -1 if newest_first else 1
+        return [-a if flipped and a is not None else a for a in amounts[::step]], balances[::step]
+
     def tie(newest_first: bool, flipped: bool, start: Decimal | None) -> tuple:
-        step, end = (-1 if newest_first else 1), closing
+        end = closing
         # A file listed newest first has its closing balance on its first line.
         if newest_first and ends and closing in (None, ends[-1]):
             end = ends[0]
-        return (newest_first, flipped, end,
-                *_tie(start, end, [-a if flipped and a is not None else a for a in amounts[::step]], balances[::step]))
+        return (start, newest_first, flipped, end, *_tie(start, end, *ordered(newest_first, flipped)))
 
     def moved(result: tuple) -> dict[int, Decimal]:
         """The money worked out, by the line's place in the file."""
-        return {len(amounts) - 1 - i if result[0] else i: a for i, a in result[-1].items() if a}
+        return {len(amounts) - 1 - i if result[1] else i: a for i, a in result[-1].items() if a}
 
     def told(result: tuple) -> tuple:
         """What the reading says of the money: the amounts worked out and the sign of those read."""
-        return moved(result), result[1] and any(amounts)
+        return moved(result), result[2] and any(amounts)
 
     readings = ((False, False), (False, True), (True, False), (True, True))
-    proven = [r for r in readings if tie(*r, opening)[3]]
+    proven = [r for r in readings if tie(*r, opening)[4]]
     if proven:
         found = sorted((tie(*r, opening) for r in proven), key=lambda result: len(moved(result)))
         if moved(found[0]) and any(told(o) != told(found[0]) for o in found if len(moved(o)) == len(moved(found[0]))):
-            return False, False, closing, False, None, {}
+            return opening, False, False, closing, False, None, {}
         return found[0]
     if opening is None:
-        proven = [r for r in readings if tie(*r, None)[3] is not False]
+        starts = [(r, _start(*ordered(*r), (len(amounts) - 1 if r[0] else 0) in unread)) for r in readings]
+        found = sorted((result for r, start in starts if start is not None and (result := tie(*r, start))[4]),
+                       key=lambda result: len(moved(result)))
+        # Two balances can agree by chance when the file is also turned: that takes three.
+        if found and (len(found) == 1 or len(moved(found[0])) < len(moved(found[1]))) and (
+                found[0][1:3] == readings[0] or sum(b is not None for b in balances) > 2):
+            return found[0]
+        proven = [r for r in readings if tie(*r, None)[4] is not False]
         if len(proven) > 1 and proven[0] != readings[0]:
-            return False, False, closing, None, None, {}
+            return None, False, False, closing, None, None, {}
     return tie(*(proven or readings)[0], opening)
 
 
@@ -276,7 +301,7 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
     if currency != bank_currency.upper():
         blocking.append(_block("currency", currency=currency, bank_currency=bank_currency))
     blocking += [_block("header_too_long", **params) for params in _too_long(header, _HEADER_LIMITS)]
-    opening = _money(header.get("opening_balance"), bank_currency)
+    given = _money(header.get("opening_balance"), bank_currency)
     closing = _money(header.get("closing_balance"), bank_currency)
     balances = [_money(raw.get("raw_balance"), bank_currency) for raw in lines]
     amounts = [_money(raw.get("amount"), bank_currency) for raw in lines]
@@ -286,9 +311,20 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
     # running balance, every line in them, those already imported too (the balances count them).
     # Only then is each line's identity read, from its amount in the bank's convention, and the
     # duplicates left out of the import.
-    newest_first, flipped, closing, ties, first_break, worked = _reading(opening, closing, amounts, balances)
+    unread, unsure = ({i for i, raw in enumerate(lines) if flag in (raw.get("flags") or [])}
+                      for flag in ("amount_unread", "amount_conflict"))
+    found = _reading(given, closing, amounts, balances, unread)
+    if unsure and found[4] is False:
+        # An amount the file contradicts gives way to the one the balances prove.
+        proven = [None if i in unsure else a for i, a in enumerate(amounts)]
+        if (again := _reading(given, closing, proven, balances, unread | unsure))[4] is not False:
+            found, amounts = again, proven
+    opening, newest_first, flipped, closing, ties, first_break, worked = found
+    opening_derived = given is None and opening is not None
+    if opening_derived:
+        notices.append(t("acct.recon_opening_derived"))
     if newest_first:
-        lines = lines[::-1]
+        lines, amounts = lines[::-1], amounts[::-1]
         notices.append(t("acct.recon_newest_first"))
     dates, derived = _line_dates(lines, header.get("period_end"))
     start = header.get("period_start") or min(filter(None, dates), default=None)
@@ -300,7 +336,7 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
     out: list[dict] = []
     seen: dict[tuple, int] = {}
     for i, raw in enumerate(lines):
-        amount = _money(raw.get("amount"), bank_currency)
+        amount = amounts[i]
         balance = _money(raw.get("raw_balance"), bank_currency)
         # A line sent back from the review keeps its marks: what it holds is still not the bank's own.
         flags = set(raw.get("flags") or []) - {"no_amount"}
@@ -326,8 +362,9 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
                        "(card statements print spending as positive).")
     for i, amount in worked.items():
         out[i]["amount"] = amount or None
-    for flag, notice in (("amount_derived", "acct.recon_amounts_derived"), ("no_amount", "acct.recon_lines_left_out")):
-        named = [i + 1 for i, line in enumerate(out) if flag in line["flags"] and (flag == "amount_derived" or i in worked)]
+    for flag, notice in (("amount_derived", "acct.recon_amounts_derived"), ("no_amount", "acct.recon_lines_left_out"),
+                         ("amount_conflict", "acct.recon_amounts_conflict")):
+        named = [i + 1 for i, line in enumerate(out) if flag in line["flags"] and (flag != "no_amount" or i in worked)]
         if named:
             notices.append(t(notice, lines=_some(named)))
 
@@ -401,6 +438,7 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
                 line[field] = str(line[field])
     return {
         "header": {**header, "currency": currency, "period_start": start, "period_end": end,
+                   **({"opening_balance": str(opening)} if opening_derived else {}), "opening_derived": opening_derived,
                    "closing_balance": None if closing is None else str(closing)},
         "lines": out,
         "tie": {"ok": ties, "first_break": first_break},

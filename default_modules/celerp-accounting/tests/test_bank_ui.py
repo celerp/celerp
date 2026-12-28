@@ -6,6 +6,7 @@ every bank input. API answers are mocked; the API is covered in test_bank_statem
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from urllib.parse import quote
@@ -326,6 +327,23 @@ async def test_the_preview_marks_a_worked_out_amount_and_a_line_left_out(ui_clie
     with patch("ui.api_client.statement_preview", AsyncMock(return_value=found)):
         page = await ui_client.get("/accounting/reconcile/bank/b1/preview/j1")
     assert page.text.count("Worked out from the balances") == 1 and page.text.count("Not imported: no amount") == 1
+
+
+async def test_the_preview_marks_a_worked_out_opening_balance_and_an_amount_stated_twice(ui_client):
+    """The opening balance is shown and marked, and is not carried on as if it had been typed."""
+    line = {"line_date": "2026-01-02", "description": "A", "raw_balance": "90.00", "duplicate": False, "probable": False}
+    found = {"job_id": "j1", "bank_id": "b1", "receipts": [], "failed_steps": [], "column_map": None, "reading": None,
+             "question": None, "statements": [{
+                 "file_id": "f1", "header": {"currency": "USD", "opening_balance": "100.00", "opening_derived": True},
+                 "tie": {"ok": True}, "blocking": [], "notices": [],
+                 "lines": [{**line, "amount": "-10.00", "flags": ["amount_conflict"], "ticked": True}]}]}
+    _signed_in(ui_client)
+    with patch("ui.api_client.statement_preview", AsyncMock(return_value=found)):
+        page = await ui_client.get("/accounting/reconcile/bank/b1/preview/j1")
+    assert page.text.count("Worked out from the balances") == 1 and page.text.count("The file states two amounts") == 1
+    assert 'value="100.00"' in page.text
+    state = html.unescape(re.search(r'name="state" value=(["\'])(.*?)\1', page.text)[2])
+    assert json.loads(state)["headers"][0]["opening_balance"] is None
 
 
 @pytest.mark.parametrize("path", ["/accounting/reconcile/bank/b1/preview/j1",
