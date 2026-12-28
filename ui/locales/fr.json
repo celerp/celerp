@@ -8635,6 +8635,7 @@
   "acct.recon_reason_client": "Le client a dit : {answer}.",
   "ai.warn_credits": "Cela lit {count} fichiers avec des crédits d'IA.",
   "ai.warn_credits_one": "Ceci lit 1 fichier avec des crédits d'IA.",
+  "ai.warn_other_currency": "Ceci est en {currency}, mais votre entreprise tient sa comptabilité en {base}. Vérifiez que c'est correct avant de confirmer.",
   "acct.recon_block_currency": "Ce relevé est en {currency} ; le compte bancaire est en {bank_currency}.",
   "acct.recon_block_no_amount": "La ligne {n} ne contient aucun montant lisible.",
   "acct.recon_block_outside_period": "La ligne {n} ({date}) est en dehors de la période du relevé.",

@@ -544,6 +544,33 @@ async def test_journal_date_filter_and_order(client):
     assert Decimal(edge["total_credit"]) == Decimal("10.0")
 
 
+def assert_net_balances(journal: dict, tb: dict) -> None:
+    """The trial balance shows each account's posted lines of ``journal`` as one net figure, on
+    the debit or the credit side, and its two totals are the sums of those figures."""
+    net: dict[str, Decimal] = {}
+    for line in (l for e in journal["entries"] if e["status"] == "posted" for l in e["lines"]):
+        net[line["account"]] = net.get(line["account"], Decimal(0)) + Decimal(line["debit"]) - Decimal(line["credit"])
+    assert {l["code"]: (Decimal(l["total_debit"]), Decimal(l["total_credit"])) for l in tb["lines"]} == {
+        code: (max(v, Decimal(0)), max(-v, Decimal(0))) for code, v in net.items()}
+    assert Decimal(tb["total_debit"]) == Decimal(tb["total_credit"]) == sum(v for v in net.values() if v > 0)
+
+
+@pytest.mark.asyncio
+async def test_the_trial_balance_shows_each_accounts_net_balance_on_one_side(client):
+    """1,028.40 put on an account and 88.00 taken off it read as a debit of 940.40."""
+    tok = await _reg(client)
+    await _post_manual_je(client, tok, _bal(1028.40), ts="2026-01-10")
+    lines = [{**l, "debit": l["credit"], "credit": l["debit"]} for l in _bal(88.0)]
+    assert (await _post_manual_je(client, tok, lines, ts="2026-01-11")).status_code == 200
+    tb = (await client.get("/accounting/trial-balance", headers=_h(tok))).json()
+    # The company's sample stock has its own opening entry, on other accounts.
+    shown = {l["code"]: (l["total_debit"], l["total_credit"], l["net"]) for l in tb["lines"]}
+    assert shown["1111"] == ("940.40", "0.00", "940.40")
+    assert shown["4100"] == ("0.00", "940.40", "-940.40")
+    assert tb["balanced"] is True
+    assert_net_balances(await _journal(client, tok), tb)
+
+
 @pytest.mark.asyncio
 async def test_entries_of_one_day_list_in_posting_order(client):
     """Entries sharing a date read in the order they were posted, in the journal, an
@@ -1814,8 +1841,8 @@ async def test_cross_report_consistency(client):
     gl = (await client.get("/accounting/general-ledger", headers=_h(tok),
                            params={"date_to": "2026-12-31"})).json()
 
-    assert Decimal(journal["total_debit"]) == Decimal(tb["total_debit"])
-    assert Decimal(journal["total_credit"]) == Decimal(tb["total_credit"])
+    assert Decimal(journal["total_debit"]) == Decimal(journal["total_credit"])
+    assert_net_balances(journal, tb)
     assert gl["balanced"] is True
     tb_net = {l["code"]: l["net"] for l in tb["lines"]}
     for row in gl["rows"]:
@@ -2328,8 +2355,8 @@ async def test_cross_report_consistency_with_line_fx(client):
     gl = (await client.get("/accounting/general-ledger", headers=_h(tok),
                            params={"date_to": "2026-12-31"})).json()
 
-    assert Decimal(journal["total_debit"]) == Decimal(tb["total_debit"])
-    assert Decimal(journal["total_credit"]) == Decimal(tb["total_credit"])
+    assert Decimal(journal["total_debit"]) == Decimal(journal["total_credit"])
+    assert_net_balances(journal, tb)
     assert gl["balanced"] is True
 
     tb_net = {l["code"]: l["net"] for l in tb["lines"]}

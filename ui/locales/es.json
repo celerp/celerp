@@ -8635,6 +8635,7 @@
   "acct.recon_reason_client": "El cliente dijo: {answer}.",
   "ai.warn_credits": "Esto lee {count} archivos con créditos de IA.",
   "ai.warn_credits_one": "Esto lee 1 archivo con créditos de IA.",
+  "ai.warn_other_currency": "Esto está en {currency}, pero su empresa lleva la contabilidad en {base}. Compruebe que sea correcto antes de confirmar.",
   "acct.recon_block_currency": "Este extracto está en {currency}; la cuenta bancaria está en {bank_currency}.",
   "acct.recon_block_no_amount": "La línea {n} no tiene ningún importe que se pueda leer.",
   "acct.recon_block_outside_period": "La línea {n} ({date}) está fuera del período del extracto.",

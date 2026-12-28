@@ -278,7 +278,8 @@ async def login_force(request: Request, payload: LoginRequest, session: AsyncSes
 
     if only_one:
         from celerp.services.session_tracker import invalidate_all_sessions as _invalidate_all
-        evicting_ip = request.client.host if request.client else None
+        # An IPv6 caller is counted by its network; the message names it as an address.
+        evicting_ip = request_caller(request).partition("/")[0]
         await _invalidate_all(session, str(user.id), evicting_ip=evicting_ip)
     return await issue_token_pair(session, user=user, company_id=link.company_id, expected_snonce=None)
 

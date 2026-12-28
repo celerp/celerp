@@ -72,7 +72,8 @@ class _Lookups(routes._Lookups):
 
 async def _proposal_texts(rows, extraction) -> list[str]:
     entry = {"file_id": "f1", "filename": "scan.png"}
-    records, summary = await routes._bill_proposals(_Lookups(rows), entry, extraction, datetime.now(timezone.utc))
+    records, summary = await routes._bill_proposals(_Lookups(rows), entry, extraction, datetime.now(timezone.utc),
+                                                    {"currency": "THB"})
     texts = [summary]
     for record in records:
         texts.append(i18n.read_kept(record["title"]))

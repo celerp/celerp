@@ -8635,6 +8635,7 @@
   "acct.recon_reason_client": "Klien mengatakan: {answer}.",
   "ai.warn_credits": "Ini membaca {count} berkas dengan kredit AI.",
   "ai.warn_credits_one": "Ini membaca 1 berkas dengan kredit AI.",
+  "ai.warn_other_currency": "Ini dalam {currency}, sedangkan pembukuan perusahaan Anda menggunakan {base}. Periksa apakah ini benar sebelum mengonfirmasi.",
   "acct.recon_block_currency": "Rekening koran ini dalam {currency}; rekening bank dalam {bank_currency}.",
   "acct.recon_block_no_amount": "Baris {n} tidak memiliki jumlah yang dapat dibaca.",
   "acct.recon_block_outside_period": "Baris {n} ({date}) berada di luar periode rekening koran.",

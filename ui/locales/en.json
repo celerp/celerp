@@ -8635,6 +8635,7 @@
   "acct.recon_reason_client": "Client said: {answer}.",
   "ai.warn_credits": "This reads {count} files with AI credits.",
   "ai.warn_credits_one": "This reads 1 file with AI credits.",
+  "ai.warn_other_currency": "This is in {currency}, but your company keeps its books in {base}. Check that this is right before you confirm.",
   "acct.recon_block_currency": "This statement is in {currency}; the bank account is in {bank_currency}.",
   "acct.recon_block_no_amount": "Line {n} has no amount that can be read.",
   "acct.recon_block_outside_period": "Line {n} ({date}) is outside the statement period.",

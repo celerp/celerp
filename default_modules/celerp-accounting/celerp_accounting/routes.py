@@ -2163,7 +2163,7 @@ async def account_ledger(
     }
 
 
-@router.get("/trial-balance", openapi_extra={"x-celerp-agent": True}, summary="Show the trial balance with the debit and credit total of every account.")
+@router.get("/trial-balance", openapi_extra={"x-celerp-agent": True}, summary="Show the trial balance: the net balance of every account, as a debit or a credit.")
 async def trial_balance(
     date_from: str | None = None,
     date_to: str | None = None,
@@ -2171,7 +2171,7 @@ async def trial_balance(
     _: None = require_permission("view_financial_reports"),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Trial balance: one row per account with debit/credit totals.
+    """Trial balance: one row per account with its net balance on the debit or the credit side.
 
     Reads posted journal_entry projections. Each journal entry stores
     entries: [{account, debit?, credit?}] in its state.
@@ -2187,7 +2187,7 @@ async def trial_balance(
     account_map = {a.code: a for a in accounts}
 
     # Accumulate raw debit/credit per account code
-    raw: dict[str, tuple[Decimal, Decimal]] = {}  # code -> (total_debit, total_credit)
+    raw: dict[str, tuple[Decimal, Decimal]] = {}  # code -> (debits, credits)
     for _, state, ts in posted:
         if date_from and ts < date_from:
             continue
@@ -2206,7 +2206,8 @@ async def trial_balance(
     total_credit = Decimal(0)
     for code in sorted(raw):
         acc = account_map.get(code)
-        d, c = raw[code]
+        net = raw[code][0] - raw[code][1]
+        d, c = max(net, Decimal(0)), max(-net, Decimal(0))
         total_debit = money_total((total_debit, d))
         total_credit = money_total((total_credit, c))
         lines.append({
@@ -2215,7 +2216,7 @@ async def trial_balance(
             "account_type": acc.account_type if acc else "unknown",
             "total_debit": money_text(d, base),
             "total_credit": money_text(c, base),
-            "net": money_text(d - c, base),
+            "net": money_text(net, base),
         })
 
     return {

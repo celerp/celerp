@@ -546,7 +546,7 @@ class TestRestoreJourneyNotice:
             assert "a new session was started" not in r.text
 
             (tmp_path / RESTORE_NOTICE_FILE).unlink()
-            r2 = await ui_client.get("/login?reason=evicted")
+            r2 = await ui_client.get("/login?reason=evicted&by=192.0.2.7")
             assert "a new session was started" in r2.text  # an ordinary eviction is unchanged
             assert '<a href="https://celerp.com/pricing" target="_blank" rel="noopener noreferrer">relay service</a>' in r2.text
 

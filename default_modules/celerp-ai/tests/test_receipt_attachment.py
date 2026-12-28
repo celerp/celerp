@@ -28,7 +28,7 @@ async def test_bill_proposal_does_not_leave_transient_upload_id_in_notes():
                   "line_items": [{"description": "Parts", "quantity": 2, "unit_price": 10}],
                   "total": 20, "reference": "REF123"}
     records, summary = await routes._bill_proposals(
-        Lookups(), entry, extraction, datetime.now(timezone.utc))
+        Lookups(), entry, extraction, datetime.now(timezone.utc), {"currency": "THB"})
     (proposal,) = [r for r in records if r["name"] == routes._DOCS_CREATE]
     body = proposal["arguments"]["body"]
     assert proposal["file_id"] == entry["file_id"]

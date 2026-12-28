@@ -671,6 +671,31 @@ async def test_refinalize_after_revert_puts_the_freight_back_where_it_was(client
     await assert_settled(client, session, auth)
 
 
+async def test_a_return_booked_without_its_freight_entry_still_lets_the_bill_go_back(client, session, auth):
+    """The same goods where the return's own freight entry was never booked, as an earlier release
+    left it: the bill still goes back to its order, and the freight the return took comes off
+    stock shrinkage."""
+    from sqlalchemy import delete
+
+    from celerp.models.projections import Projection
+
+    await _seed(session, auth)
+    lot = await _opening(client, auth, 2, 1.0)
+    doc = await _po_into(client, auth, lot, 2, 0.25, shipping=1.0)
+    await _sell(client, auth, lot, 1)
+    r = await _return(client, auth, doc, lot, 2)
+    assert r.status_code == 200, r.text
+    gone = await session.execute(delete(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id.like(f"je:auto:{doc}:landed-rtn:%")))
+    assert gone.rowcount == 1
+    await session.commit()
+    before = await _b(session, auth, "5100", "6970")
+    r = await _post(client, auth, doc, "revert-to-draft")
+    assert r.status_code == 200, r.text
+    after = await _b(session, auth, "5100", "6970")
+    assert (round(before["5100"] - after["5100"], 2), round(before["6970"] - after["6970"], 2)) == (0.25, 0.75)
+
+
 async def _cost_of_sales(session, auth, doc: str) -> float:
     from celerp.services import auto_je
     from celerp.services.money import money_net, money_total

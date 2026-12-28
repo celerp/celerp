@@ -398,6 +398,9 @@ a:hover { text-decoration: underline; }
 /* ─── Data table ──────────────────────────────────────────────────────── */
 /* Scroll wrapper enables horizontal scroll when many columns are visible.
    The inner table keeps overflow:visible so autocomplete dropdowns can escape. */
+/* The manual entry's one message, a refusal or the gap still open: its place is kept, so
+   the buttons under it stay put while amounts are typed. */
+.je-message { min-height: 20px; margin: 12px 0; }
 .table-scroll-wrap { overflow-x: auto; width: 100%; }
 /* A table's box scrolled short of either end shades that edge, so columns out of view on a
    narrow screen are not mistaken for none. The shade is an overlay drawn above the table (an

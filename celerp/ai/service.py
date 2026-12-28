@@ -48,7 +48,7 @@ from celerp.help.search import module_enabled
 from celerp.modules.loader import CORE_FOLDED, loaded_modules, manifest_label, module_label
 from celerp.modules.registry import uses_module
 from celerp.services.field_schema import field_visibility
-from celerp.services.money import typed_float
+from celerp.services.money import CURRENCY, typed_float
 from celerp.services.permissions import read_authority, role_has_permission
 from ui.i18n import current_lang, kept, lang_label, refusal_text, t
 
@@ -300,7 +300,8 @@ _BOOKS_CURRENCY_PROMPT = """
 The company keeps its books in {currency}, as set in {screen}. Take the
 books' currency from there only, never from a bank account or a file. When a file, a
 statement or a bank account is in another currency, say so and ask the user to check
-the company and bank account currencies before you propose importing or posting it."""
+the company and bank account currencies before you propose importing or posting it.
+When the user says it is right, propose it in the currency it states."""
 
 _NO_BOOKS_CURRENCY_PROMPT = """
 
@@ -501,9 +502,32 @@ def _selection_size(capability: dict, arguments: dict) -> int | None:
     return sum(_picked(body, path.split(".")) for path in selection.split())
 
 
-def _card_warnings(capability: dict, count: int | None, arguments: dict | None) -> list[dict]:
+def other_currency_warnings(arguments, company_settings: dict) -> list[str]:
+    """One line per currency *arguments* name, at any depth, that the books are not kept in."""
+    found: set[str] = set()
+
+    def read(value) -> None:
+        if isinstance(value, dict):
+            if isinstance(value.get(CURRENCY), str):
+                found.add(value[CURRENCY].strip().upper())
+            value = list(value.values())
+        if isinstance(value, list):
+            for part in value:
+                read(part)
+
+    read(arguments)
+    books = _books_currency_set(company_settings)
+    if not books:
+        return []
+    return [t("ai.warn_other_currency", currency=currency, base=books.upper())
+            for currency in sorted(found - {"", books.upper()})]
+
+
+def _card_warnings(capability: dict, count: int | None, arguments: dict | None,
+                   currencies: list[str] | None = None) -> list[dict]:
     """What the card says before the user confirms: how many records it changes, how
-    many files it reads with AI credits, and whether a message leaves the company."""
+    many files it reads with AI credits, whether a message leaves the company, and the
+    *currencies* lines (``other_currency_warnings``)."""
     warnings = []
     if count is not None:
         warnings.append(t("ai.warn_selection_size_one") if count == 1 else t("ai.warn_selection_size", count=count))
@@ -512,6 +536,7 @@ def _card_warnings(capability: dict, count: int | None, arguments: dict | None) 
         warnings.append(t("ai.warn_credits_one") if len(files) == 1 else t("ai.warn_credits", count=len(files)))
     if capability.get("outside"):
         warnings.append(t("ai.warn_outside_message"))
+    warnings += currencies or []
     return [kept(w) for w in warnings]
 
 
@@ -951,7 +976,8 @@ async def _agent_loop(
                     keyed=capability.get("keyed") is True,
                     warnings=_card_warnings(capability, len(arguments["records"]) if name == PROPOSE_FOR_EACH
                                             else _selection_size(capability, arguments),
-                                            None if name == PROPOSE_FOR_EACH else arguments),
+                                            None if name == PROPOSE_FOR_EACH else arguments,
+                                            other_currency_warnings(arguments, company_settings)),
                     for_each=name == PROPOSE_FOR_EACH,
                     check_screen=screen_of(capability, {} if name == PROPOSE_FOR_EACH else arguments, "check_screen"),
                     card_screen=screen_of(capability, {} if name == PROPOSE_FOR_EACH else arguments, "card_screen"),

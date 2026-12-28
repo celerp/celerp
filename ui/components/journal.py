@@ -360,7 +360,7 @@ def _entry_cells(row: dict, has_fx: bool, change_fund: dict | None = None) -> li
     cells = [
         Td(row["ts"], cls="cell--mono"),
         Td(_source_cell(row)),
-        Td(*memo_bits, cls="cell--muted"),
+        Td(*memo_bits, cls="cell--muted cell--note"),
         Td("", cls="cell--number"),
         Td("", cls="cell--number"),
     ]
@@ -384,7 +384,7 @@ def _line_cells(row: dict, currency: str | None, has_fx: bool) -> list:
         Td(""),
         Td(""),
         Td(f"{row.get('account', '')} {row.get('name', '')}".strip(),
-           style="padding-left:2rem"),
+           cls="cell--note", style="padding-left:2rem"),
         Td(posting_money(debit, currency), cls="cell--number"),
         Td(posting_money(credit, currency), cls="cell--number"),
     ]
@@ -444,7 +444,7 @@ def _item_cells(row: dict, currency: str | None, has_fx: bool) -> list:
         Td(_source_cell(row)),
         Td(_item_or_note(row)),
         Td(f"{row.get('account', '')} {row.get('name', '')}".strip()),
-        Td(row.get("memo", ""), cls="cell--muted"),
+        Td(row.get("memo", ""), cls="cell--muted cell--note"),
         Td(fx_currency or currency or EMPTY, cls="cell--mono"),
         Td(f"{qty.normalize():f}" if qty else EMPTY, cls="cell--number"),
         Td(money_or_empty(row.get("unit_price"), fx_currency or currency), cls="cell--number"),

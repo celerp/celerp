@@ -38,7 +38,7 @@ def _login() -> Response:
 
 async def _no_access(request: Request, e: APIError, title: str) -> FT:
     return await base_shell(page_header(title), no_access_banner(e), title=page_title("nav.reconcile"),
-                            nav_active="accounting", request=request)
+                            nav_active="reconcile", request=request)
 
 
 def _view(value: str | None) -> str:
@@ -120,7 +120,7 @@ def setup_routes(app):
             *BG.page_flashes(request.query_params),
             P(t("bank.list_intro"), cls="text-muted") if banks else P(t("acct.no_bank_accounts_configured"), cls="empty-state"),
             Div(*rows, cls="bank-list settings-card") if rows else None,
-            title=page_title("bank.list_title"), nav_active="accounting", request=request)
+            title=page_title("bank.list_title"), nav_active="reconcile", request=request)
 
     @app.get("/accounting/reconcile/bank/{bank_id}")
     async def bank_page(request: Request, bank_id: str):
@@ -153,7 +153,7 @@ def setup_routes(app):
             BG.relabel_notice(bank, bank_url(bank_id)),
             body,
             Script(src="/static/bank-page.js"),
-            title=page_title("nav.reconcile"), nav_active="accounting", request=request)
+            title=page_title("nav.reconcile"), nav_active="reconcile", request=request)
 
     @app.post("/accounting/reconcile/bank/{bank_id}/drop")
     async def drop(request: Request, bank_id: str):
