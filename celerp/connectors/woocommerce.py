@@ -823,33 +823,40 @@ class WooCommerceConnector(ConnectorBase):
         }
         pending: dict[str, dict] = {}
         processed: set[str] = set()
+        errors: list[str] = []
 
         async def _import(order: dict) -> None:
             order_id = str(order.get("id"))
             processed.add(order_id)
             pending.pop(order_id, None)
-            entry = carried.get(order_id)
-            signature = _upsert.woocommerce_reconciliation_signature(order)
-            chosen = (entry or {}).get("import_next")
-            if entry and entry.get("reconciled") and entry.get("signature") == signature:
-                pending[order_id] = entry
-                if entry.get("number_held"):
-                    # Never imported: the person found the record holding its number is this order.
-                    return
+            entry = carried.get(order_id) or {}
+            chosen = entry.get("import_next")
+            signature = None
             try:
+                signature = _upsert.woocommerce_reconciliation_signature(order)
+                if entry.get("reconciled") and entry.get("signature") == signature:
+                    pending[order_id] = entry
+                    if entry.get("number_held"):
+                        # Never imported: the person found the record holding its number is this order.
+                        return
                 result.record(await _upsert.upsert_order_from_woocommerce(
                     ctx.company_id, order, first_sync, take_next_number=chosen == signature))
             except Exception as exc:
+                label = f"Order {order.get('number') or order_id}"
+                if not getattr(exc, "signature", None):
+                    pending.pop(order_id, None)
+                    _upsert.hold_unwritten(exc, self, key=order_id, label=label, pending=pending, errors=errors)
+                    # Listed as it was: the order was not reached, or cannot be compared with
+                    # the state a person decided on.
+                    if entry and (order_id not in pending
+                                  or signature is None and (chosen or entry.get("reconciled"))):
+                        pending[order_id] = entry
+                    return
                 log.warning("woocommerce.sync_orders order %s needs attention: %s", order_id, exc)
-                pending[order_id] = {
-                    "id": order_id,
-                    "label": f"Order {order.get('number') or order_id}",
-                    "reason": refusal_detail(exc),
-                }
                 # A change only a person can reconcile carries the signature
                 # they mark reconciled; other reasons clear once data is fixed.
-                if getattr(exc, "signature", None):
-                    pending[order_id]["signature"] = exc.signature
+                pending[order_id] = {
+                    "id": order_id, "label": label, "reason": refusal_detail(exc), "signature": exc.signature}
                 # A number another record holds names it and the next free number.
                 if getattr(exc, "number_held", None):
                     pending[order_id]["number_held"] = exc.number_held
@@ -857,6 +864,9 @@ class WooCommerceConnector(ConnectorBase):
                     if chosen and chosen != signature:
                         pending[order_id]["reason"] = catalog_refusal(
                             "connectors.import_as_order_changed", next=exc.number_held["next_number"])
+
+        def _all_named(rows: list) -> bool:
+            return all(isinstance(row, dict) and row.get("id") for row in rows)
 
         def _readable(rows: list) -> list[dict]:
             unread: list[_upsert.UnreadRecord] = []
@@ -886,7 +896,7 @@ class WooCommerceConnector(ConnectorBase):
                         else {**carried[order_id], "reason": _upsert.reread_refused(self)}
                         for order_id in chunk})
                     continue
-                result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
+                result.errors = [*errors, stored_line(exc, self.name, "WooCommerce API error")]
                 # Orders already retried keep their new outcome; the rest
                 # stay as carried.
                 result.attention = [
@@ -896,6 +906,12 @@ class WooCommerceConnector(ConnectorBase):
                 return result
             for order in _readable(retried):
                 await _import(order)
+            if not _all_named(retried):
+                # Any of those not answered may be the one without its id: they stay as they are.
+                unnamed = [order_id for order_id in chunk if order_id not in processed]
+                not_reread.update(unnamed)
+                pending.update({order_id: carried[order_id] for order_id in unnamed})
+
         async def _hold_missing(order_ids: list[str]) -> None:
             for order_id in order_ids:
                 processed.add(order_id)
@@ -917,7 +933,7 @@ class WooCommerceConnector(ConnectorBase):
         try:
             orders = await self._paginate(ctx, "/orders", params=params or None)
         except (httpx.HTTPStatusError, ValueError) as exc:
-            result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
+            result.errors = [*errors, stored_line(exc, self.name, "WooCommerce API error")]
             result.attention = [*pending.values(), *_upsert.still_unwritten(attention, pending, result.errors)]
             return result
 
@@ -939,11 +955,15 @@ class WooCommerceConnector(ConnectorBase):
                         ctx, "/orders", params={"include": ",".join(chunk), "_fields": "id"}
                     )
                 except (httpx.HTTPStatusError, ValueError) as exc:
-                    result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
+                    errors.append(stored_line(exc, self.name, "WooCommerce API error"))
                     break
+                if not _all_named(present):
+                    log.warning("woocommerce.sync_orders: an order came without its id, so none is held as gone")
+                    continue
                 present_ids = {str(order.get("id")) for order in present}
                 await _hold_missing([order_id for order_id in chunk if order_id not in present_ids])
 
+        result.errors = errors or None
         result.attention = list(pending.values())
         log.info(
             "woocommerce.sync_orders company=%s created=%d skipped=%d",

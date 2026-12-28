@@ -914,7 +914,7 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "invoices_awaiting_issue", "issued_change_attention",
         "hold_missing_woocommerce_order", "upsert_contact_from_shopify",
         "upsert_contact_from_quickbooks", "upsert_contact_from_xero",
-        "import_store_product", "list_items_with_external_id",
+        "unless_deleted", "import_store_product", "hold_unknown_stock", "list_items_with_external_id",
         "list_item_for_external_identity", "list_items_modified_since_last_sync",
         "record_link_push", "list_unsynced_invoices", "invoice_for_push", "mark_doc_pushed",
         "upsert_invoice_from_stripe", "upsert_credit_note_from_stripe", "stripe_invoice_adoption",

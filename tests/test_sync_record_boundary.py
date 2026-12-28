@@ -469,7 +469,6 @@ async def test_a_store_product_that_cannot_be_written_is_listed_and_read_again_b
 
 async def test_a_woocommerce_order_that_cannot_be_read_is_listed_and_the_others_come_in(monkeypatch):
     monkeypatch.setattr("celerp.connectors.upsert.upsert_order_from_woocommerce", AsyncMock(return_value="created"))
-    monkeypatch.setattr("celerp.connectors.upsert.woocommerce_reconciliation_signature", lambda order: "s")
     asked = AsyncMock(return_value=[{"number": "55"}, "text", {"id": 9, "number": "9"}])
     monkeypatch.setattr(WooCommerceConnector, "_paginate", asked)
     first = await WooCommerceConnector().sync_orders(_woo_ctx())
@@ -479,6 +478,78 @@ async def test_a_woocommerce_order_that_cannot_be_read_is_listed_and_the_others_
     last = await WooCommerceConnector().sync_orders(_woo_ctx(), since=SINCE, attention=first.attention)
     assert last.ok and last.created == 1 and last.attention == []
     assert asked.await_args.kwargs["params"] is None  # all of them: neither had an id to be read by
+
+
+def _woo_orders(monkeypatch, *, by_id=(), changed=(), written=None):
+    """The store answers ``by_id`` for the orders asked for by id and ``changed`` otherwise;
+    ``written`` takes the place of the writer."""
+    async def paginate(self, ctx, path, params=None):
+        return copy.deepcopy(list(by_id if "include" in (params or {}) else changed))
+    monkeypatch.setattr(WooCommerceConnector, "_paginate", paginate)
+    monkeypatch.setattr("celerp.connectors.upsert.upsert_order_from_woocommerce",
+                        written or AsyncMock(return_value="created"))
+
+
+_ODD_ORDERS = pytest.mark.parametrize("odd", [
+    {"line_items": None}, {"line_items": [None]}, {"shipping_lines": None}, {"fee_lines": ["text"]},
+    {"refunds": ["text"]}], ids=["no-lines", "empty-line", "no-shipping", "text-fee", "text-refund"])
+
+
+@_ODD_ORDERS
+async def test_a_woocommerce_order_with_odd_details_stops_only_itself(connector_session, monkeypatch, odd):
+    from celerp.models.projections import Projection
+
+    def order(n: int) -> dict:
+        return {"id": n, "number": str(n), "status": "pending", "currency": "USD", "total": "5.00",
+                "line_items": [{"name": "Ring", "quantity": 1, "price": "5.00", "total": "5.00"}]}
+    cid = await seed_company(connector_session)
+    monkeypatch.setattr(WooCommerceConnector, "_paginate", AsyncMock(return_value=[{**order(8), **odd}, order(9)]))
+    result = await WooCommerceConnector().sync_orders(_woo_ctx(str(cid)))
+    came = await connector_session.scalars(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_type == "doc"))
+    assert [doc.state["ref_id"] for doc in came] == ["WOO-9"]
+    assert result.ok and [e["label"] for e in result.attention] == ["Order 8"]
+
+
+@_ODD_ORDERS
+@pytest.mark.parametrize("decision", [{"reconciled": True}, {"import_next": "s"}], ids=["reconciled", "import-next"])
+async def test_a_persons_decision_stays_while_its_order_cannot_be_compared(monkeypatch, decision, odd):
+    _woo_orders(monkeypatch, by_id=[{"id": 7, "number": "7", **odd}])
+    decided = {"id": "7", "label": "Order 7", "reason": "Changed", "signature": "s", **decision}
+    result = await WooCommerceConnector().sync_orders(_woo_ctx(), since=SINCE, attention=[decided])
+    assert result.ok and result.attention == [decided]
+
+
+@pytest.mark.parametrize("listed", [False, True], ids=["new", "listed"])
+@pytest.mark.parametrize("failure", [ConnectionError("gone"), OperationalError("x", {}, Exception("gone"))],
+                         ids=["connection", "database"])
+async def test_a_failure_that_is_not_the_orders_fails_the_woocommerce_run(monkeypatch, listed, failure):
+    entry = {"id": "7", "label": "Order 7", "reason": "Changed", "signature": "s", "import_next": "s"}
+    _woo_orders(monkeypatch, written=AsyncMock(side_effect=failure),
+                **{"by_id" if listed else "changed": [{"id": 7, "number": "7"}]})
+    result = await WooCommerceConnector().sync_orders(_woo_ctx(), since=SINCE, attention=[entry] if listed else None)
+    assert not result.ok and result.attention == ([entry] if listed else [])
+
+
+async def test_a_listed_order_is_not_gone_when_the_store_answers_an_order_without_its_id(monkeypatch):
+    gone = AsyncMock(return_value={"id": "7", "label": "Order 7", "reason": "Gone"})
+    monkeypatch.setattr("celerp.connectors.upsert.hold_missing_woocommerce_order", gone)
+    decided = {"id": "7", "label": "Order 7", "reason": "Held", "signature": "s", "reconciled": True}
+    _woo_orders(monkeypatch, by_id=[{"number": "seven"}])
+    result = await WooCommerceConnector().sync_orders(_woo_ctx(), since=SINCE, attention=[decided])
+    assert result.ok and decided in result.attention
+    gone.assert_not_awaited()
+
+
+@pytest.mark.parametrize("row", [{}, "text"], ids=["no-id", "text"])
+async def test_the_daily_check_calls_no_order_gone_on_an_answer_without_an_id(monkeypatch, row):
+    gone = AsyncMock(return_value={"id": "7", "label": "Order 7", "reason": "Gone"})
+    monkeypatch.setattr("celerp.connectors.upsert.hold_missing_woocommerce_order", gone)
+    monkeypatch.setattr("celerp.connectors.upsert.list_imported_woocommerce_order_ids", AsyncMock(return_value=["7"]))
+    _woo_orders(monkeypatch, by_id=[row])
+    result = await WooCommerceConnector().sync_orders(_woo_ctx(), since=SINCE, reconcile=True)
+    assert result.ok and result.attention == []
+    gone.assert_not_awaited()
 
 
 def test_the_card_names_the_record_the_reason_and_what_to_do():
