@@ -166,9 +166,9 @@ _NAMED_ELSEWHERE: dict[str, dict[str, str]] = {
 # Pages whose steps add records (a sample import, a dropped bank statement, an AI conversation and
 # the item it adds): each is taken on a company of its own.
 _ADDS_RECORDS = {"core.imports", "accounting.reconcile", "ai.ask-questions", "ai.review-proposals"}
-# Pages open to the installation owner only, which show no company or person: taken as the
+# Pages that show something to the installation owner only, and no company or person: taken as the
 # suite's user, who owns the installation; the capture refuses a picture that names it.
-_INSTALLATION_PAGES = {"backup.local-backup"}
+_INSTALLATION_PAGES = {"backup.local-backup", "core.web-access"}
 # Steps about what an active Celerp Connect subscription or Celerp AI account shows: the
 # installation is given one through the seams the Connect and AI browser tests use, for that
 # step only, so the steps about the sales pages still show them.
