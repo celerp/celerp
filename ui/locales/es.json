@@ -6369,7 +6369,7 @@
   "opening_tie_out.receivables": "Cuentas por cobrar",
   "opening_tie_out.matches": "Coincide",
   "opening_tie_out.differs": "No coincide",
-  "opening_tie_out.no_date": "Indique la fecha de los saldos iniciales en Configuración > Empresa para comprobarlos.",
+  "opening_tie_out.no_date": "Indique la fecha de los saldos iniciales en Datos de la empresa para comprobarlos.",
   "opening_tie_out.control_note": "Los saldos iniciales de cuentas por pagar y por cobrar son la cuenta completa en la fecha de saldos iniciales, incluidos los terceros sin documentos importados. Los documentos traídos por una migración no se listan.",
   "opening_tie_out.col_check": "Comprobación",
   "opening_tie_out.col_as_of": "A fecha de",

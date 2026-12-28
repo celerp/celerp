@@ -6369,7 +6369,7 @@
   "opening_tie_out.receivables": "Créances clients",
   "opening_tie_out.matches": "Concorde",
   "opening_tie_out.differs": "Écart",
-  "opening_tie_out.no_date": "Définissez la date des soldes d'ouverture dans Paramètres > Entreprise pour les contrôler.",
+  "opening_tie_out.no_date": "Définissez la date des soldes d'ouverture dans Informations sur l'entreprise pour les contrôler.",
   "opening_tie_out.control_note": "Les soldes d'ouverture des dettes et créances correspondent au compte entier à la date d'ouverture, y compris les tiers sans documents importés. Les documents repris par une migration ne sont pas listés.",
   "opening_tie_out.col_check": "Contrôle",
   "opening_tie_out.col_as_of": "Au",

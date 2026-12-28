@@ -6369,7 +6369,7 @@
   "opening_tie_out.receivables": "売掛金",
   "opening_tie_out.matches": "一致",
   "opening_tie_out.differs": "不一致",
-  "opening_tie_out.no_date": "期首残高を照合するには、設定 > 会社 で期首残高の基準日を設定してください。",
+  "opening_tie_out.no_date": "期首残高を照合するには、会社情報で期首残高の基準日を設定してください。",
   "opening_tie_out.control_note": "買掛金と売掛金の期首残高は、インポートした書類のない取引先も含めた基準日時点の勘定全体です。移行で取り込んだ書類は表示されません。",
   "opening_tie_out.col_check": "照合項目",
   "opening_tie_out.col_as_of": "基準日",

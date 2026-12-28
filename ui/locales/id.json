@@ -6369,7 +6369,7 @@
   "opening_tie_out.receivables": "Piutang usaha",
   "opening_tie_out.matches": "Cocok",
   "opening_tie_out.differs": "Berbeda",
-  "opening_tie_out.no_date": "Atur tanggal saldo awal di Pengaturan > Perusahaan untuk memeriksa saldo awal.",
+  "opening_tie_out.no_date": "Atur tanggal saldo awal di Detail Perusahaan untuk memeriksa saldo awal.",
   "opening_tie_out.control_note": "Saldo awal utang dan piutang adalah seluruh akun pada tanggal saldo awal, termasuk pihak tanpa dokumen yang diimpor. Dokumen dari migrasi tidak dicantumkan.",
   "opening_tie_out.col_check": "Pemeriksaan",
   "opening_tie_out.col_as_of": "Per",

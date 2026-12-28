@@ -6369,7 +6369,7 @@
   "opening_tie_out.receivables": "Contas a receber",
   "opening_tie_out.matches": "Confere",
   "opening_tie_out.differs": "Diverge",
-  "opening_tie_out.no_date": "Defina a data dos saldos de abertura em Configurações > Empresa para verificá-los.",
+  "opening_tie_out.no_date": "Defina a data dos saldos de abertura em Dados da empresa para verificá-los.",
   "opening_tie_out.control_note": "Os saldos de abertura de contas a pagar e a receber são a conta inteira na data de abertura, incluindo terceiros sem documentos importados. Documentos trazidos por uma migração não são listados.",
   "opening_tie_out.col_check": "Verificação",
   "opening_tie_out.col_as_of": "Em",

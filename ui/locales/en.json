@@ -6480,7 +6480,7 @@
   "opening_tie_out.receivables": "Receivables",
   "opening_tie_out.matches": "Matches",
   "opening_tie_out.differs": "Differs",
-  "opening_tie_out.no_date": "Set the opening balance date in Settings > Company to check the opening balances.",
+  "opening_tie_out.no_date": "Set the opening balance date in Company Details to check the opening balances.",
   "opening_tie_out.control_note": "Opening balances for payables and receivables are the whole account on the opening balance date, including parties with no imported documents. Documents brought in by a migration are not listed.",
   "opening_tie_out.col_check": "Check",
   "opening_tie_out.col_as_of": "As of",

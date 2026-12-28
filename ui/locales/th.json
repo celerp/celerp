@@ -6369,7 +6369,7 @@
   "opening_tie_out.receivables": "ลูกหนี้",
   "opening_tie_out.matches": "ตรงกัน",
   "opening_tie_out.differs": "ไม่ตรงกัน",
-  "opening_tie_out.no_date": "ตั้งวันที่ยอดยกมาในการตั้งค่า > บริษัท เพื่อตรวจสอบยอดยกมา",
+  "opening_tie_out.no_date": "ตั้งวันที่ยอดยกมาในรายละเอียดบริษัท เพื่อตรวจสอบยอดยกมา",
   "opening_tie_out.control_note": "ยอดยกมาของเจ้าหนี้และลูกหนี้คือยอดทั้งบัญชี ณ วันที่ยอดยกมา รวมถึงคู่ค้าที่ไม่มีเอกสารนำเข้า เอกสารที่ย้ายมาจากการโอนย้ายข้อมูลจะไม่แสดง",
   "opening_tie_out.col_check": "รายการตรวจ",
   "opening_tie_out.col_as_of": "ณ วันที่",

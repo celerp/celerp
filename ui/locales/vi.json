@@ -6369,7 +6369,7 @@
   "opening_tie_out.receivables": "Phải thu",
   "opening_tie_out.matches": "Khớp",
   "opening_tie_out.differs": "Lệch",
-  "opening_tie_out.no_date": "Đặt ngày số dư đầu kỳ trong Cài đặt > Công ty để đối chiếu số dư đầu kỳ.",
+  "opening_tie_out.no_date": "Đặt ngày số dư đầu kỳ trong Thông tin công ty để đối chiếu số dư đầu kỳ.",
   "opening_tie_out.control_note": "Số dư đầu kỳ phải trả và phải thu là toàn bộ tài khoản tại ngày số dư đầu kỳ, kể cả các đối tác không có chứng từ nhập. Chứng từ đưa vào bằng chuyển đổi dữ liệu không được liệt kê.",
   "opening_tie_out.col_check": "Hạng mục",
   "opening_tie_out.col_as_of": "Tại ngày",

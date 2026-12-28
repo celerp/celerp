@@ -6369,7 +6369,7 @@
   "opening_tie_out.receivables": "የሚሰበሰቡ ሂሳቦች",
   "opening_tie_out.matches": "ይዛመዳል",
   "opening_tie_out.differs": "ይለያል",
-  "opening_tie_out.no_date": "የመክፈቻ ቀሪ ሂሳቦችን ለማረጋገጥ በቅንብሮች > ኩባንያ ውስጥ የመክፈቻ ቀሪ ሂሳብ ቀንን ያዘጋጁ።",
+  "opening_tie_out.no_date": "የመክፈቻ ቀሪ ሂሳቦችን ለማረጋገጥ በኩባንያ ዝርዝሮች ውስጥ የመክፈቻ ቀሪ ሂሳብ ቀንን ያዘጋጁ።",
   "opening_tie_out.control_note": "የሚከፈሉ እና የሚሰበሰቡ የመክፈቻ ቀሪ ሂሳቦች በመክፈቻ ቀኑ ያለው ሙሉ ሂሳብ ናቸው፣ ያልገቡ ሰነዶች ያላቸውን ወገኖች ጨምሮ። በፍልሰት የገቡ ሰነዶች አልተዘረዘሩም።",
   "opening_tie_out.col_check": "ማረጋገጫ",
   "opening_tie_out.col_as_of": "እስከ",

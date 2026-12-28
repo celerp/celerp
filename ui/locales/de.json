@@ -6369,7 +6369,7 @@
   "opening_tie_out.receivables": "Forderungen",
   "opening_tie_out.matches": "Stimmt überein",
   "opening_tie_out.differs": "Weicht ab",
-  "opening_tie_out.no_date": "Legen Sie unter Einstellungen > Unternehmen das Datum der Eröffnungssalden fest, um sie abzugleichen.",
+  "opening_tie_out.no_date": "Legen Sie unter Unternehmensdetails das Datum der Eröffnungssalden fest, um sie abzugleichen.",
   "opening_tie_out.control_note": "Die Eröffnungssalden für Verbindlichkeiten und Forderungen sind das gesamte Konto zum Stichtag, einschließlich Partner ohne importierte Belege. Per Migration übernommene Belege sind nicht aufgeführt.",
   "opening_tie_out.col_check": "Prüfung",
   "opening_tie_out.col_as_of": "Stichtag",

@@ -6558,6 +6558,7 @@ async def _contact_picker(token: str, *, resource: str, entity_id: str, field: s
             options=options,
             value=value,
             placeholder=t("documents.search_contacts"),
+            autofocus=True,
             record_type="contact",
             search_url=f"/contacts/search-options?contact_type={contact_type}&field={field}",
             **save_attrs,
