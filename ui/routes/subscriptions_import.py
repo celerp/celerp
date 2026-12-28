@@ -306,8 +306,9 @@ def setup_routes(app):
                     break
                 errors.append(f"{record['name']}: {api.error_message(e)}")
 
-        await discard_import_csv(token, form, {"errors": errors})
+        read = await discard_import_csv(token, form, {"errors": errors})
         return import_result_panel(
+            read=read,
             created=created,
             skipped=skipped,
             updated=0,

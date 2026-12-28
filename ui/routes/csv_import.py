@@ -249,23 +249,25 @@ def import_result_errors(result: dict) -> list[str]:
     return [t("settings_import.records_failed", n=failed)] if failed else []
 
 
-async def discard_import_csv(token: str, form, result: dict) -> None:
-    """Remove the caller's own stage once its import finished cleanly.
+async def discard_import_csv(token: str, form, result: dict) -> FT | str:
+    """Remove the caller's own stage once its import finished cleanly, and return what its file
+    was read differently from how it is written, for the result page to say (``read``).
 
     ``result`` is the terminal import result. A result carrying errors (including
     an API or connection error, whose outcome on the server is unknown) or
     failed rows keeps the stage until it expires, so the user can go back and
     retry the same file.
     """
-    if import_result_errors(result):
-        return
     ref = str(form.get("csv_ref", "") or "")
     try:
-        found = await load_import_csv(token, ref) is not None
+        found = await load_import_draft(token, ref)
     except api.APIError:
-        return  # the import is done and its result is shown; the stage expires on its own
-    if found:
+        return ""  # the import is done and its result is shown; the stage expires on its own
+    if found is None:
+        return ""
+    if not import_result_errors(result):
         import_stage.discard_rows(ref)
+    return read_notes(found[1].get("notes") or [])
 
 
 def _row_numbers(value: Any) -> set[int]:
@@ -2073,8 +2075,12 @@ def import_result_panel(
     updated: int = 0,
     left_out: Collection[int] = (),
     uncertain: str = "",
+    read: Any = "",
 ) -> FT:
     """Shared import result panel with summary cards.
+
+    ``read`` is what the file was read differently from how it is written, rows left out
+    included (discard_import_csv).
 
     ``left_out`` are the file's row numbers the review left out of the import: counted
     on a card and named, so they are corrected and imported later.
@@ -2137,6 +2143,7 @@ def import_result_panel(
         P(t("import.left_out_one" if len(left_out) == 1 else "import.left_out_many",
             n=len(left_out), rows=", ".join(map(str, sorted(left_out)))),
           cls="flash flash--warning") if left_out else "",
+        read,
         extra,
         error_block,
         Div(

@@ -187,7 +187,7 @@ async def _review(token: str, ref: str, *, notice: str = "") -> FT:
         rows=rows, cols=cols, col_labels=_labels(), csv_ref=ref, revision=revision,
         plan={**plan, "preview_hash": plan["fingerprint"], "decisions": {"exclude": _excluded(draft)}},
         review_action=f"{_HOME}/review", confirm_action=f"{_HOME}/confirm", error_report_action=f"{_HOME}/errors",
-        cancel_action=f"{_HOME}/cancel", upload_href=_HOME, notice=notice, 
+        cancel_action=f"{_HOME}/cancel", upload_href=_HOME, notice=notice,
         extra=Div(read_notes(draft.get("notes") or []), _review_extra(plan, currency)),
         money_cols=_MONEY, currency=currency)
 

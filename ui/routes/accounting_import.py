@@ -330,8 +330,9 @@ def setup_routes(app):
         except APIError as e:
             return _chart_api_error_panel(e)
 
-        await discard_import_csv(token, form, result)
+        read = await discard_import_csv(token, form, result)
         return import_result_panel(
+            read=read,
             created=int(result.get("created", 0) or 0),
             skipped=int(result.get("skipped", 0) or 0),
             errors=import_result_errors(result),

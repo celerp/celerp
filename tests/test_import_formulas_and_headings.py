@@ -10,6 +10,7 @@ import io
 import re
 import zipfile
 from html import escape
+from unittest.mock import AsyncMock
 
 import openpyxl
 import pytest
@@ -125,3 +126,16 @@ async def test_the_mapping_and_review_pages_say_what_was_named_and_left_out(page
         "map__cost_price": "__skip__", "map__cost_price (2)": "cost_price"})
     assert review.status_code == 200 and named in review.text and left_out in review.text
     assert "Ring" in review.text and "Cup" in review.text and "Brooch-9" not in review.text
+
+
+@pytest.mark.asyncio
+async def test_the_result_names_the_rows_of_the_file_that_were_left_out(pages, monkeypatch):
+    """An import whose file had a row left out for an extra comma never reads as complete."""
+    monkeypatch.setattr("ui.api_client.batch_import", AsyncMock(return_value={"created": 2, "skipped": 0, "errors": []}))
+    text = "name,email\nAda,ada@x.example\nBo,bo@x.example,stray\nCy,cy@x.example\n"
+    mapped = await pages.post("/crm/import/contacts/preview", files={"csv_file": ("c.csv", text.encode())})
+    review = await pages.post("/crm/import/contacts/mapped", data={
+        "csv_ref": _ref(mapped.text), "map__name": "name", "map__email": "email"})
+    result = await pages.post("/crm/import/contacts/confirm", data={"csv_ref": _ref(review.text)})
+    assert 'class="import-card-value">2<' in result.text
+    assert escape(t("import.note_long_rows", rows="3")) in result.text

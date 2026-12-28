@@ -1880,7 +1880,7 @@ def setup_routes(app):
             stopped = api.error_message(e) if api.error_code(e) == "import_stopped" else ""
             return _item_import_api_error(e, stopped or api.import_uncertain(e, len(rows), len(rows)))
 
-        await discard_import_csv(token, form, result)
+        read = await discard_import_csv(token, form, result)
         created = int(result.get("created", 0) or 0)
         updated = int(result.get("updated", 0) or 0)
         already = int(result.get("already_imported", 0) or 0)
@@ -1897,6 +1897,7 @@ def setup_routes(app):
             cls="flex-col gap-sm mt-sm",
         )
         return import_result_panel(
+            read=read,
             created=created,
             skipped=int(result.get("skipped", 0) or 0) - already,
             updated=updated,

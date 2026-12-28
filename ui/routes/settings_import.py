@@ -121,8 +121,8 @@ async def _confirm_settings_import(request, kind: str):
         if e.status == 401:
             raise
         return import_result_panel(entity_label=t(entity_label_key), created=0, skipped=0, errors=[e.detail], **panel)
-    await discard_import_csv(token, form, result)
-    return import_result_panel(entity_label=t(entity_label_key), created=int(result.get("created", 0) or 0),
+    read = await discard_import_csv(token, form, result)
+    return import_result_panel(read=read, entity_label=t(entity_label_key), created=int(result.get("created", 0) or 0),
                                skipped=int(result.get("skipped", 0) or 0), errors=import_result_errors(result),
                                uncertain=result.get("uncertain", ""), **panel)
 

@@ -914,12 +914,13 @@ def setup_routes(app):
         updated = int(result.get("updated", 0) or 0)
         errors = [*refused, *(result.get("errors", []) or [])]
 
-        await discard_import_csv(token, form, {**result, "errors": errors})
+        read = await discard_import_csv(token, form, {**result, "errors": errors})
         # Documents the opening balances hold post nothing, so the only way to know the
         # opening journal agrees with them is the check; offer it where they were imported.
         opening = created + updated > 0 and any(
             r["data"].get("import_treatment") == "opening_balances" for r in records)
         return import_result_panel(
+            read=read,
             created=created,
             skipped=skipped,
             updated=updated,

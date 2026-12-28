@@ -137,8 +137,9 @@ def setup_routes(app):
         updated = int(result.get("updated", 0) or 0)
         errors = [*refused, *(result.get("errors", []) or [])]
 
-        await discard_import_csv(token, form, {**result, "errors": errors})
+        read = await discard_import_csv(token, form, {**result, "errors": errors})
         return import_result_panel(
+            read=read,
             created=created,
             skipped=skipped,
             updated=updated,
