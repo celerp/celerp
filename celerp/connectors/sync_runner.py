@@ -74,6 +74,19 @@ def _links_products(connector: ConnectorBase, entity: str, directions: dict,
     )
 
 
+async def _rereads_products(connector: ConnectorBase, company_id, entity: str, directions: dict) -> bool:
+    """After its first sync, a connection whose products only go out reads again the products
+    left on its list (upsert.listed_products), to link the ones Celerp has."""
+    from celerp.connectors.upsert import listed_products
+
+    return (
+        entity == "products" and not entity_allowed(connector, entity, directions)
+        and flow_direction(connector, "products", directions) != SyncDirection.OFF
+        and "listed_only" in inspect.signature(getattr(connector, _SYNC_METHODS[entity])).parameters
+        and bool(listed_products(await attention_entries(str(company_id), connector.name, entity)))
+    )
+
+
 async def run_connector_sync(
     connector: ConnectorBase,
     company_id,
@@ -92,7 +105,9 @@ async def run_connector_sync(
 
     directions = await _directions(company_id, connector.name)
     plan = sync_plan(connector, directions)
-    if "products" not in plan and _links_products(connector, "products", directions, first_sync):
+    if "products" not in plan and (
+            _links_products(connector, "products", directions, first_sync)
+            or first_sync is None and await _rereads_products(connector, company_id, "products", directions)):
         plan.insert(0, "products")
     full = set(plan)
     resources = sorted({_resource_of(entity) for entity in plan} | set(plan_resources(connector, directions)))
@@ -439,6 +454,7 @@ async def _last_success_watermark(company_id: str, connector: str, entity: str):
                     *_since_reset(company_id, connector),
                     SyncRun.entity == entity,
                     SyncRun.status == "success",
+                    SyncRun.direction != SyncDirection.OUTBOUND.value,
                 )
             )
     except Exception as exc:
@@ -692,7 +708,8 @@ async def run_sync(
                     ConnectorConfig.company_id == company_id, ConnectorConfig.connector == connector.name))
                 directions = dict(config.entity_directions or {})
                 orders_from = await import_start(session, company_id, config, not_before=ex.ctx.not_before)
-            if not (entity_allowed(connector, entity, directions)
+            listed_only = first_sync is None and await _rereads_products(connector, company_id, entity, directions)
+            if not (listed_only or entity_allowed(connector, entity, directions)
                     or _links_products(connector, entity, directions, first_sync)):
                 try:
                     entity_enum = SyncEntity(entity)
@@ -721,7 +738,13 @@ async def run_sync(
                         options["orders_from"] = orders_from
                     if first_sync is not None and "first_sync" in accepts:
                         options["first_sync"] = first_sync
+                    if listed_only:
+                        options["listed_only"] = True
                     result = await sync_method(ex.ctx, since=since, **options)
+                    if listed_only:
+                        # Part of sending products out: no read of the store's changes, so
+                        # it is not where a later one starts (_last_success_watermark).
+                        result.direction = SyncDirection.OUTBOUND
         except ExecutionError:
             raise
         except (ConnectorUpgradeRequired, ConnectRequired, ModuleRefused) as exc:

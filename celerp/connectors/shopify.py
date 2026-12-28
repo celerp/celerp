@@ -250,6 +250,7 @@ class ShopifyConnector(ConnectorBase):
         since: datetime | None = None,
         attention: list[dict] | None = None,
         first_sync: FirstSync | None = None,
+        listed_only: bool = False,
     ) -> SyncResult:
         """
         Pull Shopify products into Celerp catalog product anchors (one per variant).
@@ -262,6 +263,7 @@ class ShopifyConnector(ConnectorBase):
           product.id + variant.id       -> the item's Shopify link
 
         A first sync (``first_sync``) reads every product and follows its choices.
+        ``listed_only`` reads and links only the products waiting on the list.
         """
         result = SyncResult(entity=SyncEntity.PRODUCTS)
         errors: list[str] = []
@@ -272,13 +274,16 @@ class ShopifyConnector(ConnectorBase):
             since = None
 
         try:
-            held, since = _upsert.to_retry(attention, since)
-            products, unread = await self._store_products(ctx, since, held)
+            held, since = ((_upsert.listed_products(attention), None) if listed_only
+                           else _upsert.to_retry(attention, since))
+            products, unread = await self._store_products(ctx, since, held, listed_only)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
 
         _upsert.hold_unread(pending, unread)
+        if listed_only:
+            products = await _upsert.to_link(ctx, self, products, held)
         for remote in products:
             processed.add(remote.key)
             tracked = remote.extra["inventory_management"] == "shopify"
@@ -294,6 +299,7 @@ class ShopifyConnector(ConnectorBase):
                 seed_quantity=tracked,
                 stock_unknown=tracked and remote.stock is None,
                 read_at=remote.extra["read_at"],
+                listed_only=listed_only,
             )
             if entity_id is None:
                 continue
@@ -302,6 +308,8 @@ class ShopifyConnector(ConnectorBase):
                 files=self._product_files(remote.extra["product"]), pending=pending, processed=processed,
                 operation=first_sync and first_sync.operation)
         await retry_unpulled_files(ctx, self, attention, pending, processed)
+        if listed_only:
+            _upsert.settle_listed(attention, held, processed, failed)
 
         result.errors = errors or None
         await _upsert.hold_unknown_stock(ctx.company_id, attention, pending)
@@ -313,11 +321,12 @@ class ShopifyConnector(ConnectorBase):
         return result
 
     async def _store_products(
-        self, ctx: ConnectorContext, since: datetime | None, held: Sequence[dict] = (),
+        self, ctx: ConnectorContext, since: datetime | None, held: Sequence[dict] = (), listed_only: bool = False,
     ) -> tuple[list[RemoteProduct], list[_upsert.UnreadRecord]]:
-        """Every variant the store returns, those of the ``held`` entries too, each a sellable
-        product of its own, and the products and variants that could not be read."""
-        products, unread = await self._records(ctx, _PRODUCTS, _search(updated_at=since), held)
+        """Every variant the store returns, those of the ``held`` entries too (with ``listed_only``
+        no others), each a sellable product of its own, and the products and variants that could
+        not be read."""
+        products, unread = await self._records(ctx, _PRODUCTS, _search(updated_at=since), held, listed_only)
         out: list[RemoteProduct] = []
         for product in products:
             missed: list[_upsert.UnreadRecord] = []
@@ -330,14 +339,14 @@ class ShopifyConnector(ConnectorBase):
         return out, unread
 
     async def _records(self, ctx: ConnectorContext, conn: "_Connection",
-                       search: str | None, held: Sequence[dict] = (),
+                       search: str | None, held: Sequence[dict] = (), listed_only: bool = False,
                        ) -> tuple[list[dict], list[_upsert.UnreadRecord]]:
         """The records of a top-level connection as the imports read them, those of the ``held``
-        entries too, and those that could not be read."""
+        entries too (with ``listed_only`` no others), and those that could not be read."""
         kind, name_field, parse = _RECORDS[conn.root]
         unread: list[_upsert.UnreadRecord] = []
         nodes = await _upsert.with_retries(
-            self, await self._read_all(ctx, conn, search), held, "legacyResourceId",
+            self, [] if listed_only else await self._read_all(ctx, conn, search), held, "legacyResourceId",
             lambda chunk: self._read_all(ctx, conn, " OR ".join(f"id:{key}" for key in chunk)), unread)
         return [record for _, _, record in _upsert.read_records(
             self, kind, nodes, id_field="legacyResourceId",

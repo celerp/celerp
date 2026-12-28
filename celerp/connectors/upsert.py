@@ -93,6 +93,32 @@ def to_retry(attention: list[dict] | None, since) -> tuple[list[dict], Any]:
     return held, since
 
 
+def listed_products(attention: list[dict] | None) -> list[dict]:
+    """The listed products that wait to come in and can be read again by id."""
+    return [entry for entry in attention or [] if entry.get("kind") in (UNWRITTEN, "no_sku", "unreviewed")
+            and not str(entry["id"]).startswith(_NO_ID)]
+
+
+async def to_link(ctx, connector, products: list, held: Sequence[dict]) -> list:
+    """The ``products`` the ``held`` entries name that no item is linked to yet; an entry of a
+    whole product names each of its variations."""
+    from celerp.db import SessionLocal
+    from celerp_inventory.services import resolve_external_product
+
+    named = {str(entry["id"]) for entry in held}
+    async with SessionLocal() as session:
+        return [remote for remote in products if not named.isdisjoint((remote.key, remote.product_id))
+                and await resolve_external_product(
+                    session, ctx.company_id, connector.name, remote.product_id, remote.variation_id) is None]
+
+
+def settle_listed(attention: list[dict] | None, held: Sequence[dict], processed: set[str], failed: set[str]) -> None:
+    """A run that read the ``held`` products only: each is this run's to list, unless its
+    product ``failed``, and one that has no id to be read by stays listed."""
+    processed.update(str(entry["id"]) for entry in held if str(entry["id"]).partition(":")[0] not in failed)
+    failed.update(str(entry["id"]) for entry in attention or [] if str(entry["id"]).startswith(_NO_ID))
+
+
 def reread_refused(connector) -> dict:
     """Why a listed record waits when the platform did not accept being asked for it by id."""
     from celerp.accounting_roles import catalog_refusal
@@ -161,7 +187,8 @@ def no_sku_entry(connector, key: str, label: str) -> dict:
 
 async def import_store_product(
     ctx, connector, *, key: str, label: str, result, pending: dict, first_sync=None,
-    errors: list[str], failed: set[str], stock_unknown: bool = False, **fields,
+    errors: list[str], failed: set[str], stock_unknown: bool = False,
+    listed_only: bool = False, **fields,
 ) -> str | None:
     """Import one store product for a product pull and return the item it landed on,
     or None when nothing more should happen to it (no SKU, refused, disabled, or left
@@ -173,7 +200,8 @@ async def import_store_product(
     collects what it did; it acts only on the store products its preview showed, each
     resolving to the item shown, and any other waits on a person. ``stock_unknown`` is a
     product the store counts without giving a figure: it comes in, and waits on a person
-    until its item has a quantity in Celerp."""
+    until its item has a quantity in Celerp. ``listed_only`` links the
+    product (to_link) to the item Celerp has: none is created or given files."""
     from celerp.connectors.base import ExternalImportRecord
     from celerp_inventory.services import upsert_external_product
     from ui.i18n import t
@@ -186,7 +214,7 @@ async def import_store_product(
     # A store product the preview did not show (in the store since) is left alone.
     outcome = "unreviewed" if first_sync is not None and key not in first_sync.reviewed else None
     record = ExternalImportRecord(first_sync=None if first_sync is None else first_sync.record.first_sync)
-    options = {} if first_sync is None else {
+    options = {"create": not listed_only} if first_sync is None else {
         "link_only": first_sync.match == "keep",
         "create": first_sync.create,
         "opening_operation": first_sync.batch_id,
@@ -223,7 +251,7 @@ async def import_store_product(
     if stock_unknown and key not in pending:
         pending[key] = {"id": key, "label": label, "kind": STOCK_UNKNOWN, "entity_id": entity_id,
                         "reason": t("connectors.attention_stock_unknown", service=connector.display_name)}
-    return entity_id
+    return None if listed_only else entity_id
 
 
 async def hold_unknown_stock(company_id: str, attention: list[dict] | None, pending: dict) -> None:

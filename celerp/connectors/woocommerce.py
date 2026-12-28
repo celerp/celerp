@@ -318,6 +318,7 @@ class WooCommerceConnector(ConnectorBase):
         reconcile: bool = False,
         attention: list[dict] | None = None,
         first_sync: FirstSync | None = None,
+        listed_only: bool = False,
     ) -> SyncResult:
         """Pull WooCommerce products into Celerp catalog product anchors. The
         daily ``reconcile`` pass pulls every product, so ones deleted in the
@@ -328,7 +329,8 @@ class WooCommerceConnector(ConnectorBase):
         values and waits on a person with both. Entries for products this run did
         not read are carried. ``first_sync`` carries the first sync's choices: whether
         new products are created, whether SKU matches keep Celerp's values, and the
-        import batch created items join; what it did is recorded on it."""
+        import batch created items join; what it did is recorded on it. ``listed_only``
+        reads and links only the products waiting on the list."""
         result = SyncResult(entity=SyncEntity.PRODUCTS)
         errors: list[str] = []
         failed: set[str] = set()
@@ -336,8 +338,9 @@ class WooCommerceConnector(ConnectorBase):
         processed: set[str] = set()
         if reconcile or first_sync is not None:
             since = None
-        held, since = _upsert.to_retry(attention, since)
-        full_scan = since is None
+        held, since = ((_upsert.listed_products(attention), None) if listed_only
+                       else _upsert.to_retry(attention, since))
+        full_scan = since is None and not listed_only
         seen_identities: set[tuple[str, str | None]] = set()
         params: dict = {}
         if since:
@@ -345,7 +348,8 @@ class WooCommerceConnector(ConnectorBase):
             params["dates_are_gmt"] = "true"
 
         try:
-            products, unanswered, incomplete, unread = await self._store_products(ctx, params, held)
+            products, unanswered, incomplete, unread = await self._store_products(
+                ctx, params, held, listed_only)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
             return result
@@ -353,6 +357,8 @@ class WooCommerceConnector(ConnectorBase):
         failed.update(record.key for record in unanswered)
         _upsert.hold_unread(pending, unread)
 
+        if listed_only:
+            products = await _upsert.to_link(ctx, self, products, held)
         for remote in products:
             seen_identities.add((remote.product_id, remote.variation_id))
             processed.add(remote.key)
@@ -373,6 +379,7 @@ class WooCommerceConnector(ConnectorBase):
                 link_fields={"manage_stock": manage_stock},
                 inventory_type="service" if non_stock_virtual else None,
                 sell_by="service" if non_stock_virtual else None,
+                listed_only=listed_only,
             )
             if entity_id:
                 await pull_store_files(
@@ -380,6 +387,8 @@ class WooCommerceConnector(ConnectorBase):
                     files=remote.extra["files"], pending=pending, processed=processed,
                     operation=first_sync and first_sync.operation)
         await retry_unpulled_files(ctx, self, attention, pending, processed)
+        if listed_only:
+            _upsert.settle_listed(attention, held, processed, failed)
 
         # A record without an id could be any linked product, so none is taken as deleted.
         if full_scan and all(record.key for record in unread):
@@ -396,10 +405,10 @@ class WooCommerceConnector(ConnectorBase):
         return result
 
     async def _store_products(
-        self, ctx: ConnectorContext, params: dict, held: Sequence[dict] = (),
+        self, ctx: ConnectorContext, params: dict, held: Sequence[dict] = (), listed_only: bool = False,
     ) -> tuple[list[RemoteProduct], list[_upsert.UnreadRecord], set[str], list[_upsert.UnreadRecord]]:
-        """Every sellable product the store returns for ``params`` or that a ``held`` entry names, a variable product's
-        variations each as their own: the products, those whose variations the store did not
+        """Every sellable product the store returns for ``params`` or that a ``held`` entry names
+        (with ``listed_only`` the named ones only), a variable product's variations each as their own: the products, those whose variations the store did not
         answer, the products not read in full, and the records that could not be read."""
         out: list[RemoteProduct] = []
         failed: list[_upsert.UnreadRecord] = []
@@ -452,7 +461,7 @@ class WooCommerceConnector(ConnectorBase):
             )
 
         rows = await _upsert.with_retries(
-            self, await self._paginate(ctx, "/products", params=params or None), held, "id",
+            self, [] if listed_only else await self._paginate(ctx, "/products", params=params or None), held, "id",
             lambda chunk: self._paginate(ctx, "/products", params={"include": ",".join(chunk)}), unread)
         for pid, _, product in _upsert.read_records(
                 self, "Product", rows, id_field="id", name_field="name", unread=unread, parse=_product):

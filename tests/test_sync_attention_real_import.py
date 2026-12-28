@@ -139,3 +139,36 @@ async def test_unknown_stock_of_an_item_deleted_in_celerp_leaves_the_list(store,
     assert (await item_state(store.session, store.cid, entry["entity_id"]))["status"] == "deleted"
     result, listed = await store.sync()
     assert result.ok and listed == []
+
+
+@SHOPIFY
+async def test_reading_a_listed_variant_again_leaves_the_others_of_its_product_alone(store):
+    from celerp.models.connector_config import ConnectorConfig
+    from sqlalchemy import select
+
+    def variants(price: str, sku: str) -> dict:
+        return _gql_product({"id": 1, "title": "Product 1", "updated_at": "2026-05-01T00:00:00Z", "variants": [
+            {"id": 10, "title": "Red", "sku": "S-1", "price": price, "inventory_management": None},
+            {"id": 11, "title": "Blue", "sku": sku, "price": "5.00", "inventory_management": None}]})
+
+    store.products = [variants("5.00", "")]
+    await store.sync()
+    entity_id = "item:shopify:1:10"
+    await emit_event(
+        store.session, company_id=store.cid, entity_id=entity_id, entity_type="item", event_type="item.updated",
+        data={"fields_changed": {"sale_price": {"old": 5.0, "new": 6.0}}}, actor_id=None, location_id=None,
+        source="api", idempotency_key="priced", metadata_={})
+    await store.session.commit()
+    store.products = store.changed = [variants("8.00", "")]
+    _, before = await store.sync()
+    assert sorted(e["kind"] for e in before) == ["conflict", "no_sku"]
+
+    # Products only go out from here on, and the variant without a SKU gets one.
+    config = await store.session.scalar(select(ConnectorConfig).where(ConnectorConfig.company_id == str(store.cid)))
+    config.entity_directions = {**config.entity_directions, "products": "outbound"}
+    await store.session.commit()
+    store.products = [variants("9.00", "S-NEW")]
+    result, after = await store.sync()
+    assert result.ok and after == [e for e in before if e["kind"] == "conflict"], (result.errors, after)
+    assert (await item_state(store.session, store.cid, entity_id))["sale_price"] == 6.0
+    assert await items.resolve_external_product(store.session, store.cid, "shopify", "1", "11") is None
