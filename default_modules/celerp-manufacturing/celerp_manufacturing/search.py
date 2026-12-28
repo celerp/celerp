@@ -32,12 +32,12 @@ async def search_orders(
     date_from: str | None = None,
     date_to: str | None = None,
 ) -> list[dict]:
-    """Return every matching manufacturing order, newest first. No result cap."""
+    """Return every matching manufacturing order, newest first, then by id. No result cap."""
     rows = (await session.execute(
         select(Projection).where(
             Projection.company_id == company_id,
             Projection.entity_type == "mfg_order",
-        )
+        ).order_by(Projection.entity_id)
     )).scalars().all()
     items = [
         r.state | {"id": r.entity_id,

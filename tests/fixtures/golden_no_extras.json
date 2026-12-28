@@ -6,41 +6,6 @@
     "demand": [],
     "runs": [
      {
-      "actual_outputs": [],
-      "cancel_reason": "not needed",
-      "created_at": "<date>",
-      "description": "Build 2 x GOLD-CHAIN",
-      "entity_type": "mfg_order",
-      "expected_outputs": [
-       {
-        "category": null,
-        "name": "GOLD-CHAIN",
-        "quantity": 2.0,
-        "sku": "GOLD-CHAIN"
-       }
-      ],
-      "id": "mfg:a7c0c15a-37bb-543a-ac2b-261e26a87cc7",
-      "inputs": [
-       {
-        "issued_qty": 0.0,
-        "issued_value": "0.00",
-        "item_id": "item:50324054-d114-43e5-ad7a-1bca964c1f97",
-        "name": "Aluminum Sheet 1mm",
-        "quantity": 3.0,
-        "sku": "RAW-001"
-       }
-      ],
-      "is_in_production": false,
-      "order_type": "assembly",
-      "output_item_id": "item:5ec94106-ad2b-422e-881a-fd5633412f62",
-      "receipts": [],
-      "received_lots": [],
-      "received_qty": 0.0,
-      "status": "cancelled",
-      "wip_account_code": "1130-WIP",
-      "wip_issued": "0.00"
-     },
-     {
       "actual_outputs": [
        {
         "category": null,
@@ -104,6 +69,41 @@
       "wip_issued": "12.00",
       "wip_transferred": "12.00",
       "wip_wasted": "0"
+     },
+     {
+      "actual_outputs": [],
+      "cancel_reason": "not needed",
+      "created_at": "<date>",
+      "description": "Build 2 x GOLD-CHAIN",
+      "entity_type": "mfg_order",
+      "expected_outputs": [
+       {
+        "category": null,
+        "name": "GOLD-CHAIN",
+        "quantity": 2.0,
+        "sku": "GOLD-CHAIN"
+       }
+      ],
+      "id": "mfg:a7c0c15a-37bb-543a-ac2b-261e26a87cc7",
+      "inputs": [
+       {
+        "issued_qty": 0.0,
+        "issued_value": "0.00",
+        "item_id": "item:50324054-d114-43e5-ad7a-1bca964c1f97",
+        "name": "Aluminum Sheet 1mm",
+        "quantity": 3.0,
+        "sku": "RAW-001"
+       }
+      ],
+      "is_in_production": false,
+      "order_type": "assembly",
+      "output_item_id": "item:5ec94106-ad2b-422e-881a-fd5633412f62",
+      "receipts": [],
+      "received_lots": [],
+      "received_qty": 0.0,
+      "status": "cancelled",
+      "wip_account_code": "1130-WIP",
+      "wip_issued": "0.00"
      }
     ]
    },
@@ -273,79 +273,6 @@
        "wasted": "0"
       },
       "created_at": "<date>",
-      "description": "Imported rings",
-      "entity_type": "mfg_order",
-      "expected_outputs": [
-       {
-        "category": null,
-        "name": "GOLD-RING",
-        "quantity": 1.0,
-        "sku": "GOLD-RING"
-       }
-      ],
-      "id": "mfg:golden-import",
-      "inputs": [
-       {
-        "issued_qty": 2.0,
-        "issued_value": "4.00",
-        "item_id": "item:50324054-d114-43e5-ad7a-1bca964c1f97",
-        "name": "Aluminum Sheet 1mm",
-        "quantity": 2.0,
-        "sku": "RAW-001"
-       },
-       {
-        "issued_qty": 1.0,
-        "issued_value": "3.00",
-        "item_id": "item:b38145b1-b757-4a6c-88fa-d42d53f9c1fb",
-        "name": "Steel Rod 10mm",
-        "quantity": 1.0,
-        "sku": "RAW-002"
-       }
-      ],
-      "is_in_production": false,
-      "order_type": "assembly",
-      "output_item_id": "item:f64c7195-4a9c-4ebd-a145-165b05d06114",
-      "receipts": [
-       {
-        "barcode": "000006",
-        "lot_item_id": "item:2ad5d8fe-9a26-531e-b540-e07402e55784",
-        "quantity": 1.0,
-        "sku": "GOLD-RING",
-        "value": "7.00"
-       }
-      ],
-      "received_lots": [
-       "item:2ad5d8fe-9a26-531e-b540-e07402e55784"
-      ],
-      "received_qty": 1.0,
-      "status": "completed",
-      "wip_account_code": "1130-WIP",
-      "wip_issued": "7.00",
-      "wip_transferred": "7.00",
-      "wip_wasted": "0"
-     },
-     {
-      "actual_outputs": [
-       {
-        "category": null,
-        "name": "GOLD-RING",
-        "quantity": 1.0,
-        "sku": "GOLD-RING"
-       }
-      ],
-      "closing": {
-       "before": {
-        "actual_outputs": [],
-        "is_in_production": true,
-        "status": "in_progress",
-        "wip_transferred": "7.00"
-       },
-       "booked": true,
-       "held": "0.00",
-       "lots": [],
-       "wasted": "0"
-      },
-      "created_at": "<date>",
       "description": "Build 1 x GOLD-RING",
       "entity_type": "mfg_order",
       "expected_outputs": [
@@ -476,6 +403,79 @@
       "wip_account_code": "1130-WIP",
       "wip_issued": "14.00",
       "wip_transferred": "14.00",
+      "wip_wasted": "0"
+     },
+     {
+      "actual_outputs": [
+       {
+        "category": null,
+        "name": "GOLD-RING",
+        "quantity": 1.0,
+        "sku": "GOLD-RING"
+       }
+      ],
+      "closing": {
+       "before": {
+        "actual_outputs": [],
+        "is_in_production": true,
+        "status": "in_progress",
+        "wip_transferred": "7.00"
+       },
+       "booked": true,
+       "held": "0.00",
+       "lots": [],
+       "wasted": "0"
+      },
+      "created_at": "<date>",
+      "description": "Imported rings",
+      "entity_type": "mfg_order",
+      "expected_outputs": [
+       {
+        "category": null,
+        "name": "GOLD-RING",
+        "quantity": 1.0,
+        "sku": "GOLD-RING"
+       }
+      ],
+      "id": "mfg:golden-import",
+      "inputs": [
+       {
+        "issued_qty": 2.0,
+        "issued_value": "4.00",
+        "item_id": "item:50324054-d114-43e5-ad7a-1bca964c1f97",
+        "name": "Aluminum Sheet 1mm",
+        "quantity": 2.0,
+        "sku": "RAW-001"
+       },
+       {
+        "issued_qty": 1.0,
+        "issued_value": "3.00",
+        "item_id": "item:b38145b1-b757-4a6c-88fa-d42d53f9c1fb",
+        "name": "Steel Rod 10mm",
+        "quantity": 1.0,
+        "sku": "RAW-002"
+       }
+      ],
+      "is_in_production": false,
+      "order_type": "assembly",
+      "output_item_id": "item:f64c7195-4a9c-4ebd-a145-165b05d06114",
+      "receipts": [
+       {
+        "barcode": "000006",
+        "lot_item_id": "item:2ad5d8fe-9a26-531e-b540-e07402e55784",
+        "quantity": 1.0,
+        "sku": "GOLD-RING",
+        "value": "7.00"
+       }
+      ],
+      "received_lots": [
+       "item:2ad5d8fe-9a26-531e-b540-e07402e55784"
+      ],
+      "received_qty": 1.0,
+      "status": "completed",
+      "wip_account_code": "1130-WIP",
+      "wip_issued": "7.00",
+      "wip_transferred": "7.00",
       "wip_wasted": "0"
      }
     ]

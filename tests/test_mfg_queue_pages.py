@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import datetime, timezone
 from html import unescape
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import update
 
 from celerp.events.engine import emit_event
+from celerp.models.projections import Projection
 from mfg_runs import complete, issue, product, receive, reopen, run, undo_receipt
 from test_co_products import press, put_recipe
 from test_cost_restatement import _item, _sell, _state
@@ -393,3 +396,18 @@ async def test_finalizing_a_production_order_says_where_to_make_it(client, sessi
     toast = json.loads(r.headers["HX-Trigger"])["celerpToast"]
     assert "Production Planning" in toast["message"] and toast["action"]["href"] == "/manufacturing"
     assert r.headers["HX-Redirect"] == f"/docs/{doc}"
+
+
+async def test_runs_made_at_one_moment_keep_their_order(client, session, auth):
+    """Runs made by one action share their time: the product page and Work Orders list them in
+    the same order on every read, whichever run was worked on last."""
+    made = await _made(client, auth)
+    orders = [await run(client, auth, made, 1) for _ in range(4)]
+    await session.execute(update(Projection).where(Projection.entity_id.in_(orders)).values(
+        created_at=datetime(2026, 3, 3, tzinfo=timezone.utc)))
+    await session.commit()
+    for worked_on in sorted(orders):
+        await issue(client, auth, worked_on)
+        hub = (await client.get(f"/manufacturing/items/{made}/hub", headers=auth["headers"])).json()["runs"]
+        listed = (await client.get("/manufacturing", headers=auth["headers"])).json()["items"]
+        assert [r["id"] for r in hub] == [r["id"] for r in listed] == sorted(orders)
