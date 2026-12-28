@@ -33,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from celerp.importers.adapters.base import MigrationDecisions, ScanError
+from celerp.importers.adapters.base import MigrationDecisions, OpenBalances, ScanError
 from celerp.importers.adapters.exports.book import (
     MONEY_CONTROLS, PARTY_SIGN, ZERO, Book, Document, GLJournal, GLLine,
 )
@@ -210,9 +210,10 @@ def _net(record: str, part: str, on: date, plus: list[Posting], minus: list[Post
     return out
 
 
-def _document_postings(book: Book, doc: Document) -> list[Posting]:
+def _document_postings(book: Book, doc: Document, still_open: OpenBalances) -> list[Posting]:
     """What Celerp books for a posted document: each net and tax converted from the running
-    total at the document's rate, the converted total on the customer or supplier."""
+    total at the document's rate, the converted total on the customer or supplier, then what its
+    notes and withheld tax settle, taken off the balances ``still_open``."""
     sign = PARTY_SIGN[doc.doc_type]
     parts = iter(split_to_base([x for ln in doc.lines for x in (ln.net, *(t.amount for t in ln.taxes))],
                                doc.rate, book.base))
@@ -227,10 +228,12 @@ def _document_postings(book: Book, doc: Document) -> list[Posting]:
     party = book.party_account(doc.doc_type)
     out.append(Posting(doc.key, "document", doc.date, party, -money_total(p.amount for p in out), doc.contact,
                        document=doc.key, native=sign * doc.total, currency=doc.currency))
-    difference = _note_difference(book, doc)
+    if doc.doc_type != "debit_note":           # carried as a payment of its bill, not as a document
+        still_open.post(doc.key, sign * out[-1].amount, doc.total, doc.currency)
+    difference = _note_difference(book, doc, still_open)
     # Tax the customer withheld settles the document from its account at the document's rate.
     for account, amount in doc.withheld.items():
-        held = round_money(amount * (doc.rate or 1), book.base)
+        held = still_open.settle(doc.key, amount, doc.rate or 1)
         out += [Posting(doc.key, "document", doc.date, account, sign * held, document=doc.key, native=sign * amount,
                         currency=doc.currency),
                 Posting(doc.key, "document", doc.date, party, -sign * held, doc.contact, document=doc.key,
@@ -238,14 +241,19 @@ def _document_postings(book: Book, doc: Document) -> list[Posting]:
     return out + difference
 
 
-def _note_difference(book: Book, note: Document) -> list[Posting]:
+def _note_difference(book: Book, note: Document, still_open: OpenBalances) -> list[Posting]:
     """A note relieves each document it applies to at that document's rate; the difference
     from the note's own converted amount is an exchange difference on the customer balance."""
     sign = PARTY_SIGN[note.doc_type]
     out: list[Posting] = []
     for key, amount in note.applications.items():
         target = book.documents[key]
-        difference = sign * (round_money(amount * note.rate, book.base) - round_money(amount * target.rate, book.base))
+        relieved = still_open.settle(key, amount, target.rate)
+        if note.doc_type != "debit_note":
+            taken = still_open.settle(note.key, amount, note.rate)
+        else:
+            taken = relieved if note.rate == target.rate else round_money(amount * note.rate, book.base)
+        difference = sign * (taken - relieved)
         if difference:
             out += [Posting(note.key, "fx", note.date, book.party_account(note.doc_type), -difference, note.contact,
                             document=key, currency=note.currency),
@@ -253,14 +261,15 @@ def _note_difference(book: Book, note: Document) -> list[Posting]:
     return out
 
 
-def _settlement_postings(book: Book, s: Settlement) -> list[Posting]:
-    """Per allocation, the bank moves at the settlement's rate and the document is relieved at its own."""
+def _settlement_postings(book: Book, s: Settlement, still_open: OpenBalances) -> list[Posting]:
+    """Per allocation, the document is relieved at its own rate, the last one of all it still holds,
+    and the bank moves at the settlement's rate, by the same amount when the two rates are one."""
     bank_sign = 1 if s.kind == "receipt" else -1
     out: list[Posting] = []
     for key, amount in s.allocations:
         doc = book.documents[key]
-        relieved = round_money(amount * doc.rate, book.base)
-        moved = round_money(amount * s.rate, book.base)
+        relieved = still_open.settle(key, amount, doc.rate)
+        moved = relieved if s.rate == doc.rate else round_money(amount * s.rate, book.base)
         out += [Posting(s.key, "settlement", s.date, book.party_account(doc.doc_type), -bank_sign * relieved,
                         s.contact, document=key, native=-bank_sign * amount, currency=s.currency),
                 Posting(s.key, "settlement", s.date, s.bank, bank_sign * moved, document=key,
@@ -495,14 +504,17 @@ def build_ledger(book: Book, decisions: MigrationDecisions) -> Ledger:
             owing[target] -= amount
             owing[k] -= amount
 
+    # Celerp posts every document, with its notes and withheld tax, before the first settlement.
+    still_open = OpenBalances(book.base)
+    documents = {k: _document_postings(book, book.documents[k], still_open) for k in posted}
     for j in book.journals:
         if j.key in booked:
             doc, actual = booked[j.key]
-            predicted = _document_postings(book, doc)
+            predicted = documents[doc.key]
             ledger.postings += predicted + _net(doc.key, "fallback", j.date, actual, predicted, doc.key)
         elif (s := _settlement(book, j, owing)) is not None:
             ledger.settlements[j.key] = s
-            predicted = _settlement_postings(book, s)
+            predicted = _settlement_postings(book, s, still_open)
             ledger.postings += predicted + _net(j.key, "fallback", j.date, _actual(book, j, j.key, "settlement"),
                                                 predicted, s.documents[0])
         elif (tr := _transfer(book, j)) is not None:

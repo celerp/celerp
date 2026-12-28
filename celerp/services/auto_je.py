@@ -80,7 +80,7 @@ from celerp.services.lot_origin import (
     booked_value, held_value, in_stock, is_stock_type, left_since_added, placed_automatically, recorded_not_placed,
     recorded_value, value_moved,
 )
-from celerp.services.money import AMOUNT_PREFIXES, CURRENCY, LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, split_to_base, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import AMOUNT_PREFIXES, CURRENCY, LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, settling_rest, SIDE_PAIRS, SIDES, split_to_base, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import (
     as_lot, attribute_holds, in_recorded_order, line_draw_sources, plan_line_draws, resolve_pick_method,
@@ -2288,12 +2288,9 @@ async def _open_by_fund(session, company_id, doc_id: str, role: AccountRole, set
 async def _settling_rest(session, company_id, doc_id: str, role: AccountRole, converted: float,
                          base_currency: str) -> _Dec:
     """What a payment or credit note application of a document (an invoice, a bill, or the note
-    itself) clears beyond (or, below 0, short of) its own *converted* amount. Each converts on
-    its own, so their cents may not add up to the balance the document posted: none clears more
-    than is left of it, and the one that settles the document takes all that is left. 0 for a
-    document in the books' own currency, for one that posted no balance of its own (the credit
-    note of a supplier return), and where the difference is more than that rounding: half a unit
-    of the books' currency for the document and for each of its payments."""
+    itself) clears beyond (or, below 0, short of) its own *converted* amount (money.settling_rest).
+    0 for a document in the books' own currency and for one that posted no balance of its own (the
+    credit note of a supplier return)."""
     doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
     state = (doc.state or {}) if doc is not None else {}
     if str(state.get(CURRENCY) or base_currency).upper() == base_currency.upper() or not (
@@ -2303,14 +2300,7 @@ async def _settling_rest(session, company_id, doc_id: str, role: AccountRole, co
             or await _doc_receipt_jes(session, company_id, doc_id)):
         return _Dec(0)
     open_, parts = await _open_after_notes(session, company_id, doc_id, state, role, base_currency)
-    rest = money_net(open_, converted)
-    return _Dec(0) if abs(rest) > _rounding(parts, base_currency) or (rest > 0 and is_owed(state)) else rest
-
-
-def _rounding(parts: int, base_currency: str) -> _Dec:
-    """The most a balance settled in ``parts`` can be off for each converting on its own: half a
-    unit of the books' currency for the document and for each of them."""
-    return _Dec(1).scaleb(-currency_dp(base_currency)) * (parts + 1) / 2
+    return settling_rest(open_, converted, parts, is_owed(state), base_currency)
 
 
 async def _open_after_notes(session, company_id, doc_id: str, state: dict, role: AccountRole, base_currency: str,
@@ -2354,8 +2344,8 @@ async def _settling_note_rest(session, company_id, invoice_id: str, note_id: str
     if settled < left:
         return _Dec(0)
     open_, parts = await _open_after_notes(session, company_id, invoice_id, invoice, R.RECEIVABLE, base_currency, note_id)
-    rest = money_net(open_, money_net(owed, _note_kept(note, settled, base_currency)))
-    return _Dec(0) if abs(rest) > _rounding(parts + 1, base_currency) else rest
+    return settling_rest(open_, money_net(owed, _note_kept(note, settled, base_currency)), parts + 1, False,
+                         base_currency)
 
 
 async def doc_fund_open(session, company_id, doc_id: str, doc_type: str) -> dict[str | None, Decimal]:

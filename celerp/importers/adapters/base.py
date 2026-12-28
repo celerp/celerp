@@ -10,8 +10,10 @@ reconciliation expectations.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
 
@@ -21,6 +23,7 @@ from celerp.importers.schema import (
     CIFMode,
     ReconciliationExpectations,
 )
+from celerp.services.money import round_money, settling_rest
 
 
 @dataclass(frozen=True)
@@ -115,6 +118,34 @@ class MigrationDecisions:
     cutover_date: date | None = None
     mappings: dict[str, str] = field(default_factory=dict)
     prepared_by: str | None = None
+
+
+class OpenBalances:
+    """What each migrated document still holds on its customer or supplier while Celerp books its
+    payments, notes and withheld tax one after another, in the books' currency ``base``."""
+
+    def __init__(self, base: str) -> None:
+        self._base = base
+        self._foreign: dict[str, bool] = {}                # by document posted so far
+        self._open: dict[str, Decimal] = defaultdict(Decimal)
+        self._owed: dict[str, Decimal] = defaultdict(Decimal)   # in the document's currency
+        self._parts: dict[str, int] = defaultdict(int)
+
+    def post(self, key: str, converted: Decimal, total: Decimal, currency: str) -> None:
+        """A document of ``total`` is posted at ``converted``."""
+        self._foreign[key] = currency != self._base
+        self._open[key] += converted
+        self._owed[key] += total
+
+    def settle(self, key: str, amount: Decimal, rate: Decimal) -> Decimal:
+        """What ``amount``, in the document's currency, clears of it at its own ``rate``."""
+        cleared = round_money(amount * rate, self._base)
+        self._owed[key] -= amount
+        self._parts[key] += 1
+        if self._foreign.get(key):
+            cleared += settling_rest(self._open[key], cleared, self._parts[key], self._owed[key] > 0, self._base)
+        self._open[key] -= cleared
+        return cleared
 
 
 class SourceAdapter(Protocol):

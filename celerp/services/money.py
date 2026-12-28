@@ -300,6 +300,18 @@ def money_net(debit: _MoneyInput, credit: _MoneyInput) -> Decimal:
     return money_total((debit, to_decimal(credit).copy_negate()))
 
 
+def settling_rest(open_: _MoneyInput, converted: _MoneyInput, parts: int, still_owed: bool, currency: str) -> Decimal:
+    """What a payment of a foreign document clears beyond (or, below 0, short of) its own
+    ``converted`` amount, in the books' ``currency``. Each of a document's ``parts`` payments (this
+    one included) converts on its own, so their cents may not add up to the balance it posted: none
+    clears more than the ``open_`` balance, and the one after which nothing is ``still_owed`` takes
+    all of it. 0 where the difference is more than that rounding: half a unit of the books'
+    currency for the document and for each part."""
+    rest = money_net(open_, converted)
+    most = Decimal(1).scaleb(-currency_dp(currency)) * (parts + 1) / 2
+    return Decimal(0) if abs(rest) > most or (rest > 0 and still_owed) else rest
+
+
 def money_value(value: _MoneyInput, currency: str, *, zero_ok: bool = False) -> Decimal:
     """An amount typed at a money door (a bank's opening balance, a transfer, a payment, a
     fund movement) as money in ``currency``: refused when it is zero (unless ``zero_ok``),
