@@ -660,3 +660,12 @@ async def test_a_settings_action_refused_while_changes_are_paused_reads_in_the_u
     assert german != UNKNOWN.refusal()["message"]
     assert german in page
     assert "message_key" not in page and "message-key" not in page and "held_back." not in page
+
+
+async def test_the_backup_list_shows_the_whole_date_of_each_backup():
+    """A backup from last year must not read like one from this year."""
+    from fasthtml.common import to_xml
+    from celerp_backup.routes import _backup_table
+
+    page = to_xml(_backup_table([{"id": "b1", "size_bytes": 1, "created_at": "2025-12-23T02:05:00+00:00"}]))
+    assert "2025-12-23 02:05" in page

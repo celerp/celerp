@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -36,6 +36,7 @@ from celerp.services.attachments import upload_body, uploaded_form
 from celerp.services.auth import require_install_owner
 from celerp.services.backup import BackupResult
 from ui.i18n import t
+from ui.components.activity import format_timestamp
 from ui.components.encode import call, html_response
 from celerp.agent_markers import agent_excluded
 
@@ -66,14 +67,6 @@ def _fmt_size(b: int) -> str:
     if b < 1024 ** 2:
         return f"{b / 1024:.1f} KB"
     return f"{b / 1024 ** 2:.1f} MB"
-
-
-def _fmt_date(iso: str) -> str:
-    try:
-        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
-        return dt.strftime("%b %d, %H:%M")
-    except Exception:
-        return iso[:16]
 
 
 def _flash(msg: str, kind: str = "success") -> Response:
@@ -155,7 +148,7 @@ def _backup_table(items: list[dict]):
 
     rows = [
         Tr(
-            Td(_fmt_date(item["created_at"])),
+            Td(format_timestamp(item["created_at"])),
             Td(_fmt_size(item["size_bytes"]), cls="cell--number"),
             Td(item.get("label") or "-"),
             Td(
