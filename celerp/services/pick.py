@@ -75,6 +75,12 @@ async def in_recorded_order(session, company_id, rows: list) -> list:
     return sorted(rows, key=lambda r: first.get(r.entity_id, 0))
 
 
+def most_recent_first(lots, made_at) -> list:
+    """``lots``, given in recorded order (in_recorded_order), by ``made_at(lot)``, newest first;
+    of lots made at the same moment the last recorded comes first."""
+    return sorted(reversed(list(lots)), key=made_at, reverse=True)
+
+
 
 def consolidate_sales_lots(items: list[dict], company_settings: dict) -> list[dict]:
     """Collapse splittable same-SKU lots to the canonical pick-order representative.

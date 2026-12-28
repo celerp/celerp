@@ -12,7 +12,8 @@ import pytest
 from celerp.models.projections import Projection
 from celerp.projections.engine import ProjectionEngine
 from celerp.services.company_lock import lock_company
-from test_credit_and_return_bounds import _no_sale, _return
+from celerp.services.fulfill import returned_from
+from test_credit_and_return_bounds import _as_the_release_wrote, _no_sale, _return
 from test_money_stock_and_contact_invariants import _account_net
 from test_return_scenarios import _memo
 
@@ -26,11 +27,11 @@ async def _import(client, auth, lots: list[tuple[str, float]], method: str) -> N
     assert r.status_code == 200 and r.json()["created"] == len(lots), r.text
 
 
-async def _invoice(client, auth) -> str:
+async def _invoice(client, auth, quantity: int = 2) -> str:
     r = await client.post("/docs", headers=auth["headers"], json={
-        "doc_type": "invoice", "total": 100.0,
+        "doc_type": "invoice", "total": 50.0 * quantity,
         "line_items": [{"line_id": str(uuid.uuid4()), "entity_id": "item:m", "sku": "TIED", "name": "Tied lot",
-                        "quantity": 2, "unit_price": 50.0, "sell_by": "piece"}]})
+                        "quantity": quantity, "unit_price": 50.0, "sell_by": "piece"}]})
     assert r.status_code == 200, r.text
     return r.json()["id"]
 
@@ -91,3 +92,21 @@ async def test_a_credit_note_offers_the_last_recorded_lot_first(session, client,
     assert [row["item_id"] for row in offer] == ["item:a"]
     back = await _return(client, auth, memo, "TIED", 1)
     assert back.status_code == 200 and back.json()["total_cogs_reversed"] == "30.00", back.text
+
+
+@pytest.mark.asyncio
+async def test_units_past_what_a_lot_sold_count_against_the_last_recorded_lot(session, client, auth):
+    """A release valued a return of two units from one of three equally old sold lots: the unit
+    past what that lot sold counts against the lot recorded last of the other two."""
+    await _import(client, auth, [("item:z", 40.0), ("item:m", 30.0), ("item:a", 10.0)], "fifo")
+    invoice = await _invoice(client, auth, 3)
+    assert (await client.post(f"/docs/{invoice}/finalize", headers=auth["headers"])).status_code == 200
+    line = (await client.get(f"/docs/{invoice}", headers=auth["headers"])).json()["line_items"][0]["line_id"]
+    shipped = await client.post(f"/docs/{invoice}/fulfill-lines", headers=auth["headers"], json={"line_ids": [line]})
+    assert shipped.status_code == 200, shipped.text
+    back = await _return(client, auth, await _memo(client, auth, None, [("TIED", 2, 40.0)]), "TIED", 2)
+    assert back.status_code == 200, back.text
+    await _as_the_release_wrote(session, auth, [b["item_id"] for b in back.json()["received_items"]], "item:a", 10.0)
+    session.expire_all()
+    took = await returned_from(session, uuid.UUID(str(auth["company_id"])), ["item:z", "item:m", "item:a"])
+    assert {lot: units for lot, (units, _) in took.items()} == {"item:a": 1, "item:m": 1}

@@ -129,6 +129,7 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
     from celerp.models.ledger import LedgerEntry
     from celerp.services import auto_je
     from celerp.services.account_roles import merge_survivors, sold_lot_key, surviving_key
+    from celerp.services.pick import in_recorded_order, most_recent_first
     from celerp.services.record_quantities import sent_out_by
 
     if not lot_ids:
@@ -138,9 +139,9 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         *items, Projection.entity_id.in_(lot_ids)))).scalars().all()}
     # Every lot of the SKUs: an older release valued a return on no invoice from whichever lot
     # its line named, sold or still in stock.
-    rows = (await session.execute(select(Projection).where(*items, or_(
+    rows = await in_recorded_order(session, cid, (await session.execute(select(Projection).where(*items, or_(
         Projection.entity_id.in_(lot_ids), Projection.state["sku"].as_string().in_(skus),
-    )))).scalars().all()
+    )))).scalars().all())
     pool = {r.entity_id: r.state or {} for r in rows}
     # The lot's age: its row's creation time, as receive_return's _returned_parts orders lots.
     made_at = {r.entity_id: r.created_at.isoformat() if r.created_at else "" for r in rows}
@@ -207,10 +208,9 @@ async def _return_attribution(session: AsyncSession, cid, lot_ids: list[str]) ->
         lot = valued_lot(e)
         invoice = invoice_of.get(e.metadata_.get("source_return_cn"))
         sku = str(pool[lot].get("sku") or "").strip()
-        return sorted((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku
-                       and pool[o].get("status") == "sold" and sold_at.get(o, e.id) < e.id
-                       and (not invoice or sent_out_by(pool[o], invoice))),
-                      key=lambda o: (made_at[o], o), reverse=True)
+        return most_recent_first((o for o in pool if o != lot and str(pool[o].get("sku") or "").strip() == sku
+                                  and pool[o].get("status") == "sold" and sold_at.get(o, e.id) < e.id
+                                  and (not invoice or sent_out_by(pool[o], invoice))), made_at.__getitem__)
 
     live = [e for e in made if e.entity_id in held]
     gains = [e for e in found if e.entity_id in held]

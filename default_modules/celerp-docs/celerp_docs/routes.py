@@ -13882,7 +13882,7 @@ async def _return_offer(session: AsyncSession, company_id: str, note: dict) -> l
     from celerp.models.ledger import LedgerEntry
     from celerp.services import auto_je
     from celerp.services.fulfill import returned_from
-    from celerp.services.pick import in_recorded_order
+    from celerp.services.pick import in_recorded_order, most_recent_first
 
     def sku_of(record: dict) -> str:
         return str(record.get("sku") or "").strip()
@@ -13897,7 +13897,7 @@ async def _return_offer(session: AsyncSession, company_id: str, note: dict) -> l
             Projection.company_id == company_id, Projection.entity_type == "item",
             Projection.state["sku"].as_string().in_({li["sku"] for li, _ in lines}),
         ))).scalars().all())
-        for lot in sorted(reversed(rows), key=lambda r: r.created_at, reverse=True):
+        for lot in most_recent_first(rows, lambda r: r.created_at):
             if sent_out_by(lot.state or {}, invoice_id):
                 index = await auto_je.doc_line_of_lot(session, company_id, invoice_id, invoice.state, lot.entity_id, lot.state)
                 shipped[lot.entity_id] = (lot, None if index is None else invoice.state["line_items"][index].get("line_id"))
@@ -13991,6 +13991,7 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
     recent: ``lots`` and ``stock`` come in that order (pick.in_recorded_order). A lot id that is no lot,
     or a lot of another SKU, is refused by name: the goods are never taken as another product."""
     from celerp.services.account_roles import lot_parent
+    from celerp.services.pick import most_recent_first
 
     sent = {lot: to_decimal(flat.get("quantity") or 0) for lot, flat in lots.items()}
     left = {lot: units - back.get(lot, (Decimal(0), Decimal(0)))[0] for lot, units in sent.items()}
@@ -13999,8 +14000,8 @@ def _returned_parts(items: list[ReturnReceivedItem], lots: dict[str, dict], back
         return str(flat.get("sku") or "").strip()
 
     def of_sku(pool: dict[str, dict], sku: str) -> list[str]:
-        return sorted(reversed([lot for lot, flat in pool.items() if sku_of(flat) == sku]),
-                      key=lambda lot: pool[lot].get("created_at") or "", reverse=True)
+        return most_recent_first((lot for lot, flat in pool.items() if sku_of(flat) == sku),
+                                 lambda lot: pool[lot].get("created_at") or "")
 
     def made_from(lot: str | None, named: str) -> bool:
         seen: set[str] = set()
