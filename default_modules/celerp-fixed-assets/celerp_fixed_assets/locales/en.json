@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "Import register",
   "fixed_assets.import_hint": "Bring in the assets another register holds, each with its cost and depreciation to date as at the cutover {cutover}. Disposed assets are kept as history. Download the template to see the columns.",
   "fixed_assets.import_rows_as_at": "The rows import as at the cutover, {cutover}.",
+  "fixed_assets.import_available_from_acquired": "No available-for-use date in rows {rows}, so the acquired date is used. If that is wrong for an asset, correct its date after the import.",
   "fixed_assets.earlier_imports": "Earlier imports",
   "fixed_assets.import_state.imported": "Imported",
   "fixed_assets.import_state.undone": "Undone",

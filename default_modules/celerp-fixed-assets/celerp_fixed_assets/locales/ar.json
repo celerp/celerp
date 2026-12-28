@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "استيراد السجل",
   "fixed_assets.import_hint": "أدخل الأصول التي يحتفظ بها سجل آخر، كلٌّ بتكلفته واستهلاكه حتى تاريخ القطع {cutover}. تُحفظ الأصول المستبعدة كسجل تاريخي. نزّل القالب لرؤية الأعمدة.",
   "fixed_assets.import_rows_as_at": "تُستورد الصفوف بتاريخ التحويل {cutover}.",
+  "fixed_assets.import_available_from_acquired": "لا يوجد تاريخ إتاحة للاستخدام في الصفوف {rows}، لذلك يُستخدم تاريخ الاقتناء. إذا لم يكن صحيحًا لأحد الأصول، فصحّح تاريخه بعد الاستيراد.",
   "fixed_assets.earlier_imports": "عمليات الاستيراد السابقة",
   "fixed_assets.import_state.imported": "مستورد",
   "fixed_assets.import_state.undone": "تم التراجع",

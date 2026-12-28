@@ -25,7 +25,7 @@ from starlette.responses import PlainTextResponse, RedirectResponse, Response
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.shell import page_header, toast_header
-from celerp.importers.tabular import known_headers
+from celerp.importers.tabular import form_mapping, known_headers
 from ui.components.table import breadcrumbs
 from ui.i18n import t
 from ui.routes.csv_import import (
@@ -297,7 +297,10 @@ def setup_import_routes(app) -> None:
             return await _upload_page(request, token, t("import.csv_expired"))
         csv_text, uploaded, _ = loaded
         original = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
-        errors = validate_column_mapping(form, original, core_fields=set(COLUMNS), required_targets=_REQUIRED)
+        # A register that holds one date usually calls it the acquired date, which stands in for the other.
+        dated = {"available_date"} if "acquired_date" in form_mapping(form, original).values() else set()
+        errors = validate_column_mapping(form, original, core_fields=set(COLUMNS),
+                                         required_targets=_REQUIRED - dated)
         if not errors:
             mapped_csv, mapped_cols = apply_column_mapping(form, csv_text)
             errors = [t("fixed_assets.import_unknown_column", col=c) for c in mapped_cols if c not in COLUMNS]
@@ -418,7 +421,7 @@ def setup_import_routes(app) -> None:
             return await _refused(request, e, _TITLE)
         by_status = {s: [r for r in batch["rows"] if r["status"] == s] for s in ROW_STATUSES}
         live = batch["state"] == "imported"
-        cards = [_card("fixed_assets.details", _batch_details(batch)),
+        cards = [read_notes(batch["notes"]), _card("fixed_assets.details", _batch_details(batch)),
                  _card("fixed_assets.opening_title", _opening_table(batch["accounts"], currency))]
         if by_status["imported"]:
             cards.append(_card("fixed_assets.import_rows.imported", _imported_table(by_status["imported"])))

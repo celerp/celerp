@@ -387,3 +387,35 @@ async def test_u41_the_template_reads_in_field_labels_maps_itself_and_shows_mone
     # The sample row has no problem: its Problem cell says so with the empty mark.
     assert re.search(r'<td class="import-problem">\s*<span class="cell-empty">--</span>\s*</td>', grid), grid
 
+
+
+async def test_a_row_without_an_available_date_takes_the_acquired_date_and_says_so(fa):
+    cut = await _cutover(fa)
+    late = (date.fromisoformat(cut) + timedelta(days=1)).isoformat()
+    rows = [_building(cut, name="Barn", available_date="", acquired_date="2019-05-01"),
+            _building(cut, name="Shed"),
+            _building(cut, name="Silo", available_date=""),
+            _building(cut, name="Mill", available_date="", acquired_date=late)]
+    preview = await _preview(fa, rows)
+    assert set(_errors(preview)) == {(3, "available_date"), (4, "acquired_date")}
+    assert [refusal_text(n) for n in preview["notes"]] == [t("fixed_assets.import_available_from_acquired", rows="1")]
+
+    done = await _import(fa, rows, exclude=[3, 4])
+    asset = await fa.ok(await fa.get(f"/assets/{done['assets'][0]['id']}"))
+    assert asset["available_date"] == "2019-05-01"
+    batch = await _batch(fa, done["batch"]["id"])
+    # The row keeps what the file said; the date it did not hold is not written into it.
+    assert "available_date" not in batch["rows"][0]["values"]
+    page = await fa.page(f"/fixed-assets/imports/{done['batch']['id']}")
+    assert t("fixed_assets.import_available_from_acquired", rows="1") in page.text
+
+
+async def test_a_register_with_only_an_acquired_date_column_can_be_mapped(fa):
+    await _cutover(fa)
+    mapped = await fa._ui("POST", "/fixed-assets/import/preview", files={"csv_file": ("register.csv", (
+        "name,class,acquired_date,cost\nBarn,Buildings,2019-05-01,1000\n").encode(), "text/csv")})
+    form = {"csv_ref": mapped.text.split('name="csv_ref" value="', 1)[1].split('"', 1)[0],
+            **{f"map__{c}": c for c in ("name", "class", "acquired_date", "cost")}}
+    review = await fa._ui("POST", "/fixed-assets/import/mapped", data=form, follow_redirects=True)
+    assert "/fixed-assets/import/draft/" in str(review.url)
+    assert t("fixed_assets.import_available_from_acquired", rows="1") in review.text

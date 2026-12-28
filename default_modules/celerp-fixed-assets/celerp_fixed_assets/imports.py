@@ -19,7 +19,7 @@ from decimal import Decimal
 
 from fastapi import HTTPException
 
-from celerp.accounting_roles import refused
+from celerp.accounting_roles import catalog_refusal, refused
 from celerp.services.money import money_net, money_total, money_text, to_decimal
 from celerp_fixed_assets import opening, recon, setup
 from celerp_fixed_assets.operations import (
@@ -148,8 +148,32 @@ class _Checked:
     number: str | None = None
 
     @property
+    def available(self) -> str | None:
+        return _available_date(self.values)
+
+    @property
     def creates(self) -> bool:
         return not self.history and not self.excluded and not self.errors
+
+
+def _available_date(values: dict) -> str | None:
+    """When a row's asset was available for use: its own date, else the date it was acquired."""
+    return values.get("available_date") or values.get("acquired_date")
+
+
+def _date_notes(rows: list[tuple[int, dict]]) -> list[dict]:
+    """The rows, by number and values, whose available-for-use date is their acquired date."""
+    taken = sorted(n for n, v in rows if not v.get("available_date"))
+    if not taken:
+        return []
+    spans: list[list[int]] = []
+    for n in taken:
+        if spans and n == spans[-1][1] + 1:
+            spans[-1][1] = n
+        else:
+            spans.append([n, n])
+    return [catalog_refusal("fixed_assets.import_available_from_acquired",
+                            rows=", ".join(str(a) if a == b else f"{a}-{b}" for a, b in spans))]
 
 
 def _class_names(books: _Books) -> str:
@@ -244,8 +268,8 @@ def _check(books: _Books, numbered: list[tuple[int, RegisterRow]], excluded: set
 
 
 def _check_dates(books: _Books, v: dict, bad, read) -> None:
-    if not v.get("available_date"):
-        bad("available_date", "Every asset needs the date it was available for use.")
+    if not _available_date(v):
+        bad("available_date", "Every asset needs the date it was available for use, or the date it was acquired.")
     for field, label in (("available_date", "The available-for-use date"), ("acquired_date", "The acquired date")):
         if v.get(field):
             day = read(field, lambda field=field, label=label: _date(v[field], label))
@@ -308,7 +332,7 @@ def _duplicates(books: _Books, checked: list[_Checked]) -> list[dict]:
             continue
         v = row.values
         serial = v.get("serial", "").casefold()
-        same = (v["name"].casefold(), row.figures["cost"], v["available_date"])
+        same = (v["name"].casefold(), row.figures["cost"], row.available)
         for s in live:
             if serial and (s.get("serial") or "").casefold() == serial:
                 out.append({"row": row.row, "message": f"Serial {v['serial']} is already on {s['number']} "
@@ -319,7 +343,7 @@ def _duplicates(books: _Books, checked: list[_Checked]) -> list[dict]:
         for earlier in seen:
             if serial and earlier.values.get("serial", "").casefold() == serial:
                 out.append({"row": row.row, "message": f"Serial {v['serial']} is on row {earlier.row} as well."})
-            elif (earlier.values["name"].casefold(), earlier.figures["cost"], earlier.values["available_date"]) == same:
+            elif (earlier.values["name"].casefold(), earlier.figures["cost"], earlier.available) == same:
                 out.append({"row": row.row, "message": f"Row {earlier.row} has the same name, cost and "
                                                        "available-for-use date."})
         seen.append(row)
@@ -358,6 +382,7 @@ async def _plan(session, company_id, books: _Books, numbered, excluded: set[int]
                    "history": sum(1 for r in checked if r.history and not r.errors and not r.excluded)},
         "errors": errors,
         "duplicates": _duplicates(books, checked),
+        "notes": _date_notes([(r.row, r.values) for r in creating]),
         "assets": [{"row": r.row, "number": r.number, "name": r.values["name"], "cost": money_text(r.figures["cost"], books.currency)}
                    for r in creating],
         "accounts": accounts,
@@ -375,7 +400,7 @@ async def _create(session, company_id, user_id, books: _Books, batch_id: str, ch
         v, f = row.values, row.fields
         asset_id = await _create_asset(
             session, company_id, user_id, number=row.number, name=v["name"], class_id=row.cls["id"],
-            status="active", available_date=_date(v["available_date"], "available_date"), op_key=op_key,
+            status="active", available_date=_date(row.available, "available_date"), op_key=op_key,
             policy=f["policy"], tag=v.get("tag"), serial=v.get("serial"), description=v.get("description"),
             location_id=f.get("location_id"), custodian=f.get("custodian"),
             acquired_date=_date(v["acquired_date"], "acquired_date") if v.get("acquired_date") else None,
@@ -384,7 +409,7 @@ async def _create(session, company_id, user_id, books: _Books, batch_id: str, ch
         made[row.row] = asset_id
         movements.append(await _move(
             session, company_id, user_id, asset_id, kind="opening", operation="opening",
-            effective=_date(v["available_date"], "available_date"), posting=books.cut,
+            effective=_date(row.available, "available_date"), posting=books.cut,
             amounts={k: x for k, x in row.figures.items() if x}, op_key=op_key, quantity=1, provenance=batch_id,
             surplus_account=books.surplus if row.figures.get("revaluation_surplus") else None))
         assets.append({"id": asset_id, "number": row.number, "row": row.row})
@@ -557,6 +582,8 @@ async def batch_view(session, company_id, batch_id: str, *, status: str | None, 
     if limit < 1 or limit > 500 or offset < 0:
         raise setup.refuse("fixed_assets.err_choose_page_1_500_rows")
     batch = await _batch(session, company_id, batch_id)
-    rows = [r for r in await _batch_rows(session, company_id, batch_id) if status is None or r["status"] == status]
+    held = await _batch_rows(session, company_id, batch_id)
+    rows = [r for r in held if status is None or r["status"] == status]
     return {**batch_out(batch_id, batch), "accounts": (await opening.view(session, company_id))["accounts"],
+            "notes": _date_notes([(r["row"], r["values"]) for r in held if r["status"] == "imported"]),
             "rows": rows[offset:offset + limit], "total": len(rows), "limit": limit, "offset": offset}

@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "Importar registro",
   "fixed_assets.import_hint": "Traiga los activos de otro registro, cada uno con su coste y su amortización acumulada a la fecha de corte {cutover}. Los activos dados de baja se guardan como historial. Descargue la plantilla para ver las columnas.",
   "fixed_assets.import_rows_as_at": "Las filas se importan a la fecha de corte, {cutover}.",
+  "fixed_assets.import_available_from_acquired": "Las filas {rows} no tienen fecha de disponible para uso, por lo que se usa la fecha de adquisición. Si no es correcta para un activo, corrija su fecha después de importar.",
   "fixed_assets.earlier_imports": "Importaciones anteriores",
   "fixed_assets.import_state.imported": "Importado",
   "fixed_assets.import_state.undone": "Deshecho",

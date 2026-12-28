@@ -906,6 +906,7 @@
   "fixed_assets.import_register": "Importer le registre",
   "fixed_assets.import_hint": "Reprenez les immobilisations d'un autre registre, chacune avec son coût et ses amortissements cumulés à la date de bascule {cutover}. Les immobilisations cédées sont conservées comme historique. Téléchargez le modèle pour voir les colonnes.",
   "fixed_assets.import_rows_as_at": "Les lignes sont importées à la date de bascule, {cutover}.",
+  "fixed_assets.import_available_from_acquired": "Les lignes {rows} n'ont pas de date de mise en service : la date d'acquisition est utilisée. Si elle ne convient pas pour une immobilisation, corrigez sa date après l'import.",
   "fixed_assets.earlier_imports": "Imports précédents",
   "fixed_assets.import_state.imported": "Importé",
   "fixed_assets.import_state.undone": "Annulé",
