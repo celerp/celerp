@@ -210,14 +210,12 @@ async def invalidate_all_sessions(
 
     Called by login-force when a user takes over the session slot.
     - The force-logging user's nonce is rotated (invalidates their own old tokens).
-    - Every OTHER user gets the evicting_ip stored so they see the eviction
-      message on their next 401.
+    - Every user gets the evicting_ip stored, the one taking over too: a computer they
+      were signed in on elsewhere says why it was signed out on its next 401.
     - After this call, the global active_user_ids() set is empty.
     """
-    evicting_uid = _uuid_mod.UUID(evicting_user_id)
-    for row in await _rotate_every_nonce(session, evicting_uid):
-        # Only store evicting IP for OTHER users (not the one taking over).
-        row.evicted_by_ip = evicting_ip if row.user_id != evicting_uid else None
+    for row in await _rotate_every_nonce(session, _uuid_mod.UUID(evicting_user_id)):
+        row.evicted_by_ip = evicting_ip
     # The generations are written before the sessions go, the order issuance keeps.
     await session.flush()
     await session.execute(delete(SessionRegistry))
