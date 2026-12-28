@@ -50,7 +50,7 @@ def progress_bar(ref: str, state: dict, said: str | None = None) -> FT | tuple:
     percent, spoken = _percent(state), _spoken(state)
     bar = Div(
         P(_count(state)),
-        Div(Div(cls="import-progress-fill", style=f"width:{percent}%"), cls="import-progress", role="progressbar",
+        Div(Div(cls="import-progress-fill", style=f"width:{int(percent)}%"), cls="import-progress", role="progressbar",
             aria_valuemin="0", aria_valuemax="100", aria_valuenow=str(percent), aria_label=_count(state)),
         P(time_left(state), cls="text-muted"),
         P(t("import.progress_company_busy"), cls="text-muted") if state["phase"] in ("preparing", "booking") else "",

@@ -93,6 +93,12 @@ def test_sink_check_exempts_only_encoder_module(tmp_path):
     assert dom == {"JS-SCRIPT"}, "the browser encoder may write markup, never evaluate strings"
 
 
+def test_kept_markup_is_read_back_only_by_the_import_progress_page(tmp_path):
+    kept = "from ui.components.encode import kept_markup\n\ndef f(v):\n    return kept_markup(v)\n"
+    repo = _git_repo(tmp_path, {"ui/routes/import_progress.py": kept, "ui/routes/other.py": kept})
+    assert {h.split(":")[0] for h in _hits(_run(repo).stdout)} == {"PY-RAW | ui/routes/other.py"}
+
+
 def test_sink_check_fails_closed(tmp_path):
     plain = tmp_path / "plain"
     (plain / "ui").mkdir(parents=True)

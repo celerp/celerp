@@ -11,12 +11,13 @@ import logging
 
 from fasthtml.common import *
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
 from celerp.services import import_stage
 from celerp.services.background import spawn_background
 from ui import import_runs
+from ui.components.encode import Admitted, html_response, kept_markup, to_markup
 from ui.components.import_progress import progress_bar, progress_panel, stop_control
 from ui.config import REFRESH_COOKIE_NAME, get_claims, get_token
 from ui.i18n import t
@@ -36,7 +37,7 @@ async def _carry_out(run: import_runs.ImportRun, handler, request: Request):
         # ended sign-in) is none: the kept state stays "running", which reads as cut off once the
         # run is gone.
         if run.shown and not isinstance(result, Response):
-            run.keep(state="done", html=to_xml(result))
+            run.keep(state="done", html=to_markup(result))
         elif run.shown and result.headers.get("HX-Redirect", "/login") != "/login":
             run.keep(state="done", goto=result.headers["HX-Redirect"])
         return result
@@ -70,7 +71,7 @@ def background_import(*, home: str, base: str, title_key: str, nav_active: str):
                 if import_stage.read_stage(company_id, ref) is None:
                     kept = import_stage.read_progress(company_id, ref)
                     if kept and kept["user"] == user and kept["state"] == "done":
-                        return _go(kept["goto"]) if kept["goto"] else HTMLResponse(kept["html"])
+                        return _go(kept["goto"]) if kept["goto"] else html_response(kept_markup(kept["html"]))
                 run = import_runs.ImportRun(ref=ref, company_id=company_id, user=user, page=page, first_token=token,
                                             token=token, refresh_token=request.cookies.get(REFRESH_COOKIE_NAME) or "")
                 import_runs.runs[ref] = run
@@ -81,8 +82,8 @@ def background_import(*, home: str, base: str, title_key: str, nav_active: str):
                     return run.task.result()
             run.shown = True
             run.keep()
-            return HTMLResponse(to_xml(progress_panel(ref, run.state())),
-                                headers={"HX-Push-Url": f"/import/progress/{ref}"})
+            return html_response(progress_panel(ref, run.state()),
+                                 headers={"HX-Push-Url": f"/import/progress/{ref}"})
         return confirm
     return decorate
 
@@ -104,15 +105,15 @@ async def _state(request: Request, token: str, ref: str) -> dict | None:
     return state if state and state["user"] == str(get_claims(request).get("sub") or "") else None
 
 
-def _ended_panel(state: dict) -> str:
+def _ended_panel(state: dict) -> Admitted:
     """The kept result of a finished import, or how far one that was cut off had come."""
     if state["state"] == "done":
-        return state["html"]
+        return kept_markup(state["html"])
     message = (t("import.interrupted", done=f"{state['done']:,}", total=f"{state['total']:,}")
                if state["phase"] == "saving" else t("import.interrupted_early") if state["phase"] == "checking"
                else t("import.interrupted_unknown"))
-    return to_xml(import_abort_panel(message=message, import_more_href=state["base"], back_href=state["home"],
-                                     has_mapping=True))
+    return to_markup(import_abort_panel(message=message, import_more_href=state["base"], back_href=state["home"],
+                                        has_mapping=True))
 
 
 def setup_routes(app):
@@ -130,7 +131,7 @@ def setup_routes(app):
             return RedirectResponse(state["goto"], status_code=302)
         return await base_shell(
             page_header(t(state["title_key"]), import_back_link(state["home"])),
-            progress_panel(ref, state) if state["state"] == "running" else NotStr(_ended_panel(state)),
+            progress_panel(ref, state) if state["state"] == "running" else _ended_panel(state),
             title=page_title(state["title_key"]), nav_active=state["nav_active"], request=request,
         )
 
@@ -170,5 +171,5 @@ def setup_routes(app):
             return progress_bar(ref, state, said)
         if state["goto"]:
             return _go(state["goto"])
-        return HTMLResponse(_ended_panel(state),
-                            headers={"HX-Retarget": "#import-preview", "HX-Reswap": "outerHTML"})
+        return html_response(_ended_panel(state),
+                             headers={"HX-Retarget": "#import-preview", "HX-Reswap": "outerHTML"})

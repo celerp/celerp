@@ -132,6 +132,14 @@ def to_markup(node) -> Admitted:
     return Admitted(to_xml(node))
 
 
+def kept_markup(markup: str) -> Admitted:
+    """Markup ``to_markup`` rendered earlier and the server kept in its own private file (the
+    result page of an import that went on in the background), admitted as it was."""
+    if not isinstance(markup, str):
+        raise TypeError("kept_markup takes the markup that was kept")
+    return Admitted(markup)
+
+
 class _Markdown(MarkdownIt):
     """CommonMark with tables and strikethrough, raw HTML shown as text, a link only
     where ``safe_url`` keeps its target, and no images: image syntax shows as text, so

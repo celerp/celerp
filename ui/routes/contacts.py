@@ -2538,7 +2538,7 @@ def setup_routes(app):
         skipped = int(result.get("skipped", 0) or 0)
         errors = [*refused, *(result.get("errors", []) or [])]
 
-        read = await discard_import_csv(token, form, {**result, "errors": errors})
+        read = discard_import_csv(form, {**result, "errors": errors})
         return import_result_panel(
             read=read,
             created=created,

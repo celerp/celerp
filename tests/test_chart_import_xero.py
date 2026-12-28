@@ -14,6 +14,7 @@ with broken parents says which rows and why.
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -121,6 +122,13 @@ async def _import_file(owner: dict, content: bytes, filename: str = "ChartOfAcco
         ui.cookies.update(cookies)
         r = await ui.post("/accounting/import/chart/confirm", data={"csv_ref": ref})
         assert r.status_code == 200, r.text
+        while 'id="import-progress"' in r.text:  # a long import answers with its progress first
+            await asyncio.sleep(0.2)
+            ui.cookies.update(cookies)
+            r = await ui.get(f"/import/progress/{ref}/bar")
+            assert r.status_code in (200, 204), r.text
+            if r.status_code == 204:  # the page keeps its bar and asks again
+                r = await ui.get(f"/import/progress/{ref}")
         return fix_page, r.text, ref
 
 

@@ -36,7 +36,7 @@ from celerp.services import import_stage
 from ui.components.icons import icon, import_icon
 from ui.i18n import get_lang, refusal_text, t
 from ui.config import get_claims, get_token
-from ui.import_runs import report, runs, stopping
+from ui.import_runs import current, report, runs, stopping
 from ui.components.table import display_unit, empty_mark, searchable_select
 
 from celerp.importers import tabular
@@ -249,8 +249,8 @@ def import_result_errors(result: dict) -> list[str]:
     return [t("settings_import.records_failed", n=failed)] if failed else []
 
 
-async def discard_import_csv(token: str, form, result: dict) -> FT | str:
-    """Remove the caller's own stage once its import finished cleanly, and return what its file
+def discard_import_csv(form, result: dict) -> FT | str:
+    """Remove the stage of the import running here once its import finished cleanly, and return what its file
     was read differently from how it is written, for the result page to say (``read``).
 
     ``result`` is the terminal import result. A result carrying errors (including
@@ -259,10 +259,8 @@ async def discard_import_csv(token: str, form, result: dict) -> FT | str:
     retry the same file.
     """
     ref = str(form.get("csv_ref", "") or "")
-    try:
-        found = await load_import_draft(token, ref)
-    except api.APIError:
-        return ""  # the import is done and its result is shown; the stage expires on its own
+    run = current.get()
+    found = import_stage.read_draft(run.company_id, ref) if run else None
     if found is None:
         return ""
     if not import_result_errors(result):

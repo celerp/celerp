@@ -270,7 +270,7 @@ async def ui_signed_in(token: str):
         return AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
                            headers={"Authorization": f"Bearer {tok}"}, follow_redirects=True)
 
-    with patch("ui.api_client._client", _bridged):
+    with patch("ui.api_client._client", _bridged), patch("ui.api_client._bulk_api_client", _bridged):
         async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui",
                                follow_redirects=False, cookies={"celerp_token": token}) as ui, \
                 _bridged(token) as api:
