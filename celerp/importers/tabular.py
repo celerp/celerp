@@ -16,6 +16,7 @@ import codecs
 import csv
 import datetime
 import io
+import itertools
 import lzma
 import math
 import re
@@ -25,7 +26,7 @@ import zlib
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
-from typing import IO, Any, Callable, Collection, Iterator, Mapping
+from typing import IO, Any, Callable, Collection, Iterable, Iterator, Mapping
 
 import openpyxl
 from fastapi import HTTPException
@@ -864,18 +865,27 @@ def workbook_lines(data: bytes, limits: Limits) -> list[list[str]]:
     return _xlsx_lines(data, sheet=None, limits=limits)
 
 
-def _table(lines: list[list[str]], header_row: int) -> tuple[list[str], list[dict]]:
+def _table(lines: list[list[str]], header_row: int, notes: list[dict] | None = None,
+           *, separated: bool = False) -> tuple[list[str], list[dict]]:
     """(header, rows) with line ``header_row`` as the header and bounds enforced.
 
     Lines above the header (a title, a note) are not data. Lines after it with
-    no filled cell are skipped, as empty sheet rows are.
+    no filled cell are skipped, as empty sheet rows are. In ``separated`` text a few
+    rows longer than the header hold an extra separator, which moves their values into the
+    wrong columns: with ``notes`` those rows are left out and named by their number.
     """
     if header_row < 0 or (lines and header_row >= len(lines)):
         raise TabularError(catalog_refusal("import.err_header_row_missing"), code="header_row")
     header = lines[header_row] if lines else []
     data = [line for line in lines[header_row + 1:] if any(line)]
     _enforce_bounds(max(_filled_width(line) for line in [header, *data]), len(data))
-    return _grid(header, data)
+    if separated and notes is not None:
+        long = [n for n, line in enumerate(lines[header_row + 1:], header_row + 2) if _filled_width(line) > len(header)]
+        # Most rows that long: the header lacks a name, and no value has moved.
+        if long and len(long) * 2 <= len(data):
+            data = [line for line in data if _filled_width(line) <= len(header)]
+            notes.append(catalog_refusal("import.note_long_rows", rows=_some(long)))
+    return _grid(header, data, notes)
 
 
 def read_csv(text: str, *, header_row: int = 0) -> tuple[list[str], list[dict]]:
@@ -896,7 +906,43 @@ def _column_letter(index: int) -> str:
     return letters
 
 
-def _grid(header: list[str], lines: list[list[str]]) -> tuple[list[str], list[dict]]:
+def _some(names: Iterable[Any], shown: int = 20) -> str:
+    """The names as one list, cut after ``shown`` with the number left."""
+    names = [str(n) for n in names]
+    return ", ".join(names[:shown]) + (f" (+{len(names) - shown})" if len(names) > shown else "")
+
+
+def _name_columns(header: list[str], lines: list[list[str]], notes: list[dict]) -> tuple[list[str], list[list[str]]]:
+    """``header`` and ``lines`` with a name of its own for every column that holds a value: a
+    repeated name is numbered and a missing one is the column's letter, said in ``notes``. A
+    column without values goes when it has no name or shares it."""
+    filled = [any(i < len(line) and line[i] for line in lines) for i in range(len(header))]
+    names = [h.strip() for h in header]
+    with_values = {n for n, f in zip(names, filled) if f}
+    taken, cols, kept, given = set(names), [], [], []
+    used: set[str] = set()
+    for i, name in enumerate(names):
+        if not filled[i] and (not name or name in used or name in with_values):
+            continue
+        col = header[i]
+        if not name or name in used:
+            base = name or refusal_text(catalog_refusal("import.unnamed_column", column=_column_letter(i)))
+            col = base
+            for n in itertools.count(2):
+                if col not in taken:
+                    break
+                col = f"{base} ({n})"
+            taken.add(col)
+            given.append(col)
+        used.add(name)
+        cols.append(col)
+        kept.append(i)
+    if given:
+        notes.append(catalog_refusal("import.note_headings", columns=_some(given)))
+    return cols, [[line[i] if i < len(line) else "" for i in kept] for line in lines]
+
+
+def _grid(header: list[str], lines: list[list[str]], notes: list[dict] | None = None) -> tuple[list[str], list[dict]]:
     """(columns, rows) for a header and its data lines, shared by CSV and XLSX.
 
     The grid ends at the last column holding any value, so trailing columns that
@@ -906,10 +952,14 @@ def _grid(header: list[str], lines: list[list[str]]) -> tuple[list[str], list[di
     Rows are keyed by header text, so every column that holds a value must have
     a header of its own: a filled column with a blank header, or two columns
     with the same header, would lose values when the row is built. Either is
-    refused here, before any row exists, naming the column.
+    given a name the user can map or skip when ``notes`` can say so
+    (``_name_columns``), and refused before any row exists when not, naming the column.
     """
     width = max((_filled_width(line) for line in [header, *lines]), default=0)
     cols = header[:width] + [""] * (width - len(header))
+    if notes is not None:
+        cols, lines = _name_columns(cols, lines, notes)
+        width = len(cols)
     last_named = max((i for i, c in enumerate(cols) if c.strip()), default=-1)
     seen: dict[str, int] = {}
     for i, col in enumerate(cols):
@@ -966,14 +1016,44 @@ def _sheet_is_empty(ws) -> bool:
     return True
 
 
-def _xlsx_lines(data: bytes, *, sheet: str | None, limits: Limits | None = None) -> list[list[str]]:
+def _saved_results(data: bytes, sheet: str, lines: list[list[str]], formulas: dict[int, list[tuple[int, int, str]]],
+                   notes: list[dict]) -> None:
+    """Fills the formula cells of ``lines`` with the results the spreadsheet program saved, and
+    names them in ``notes``. ``formulas`` is, by sheet row, each cell's (line, column, letter). A cell without
+    a saved result, or whose result is an error, stays empty and is named by its position."""
+    workbook = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    columns: dict[int, str] = {}
+    empty: list[str] = []
+    try:
+        worksheet = workbook[sheet]
+        worksheet.reset_dimensions()
+        for number, cells in enumerate(worksheet.iter_rows(), 1):
+            for line, i, letter in formulas.get(number, ()):
+                cell = cells[i] if i < len(cells) else None
+                value = "" if cell is None or getattr(cell, "data_type", None) == "e" else _stringify(cell.value)
+                lines[line][i] = value
+                if value:
+                    columns[i] = letter
+                else:
+                    empty.append(f"{letter}{number}")
+    finally:
+        workbook.close()
+    if columns:
+        notes.append(catalog_refusal("import.note_formula", columns=_some(columns[i] for i in sorted(columns))))
+    if empty:
+        notes.append(catalog_refusal("import.note_formula_empty", cells=_some(empty)))
+
+
+def _xlsx_lines(data: bytes, *, sheet: str | None, limits: Limits | None = None,
+                notes: list[dict] | None = None) -> list[list[str]]:
     """Every row of one workbook sheet as cells.
 
     A zipfile pre-check bounds the directory, entry count and total uncompressed
     size before openpyxl parses anything, so a zip bomb is rejected up front. Exactly
     one non-empty sheet auto-selects; several with no chosen sheet raise with the
-    available names. A formula cell raises with its position: formulas and
-    external links are never evaluated.
+    available names. Formulas and external links are never evaluated: a formula cell
+    takes its saved result when ``notes`` can say so (``_saved_results``), and raises with its
+    position when not.
     """
     bounds = _limits(limits)
     if len(data) > bounds.file_bytes:
@@ -1021,13 +1101,16 @@ def _xlsx_lines(data: bytes, *, sheet: str | None, limits: Limits | None = None)
         worksheet.reset_dimensions()
         lines: list[list[str]] = []
         width = 0
-        for cells in worksheet.iter_rows():
+        formulas: dict[int, list[tuple[int, int, str]]] = {}
+        for number, cells in enumerate(worksheet.iter_rows(), 1):
             values: list[str] = []
-            for cell in cells:
+            for i, cell in enumerate(cells):
                 value = cell.value
-                if getattr(cell, "data_type", None) == "f" or (
-                    isinstance(value, str) and value.startswith("=")
-                ):
+                if getattr(cell, "data_type", None) == "f":
+                    if notes is not None:
+                        formulas.setdefault(number, []).append((len(lines), i, cell.column_letter))
+                        values.append("=")  # replaced by the saved result below
+                        continue
                     raise TabularError(
                         catalog_refusal("import.err_formula"),
                         row=cell.row,
@@ -1042,6 +1125,8 @@ def _xlsx_lines(data: bytes, *, sheet: str | None, limits: Limits | None = None)
             width = max(width, _filled_width(values))
             _enforce_bounds(width, len(lines), bounds)
             lines.append(values)
+        if formulas:
+            _saved_results(data, worksheet.title, lines, formulas, notes)
         return lines
     finally:
         workbook.close()
@@ -1056,13 +1141,14 @@ def is_workbook(filename: str) -> bool:
     return Path(filename).suffix.lower() in (".xlsx", ".xlsm")
 
 
-def _lines(data: bytes, filename: str, *, sheet: str | None, encoding: str | None = None) -> tuple[list[list[str]], str]:
+def _lines(data: bytes, filename: str, *, sheet: str | None, encoding: str | None = None,
+           notes: list[dict] | None = None) -> tuple[list[list[str]], str]:
     """(lines, delimiter) by file suffix, the delimiter empty for a workbook. A workbook's macros
     are never read. .xls and everything else raise."""
     if len(data) > MAX_TABLE_BYTES:
         raise TabularError(catalog_refusal("import.err_file_too_large"))
     if is_workbook(filename):
-        return _xlsx_lines(data, sheet=sheet), ""
+        return _xlsx_lines(data, sheet=sheet, notes=notes), ""
     suffix = Path(filename).suffix.lower()
     if suffix in (".csv", ".tsv", ".txt"):
         text = decode_text(data, filename, encoding)
@@ -1073,7 +1159,7 @@ def _lines(data: bytes, filename: str, *, sheet: str | None, encoding: str | Non
 
 def _read_table(lines: list[list[str]], delimiter: str, header_row: int,
                 notes: list[dict] | None) -> tuple[list[str], list[dict]]:
-    cols, rows = _table(lines, header_row)
+    cols, rows = _table(lines, header_row, notes, separated=bool(delimiter))
     if delimiter == ";" and notes is not None:
         _read_decimal_commas(cols, rows, notes)
     return cols, rows
@@ -1091,8 +1177,8 @@ def read_table(
     Every format enters the same grid, so a workbook and the same data saved as
     CSV read identically. What was read differently from how the file writes it is
     added to ``notes`` (keyed messages), for the caller to show; without ``notes`` every
-    cell reads as written."""
-    return _read_table(*_lines(data, filename, sheet=sheet), header_row, notes)
+    cell reads as written, and a file that cannot be read so is refused."""
+    return _read_table(*_lines(data, filename, sheet=sheet, notes=notes), header_row, notes)
 
 
 # Lines searched for the header row: a title, a note and a blank line above the
@@ -1124,7 +1210,7 @@ def read_table_at_header(
     same way. ``encoding`` is the one chosen for a text (``decode_text``);
     ``notes`` as in ``read_table``.
     """
-    lines, delimiter = _lines(data, filename, sheet=sheet, encoding=encoding)
+    lines, delimiter = _lines(data, filename, sheet=sheet, encoding=encoding, notes=notes)
     if not any(any(line) for line in lines):
         raise TabularError(catalog_refusal("import.err_empty", file=filename), code="empty")
     if header_row is None:
