@@ -8597,6 +8597,7 @@
   "acct.recon_reason_history": "ลงบัญชีไปยัง {account} มาแล้ว {count} ครั้ง",
   "acct.recon_reason_question": "ยังไม่มีอะไรในบัญชีของคุณที่อธิบายบรรทัดนี้ ตอบคำถามนี้ หรือสอบถามลูกค้าของคุณ",
   "acct.recon_duplicate_of": "นำเข้าแล้วพร้อมกับใบแจ้งยอดวันที่ {date}",
+  "acct.recon_newest_first": "ไฟล์นี้เรียงรายการล่าสุดไว้ก่อน ที่นี่แสดงจากรายการเก่าสุดไปใหม่สุด ซึ่งเป็นลำดับที่ยอดคงเหลือสะสมตรงกัน",
   "acct.recon_read_failed": "Celerp อ่าน {filename} ไม่ได้ เลือก ลองอีกครั้ง",
   "acct.recon_read_failed_pages": "Celerp อ่านหน้า {pages} ของ {filename} ไม่ได้ เลือก ลองอีกครั้ง",
   "acct.err_reading_not_finished": "กำลังอ่านใบแจ้งยอดอยู่ โปรดรอให้อ่านเสร็จ แล้วเปิดดูตัวอย่างอีกครั้ง",

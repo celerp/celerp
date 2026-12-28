@@ -489,6 +489,24 @@ async def test_a_tabular_file_that_would_lose_values_says_why_and_reads_nothing(
     assert step["reason"] == t("import.err_header_duplicate", first="C", column="D", header=repr("Amount"))
 
 
+async def test_a_newest_first_file_imports_and_a_line_left_out_by_its_place_in_the_file_is_that_line(client):
+    """The review turns the file round; what is sent in the file's own order keeps its choice."""
+    co, bk = await _co_bank(client)
+    content = (b"Date,Description,Amount,Balance\n2026-01-20,C,30.00,115.00\n2026-01-10,B,-5.00,85.00\n"
+               b"2026-01-05,A,-10.00,90.00\n")
+    preview = await B.read(client, co, [(content, "new.csv", "text/csv")], bank_id=bk["id"])
+    shown = preview["statements"][0]
+    assert [l["description"] for l in shown["lines"]] == ["A", "B", "C"] and shown["header"]["closing_balance"] == "115.00"
+    lines = [{"line_date": d, "description": x, "amount": a, "raw_balance": b, "ticked": x != "C"} for d, x, a, b in (
+        ("2026-01-20", "C", "30.00", "115.00"), ("2026-01-10", "B", "-5.00", "85.00"),
+        ("2026-01-05", "A", "-10.00", "90.00"))]
+    r = await client.post(f"{B.API}/import-statement", json={
+        "job_id": preview["job_id"], "bank_id": bk["id"], "idempotency_key": B.key(),
+        "statements": [{"header": {"opening_balance": "100.00"}, "lines": lines}]}, headers=co["h"])
+    assert r.status_code == 200, r.text
+    assert sorted(l["description"] for l in B.all_lines(await B.groups(client, co, bk["id"], view="all"))) == ["A", "B"]
+
+
 async def test_a_file_with_a_header_and_no_rows_is_named_as_holding_no_transactions(client):
     """A file with nothing to import is reported as that file, never shown as an empty statement."""
     from ui.i18n import t

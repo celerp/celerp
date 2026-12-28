@@ -8597,6 +8597,7 @@
   "acct.recon_reason_history": "Contabilizado en {account} {count} veces antes.",
   "acct.recon_reason_question": "Nada en sus libros explica aún esta línea. Respóndala o pregunte a su cliente.",
   "acct.recon_duplicate_of": "Ya importado con el extracto del {date}",
+  "acct.recon_newest_first": "Este archivo muestra primero las transacciones más recientes. Aquí aparecen de la más antigua a la más reciente, el orden en que cuadra el saldo acumulado.",
   "acct.recon_read_failed": "Celerp no pudo leer {filename}. Seleccione Reintentar.",
   "acct.recon_read_failed_pages": "Celerp no pudo leer las páginas {pages} de {filename}. Seleccione Reintentar.",
   "acct.err_reading_not_finished": "El extracto aún se está leyendo. Espere a que termine y luego vuelva a abrir la vista previa.",

@@ -146,6 +146,31 @@ def _tie(opening: Decimal | None, closing: Decimal | None, amounts: list[Decimal
     return opening + money_total(amounts) == closing, None
 
 
+def _reading(opening: Decimal | None, closing: Decimal | None, amounts: list[Decimal],
+             balances: list[Decimal | None]) -> tuple[bool, bool, Decimal | None, bool | None, int | None]:
+    """(newest first, signs reversed, closing, ties, first breaking line) of the reading the
+    balances prove: as listed, else with every amount reversed (card statements print spending
+    as positive), listed newest first, or both. With an opening balance the statement must tie
+    out that way. Without one its running balances must follow each other that way only: when
+    several readings do, only the opening balance can tell, so it is asked for. None proven:
+    the break as listed stands."""
+    def tie(newest_first: bool, flipped: bool, start: Decimal | None) -> tuple:
+        step, end = (-1 if newest_first else 1), closing
+        # A file listed newest first has its closing balance on its first line.
+        if newest_first and balances and closing in (None, balances[-1]):
+            end = balances[0]
+        return (newest_first, flipped, end,
+                *_tie(start, end, [-a if flipped else a for a in amounts[::step]], balances[::step]))
+
+    readings = ((False, False), (False, True), (True, False), (True, True))
+    proven = [r for r in readings if tie(*r, opening)[3]]
+    if not proven and opening is None:
+        proven = [r for r in readings if tie(*r, None)[3] is not False]
+        if len(proven) > 1 and proven[0] != readings[0]:
+            return False, False, closing, None, None
+    return tie(*(proven or readings)[0], opening)
+
+
 def _external_id(line: dict) -> str | None:
     """The id the bank gave the line (OFX FITID), if any: sent as ``fitid`` or read from an
     OFX file as the line's reference."""
@@ -186,6 +211,8 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
     unit, fingerprint, counterparty, duplicate or possible repeat and tick; the tie-out;
     notices; and the reasons Import is blocked (each with the line it names). ``known`` is the
     bank's lines (as this returns them, each with the date of its ``statement``)."""
+    from ui.i18n import t
+
     currency = (header.get("currency") or bank_currency).upper()
     blocking: list[dict] = []
     notices: list[str] = []
@@ -193,6 +220,20 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
         blocking.append(_block("currency", currency=currency, bank_currency=bank_currency))
     blocking += [_block("header_too_long", **params) for params in _too_long(header, _HEADER_LIMITS)]
     start, end = header.get("period_start"), header.get("period_end")
+    opening = _money(header.get("opening_balance"), bank_currency)
+    closing = _money(header.get("closing_balance"), bank_currency)
+    balances = [_money(raw.get("raw_balance"), bank_currency) for raw in lines]
+    if closing is None and balances:
+        closing = balances[-1]
+    # The order and the sign convention come first, from the opening, the closing and every
+    # running balance, every line in them, those already imported too (the balances count them).
+    # Only then is each line's identity read, from its amount in the bank's convention, and the
+    # duplicates left out of the import.
+    newest_first, flipped, closing, ties, first_break = _reading(
+        opening, closing, [_money(raw.get("amount"), bank_currency) or Decimal(0) for raw in lines], balances)
+    if newest_first:
+        lines = lines[::-1]
+        notices.append(t("acct.recon_newest_first"))
     out: list[dict] = []
     seen: dict[tuple, int] = {}
     for i, raw in enumerate(lines):
@@ -209,22 +250,7 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
                      for params in _too_long({**raw, "fitid": _external_id(raw)}, _LINE_LIMITS)]
         out.append({**{k: v for k, v in raw.items() if not k.startswith("_")}, "amount": amount,
                     "raw_balance": balance, "flags": flags})
-    amounts = [l["amount"] or Decimal(0) for l in out]
-    balances = [l["raw_balance"] for l in out]
-    opening = _money(header.get("opening_balance"), bank_currency)
-    closing = _money(header.get("closing_balance"), bank_currency)
-    if closing is None and balances and balances[-1] is not None:
-        closing = balances[-1]
-
-    # The sign convention comes first, from the opening, the closing and every running balance:
-    # the statement ties out as read, every line in it, those already imported too (its balances
-    # count them), or only with every amount reversed (card statements print spending as
-    # positive). Neither ties: the break as read blocks. Only then is each line's identity read,
-    # from its amount in the bank's convention, and the duplicates left out of the import.
-    ties, first_break = _tie(opening, closing, amounts, balances)
-    flipped = False
-    if ties is False and _tie(opening, closing, [-a for a in amounts], balances)[0]:
-        flipped, ties, first_break = True, True, None
+    if flipped:
         for line in out:
             if line["amount"] is not None:
                 line["amount"] = -line["amount"]
@@ -257,7 +283,6 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
             claimed.add(hit)
             statement = held[hit][0].get("statement") or ""
             if kind == "confirmed":
-                from ui.i18n import t
                 line["duplicate"] = t("acct.recon_duplicate_of", date=statement)
             else:
                 line["repeats"] = statement
@@ -306,6 +331,7 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
         "lines": out,
         "tie": {"ok": ties, "first_break": first_break},
         "flipped": flipped,
+        "newest_first": newest_first,
         "notices": notices,
         "blocking": blocking,
     }

@@ -8597,6 +8597,7 @@
   "acct.recon_reason_history": "ከዚህ በፊት ወደ {account} {count} ጊዜ ተመዝግቧል።",
   "acct.recon_reason_question": "በመዝገቦችዎ ውስጥ እስካሁን ይህንን መስመር የሚያብራራ ምንም ነገር የለም። መልስ ይስጡ ወይም ደንበኛዎን ይጠይቁ።",
   "acct.recon_duplicate_of": "አስቀድሞ ከ{date} መግለጫ ጋር ገብቷል",
+  "acct.recon_newest_first": "ይህ ፋይል አዳዲሶቹን ግብይቶች በቅድሚያ ይዘረዝራል። እዚህ ከድሮው ወደ አዲሱ ይታያሉ፤ ተከታታይ ቀሪ ሂሳቡ የሚስማማው በዚህ ቅደም ተከተል ነው።",
   "acct.recon_read_failed": "Celerp {filename}ን ማንበብ አልቻለም። እንደገና ሞክር ይምረጡ።",
   "acct.recon_read_failed_pages": "Celerp የ{filename} ገጾች {pages}ን ማንበብ አልቻለም። እንደገና ሞክር ይምረጡ።",
   "acct.err_reading_not_finished": "መግለጫው አሁንም እየተነበበ ነው። እስኪጠናቀቅ ድረስ ይጠብቁ፣ ከዚያም ቅድመ እይታውን እንደገና ይክፈቱ።",

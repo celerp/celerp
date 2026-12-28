@@ -8597,6 +8597,7 @@
   "acct.recon_reason_history": "以前に {account} へ {count} 回記帳されました。",
   "acct.recon_reason_question": "帳簿には、この明細を説明するものがまだありません。回答するか、クライアントに確認してください。",
   "acct.recon_duplicate_of": "{date} の明細書で既にインポート済み",
+  "acct.recon_newest_first": "このファイルは新しい取引から順に並んでいます。ここでは、残高の推移が一致する古い順に表示しています。",
   "acct.recon_read_failed": "{filename} を読み取れませんでした。「再試行」を選んでください。",
   "acct.recon_read_failed_pages": "{filename} の {pages} ページを読み取れませんでした。「再試行」を選んでください。",
   "acct.err_reading_not_finished": "明細書はまだ読み取り中です。完了するまでお待ちください。その後、もう一度プレビューを開いてください。",

@@ -8597,6 +8597,7 @@
   "acct.recon_reason_history": "Posted to {account} {count} times before.",
   "acct.recon_reason_question": "Nothing in your books explains this line yet. Answer it, or ask your client.",
   "acct.recon_duplicate_of": "Already imported with the statement of {date}",
+  "acct.recon_newest_first": "This file lists the newest transactions first. They are shown oldest first here, the order in which the running balance adds up.",
   "acct.recon_read_failed": "Celerp couldn't read {filename}. Select Try again.",
   "acct.recon_read_failed_pages": "Celerp couldn't read pages {pages} of {filename}. Select Try again.",
   "acct.err_reading_not_finished": "The statement is still being read. Wait for it to finish, then open the preview again.",

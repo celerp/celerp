@@ -561,6 +561,8 @@ async def import_statement(payload: ImportStatement, company_id: uuid.UUID = Dep
             for block in reviewed["blocking"]:
                 refusals.append(block_refusal(block["code"], **block["params"]))
             raise HTTPException(status_code=422, detail={**refusals[0], "also": refusals[1:]})
+        if reviewed["newest_first"]:  # the review lists the lines oldest first
+            lines = lines[::-1]
         header = reviewed["header"]
         # The review reads a balance to the minor unit; the session keeps it as given or refuses it by name.
         for field in ("opening_balance", "closing_balance"):

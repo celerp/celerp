@@ -8597,6 +8597,7 @@
   "acct.recon_reason_history": "Comptabilisé sur {account} {count} fois auparavant.",
   "acct.recon_reason_question": "Rien dans vos livres n'explique encore cette ligne. Répondez-y ou demandez à votre client.",
   "acct.recon_duplicate_of": "Déjà importé avec le relevé du {date}",
+  "acct.recon_newest_first": "Ce fichier présente les transactions les plus récentes en premier. Elles sont affichées ici de la plus ancienne à la plus récente, l'ordre dans lequel le solde progressif concorde.",
   "acct.recon_read_failed": "Celerp n'a pas pu lire {filename}. Sélectionnez « Réessayer ».",
   "acct.recon_read_failed_pages": "Celerp n'a pas pu lire les pages {pages} de {filename}. Sélectionnez « Réessayer ».",
   "acct.err_reading_not_finished": "La lecture du relevé est en cours. Patientez jusqu'à la fin, puis rouvrez l'aperçu.",

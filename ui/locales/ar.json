@@ -8597,6 +8597,7 @@
   "acct.recon_reason_history": "تم ترحيله إلى {account} {count} مرات من قبل.",
   "acct.recon_reason_question": "لا يوجد في دفاترك ما يشرح هذا السطر حتى الآن. أجب عنه، أو اسأل عميلك.",
   "acct.recon_duplicate_of": "تم استيراده مسبقًا مع كشف {date}",
+  "acct.recon_newest_first": "يسرد هذا الملف أحدث المعاملات أولاً. تظهر هنا من الأقدم إلى الأحدث، وهو الترتيب الذي يتطابق فيه الرصيد الجاري.",
   "acct.recon_read_failed": "تعذّر على Celerp قراءة {filename}. اختر إعادة المحاولة.",
   "acct.recon_read_failed_pages": "تعذّر على Celerp قراءة الصفحات {pages} من {filename}. اختر إعادة المحاولة.",
   "acct.err_reading_not_finished": "لا يزال الكشف قيد القراءة. انتظر حتى ينتهي، ثم افتح المعاينة مرة أخرى.",

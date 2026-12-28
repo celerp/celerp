@@ -388,3 +388,70 @@ def test_a_refund_is_never_the_duplicate_of_the_charge_it_mirrors():
     out = _review({**_HEADER, "closing_balance": "100.00"}, [_line("2026-01-02", "100.00", "TRANSFER SHOP"), charge],
                   known=_held(first))
     assert out["flipped"] is False and [l["probable"] for l in out["lines"]] == [False, True]
+
+
+# ── A file listed newest first ──────────────────────────────────────────────
+
+_NEWEST_FIRST = [_line("2026-01-04", "30.00", "C", balance="115.00"), _line("2026-01-03", "-5.00", "B", balance="85.00"),
+                 _line("2026-01-02", "-10.00", "A", balance="90.00")]
+
+
+def _descriptions(out: dict) -> list[str]:
+    return [line["description"] for line in out["lines"]]
+
+
+def test_a_newest_first_statement_is_read_oldest_first_and_says_so():
+    out = _review(_HEADER, _NEWEST_FIRST)
+    assert out["tie"] == {"ok": True, "first_break": None} and out["blocking"] == []
+    assert _descriptions(out) == ["A", "B", "C"] and out["newest_first"] is True
+    assert out["header"]["closing_balance"] == "115.00" and out["flipped"] is False
+    assert t("acct.recon_newest_first") in out["notices"]
+
+
+def test_a_newest_first_statement_without_an_opening_balance_asks_only_for_it():
+    header = {**_HEADER, "opening_balance": None}
+    out = _review(header, _NEWEST_FIRST)
+    assert _descriptions(out) == ["A", "B", "C"]
+    assert [b["code"] for b in out["blocking"]] == ["balances_missing"]
+    again = _review({**out["header"], "opening_balance": "100.00"}, _NEWEST_FIRST)
+    assert again["blocking"] == [] and again["header"]["closing_balance"] == "115.00"
+
+
+def test_a_newest_first_card_statement_is_turned_and_its_signs_reversed():
+    lines = [{**line, "amount": str(-Decimal(line["amount"]))} for line in _NEWEST_FIRST]
+    out = _review(_HEADER, lines)
+    assert out["blocking"] == [] and out["flipped"] is True and out["newest_first"] is True
+    assert [line["amount"] for line in out["lines"]] == ["-10.00", "-5.00", "30.00"]
+
+
+def test_equal_amounts_that_read_both_ways_wait_for_the_opening_balance():
+    """Two fees of 5.00 with balances 90 then 95: newest first, or a card statement. Only the
+    opening balance tells them apart, so nothing is turned until it is given."""
+    lines = [_line("2026-01-02", "-5.00", "B", balance="90.00"), _line("2026-01-02", "-5.00", "A", balance="95.00")]
+    asked = _review({**_HEADER, "opening_balance": None}, lines)
+    assert [b["code"] for b in asked["blocking"]] == ["balances_missing"]
+    assert _descriptions(asked) == ["B", "A"] and asked["flipped"] is False and asked["newest_first"] is False
+    first = _review({**asked["header"], "opening_balance": "100.00"}, lines)
+    assert first["blocking"] == [] and _descriptions(first) == ["A", "B"] and first["flipped"] is False
+    card = _review({**asked["header"], "opening_balance": "85.00"}, lines)
+    assert card["blocking"] == [] and card["flipped"] is True and card["newest_first"] is False
+
+
+def test_a_statement_that_ties_as_read_keeps_its_order():
+    lines = [_line("2026-01-04", "10.00", "B"), _line("2026-01-02", "5.00", "A")]
+    out = _review({**_HEADER, "closing_balance": "115.00"}, lines)
+    assert _descriptions(out) == ["B", "A"] and out["newest_first"] is False and out["notices"] == []
+
+
+def test_a_break_in_every_order_blocks_as_read():
+    lines = [_NEWEST_FIRST[0], {**_NEWEST_FIRST[1], "raw_balance": "84.00"}, _NEWEST_FIRST[2]]
+    out = _review(_HEADER, lines)
+    assert _descriptions(out) == ["C", "B", "A"] and out["newest_first"] is False
+    assert [b["code"] for b in out["blocking"]] == ["tie_break"]
+
+
+def test_a_line_named_by_a_block_is_the_line_shown():
+    lines = [_NEWEST_FIRST[0], _NEWEST_FIRST[1], {**_NEWEST_FIRST[2], "description": "A", "reference": "R" * 400}]
+    out = _review(_HEADER, lines)
+    (block,) = out["blocking"]
+    assert out["lines"][block["line"]]["description"] == "A" and block["params"]["n"] == 1
