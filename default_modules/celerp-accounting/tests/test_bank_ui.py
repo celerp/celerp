@@ -163,6 +163,43 @@ async def test_an_import_refusal_shows_on_the_preview_and_keeps_what_was_entered
     assert 'value="1234.00"' in r.text and 'data-testid="statement-preview"' in r.text
 
 
+def _two_statements(**second) -> dict:
+    """A review of two files: the first cannot be imported, the second as ``second`` says."""
+    def one(name, end, **more):
+        return {"file_id": name, "filename": name, "imported": False, "header": {
+            "opening_balance": "1000.00", "closing_balance": "800.00", "period_start": "2026-01-01",
+            "period_end": end, "currency": "USD"}, "lines": [_LINE], "tie": {"ok": True}, "blocking": [],
+            "notices": [], **more}
+    return {"job_id": "j1", "bank_id": "b1", "receipts": [], "failed_steps": [], "statements": [
+        one("jan.csv", "2026-01-31", blocking=[{"code": "tie_out", "text": "January does not tie."}]),
+        one("feb.csv", "2026-02-28", **second)]}
+
+
+async def test_import_is_offered_while_one_statement_of_several_can_be_imported(ui_client):
+    with patch("ui.api_client.statement_preview", AsyncMock(return_value=_two_statements())):
+        html = (await _get(ui_client, "/accounting/reconcile/bank/b1/preview/j1", _TABLE)).text
+    assert "jan.csv" in html and "feb.csv" in html and "January does not tie." in html
+    assert 'hx-post="/accounting/reconcile/bank/b1/preview/j1/import"' in html
+    assert "Statements that cannot be imported yet stay on this page" in html
+    # The one left is not importable: no button that could only be refused, and the imported one links to its lines.
+    with patch("ui.api_client.statement_preview", AsyncMock(return_value=_two_statements(imported=True))):
+        html = (await _get(ui_client, "/accounting/reconcile/bank/b1/preview/j1", _TABLE)).text
+    assert "/preview/j1/import" not in html and "/accounting/reconcile/bank/b1?view=all" in html
+
+
+async def test_a_partial_import_stays_on_the_review_and_names_the_file_left_out(ui_client):
+    imp = AsyncMock(return_value={"bank_id": "b1", "sessions": [{"id": "s2"}],
+                                  "refused": [{"filename": "jan.csv", "reason": "January does not tie."}]})
+    _signed_in(ui_client)
+    state = json.dumps({"headers": [{}, {}], "column_map": None})
+    with patch("ui.api_client.statement_preview", AsyncMock(return_value=_two_statements(imported=True))), \
+         patch("ui.api_client.import_statement", imp):
+        r = await ui_client.post("/accounting/reconcile/bank/b1/preview/j1/import",
+                                 data={"state": state, "idempotency_key": "k1"})
+    assert r.status_code == 200 and "HX-Redirect" not in r.headers, r.text
+    assert "Imported 1 of 2 statements." in r.text and "jan.csv: January does not tie." in r.text
+
+
 async def test_the_preview_import_button_carries_the_spreadsheet_icon(ui_client):
     """Every spreadsheet import button carries the shared icon (celerp PR #429 round 21:
     the statement preview's Import button lost it when the old reconciliation screen, and

@@ -570,6 +570,17 @@ def _preview_status(job_id: str, idx: int, j: int, line: dict) -> FT:
                  Span(reason), cls="bank-preview__tick")
 
 
+def partial_import(out: dict) -> FT | None:
+    """How many statements an import brought in and each file it left out with the reason;
+    None when it left none out."""
+    refused = out.get("refused") or []
+    if not refused:
+        return None
+    done = len(out["sessions"])
+    return Div(P(t("bank.import_partial", done=done, total=done + len(refused))),
+               *[P(f"{r['filename']}: {r['reason']}") for r in refused], cls="flash flash--warning")
+
+
 def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
     """The statements a reading job found, each with its header figures (click to edit),
     whether it ties, what blocks Import, and its lines. A tabular file whose columns were
@@ -589,11 +600,19 @@ def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
         return Div(H2(t("bank.preview_title")), *failed, *[P(n, cls="text-muted") for n in notices], ask,
                    cls="bank-preview settings-card", data_testid="statement-preview")
     blocks = []
+    several = len(preview["statements"]) > 1
     for idx, st in enumerate(preview["statements"]):
+        name = H3(st["filename"]) if several and st.get("filename") else None
+        if st.get("imported"):
+            blocks.append(Div(name, P(t("bank.preview_duplicate"), " ", A(
+                t("bank.preview_show_lines"), href=bank_url(bank_id) + "?view=all"), cls="flash flash--success"),
+                cls="bank-preview__statement"))
+            continue
         header = st["header"]
         cur = header.get("currency")
         tie = st.get("tie") or {}
         blocks.append(Div(
+            name,
             Div(*[Div(Span(t(label), cls="form-label"),
                       header_cell(bank_id, job_id, idx, f, header.get(f), state),
                       Small(t("bank.preview_amount_derived"), cls="text-muted")
@@ -612,11 +631,13 @@ def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
                        cls="bank-row bank-row--preview", heads=_PREVIEW_HEAD) for j, l in enumerate(st["lines"])],
                 cls="bank-preview__lines"),
             cls="bank-preview__statement"))
-    importable = preview["statements"] and not any(st.get("blocking") for st in preview["statements"])
+    left = [st for st in preview["statements"] if not st.get("imported")]
+    importable = [st for st in left if not st.get("blocking")]
     return Div(
         H2(t("bank.preview_title")),
         *failed,
         *blocks,
+        P(t("bank.preview_others_stay"), cls="text-muted") if importable and len(importable) < len(left) else None,
         Form(Input(type="hidden", name="state", value=state), _key_input(),
              Button(import_icon(), t("btn.import"), type="submit", cls="btn btn--primary"), id=_import_form_id(job_id),
              hx_post=bank_url(bank_id, "preview", job_id, "import"), hx_confirm=t("bank.import_confirm"),

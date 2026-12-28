@@ -341,7 +341,8 @@ async def _read_job(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uu
             out["column_map"], out["headers"] = cmap, first["headers"] or out["headers"]
             if first["question"] and out["question"] is None:
                 out["question"] = {**first["question"], "file_id": file_id}
-            out["statements"].append({"file_id": file_id, "header": first["header"], "lines": first["lines"],
+            out["statements"].append({"file_id": file_id, "filename": filename, "header": first["header"],
+                                      "lines": first["lines"],
                                       "notes": [refusal_text(n) for n in first["notes"]]})
             continue
         extraction = result.get("extraction") or {}
@@ -352,7 +353,7 @@ async def _read_job(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uu
             continue
         st = by_file.get(file_id)
         if st is None:
-            st = by_file[file_id] = {"file_id": file_id, "header": {}, "lines": []}
+            st = by_file[file_id] = {"file_id": file_id, "filename": filename, "header": {}, "lines": []}
             out["statements"].append(st)
         header = {k: v for k, v in (extraction.get("header") or {}).items() if v not in (None, "")}
         st["header"] = {**header, **st["header"]}
@@ -384,12 +385,18 @@ async def _preview(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uui
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_import_statement_count"))
     base = await _base_currency(db, company_id)
     known, held = await _known(db, company_id, bank)
+    sessions = [] if bank is None else await _sessions(db, company_id, bank)
     statements = []
     for i, st in enumerate(read["statements"]):
         edit = (given or [{}] * len(read["statements"]))[i]
         found = {"header": {**st["header"], **(edit.get("header") or {})},
                  "lines": st["lines"] if edit.get("lines") is None else edit["lines"], "notes": st.get("notes", [])}
-        statements.append({"file_id": st["file_id"], **_review(found, bank, base, known, held)})
+        review = _review(found, bank, base, known, held)
+        imported = _file_imported(sessions, st["file_id"])
+        if not imported and (taken := _period_taken(sessions, review["header"].get("period_end"))) is not None:
+            review["blocking"].append({"code": "period_exists", "line": None, "params": taken["params"],
+                                       "text": refusal_text(taken)})
+        statements.append({"file_id": st["file_id"], "filename": st["filename"], "imported": imported, **review})
     out = {"job_id": str(job_id), "bank_id": None if bank is None else str(bank.id), "statements": statements,
            **{k: read[k] for k in ("receipts", "failed_steps", "needs_mapping", "layout_saved", "column_map", "headers",
                                 "reading", "question")}}
@@ -537,6 +544,17 @@ async def _sessions(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount) 
     return list((await db.execute(_of_bank(company_id, bank))).scalars())
 
 
+def _file_imported(sessions: list[ReconciliationSession], file_id: str) -> bool:
+    return any(s.source_file_id == file_id for s in sessions)
+
+
+def _period_taken(sessions: list[ReconciliationSession], end: str | None) -> dict | None:
+    """The refusal of a second statement ending on ``end``; None while the bank has none."""
+    if not any(s.statement_date == end for s in sessions):
+        return None
+    return catalog_refusal("acct.err_import_period_exists", date=end)
+
+
 async def _first_session(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount) -> ReconciliationSession | None:
     return (await db.execute(_of_bank(company_id, bank).limit(1))).scalars().first()
 
@@ -553,6 +571,30 @@ async def _seed(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount, star
         return []
     _book, ids, tied = await _carried_in(db, company_id, bank, start, opening, set())
     return ids if tied else []
+
+
+async def _importable(db: AsyncSession, company_id: uuid.UUID, bank: BankAccount, base: str, edit: dict,
+                      found: dict) -> tuple[dict, list[dict]]:
+    """The review and the lines, oldest first, that a statement imports with; refused with every
+    reason it cannot be imported. Nothing is written."""
+    sessions = await _sessions(db, company_id, bank)
+    lines = edit["lines"] if edit["lines"] is not None else found["lines"]
+    given_header = {**found["header"], **edit["header"]}
+    if (held := next((s for s in sessions if s.source_file_id == found["file_id"]), None)) is not None:
+        raise HTTPException(status_code=409, detail=_period_taken(sessions, held.statement_date))
+    known, counts = await _known(db, company_id, bank)
+    reviewed = _review({"header": given_header, "lines": lines}, bank, base, known, counts)
+    if reviewed["blocking"]:
+        refusals = [block_refusal(block["code"], **block["params"]) for block in reviewed["blocking"]]
+        raise HTTPException(status_code=422, detail={**refusals[0], "also": refusals[1:]})
+    # The review reads a balance to the minor unit; the session keeps it as given or refuses it by name.
+    for field in ("opening_balance", "closing_balance"):
+        figure = to_decimal(given_header.get(field), tolerant=True)
+        if figure is not None:
+            money_value(figure, bank.currency, zero_ok=True)
+    if (taken := _period_taken(sessions, reviewed["header"].get("period_end"))) is not None:
+        raise HTTPException(status_code=409, detail=taken)
+    return reviewed, lines[::-1] if reviewed["newest_first"] else lines
 
 
 @router.post(f"{API}/import-statement", summary="Import the reviewed statements onto a bank account.",
@@ -586,29 +628,17 @@ async def import_statement(payload: ImportStatement, company_id: uuid.UUID = Dep
     else:
         await refuse_mislabelled_bank(db, company_id, bank)
     base = await _base_currency(db, company_id)
-    out = []
+    out, refused, first_refusal = [], [], None
     for given, found in zip(payload.statements, read["statements"]):
-        known, held = await _known(db, company_id, bank)
-        edit = given.edit()
-        lines = edit["lines"] if edit["lines"] is not None else found["lines"]
-        given_header = {**found["header"], **edit["header"]}
-        reviewed = _review({"header": given_header, "lines": lines}, bank, base, known, held)
-        if reviewed["blocking"]:
-            refusals = []
-            for block in reviewed["blocking"]:
-                refusals.append(block_refusal(block["code"], **block["params"]))
-            raise HTTPException(status_code=422, detail={**refusals[0], "also": refusals[1:]})
-        if reviewed["newest_first"]:  # the review lists the lines oldest first
-            lines = lines[::-1]
+        try:
+            reviewed, lines = await _importable(db, company_id, bank, base, given.edit(), found)
+        except HTTPException as exc:  # nothing of this statement is written yet: the others still go in
+            first_refusal = first_refusal or exc
+            if not _file_imported(await _sessions(db, company_id, bank), found["file_id"]):
+                refused.append({"filename": found["filename"], "reason": refusal_text(exc.detail)})
+            continue
         header = reviewed["header"]
-        # The review reads a balance to the minor unit; the session keeps it as given or refuses it by name.
-        for field in ("opening_balance", "closing_balance"):
-            figure = to_decimal(given_header.get(field), tolerant=True)
-            if figure is not None:
-                money_value(figure, bank.currency, zero_ok=True)
         start, end = header.get("period_start"), header.get("period_end")
-        if any(s.statement_date == end for s in await _sessions(db, company_id, bank)):
-            raise HTTPException(status_code=409, detail=catalog_refusal("acct.err_import_period_exists", date=end))
         recon = ReconciliationSession(
             id=uuid.uuid4(), company_id=company_id, bank_account_id=bank.id, statement_date=end,
             statement_balance=to_decimal(header["closing_balance"]), period_start=start,
@@ -636,10 +666,13 @@ async def import_statement(payload: ImportStatement, company_id: uuid.UUID = Dep
             imported += 1
         recon.csv_row_count = imported
         out.append({"id": str(recon.id), "statement_date": end, "imported": imported, "skipped_duplicates": skipped})
+    if first_refusal is not None and not out:
+        raise first_refusal
     if payload.column_map and read["headers"]:
         bank.statement_column_map = {"headers": read["headers"], "columns": payload.column_map}
     result = await _recorded(db, company_id, user.id, payload.idempotency_key, request, "import", bank.id,
-                             {"bank_id": str(bank.id), "sessions": out}, data={"receipts": read["receipts"]})
+                             {"bank_id": str(bank.id), "sessions": out, "refused": refused},
+                             data={"receipts": read["receipts"]})
     await db.commit()
     return result
 

@@ -262,17 +262,20 @@ def setup_routes(app):
                     st["lines"] = [{**{k: l.get(k) for k in _LINE_FIELDS},
                                     **({"ticked": True} if (str(i), str(j)) in ticks else {})}
                                    for j, l in enumerate(read["lines"])]
-            await api.import_statement(token, {"job_id": job_id, "bank_id": bank_id, "statements": statements,
-                                               "column_map": column_map, "reading": reading,
-                                               "idempotency_key": str(form.get("idempotency_key"))})
+            out = await api.import_statement(token, {"job_id": job_id, "bank_id": bank_id, "statements": statements,
+                                                     "column_map": column_map, "reading": reading,
+                                                     "idempotency_key": str(form.get("idempotency_key"))})
+            outcome = BG.partial_import(out)
         except APIError as e:
-            # The refusal stays on screen with the review re-read; when that read is refused
+            outcome = error_flash(e)
+        if outcome is not None:
+            # What was refused stays on screen with the review re-read; when that read is refused
             # too, the refusal alone (as the preview edit answers one).
             try:
-                return Div(error_flash(e), BG.statement_preview(
+                return Div(outcome, BG.statement_preview(
                     bank_id, job_id, await api.statement_preview(token, job_id, statements, column_map, reading)))
             except APIError:
-                return error_flash(e)
+                return outcome
         return Response(status_code=204, headers={"HX-Redirect": bank_url(bank_id) + "?view=all"})
 
     async def _page_action(request: Request, bank_id: str, action: str) -> FT | Response:

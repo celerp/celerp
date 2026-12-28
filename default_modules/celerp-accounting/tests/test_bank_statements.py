@@ -1287,6 +1287,49 @@ async def test_a_statement_spans_its_earliest_to_latest_date_and_an_entry_names_
 
 
 # ── Every refusal of the bank routes ────────────────────────────────────────
+async def test_one_statement_that_cannot_be_imported_does_not_stop_the_others(client):
+    """Two files in one upload, one of which does not tie: the other is imported, the answer
+    names the file left out and why, and the review then shows which is which. With its figure
+    corrected, Import brings in the one left out and leaves the first as it was."""
+    co, bk = await _co_bank(client)
+    files = [(B.csv_bytes([("2026-01-05", "FEE", "-5.00"), ("2026-01-31", "WIRE", "50.00")]), "jan.csv", "text/csv"),
+             (B.csv_bytes([("2026-02-03", "RENT", "-30.00"), ("2026-02-28", "SALE", "75.00")]), "feb.csv", "text/csv")]
+    read = await B.read(client, co, files, bank_id=bk["id"])
+    assert [st["filename"] for st in read["statements"]] == ["jan.csv", "feb.csv"]
+    jan = {"opening_balance": "0.00", "closing_balance": "99.00", "period_start": "2026-01-01", "period_end": "2026-01-31"}
+    feb = {"opening_balance": "45.00", "closing_balance": "90.00", "period_start": "2026-02-01", "period_end": "2026-02-28"}
+
+    async def send(first, expect=200):
+        r = await _import(co, {"job_id": read["job_id"], "statements": [
+            {"header": first, "lines": read["statements"][0]["lines"]},
+            {"header": feb, "lines": read["statements"][1]["lines"]}]}, bank_id=bk["id"])(client)
+        assert r.status_code == expect, r.text
+        return r.json()
+
+    out = await send(jan)
+    assert [s["statement_date"] for s in out["sessions"]] == ["2026-02-28"]
+    assert [r["filename"] for r in out["refused"]] == ["jan.csv"] and out["refused"][0]["reason"]
+    again = (await client.get(f"{B.API}/statement-preview/{read['job_id']}", headers=co["h"])).json()
+    assert [st["imported"] for st in again["statements"]] == [False, True]
+    out = await send({**jan, "closing_balance": "45.00"})
+    assert [s["statement_date"] for s in out["sessions"]] == ["2026-01-31"] and out["refused"] == []
+    lines = B.all_lines(await B.groups(client, co, bk["id"], view="all"))
+    assert sorted(l["description"] for l in lines) == ["FEE", "RENT", "SALE", "WIRE"]
+    # Everything is in: another press changes nothing and says so.
+    refused = await send({**jan, "closing_balance": "45.00"}, expect=409)
+    assert refused["detail"]["message_key"] == "acct.err_import_period_exists"
+
+
+async def test_the_review_names_a_period_the_bank_already_has(client):
+    co, bk = await _co_bank(client)
+    await _one_month(client, co, bk, [("2026-01-05", "FEE", "-5.00"), ("2026-01-31", "WIRE", "50.00")])
+    other = await B.read(client, co, [(B.csv_bytes([("2026-01-09", "RENT", "-30.00"), ("2026-01-31", "SALE", "75.00")],
+                                                   balance=True), "again.csv", "text/csv")], bank_id=bk["id"])
+    st = other["statements"][0]
+    assert st["imported"] is False and [b["code"] for b in st["blocking"]] == ["period_exists"], st["blocking"]
+    assert "31 Jan 2026" in st["blocking"][0]["text"]
+
+
 # Each case sets a company up, then returns the one request that must be refused, with the
 # answer it must get. Where no route can bring the stored rows to the refused state (an entry
 # gone or changed under a posted line, a chart from elsewhere, a suspense account remapped
