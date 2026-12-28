@@ -30,6 +30,7 @@ from ui.routes.csv_import import (
     import_upload_form,
     resolve_import_csv,
     import_result_panel,
+    import_notes,
     import_numbered,
     import_upload_page,
     serve_mapped_import_steps,
@@ -66,8 +67,7 @@ _DOC_IMPORT_LABEL_KEYS = {
 def _group_documents(rows: list[dict], currency: str | None) -> tuple[OrderedDict, dict]:
     """The documents in the spreadsheet, keyed by (doc_type, doc_number): one row per line
     item, the document's own fields taken from its first row; and, by the same key, the notes
-    on each document whose total or quantities were filled in or do not agree
-    (_settle_quantities, _settle_total). Rows with one number and different contacts are
+    on each document something was filled in or read differently on (_settle_document). Rows with one number and different contacts are
     different documents: the first has the plain key, each later one its contact after the
     number. A row without a contact belongs to the document above it with its number."""
     doc_map: OrderedDict = OrderedDict()
@@ -92,8 +92,7 @@ def _group_documents(rows: list[dict], currency: str | None) -> tuple[OrderedDic
     notes: dict = {}
     for key, doc in doc_map.items():
         try:
-            if "refusal" not in doc and (
-                    said := [n for n in (_settle_quantities(doc), _settle_total(doc, currency)) if n]):
+            if "refusal" not in doc and (said := _settle_document(doc, currency)):
                 notes[key] = said
         except APIError as e:
             _refuse_figure(doc_map, key, doc["doc_number"], e)
@@ -116,6 +115,22 @@ def _refuse_figure(doc_map: OrderedDict, key: tuple, doc_number: str, e: APIErro
     doc_type = key[0]
     doc_map.setdefault(key, {"doc_type": doc_type, "doc_number": doc_number, "line_items": []})
     doc_map[key]["refusal"] = t("import.record_refused", entity_id=doc_number, refusal=api.error_message(e))
+
+
+def _settle_document(doc: dict, currency: str | None) -> list[str]:
+    """Fill in what the file leaves out of a document and settle what it contradicts, as the
+    review shows it and the import sends it: the notes saying so. A document whose figures
+    cannot stand gets its ``refusal`` instead."""
+    written = doc["status"]
+    notes = [_settle_quantities(doc), _settle_status(doc), _settle_total(doc, currency),
+             _settle_owed(doc, written, currency)]
+    return [] if "refusal" in doc else [n for n in notes if n]
+
+
+def _as_draft(doc: dict) -> None:
+    """Bring a document in as a draft, which books nothing and owes nothing yet."""
+    doc["status"] = "draft"
+    doc.pop("amount_outstanding", None)
 
 
 def _settle_quantities(doc: dict) -> str | None:
@@ -150,21 +165,12 @@ def _settle_total(doc: dict, currency: str | None) -> str | None:
                      outstanding=fmt_money(owed, currency))
         doc["total"] = 0.0
         if status in IMPORTED_ISSUE_STATUSES.get(doc["doc_type"], ()):
-            doc["status"] = "draft"
-            doc.pop("amount_outstanding", None)
+            _as_draft(doc)
         return t("docs_import.total_unknown", number=doc["doc_number"], status=display_enum(doc["status"]))
     if lines is None or (total := round_money(given, currency)) == lines:
         return None
     return t("docs_import.total_differs", number=doc["doc_number"], total=fmt_money(total, currency),
              lines=fmt_money(lines, currency), difference=fmt_money(abs(total - lines), currency))
-
-
-def _document_notes(notes: list[str]) -> FT | str:
-    """What the review or the result flags on the documents, each note saying what was done.
-    A note on several documents is shown once."""
-    notes = list(dict.fromkeys(notes))
-    return Div(Details(Summary(t("docs_import.documents_to_check", n=len(notes))), *(P(n) for n in notes), open=True),
-               cls="flash flash--info mt-sm") if notes else ""
 
 
 # A document line's fields and the file columns they come from: what names it, and its figures.
@@ -212,45 +218,72 @@ _FILE_STATUSES: dict[str, frozenset[str]] = {
 _STATUS_ALIASES = {"unpaid": "awaiting_payment", "overdue": "awaiting_payment"}
 
 
-def _status_refusal(data: dict, treatment: str) -> str | None:
-    """Why a document cannot be imported with the status its file gives, or None, filling in
-    what it owes and has been paid. Unpaid and overdue are read as awaiting_payment
-    (_STATUS_ALIASES). Paid means nothing is outstanding, partial means part of
-    the total is, and an open status owes the whole total (a blank amount outstanding is read
-    that way). A paid or part-paid document recorded now is refused: the file does not say
-    when or into which account the payment was made, so the import could only book the whole
-    total as still owed, or a payment that never happened."""
-    from celerp.services.auto_je import imported_issue_kind
-
-    doc_type = data["doc_type"]
-    allowed = _FILE_STATUSES.get(doc_type)
+def _settle_status(doc: dict) -> str | None:
+    """Read the status the file gives a document that posts: unpaid and overdue as awaiting
+    payment (_STATUS_ALIASES), and one the file's columns cannot back as a draft, named in the
+    note. What such a document still owes does not say which status was meant: a cancelled one
+    owing nothing was not paid."""
+    allowed = _FILE_STATUSES.get(doc["doc_type"])
     if allowed is None:
         return None
-    status = data["status"] = _STATUS_ALIASES.get(data["status"], data["status"])
-    number = data["doc_number"]
-    if status not in allowed:
-        return t("doc_import.status_not_importable", number=number, status=status,
-                 allowed=", ".join(sorted(allowed)))
-    if imported_issue_kind(data) is None:
+    written = doc["status"]
+    doc["status"] = _STATUS_ALIASES.get(written, written)
+    if doc["status"] in allowed:
         return None
-    total = to_decimal(data["total"])
-    given = data.get("amount_outstanding")
+    _as_draft(doc)
+    return t("docs_import.status_as_draft", number=doc["doc_number"], status=display_enum(written))
+
+
+def _settle_owed(doc: dict, written: str, currency: str | None) -> str | None:
+    """Fill in what an issued document owes and has been paid. Paid means nothing is outstanding,
+    partial means part of the total is, and an open status owes the whole total (a blank amount
+    outstanding is read that way). Where the amount outstanding contradicts the status, it decides
+    which of the three the document is, and the note names the status ``written`` in the file; a
+    part-paid document that does not say what it owes comes in as a draft. An amount outstanding
+    below 0 or above the total refuses the document."""
+    from celerp.services.auto_je import imported_issue_kind
+
+    if doc["doc_type"] not in _FILE_STATUSES or imported_issue_kind(doc) is None:
+        return None
+    status, number, given = doc["status"], doc["doc_number"], doc.get("amount_outstanding")
+    if status == "partial" and given is None:
+        _as_draft(doc)
+        return t("docs_import.partial_unknown", number=number, status=display_enum(written))
+    total = to_decimal(doc["total"])
     outstanding = to_decimal(given) if given is not None else (Decimal(0) if status == "paid" else total)
-    agrees = total.is_finite() and outstanding.is_finite() and (  # a NaN never compares
-        outstanding == 0 if status == "paid"
-        else 0 < outstanding < total if status == "partial"
-        else outstanding == total)
-    if not agrees:
-        return t("doc_import.status_figures_disagree", number=number, status=status,
-                 outstanding=given if given is not None else "--", total=data["total"])
-    if status in ("paid", "partial") and (treatment or ("" if doc_type == "bill" else "record_now")) == "record_now":
-        return t("doc_import.settled_record_now", number=number, status=status)
+    # a NaN never compares
+    if not (total.is_finite() and outstanding.is_finite() and 0 <= outstanding <= total):
+        doc["refusal"] = t("doc_import.status_figures_disagree", number=number, outstanding=given, total=doc["total"])
+        return None
     try:  # the paid figure is worked out, so it is stored only as it is (money.to_stored_float)
-        data["amount_paid"] = to_stored_float(total - outstanding, what="label.paid")
+        doc["amount_paid"] = to_stored_float(total - outstanding, what="label.paid")
     except HTTPException as e:
-        return t("import.record_refused", entity_id=number, refusal=refusal_text(e.detail))
-    data["amount_outstanding"] = to_stored_float(outstanding)
-    return None
+        doc["refusal"] = t("import.record_refused", entity_id=number, refusal=refusal_text(e.detail))
+        return None
+    doc["amount_outstanding"] = to_stored_float(outstanding)
+    proved = "paid" if outstanding == 0 else "partial" if outstanding < total else "awaiting_payment"
+    if status == proved or (proved == "awaiting_payment" and status in _OPEN_STATUSES):
+        return None
+    doc["status"] = proved
+    return t("docs_import.status_from_outstanding", number=number, status=display_enum(written),
+             outstanding=fmt_money(outstanding, currency), total=fmt_money(total, currency),
+             read_as=display_enum(proved))
+
+
+def _settled(doc: dict) -> bool:
+    """Whether an issued document reads paid or part paid. The file does not say when or into which
+    account that was paid, so it cannot be recorded now: the import could only book the whole total
+    as still owed, or a payment that never happened."""
+    from celerp.services.auto_je import imported_issue_kind
+
+    return doc["status"] in ("paid", "partial") and imported_issue_kind(doc) in _SETTLED_DOC_TYPES
+
+
+def _settled_record_now(doc: dict, treatment: str) -> str | None:
+    """Why a paid or part-paid document cannot enter the books as chosen, or None."""
+    if not _settled(doc) or (treatment or ("" if doc["doc_type"] == "bill" else "record_now")) != "record_now":
+        return None
+    return t("doc_import.settled_record_now", number=doc["doc_number"], status=doc["status"])
 
 
 # The form field carrying a document's treatment, and the treatments the import accepts.
@@ -273,14 +306,16 @@ def _prefilled(data: dict, opening: date | None) -> str:
     balance date when both are known. A date the file gives but that cannot be read leaves
     any document to be chosen. With no date to compare, none for a bill (the import refuses
     it until one is chosen) and Record it now for an invoice or credit note, as the import
-    does when it is not told."""
+    does when it is not told. Never Record it now for a paid or part-paid one (_settled)."""
     given = data.get("issue_date")
     dated = _iso_date(given)
     if given and dated is None:
         return ""
-    if opening is not None and dated is not None:
-        return "opening_balances" if dated <= opening else "record_now"
-    return "" if data["doc_type"] == "bill" else "record_now"
+    if opening is not None and dated is not None and dated <= opening:
+        return "opening_balances"
+    if _settled(data) or (data["doc_type"] == "bill" and (opening is None or dated is None)):
+        return ""
+    return "record_now"
 
 
 def _newest_first(docs: list[dict]) -> list[dict]:
@@ -311,7 +346,7 @@ def _treatment_choice(docs: list[dict], opening: date | None, submitted) -> FT |
                 *[Option(t(key), value=value, selected=chosen == value) for value, key in _TREATMENTS],
                 name=field,
                 cls="form-input cell-input--select",
-            )),
+            ), P(t("docs_import.settled_choice"), cls="import-hint") if _settled(d) else ""),
         )
 
     hint = (t("docs_import.treatment_hint_dated", date=opening.isoformat()) if opening is not None
@@ -403,7 +438,10 @@ async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:
     doc_map, notes = _group_documents(rows, company.get("currency"))
     docs = [{**d, "ref": ref} for (_, ref), d in doc_map.items() if "refusal" not in d]
     submitted = form or {}
-    parts = [part for part in (_document_notes([n for said in notes.values() for n in said]),
+    refused = [d["refusal"] for d in doc_map.values() if "refusal" in d]
+    parts = [part for part in (import_notes("docs_import.left_out", refused, cls="flash--warning"),
+                               import_notes("docs_import.documents_to_check",
+                                            [n for said in notes.values() for n in said]),
                                _treatment_choice(docs, _iso_date(company.get("opening_balance_date")), submitted),
                                await _fund_choice(token, docs, company, submitted)) if part]
     return Div(*parts) if parts else ""
@@ -803,7 +841,7 @@ def setup_routes(app):
         for (doc_type, ref), data in doc_map.items():
             doc_number = data["doc_number"]
             chosen = str(form.get(_TREATMENT_FIELD.format(doc_type=doc_type, ref=ref)) or "")
-            refusal = data.get("refusal") or _status_refusal(data, chosen)
+            refusal = data.get("refusal") or _settled_record_now(data, chosen)
             if refusal:
                 refused.append(refusal)
                 continue
@@ -850,7 +888,8 @@ def setup_routes(app):
             back_href="/docs",
             import_more_href="/docs/import",
             has_mapping=True,
-            extra=Div(_document_notes(flagged + (result.get("beside") or [])) if created + updated > 0 else "",
+            extra=Div(import_notes("docs_import.documents_to_check",
+                                   flagged + (result.get("beside") or [])) if created + updated > 0 else "",
                       P(A(t("docs_import.check_opening"), href="/reports/opening-tie-out",
                           cls="drilldown-link"), cls="mt-md") if opening else ""),
         )

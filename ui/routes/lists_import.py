@@ -14,6 +14,7 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
+from ui.components.table import display_enum
 from ui.config import get_token as _token
 from ui.routes.csv_import import (
     finite_float,
@@ -25,6 +26,7 @@ from ui.routes.csv_import import (
     import_upload_page,
     serve_mapped_import_steps,
     import_result_panel,
+    import_notes,
     import_numbered,
 )
 from ui.i18n import t, get_lang
@@ -36,6 +38,47 @@ _LIST_IMPORT_SPEC = CsvImportSpec(
     required={"ref_id"},
     type_map={"total": finite_float, "total_weight": finite_float},
 )
+
+
+def _list_records(rows: list[dict]) -> tuple[list[dict], list[str], list[str]]:
+    """The lists in the spreadsheet as the import sends them, why each one left out is, and the
+    notes on those brought in as a draft because Celerp has no such list status."""
+    records: list[dict] = []
+    refused: list[str] = []
+    notes: list[str] = []
+    for r in rows:
+        ref_id = str(r.get("ref_id", "")).strip()
+        if not ref_id:
+            continue
+        status = (str(r.get("status", "")).strip() or "draft").lower()
+        try:
+            data = {
+                "ref_id": ref_id,
+                "status": status if status in LIST_STATUSES else "draft",
+                "total": cell_number(r, "total") or 0.0,
+                "total_weight": cell_number(r, "total_weight") or 0.0,
+                "notes": str(r.get("notes", "")).strip() or None,
+            }
+        except APIError as e:  # a figure the books cannot keep as typed: the list is refused
+            refused.append(t("import.record_refused", entity_id=ref_id, refusal=api.error_message(e)))
+            continue
+        if status not in LIST_STATUSES:
+            notes.append(t("docs_import.status_as_draft", number=ref_id, status=display_enum(status)))
+        records.append({
+            "event_type": "list.created",
+            "data": data,
+            "source": "csv_import",
+            "idempotency_key": f"csv:list:{ref_id}".lower(),
+        })
+    return records, refused, notes
+
+
+async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:
+    """What the review says about the lists before they are imported."""
+    _, refused, notes = _list_records(rows)
+    parts = [part for part in (import_notes("docs_import.left_out", refused, cls="flash--warning"),
+                               import_notes("lists_import.to_check", notes)) if part]
+    return Div(*parts) if parts else ""
 
 
 def setup_routes(app):
@@ -63,7 +106,8 @@ def setup_routes(app):
         )
 
     serve_mapped_import_steps(app, home="/lists", title_key="lists_import.import_lists", spec=_LIST_IMPORT_SPEC,
-                              errors_file="lists_errors.csv", nav_active="lists", upsert_key="lists_import.upsert_label")
+                              errors_file="lists_errors.csv", nav_active="lists", upsert_key="lists_import.upsert_label",
+                              review_fields=_review_fields)
 
     @app.post("/lists/import/confirm")
     async def lists_import_confirm(request: Request):
@@ -77,35 +121,7 @@ def setup_routes(app):
             return import_upload_form("/lists/import", _LIST_IMPORT_SPEC, error=t("import.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
-        records: list[dict] = []
-        refused: list[str] = []
-        for r in rows:
-            ref_id = str(r.get("ref_id", "")).strip()
-            if not ref_id:
-                continue
-            status = (str(r.get("status", "")).strip() or "draft").lower()
-            if status not in LIST_STATUSES:
-                refused.append(t("lists_import.status_not_importable", ref=ref_id, status=status,
-                                 allowed=", ".join(sorted(LIST_STATUSES))))
-                continue
-
-            try:
-                data = {
-                    "ref_id": ref_id,
-                    "status": status,
-                    "total": cell_number(r, "total") or 0.0,
-                    "total_weight": cell_number(r, "total_weight") or 0.0,
-                    "notes": str(r.get("notes", "")).strip() or None,
-                }
-            except APIError as e:  # a figure the books cannot keep as typed: the list is refused
-                refused.append(t("import.record_refused", entity_id=ref_id, refusal=api.error_message(e)))
-                continue
-            records.append({
-                "event_type": "list.created",
-                "data": data,
-                "source": "csv_import",
-                "idempotency_key": f"csv:list:{ref_id}".lower(),
-            })
+        records, refused, notes = _list_records(rows)
 
         try:
             result = await import_numbered(token, "lists", records, "ref_id", "list", upsert=upsert)
@@ -130,4 +146,5 @@ def setup_routes(app):
             back_href="/lists",
             import_more_href="/lists/import",
             has_mapping=True,
+            extra=import_notes("lists_import.to_check", notes) if created + updated > 0 else "",
         )

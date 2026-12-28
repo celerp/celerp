@@ -1991,6 +1991,14 @@ async def import_numbered(token: str, resource: str, records: list[dict], number
     return {**result, "errors": errors + list(result.get("errors") or []), "beside": beside}
 
 
+def import_notes(title_key: str, notes: list[str], cls: str = "flash--info") -> FT | str:
+    """What the review or the result says about the records of a file, under one heading that
+    counts them. A note on several records is shown once."""
+    notes = list(dict.fromkeys(notes))
+    return Div(Details(Summary(t(title_key, n=len(notes))), *(P(n) for n in notes), open=True),
+               cls=f"flash {cls} mt-sm") if notes else ""
+
+
 def import_result_panel(
     *,
     created: int,
