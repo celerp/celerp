@@ -93,7 +93,7 @@ async def woocommerce_order_anchor_ids(session: AsyncSession, company_id, doc) -
 async def linked_identities(session: AsyncSession, company_id, platform: str, identities: list[str]) -> list[str]:
     """Those of the store products ``identities`` (outbound_queue.link_identity) an item is linked
     to. None while Inventory is not running: no stock is sent then."""
-    if not is_running("celerp-inventory"):
+    if not is_running(INVENTORY):
         return []
     from celerp_inventory.services import resolve_external_product
 

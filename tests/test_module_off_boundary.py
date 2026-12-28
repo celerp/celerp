@@ -931,6 +931,8 @@ _REVIEWED: dict[tuple[str, str], str] = {
     ("celerp/connectors/product_links.py", "woocommerce_order_anchor_ids"):
         "reached from WooCommerce item sync, marked needs_modules for Inventory, and from "
         "Documents, which needs Inventory",
+    ("celerp/connectors/product_links.py", "linked_identities"):
+        "imports Inventory only while it runs; without it no item is linked and no stock is sent",
     ("celerp/migrations/env.py", "<module>"):
         "registers each module's tables for schema migrations, skipping a module that is not there",
     ("celerp/compliance/checklist.py", "_ending_ranges"):
