@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
 """A first Shopify sync that matches an item keeping Celerp's own count sends what its preview
-said: orders whose goods had left before the match change nothing."""
+said: orders whose goods had left before the match change nothing, those still to ship are drawn."""
 from __future__ import annotations
 
 import asyncio
@@ -24,13 +24,13 @@ from test_shopify_reviewed_stock import _tracked_products
 DIRECTIONS = {"products": "inbound", "stock": "outbound", "orders": "inbound", "customers": "off"}
 
 
-def _shipped_order(number: int, placed: datetime, quantity: int) -> dict:
+def _order(number: int, placed: datetime, quantity: int, shipped: bool = True) -> dict:
     at, line = placed.strftime("%Y-%m-%dT%H:%M:%SZ"), _gid("LineItem", number)
     return {"id": _gid("Order", number), "legacyResourceId": str(number), "name": f"#{number}",
             "displayFinancialStatus": "PAID", "currencyCode": "USD", "createdAt": at, "updatedAt": at,
-            "displayFulfillmentStatus": "FULFILLED", "fulfillments": [{
+            "displayFulfillmentStatus": "FULFILLED" if shipped else "UNFULFILLED", "fulfillments": [{
                 "id": _gid("Fulfillment", number), "createdAt": at, "status": "SUCCESS",
-                "fulfillmentLineItems": _conn([{"quantity": quantity, "lineItem": {"id": line}}])}],
+                "fulfillmentLineItems": _conn([{"quantity": quantity, "lineItem": {"id": line}}])}] if shipped else [],
             "totalPriceSet": _money(f"{10 * quantity}.00"), "shippingLines": _conn([]),
             "lineItems": _conn([{"id": line, "title": "Linen shirt", "quantity": quantity, "sku": "LS-S",
                                  "variant": {"legacyResourceId": "1011", "product": {"legacyResourceId": "101"}},
@@ -38,16 +38,17 @@ def _shipped_order(number: int, placed: datetime, quantity: int) -> dict:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("in_store", [3, 8])
+@pytest.mark.parametrize("in_store,to_ship", [(3, 0), (8, 0), (3, 2)])
 async def test_the_first_sync_sends_the_count_its_preview_showed(
-        store_owner, real_engine, monkeypatch, in_store):  # noqa: F811
+        store_owner, real_engine, monkeypatch, in_store, to_ship):  # noqa: F811
     now = datetime.now(timezone.utc)
     products = _tracked_products()
     products[0]["variants"]["nodes"][0]["inventoryQuantity"] = in_store
     monkeypatch.setattr(shop, "GQL_PRODUCTS_PAGE_1", products)
     monkeypatch.setattr(shop, "GQL_PRODUCTS_PAGE_2", [])
     monkeypatch.setattr(shop, "GQL_ORDERS", [
-        _shipped_order(5001 + i, now - timedelta(days=days), 2) for i, days in enumerate((20, 15, 10))])
+        *(_order(5001 + i, now - timedelta(days=days), 2) for i, days in enumerate((20, 15, 10))),
+        *([_order(5004, now - timedelta(days=5), to_ship, shipped=False)] if to_ship else [])])
     monkeypatch.setattr("celerp.connectors.relay_token.fetch_context", AsyncMock(
         side_effect=lambda cid, *_a, **_k: ConnectorContext(
             company_id=str(cid), access_token="shpat_x", store_handle="test-store.myshopify.com")))
@@ -72,5 +73,6 @@ async def test_the_first_sync_sends_the_count_its_preview_showed(
         assert started.status_code == 200, started.text
         await asyncio.wait_for(_settled(set(background._BG_TASKS) - before), 60)
     async with maker(real_engine)() as session:
-        assert (await sellable_quantities(session, store_owner.cid))["item:small"] == 8
-    assert held[small] == 8 and preview["stock_changes"] == (0 if in_store == 8 else 1)
+        assert (await sellable_quantities(session, store_owner.cid))["item:small"] == 8 - to_ship
+    # The preview states Celerp's count, less the imported orders still to ship.
+    assert held[small] == 8 - to_ship and preview["stock_changes"] == (0 if in_store == 8 else 1)

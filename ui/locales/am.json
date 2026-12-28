@@ -6741,7 +6741,7 @@
   "connectors.preview_store_name": "በ{service} ያለው ስም",
   "connectors.preview_differences": "ልዩነቶች",
   "connectors.preview_stock": "ክምችት",
-  "connectors.preview_stock_changes": "የመጀመሪያው ማመሳሰል ከእነዚህ ምርቶች የ{n}ቱን የ{service} ክምችት ወደ Celerp ቁጥር ያስተካክላል።",
+  "connectors.preview_stock_changes": "የመጀመሪያው ማመሳሰል ከእነዚህ ምርቶች የ{n}ቱን የ{service} ክምችት ወደ Celerp ቁጥር ያስተካክላል፣ ገና ያልተላኩ የገቡ ትዕዛዞች ተቀንሰው።",
   "connectors.preview_difference": "{field}፦ Celerp {celerp}፣ ሱቅ {remote}",
   "connectors.preview_changed": "በ{service} የመጨረሻ ለውጥ",
   "connectors.preview_celerp_changed": "በCelerp የመጨረሻ ለውጥ",
