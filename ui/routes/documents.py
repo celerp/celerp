@@ -11063,12 +11063,15 @@ async function _celerpRefreshHeldBadges() {
         let msg = _L.save_failed;
         let conflicts = null;
         let stale = false;
+        const answer = await resp.text().catch(() => '');
         try {
-            const e = await resp.json();
+            const e = JSON.parse(answer);
             if (e && e.error) msg = e.error;
             if (e && e.reserved_conflicts) conflicts = e.reserved_conflicts;
             if (e && e.code === 'stale_version') stale = true;
-        } catch (_e) {}
+        } catch (_e) {
+            msg = serverErrorText(resp.headers.get('Content-Type'), answer) || msg;
+        }
         if (conflicts && conflicts.length) {
             statusEl.textContent = '';
             _celerpShowReservedConflicts(conflicts);
@@ -11077,6 +11080,14 @@ async function _celerpRefreshHeldBadges() {
             // only safe way back to a consistent state - Try again opens the latest before
             // editing again - rather than a dead-end error. Nothing was written.
             _celerpSaveRefused(msg);
+        } else if (resp.status >= 500) {
+            // Celerp could not be reached or failed; it did not refuse these lines. They stay
+            // as typed and unsaved, and Try again saves them instead of opening the page anew.
+            _celerpSaveRefused(msg);
+            if (!statusEl.querySelector('.try-again')) statusEl.append(' ', celerpTryAgainButton());
+            document.querySelectorAll('#save-status .try-again, .toast .try-again').forEach(again => {
+                again.onclick = (ev) => { ev.preventDefault(); _celerpPersist(); };
+            });
         } else {
             // Nothing was written: put the stored lines back in place so the table matches
             // what is saved, and say why.
