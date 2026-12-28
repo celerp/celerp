@@ -1027,7 +1027,7 @@ def _api_error_page(message: str, retry: str = "/login") -> FT:
             logo("auth-logo"),
             H1(t("page.api_unavailable"), cls="auth-title"),
             P(message, cls="auth-subtitle text-danger"),
-            A(t("btn.retry"), href=retry, cls="btn btn--primary mt-md"),
+            A(t("btn.retry"), href=safe_url(retry), cls="btn btn--primary mt-md"),
             cls="auth-header",
         ),
         cls="auth-card",
