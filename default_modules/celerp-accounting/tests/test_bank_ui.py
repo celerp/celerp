@@ -15,6 +15,7 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 
+from celerp.accounting_roles import catalog_refusal
 from test_helpers import make_test_token
 
 pytestmark = pytest.mark.asyncio
@@ -274,8 +275,9 @@ async def test_named_columns_read_the_file_again_by_them(ui_client):
 
 async def test_dates_that_fit_both_ways_are_asked_with_one_button_each_and_the_answer_is_carried(ui_client):
     asked = {"job_id": "j1", "bank_id": "b1", "receipts": [], "failed_steps": [], "column_map": {"date": "D"}, "reading": None,
-             "question": {"kind": "date_order", "filename": "feb.csv", "date": "03/02/2026", "day": "2026-02-03",
-                          "month": "2026-03-02"},
+             "question": {"kind": "date_order", "date": "03/02/2026", "day": "2026-02-03",
+                          "month": "2026-03-02", "file_id": "f1",
+                          "refusal": catalog_refusal("bank.date_order_question", filename="feb.csv", date="03/02/2026")},
              "statements": [{"file_id": "f1", "header": {}, "lines": [], "tie": {}, "blocking": [], "notices": []}]}
     preview = AsyncMock(return_value=asked)
     _signed_in(ui_client)
@@ -284,9 +286,33 @@ async def test_dates_that_fit_both_ways_are_asked_with_one_button_each_and_the_a
         assert "Day 3, month 2, 2026" in page.text and "Day 2, month 3, 2026" in page.text
         assert "03/02/2026" in page.text and "/import" not in page.text
         r = await ui_client.post("/accounting/reconcile/bank/b1/preview/j1", data={
-            "date_order": "day", "state": '{"headers": [{}], "column_map": {"date": "D"}, "reading": null}'})
+            "date_order": "day", "file_id": "f1", "state": '{"headers": [{}], "column_map": {"date": "D"}, "reading": null}'})
     assert r.status_code == 200, r.text
-    assert preview.await_args.args[1:] == ("j1", [{"header": {}}], {"date": "D"}, {"date_order": "day"})
+    assert preview.await_args.args[1:] == ("j1", [{"header": {}}], {"date": "D"}, {"f1": {"date_order": "day"}})
+
+
+@pytest.mark.parametrize("field,options,shown,value", [
+    ("encoding", {"encodings": {"cp874": "ค่าเช่า", "cp1252": "¤èÒ"}}, "ค่าเช่า (cp874)", "cp874"),
+    ("sheet", {"sheets": ["March", "Notes"]}, "March", "March"),
+    ("header_row", {"header_lines": [["Statement"], ["Posted", "Value"]]}, "Posted | Value", "1"),
+])
+async def test_what_a_file_leaves_open_is_chosen_on_the_page_beside_the_files_that_failed(
+        ui_client, field, options, shown, value):
+    asked = {"job_id": "j1", "bank_id": "b1", "receipts": [], "column_map": None, "reading": {"f0": {"sheet": "A"}},
+             "failed_steps": [{"filename": "x.csv", "text": "x.csv holds no lines."}],
+             "question": {"kind": "source", "file_id": "f1", **options,
+                          "refusal": catalog_refusal("import.err_choose_sheet", file="feb.csv")},
+             "statements": [{"file_id": "f1", "header": {}, "lines": [], "tie": {}, "blocking": [], "notices": []}]}
+    preview = AsyncMock(return_value=asked)
+    _signed_in(ui_client)
+    with patch("ui.api_client.statement_preview", preview):
+        page = await ui_client.get("/accounting/reconcile/bank/b1/preview/j1")
+        assert shown in page.text and "feb.csv" in page.text and "x.csv holds no lines." in page.text
+        assert "/import" not in page.text
+        r = await ui_client.post("/accounting/reconcile/bank/b1/preview/j1", data={
+            field: value, "file_id": "f1", "state": '{"headers": [{}], "reading": {"f0": {"sheet": "A"}}}'})
+    assert r.status_code == 200, r.text
+    assert preview.await_args.args[-1] == {"f0": {"sheet": "A"}, "f1": {field: value}}
 
 
 @pytest.mark.parametrize("path", ["/accounting/reconcile/bank/b1/preview/j1",
@@ -467,7 +493,6 @@ async def test_post_ticked_with_nothing_ticked_sends_nothing_and_says_so(ui_clie
 
 
 async def test_a_refused_line_answer_shows_its_reason_on_the_form(ui_client):
-    from celerp.accounting_roles import catalog_refusal
     from ui.i18n import refusal_text
 
     reason = catalog_refusal("acct.err_transfer_same_bank")
@@ -549,7 +574,6 @@ async def test_an_ask_whose_answer_did_not_come_back_shows_its_stored_state_not_
 async def test_a_stop_on_a_lookalike_entry_offers_match_it_and_post_anyway(ui_client):
     """A line stopped on an entry that only shares its money and date re-renders with the entry
     carried along: "Post anyway" sends it as separate_from, "Match it" matches it instead."""
-    from celerp.accounting_roles import catalog_refusal
     from ui.i18n import t
 
     reason = catalog_refusal("acct.recon_reason_looks_like", count=1, date="2026-01-09")

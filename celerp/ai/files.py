@@ -21,7 +21,8 @@ AGENT_UPLOAD_TYPES = frozenset({"image/jpeg", "image/png", "image/webp", "applic
 # The type each accepted kind of file is kept as, by its extension: a browser without an entry
 # for a kind (OFX and QFX often) sends a generic type, which would be refused.
 UPLOAD_TYPE_BY_SUFFIX = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
-                         ".pdf": "application/pdf", ".csv": "text/csv", ".xlsx": XLSX_CONTENT_TYPE,
+                         ".pdf": "application/pdf", ".csv": "text/csv", ".tsv": "text/csv", ".txt": "text/csv",
+                         ".xlsx": XLSX_CONTENT_TYPE, ".xlsm": XLSX_CONTENT_TYPE,
                          ".ofx": "application/x-ofx", ".qfx": "application/vnd.intu.qfx"}
 # The file picker's accept list for every kind the assistant takes.
 UPLOAD_ACCEPT = ",".join(UPLOAD_TYPE_BY_SUFFIX)

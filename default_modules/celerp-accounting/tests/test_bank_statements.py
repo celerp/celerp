@@ -476,17 +476,80 @@ async def test_saved_column_map_reused_for_identical_headers(client):
     assert again["statements"][0]["lines"][0]["amount"] == "-6.00"
 
 
-async def test_a_tabular_file_that_would_lose_values_says_why_and_reads_nothing(client):
-    """Two columns with one name would drop a value: the file is a failed step with the
-    shared table reader's refusal, never a statement."""
-    from ui.i18n import t
+async def test_a_statement_with_two_amount_columns_asks_which_one_holds_the_amount(client):
     co, bk = await _co_bank(client)
     preview = await B.read(client, co, [(b"Date,Description,Amount,Amount\n2026-01-01,x,-5000,123\n", "d.csv",
                                          "text/csv")], bank_id=bk["id"])
-    assert preview["statements"] == []
-    (step,) = preview["failed_steps"]
-    assert step["filename"] == "d.csv" and step["retry"] is False
-    assert step["reason"] == t("import.err_header_duplicate", first="C", column="D", header=repr("Amount"))
+    assert preview["failed_steps"] == [] and preview["needs_mapping"] is True
+    assert preview["headers"] == ["Date", "Description", "Amount", "Amount (2)"]
+    assert "Amount (2)" in preview["statements"][0]["notices"][0]
+
+
+async def test_a_statement_with_an_unnamed_column_is_read(client):
+    co, bk = await _co_bank(client)
+    preview = await B.read(client, co, [(b"Date,Description,Amount,\n2026-01-01,x,-5000,123\n", "d.csv",
+                                         "text/csv")], bank_id=bk["id"])
+    assert preview["failed_steps"] == [] and preview["needs_mapping"] is False
+    assert [l["amount"] for l in preview["statements"][0]["lines"]] == ["-5000.00"]
+
+
+async def _answered(client, co, preview, **answers):
+    body = {"statements": [{"header": {}}], "reading": {preview["question"]["file_id"]: answers}}
+    r = await client.post(f"{B.API}/statement-preview/{preview['job_id']}", json=body, headers=co["h"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.parametrize("name,content", [
+    ("s.csv", "Account statement\nAccount,12-34\n\nDate,Description,Amount\n2026-01-13,ค่าเช่า,-5.50\n"),
+    ("s.txt", "Date\tDescription\tAmount\n2026-01-13\tค่าเช่า\t-5.50\n"),
+    ("s.csv", "Date;Description;Amount\n13/01/2026;ค่าเช่า;-5,50\n"),
+], ids=["title_lines", "tabs", "semicolons_decimal_comma"])
+async def test_a_statement_text_is_read_whatever_its_layout(client, name, content):
+    co, bk = await _co_bank(client)
+    preview = await B.read(client, co, [(content.encode(), name, "text/plain")], bank_id=bk["id"])
+    assert preview["failed_steps"] == [] and preview["question"] is None, preview
+    st = preview["statements"][0]
+    assert [(l["line_date"], l["description"], l["amount"]) for l in st["lines"]] == [("2026-01-13", "ค่าเช่า", "-5.50")]
+    assert any("5,50" in n for n in st["notices"]) is ("5,50" in content)
+
+
+async def test_a_statement_in_another_alphabet_asks_for_its_letters(client):
+    co, bk = await _co_bank(client)
+    content = "Date,Description,Amount\n2026-01-13,ค่าเช่า,-5.50\n".encode("cp874")
+    asked = await B.read(client, co, [(content, "s.csv", "text/csv")], bank_id=bk["id"])
+    assert "ค่าเช่า" in asked["question"]["encodings"]["cp874"]
+    send = {"job_id": asked["job_id"], "bank_id": bk["id"], "idempotency_key": B.key(), "statements": [{"header": {}}]}
+    refused = await client.post(f"{B.API}/import-statement", json=send, headers=co["h"])
+    assert refused.status_code == 422
+    read = await _answered(client, co, asked, encoding="cp874")
+    assert read["question"] is None and read["statements"][0]["lines"][0]["description"] == "ค่าเช่า"
+
+
+async def test_a_statement_workbook_with_two_sheets_asks_which_one(client):
+    import io
+
+    from openpyxl import Workbook
+    co, bk = await _co_bank(client)
+    wb = Workbook()
+    wb.active.append(["Date", "Description", "Amount"])
+    wb.active.append(["2026-01-13", "ค่าเช่า", -5.5])
+    wb.create_sheet("Notes").append(["Kept by", "Accounts"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    asked = await B.read(client, co, [(buf.getvalue(), "s.xlsx", "application/octet-stream")], bank_id=bk["id"])
+    assert asked["question"]["sheets"] == ["Sheet", "Notes"]
+    read = await _answered(client, co, asked, sheet="Sheet")
+    assert [(l["description"], l["amount"]) for l in read["statements"][0]["lines"]] == [("ค่าเช่า", "-5.50")]
+
+
+async def test_a_statement_without_a_clear_heading_row_asks_for_it(client):
+    co, bk = await _co_bank(client)
+    asked = await B.read(client, co, [(b"Statement\nPosted,Narrative,Value\n2026-01-13,Fee,-5.50\n", "s.csv",
+                                       "text/csv")], bank_id=bk["id"])
+    assert asked["question"]["header_lines"][1] == ["Posted", "Narrative", "Value"]
+    read = await _answered(client, co, asked, header_row="1")
+    assert read["needs_mapping"] is True and read["headers"] == ["Posted", "Narrative", "Value"]
 
 
 async def test_day_first_dates_are_asked_then_import_as_dates(client):
@@ -500,15 +563,15 @@ async def test_day_first_dates_are_asked_then_import_as_dates(client):
             "column_map": {"date": "Posted", "description": "Narrative", "amount": "Value"}}
     url = f"{B.API}/statement-preview/{preview['job_id']}"
     asked = (await client.post(url, json=body, headers=co["h"])).json()
-    assert asked["question"]["date"] == "03/02/2026" and asked["question"]["filename"] == "feb.csv"
+    assert asked["question"]["date"] == "03/02/2026" and "feb.csv" in str(asked["question"]["refusal"])
     body["statements"][0]["header"] = {**header, "opening_balance": "11.00", "closing_balance": "0.00"}
     send = {**body, "job_id": preview["job_id"], "bank_id": bk["id"], "idempotency_key": B.key()}
     r = await client.post(f"{B.API}/import-statement", json=send, headers=co["h"])
     assert r.status_code == 422 and r.json()["detail"]["message_key"] == "bank.date_order_question", r.text
-    body["reading"] = {"date_order": "day"}
+    body["reading"] = {asked["question"]["file_id"]: {"date_order": "day"}}
     read = (await client.post(url, json=body, headers=co["h"])).json()
     st = read["statements"][0]
-    assert read["question"] is None and read["reading"] == {"date_order": "day"} and st["blocking"] == []
+    assert read["question"] is None and read["reading"] == body["reading"] and st["blocking"] == []
     assert (st["header"]["period_start"], st["header"]["period_end"]) == ("2026-02-03", "2026-02-05")
     r = await client.post(f"{B.API}/import-statement", json={**send, **body, "idempotency_key": B.key()}, headers=co["h"])
     assert r.status_code == 200 and r.json()["sessions"][0]["statement_date"] == "2026-02-05", r.text
@@ -1521,20 +1584,6 @@ async def test_a_search_past_ascii_finds_only_the_lines_that_hold_it():
     from celerp_accounting.bank_statements import _searched
     rent = SimpleNamespace(description="ค่าเช่า มกราคม", counterparty_key=None, reference=None)
     assert _searched(rent, "ค่าเช่า") and not _searched(rent, "ค่าไฟ")
-
-
-async def test_a_spreadsheet_statement_keeps_text_past_ascii():
-    import io
-
-    from openpyxl import Workbook
-
-    from celerp_accounting.bank_statements import _statement_csv_bytes
-    wb = Workbook()
-    wb.active.append(["Date", "Description", "Amount"])
-    wb.active.append(["2026-01-05", "ค่าเช่า มกราคม", -200])
-    buf = io.BytesIO()
-    wb.save(buf)
-    assert "ค่าเช่า มกราคม" in _statement_csv_bytes(buf.getvalue(), "statement.xlsx", None).decode("utf-8")
 
 
 async def test_a_bank_kept_in_another_currency_is_refused_where_a_statement_line_or_rule_chooses_it(client, session):

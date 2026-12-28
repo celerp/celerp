@@ -232,8 +232,9 @@ def setup_routes(app):
         named = {str(v): k[4:] for k, v in form.multi_items() if k.startswith("map_") and v != "ignore"}
         if named:
             column_map = named
-        if answer := str(form.get("date_order", "")):
-            reading = {**(reading or {}), "date_order": answer}
+        if answers := {k: str(form[k]) for k in BG.READING_FIELDS if form.get(k)}:
+            file_id = str(form.get("file_id", ""))
+            reading = {**(reading or {}), file_id: {**((reading or {}).get(file_id) or {}), **answers}}
         try:
             found = await api.statement_preview(token, job_id, [{"header": h} for h in headers], column_map,
                                                 reading)

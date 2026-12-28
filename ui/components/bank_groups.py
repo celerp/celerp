@@ -21,7 +21,7 @@ from ui.components.funds import UNRESTRICTED, fund_options
 from ui.components.icons import import_icon
 from ui.components.shell import flash
 from ui.components.table import EMPTY, PARTY_SEARCH_URL, display_enum, searchable_select
-from ui.i18n import t
+from ui.i18n import refusal_text, t
 from celerp.services.money import money_display, to_decimal
 
 VIEWS = ("open", "suggested", "questions", "posted", "all")
@@ -456,7 +456,7 @@ def drop_zone(bank_id: str) -> FT:
     return Div(
         H2(t("bank.drop_title")),
         P(t("bank.drop_hint"), cls="text-muted"),
-        Form(Input(type="file", name="files", multiple=True, accept=".pdf,.csv,.ofx,.qfx,.xlsx",
+        Form(Input(type="file", name="files", multiple=True, accept=".pdf,.csv,.tsv,.txt,.ofx,.qfx,.xlsx,.xlsm",
                    cls="form-input", data_drop="1", aria_label=t("bank.drop_title")),
              _key_input(),
              action=bank_url(bank_id, "drop"), method="post", enctype="multipart/form-data", cls="bank-drop__form"),
@@ -513,18 +513,28 @@ def column_mapper(bank_id: str, job_id: str, columns: list[str], state: str) -> 
         cls="bank-preview__mapper", data_testid="column-mapper")
 
 
+# What a person can answer about a tabular file (the API's Reading).
+READING_FIELDS = ("encoding", "sheet", "header_row", "date_order")
+
+
 def reading_question(bank_id: str, job_id: str, question: dict, state: str) -> FT:
-    """What a tabular file leaves open, asked before its lines are shown. Dates that fit with
-    the day or the month first: one date of the file, read each way. Escape leaves for the
-    bank page."""
+    """What a tabular file leaves open, asked before its lines are shown: its letters, sheet or
+    header row, or for dates that fit with the day or the month first, one date of the file read
+    each way. Escape leaves for the bank page."""
+    from ui.routes.csv_import import source_choices
+
     def answer(order: str) -> FT:
         year, month, day = question[order].split("-")
         return Button(t("bank.date_read_as", day=int(day), month=int(month), year=year), type="submit",
                       name="date_order", value=order, cls="btn btn--primary")
+    dates = question["kind"] == "date_order"
+    pickers = [] if dates else source_choices(*(question.get(k) or [] for k in ("encodings", "sheets", "header_lines")))
+    submits = [answer("day"), answer("month")] if dates else [Button(t("btn.continue"), type="submit", cls="btn btn--primary")]
     return Form(
-        P(t("bank.date_order_question", filename=question["filename"], date=question["date"])),
+        P(refusal_text(question["refusal"])), *pickers,
         Input(type="hidden", name="state", value=state),
-        Div(answer("day"), answer("month"), A(t("btn.cancel"), href=bank_url(bank_id), cls="btn btn--secondary"),
+        Input(type="hidden", name="file_id", value=question["file_id"]),
+        Div(*submits, A(t("btn.cancel"), href=bank_url(bank_id), cls="btn btn--secondary"),
             cls="form-actions"),
         hx_post=bank_url(bank_id, "preview", job_id), hx_target="closest [data-testid=statement-preview]",
         hx_swap="outerHTML", onkeydown=call("celerpGoOnEscape", EVENT, bank_url(bank_id)), data_testid="reading-question")
@@ -562,10 +572,14 @@ def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
     first."""
     headers = [{f: st["header"].get(f) for f, _ in PREVIEW_FIELDS} for st in preview["statements"]]
     state = preview_state(headers, preview.get("column_map"), preview.get("reading"))
+    steps = preview.get("failed_steps") or []
+    failed = [Div(P(t("bank.failed_steps", n=len(steps))), *[P(s["text"]) for s in steps],
+                  cls="flash flash--warning")] if steps else []
     if preview.get("needs_mapping") or preview.get("question"):
         ask = (column_mapper(bank_id, job_id, preview.get("headers") or [], state) if preview.get("needs_mapping")
                else reading_question(bank_id, job_id, preview["question"], state))
-        return Div(H2(t("bank.preview_title")), ask,
+        notices = dict.fromkeys(n for st in preview["statements"] for n in st.get("notices") or [])
+        return Div(H2(t("bank.preview_title")), *failed, *[P(n, cls="text-muted") for n in notices], ask,
                    cls="bank-preview settings-card", data_testid="statement-preview")
     blocks = []
     for idx, st in enumerate(preview["statements"]):
@@ -587,11 +601,10 @@ def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
                        cls="bank-row bank-row--preview", heads=_PREVIEW_HEAD) for j, l in enumerate(st["lines"])],
                 cls="bank-preview__lines"),
             cls="bank-preview__statement"))
-    failed = preview.get("failed_steps") or []
     importable = preview["statements"] and not any(st.get("blocking") for st in preview["statements"])
     return Div(
         H2(t("bank.preview_title")),
-        P(t("bank.failed_steps", n=len(failed)), cls="flash flash--warning") if failed else None,
+        *failed,
         *blocks,
         Form(Input(type="hidden", name="state", value=state), _key_input(),
              Button(import_icon(), t("btn.import"), type="submit", cls="btn btn--primary"), id=_import_form_id(job_id),

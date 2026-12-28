@@ -9,11 +9,11 @@ from decimal import Decimal
 from typing import Any, Literal, get_args
 
 from celerp.importers.adapters.exports.files import DateReader, ScanError
-from celerp.importers.tabular import read_csv
+from celerp.importers.tabular import known_headers, normalize_header, read_table_at_header
 from celerp.services.money import money_number
 
 # Known header aliases → canonical field names
-_FIELD_ALIASES: dict[str, str] = {
+_FIELD_ALIASES: dict[str, str] = {normalize_header(k): v for k, v in {
     # Date
     "date": "date", "transaction date": "date", "txn date": "date",
     "posting date": "date", "value date": "date",
@@ -37,27 +37,26 @@ _FIELD_ALIASES: dict[str, str] = {
     "reference": "reference", "ref": "reference", "cheque no": "reference",
     "check no": "reference", "transaction id": "reference", "txn id": "reference",
     "reference no": "reference",
-}
+}.items()}
+_KNOWN_HEADERS = known_headers(_FIELD_ALIASES)
 
 _REQUIRED_FIELDS = {"date", "description"}
 _AMOUNT_FIELDS = {"amount", "debit", "credit"}
 
 
-def _normalise_header(h: str) -> str:
-    return h.strip().lower().replace("-", " ").replace("_", " ")
-
-
 def _detect_column_map(headers: list[str]) -> dict[str, str] | None:
-    """Return {canonical_field: header_index_str} or None if ambiguous."""
+    """Return {canonical_field: header} or None if ambiguous: a field is missing, or the file
+    names one of these columns twice (the reader numbers the second)."""
     mapping: dict[str, str] = {}
     for h in headers:
-        canonical = _FIELD_ALIASES.get(_normalise_header(h))
+        canonical = _FIELD_ALIASES.get(normalize_header(h))
         if canonical and canonical not in mapping:
             mapping[canonical] = h
 
     has_required = _REQUIRED_FIELDS.issubset(mapping)
     has_amount = bool(_AMOUNT_FIELDS & set(mapping))
-    if has_required and has_amount:
+    repeated = any(f"{h} (2)" in headers for h in mapping.values())
+    if has_required and has_amount and not repeated:
         return mapping
     return None
 
@@ -165,43 +164,31 @@ def read_dates(lines: list[dict], date_order: DateOrder | None = None) -> dict |
     return None
 
 
-def parse_bank_csv(content: bytes, column_map: dict[str, str] | None = None) -> dict:
-    """Parse bank statement CSV.
+def parse_bank_csv(content: bytes, column_map: dict[str, str] | None = None, *, filename: str = "statement.csv",
+                   encoding: str | None = None, sheet: str | None = None, header_row: int | None = None) -> dict:
+    """The lines of a text or workbook statement, read by the shared table reader.
 
-    Args:
-        content: raw CSV bytes (UTF-8 or latin-1)
-        column_map: optional {canonical_field: csv_header} mapping.
-                    If None, auto-detection is attempted.
-
-    Raises TabularError for a file whose header would lose values.
+    ``column_map`` is {canonical_field: column}; without one the columns are recognised by name.
+    ``encoding``, ``sheet`` and ``header_row`` are the answers to a TabularError that asks for one.
 
     Returns:
         {
             "needs_mapping": bool,
             "headers": list[str],
             "lines": list[dict],   # populated when mapping is known
-            "preview": list[dict], # first 5 raw rows (always)
+            "notes": list[dict],   # what was read differently from how the file writes it
         }
     """
-    try:
-        text = content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = content.decode("latin-1")
-
-    # The shared table reader refuses a header that would lose values (two
-    # columns with one name, a filled column with none) instead of collapsing it.
-    headers, rows = read_csv(text)
-
-    preview = [dict(r) for r in rows[:5]]
-
+    notes: list[dict] = []
+    headers, rows, _ = read_table_at_header(content, filename, sheet=sheet, header_row=header_row,
+                                            known=_KNOWN_HEADERS, encoding=encoding, notes=notes)
+    column_map = column_map or _detect_column_map(headers)
     if column_map is None:
-        column_map = _detect_column_map(headers)
-
-    if column_map is None:
-        return {"needs_mapping": True, "headers": headers, "lines": [], "preview": preview}
-
-    lines = [_row_to_line(dict(r), column_map, i) for i, r in enumerate(rows)]
-    return {"needs_mapping": False, "headers": headers, "lines": lines, "preview": preview}
+        return {"needs_mapping": True, "headers": headers, "lines": [], "notes": notes}
+    # Columns the reader had to name are only of interest where the columns are chosen.
+    notes = [n for n in notes if n["message_key"] != "import.note_headings"]
+    lines = [_row_to_line(r, column_map, i) for i, r in enumerate(rows)]
+    return {"needs_mapping": False, "headers": headers, "lines": lines, "notes": notes}
 
 
 # OFX: a tag scanner, never an XML parser, so no entity or DTD in an upload is expanded.

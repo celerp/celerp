@@ -1035,6 +1035,18 @@ def _header_line_label(index: int, line: list[str]) -> str:
     return t("import.header_row_option", n=index + 1, cells=cells[:80] + ("..." if len(cells) > 80 else ""))
 
 
+def source_choices(encodings: dict[str, str], sheets: list[str], header_lines: list[list[str]]) -> list[FT]:
+    """A picker for each thing a file leaves open: its letters, its sheet, its header row."""
+    return [
+        *([_choice_picker("encoding", t("import.encoding_label"),
+                          [(name, f"{sample} ({name})") for name, sample in encodings.items()])] if encodings else []),
+        *([_choice_picker("sheet", t("import.sheet_label"), sheets)] if sheets else []),
+        *([_choice_picker("header_row", t("import.header_row_label"),
+                          [(str(i), _header_line_label(i, line)) for i, line in enumerate(header_lines)],
+                          )] if header_lines else []),
+    ]
+
+
 def _source_choice_form(error: UploadError, preview_action: str) -> FT:
     """Choose the letters, sheet or header row of the staged file, without uploading it again."""
     return Form(
@@ -1042,14 +1054,7 @@ def _source_choice_form(error: UploadError, preview_action: str) -> FT:
         Input(type="hidden", name="sheet", value=error.sheet) if error.sheet else "",
         Input(type="hidden", name="encoding", value=error.encoding) if error.encoding else "",
         Input(type="hidden", name=CELERP_EXPORT_FIELD, value="1") if error.celerp_export else "",
-        _choice_picker("encoding", t("import.encoding_label"),
-                       [(name, f"{sample} ({name})") for name, sample in error.encodings.items()],
-                       ) if error.encodings else "",
-        _choice_picker("sheet", t("import.sheet_label"), error.sheets) if error.sheets else "",
-        _choice_picker(
-            "header_row", t("import.header_row_label"),
-            [(str(i), _header_line_label(i, line)) for i, line in enumerate(error.header_lines)],
-        ) if error.header_lines else "",
+        *source_choices(error.encodings, error.sheets, error.header_lines),
         Button(t("btn.continue"), cls="btn btn--primary", type="submit"),
         method="post",
         action=safe_url(preview_action),
