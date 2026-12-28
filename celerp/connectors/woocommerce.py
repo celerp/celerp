@@ -15,6 +15,7 @@ import logging
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from functools import partial
 from typing import Any
 
@@ -103,7 +104,7 @@ def _gmt_param(instant: datetime) -> str:
     return instant.astimezone(timezone.utc).isoformat()
 
 
-def _gmt(value) -> datetime | None:
+def gmt_time(value) -> datetime | None:
     """A WooCommerce *_gmt timestamp (no zone, in UTC) as an aware datetime."""
     if not value:
         return None
@@ -113,8 +114,17 @@ def _gmt(value) -> datetime | None:
         return None
 
 
+def _answered_at(resp: httpx.Response, asked: datetime) -> datetime:
+    """When the store answered, by its own clock, which its orders are dated by; ``asked``, when
+    this computer sent the request, if the answer does not say."""
+    try:
+        return parsedate_to_datetime(resp.headers["Date"]).astimezone(timezone.utc)
+    except (KeyError, ValueError):
+        return asked
+
+
 def _modified(raw: dict) -> datetime | None:
-    return _gmt(raw.get("date_modified_gmt"))
+    return gmt_time(raw.get("date_modified_gmt"))
 
 
 def _http_client(*, max_retries: int = 3) -> RateLimitedClient:
@@ -282,15 +292,20 @@ class WooCommerceConnector(ConnectorBase):
         path: str,
         params: dict | None = None,
     ) -> list[dict[str, Any]]:
-        """Fetch all pages using WooCommerce page-based pagination."""
+        """Fetch all pages using WooCommerce page-based pagination. Each product says when the
+        store answered with it (``readAt``)."""
         base_url = _base_url(ctx)
         auth = _auth(ctx)
 
         async with _http_client() as client:
             async def ask(query: dict[str, Any]) -> tuple[list, dict[str, Any] | None]:
+                asked = datetime.now(timezone.utc)
                 resp = await client.get(f"{base_url}{path}", auth=auth, params=query)
                 _raise_for_status(resp)
                 rows = listed({"rows": resp.json()}, "rows", self.display_name)
+                if path.startswith("/products"):
+                    read_at = _answered_at(resp, asked).isoformat()
+                    rows = [{**row, "readAt": read_at} if isinstance(row, dict) else row for row in rows]
                 pages = resp.headers.get("X-WP-TotalPages")
                 # No total-pages header (proxy stripped it / error envelope):
                 # keep paging until a short page rather than truncating at 1.
@@ -377,6 +392,7 @@ class WooCommerceConnector(ConnectorBase):
                 seed_quantity=(manage_stock is True),
                 stock_unknown=manage_stock is True and remote.stock is None,
                 link_fields={"manage_stock": manage_stock},
+                read_at=remote.extra["read_at"],
                 inventory_type="service" if non_stock_virtual else None,
                 sell_by="service" if non_stock_virtual else None,
                 listed_only=listed_only,
@@ -429,7 +445,7 @@ class WooCommerceConnector(ConnectorBase):
                 description=product.get("description") or "",
                 price=_price(product), modified=_modified(product), stock=_counted_stock(product),
                 extra={
-                    "manage_stock": product.get("manage_stock"),
+                    "manage_stock": product.get("manage_stock"), "read_at": product.get("readAt"),
                     "virtual": bool(product.get("virtual", False)),
                     "files": self._product_files(product),
                 },
@@ -450,7 +466,7 @@ class WooCommerceConnector(ConnectorBase):
                 description=var.get("description") or product.get("description") or "",
                 price=_price(var), modified=_modified(var), stock=_counted_stock(var),
                 extra={
-                    "manage_stock": var.get("manage_stock"),
+                    "manage_stock": var.get("manage_stock"), "read_at": var.get("readAt"),
                     "virtual": bool(var.get("virtual", product.get("virtual", False))),
                     "files": self._product_files({
                         "images": ([var_img] if var_img and var_img.get("src") else [])
@@ -508,7 +524,7 @@ class WooCommerceConnector(ConnectorBase):
         read = _upsert.read_records(self, "Order", orders, id_field="id", name_field="number", unread=unread)
         return [*(RemoteOrder(
             id=key, number=str(o.get("number") or key),
-            status=str(o.get("status") or ""), created=_gmt(o.get("date_created_gmt")),
+            status=str(o.get("status") or ""), created=gmt_time(o.get("date_created_gmt")),
             total=to_float(o.get("total"), tolerant=True), currency=o.get("currency"),
             posts=str(o.get("status") or "") in WOOCOMMERCE_ISSUED_STATUSES,
         ) for key, _, o in read), *unread]

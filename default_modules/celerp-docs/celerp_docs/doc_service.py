@@ -197,6 +197,16 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
 _SHOPIFY_RESTOCKS = frozenset({"return", "cancel", "legacy_restock"})
 
 
+async def _in_store_figure(session, linked, platform: str, taken) -> bool:
+    """Whether the ``platform`` figure ``linked``'s stock started from was read once the store
+    had taken an order's goods (``taken``): that figure leaves them out already, so the order
+    draws nothing here."""
+    from celerp_inventory.services import external_stock_read_at
+
+    read_at = await external_stock_read_at(session, linked, platform)
+    return read_at is None or taken <= read_at
+
+
 async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict], existing) -> None:
     """Bind each line of ``order`` (the first lines of ``line_items``, _shopify_charges's) whose
     variant is linked to a Celerp stock item to the stock it draws, in place: the lot the stored
@@ -212,7 +222,6 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
     from celerp.services.units import is_non_stock_line
     from celerp_inventory.projections import is_item_available
     from celerp_inventory.services import (
-        external_stock_read_at,
         load_catalog_family_rows,
         resolve_catalog_anchor_for_item,
         resolve_external_product,
@@ -244,10 +253,9 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
         if is_non_stock_line(st.get("inventory_type"), st.get("sell_by")):
             continue
         prior = stored.get(li["id"]) or {}
-        if not prior.get("item_id"):
-            read_at = await external_stock_read_at(session, linked, "shopify")
-            if placed is None or read_at is None or placed <= read_at:
-                continue
+        if not prior.get("item_id") and (
+                placed is None or await _in_store_figure(session, linked, "shopify", placed)):
+            continue
         if prior.get("item_id"):
             # The stock the line holds as the draw left it (a carved lot rebinds the line), which
             # a line holding stock never changes.
@@ -1274,6 +1282,20 @@ async def _notify_goods_taken(session, company_id, moved: list[dict]) -> None:
             i18n={"title": title, "body": body, "params": params})
 
 
+# WooCommerce takes the goods of an order paid by one of these when it is placed; paid any other
+# way, it takes them on the payment.
+_WOOCOMMERCE_PAID_LATER = frozenset({"bacs", "cheque", "cod"})
+
+
+def _woocommerce_stock_taken_at(order: dict):
+    """When WooCommerce took the goods of ``order``, which is in a status that takes them; None
+    when the order does not state it."""
+    from celerp.connectors.woocommerce import gmt_time
+
+    paid = None if order.get("payment_method") in _WOOCOMMERCE_PAID_LATER else order.get("date_paid_gmt")
+    return gmt_time(paid or order.get("date_created_gmt"))
+
+
 async def upsert_order_from_woocommerce(company_id: str, order: dict, operation: str | None = None, *,
                                         take_next_number: bool = False) -> str:
     """Reconcile one WooCommerce order through Celerp's canonical sales lifecycle.
@@ -1281,9 +1303,14 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     Draft source data may be refreshed until issuance. Once finalized, commercial
     fields are immutable: only supported lifecycle progress is applied, and a changed
     source fingerprint fails visibly rather than rewriting posted accounting.
+    A product line of a new order whose goods WooCommerce took before the product's link read
+    the store's figure is not bound to stock (``woocommerce_stock_counted``): that figure
+    leaves them out already. When the store may have put them back, a person sets the stock.
     ``take_next_number`` is a person's choice to import a new order whose number
     another record holds under the next free one (_woocommerce_order_number).
     """
+    from datetime import datetime, timezone
+
     from sqlalchemy import select
 
     from celerp.db import SessionLocal
@@ -1432,12 +1459,16 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
             existing is not None and not existing_state.get("finalized")
             and bool(await _held_lots(session, cid, entity_id))
         )
+        counted = any(li.get("woocommerce_stock_counted") for li in existing_state.get("line_items") or [])
+        # Goods the store's figure left out are settled like goods held here, while the store has them out.
+        stock_settled = owns_reserved_stock or (
+            counted and existing_state.get("woocommerce_status") in stock_reduced_statuses)
 
         if (
             existing is not None
             and not existing_state.get("finalized")
             and not same_commercial_source
-            and owns_reserved_stock
+            and stock_settled
             and wc_status not in stock_release_statuses
             and not refund_pending
         ):
@@ -1461,7 +1492,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
         elif existing is not None and (
             wc_status in stock_release_statuses
             or refund_pending
-            or (same_commercial_source and owns_reserved_stock)
+            or (same_commercial_source and stock_settled)
         ):
             # Preserve the exact physical line bindings already chosen for this draft.
             # Rebuilding them from current availability can orphan this order's
@@ -1495,6 +1526,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
 
             line_items: list[dict] = []
             product_totals: list[float] = []
+            taken = _woocommerce_stock_taken_at(order) if existing is None else None
             resolved_skus: set[str] = set()
             for source_line in grouped.values():
                 product_id = str(source_line.get("product_id") or "")
@@ -1534,6 +1566,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                     raise ValueError(
                         f"{identity} does not resolve to a Celerp catalog product"
                     )
+                linked = anchor
                 anchor = await resolve_catalog_anchor_for_item(
                     session, cid, anchor.entity_id
                 )
@@ -1548,6 +1581,8 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                             "sync_enabled": True,
                             "remote_deleted": False,
                             "manage_stock": None,
+                            # The item keeps Celerp's own count, so every order of the store draws from it.
+                            "stock_read_at": datetime.min.replace(tzinfo=timezone.utc).isoformat(),
                         },
                         expected_sku=source_sku,
                         require_unlinked=True,
@@ -1583,8 +1618,13 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                         "sell_by": anchor_state.get("sell_by"),
                     })
                 else:
-                    if wc_status not in stock_reduced_statuses:
-                        # Woo has not reduced stock for this status. Keep the
+                    in_figure = (
+                        wc_status in stock_reduced_statuses and taken is not None
+                        and bool(link) and link.get("manage_stock") not in (False, "parent")
+                        and await _in_store_figure(session, linked, "woocommerce", taken)
+                    )
+                    if in_figure or wc_status not in stock_reduced_statuses:
+                        # The store's figure left the goods out already, or Woo has not reduced stock for this status. Keep the
                         # commercial line unbound; a later stock-reduced status
                         # rebuilds the draft against then-current sellable stock.
                         # The catalog product is recorded so the order still
@@ -1597,6 +1637,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                             "unit_price": unit_price,
                             "line_total": line_total,
                             "sell_by": anchor_state.get("sell_by"),
+                            **({"woocommerce_stock_counted": True} if in_figure else {}),
                         })
                         continue
                     family: list[dict] = []
@@ -1842,8 +1883,12 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                 except ValueError:
                     pass
             doc = await _get_doc(session, cid, entity_id, for_update=True)
+            if counted:
+                await _set_woocommerce_order_stock_paused(session, cid, doc, True)
+                doc = await _get_doc(session, cid, entity_id, for_update=True)
             needs_manual = bool(
                 doc.state.get("finalized")
+                or counted
                 or sold_items
                 or to_float(doc.state.get("amount_paid") or 0) > 0
             )
@@ -1852,6 +1897,12 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                 "manual financial/fulfillment reconciliation is required"
                 if needs_manual else None
             )
+            if counted:
+                reason += (
+                    ". WooCommerce took its goods before the products were linked, so Celerp does not "
+                    "put them back: set the quantity in Celerp to what the store shows, then mark the "
+                    "order reconciled"
+                )
             if await _record_woocommerce_hold(
                 session, cid, doc, reason=reason,
                 signature=signature if reason else None, wc_status=wc_status,
