@@ -620,8 +620,8 @@ async def guard_bill_status(*, session, entry, transition) -> None:
     Finalize undo Reopen. A newer document holding the period that bills nothing is let go as
     Reopen lets it go. Refused (409) only when a newer bill already bills the period. The claim
     is written under the agreement's company lock, as Reopen and Generate due take it, so a
-    concurrent bill and the claim never both hold the period."""
-    if bills(transition.before) or not bills(transition.after):
+    concurrent bill and the claim never both hold the period. A document just created was never let go."""
+    if not transition.before or bills(transition.before) or not bills(transition.after):
         return
     doc_id, company_id = entry.entity_id, entry.company_id
     ids = (await session.execute(select(Projection.entity_id).where(

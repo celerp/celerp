@@ -25,7 +25,7 @@ from sqlalchemy import select, func as _func, text
 import sqlalchemy as _sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.db import get_session
+from celerp.db import among, get_session
 from celerp.downloads import content_disposition
 from celerp.events.engine import (emit_event, find_event_by_idempotency, is_stripe_receipt,
                                   refuse_stripe_payment_removal, stripe_held_refusal, stripe_payment_indexes,
@@ -3993,6 +3993,15 @@ async def _issued_credit_note_rows(session, company_id, invoice_id: str,
             not in (None, "draft", "void")]
 
 
+async def invoices_credited(session, company_id, invoice_ids: list[str]) -> set[str]:
+    """Which of ``invoice_ids`` a credit note of the company names, whatever its status: one
+    search for a batch, where _issued_credit_note_rows makes one for each invoice."""
+    original = Projection.state["original_doc_id"].as_string()
+    return set((await session.execute(select(original).where(
+        Projection.company_id == company_id, Projection.entity_type == "doc",
+        Projection.state["doc_type"].as_string() == "credit_note", among(original, invoice_ids)))).scalars())
+
+
 async def refund_credit_awaited(session, company_id, invoice_id: str, state: dict) -> Decimal:
     """The room an invoice (*state*) has for an online payment beyond what it owes: what its
     issued credit notes settled on it for refunds their source made (``settled_refunds``)
@@ -4084,7 +4093,8 @@ def imported_settlement_free(data: dict) -> dict:
     return {k: v for k, v in data.items() if k != "credited"} if "credited" in data else data
 
 
-async def check_imported_snapshot(session, company_id, entity_id: str, data: dict, base_currency: str) -> None:
+async def check_imported_snapshot(session, company_id, entity_id: str, data: dict, base_currency: str, *,
+                                  credited: bool = True) -> None:
     """Refuse (422) an imported invoice or credit note whose figures cannot be true, before
     anything is written: more paid (refunded, on a credit note) than its total or less than
     0, which no posting could book without inventing a figure, or a credit note in another
@@ -4124,7 +4134,7 @@ async def check_imported_snapshot(session, company_id, entity_id: str, data: dic
             f"refunded amount cannot exceed the credit memo total.", **params))
     if (invoice := await credit_note_original(session, company_id, data)) is not None:
         credit_note_currency(invoice.state, base_currency, data.get("currency"), data.get("conversion_rate"))
-    elif doc_type == "invoice" and data.get("status") not in (None, "draft"):
+    elif credited and doc_type == "invoice" and data.get("status") not in (None, "draft"):
         for row in await _issued_credit_note_rows(session, company_id, entity_id):
             credit_note_currency(data, base_currency, row.state.get("currency"), row.state.get("conversion_rate"))
 
