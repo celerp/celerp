@@ -178,7 +178,10 @@ def make_test_token(
     NOT cryptographically signed - only used so that get_role() can decode
     the role claim from the base64 payload. Signature verification never runs in tests.
     """
-    payload_dict: dict = {"sub": user_id, "company_id": company_id, "role": role, "exp": 9999999999}
+    from celerp.services.auth import AUTH_TOKEN_VERSION
+
+    payload_dict: dict = {"sub": user_id, "company_id": company_id, "role": role, "exp": 9999999999,
+                          "type": "access", "auth_ver": AUTH_TOKEN_VERSION}
     if modules is not None:
         payload_dict["modules"] = modules
     payload = json.dumps(payload_dict)

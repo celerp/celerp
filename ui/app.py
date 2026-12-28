@@ -50,7 +50,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.requests import Request
 from starlette.responses import Response
 
-from ui.config import COOKIE_NAME, REFRESH_COOKIE_NAME, clear_session_cookies, cookie_domain, is_stale_cookie
+from ui.config import COOKIE_NAME, REFRESH_COOKIE_NAME, clear_session_cookies, cookie_domain, get_claims, is_stale_cookie
 from ui.security import NoticeMiddleware, hx_redirect
 from ui.routes import (
     auth, setup, search, settings, settings_import,
@@ -157,12 +157,40 @@ def _use_renewed_session(scope, access_token: str, refresh_token: str) -> None:
         (b"cookie", header.encode("latin-1"))]
 
 
+def _unavailable(request: Request, message: str, status_code: int) -> Response:
+    """Celerp could not be reached before the route ran. A page keeps its address, and Retry
+    sends the same request again, a submitted form with everything typed in it. An htmx request
+    gets the message as its error text, which the shell shows without touching the page.
+    No company was read, so the page carries no menu built from guesses."""
+    if request.headers.get("hx-request"):
+        return PlainTextResponse(message, status_code=status_code)
+    from ui.components.shell import minimal_shell, page_header
+    from ui.i18n import t
+    page = minimal_shell(
+        page_header(t("page.api_unavailable")),
+        Div(P(message, cls="flash flash--error"),
+            Button(t("btn.retry"), type="button", onclick="location.reload()", cls="btn btn--primary"),
+            cls="content-area"),
+        title=t("page.api_unavailable"),
+        request=request,
+    )
+    return html_response(page, status_code=status_code)
+
+
+def _access_usable(request: Request) -> bool:
+    """Whether the API can still accept the access token this request carries."""
+    import time
+    exp = get_claims(request).get("exp")
+    return isinstance(exp, (int, float)) and exp > time.time() and not is_stale_cookie(request)
+
+
 class TokenRefreshMiddleware:
     """Pure ASGI sliding-window JWT refresh middleware.
 
     A request whose access token is absent, stale or past half its lifetime
     exchanges its refresh token before the route handler runs. The route runs on
-    the renewed session, and the response carries the new cookies.
+    the renewed session, and the response carries the new cookies. When Celerp cannot
+    be reached to renew it, the route runs only on an access token that still works.
     """
 
     def __init__(self, app):
@@ -200,20 +228,18 @@ class TokenRefreshMiddleware:
                     resp = _401_redirect("Refresh token rejected", request)
                     await resp(scope, receive, send)
                     return
-                # A transient upstream failure (5xx) is not a revoked session: the
-                # request goes on with whatever access cookie it already had.
+                failed = True
             except Exception:
-                pass
+                failed = True
             else:
+                failed = False
                 _use_renewed_session(scope, new_access, new_refresh)
-
-        # A stale pre-v2 cookie that could not be exchanged is NOT cleared here:
-        # the route runs with it, the API rejects it, and the 401 handler
-        # (_401_redirect) is the single place that clears the rejected cookies
-        # and redirects to login. Clearing on the response here instead would
-        # clobber the Set-Cookie of any route that legitimately mints fresh
-        # cookies (login, company switch) whenever the incoming cookie happened
-        # to be stale.
+            # Any other failure (5xx, timeout, no connection) says nothing about the
+            # session: its cookies stay, and nobody is sent to sign in for it.
+            if failed and not _access_usable(request):
+                from ui.i18n import t
+                await _unavailable(request, t("api.unreachable"), 503)(scope, receive, send)
+                return
 
         if new_access and new_refresh:
             from ui.config import ACCESS_COOKIE_MAX_AGE, REFRESH_COOKIE_MAX_AGE, session_cookie_secure
@@ -348,24 +374,13 @@ async def _module_refusal(request: Request, module: str) -> Response | None:
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         return _auth_guard(request)
-    from ui.components.shell import minimal_shell, page_header
-    from ui.i18n import t
     try:
         company = await api.get_company(token)
     except _APIError as exc:
         if exc.status == 401:
             return _401_redirect(str(exc.detail or ""), request)
         # Celerp could not say whether the module is on: report that, never "off".
-        # No company was read, so the page carries no menu built from guesses.
-        page = minimal_shell(
-            page_header(t("page.api_unavailable")),
-            Div(P(str(exc.detail or ""), cls="flash flash--error"),
-                A(t("btn.retry"), href=safe_url(str(request.url.replace(scheme="", netloc=""))), cls="btn btn--primary"),
-                cls="content-area"),
-            title=t("page.api_unavailable"),
-            request=request,
-        )
-        return html_response(page, status_code=exc.status)
+        return _unavailable(request, str(exc.detail or ""), exc.status)
     from celerp.modules.loader import reads_when_off
     if reads_when_off(request.scope, module):
         return None
