@@ -17,6 +17,7 @@ import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.table import display_enum
 from ui.config import get_token as _token
+from ui.import_runs import report
 from ui.routes.csv_import import (
     finite_float,
     cell_number,
@@ -32,6 +33,7 @@ from ui.routes.csv_import import (
     import_notes,
     import_question,
 )
+from ui.routes.import_progress import background_import
 from ui.routes.subscriptions import _FREQUENCIES
 from ui.i18n import t
 
@@ -264,6 +266,8 @@ def setup_routes(app):
                               review_fields=_review_fields)
 
     @app.post("/subscriptions/import/confirm")
+    @background_import(home="/subscriptions", base="/subscriptions/import", title_key="subscriptions_import.hdr_import",
+                       nav_active="subscriptions")
     async def subs_import_confirm(request: Request):
         token = _token(request)
         if not token:
@@ -280,6 +284,7 @@ def setup_routes(app):
         uncertain = ""
 
         for i, record in enumerate(records):
+            report("saving", i, len(records))
             try:
                 # Only the answer to a record already imported carries its version.
                 if "version" in await api.create_doc(token, record):
@@ -287,7 +292,12 @@ def setup_routes(app):
                 else:
                     created += 1
             except APIError as e:
-                api.raise_if_signed_out(e)
+                if not i:
+                    api.raise_if_signed_out(e)
+                if api.signed_out(e):  # the records before this one are in: say so, and how many are left
+                    errors.append(t("import.group_refused", n=len(records) - i, total=len(records),
+                                    reason=api.error_message(e)))
+                    break
                 if uncertain := api.import_uncertain(e, len(records) - i, len(records)):
                     errors.append(uncertain)
                     break

@@ -20,7 +20,7 @@ from httpx import ASGITransport, AsyncClient
 
 from celerp.services import import_stage
 from test_helpers import make_test_token
-from test_import_stage_invariants import _COMPANY_A, _COMPANY_B, _patched_api, stage_dir  # noqa: F401
+from test_import_stage_invariants import _COMPANY_A, _COMPANY_B, _get, _patched_api, _post, stage_dir  # noqa: F401
 
 _CONFIRM = "/crm/import/contacts/confirm"
 _ROWS = 1200
@@ -172,6 +172,55 @@ async def test_a_sign_in_that_ends_half_way_reports_what_was_added(stage_dir):
         result = await api_client.batch_import("t", "/crm/contacts/import/batch", [{"n": n} for n in range(_ROWS)])
     assert result["created"] == 500 and len(calls) == 2
     assert "700 of the 1200" in result["errors"][0]
+
+
+async def _subscriptions_import(rows: int = 5):
+    """Press Import on a subscriptions file of ``rows`` rows."""
+    text = "name,doc_type,frequency,start_date\n" + "".join(
+        f"Plan {n},subscription_invoice,monthly,2026-01-0{n + 1}\n" for n in range(rows))
+    ref = import_stage.write_stage(_COMPANY_A, text)
+    return ref, await _post("/subscriptions/import/confirm", data={"csv_ref": ref})
+
+
+async def test_a_long_subscriptions_import_counts_its_records(stage_dir):
+    gate, sent = asyncio.Event(), []
+
+    async def create(token, record):
+        sent.append(record)
+        if len(sent) == 3:
+            await gate.wait()
+        return {"id": f"doc:{len(sent)}"}
+
+    with _patched_api(create_doc=create, list_contacts=AsyncMock(return_value={"items": [], "total": 0})), \
+            patch("ui.routes.import_progress.SHOW_AFTER", 0.2):
+        try:
+            ref, r = await _subscriptions_import()
+            assert 'role="progressbar"' in r.text and "2 of 5" in r.text, r.text
+            assert r.headers["HX-Push-Url"] == f"/import/progress/{ref}"
+        finally:
+            gate.set()
+            await _settle()
+        done = await _get(f"/import/progress/{ref}")
+    assert re.search(r'import-card-value">5<', done.text), done.text
+    assert len(sent) == 5
+
+
+async def test_a_sign_in_that_ends_in_a_subscriptions_import_reports_what_was_added(stage_dir):
+    from ui import api_client
+    sent = []
+
+    async def create(token, record):
+        sent.append(record)
+        if len(sent) == 3:
+            raise api_client.APIError(401, "Signed out")
+        return {"id": f"doc:{len(sent)}"}
+
+    with _patched_api(create_doc=create, list_contacts=AsyncMock(return_value={"items": [], "total": 0})), \
+            patch("ui.api_client.signed_out", lambda e: e.status == 401):
+        ref, r = await _subscriptions_import()
+    assert re.search(r'import-card-value">2<', r.text), r.text
+    assert "3 of the 5" in r.text and len(sent) == 3
+    assert import_stage.read_stage(_COMPANY_A, ref), "the file is still there to import again"
 
 
 async def test_deleting_the_company_removes_a_finished_imports_result(stage_dir):
