@@ -1063,6 +1063,7 @@ ALLOWED_DUPLICATES = {
            "value ('str', 'header')"): _QUEUED,
     _group('celerp/ai/tools.py::execute_agent_capability',
            'celerp/connectors/base.py::ExternalImportRecord.attribute_files x2',
+           'celerp/connectors/first_sync.py::_preview_products',
            'celerp/connectors/images.py::download_and_emit_file',
            'celerp/connectors/images.py::pull_store_files x2',
            'celerp/connectors/images.py::retry_unpulled_files x2',

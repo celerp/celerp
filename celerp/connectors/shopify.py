@@ -44,6 +44,7 @@ from celerp.connectors.base import (
     SyncDirection,
     SyncEntity,
     SyncResult,
+    entity_allowed,
     follow_pages,
     listed,
     storable,
@@ -271,6 +272,10 @@ class ShopifyConnector(ConnectorBase):
         failed: set[str] = set()
         pending: dict[str, dict] = {}
         processed: set[str] = set()
+        from celerp.connectors.sync_runner import _directions
+
+        # A created item holds Shopify's own figures, so its sync is on at once while stock goes out.
+        shop_sync = entity_allowed(self, "inventory_out", await _directions(ctx.company_id, self.name))
         if first_sync is not None:
             since = None
 
@@ -301,6 +306,7 @@ class ShopifyConnector(ConnectorBase):
                 stock_unknown=tracked and remote.stock is None,
                 read_at=remote.extra["read_at"],
                 listed_only=listed_only,
+                shop_sync=shop_sync,
             )
             if entity_id is None:
                 continue
@@ -508,7 +514,8 @@ class ShopifyConnector(ConnectorBase):
         quantity per item, so the quantity is set only where Shopify tracks the item at
         exactly one location; any other item is skipped and named in the attention list
         with its reason. Whether a quantity is sent is decided per variant by _stock_step:
-        never over a store movement Celerp has not counted."""
+        never over a store movement Celerp has not counted. A linked item whose sync no person
+        has turned on or off sends nothing and is named in the list with how to decide."""
         result = SyncResult(entity=SyncEntity.INVENTORY, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
         attention: list[dict] = []
@@ -516,6 +523,7 @@ class ShopifyConnector(ConnectorBase):
         try:
             items = await _upsert.list_items_with_external_id(ctx.company_id, platform="shopify")
             reviewed = await _upsert.first_sync_reviewed_stock(ctx.company_id, "shopify")
+            undecided = await _upsert.items_awaiting_shop_sync(ctx.company_id)
         except Exception as exc:
             result.errors = [stored_line(exc, self.name, "Failed to load inventory")]
             result.attention = attention
@@ -526,6 +534,8 @@ class ShopifyConnector(ConnectorBase):
             attention.append({"id": str(item.get("entity_id") or ""), "label": item.get("name") or item.get("sku") or "",
                               "kind": "stock", "reason": t(reason, service=self.display_name, **figures)})
 
+        for item in undecided:
+            skip(item, "connectors.shopify_stock_sync_unset")
         linked: list[dict] = []
         for item in items:
             if item.get("shopify_variant_id"):

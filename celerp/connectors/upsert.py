@@ -606,6 +606,11 @@ async def list_items_with_external_id(company_id: str, platform: str) -> list:
         company_id, platform, await items_svc.list_items_with_external_id(company_id, platform=platform))
 
 
+async def items_awaiting_shop_sync(company_id: str) -> list:
+    from celerp_inventory import services as items_svc
+    return await items_svc.items_awaiting_shop_sync(company_id)
+
+
 async def list_item_for_external_identity(
     company_id: str, platform: str, product_id: str, variation_id: str | None
 ) -> list:

@@ -86,6 +86,7 @@ def _stock(row: dict) -> str:
 def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
     service = get_connector(platform).display_name
     products_in = preview.get("new_created")
+    sending = sum(bool(r.get("sends_stock")) for r in preview.get(show) or ()) if show in ("matches", "new") else 0
     if show == "matches":
         hint = t("connectors.preview_matches_hint", lang, service=service)
         table = _table(
@@ -139,6 +140,8 @@ def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
               _cell(fmt_price(r.get("total"), None, r.get("currency"))),
               t("connectors.preview_issued", lang) if r.get("posts") else t("connectors.preview_recorded", lang)]
              for r in preview["orders"]], lang)
+    if sending:
+        hint = Span(hint, " ", t("connectors.preview_stock_sends", lang, n=sending, service=service))
     return Div(P(hint, cls="settings-hint") if hint else Span(), table, cls="first-sync-section")
 
 

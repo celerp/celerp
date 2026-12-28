@@ -1661,7 +1661,8 @@ async def start_first_sync(
         # A Shopify item sends its stock only once its sync is on: the person just approved these.
         from celerp.services.company_lock import lock_projections
 
-        for item in (await lock_projections(session, company_id, list(preview.reviewed_stock))).values():
+        sending = [r["entity_id"] for r in preview.matches if r["sends_stock"]]
+        for item in (await lock_projections(session, company_id, sending)).values():
             await _set_shopify_sync(session, company_id, item, True, user.id)
     await session.commit()
     _spawn_first_sync(company_id, connector_name)
@@ -1669,13 +1670,14 @@ async def start_first_sync(
 
 
 async def _set_shopify_sync(session: AsyncSession, company_id, item, on: bool, actor_id) -> bool:
-    """Turn an item's outbound Shopify sync on or off; False when it already is. The caller
+    """Turn an item's outbound Shopify sync on or off; False when a person already did. The caller
     holds the Shopify fence (emit_event)."""
     import uuid
 
     from celerp.events.engine import emit_event
+    from celerp_inventory.services import shop_sync_unset
 
-    if bool(item.is_sync_to_shopify) == on:
+    if item.is_sync_to_shopify is on and item.entity_id not in await shop_sync_unset(session, company_id, [item]):
         return False
     await emit_event(session, company_id=company_id, entity_id=item.entity_id, entity_type="item",
                      event_type="shop.sync.enabled" if on else "shop.sync.disabled", data={},

@@ -437,6 +437,7 @@ async def _push_stock(ctx, book, calls, *, reviewed=None, answer=None, **store):
         side_effect = answer(side_effect)
     with patch("celerp.connectors.upsert.list_items_with_external_id", new=AsyncMock(return_value=book.rows())), \
             patch("celerp.connectors.upsert.record_link_push", new=book.record), \
+            patch("celerp.connectors.upsert.items_awaiting_shop_sync", new=AsyncMock(return_value=[])), \
             patch("celerp.connectors.upsert.first_sync_reviewed_stock", create=True,
                   new=AsyncMock(return_value=reviewed or {})):
         with respx.mock(assert_all_called=False) as mock:

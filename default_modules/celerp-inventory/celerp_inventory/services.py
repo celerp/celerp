@@ -10,7 +10,7 @@ import math
 import re
 import unicodedata
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -1456,6 +1456,7 @@ async def upsert_external_product(
     record: "ExternalImportRecord | None" = None,
     opening_operation: str | None = None,
     expected_entity: str | None = ANY_ITEM,
+    shop_sync: bool = False,
 ) -> tuple[str, str | None]:
     """Create or link one external product without making the connector an inventory engine.
 
@@ -1472,7 +1473,8 @@ async def upsert_external_product(
     link of an item this call creates records it (``stock_read_at``), the moment from which the
     store's orders draw the item's stock, since the store's figure counts every order placed
     before. The link of an existing item, which keeps its own count, records when it was made
-    (``own_count_at``): that count is what lay on the shelf then."""
+    (``own_count_at``): that count is what lay on the shelf then. ``shop_sync`` creates the item
+    with its Shopify sync on; an existing item's is never touched."""
     from celerp.connectors.product_links import external_link_for_state, link_takes_store_changes, variant_key
     from celerp.db import SessionLocal as AsyncSessionLocal
     from celerp.services.field_fingerprints import HELD_KEY, LINK_KEY, fingerprint
@@ -1580,6 +1582,8 @@ async def upsert_external_product(
                 data["retail_price"] = sale_price
             if seed_quantity and quantity is not None:
                 data["quantity"] = float(quantity)
+            if shop_sync:
+                data["is_sync_to_shopify"] = True
             event_idem = _connector_event_idem(f"{identity}:create", data)
             entry = await emit_event(
                 session, company_id=cid, entity_id=entity_id, entity_type="item",
@@ -2427,6 +2431,33 @@ def _choose_outbound_anchor(candidates: list[Projection], platform: str) -> Proj
     if len(roots) == 1:
         return roots[0]
     raise ValueError(f"Multiple item rows claim the same {platform} product identity")
+
+
+async def shop_sync_unset(session: AsyncSession, company_id, rows: Iterable[Projection]) -> set[str]:
+    """The items of ``rows`` whose Shopify sync no person has decided: never switched, or
+    switched off by a company restore."""
+    last_off = {entity_id: source for entity_id, source in await session.execute(
+        select(LedgerEntry.entity_id, LedgerEntry.source).where(
+            LedgerEntry.company_id == uuid.UUID(str(company_id)), LedgerEntry.event_type == "shop.sync.disabled",
+        ).order_by(LedgerEntry.id))}
+    return {r.entity_id for r in rows if r.is_sync_to_shopify is None
+            or (r.is_sync_to_shopify is False and last_off.get(r.entity_id) == "restore")}
+
+
+async def items_awaiting_shop_sync(company_id: str) -> list[dict]:
+    """The items linked to Shopify whose sync waits on a person's decision
+    (shop_sync_unset). A store product that a decided item already carries is not among them."""
+    from celerp.db import SessionLocal as AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session:
+        rows = (await session.scalars(select(Projection).where(
+            Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item"))).all()
+        unset = await shop_sync_unset(session, company_id, rows)
+    links = {r.entity_id: external_identity_key("shopify", link) for r in rows
+             if (link := _outbound_link(r, "shopify", require_sync_flag=False, inventory_only=True))}
+    decided = {key for entity_id, key in links.items() if entity_id not in unset}
+    return [{"entity_id": r.entity_id, "sku": r.state.get("sku"), "name": r.state.get("name")} for r in rows
+            if r.entity_id in unset and links.get(r.entity_id) not in (None, *decided)]
 
 
 def _outbound_link(

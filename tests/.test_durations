@@ -44014,5 +44014,14 @@
     "tests/test_store_order_stock_rule.py::test_woocommerce_orders_draw_by_the_rule[store-before-untimed_before-undone-woocommerce]": 0.14455321384593844,
     "tests/test_first_sync_shipped_orders_preview.py::test_the_first_sync_sends_the_count_its_preview_showed[3-0]": 1.5790856210514903,
     "tests/test_first_sync_shipped_orders_preview.py::test_the_first_sync_sends_the_count_its_preview_showed[3-2]": 1.2513932168949395,
-    "tests/test_first_sync_shipped_orders_preview.py::test_the_first_sync_sends_the_count_its_preview_showed[8-0]": 1.05264987424016
+    "tests/test_first_sync_shipped_orders_preview.py::test_the_first_sync_sends_the_count_its_preview_showed[8-0]": 1.05264987424016,
+    "tests/test_shopify_stock_switch.py::test_a_catalog_file_update_keeps_the_switch": 1.2763985330238938,
+    "tests/test_shopify_stock_switch.py::test_an_item_a_later_sync_matches_is_listed_until_a_person_decides[never-set]": 1.5054304879158735,
+    "tests/test_shopify_stock_switch.py::test_an_item_a_later_sync_matches_is_listed_until_a_person_decides[restored]": 1.1932946941815317,
+    "tests/test_shopify_stock_switch.py::test_an_item_a_person_switched_off_stays_off": 1.0976985178422183,
+    "tests/test_shopify_stock_switch.py::test_an_item_a_restore_switched_off_is_turned_on_by_start": 0.8917754229623824,
+    "tests/test_shopify_stock_switch.py::test_an_item_whose_unseen_content_would_go_out_is_listed_instead[description]": 2.0787567370571196,
+    "tests/test_shopify_stock_switch.py::test_an_item_whose_unseen_content_would_go_out_is_listed_instead[image]": 2.0935164019465446,
+    "tests/test_shopify_stock_switch.py::test_first_sync_items_send_their_later_stock": 1.324477334972471,
+    "tests/test_shopify_stock_switch.py::test_nothing_is_switched_on_or_listed_while_stock_does_not_go_out": 0.4241056938190013
 }
