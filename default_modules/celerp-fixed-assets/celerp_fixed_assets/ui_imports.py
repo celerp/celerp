@@ -36,6 +36,7 @@ from ui.routes.csv_import import (
     load_import_draft,
     plan_error_report_response,
     plan_review_panel,
+    reviewed_exclusions,
     save_import_draft,
     stage_tabular_upload,
     stash_import_csv,
@@ -326,16 +327,19 @@ def setup_import_routes(app) -> None:
         loaded = await load_import_draft(token, ref)
         if loaded is None:
             return P(t("import.csv_expired"), cls="flash flash--error")
+        saved = await _save_review(token, form, ref, loaded)
+        return await _review(token, ref, notice="" if saved is not None else t("fixed_assets.import_draft_changed"))
+
+    async def _save_review(token: str, form, ref: str, loaded: tuple[str, dict, int]) -> int | None:
+        """Save what the submitted review changed; None when the draft changed since it was shown."""
         rows, cols, draft, _ = _draft_rows(loaded)
         rows = apply_fixes_to_rows(form, rows, cols)
-        exclude = sorted({int(v) for v in form.getlist("exclude") if str(v).isdigit()})
+        exclude = reviewed_exclusions(form, _excluded(draft))
         try:
             submitted = int(str(form.get("revision") or ""))
         except ValueError:
             submitted = -1
-        saved = await save_import_draft(token, ref, _rows_to_csv(rows, cols), {**draft, "exclude": exclude},
-                                        submitted)
-        return await _review(token, ref, notice="" if saved is not None else t("fixed_assets.import_draft_changed"))
+        return await save_import_draft(token, ref, _rows_to_csv(rows, cols), {**draft, "exclude": exclude}, submitted)
 
     @app.post(f"{_HOME}/errors")
     async def import_errors(request: Request):
@@ -379,9 +383,19 @@ def setup_import_routes(app) -> None:
         loaded = await load_import_draft(token, ref)
         if loaded is None:
             return P(t("import.csv_expired"), cls="flash flash--error")
+        fingerprint = str(form.get("preview_hash") or "")
+        if form.get("exclude_blocked"):
+            if await _save_review(token, form, ref, loaded) is None:
+                return await _review(token, ref, notice=t("fixed_assets.import_draft_changed"))
+            loaded = await load_import_draft(token, ref) or loaded
         rows, _, draft, _ = _draft_rows(loaded)
         try:
-            result = await _send_rows(token, ref, rows, draft, fingerprint=str(form.get("preview_hash") or ""))
+            if form.get("exclude_blocked"):
+                plan = await _send_rows(token, ref, rows, draft, preview=True)
+                if plan["errors"]:
+                    return await _review(token, ref)
+                fingerprint = plan["fingerprint"]
+            result = await _send_rows(token, ref, rows, draft, fingerprint=fingerprint)
         except APIError as e:
             return await _review(token, ref, notice=_error_text(e))
         import_stage.delete_ref(ref)

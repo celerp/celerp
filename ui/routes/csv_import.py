@@ -230,6 +230,18 @@ async def discard_import_csv(token: str, form, result: dict) -> None:
         import_stage.delete_ref(ref)
 
 
+def _row_numbers(value: Any) -> set[int]:
+    return {int(n) for n in str(value or "").split(",") if n.isdigit()}
+
+
+def reviewed_exclusions(form, before: Collection[int]) -> list[int]:
+    """The rows left out after a review was submitted: those ticked, those left out ``before``
+    that the review had no room to show, and every blocked row when that was the choice."""
+    ticked = {int(v) for v in form.getlist("exclude") if str(v).isdigit()}
+    unseen = {int(n) for n in before} - _row_numbers(form.get("shown_rows"))
+    return sorted(ticked | unseen | _row_numbers(form.get("exclude_blocked")))
+
+
 async def resolve_import_csv(token: str, form) -> str:
     """CSV text from the staged reference (csv_ref). Empty if missing, invalid, expired, or foreign."""
     csv_ref = str(form.get("csv_ref", "") or "")
@@ -1653,7 +1665,8 @@ def plan_review_panel(
     can be corrected in place, a row excluded, and a total row or a SKU shared
     by several rows settled by the decision offered for it. Any change saves
     the draft at ``revision`` and checks it again; the import button appears
-    only when the plan has no blocker, and carries the plan's hash. An import
+    only when the plan has no blocker, and carries the plan's hash. While rows
+    are blocked, one button leaves all of them out and imports the others. An import
     that can update existing records names them in ``upsert_label``, which
     offers the choice; ``extra`` is what else the importer shows above the rows.
     Each of ``money_cols`` reads as an amount in ``currency``, right-aligned.
@@ -1667,10 +1680,12 @@ def plan_review_panel(
         *(c for c in cols if c in col_labels),
         *(str(e.get("field")) for e in errors if e.get("row") and str(e.get("field")) in cols),
     ]))
-    error_rows = [n for n in sorted(by_row) if n][:_REVIEW_ROW_LIMIT]
-    other_rows = [n for n in range(1, len(rows) + 1) if n not in by_row][:_REVIEW_CLEAN_ROWS]
+    blocked = [n for n in sorted(by_row) if n]
+    flagged = [*blocked, *sorted(excluded - by_row.keys())][:_REVIEW_ROW_LIMIT]
+    other_rows = [n for n in range(1, len(rows) + 1) if n not in by_row and n not in excluded][:_REVIEW_CLEAN_ROWS]
+    shown_rows = sorted({*flagged, *other_rows})
     body = []
-    for n in sorted({*error_rows, *other_rows}):
+    for n in shown_rows:
         row = rows[n - 1]
         bad = {str(e.get("field")): str(e.get("message") or "") for e in by_row.get(n, [])}
         cells = [
@@ -1694,6 +1709,7 @@ def plan_review_panel(
     file_errors = by_row.get(0, [])
     counts = plan.get("counts") or {}
     ready = int(counts.get("create", 0) or 0) + int(counts.get("update", 0) or 0)
+    without_problems = len(rows) - len(excluded.union(blocked))
     locations = list(plan.get("locations_to_create") or [])
     return Div(
         Style(_INLINE_FIX_CSS),
@@ -1712,6 +1728,7 @@ def plan_review_panel(
                 Input(type="hidden", name="csv_ref", value=csv_ref),
                 Input(type="hidden", name="revision", value=str(revision)),
                 Input(type="hidden", name="fixes_json", value=""),
+                Input(type="hidden", name="shown_rows", value=",".join(map(str, shown_rows))),
                 Input(type="hidden", name="preview_hash", value=str(plan.get("preview_hash") or ""))
                 if not errors else "",
                 _upsert_control(upsert_label, checked=upsert, review_action=review_action) if upsert_label else "",
@@ -1733,6 +1750,12 @@ def plan_review_panel(
                            hx_post=confirm_action, hx_target="#import-preview", hx_swap="outerHTML",
                            hx_disabled_elt="this", hx_indicator="#import-spinner")
                     if not errors else "",
+                    # One field for all the rows: a form takes at most 1,000 fields.
+                    Button(t("import.leave_out_and_import", ok=without_problems, bad=len(blocked)), type="button",
+                           name="exclude_blocked", value=",".join(map(str, blocked)), cls="btn btn--primary",
+                           hx_post=confirm_action, hx_target="#import-preview", hx_swap="outerHTML",
+                           hx_disabled_elt="this", hx_indicator="#import-spinner")
+                    if blocked and without_problems and not file_errors else "",
                     Span(Div(cls="spinner"), " ", t("import.importing"), id="import-spinner",
                          cls="htmx-indicator import-spinner-label"),
                     A(t("msg.download_error_report"), href="#", cls="btn btn--ghost btn--sm",
@@ -1854,8 +1877,12 @@ def import_result_panel(
     has_mapping: bool = False,
     extra: Any = "",
     updated: int = 0,
+    left_out: Collection[int] = (),
 ) -> FT:
     """Shared import result panel with summary cards.
+
+    ``left_out`` are the file's row numbers the review left out of the import: counted
+    on a card and named, so they are corrected and imported later.
 
     ``extra`` is an optional FT element inserted after the summary cards
     (e.g. schema-merge info for inventory).
@@ -1879,6 +1906,12 @@ def import_result_panel(
         Div(t("msg.skipped"), cls="import-card-label"),
         cls="import-card import-card--warning",
     ))
+    if left_out:
+        cards.append(Div(
+            Div(str(len(left_out)), cls="import-card-value"),
+            Div(t("import.count_excluded"), cls="import-card-label"),
+            cls="import-card import-card--warning", data_count="excluded",
+        ))
     if errors:
         cards.append(Div(
             Div(str(len(errors)), cls="import-card-value"),
@@ -1899,6 +1932,9 @@ def import_result_panel(
     return Div(
         _step_indicator(1, has_mapping=has_mapping, all_done=True),
         Div(*cards, cls="import-summary-cards"),
+        P(t("import.left_out_one" if len(left_out) == 1 else "import.left_out_many",
+            n=len(left_out), rows=", ".join(map(str, sorted(left_out)))),
+          cls="flash flash--warning") if left_out else "",
         extra,
         error_block,
         Div(

@@ -338,6 +338,23 @@ async def test_j5_wizard_upload_review_import(fa):
     assert cut in page.text
 
 
+async def test_rows_without_problems_import_in_one_step_and_the_others_wait_on_the_import(fa):
+    await _cutover(fa)
+    mapped = await fa._ui("POST", "/fixed-assets/import/preview", files={"csv_file": ("register.csv", (
+        "number,name,class,available_date,cost\nFA-0060,Barn,Buildings,2020-01-01,1000\n"
+        "FA-0061,Shed,Buildings,2020-01-01,abc\n").encode(), "text/csv")})
+    form = {"csv_ref": mapped.text.split('name="csv_ref" value="', 1)[1].split('"', 1)[0],
+            **{f"map__{c}": c for c in ("number", "name", "class", "available_date", "cost")}}
+    review = await fa._ui("POST", "/fixed-assets/import/mapped", data=form, follow_redirects=True)
+    assert t("import.leave_out_and_import", ok=1, bad=1) in review.text
+    revision = review.text.split('name="revision" value="', 1)[1].split('"', 1)[0]
+    done = await fa.submit("/fixed-assets/import/confirm", {
+        "csv_ref": str(review.url).rsplit("/", 1)[1], "revision": revision, "exclude_blocked": "2"})
+    assert done.status_code == 200
+    page = await fa.page(f"/fixed-assets/imports/{(await fa.ok(await fa.get('/imports')))['items'][0]['id']}")
+    assert "FA-0060" in page.text and "Shed" in page.text and "Fix and import rows" in page.text
+
+
 async def test_u41_the_template_reads_in_field_labels_maps_itself_and_shows_money_as_money(fa):
     import csv
     import io

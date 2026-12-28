@@ -10378,5 +10378,8 @@
   "field.paid_on": "支払日",
   "error.document_paid_through_stripe": "このドキュメントにはStripeで受け取った支払いがあり、Stripeでの返金でしか取り消せません。Stripeで返金し、他の支払いを先に無効にしてください。",
   "pay.unmatched_refused_paid_in_opening": "期首残高日以前に支払われた支払いはすでに期首残高に含まれているため、再度記録されません。",
-  "tax_return.record_acknowledgement": "税務当局の受付番号（ある場合）"
+  "tax_return.record_acknowledgement": "税務当局の受付番号（ある場合）",
+  "import.leave_out_and_import": "問題のない {ok} 行をインポートし、残りの {bad} 行は除外する",
+  "import.left_out_one": "{rows} 行目に問題があったため、インポートから除外しました。ファイルで修正して、その行をもう一度インポートしてください。",
+  "import.left_out_many": "{n} 行に問題があったため、インポートから除外しました: {rows} 行目。ファイルで修正して、それらの行をもう一度インポートしてください。"
 }

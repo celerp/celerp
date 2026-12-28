@@ -1776,10 +1776,17 @@ def setup_routes(app):
             return _import_upload_form(error=t("inventory.csv_expired"))
         if "revision" not in form:
             return await _item_import_review(token, csv_ref)
+        saved = await _save_review(token, form, csv_ref, loaded)
+        return await _item_import_review(
+            token, csv_ref, notice="" if saved else t("inventory.import_draft_changed"),
+        )
+
+    async def _save_review(token: str, form, csv_ref: str, loaded: tuple[str, dict, int]) -> int | None:
+        """Save what the submitted review changed; None when the draft changed since it was shown."""
         rows, cols, draft, _revision = _draft_rows(loaded)
         rows = _apply_fixes(form, rows, cols)
         draft = {**draft, "upsert": form.get("upsert") == "1", "decisions": {
-            "exclude": form.getlist("exclude"),
+            "exclude": reviewed_exclusions(form, (draft.get("decisions") or {}).get("exclude") or []),
             "import_summary": form.getlist("import_summary"),
             "separate_lots": form.getlist("separate_lots"),
         }}
@@ -1787,10 +1794,7 @@ def setup_routes(app):
             submitted = int(str(form.get("revision") or ""))
         except ValueError:
             submitted = -1
-        saved = await save_import_draft(token, csv_ref, _rows_to_csv(rows, cols), draft, submitted)
-        return await _item_import_review(
-            token, csv_ref, notice="" if saved else t("inventory.import_draft_changed"),
-        )
+        return await save_import_draft(token, csv_ref, _rows_to_csv(rows, cols), draft, submitted)
 
     @app.post("/inventory/import/errors")
     async def inventory_import_errors(request: Request):
@@ -1836,8 +1840,19 @@ def setup_routes(app):
         loaded = await load_import_draft(token, csv_ref)
         if loaded is None:
             return _import_upload_form(error=t("inventory.csv_expired"))
-        rows, _cols, draft, _revision = _draft_rows(loaded)
         preview_hash = str(form.get("preview_hash") or "")
+        if form.get("exclude_blocked"):
+            reviewed = await _save_review(token, form, csv_ref, loaded)
+            loaded = await load_import_draft(token, csv_ref) or loaded
+            try:
+                plan = await _item_import_plan(token, *_draft_rows(loaded)[::2]) if reviewed else {}
+            except APIError as e:
+                return _item_import_api_error(e)
+            if not reviewed or plan.get("errors"):
+                return await _item_import_review(token, csv_ref,
+                                                 notice="" if reviewed else t("inventory.import_draft_changed"))
+            preview_hash = str(plan["preview_hash"])
+        rows, _cols, draft, _revision = _draft_rows(loaded)
         if not preview_hash:
             return await _item_import_review(token, csv_ref)
 
@@ -1884,6 +1899,7 @@ def setup_routes(app):
             import_more_href="/inventory/import",
             has_mapping=True,
             extra=extra,
+            left_out=[int(n) for n in decisions.get("exclude") or []],
         )
 
     # ── Blank-create: /inventory/create-blank ──────────────────────────────────
@@ -8004,6 +8020,7 @@ from ui.routes.csv_import import (
     import_result_panel,
     plan_error_report_response,
     plan_review_panel,
+    reviewed_exclusions,
     stage_tabular_upload,
     upload_form as _csv_upload_form,
     validate_column_mapping,

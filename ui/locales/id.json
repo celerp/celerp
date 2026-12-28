@@ -10378,5 +10378,8 @@
   "field.paid_on": "Dibayar pada",
   "error.document_paid_through_stripe": "Dokumen ini memuat pembayaran yang diterima melalui Stripe, dan hanya pengembalian dana di Stripe yang dapat menghapusnya. Kembalikan dananya di Stripe dan batalkan pembayaran lainnya terlebih dahulu.",
   "pay.unmatched_refused_paid_in_opening": "Pembayaran yang dilakukan pada atau sebelum tanggal saldo awal sudah termasuk dalam saldo awal, jadi tidak dicatat lagi.",
-  "tax_return.record_acknowledgement": "Tanda terima dari otoritas pajak, jika ada"
+  "tax_return.record_acknowledgement": "Tanda terima dari otoritas pajak, jika ada",
+  "import.leave_out_and_import": "Impor {ok} baris tanpa masalah dan lewati {bad} baris lainnya",
+  "import.left_out_one": "Baris {rows} bermasalah dan dilewati dari impor. Perbaiki di file lalu impor baris itu lagi.",
+  "import.left_out_many": "{n} baris bermasalah dan dilewati dari impor: baris {rows}. Perbaiki di file lalu impor baris-baris itu lagi."
 }

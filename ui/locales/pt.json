@@ -10378,5 +10378,8 @@
   "field.paid_on": "Pago em",
   "error.document_paid_through_stripe": "Este documento tem um pagamento recebido pelo Stripe, e só um reembolso no Stripe o remove. Reembolse-o no Stripe e anule primeiro os outros pagamentos.",
   "pay.unmatched_refused_paid_in_opening": "Um pagamento feito na data dos saldos de abertura ou antes já está nos saldos de abertura, por isso não é registrado de novo.",
-  "tax_return.record_acknowledgement": "Comprovativo de receção da autoridade tributária, se houver"
+  "tax_return.record_acknowledgement": "Comprovativo de receção da autoridade tributária, se houver",
+  "import.leave_out_and_import": "Importar as {ok} linhas sem problemas e deixar de fora as outras {bad}",
+  "import.left_out_one": "A linha {rows} tinha um problema e ficou de fora da importação. Corrija-a no arquivo e importe essa linha novamente.",
+  "import.left_out_many": "{n} linhas tinham problemas e ficaram de fora da importação: linhas {rows}. Corrija-as no arquivo e importe essas linhas novamente."
 }

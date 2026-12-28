@@ -10378,5 +10378,8 @@
   "field.paid_on": "Bezahlt am",
   "error.document_paid_through_stripe": "Dieses Dokument enthält eine über Stripe erhaltene Zahlung, die nur eine Erstattung in Stripe entfernt. Erstatten Sie sie in Stripe und stornieren Sie zuerst alle anderen Zahlungen.",
   "pay.unmatched_refused_paid_in_opening": "Eine Zahlung am oder vor dem Datum des Anfangssaldos ist bereits in den Anfangssalden enthalten und wird daher nicht erneut erfasst.",
-  "tax_return.record_acknowledgement": "Eingangsbestätigung der Steuerbehörde, falls vorhanden"
+  "tax_return.record_acknowledgement": "Eingangsbestätigung der Steuerbehörde, falls vorhanden",
+  "import.leave_out_and_import": "Die {ok} Zeilen ohne Probleme importieren und die übrigen {bad} auslassen",
+  "import.left_out_one": "Zeile {rows} hatte ein Problem und wurde beim Import ausgelassen. Korrigieren Sie sie in der Datei und importieren Sie diese Zeile erneut.",
+  "import.left_out_many": "{n} Zeilen hatten Probleme und wurden beim Import ausgelassen: Zeilen {rows}. Korrigieren Sie sie in der Datei und importieren Sie diese Zeilen erneut."
 }

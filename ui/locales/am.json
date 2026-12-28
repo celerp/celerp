@@ -10378,5 +10378,8 @@
   "field.paid_on": "የተከፈለበት ቀን",
   "error.document_paid_through_stripe": "ይህ ሰነድ በStripe የተቀበለ ክፍያ ይዟል፣ እና ሊያነሳው የሚችለው በStripe ውስጥ የሚደረግ ተመላሽ ብቻ ነው። መጀመሪያ በStripe ውስጥ ተመላሽ ያድርጉት እና ሌሎች ክፍያዎችን ይሰርዙ።",
   "pay.unmatched_refused_paid_in_opening": "በመክፈቻ ቀሪ ሂሳብ ቀን ወይም ከዚያ በፊት የተከፈለ ክፍያ በመክፈቻ ቀሪ ሂሳቦች ውስጥ አስቀድሞ አለ፣ ስለዚህ እንደገና አይመዘገብም።",
-  "tax_return.record_acknowledgement": "ከግብር ባለሥልጣኑ የተሰጠ የመቀበያ ማረጋገጫ ካለ"
+  "tax_return.record_acknowledgement": "ከግብር ባለሥልጣኑ የተሰጠ የመቀበያ ማረጋገጫ ካለ",
+  "import.leave_out_and_import": "ችግር የሌላቸውን {ok} ረድፎች አስገባ እና ሌሎቹን {bad} ተው",
+  "import.left_out_one": "ረድፍ {rows} ችግር ስለነበረው ከማስገባቱ ተትቷል። በፋይሉ ውስጥ አስተካክለው ያንን ረድፍ እንደገና ያስገቡ።",
+  "import.left_out_many": "{n} ረድፎች ችግር ስለነበራቸው ከማስገባቱ ተትተዋል፦ ረድፎች {rows}። በፋይሉ ውስጥ አስተካክለው እነዚያን ረድፎች እንደገና ያስገቡ።"
 }

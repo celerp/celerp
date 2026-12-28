@@ -10378,5 +10378,8 @@
   "field.paid_on": "Paid on",
   "error.document_paid_through_stripe": "This document holds a payment received through Stripe, and only a refund in Stripe takes it off. Refund it in Stripe and void any other payments first.",
   "pay.unmatched_refused_paid_in_opening": "A payment made on or before the opening balance date is already in the opening balances, so it is not recorded again.",
-  "tax_return.record_acknowledgement": "Acknowledgement from the tax authority, if any"
+  "tax_return.record_acknowledgement": "Acknowledgement from the tax authority, if any",
+  "import.leave_out_and_import": "Import the {ok} rows without problems and leave out the other {bad}",
+  "import.left_out_one": "Row {rows} had a problem and was left out of the import. Correct it in the file and import that row again.",
+  "import.left_out_many": "{n} rows had problems and were left out of the import: rows {rows}. Correct them in the file and import those rows again."
 }

@@ -10378,5 +10378,8 @@
   "field.paid_on": "Pagato il",
   "error.document_paid_through_stripe": "Questo documento contiene un pagamento ricevuto tramite Stripe, che solo un rimborso in Stripe può togliere. Rimborsalo in Stripe e annulla prima gli altri pagamenti.",
   "pay.unmatched_refused_paid_in_opening": "Un pagamento effettuato alla data dei saldi di apertura o prima è già nei saldi di apertura, quindi non viene registrato di nuovo.",
-  "tax_return.record_acknowledgement": "Ricevuta dell'amministrazione fiscale, se presente"
+  "tax_return.record_acknowledgement": "Ricevuta dell'amministrazione fiscale, se presente",
+  "import.leave_out_and_import": "Importa le {ok} righe senza problemi e lascia fuori le altre {bad}",
+  "import.left_out_one": "La riga {rows} aveva un problema ed è stata lasciata fuori dall'importazione. Correggila nel file e importa di nuovo quella riga.",
+  "import.left_out_many": "{n} righe avevano problemi e sono state lasciate fuori dall'importazione: righe {rows}. Correggile nel file e importa di nuovo quelle righe."
 }
