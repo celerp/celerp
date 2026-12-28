@@ -76,23 +76,30 @@ def setup_routes(app):
     async def login_page(request: Request):
         nxt = _safe_next(request.query_params.get("next"))
         token = request.cookies.get(COOKIE_NAME)
-        if token:
+        refresh = request.cookies.get(REFRESH_COOKIE_NAME)
+        ended = False
+        if token or refresh:
             # Validate before trusting - stale tokens (e.g. after init --force) must not
             # redirect back to dashboard and cause an infinite redirect loop.
             try:
-                await api_get_company(token)
+                if (renewed := await _still_signed_in(token, refresh)):
+                    resp = RedirectResponse(nxt, status_code=302)
+                    set_session_cookies(resp, *renewed, request)
+                    return resp
                 return RedirectResponse(nxt, status_code=302)
             except APIError as e:
                 if e.status == 401:
-                    # Token invalid - clear it and fall through to login page
-                    pass
+                    ended = True
                 elif e.status == 404:
                     # Valid token but no company - redirect to setup
                     return RedirectResponse("/setup", status_code=302)
-                elif e.status == 403 and (staged := await _staged_run_redirect(token)):
-                    return staged
+                elif e.status == 403:
+                    if staged := await _staged_run_redirect(token):
+                        return staged
                 else:
-                    pass  # Any other error: show login page with cookie intact
+                    # Nothing said the sign-in ended: it stays, and Retry asks again.
+                    return auth_shell(_api_error_page(str(e.detail), f"/login?{request.url.query}"),
+                                      title=page_title("page.api_unavailable"))
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
@@ -143,7 +150,7 @@ def setup_routes(app):
         else:
             notice = ""
         resp = auth_shell(_login_form(notice=notice, next_url=nxt), title=page_title("btn.sign_in"))
-        if token:
+        if ended:
             # Clear the invalid token so the browser doesn't keep sending it
             from starlette.responses import Response as _Resp
             html_resp = html_response(resp)
@@ -680,6 +687,20 @@ def _start_company_form(email: str = "", company_name: str = "", error: str | No
     )
 
 
+async def _still_signed_in(token: str | None, refresh: str | None) -> tuple[str, str] | None:
+    """Check the session a browser holds. A lapsed access token is renewed and the new
+    pair returned; None means the held one works. Raises APIError: 401 only when the API
+    refused the session itself, any other status when it could not say."""
+    if token:
+        try:
+            await api_get_company(token)
+            return None
+        except APIError as e:
+            if e.status != 401 or not refresh:
+                raise
+    return await api.refresh_access_token(refresh)
+
+
 async def _staged_run_redirect(token: str) -> RedirectResponse | None:
     """A session on a company still being moved in lands on that company's migration run."""
     try:
@@ -1000,13 +1021,13 @@ def _direct_connection_gate(email: str, password: str, next_url: str) -> FT:
     )
 
 
-def _api_error_page(message: str) -> FT:
+def _api_error_page(message: str, retry: str = "/login") -> FT:
     return Div(
         Div(
             logo("auth-logo"),
             H1(t("page.api_unavailable"), cls="auth-title"),
             P(message, cls="auth-subtitle text-danger"),
-            A(t("btn.retry"), href="/login", cls="btn btn--primary mt-md"),
+            A(t("btn.retry"), href=retry, cls="btn btn--primary mt-md"),
             cls="auth-header",
         ),
         cls="auth-card",
