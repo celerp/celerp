@@ -20,7 +20,7 @@ from celerp.services import import_stage
 from test_import_stage_invariants import _COMPANY_A, _patched_api, _post
 from ui import api_client as api
 from ui.i18n import t
-from ui.routes.csv_import import column_mapping_form
+from ui.routes.csv_import import MAX_QUESTIONS, column_mapping_form
 from fasthtml.common import to_xml
 
 pytestmark = pytest.mark.asyncio
@@ -168,3 +168,12 @@ async def test_the_headings_people_use_are_suggested():
         csv_ref="x", sample_rows=[], confirm_action="/x", back_href="/", aliases=_SUB_IMPORT_ALIASES))
     for target in ("contact_id", "doc_type", "frequency", "start_date"):
         assert re.search(rf'<input[^>]*value="{target}"', form), target
+
+
+async def test_a_file_with_very_many_unknown_words_asks_no_more_than_a_form_can_carry(books):
+    """A wrong column mapped to the frequency: the page still opens and its form can be sent; the
+    rows past the last question are named as left out, never refused with the whole form."""
+    text = HEAD + "".join(f"Plan {n},sales,word{n},2026-07-01,\n" for n in range(1200))
+    page = await books.step("revalidate", text)
+    assert page.count('name="frequency_written"') == MAX_QUESTIONS
+    assert "Plan 1199" in page or t("subscriptions_import.left_out_frequency", name="Plan 0") in page

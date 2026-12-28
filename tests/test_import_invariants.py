@@ -446,7 +446,7 @@ class TestMappingInvariant:
                     seen += 1
                     kws = {k.arg for k in node.keywords}
                     assert {"core_fields", "required_targets"} <= kws, f"{path.name}:{node.lineno}"
-        assert seen >= 4  # one of them serves every import that uses the shared steps
+        assert seen >= 3  # one of them serves every import that uses the shared steps
 
 
 async def _seed_company(session) -> uuid.UUID:

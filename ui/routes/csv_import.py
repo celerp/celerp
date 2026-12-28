@@ -255,7 +255,11 @@ async def discard_import_csv(token: str, form, result: dict) -> None:
     if import_result_errors(result):
         return
     ref = str(form.get("csv_ref", "") or "")
-    if await load_import_csv(token, ref) is not None:
+    try:
+        found = await load_import_csv(token, ref) is not None
+    except api.APIError:
+        return  # the import is done and its result is shown; the stage expires on its own
+    if found:
         import_stage.delete_ref(ref)
 
 
@@ -1696,9 +1700,19 @@ def reviewed_decisions(form, decisions: dict) -> dict:
         "exclude": reviewed_exclusions(form, decisions.get("exclude") or []),
         "import_summary": form.getlist("import_summary"),
         "separate_lots": form.getlist("separate_lots"),
-        "sell_by": dict(zip(form.getlist("unit_written"), form.getlist("unit_chosen"))),
+        "sell_by": question_answers(form, "unit"),
         "zero_quantity": form.get("zero_quantity") == "1",
     }
+
+
+# The most words of one column a review asks about, so its form stays inside the field limit of a
+# request. More than this is a column mapped to the wrong field; the rows are named instead.
+MAX_QUESTIONS = 100
+
+
+def question_answers(form, field: str) -> dict[str, str]:
+    """What the person chose for each word import_question asked about in ``field``."""
+    return dict(zip(form.getlist(f"{field}_written"), form.getlist(f"{field}_chosen")))
 
 
 def import_question(field: str, word: str, said: str, options: list[tuple[str, str]], value: str, **attrs: Any) -> FT:
@@ -1736,7 +1750,7 @@ def _review_decisions(plan: dict, units: list[str], review_action: str) -> FT | 
               " ", t("import.lots_decision", n=len(g["rows"]), sku=g["sku"], qty=f"{float(g['quantity']):g}"),
               cls="import-decision")
         for g in plan.get("duplicate_groups") or [] if not g.get("conflict")
-    ] + [_unit_decision(choice, units, review_action) for choice in plan.get("unit_choices") or []]
+    ] + [_unit_decision(choice, units, review_action) for choice in (plan.get("unit_choices") or [])[:MAX_QUESTIONS]]
     if blank := plan.get("blank_quantity_rows"):
         items.append(Label(
             Input(type="checkbox", name="zero_quantity", value="1", checked=bool(decisions.get("zero_quantity")),

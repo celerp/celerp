@@ -643,7 +643,7 @@ async def test_a_figure_too_large_to_store_is_refused_in_money_words_by_each_rea
     from ui.routes.csv_import import cell_number
     from ui.routes.docs_import import _group_row
     for read in (lambda: cell_number({"total": typed}, "total"),
-                 lambda: _group_row(OrderedDict(), ("invoice", "D-1"), {"total": typed}),
+                 lambda: _group_row(OrderedDict(), ("invoice", "D-1"), {"doc_number": "D-1", "total": typed}),
                  lambda: documents._picked_quantity(typed, "Line 1")):
         with pytest.raises(ValueError) as refused:
             read()

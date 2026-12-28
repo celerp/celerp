@@ -1577,7 +1577,7 @@ async def free_patched_numbers(session: AsyncSession, company_id, entity_id: str
 async def docs_numbered(
     number: str = Query(min_length=1),
     doc_type: str | None = None,
-    contact: str | None = None,
+    contact: str | None = Query(None, description="Only documents of the contact with this name."),
     company_id: str = Depends(get_current_company_id),
     session: AsyncSession = Depends(get_session),
 ) -> dict:

@@ -22,6 +22,8 @@ from ui.routes.csv_import import (
     cell_number,
     CsvImportSpec,
     discard_import_csv,
+    MAX_QUESTIONS,
+    question_answers,
     import_upload_form,
     resolve_import_csv,
     import_upload_page,
@@ -124,12 +126,12 @@ def _answers(rows: list[dict], form, field: str, known: dict[str, str], assumed:
     their number of rows. ``assumed`` is the answer offered when no row states the field."""
     words = {_plain(r.get(field)): str(r.get(field) or "").strip() for r in rows}
     counts = Counter(_plain(r.get(field)) for r in rows)
-    chosen = dict(zip(form.getlist(f"{field}_written"), form.getlist(f"{field}_chosen"))) if form else {}
+    chosen = question_answers(form, field) if form else {}
     offered = assumed if set(words) == {""} else ""
     meaning = {w: known.get(w) or chosen.get(w, offered) for w in words}
     # Only an answer the picker offers counts.
     meaning = {w: m if m in known.values() else "" for w, m in meaning.items()}
-    return meaning, {w: (words[w], counts[w]) for w in words if w not in known}
+    return meaning, {w: (words[w], counts[w]) for w in [w for w in words if w not in known][:MAX_QUESTIONS]}
 
 
 def _subscription_records(rows: list[dict], contacts: list[dict], directions: dict,
