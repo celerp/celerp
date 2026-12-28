@@ -264,35 +264,34 @@ async def test_a_lock_already_held_is_not_asked_for_again(factory, committed_eng
         event.remove(committed_engine.sync_engine, "before_cursor_execute", _count)
 
 
-async def test_noting_a_write_in_a_new_savepoint_does_not_read_every_earlier_one():
-    """An import of thousands of rows writes each in a savepoint of its own: noting the write
-    must look only at the open savepoint's proofs, or the import's time grows with the square
-    of its rows."""
+async def test_a_lock_and_a_write_do_not_read_the_notes_of_every_earlier_row():
+    """An import of thousands of rows writes each in a savepoint of its own and asks for the
+    company lock each time: neither may read the notes of the earlier rows, or the import's
+    time grows with the square of its rows."""
+    reads = []
 
-    class Counted(list):
-        visited = 0
-
+    class Notes(list):
         def __iter__(self):
-            for entry in super().__iter__():
-                Counted.visited += 1
-                yield entry
+            reads.append(len(self))
+            return super().__iter__()
 
         def __reversed__(self):
-            for entry in super().__reversed__():
-                Counted.visited += 1
-                yield entry
+            reads.append(len(self))
+            return super().__reversed__()
 
     class FakeSession:
-        info = {company_lock._PROOFS: Counted()}
-        savepoint = None
+        info = {company_lock._PROOFS: {"wrote": Notes()}}
+        savepoint = object()
 
         def get_nested_transaction(self):
             return self.savepoint
 
-    session, n = FakeSession(), 1000
+    session, n, company = FakeSession(), 1000, uuid.uuid4()
+    company_lock.note(session, "locked", company)
     for _ in range(n):
         session.savepoint = object()
         company_lock._wrote(session)
         company_lock._wrote(session)
+        assert company_lock.holds_company_lock(session, company)
+    assert not reads
     assert len(company_lock.noted(session, "wrote")) == n
-    assert Counted.visited <= 4 * n

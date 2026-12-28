@@ -397,7 +397,8 @@ def _held() -> "weakref.WeakKeyDictionary":
     the request lasts. A session that begins later holds none (proofs end with the
     outer transaction)."""
     return weakref.WeakKeyDictionary(
-        {session: {id(p): p for p in session.info.get(_PROOFS, ())} for session in _open_sessions()})
+        {session: {id(p): p for taken in session.info.get(_PROOFS, {}).values() for p in taken}
+         for session in _open_sessions()})
 
 
 def _reads(request: dict) -> bool:
@@ -804,24 +805,25 @@ def _here(request: dict, session, kind: str) -> ValuesView:
     served. It is read after every statement and a long request takes the same lock thousands
     of times, so it reads only the proofs noted since its last read (starting over when the
     list is replaced or a savepoint rollback filtered it) and keeps each key once."""
-    proofs = session.info.get(_PROOFS, ())
+    proofs = session.info.get(_PROOFS, {}).get(kind, ())
     filtered = session.info.get(_PROOFS_FILTERED, 0)
     index = request.setdefault("proofs_read", weakref.WeakKeyDictionary())
-    read = index.get(session)
+    reads = index.setdefault(session, {})
+    read = reads.get(kind)
     if read is None or read["list"] is not proofs or read["filtered"] != filtered or read["upto"] > len(proofs):
-        read = index[session] = {"list": proofs, "filtered": filtered, "upto": 0, "keys": {}}
+        read = reads[kind] = {"list": proofs, "filtered": filtered, "upto": 0, "keys": {}}
     if read["upto"] < len(proofs):
         inherited = request["inherited"].get(session, {})
         for proof in proofs[read["upto"]:]:
             if id(proof) not in inherited:
-                key = proof[1]
+                key = proof[0]
                 try:
                     hash(key)
                 except TypeError:
                     key = id(proof)
-                read["keys"].setdefault(proof[0], {}).setdefault(key, proof[1])
+                read["keys"].setdefault(key, proof[0])
         read["upto"] = len(proofs)
-    return read["keys"].get(kind, {}).values()
+    return read["keys"].values()
 
 
 def _holds(request: dict, session, company) -> bool:

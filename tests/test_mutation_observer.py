@@ -1277,11 +1277,11 @@ async def test_reading_the_proofs_costs_each_proof_once_however_long_the_request
             return got
 
     class FakeSession:
-        info = {mutation_observer._PROOFS: Counted()}
+        info = {mutation_observer._PROOFS: {"locked": Counted(), "row": Counted()}}
 
     session, request, n = FakeSession(), {"inherited": {}}, 2000
     for i in range(n):
-        session.info[mutation_observer._PROOFS].append(("locked" if i % 2 else "row", str(i % 7), None))
+        session.info[mutation_observer._PROOFS]["locked" if i % 2 else "row"].append((str(i % 7), None))
         mutation_observer._here(request, session, "locked")
     assert list(mutation_observer._here(request, session, "locked")) == ["1", "3", "5", "0", "2", "4", "6"]
     assert Counted.visited <= 3 * n

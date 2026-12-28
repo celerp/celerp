@@ -21,8 +21,8 @@ from celerp.models.projections import Projection
 # each transaction takes its company's lock; the refusal, once raised, blocks the commit.
 AUTHORITY = "celerp_request_authority"
 _REFUSED = "celerp_authority_refused"
-# What the locks taken in this transaction proved or found, each with the (sub)transaction
-# that took it: "locked" (lock_company held its row, company id), "loaded" (locked_company,
+# What the locks taken in this transaction proved or found, by kind and each with the (sub)transaction
+# that took it, so a lock looks only at its own kind however many writes an import noted: "locked" (lock_company held its row, company id), "loaded" (locked_company,
 # company id), "deleting" (lock_company_for_deletion holds its row, company id), "judged"
 # (the authority judged again, company id as text), "modules" (the modules judged,
 # (company id as text, names)), "held" (hold_company, company id), "wrote" (a flush wrote rows,
@@ -37,11 +37,11 @@ def note(session, kind: str, key) -> None:
     savepoint lasts: gone when that savepoint rolls back or the transaction ends."""
     sync = getattr(session, "sync_session", session)
     taken_in = sync.get_nested_transaction() or sync.get_transaction()
-    session.info.setdefault(_PROOFS, []).append((kind, key, taken_in))
+    session.info.setdefault(_PROOFS, {}).setdefault(kind, []).append((key, taken_in))
 
 
 def noted(session, kind: str) -> list:
-    return [key for k, key, _ in session.info.get(_PROOFS, ()) if k == kind]
+    return [key for key, _ in session.info.get(_PROOFS, {}).get(kind, ())]
 
 
 async def lock_company(session: AsyncSession, *company_ids) -> bool:
@@ -367,14 +367,11 @@ def holds_work(session) -> bool:
 
 def _wrote(session: Session) -> None:
     taken_in = session.get_nested_transaction() or session.get_transaction()
-    # The open savepoint's latest proofs are the last ones: an import writes each row in a
-    # savepoint of its own, so reading the earlier ones too would cost the square of its rows.
-    for kind, _, t in reversed(session.info.get(_PROOFS, ())):
-        if t is not taken_in:
-            break
-        if kind == "wrote":
-            return
-    note(session, "wrote", None)
+    # The open savepoint's note is the last one: an import writes each row in a savepoint of
+    # its own, so reading the earlier ones too would cost the square of its rows.
+    notes = session.info.get(_PROOFS, {}).get("wrote")
+    if not notes or notes[-1][1] is not taken_in:
+        note(session, "wrote", None)
 
 
 @event.listens_for(Session, "after_flush")
@@ -425,4 +422,5 @@ def _proofs_released(session: Session, transaction) -> None:
             taken_in = taken_in.parent
         return False
 
-    proofs[:] = [p for p in proofs if not _inside(p[2])]
+    for taken in proofs.values():
+        taken[:] = [p for p in taken if not _inside(p[1])]
