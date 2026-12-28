@@ -301,6 +301,61 @@ async def test_a_database_failure_fails_the_run_and_keeps_the_record_listed(monk
     assert not fresh.ok and fresh.attention == []
 
 
+def _refused(monkeypatch, name: str, entity: str, record_id: str, how: str) -> None:
+    """The record is answered, and comes in no further than ``how`` says."""
+    if how == "unreadable":
+        async def read_all(self, ctx, conn, search):
+            return [{**copy.deepcopy(GQL_ORDERS[1]), "lineItems": None}]
+        monkeypatch.setattr(ShopifyConnector, "_read_all", read_all)
+        return
+    failure = {"refused": ValueError("The date is locked"),
+               "database": OperationalError("SELECT 1", {}, ConnectionResetError("gone"))}[how]
+    monkeypatch.setattr(f"celerp.connectors.upsert.{_WRITERS[name, entity]}", AsyncMock(side_effect=failure))
+
+
+@pytest.mark.parametrize("name,how", [
+    ("shopify", "unreadable"), *((name, how) for name in ("shopify", "quickbooks", "xero")
+                                 for how in ("refused", "database"))])
+async def test_an_order_whose_update_did_not_come_in_keeps_what_was_waiting_on_it(monkeypatch, name, how):
+    """Its older payment is not recorded while its newer state is unknown, and both reasons are shown."""
+    connector, ctx, record_id, _ = _platform(monkeypatch, name, "sync_orders")
+    written = AsyncMock()
+    monkeypatch.setattr("celerp_docs.doc_service.record_waiting_payment", written)
+    monkeypatch.setattr("celerp.connectors.upsert.draw_shopify_order_stock", written)
+    waits = [{"id": record_id, "label": "It", "doc_id": "doc:1", "reason": "No deposit account",
+              "signature": "s1", "reconciled": True, "payment": {"paid": "20", "paid_on": None}}]
+    if name == "shopify":
+        waits.append({"id": record_id, "label": "It", "doc_id": "doc:1", "kind": "stock_draw", "stock_draw": True,
+                      "reason": "Not enough stock"})
+    _refused(monkeypatch, name, "sync_orders", record_id, how)
+
+    listed = waits
+    for _ in range(2):  # the second run starts from the list the first one left
+        result = await connector.sync_orders(ctx, attention=listed)
+        listed = result.attention
+        assert result.ok is (how != "database")
+        assert [entry for entry in listed if entry.get("kind") != "unwritten"] == waits
+        assert [entry["id"] for entry in listed if entry.get("kind") == "unwritten"] == (
+            [] if how == "database" else [record_id])
+        assert listed[0] == waits[0]  # what a person decides on is found by the order's id
+    written.assert_not_awaited()
+
+
+@pytest.mark.parametrize("name,entity", [key for key in _WRITERS if key[0] != "shopify"])
+async def test_a_record_that_came_in_leaves_the_list_while_another_fails(monkeypatch, name, entity):
+    connector, ctx, answer = _accounting(monkeypatch, name)
+    monkeypatch.setattr("celerp.connectors.upsert.invoices_awaiting_issue", AsyncMock(return_value=[]))
+    row = _ROWS[name][entity][-1]
+    [id_field] = [field for field in ("Id", "ItemID", "InvoiceID", "ContactID") if field in row]
+    answer([{**row, id_field: "71"}, {**row, id_field: "72"}])
+    lost = OperationalError("SELECT 1", {}, ConnectionResetError("gone"))
+    monkeypatch.setattr(f"celerp.connectors.upsert.{_WRITERS[name, entity]}", AsyncMock(side_effect=["created", lost]))
+    listed = [{"id": n, "label": n, "kind": "unwritten", "reason": "The date is locked"} for n in ("71", "72")]
+
+    result = await getattr(connector, entity)(ctx, attention=listed)
+    assert (result.ok, result.created, result.attention) == (False, 1, listed[1:])
+
+
 def _answered(status: int) -> httpx.HTTPStatusError:
     request = httpx.Request("GET", "https://example.com")
     return httpx.HTTPStatusError(f"HTTP {status}", request=request, response=httpx.Response(status, request=request))

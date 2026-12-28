@@ -2604,7 +2604,7 @@ async def _sync(cid, connector, display, **fields):
     errors, pending = [], {}
     await u.import_store_product(
         SimpleNamespace(company_id=str(cid)), SimpleNamespace(name=connector, display_name=display),
-        key="9001", label="Ruby", result=SyncResult(entity=SyncEntity.PRODUCTS), pending=pending, errors=errors,
+        key="9001", label="Ruby", result=SyncResult(entity=SyncEntity.PRODUCTS), pending=pending, errors=errors, failed=set(),
         product_id="9001", variation_id=None, sku="CT-1", name="Ruby", **fields)
     return errors, pending
 

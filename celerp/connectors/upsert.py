@@ -55,10 +55,12 @@ def hold_unread(pending: dict, unread: list[UnreadRecord]) -> None:
         pending[record.entry["id"]] = record.entry
 
 
-def hold_unwritten(exc: Exception, connector, *, key: str, label: str, pending: dict, errors: list[str]) -> None:
+def hold_unwritten(exc: Exception, connector, *, key: str, label: str, pending: dict, errors: list[str],
+                   failed: set[str]) -> None:
     """Keep what stopped one record from being written. A problem of the record waits on a
     person in ``pending``; a failure of anything else (the database, the network, a sign-in, a
-    module being changed) is an error of the run, whose cursor then stays."""
+    module being changed) is an error of the run, whose cursor then stays, and the record is
+    listed as it was (``failed``, carried_attention)."""
     from fastapi import HTTPException
     from sqlalchemy.exc import DataError, IntegrityError
 
@@ -70,6 +72,7 @@ def hold_unwritten(exc: Exception, connector, *, key: str, label: str, pending: 
     refused = isinstance(exc, HTTPException) and exc.status_code < 500 and not isinstance(exc, ModuleRefused)
     if not refused and not isinstance(exc, (*_MALFORMED, DataError, IntegrityError)):
         errors.append(stored_line(exc, connector.name, label))
+        failed.add(key)
         return
     # A refusal says what to do; what a malformed value raised says nothing to a person.
     says = refused or hasattr(exc, "detail") or type(exc) is ValueError
@@ -118,13 +121,6 @@ async def with_retries(connector, rows: list, held: Sequence[dict], id_field: st
     return rows
 
 
-def still_unwritten(attention: list[dict] | None, pending: dict, errors: list[str]) -> list[dict]:
-    """The listed records that did not come in, kept by a run with ``errors``: it may not have
-    reached them, and only the list has them read again."""
-    return [entry for entry in attention or []
-            if errors and entry.get("kind") == UNWRITTEN and str(entry["id"]) not in pending]
-
-
 def read_records(connector, kind: str, rows: list, *, id_field: str, name_field: str,
                  unread: list[UnreadRecord], parse: Callable[[dict], Any] = lambda row: row,
                  ) -> list[tuple[str, str, Any]]:
@@ -161,7 +157,7 @@ def no_sku_entry(connector, key: str, label: str) -> dict:
 
 async def import_store_product(
     ctx, connector, *, key: str, label: str, result, pending: dict, first_sync=None,
-    errors: list[str], stock_unknown: bool = False, **fields,
+    errors: list[str], failed: set[str], stock_unknown: bool = False, **fields,
 ) -> str | None:
     """Import one store product for a product pull and return the item it landed on,
     or None when nothing more should happen to it (no SKU, refused, disabled, or left
@@ -199,7 +195,8 @@ async def import_store_product(
                 ctx.company_id, platform=connector.name, sku=sku, record=record, **options, **fields,
             )
     except Exception as exc:
-        hold_unwritten(exc, connector, key=key, label=label or f"SKU {sku}", pending=pending, errors=errors)
+        hold_unwritten(exc, connector, key=key, label=label or f"SKU {sku}", pending=pending, errors=errors,
+                       failed=failed)
         return None
     result.record(outcome)
     if outcome == "unreviewed":
@@ -244,13 +241,25 @@ async def hold_unknown_stock(company_id: str, attention: list[dict] | None, pend
             del pending[key]
 
 
-def carried_attention(attention: list[dict] | None, pending: dict, processed: set[str]) -> list[dict]:
-    """This run's entries, then the previous run's for records this run did not read; one that
-    did not come in (to_retry) or has no quantity (hold_unknown_stock) is this run's to list."""
-    return list(pending.values()) + [
-        entry for entry in (attention or [])
-        if entry.get("id") and str(entry["id"]) not in processed and entry.get("kind") not in (UNWRITTEN, STOCK_UNKNOWN)
-    ]
+def carried_attention(attention: list[dict] | None, pending: dict, processed: set[str], failed: set[str]) -> list[dict]:
+    """This run's entries, then the previous run's for records this run did not read, or whose
+    write or product ``failed`` for no reason of their own; one that did not come in (to_retry)
+    or has no quantity (hold_unknown_stock) is otherwise this run's to list."""
+    def carried(entry: dict) -> bool:
+        key, kind = str(entry.get("id") or ""), entry.get("kind")
+        if not key or kind == STOCK_UNKNOWN:
+            return False
+        if kind == UNWRITTEN:
+            return key not in pending and not failed.isdisjoint((key, key.partition(":")[0]))
+        return key not in processed or key in failed and key not in pending
+
+    return list(pending.values()) + [entry for entry in attention or [] if carried(entry)]
+
+
+def not_brought_in(pending: dict, failed: set[str]) -> set[str]:
+    """The records this run met without bringing in their present state: what waited on one
+    still waits, and nothing is recorded from what it said before."""
+    return failed | {key for key, entry in pending.items() if entry.get("kind") == UNWRITTEN}
 
 
 def hold_issued_change(pending: dict, attention: list[dict] | None, record_id: str, label: str, change) -> None:
@@ -268,24 +277,28 @@ def hold_issued_change(pending: dict, attention: list[dict] | None, record_id: s
 
 
 async def issued_change_attention(company_id: str, connector, attention: list[dict] | None, pending: dict,
-                                  processed: set[str]) -> list[dict]:
+                                  processed: set[str], failed: set[str]) -> list[dict]:
     """The entries of issued invoices their platform changed (``hold_issued_change``): this
-    run's, then the previous run's for orders this run did not read. A payment that waited is
-    recorded here once it can be, so it never depends on the platform sending the order again."""
+    run's, then the previous run's for orders this run did not bring in. A payment that waited is
+    recorded here once it can be, so it never depends on the platform sending the order again;
+    while the order's present state did not come in (``not_brought_in``) it waits with it. That
+    entry is last, so an order's id finds the one a person decides on."""
     from celerp.connectors.base import GovernedChange
     from celerp_docs import doc_service as docs_svc
 
+    waits = not_brought_in(pending, failed)
     for entry in attention or []:
         record_id = str(entry.get("id"))
-        if not entry.get("payment") or record_id in processed:
+        if not entry.get("payment") or record_id in processed | waits:
             continue
         processed.add(record_id)
         try:
             await docs_svc.record_waiting_payment(company_id, connector.display_name, entry)
         except GovernedChange as change:
             hold_issued_change(pending, attention, record_id, entry.get("label") or record_id, change)
-    return carried_attention(
-        [e for e in attention or [] if e.get("signature") or e.get("payment")], pending, processed)
+    listed = [e for e in attention or [] if e.get("signature") or e.get("payment") or e.get("kind") == UNWRITTEN]
+    return sorted(carried_attention(listed, pending, processed - waits, failed),
+                  key=lambda entry: entry.get("kind") == UNWRITTEN)
 
 
 def _operation(first_sync) -> str | None:

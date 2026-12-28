@@ -265,6 +265,7 @@ class ShopifyConnector(ConnectorBase):
         """
         result = SyncResult(entity=SyncEntity.PRODUCTS)
         errors: list[str] = []
+        failed: set[str] = set()
         pending: dict[str, dict] = {}
         processed: set[str] = set()
         if first_sync is not None:
@@ -283,7 +284,7 @@ class ShopifyConnector(ConnectorBase):
             tracked = remote.extra["inventory_management"] == "shopify"
             entity_id = await _upsert.import_store_product(
                 ctx, self, key=remote.key, label=remote.name, result=result, pending=pending,
-                first_sync=first_sync, errors=errors,
+                first_sync=first_sync, errors=errors, failed=failed,
                 product_id=remote.product_id,
                 variation_id=remote.variation_id,
                 sku=remote.sku,
@@ -304,8 +305,7 @@ class ShopifyConnector(ConnectorBase):
 
         result.errors = errors or None
         await _upsert.hold_unknown_stock(ctx.company_id, attention, pending)
-        result.attention = _upsert.carried_attention(
-            attention, pending, processed) + _upsert.still_unwritten(attention, pending, errors)
+        result.attention = _upsert.carried_attention(attention, pending, processed, failed)
         log.info(
             "shopify.sync_products company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),
@@ -390,6 +390,7 @@ class ShopifyConnector(ConnectorBase):
         """
         result = SyncResult(entity=SyncEntity.ORDERS)
         errors: list[str] = []
+        failed: set[str] = set()
 
         try:
             held, since = _upsert.to_retry(attention, since)
@@ -429,19 +430,21 @@ class ShopifyConnector(ConnectorBase):
                 # Kept as a draft: listed below with the refusal, and issued by a later run.
                 refused[record_id] = exc.detail
             except Exception as exc:
-                _upsert.hold_unwritten(exc, self, key=record_id, label=f"Order {label}", pending=pending, errors=errors)
+                _upsert.hold_unwritten(exc, self, key=record_id, label=f"Order {label}", pending=pending, errors=errors, failed=failed)
                 continue
             await draw(record_id, label)
+        waits = _upsert.not_brought_in(pending, failed)
         for entry in attention or []:
-            if entry.get("stock_draw") and str(entry.get("id")) not in processed:
+            if entry.get("stock_draw") and str(entry.get("id")) in waits:
+                stock[str(entry["id"])] = entry
+            elif entry.get("stock_draw") and str(entry.get("id")) not in processed:
                 await draw(str(entry["id"]), str(entry.get("label") or entry["id"]))
 
         result.errors = errors or None
         result.attention = await _upsert.invoices_awaiting_issue(
             ctx.company_id, self.name, refused
         ) + await _upsert.issued_change_attention(
-            ctx.company_id, self, attention, pending, processed) + list(stock.values()) + _upsert.still_unwritten(
-            attention, pending, errors)
+            ctx.company_id, self, attention, pending, processed, failed) + list(stock.values())
         log.info(
             "shopify.sync_orders company=%s created=%d skipped=%d",
             ctx.company_id, result.created, result.skipped,
@@ -456,6 +459,7 @@ class ShopifyConnector(ConnectorBase):
         """Pull Shopify customers -> Celerp CRM contacts."""
         result = SyncResult(entity=SyncEntity.CONTACTS)
         errors: list[str] = []
+        failed: set[str] = set()
 
         try:
             held, since = _upsert.to_retry(attention, since)
@@ -472,10 +476,10 @@ class ShopifyConnector(ConnectorBase):
                     ctx.company_id, customer, store=ctx.store_handle)))
             except Exception as exc:
                 _upsert.hold_unwritten(exc, self, key=str(customer["id"]), label=f"Customer {customer['id']}",
-                                       pending=pending, errors=errors)
+                                       pending=pending, errors=errors, failed=failed)
 
         result.errors = errors or None
-        result.attention = [*pending.values(), *_upsert.still_unwritten(attention, pending, errors)]
+        result.attention = _upsert.carried_attention(attention, pending, set(), failed)
         return result
 
     # -- Outbound: Inventory push ----------------------------------------------

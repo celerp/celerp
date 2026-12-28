@@ -554,18 +554,56 @@ async def _begin_run(company_id: str, connector: str, entity: str, direction_str
         return run.id
 
 
-async def _finish_run(run_id, company_id, connector, entity, result, started_at, finished_at, status):
-    """Update the in-progress row with the final outcome."""
+# What a person decides on an entry (the connector routes write them).
+_DECISION = ("reconciled", "import_next", "marked")
+
+
+def _decisions(entries: list[dict]) -> dict[tuple[str, str], dict]:
+    """What a person decided on each entry, by the record's id and the state they reviewed."""
+    return {(str(entry.get("id")), entry["signature"]): {key: entry[key] for key in _DECISION if key in entry}
+            for entry in entries if entry.get("signature")}
+
+
+async def _with_latest_decisions(session, company_id, connector, entity, entries: list[dict],
+                                 decided: dict[tuple[str, str], dict]) -> list[dict]:
+    """``entries``, a finished sync's list, with what a person decided since the sync read the
+    list (``decided``, its _decisions then). A decision holds for the state they reviewed; an
+    entry whose state could not be read is listed as the person left it."""
+    from celerp.connectors.upsert import UNWRITTEN
+
+    run = await _attention_run(session, company_id, connector, entity, for_update=True)
+    current = run.attention if run is not None else []
+    latest = {key: decision for key, decision in _decisions(current).items() if decided.get(key) != decision}
+    left = {str(entry["id"]): entry for entry in current if (str(entry.get("id")), entry.get("signature")) in latest}
+    signed = {str(entry.get("id")) for entry in entries if entry.get("signature")}
+    merged = []
+    for entry in entries:
+        record_id = str(entry.get("id"))
+        decision = latest.get((record_id, entry.get("signature")))
+        if decision is not None:
+            entry = {**{key: value for key, value in entry.items() if key not in _DECISION}, **decision}
+        elif entry.get("kind") == UNWRITTEN and record_id in left and record_id not in signed:
+            entry = left[record_id]
+        merged.append(entry)
+    return merged
+
+
+async def _finish_run(run_id, company_id, connector, entity, result, started_at, finished_at, status, decided=None):
+    """Update the in-progress row with the final outcome. ``decided`` is what a person had
+    decided on the list the sync started from (_with_latest_decisions)."""
     import sqlalchemy as sa
 
     from celerp.db import get_session_ctx
 
     direction_str = result.direction.value if hasattr(result.direction, "value") else str(result.direction)
     errors_json = dump_json(result.errors) if result.errors else None
-    attention_json = dump_json(result.attention) if result.attention is not None else None
     try:
         async with get_session_ctx() as session:
             await lock_company(session, uuid.UUID(str(company_id)))
+            if result.attention:
+                result.attention = await _with_latest_decisions(
+                    session, company_id, connector, entity, result.attention, decided or {})
+            attention_json = dump_json(result.attention) if result.attention is not None else None
             await session.execute(
                 sa.update(SyncRun).where(SyncRun.id == run_id).values(
                     direction=direction_str, finished_at=finished_at,
@@ -647,6 +685,7 @@ async def run_sync(
     async with _sync_execution(connector, company_id, purpose, [_resource_of(entity)], [entity]) as ex:
         started_at = datetime.now(timezone.utc)
         run_id = await _begin_run(company_id, connector.name, entity, effective_direction.value, started_at)
+        decided: dict = {}
         try:
             async with get_session_ctx() as session:
                 config = await session.scalar(sa.select(ConnectorConfig).where(
@@ -675,6 +714,7 @@ async def run_sync(
                     options: dict = {}
                     if "attention" in accepts:
                         options["attention"] = await attention_entries(company_id, connector.name, entity)
+                        decided = _decisions(options["attention"])
                     if reconcile and "reconcile" in accepts:
                         options["reconcile"] = True
                     if "orders_from" in accepts:
@@ -720,6 +760,7 @@ async def run_sync(
             started_at,
             finished_at,
             status,
+            decided,
         )
 
         log.info(

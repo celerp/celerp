@@ -291,6 +291,44 @@ async def test_update_attention_entry_edits_the_current_list(_db_engine):
     assert await attention_entries(cid, stub.name, "orders") == [entry, waiting[1]]
 
 
+@pytest.mark.parametrize("before,signature,after", [
+    ({}, "s1", {"reconciled": True}),
+    ({"reconciled": True}, None, {"reconciled": False}),
+    ({"reconciled": False, "import_next": "s1"}, "s1", {"reconciled": True}),
+], ids=["marked", "mark-undone", "import-as-replaced"])
+@pytest.mark.parametrize("state", ["same", "unwritten", "changed", "came-in"])
+async def test_a_decision_made_while_a_sync_runs_is_kept(_db_engine, before, signature, after, state):
+    """The sync works from the list as it was when it started; what a person decides meanwhile
+    is on the list it leaves, unless the order changed or came in."""
+    from celerp.connectors.sync_runner import attention_entries
+    from celerp_connectors.routes import _mark_attention_entry
+
+    cid = _cid()
+    order = {"id": "7", "label": "Order 7", "reason": "refunded", "signature": "s1", **before}
+    other = {"id": "8", "label": "Order 8", "reason": "refunded", "signature": "s8", "reconciled": True}
+    left = {"same": {**order, "reason": "still refunded"},
+            "unwritten": {"id": "7", "label": "Order 7", "kind": "unwritten", "reason": "cannot be read"},
+            "changed": {"id": "7", "label": "Order 7", "reason": "refunded again", "signature": "s2"}}.get(state)
+
+    class _Decided(_AttentionStub):
+        async def sync_orders(self, ctx, since=None, attention=None):
+            if attention:
+                async with get_session_ctx() as s:
+                    await _mark_attention_entry(s, cid, self.name, "orders", "7", signature,
+                                                unsigned="", changed="", missing="")
+                    await s.commit()
+            return await super().sync_orders(ctx, since, attention)
+
+    stub = _Decided([[order, other], [entry for entry in (left, other) if entry]])
+    await _run(stub, cid)
+    assert (await _run(stub, cid)).ok
+
+    kept = {"same": {**order, "reason": "still refunded"}, "unwritten": order}.get(state)
+    if kept:
+        kept = {**{k: v for k, v in kept.items() if k != "import_next"}, **after}
+    assert await attention_entries(cid, stub.name, "orders") == [e for e in (kept or left, other) if e]
+
+
 async def test_remove_attention_entry_takes_one_entry_off_the_current_list(_db_engine):
     """One entry leaves the current list in the caller's transaction and the rest
     stays as it was, Thai text included; an unknown id changes nothing."""

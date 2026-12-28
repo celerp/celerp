@@ -252,6 +252,7 @@ class QuickBooksConnector(ConnectorBase):
         """
         result = SyncResult(entity=SyncEntity.PRODUCTS)
         errors: list[str] = []
+        failed: set[str] = set()
         pending: dict[str, dict] = {}
         processed: set[str] = set()
         unread: list[_upsert.UnreadRecord] = []
@@ -297,12 +298,11 @@ class QuickBooksConnector(ConnectorBase):
                 )
                 result.record(await _upsert.upsert_item(ctx.company_id, item, first_sync))
             except Exception as exc:
-                _upsert.hold_unwritten(exc, self, key=item_id, label=label, pending=pending, errors=errors)
+                _upsert.hold_unwritten(exc, self, key=item_id, label=label, pending=pending, errors=errors, failed=failed)
 
         _upsert.hold_unread(pending, unread)
         result.errors = errors or None
-        result.attention = _upsert.carried_attention(
-            attention, pending, processed) + _upsert.still_unwritten(attention, pending, errors)
+        result.attention = _upsert.carried_attention(attention, pending, processed, failed)
         log.info(
             "quickbooks.sync_products company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),
@@ -358,6 +358,7 @@ class QuickBooksConnector(ConnectorBase):
         """
         result = SyncResult(entity=SyncEntity.ORDERS)
         errors: list[str] = []
+        failed: set[str] = set()
         pending: dict[str, dict] = {}
         processed: set[str] = set()
         unread: list[_upsert.UnreadRecord] = []
@@ -379,15 +380,14 @@ class QuickBooksConnector(ConnectorBase):
             except GovernedChange as change:
                 _upsert.hold_issued_change(pending, attention, invoice_id, str(inv.get("DocNumber") or invoice_id), change)
             except Exception as exc:
-                _upsert.hold_unwritten(exc, self, key=invoice_id, label=label, pending=pending, errors=errors)
+                _upsert.hold_unwritten(exc, self, key=invoice_id, label=label, pending=pending, errors=errors, failed=failed)
 
         _upsert.hold_unread(pending, unread)
         result.errors = errors or None
         result.attention = await _upsert.invoices_awaiting_issue(
             ctx.company_id, self.name
         ) + await _upsert.issued_change_attention(
-            ctx.company_id, self, attention, pending, processed
-        ) + _upsert.still_unwritten(attention, pending, errors)
+            ctx.company_id, self, attention, pending, processed, failed)
         log.info(
             "quickbooks.sync_orders company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),
@@ -402,6 +402,7 @@ class QuickBooksConnector(ConnectorBase):
         """Pull QuickBooks Customers -> Celerp CRM contacts."""
         result = SyncResult(entity=SyncEntity.CONTACTS)
         errors: list[str] = []
+        failed: set[str] = set()
         pending: dict[str, dict] = {}
         unread: list[_upsert.UnreadRecord] = []
 
@@ -420,11 +421,11 @@ class QuickBooksConnector(ConnectorBase):
                 result.record(await _upsert.unless_deleted(
                     _upsert.upsert_contact_from_quickbooks(ctx.company_id, customer)))
             except Exception as exc:
-                _upsert.hold_unwritten(exc, self, key=contact_id, label=label, pending=pending, errors=errors)
+                _upsert.hold_unwritten(exc, self, key=contact_id, label=label, pending=pending, errors=errors, failed=failed)
 
         _upsert.hold_unread(pending, unread)
         result.errors = errors or None
-        result.attention = [*pending.values(), *_upsert.still_unwritten(attention, pending, errors)]
+        result.attention = _upsert.carried_attention(attention, pending, set(), failed)
         return result
 
     # -- Outbound: Invoices push -----------------------------------------------

@@ -331,6 +331,7 @@ class WooCommerceConnector(ConnectorBase):
         import batch created items join; what it did is recorded on it."""
         result = SyncResult(entity=SyncEntity.PRODUCTS)
         errors: list[str] = []
+        failed: set[str] = set()
         pending: dict[str, dict] = {}
         processed: set[str] = set()
         if reconcile or first_sync is not None:
@@ -344,11 +345,12 @@ class WooCommerceConnector(ConnectorBase):
             params["dates_are_gmt"] = "true"
 
         try:
-            products, failed, incomplete, unread = await self._store_products(ctx, params, held)
+            products, unanswered, incomplete, unread = await self._store_products(ctx, params, held)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
             return result
-        errors += [reason_line(record.reason, record.label) for record in failed]
+        errors += [reason_line(record.reason, record.label) for record in unanswered]
+        failed.update(record.key for record in unanswered)
         _upsert.hold_unread(pending, unread)
 
         for remote in products:
@@ -358,7 +360,7 @@ class WooCommerceConnector(ConnectorBase):
             non_stock_virtual = remote.extra["virtual"] and manage_stock is False
             entity_id = await _upsert.import_store_product(
                 ctx, self, key=remote.key, label=remote.name, result=result, pending=pending,
-                first_sync=first_sync, errors=errors,
+                first_sync=first_sync, errors=errors, failed=failed,
                 product_id=remote.product_id,
                 variation_id=remote.variation_id,
                 sku=remote.sku,
@@ -390,8 +392,7 @@ class WooCommerceConnector(ConnectorBase):
 
         result.errors = errors or None
         await _upsert.hold_unknown_stock(ctx.company_id, attention, pending)
-        result.attention = _upsert.carried_attention(
-            attention, pending, processed) + _upsert.still_unwritten(attention, pending, errors)
+        result.attention = _upsert.carried_attention(attention, pending, processed, failed)
         return result
 
     async def _store_products(
@@ -824,6 +825,7 @@ class WooCommerceConnector(ConnectorBase):
         pending: dict[str, dict] = {}
         processed: set[str] = set()
         errors: list[str] = []
+        failed: set[str] = set()
 
         async def _import(order: dict) -> None:
             order_id = str(order.get("id"))
@@ -845,10 +847,10 @@ class WooCommerceConnector(ConnectorBase):
                 label = f"Order {order.get('number') or order_id}"
                 if not getattr(exc, "signature", None):
                     pending.pop(order_id, None)
-                    _upsert.hold_unwritten(exc, self, key=order_id, label=label, pending=pending, errors=errors)
+                    _upsert.hold_unwritten(exc, self, key=order_id, label=label, pending=pending, errors=errors, failed=failed)
                     # Listed as it was: the order was not reached, or cannot be compared with
                     # the state a person decided on.
-                    if entry and (order_id not in pending
+                    if entry and (order_id in failed
                                   or signature is None and (chosen or entry.get("reconciled"))):
                         pending[order_id] = entry
                     return
@@ -934,7 +936,8 @@ class WooCommerceConnector(ConnectorBase):
             orders = await self._paginate(ctx, "/orders", params=params or None)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [*errors, stored_line(exc, self.name, "WooCommerce API error")]
-            result.attention = [*pending.values(), *_upsert.still_unwritten(attention, pending, result.errors)]
+            result.attention = [*pending.values(), *(
+                entry for order_id, entry in carried.items() if order_id not in pending and order_id not in processed)]
             return result
 
         for order in _readable(orders):
