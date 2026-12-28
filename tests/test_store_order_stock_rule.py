@@ -5,7 +5,8 @@ an order draws once, unless the count the item started from already left its goo
 
 The store's figure leaves out every order the store had taken when it was read. Celerp's own count
 is what lay on the shelf when the item was linked: goods shipped by then are not in it, goods still
-to ship are. ``_wanted`` states that rule by itself; each case below is compared with it."""
+to ship are, and a line shipped only in part is drawn whole. ``_wanted`` states that rule by itself;
+each case below is compared with it."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -45,7 +46,7 @@ def _wanted(count: str, taken: str, state: str, reading: str) -> int:
         draws = QTY  # read open, so drawn whole: a later reading never undoes that
     else:
         left, at = SHIPPED.get(state, (0, 0))
-        draws = QTY - (left if at <= 0 else 0)
+        draws = 0 if left == QTY and at <= 0 else QTY  # a line shipped in part is drawn whole
     return 0 if state in RESTOCKED else draws
 
 
@@ -158,32 +159,6 @@ async def test_shopify_orders_draw_by_the_rule(db, count, taken, state, reading)
         await read("open")
     start = OWN if count in OWN_COUNTS else STORES
     assert await shopify_sellable(db, cid, root) == start - _wanted(count, taken, state, reading)
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("connector_modules_running")
-async def test_a_partly_shipped_line_keeps_its_amounts_and_counts_as_one_line(db):  # noqa: F811
-    """The part that had left before the link is a line of its own: the invoice adds up to the
-    same amount, and the order does not read as changed."""
-    from celerp.models.projections import Projection
-    from celerp_docs.doc_service import _as_ordered
-
-    async def lines() -> dict:
-        db.expire_all()
-        return (await db.get(Projection, {"company_id": cid, "entity_id": "doc:shopify:order:6001"})).state
-
-    cid = await seed_company(db, "ShopSplit")
-    order = _shopify_order("before", "part_before")
-    await u.upsert_order_from_shopify(str(cid), order)
-    whole = await lines()
-    await _shopify_link(db, cid, "own_match")
-    for _ in range(2):
-        await u.upsert_order_from_shopify(str(cid), order)
-        assert await u.draw_shopify_order_stock(str(cid), "6001") == []
-        split = await lines()
-        assert [(li["quantity"], li["line_total"], bool(li.get("item_id"))) for li in split["line_items"]] == [
-            (PART, 10.0, False), (QTY - PART, 20.0, True)]
-        assert split["total"] == whole["total"] and _as_ordered(split) == _as_ordered(whole)
 
 
 # -- WooCommerce ---------------------------------------------------------------
