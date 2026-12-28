@@ -118,8 +118,12 @@ def setup_routes(app):
             notice = flash(t("auth.recovery_failed_signin"))
         elif deactivated:
             notice = flash(t("auth.company_deactivated"))
+        elif reason == "evicted" and not by_ip:
+            # Ended without another sign-in taking its place: a sign-out in another tab, a
+            # changed password or role.
+            notice = flash(t("error.session_expired"), kind="warning")
         elif reason == "evicted":
-            ip_note = t("auth.evicted_from_ip", ip=by_ip) if by_ip else ""
+            ip_note = t("auth.evicted_from_ip", ip=by_ip)
             pre, _, post = t("auth.evicted_message", ip_note=ip_note, relay_link="{relay_link}").partition("{relay_link}")
             relay = A(t("auth.evicted_relay_link"), href="https://celerp.com/pricing", target="_blank", rel="noopener noreferrer")
             notice = flash((pre, relay, post), kind="warning")

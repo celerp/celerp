@@ -36,15 +36,28 @@ _CSS_VER = _css_version()
 # Idle auto-logout: after N minutes with no user interaction, send the browser to /logout. The
 # effective minutes are decided per render by effective_idle_logout_minutes() so the timer is on only
 # when the installation is exposed as a server (no token-TTL surgery); an active user's interactions
-# keep resetting it, and 0 minutes renders a no-op. _idle_logout_script() gives the script the
+# in any tab of the browser keep it running, as the sign-out ends the session of them all, and 0
+# minutes renders a no-op. _idle_logout_script() gives the script the
 # timeout in milliseconds as its data-cfg value.
 _IDLE_LOGOUT_JS = """
 (function(){
   var IDLE_MS = JSON.parse(document.currentScript.dataset.cfg);
   if (IDLE_MS <= 0) return;
-  var t;
+  var KEY = 'celerp:last-activity', last = 0, shared = 0;
   function out(){ celerpGo('/logout?reason=idle&next=' + encodeURIComponent(location.pathname + location.search)); }
-  function reset(){ clearTimeout(t); t = setTimeout(out, IDLE_MS); }
+  function reset(){
+    last = Date.now();
+    if (Math.abs(last - shared) < 1000) return;
+    shared = last;
+    try { localStorage.setItem(KEY, String(last)); } catch(_) {}
+  }
+  function check(){
+    var now = Date.now(), other = 0;
+    try { other = Number(localStorage.getItem(KEY)) || 0; } catch(_) {}
+    // A time ahead of the clock (the clock was set back) is no activity.
+    var left = Math.max(last > now ? 0 : last, other > now ? 0 : other) + IDLE_MS - now;
+    if (left > 0) setTimeout(check, left); else out();
+  }
   // capture:true so scroll counts as activity: scroll events do not bubble, so a
   // document listener only sees them in the capture phase. Without it, scrolling an
   // inner overflow container (e.g. the reconciliation line panels) never resets the
@@ -54,6 +67,7 @@ _IDLE_LOGOUT_JS = """
   });
   document.addEventListener('htmx:afterRequest', reset);
   reset();
+  check();
 })();
 """
 

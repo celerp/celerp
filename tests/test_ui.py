@@ -305,6 +305,16 @@ class TestAuthRouting:
         assert r.status_code == 200
         assert b"inactivity" in r.content.lower()
 
+    @pytest.mark.asyncio
+    async def test_login_names_another_sign_in_only_when_one_ended_the_session(self, ui_client):
+        """A sign-out in another tab or a password change ends the session too, and is no new session."""
+        with patch("ui.routes.auth.bootstrap_status", new=AsyncMock(return_value=True)):
+            ended = await ui_client.get("/login?reason=evicted")
+            taken = await ui_client.get("/login?reason=evicted&by=192.0.2.7")
+        assert "You were signed out. Sign in again." in ended.text
+        assert "a new session was started" not in ended.text
+        assert "a new session was started from (192.0.2.7)" in taken.text
+
     def test_idle_logout_js_wired_through_renderer(self):
         """The idle timer script is a constant that reads its timeout from its data-cfg value,
         which the renderer fills per render in milliseconds; the logout mechanics stay in the
