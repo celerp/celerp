@@ -4465,6 +4465,7 @@
   "company_backup.err_unsupported_module": "El módulo {label} guarda datos que las copias de empresa todavía no pueden incluir. No se creó ninguna copia. Desactive el módulo en la página Módulos o pida una versión actualizada a su desarrollador.",
   "company_backup.err_unsupported": "Esta empresa tiene datos que las copias de empresa todavía no pueden incluir. No se creó ninguna copia. Use Recuperación del sistema en Configuración global, Copia de seguridad en su lugar.",
   "company_backup.err_unsavable": "Esta copia de empresa tiene registros que este Celerp no puede guardar. No se restauró nada. Actualice Celerp e inténtelo de nuevo.",
+  "company_backup.err_disk_full": "El disco donde Celerp guarda sus datos está lleno. No se restauró nada. Libere espacio y vuelva a intentarlo.",
   "company_backup.err_attachment_failed": "Celerp no pudo guardar uno de los archivos adjuntos de esta copia de empresa. No se restauró nada. Compruebe que este equipo tiene espacio libre en disco e inténtelo de nuevo.",
   "company_backup.err_attachment_type": "Esta copia de empresa tiene un archivo adjunto que Celerp no puede guardar: {name}. No se restauró nada. Si necesita restaurar este archivo, pregunte en GitHub Issues o Discussions.",
   "company_backup.err_mismatch": "La empresa restaurada no coincidía con la copia de empresa. No se restauró nada. Inténtelo de nuevo; si sigue pasando, pregunte en GitHub Issues o Discussions.",

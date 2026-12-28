@@ -63,6 +63,8 @@ def _error(request: Request, exc: cb.BackupError, stage: Path | None = None, **e
     fields: dict = dict(extra)
     if exc.code is not None:
         fields["code"] = exc.code
+    if exc.upload_token is not None:
+        fields["upload_token"] = exc.upload_token
     if isinstance(exc, cb.StalePreview):
         fields["plan"] = exc.plan.public()
     if isinstance(exc, cb.ModulesRequired):
@@ -256,8 +258,14 @@ async def _stage_read(file, owner: str, session: AsyncSession, mode: str, user_i
             except (TypeError, ValueError, HandoffDownloadError):
                 raise cb.BackupError(422, t("company_backup.err_handoff_mismatch")) from None
         return preview
-    except BaseException:
-        files.discard_stage(stage)
+    except BaseException as exc:
+        # A temporary problem keeps the upload for its next preview; one not yet matched to
+        # its handoff, or whose login has no session to ask with, is sent again.
+        if (getattr(exc, "code", None) == cb.TRY_AGAIN and mode != _START_COMPANY
+                and not (handoff_copy_id or handoff_proof)):
+            exc.upload_token = token
+        else:
+            files.discard_stage(stage)
         raise
 
 

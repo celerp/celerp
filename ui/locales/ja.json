@@ -4465,6 +4465,7 @@
   "company_backup.err_unsupported_module": "{label} モジュールは、会社コピーにまだ含められないデータを保存しています。コピーは作成されていません。 モジュールページでこのモジュールをオフにするか、開発者に更新版を依頼してください。",
   "company_backup.err_unsupported": "この会社には、会社コピーにまだ含められないデータがあります。コピーは作成されていません。 代わりにグローバル設定 の「バックアップ」にあるシステム復旧を使ってください。",
   "company_backup.err_unsavable": "この会社コピーには、この Celerp では保存できないレコードがあります。何も復元されていません。 Celerp を更新してから、もう一度お試しください。",
+  "company_backup.err_disk_full": "Celerp のデータを保存しているディスクがいっぱいです。何も復元されていません。空き容量を増やしてから、もう一度お試しください。",
   "company_backup.err_attachment_failed": "Celerp はこの会社コピーの添付ファイルの 1 つを保存できませんでした。何も復元されていません。 このコンピューターのディスクに空き容量があるか確認して、もう一度お試しください。",
   "company_backup.err_attachment_type": "この会社コピーには、Celerp が保存できない添付ファイルがあります: {name}。何も復元されていません。 このファイルの復元が必要な場合は、GitHub Issues または Discussions で質問してください。",
   "company_backup.err_mismatch": "復元した会社が会社コピーと一致しませんでした。何も復元されていません。 もう一度お試しください。繰り返し起こる場合は GitHub Issues または Discussions で質問してください。",

@@ -4465,6 +4465,7 @@
   "company_backup.err_unsupported_module": "Mô-đun {label} lưu dữ liệu mà bản sao công ty chưa thể chứa. Không có bản sao nào được tạo. Hãy tắt mô-đun trên trang Mô-đun, hoặc yêu cầu nhà phát triển cung cấp phiên bản cập nhật.",
   "company_backup.err_unsupported": "Công ty này có dữ liệu mà bản sao công ty chưa thể chứa. Không có bản sao nào được tạo. Hãy dùng Khôi phục hệ thống trong Cấu hình chung, Sao lưu.",
   "company_backup.err_unsavable": "Bản sao công ty này có bản ghi mà Celerp này không lưu được. Không có gì được khôi phục. Hãy cập nhật Celerp rồi thử lại.",
+  "company_backup.err_disk_full": "Ổ đĩa mà Celerp dùng để lưu dữ liệu đã đầy. Chưa có gì được khôi phục. Hãy giải phóng dung lượng rồi thử lại.",
   "company_backup.err_attachment_failed": "Celerp không lưu được một trong các tệp đính kèm từ bản sao công ty này. Không có gì được khôi phục. Hãy kiểm tra máy tính này còn dung lượng đĩa trống, rồi thử lại.",
   "company_backup.err_attachment_type": "Bản sao công ty này có một tệp đính kèm mà Celerp không lưu được: {name}. Không có gì được khôi phục. Nếu bạn cần khôi phục tệp này, hãy hỏi trên GitHub Issues hoặc Discussions.",
   "company_backup.err_mismatch": "Công ty được khôi phục không khớp với bản sao công ty. Không có gì được khôi phục. Hãy thử lại; nếu vẫn xảy ra, hãy hỏi trên GitHub Issues hoặc Discussions.",

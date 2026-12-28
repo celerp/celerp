@@ -4530,6 +4530,7 @@
   "company_backup.err_unsupported_module": "The {label} module stores data that company copies can't hold yet. No copy was made. Turn the module off on the Modules page, or ask its developer for an updated version.",
   "company_backup.err_unsupported": "This company has data that company copies can't hold yet. No copy was made. Use System Recovery in Global Config, Backup instead.",
   "company_backup.err_unsavable": "This company copy has records this version of Celerp can't save. Nothing was restored. Update Celerp, then try again.",
+  "company_backup.err_disk_full": "The disk Celerp keeps its data on is full. Nothing was restored. Free up some space, then try again.",
   "company_backup.err_attachment_failed": "Celerp couldn't save one of the attached files from this company copy. Nothing was restored. Check that this computer has free disk space, then try again.",
   "company_backup.err_attachment_type": "This company copy has an attached file Celerp can't store: {name}. Nothing was restored. If you need this file restored, ask on GitHub Issues or Discussions.",
   "company_backup.err_mismatch": "The restored company didn't match the company copy. Nothing was restored. Try again; if it keeps happening, ask on GitHub Issues or Discussions.",

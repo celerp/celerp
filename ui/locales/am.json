@@ -4465,6 +4465,7 @@
   "company_backup.err_unsupported_module": "የ{label} ሞጁል የኩባንያ ቅጂዎች ገና ሊይዙት የማይችሉትን ውሂብ ያከማቻል። ምንም ቅጂ አልተሠራም። ሞጁሉን በሞጁሎች ገጽ ላይ ያጥፉት፣ ወይም ገንቢውን የተዘመነ ስሪት ይጠይቁ።",
   "company_backup.err_unsupported": "ይህ ኩባንያ የኩባንያ ቅጂዎች ገና ሊይዙት የማይችሉት ውሂብ አለው። ምንም ቅጂ አልተሠራም። በምትኩ በአጠቃላይ ቅንብሮች፣ ምትኬ ውስጥ ያለውን የሥርዓት መልሶ ማግኛ ይጠቀሙ።",
   "company_backup.err_unsavable": "ይህ የኩባንያ ቅጂ ይህ የCelerp ቅጂ ሊያስቀምጣቸው የማይችሉ መዝገቦች አሉት። ምንም አልተመለሰም። Celerpን ያዘምኑ፣ ከዚያ እንደገና ይሞክሩ።",
+  "company_backup.err_disk_full": "Celerp መረጃውን የሚያስቀምጥበት ዲስክ ሞልቷል። ምንም አልተመለሰም። ጥቂት ቦታ ያስለቅቁ፣ ከዚያ እንደገና ይሞክሩ።",
   "company_backup.err_attachment_failed": "Celerp ከዚህ የኩባንያ ቅጂ ውስጥ ካሉት የተያያዙ ፋይሎች አንዱን ማስቀመጥ አልቻለም። ምንም አልተመለሰም። ይህ ኮምፒውተር ነጻ የዲስክ ቦታ እንዳለው ያረጋግጡ፣ ከዚያ እንደገና ይሞክሩ።",
   "company_backup.err_attachment_type": "ይህ የኩባንያ ቅጂ Celerp ሊያስቀምጠው የማይችል የተያያዘ ፋይል አለው፦ {name}። ምንም አልተመለሰም። ይህ ፋይል እንዲመለስ ከፈለጉ በGitHub Issues ወይም Discussions ላይ ይጠይቁ።",
   "company_backup.err_mismatch": "የተመለሰው ኩባንያ ከኩባንያ ቅጂው ጋር አልተዛመደም። ምንም አልተመለሰም። እንደገና ይሞክሩ፤ መከሰቱን ከቀጠለ በGitHub Issues ወይም Discussions ላይ ይጠይቁ።",

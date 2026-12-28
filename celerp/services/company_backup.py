@@ -220,6 +220,8 @@ UNDECLARED = "company_backup.err_undeclared"
 UNSUPPORTED_MODULE = "company_backup.err_unsupported_module"
 UNSUPPORTED = "company_backup.err_unsupported"
 UNSAVABLE = "company_backup.err_unsavable"
+DISK_FULL = "company_backup.err_disk_full"
+_DISK_FULL = "53100"  # the SQLSTATE of a server whose disk is full
 ATTACHMENT_FAILED = "company_backup.err_attachment_failed"
 ATTACHMENT_TYPE = "company_backup.err_attachment_type"
 MISMATCH = "company_backup.err_mismatch"
@@ -255,9 +257,16 @@ _KEY_TYPES = frozenset({"uuid", "text", "varchar"})
 _CHUNK = 1024 * 1024
 
 
+TRY_AGAIN = "try_again"
+
+
 class BackupError(Exception):
     """A refusal, with nothing restored. One with a ``code`` is one the owner can put right
-    and continue with the same upload; any other ends the restore of that upload."""
+    and continue with the same upload (``TRY_AGAIN``: a temporary problem, so the same request
+    works later); any other ends the restore of that upload. ``upload_token`` names an upload
+    kept although its preview could not be made yet."""
+
+    upload_token: str | None = None
 
     def __init__(self, status_code: int, detail: str, code: str | None = None) -> None:
         super().__init__(detail)
@@ -702,7 +711,7 @@ async def _share_schema(session: AsyncSession, *, restoring: bool) -> None:
     meanwhile; refused at once while one runs or waits."""
     if not await celerp.db.share_schema(session):
         raise BackupError(409, t("company_backup.err_updating_restore") if restoring
-                          else t("company_backup.err_updating_copy"))
+                          else t("company_backup.err_updating_copy"), TRY_AGAIN)
 
 
 # Who made each change travels as a label in the event's metadata: the person's name, and
@@ -1462,7 +1471,7 @@ async def _claim(session: AsyncSession, backup_id: str, source: str) -> None:
     same company twice, or one under the same web address the other is creating."""
     for key, refusal_key in ((backup_id, RESTORE_RUNNING), (f"source:{source}", OTHER_RESTORE_RUNNING)):
         if not await session.scalar(_advisory("pg_try_advisory_xact_lock"), {"k": CLAIM + key}):
-            raise BackupError(409, t(refusal_key))
+            raise BackupError(409, t(refusal_key), TRY_AGAIN)
 
 
 async def _is_member(session: AsyncSession, user_id, company_id) -> bool:
@@ -1776,7 +1785,7 @@ async def _verify(session: AsyncSession, checked: _Checked, manifest: dict, comp
             rows += len(batch)
         if rows != meta["rows"] or total % (1 << 256) != checked.digests[name]:
             logger.warning("Company restore refused: %s did not read back as the backup holds it", name)
-            raise BackupError(422, t(MISMATCH))
+            raise BackupError(422, t(MISMATCH), TRY_AGAIN)
 
 
 async def _projection_states(session: AsyncSession, company_id) -> dict[str, tuple[str, object]]:
@@ -2013,7 +2022,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                         url_map[f["url"]] = await attachments.store_company_file(str(new_id), f["name"], content)
                     except Exception:
                         logger.warning("Storing an attachment from a company backup failed", exc_info=True)
-                        raise BackupError(422, t(ATTACHMENT_FAILED)) from None
+                        raise BackupError(422, t(ATTACHMENT_FAILED), TRY_AGAIN) from None
                 id_map = {source: str(new_id), **{old: str(uuid.uuid4()) for old in checked.ids}, **url_map}
                 settings = remap(_kept_settings(m["company"]["settings"]), id_map)
                 settings = set_enabled(settings, needed_modules(backup))  # the checked list, never the copied key
@@ -2048,7 +2057,9 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     for name in checked.order:
                         cleared |= await _insert(session, zf, m, name, id_map,
                                                  checked.plan.schema[name], new_id)
-                except DBAPIError:
+                except DBAPIError as exc:
+                    if getattr(exc.orig, "sqlstate", None) == _DISK_FULL:
+                        raise BackupError(409, t(DISK_FULL), TRY_AGAIN) from None
                     raise BackupError(422, t(UNSAVABLE)) from None
             await _verify(session, checked, m, new_id, {new: old for old, new in id_map.items()}, cleared)
             await _as_replayed(session, new_id)

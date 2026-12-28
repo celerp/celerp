@@ -4465,6 +4465,7 @@
   "company_backup.err_unsupported_module": "Le module {label} stocke des données que les copies d'entreprise ne peuvent pas encore contenir. Aucune copie n'a été faite. Désactivez le module sur la page Modules, ou demandez une version à jour à son développeur.",
   "company_backup.err_unsupported": "Cette entreprise contient des données que les copies d'entreprise ne peuvent pas encore contenir. Aucune copie n'a été faite. Utilisez plutôt Récupération du système dans Configuration globale, Sauvegarde.",
   "company_backup.err_unsavable": "Cette copie d'entreprise contient des enregistrements que ce Celerp ne peut pas enregistrer. Rien n'a été restauré. Mettez Celerp à jour, puis réessayez.",
+  "company_backup.err_disk_full": "Le disque sur lequel Celerp conserve ses données est plein. Rien n'a été restauré. Libérez de l'espace, puis réessayez.",
   "company_backup.err_attachment_failed": "Celerp n'a pas pu enregistrer l'un des fichiers joints de cette copie d'entreprise. Rien n'a été restauré. Vérifiez qu'il reste de l'espace disque sur cet ordinateur, puis réessayez.",
   "company_backup.err_attachment_type": "Cette copie d'entreprise contient un fichier joint que Celerp ne peut pas stocker : {name}. Rien n'a été restauré. Si vous avez besoin de restaurer ce fichier, posez la question sur GitHub Issues ou Discussions.",
   "company_backup.err_mismatch": "L'entreprise restaurée ne correspondait pas à la copie d'entreprise. Rien n'a été restauré. Réessayez ; si cela continue, posez la question sur GitHub Issues ou Discussions.",

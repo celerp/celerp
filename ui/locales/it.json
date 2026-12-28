@@ -4465,6 +4465,7 @@
   "company_backup.err_unsupported_module": "Il modulo {label} memorizza dati che le copie aziendali non possono ancora contenere. Non è stata creata alcuna copia. Disattiva il modulo nella pagina Moduli, oppure chiedi allo sviluppatore una versione aggiornata.",
   "company_backup.err_unsupported": "Questa azienda ha dati che le copie aziendali non possono ancora contenere. Non è stata creata alcuna copia. Usa invece Ripristino del sistema in Configurazione globale, Backup.",
   "company_backup.err_unsavable": "Questa copia aziendale contiene record che questa versione di Celerp non può salvare. Non è stato ripristinato nulla. Aggiorna Celerp, poi riprova.",
+  "company_backup.err_disk_full": "Il disco su cui Celerp conserva i dati è pieno. Non è stato ripristinato nulla. Libera spazio, poi riprova.",
   "company_backup.err_attachment_failed": "Celerp non è riuscito a salvare uno dei file allegati di questa copia aziendale. Non è stato ripristinato nulla. Verifica che questo computer abbia spazio libero su disco, poi riprova.",
   "company_backup.err_attachment_type": "Questa copia aziendale contiene un file allegato che Celerp non può memorizzare: {name}. Non è stato ripristinato nulla. Se ti serve ripristinare questo file, chiedi su GitHub Issues o Discussions.",
   "company_backup.err_mismatch": "L'azienda ripristinata non corrispondeva alla copia aziendale. Non è stato ripristinato nulla. Riprova; se continua, chiedi su GitHub Issues o Discussions.",

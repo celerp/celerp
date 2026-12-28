@@ -4465,6 +4465,7 @@
   "company_backup.err_unsupported_module": "Modul {label} menyimpan data yang belum dapat ditampung salinan perusahaan. Tidak ada salinan yang dibuat. Matikan modul di halaman Modul, atau minta versi terbaru kepada pengembangnya.",
   "company_backup.err_unsupported": "Perusahaan ini memiliki data yang belum dapat ditampung salinan perusahaan. Tidak ada salinan yang dibuat. Gunakan Pemulihan Sistem di Konfigurasi Global, Cadangan sebagai gantinya.",
   "company_backup.err_unsavable": "Salinan perusahaan ini berisi catatan yang tidak dapat disimpan Celerp ini. Tidak ada yang dipulihkan. Perbarui Celerp, lalu coba lagi.",
+  "company_backup.err_disk_full": "Disk tempat Celerp menyimpan datanya penuh. Tidak ada yang dipulihkan. Kosongkan sebagian ruang, lalu coba lagi.",
   "company_backup.err_attachment_failed": "Celerp tidak dapat menyimpan salah satu file lampiran dari salinan perusahaan ini. Tidak ada yang dipulihkan. Pastikan komputer ini memiliki ruang disk kosong, lalu coba lagi.",
   "company_backup.err_attachment_type": "Salinan perusahaan ini berisi file lampiran yang tidak dapat disimpan Celerp: {name}. Tidak ada yang dipulihkan. Jika Anda perlu memulihkan file ini, tanyakan di GitHub Issues atau Discussions.",
   "company_backup.err_mismatch": "Perusahaan yang dipulihkan tidak cocok dengan salinan perusahaannya. Tidak ada yang dipulihkan. Coba lagi; jika terus terjadi, tanyakan di GitHub Issues atau Discussions.",

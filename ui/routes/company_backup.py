@@ -127,6 +127,15 @@ def _status(e: APIError) -> int:
     return e.status if e.status >= 400 else 502
 
 
+def _code(e: APIError) -> str | None:
+    return e.data.get("code") if isinstance(e.data, dict) else None
+
+
+def _temporary(e: APIError) -> bool:
+    """The upload is kept and the same request works later."""
+    return e.status >= 500 or _code(e) == "try_again"
+
+
 def _count(value) -> int:
     """A count carried in a form or query value; 0 when it is not a count."""
     value = str(value or "")
@@ -588,6 +597,9 @@ async def _read(request: Request, mode: WizardMode):
     try:
         summary = await stage(upload.filename, upload.file)
     except APIError as e:
+        if kept := isinstance(e.data, dict) and e.data.get("upload_token"):
+            return _with_cookie(await _restarting_page(request, mode, _message(e), status_code=_status(e)), mode,
+                                request, kept)
         return await _upload_page(request, mode, _file_error(upload.filename, e),
                                   status_code=_status(e))
     return _with_cookie(await _preview_page(request, mode, _preview_of(summary),
@@ -712,6 +724,8 @@ async def _again(request: Request, mode: WizardMode, upload_token: str, *, value
         preview = _preview_of(await api.company_backup_staged(api_token(request, mode), upload_token,
                                                               _mode_key(mode)))
     except APIError as e:
+        if _code(e) == "try_again":
+            return await _restarting_page(request, mode, _message(e), status_code=_status(e))
         return _upload_again(request, mode, error or _message(e))
     page = _html(await _preview_page(request, mode, preview, values=values, error=error, status_code=status_code))
     page.headers["X-Celerp-Staged"] = "1"
@@ -729,7 +743,7 @@ async def _staged_preview(request: Request, mode: WizardMode):
         return _preview_of(await api.company_backup_staged(api_token(request, mode), upload_token,
                                                            _mode_key(mode))), None
     except APIError as e:
-        if e.status >= 500:
+        if _temporary(e):
             return None, await _restarting_page(request, mode, _message(e), status_code=_status(e))
         return None, _upload_again(request, mode, _message(e))
 
@@ -920,13 +934,13 @@ async def _decline(request: Request, mode: WizardMode):
 
 def _unconfirmed(e: APIError) -> bool:
     """The request may not have reached the API, or its answer was lost: the result is unknown."""
-    return e.status in (502, 503, 504) or (isinstance(e.data, dict) and e.data.get("code") == api.NO_RESPONSE)
+    return e.status in (502, 503, 504) or _code(e) == api.NO_RESPONSE
 
 
 async def _resolving_page(request: Request, mode: WizardMode, e: APIError, target: str, form, values: dict):
     """The restore was sent but its result is not known. Nothing is claimed either way;
     sending it again finishes it or opens the company it already made."""
-    lost = isinstance(e.data, dict) and e.data.get("code") == api.NO_RESPONSE
+    lost = _code(e) == api.NO_RESPONSE
     return wizard_page(
         request,
         auth_header(t(_TITLE)),
@@ -946,7 +960,8 @@ async def _resolving_page(request: Request, mode: WizardMode, e: APIError, targe
 
 
 async def _password_again_page(request: Request, mode: WizardMode, e: APIError, target: str, form, values: dict):
-    """The login's email or password was wrong: the upload is kept and asked for again."""
+    """The login's email or password was wrong, or the problem was temporary: the upload is
+    kept and the password asked for again."""
     return wizard_page(
         request,
         auth_header(t(_TITLE)),
@@ -969,15 +984,15 @@ async def _refused(request: Request, mode: WizardMode, upload_token: str, e: API
     again, checked afresh, with the reason; a refused backup or a gone upload starts over."""
     if _unconfirmed(e):
         return await _resolving_page(request, mode, e, target, form, values or {})
-    if isinstance(e.data, dict) and e.data.get("code") == "replaced_unfinished":
+    if _code(e) == "replaced_unfinished":
         # The company was replaced: the session moves to the new one, where sending it again
         # finishes the follow-up.
         resp = await _resolving_page(request, mode, e, target, form, values or {})
         set_session_cookies(resp, e.data["access_token"], e.data["refresh_token"], request)
         return resp
-    if mode is START_COMPANY and e.status == 401:
+    if mode is START_COMPANY and (e.status == 401 or _code(e) == "try_again"):
         return await _password_again_page(request, mode, e, target, form, values or {})
-    stale = isinstance(e.data, dict) and e.data.get("code") == "stale_preview"
+    stale = _code(e) == "stale_preview"
     return await _again(request, mode, upload_token, values=values, error=_message(e),
                         status_code=409 if stale else 200)
 
