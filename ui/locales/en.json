@@ -3294,6 +3294,8 @@
   "settings.confirm_delete_term": "Delete term '{name}'?",
   "settings.confirm_delete_tc": "Delete T&C '{name}'?",
   "settings.confirm_delete_price_list": "Delete price list '{name}'?",
+  "settings.confirm_delete_category": "Delete category '{name}'?",
+  "settings.tab_unavailable": "That tab is unavailable. Showing the default tab.",
   "settings.confirm_delete_location": "Delete location '{name}'? Items must be unassigned first.",
   "import.step_upload": "Upload",
   "import.step_map_columns": "Map Columns",

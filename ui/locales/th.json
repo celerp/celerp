@@ -2972,6 +2972,8 @@
   "settings.confirm_delete_term": "ลบเงื่อนไข '{name}' หรือไม่?",
   "settings.confirm_delete_tc": "ลบข้อกำหนดและเงื่อนไข '{name}' หรือไม่?",
   "settings.confirm_delete_price_list": "ลบรายการราคา '{name}' หรือไม่?",
+  "settings.confirm_delete_category": "ลบหมวดหมู่ “{name}” หรือไม่",
+  "settings.tab_unavailable": "แท็บนี้ไม่พร้อมใช้งาน จึงแสดงแท็บเริ่มต้นแทน",
   "settings.confirm_delete_location": "ลบสถานที่ '{name}' หรือไม่? ต้องยกเลิกการกำหนดสินค้าออกจากสถานที่นี้ก่อน",
   "import.step_upload": "อัปโหลด",
   "import.step_map_columns": "จับคู่คอลัมน์",

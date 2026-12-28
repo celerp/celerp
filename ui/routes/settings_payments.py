@@ -29,6 +29,7 @@ from ui.api_client import APIError, error_message
 from ui.components.cloud_gate import upgrade_banner
 from ui.components.disputes import dispute_notes
 from ui.components.module_off import module_off_page
+from ui.routes.settings_general import _section_breadcrumb
 from ui.components.shell import base_shell, page_header, page_title, flash, error_flash
 from ui.components.table import (
     EMPTY, bank_account_labels, display_cell, editable_cell, fmt_money,
@@ -292,6 +293,7 @@ def _page(relay_ok: bool, enabled: bool, books: dict,
     else:
         body = _connected_panel(books, bank_accounts)
     return Div(
+        _section_breadcrumb("nav.payments"),
         page_header(t("nav.payments")),
         _cloud_tabs("payments", has_team_features=has_team_features, can_claim=can_claim),
         body,

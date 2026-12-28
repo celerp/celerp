@@ -235,7 +235,7 @@ async def test_contact_default_credit_limit_is_sent_as_typed_or_refused_naming_i
     one it would change is refused naming it, and nothing is saved."""
     patch_defaults = AsyncMock(return_value={})
     with patch("ui.api_client.patch_contact_defaults", new=patch_defaults), \
-         patch("ui.api_client.get_price_lists", new=AsyncMock(return_value=[])), \
+         patch("ui.api_client.get_contact_defaults", new=AsyncMock(return_value={})), \
          patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[])):
         kept = await _ui("patch", "/settings/contacts/defaults", data={"default_credit_limit": "1234567.89"})
         refused = await _ui("patch", "/settings/contacts/defaults", data={"default_credit_limit": "99999999999999.99"})

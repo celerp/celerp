@@ -163,7 +163,7 @@ class TestSettingsGeneral:
         ):
             r = await ui_client.get("/settings/general?tab=company")
         assert r.status_code == 200
-        assert b"Settings" in r.content
+        assert b"Global Config" in r.content
 
     @pytest.mark.asyncio
     async def test_settings_general_users_tab(self, ui_client):

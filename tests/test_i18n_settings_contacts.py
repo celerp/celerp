@@ -18,7 +18,7 @@ from fasthtml.common import to_xml
 
 from ui import i18n
 from ui.components.shell import page_title
-from ui.routes.settings_contacts import _contacts_tabs, _tags_tab
+from ui.routes.settings_contacts import _CONTACTS_TABS, _settings_tabs, _tags_tab
 
 # Sentinel catalog: one unmistakable value per newly-minted key this page renders.
 _XX = {
@@ -45,7 +45,7 @@ def _xx_lang():
 
 def test_tab_labels_translate():
     # Render-time label list: the "Defaults" tab resolves through t() at render.
-    html = to_xml(_contacts_tabs("tags"))
+    html = to_xml(_settings_tabs("contacts", _CONTACTS_TABS, "tags"))
     assert "XX_DEFAULTS_TAB" in html
 
 

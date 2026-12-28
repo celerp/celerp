@@ -25,7 +25,8 @@ def test_adding_a_location_twice_says_the_name_is_taken(page, fresh_company):
     page.goto("/settings/inventory?tab=locations")
     page.click(_ADD)
     # The add answers with HX-Redirect to this tab, which reloads it with the new row.
-    page.locator("td", has_text="New Location").first.wait_for(timeout=_WAIT_MS)
+    # The add button under the table carries the same words, so only a table row counts.
+    page.locator("tbody td", has_text="New Location").first.wait_for(timeout=_WAIT_MS)
     page.wait_for_load_state()
     before = _names(fresh_company)
     assert before.count("New Location") == 1

@@ -2973,6 +2973,8 @@
   "settings.confirm_delete_term": "Supprimer la durée « {name} » ?",
   "settings.confirm_delete_tc": "Supprimer les CGV « {name} » ?",
   "settings.confirm_delete_price_list": "Supprimer la liste de prix « {name} » ?",
+  "settings.confirm_delete_category": "Supprimer la catégorie « {name} » ?",
+  "settings.tab_unavailable": "Cet onglet est indisponible. L’onglet par défaut s’affiche.",
   "settings.confirm_delete_location": "Supprimer l’emplacement « {name} » ? Les articles doivent d’abord être désaffectés.",
   "import.step_upload": "Importer",
   "import.step_map_columns": "Associer les colonnes",

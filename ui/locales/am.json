@@ -3205,6 +3205,8 @@
   "settings.confirm_delete_term": "ቃል {name} ይሰረዝ?",
   "settings.confirm_delete_tc": "T&C '{name}' ይሰረዝ?",
   "settings.confirm_delete_price_list": "የዋጋ ዝርዝር '{name}' ይሰረዝ?",
+  "settings.confirm_delete_category": "«{name}» የሚለውን ምድብ ይሰርዙ?",
+  "settings.tab_unavailable": "ያ ትር አይገኝም። ነባሪው ትር ተከፍቷል።",
   "settings.confirm_delete_location": "ቦታ '{name}' ይሰረዝ? ዕቃዎች መጀመሪያ ያልተመደቡ መሆን አለባቸው።",
   "import.step_upload": "ስቀል",
   "import.step_map_columns": "አምዶችን አዛምድ",

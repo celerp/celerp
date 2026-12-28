@@ -2973,6 +2973,8 @@
   "settings.confirm_delete_term": "Begriff „{name}“ löschen?",
   "settings.confirm_delete_tc": "AGB „{name}“ löschen?",
   "settings.confirm_delete_price_list": "Preisliste „{name}“ löschen?",
+  "settings.confirm_delete_category": "Kategorie „{name}“ löschen?",
+  "settings.tab_unavailable": "Dieser Tab ist nicht verfügbar. Der Standardtab wird angezeigt.",
   "settings.confirm_delete_location": "Standort „{name}“ löschen? Elemente müssen zuvor entkoppelt werden.",
   "import.step_upload": "Hochladen",
   "import.step_map_columns": "Spalten zuordnen",

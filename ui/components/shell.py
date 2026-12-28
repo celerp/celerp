@@ -1365,7 +1365,7 @@ function _notifItem(n) {
   var label = window.__shellI18n.markAsRead;
   return celerpNode('div', {'class': cls, 'data-id': n.id}, [
     content,
-    celerpNode('button', {'class': 'notif-item__dismiss', type: 'button', title: label, 'aria-label': label}, ['\u00d7'])]);
+    celerpNode('button', {'class': 'notif-item__dismiss', type: 'button', 'aria-label': label}, ['\u00d7'])]);
 }
 
 // A found app update is worth one bell count so the user notices it on the

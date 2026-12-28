@@ -2972,6 +2972,8 @@
   "settings.confirm_delete_term": "Xóa thuật ngữ '{name}'?",
   "settings.confirm_delete_tc": "Xóa Điều khoản và Điều kiện '{name}'?",
   "settings.confirm_delete_price_list": "Xóa bảng giá '{name}'?",
+  "settings.confirm_delete_category": "Xóa danh mục “{name}”?",
+  "settings.tab_unavailable": "Thẻ này không khả dụng. Đang hiển thị thẻ mặc định.",
   "settings.confirm_delete_location": "Xóa vị trí '{name}'? Phải hủy gán các mặt hàng trước.",
   "import.step_upload": "Tải lên",
   "import.step_map_columns": "Ánh xạ cột",
