@@ -6,7 +6,7 @@
   "routes": ["/manufacturing", "/manufacturing/production"],
   "permission": "manage_manufacturing",
   "order": 3,
-  "checked": "0c831d49cb7160803e3ddcd72db80c0a0e734f57ccef115fe6a5b29e216b54a9",
+  "checked": "5b7a4560cb979c84d4c2457e4513860a68baa91579d16fd322c73b3843e16f2d",
   "steps": [
     {
       "text": "Open the item and choose its {tab} tab. The recipe there lists the components and the quantity of each that one unit takes, so a recipe for pressed rapeseed oil lists the seed.",

@@ -6,7 +6,7 @@
   "routes": ["/manufacturing", "/docs?type=production_order", "/manufacturing/requirements"],
   "permission": "manage_manufacturing",
   "order": 1,
-  "checked": "798be55f4532b00a0fd9c1b6bad285f85548979877e374d4551d625b578cb245",
+  "checked": "676c7d7958f92c6d2600c4548ba59cd2ea5d91f2c730e98b2b1c8b6c23926370",
   "steps": [
     {
       "text": "Open {dp} from the sidebar to see every open order that needs something made.",

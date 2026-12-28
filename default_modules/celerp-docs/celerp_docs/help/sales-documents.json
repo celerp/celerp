@@ -6,7 +6,7 @@
   "routes": ["/docs?type=invoice", "/docs?type=credit_note", "/docs?type=memo"],
   "permission": "view_documents",
   "order": 1,
-  "checked": "fe3001186845fd16512abc88c0261088f603f32b8bf32edf0ca20584714c0fa7",
+  "checked": "3f842e687aea6f9605ac9a4625cd821471386f3cabd9e68c97b22d14ec6f709e",
   "steps": [
     {
       "text": "The sidebar groups sales documents into {inv}, {cn} and {co}. Each opens the same document list filtered to that type.",

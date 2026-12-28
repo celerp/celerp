@@ -13,7 +13,7 @@
   ],
   "permission": "manage_integrations",
   "order": 11,
-  "checked": "ec84821c43df1cbf9f725d8b48393cbdac950cb2d1e966efb8af8094e9a95764",
+  "checked": "f81da518852b26dca27407447141433f7adbba02c302a7743038a1a705ced218",
   "steps": [
     {
       "text": "{title} lets customers pay your invoices online. {how}",

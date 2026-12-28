@@ -6,7 +6,7 @@
   "routes": ["/contacts/vendors", "/contacts/{contact_id}"],
   "permission": "view_contacts",
   "order": 2,
-  "checked": "b1eeb9f3791dd22dfc339f89ba6e739d3c6fd259a09e817e9eadbe77c3223f6f",
+  "checked": "950c512ca0bad9c201285e4e6729e4ca1d1e1aef355023d3b39a8c160e3466de",
   "steps": [
     {
       "text": "Open {vend} from the sidebar to see the vendor list.",
