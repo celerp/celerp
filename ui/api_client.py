@@ -5101,10 +5101,13 @@ async def migration_pack(token: str, run_id: str):
 
 # ── Company backups ──────────────────────────────────────────────────────────
 
-async def company_backup_download(token: str, run_id: str | None = None):
+async def company_backup_download(token: str, run_id: str | None = None, *, without_files: bool = False):
     """GET the session company's backup file, streamed. ``run_id`` names a completed
-    migration run of that company, whose provenance the API adds. Returns (chunk_iterator, headers)."""
-    return await _stream_get(token, "/company-backups/download", params={"run_id": run_id} if run_id else None,
+    migration run of that company, whose provenance the API adds; ``without_files`` leaves
+    out attached files that cannot be read. Returns (chunk_iterator, headers)."""
+    return await _stream_get(token, "/company-backups/download",
+                             params={**({"run_id": run_id} if run_id else {}),
+                                     **({"without_files": "true"} if without_files else {})},
                              timeout_message=timeout_message())
 
 

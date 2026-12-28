@@ -7,6 +7,7 @@ Used by contacts, documents, and any other entity that supports file attachments
 Single source for document tag slugs via _DOCUMENT_TAGS.
 """
 from __future__ import annotations
+from celerp.services.attachments import is_missing_file
 from ui.components.cards import section_header
 
 from ui.components.icons import icon
@@ -531,6 +532,7 @@ def files_section(
                 if (show_preview and f.get("mime", "").startswith("image/")) else "",
                 A(fname, href=safe_url(file_download_url), target="_blank", rel="noopener",
                   cls="file-link file-link--clip", title=fname),
+                Span(t("files.missing"), cls="badge badge--warning") if is_missing_file(f.get("url")) else "",
                 cls="files-name-cell",
             ),
             tag_cell,

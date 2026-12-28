@@ -63,6 +63,10 @@ def _error(request: Request, exc: cb.BackupError, stage: Path | None = None, **e
     fields: dict = dict(extra)
     if exc.code is not None:
         fields["code"] = exc.code
+    if exc.upload_token is not None:
+        fields["upload_token"] = exc.upload_token
+    if isinstance(exc, cb.FilesMissing):
+        fields["missing_files"] = exc.files
     if isinstance(exc, cb.StalePreview):
         fields["plan"] = exc.plan.public()
     if isinstance(exc, cb.ModulesRequired):
@@ -82,10 +86,21 @@ async def _provenance(session: AsyncSession, ctx: AuthContext, run_id: uuid.UUID
     return {"prepared_by": run.prepared_by, "source_system": run.source_system}
 
 
+async def _export(company_id: uuid.UUID, dest: Path, provenance: dict | None, without_files: bool) -> None:
+    """Make the backup; one that leaves files out only when the owner accepted that."""
+    made = await cb.export_company_snapshot(company_id, dest, provenance=provenance)
+    if (missing := made.get("missing_attachments")) and not without_files:
+        dest.unlink(missing_ok=True)
+        raise cb.FilesMissing(missing)
+
+
 @router.get("/download", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": "/company-backup/download"}, summary="Download a backup file of the current company.")
-async def download_backup(request: Request, run_id: uuid.UUID | None = None, ctx: AuthContext = Depends(user_owner),
+async def download_backup(request: Request, run_id: uuid.UUID | None = None, without_files: bool = False,
+                          ctx: AuthContext = Depends(user_owner),
                           session: AsyncSession = Depends(get_session)):
-    """Back up the company the session is on and serve the file, deleted once sent."""
+    """Back up the company the session is on and serve the file, deleted once sent. When
+    attached files cannot be read they are listed first, and ``without_files`` makes the
+    copy without them."""
     provenance = await _provenance(session, ctx, run_id) if run_id is not None else None
     filename = f"{ctx.company.slug}{cb.EXTENSION}"
     # The backup reads through a transaction of its own: end this one first, so the
@@ -93,7 +108,7 @@ async def download_backup(request: Request, run_id: uuid.UUID | None = None, ctx
     await session.rollback()
     dest = files.export_path(ctx.company_id)
     try:
-        await cb.export_company_snapshot(ctx.company_id, dest, provenance=provenance)
+        await _export(ctx.company_id, dest, provenance, without_files)
     except cb.BackupError as exc:
         return _error(request, exc)
     return FileResponse(dest, media_type="application/octet-stream", filename=filename,
@@ -107,6 +122,7 @@ class SendCompanyHandoff(BaseModel):
     recipient: str = Field(min_length=3, max_length=320)
     reply_to: str = Field(min_length=3, max_length=320)
     note: str = Field(default="", max_length=1500)
+    without_files: bool = False
 
 
 @router.post("/send-handoff", openapi_extra=agent_excluded("secret"))
@@ -119,8 +135,7 @@ async def send_handoff(request: Request, payload: SendCompanyHandoff, ctx: AuthC
     await session.rollback()  # snapshot uses its own consistent transaction
     async def export(destination: Path):
         # The copy names its firm, shown as Prepared by before it is opened.
-        await cb.export_company_snapshot(ctx.company_id, destination,
-                                         provenance={"prepared_by": payload.firm_name})
+        await _export(ctx.company_id, destination, {"prepared_by": payload.firm_name}, payload.without_files)
     try:
         sent = await sender.as_http(sender.send_company_backup(
             export=export, company_id=ctx.company_id, operation_id=payload.operation_id,
@@ -256,8 +271,14 @@ async def _stage_read(file, owner: str, session: AsyncSession, mode: str, user_i
             except (TypeError, ValueError, HandoffDownloadError):
                 raise cb.BackupError(422, t("company_backup.err_handoff_mismatch")) from None
         return preview
-    except BaseException:
-        files.discard_stage(stage)
+    except BaseException as exc:
+        # A temporary problem keeps the upload for its next preview; one not yet matched to
+        # its handoff, or whose login has no session to ask with, is sent again.
+        if (getattr(exc, "code", None) == cb.TRY_AGAIN and mode != _START_COMPANY
+                and not (handoff_copy_id or handoff_proof)):
+            exc.upload_token = token
+        else:
+            files.discard_stage(stage)
         raise
 
 

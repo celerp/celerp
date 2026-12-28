@@ -122,20 +122,31 @@ async def test_read_back_refusal_names_no_table(real_engine, real_client, tmp_pa
 
 # ── Records must agree with their history ────────────────────────────────────
 
-async def test_record_disagreeing_with_history_refused(real_engine, real_client, tmp_path, monkeypatch):
-    """A backup whose record no longer agrees with the events that produced it is
-    refused, and nothing is written."""
+async def test_record_disagreeing_with_history_is_restored_as_saved_and_named(
+        real_engine, real_client, tmp_path, monkeypatch):
+    """A record that no longer agrees with the events that produced it comes back as the copy
+    saved it, and the restored company names it so its owner can check it."""
     _r_env(tmp_path, monkeypatch)
     _, cid, tok = await _r_source(real_engine)
     data = await download(real_client, tok)
     edited = _r_with_rows(data, "projections",
                           lambda row: {**row, "state": {**row["state"], "name": "edited total"}})
-    before = await snapshot(real_engine)
-    r = await restore(real_client, tok, edited, mode="new_company")
-    _r_refused(r)
-    assert refusal_text(r.json()["detail"]) == t(_cb().DISAGREE)
-    assert await snapshot(real_engine) == before
-    assert await count(real_engine, "companies") == 1
+    body = _r_created(await restore(real_client, tok, edited, mode="new_company"))
+    new = uuid.UUID(body["company_id"])
+    rows = await _r_rows(real_engine, "projections", new)
+    states = [json.loads(r["state"]) if isinstance(r["state"], str) else r["state"] for r in rows]
+    assert states and all(state["name"] == "edited total" for state in states)
+    restored = (await _settings_of(real_engine, new))["restored_backup"]
+    assert restored["differing_count"] == len(rows) and "edited total" in restored["differing_records"]
+    notices = [n["body"] for n in await _r_rows(real_engine, "notifications", new)]
+    assert any("edited total" in said for said in notices), notices
+
+
+async def test_a_copy_that_agrees_with_its_history_names_no_record(real_engine, real_client, tmp_path, monkeypatch):
+    _r_env(tmp_path, monkeypatch)
+    _, _, tok = await _r_source(real_engine)
+    body = _r_created(await restore(real_client, tok, await download(real_client, tok), mode="new_company"))
+    assert "differing_records" not in (await _settings_of(real_engine, body["company_id"]))["restored_backup"]
 
 
 def _rules_of(data: bytes, rules) -> bytes:
@@ -155,7 +166,7 @@ async def test_a_backup_built_by_older_projection_rules_restores(real_engine, re
     """A backup whose records an older Celerp built by older projection rules (an item
     holding the old weight_g / origin_country preset keys, from before they folded onto
     weight and country of origin) restores, its records rebuilt by the running rules as an
-    upgrade rebuilds them; one built by the running rules is still checked strictly."""
+    upgrade rebuilds them."""
     from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
     from celerp_inventory import projections
 
@@ -169,8 +180,6 @@ async def test_a_backup_built_by_older_projection_rules_restores(real_engine, re
         data = await download(real_client, tok)
     (built,) = await _r_rows(real_engine, "projections", cid)
     assert built["state"]["attributes"]["weight_g"] == "2.5"
-    r = await restore(real_client, tok, data, mode="new_company")
-    _r_refused(r)  # recorded as the running rules, records that disagree with them are refused
     rules = None if older == "unrecorded" else PROJECTION_SEMANTICS - 1
     body = _r_created(await restore(real_client, tok, _rules_of(data, rules), mode="new_company"))
     (restored,) = await _r_rows(real_engine, "projections", uuid.UUID(body["company_id"]))

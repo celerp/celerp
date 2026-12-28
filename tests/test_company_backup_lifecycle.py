@@ -601,10 +601,12 @@ async def test_bad_files_are_told_apart(real_client, real_engine):
 # ── F: modules a backup needs, prepared in the flow ──────────────────────────
 
 def _needs_module(data: bytes, name: str, version: str = "1.0.0") -> bytes:
+    """The copy with the module on and something the module saved in the company's settings."""
     parts = members(data)
     meta = json.loads(parts["manifest.json"])
     meta["modules"]["enabled"] = [*meta["modules"]["enabled"], name]
     meta["modules"].setdefault("versions", {})[name] = version
+    meta["company"]["settings"][name.replace("-", "_")] = {"rate": 5}
     parts["manifest.json"] = json.dumps(meta).encode()
     return rezip(parts)
 

@@ -44,6 +44,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from cryptography.exceptions import InvalidTag
 
+from celerp.services.company_backup_files import TRY_AGAIN
 from celerp.services.company_handoff_links import parse_handoff_link
 from celerp.services.company_handoff_transfer import HandoffDownloadError, download_company_handoff
 from celerp.services.money import money_total
@@ -127,6 +128,15 @@ def _status(e: APIError) -> int:
     return e.status if e.status >= 400 else 502
 
 
+def _code(e: APIError) -> str | None:
+    return e.data.get("code") if isinstance(e.data, dict) else None
+
+
+def _temporary(e: APIError) -> bool:
+    """The upload is kept and the same request works later."""
+    return e.status >= 500 or _code(e) == TRY_AGAIN
+
+
 def _count(value) -> int:
     """A count carried in a form or query value; 0 when it is not a count."""
     value = str(value or "")
@@ -137,6 +147,59 @@ def _count(value) -> int:
 # Download
 # ---------------------------------------------------------------------------
 
+_FILES_SHOWN = 50
+
+
+def _missing_files(e: APIError) -> list[dict]:
+    """The attached files a copy would be made without, when that is what the API asks."""
+    return e.data["missing_files"] if _code(e) == "files_missing" else []
+
+
+def _file_list(files: list[dict], count: int | None = None) -> FT | str:
+    """Attached files left out of a copy, each with the record it belongs to; ``count`` is how
+    many there are when ``files`` holds only the first."""
+    if not files:
+        return ""
+    shown = [Li(f["name"], f" ({f['record']})" if f.get("record") else "") for f in files[:_FILES_SHOWN]]
+    if (more := (count or len(files)) - len(shown)) > 0:
+        shown.append(Li(t("migration.batch_more", n=more)))
+    return Div(P(t("company_backup.files_not_in_copy")), Ul(*shown, cls="list-disc"), cls="flash flash--warning")
+
+
+def _left_off(labels: list[str]) -> FT | str:
+    """The modules a restore leaves off because they cannot run here."""
+    return P(t("company_backup.modules_left_off.body", names=", ".join(labels)),
+             cls="flash flash--warning") if labels else ""
+
+
+def _differing(names: list[str], count: int) -> FT | str:
+    """The restored records that do not match their own history."""
+    return P(t("company_backup.records_differ.body", count=count,
+               names=", ".join(names) + ("..." if count > len(names) else "")),
+             cls="flash flash--warning") if names else ""
+
+
+def _not_restored(restored: dict) -> list:
+    """What the owner should check after a restore: files the copy did not hold, modules left
+    off and records that do not match their history."""
+    files = restored.get("missing_files") or []
+    return [_file_list(files, restored.get("missing_count")),
+            P(t("company_backup.attach_again"), cls="form-hint") if files else "",
+            _left_off(restored.get("modules_left_off") or []),
+            _differing(restored.get("differing_records") or [], restored.get("differing_count") or 0)]
+
+
+def _download_choice(files: list[dict], again: dict) -> list:
+    """The files a download would leave out, then the two ways on."""
+    if not files:
+        return []
+    retry = f"{DOWNLOAD}?{urlencode(again)}" if again else DOWNLOAD
+    return [_file_list(files),
+            Div(A(t("company_backup.download_without_files"), cls="btn btn--primary btn--full",
+                  href=f"{DOWNLOAD}?{urlencode({**again, 'without_files': 'true'})}"),
+                A(t("btn.try_again"), href=retry, cls="btn btn--secondary btn--full"), cls="flex-col gap-sm")]
+
+
 async def _download(request: Request):
     """Serve the backup file. A migration run's company may not be the session's
     company yet, so its backup is made with a token for that company; the session
@@ -145,16 +208,18 @@ async def _download(request: Request):
     if not token:
         return RedirectResponse("/login", status_code=302)
     run_id = request.query_params.get("from_run", "")
+    again = {"from_run": run_id} if run_id else {}
     try:
         if run_id:
             company_id = str((await api.get_migration_run(token, run_id))["company_id"])
             if company_id != get_company_id(request):
                 token = (await api.switch_company(token, company_id))[0]
-        chunks, headers = await api.company_backup_download(token, run_id or None)
+        chunks, headers = await api.company_backup_download(
+            token, run_id or None, without_files=request.query_params.get("without_files") == "true")
     except APIError as e:
         back = f"/migrations/{run_id}/complete" if run_id else BACKUP_TAB
         return wizard_page(request, auth_header(t("company_backup.download")), flash(_message(e)),
-                           back_link(back), status_code=_status(e), title="company_backup.download")
+                           *_download_choice(_missing_files(e), again), back_link(back), status_code=_status(e), title="company_backup.download")
     return ClosingStreamingResponse(chunks, media_type="application/octet-stream",
                                     headers={k.title(): v for k, v in headers.items() if k != "content-type"})
 
@@ -445,6 +510,8 @@ async def _preview_page(request: Request, mode: WizardMode, preview: dict, *, va
         auth_header(preview.get("company_name", ""), t("company_backup.preview_subtitle")),
         flash(error) if error else "",
         wizard_table(Tbody(*[Tr(Td(k), Td(v)) for k, v in rows])),
+        _file_list(preview.get("missing_files") or []),
+        _left_off([m["label"] for m in preview.get("modules_left_off") or []]) if action == _CREATE else "",
         *_plan_lines(mode, preview, replace=bool(replace)),
         *_scope_lines(preview),
         P(t("company_backup.nothing_written"), cls="form-hint"),
@@ -588,6 +655,9 @@ async def _read(request: Request, mode: WizardMode):
     try:
         summary = await stage(upload.filename, upload.file)
     except APIError as e:
+        if kept := isinstance(e.data, dict) and e.data.get("upload_token"):
+            return _with_cookie(await _restarting_page(request, mode, _message(e), status_code=_status(e)), mode,
+                                request, kept)
         return await _upload_page(request, mode, _file_error(upload.filename, e),
                                   status_code=_status(e))
     return _with_cookie(await _preview_page(request, mode, _preview_of(summary),
@@ -712,6 +782,8 @@ async def _again(request: Request, mode: WizardMode, upload_token: str, *, value
         preview = _preview_of(await api.company_backup_staged(api_token(request, mode), upload_token,
                                                               _mode_key(mode)))
     except APIError as e:
+        if _code(e) == TRY_AGAIN:
+            return await _restarting_page(request, mode, _message(e), status_code=_status(e))
         return _upload_again(request, mode, error or _message(e))
     page = _html(await _preview_page(request, mode, preview, values=values, error=error, status_code=status_code))
     page.headers["X-Celerp-Staged"] = "1"
@@ -729,7 +801,7 @@ async def _staged_preview(request: Request, mode: WizardMode):
         return _preview_of(await api.company_backup_staged(api_token(request, mode), upload_token,
                                                            _mode_key(mode))), None
     except APIError as e:
-        if e.status >= 500:
+        if _temporary(e):
             return None, await _restarting_page(request, mode, _message(e), status_code=_status(e))
         return None, _upload_again(request, mode, _message(e))
 
@@ -920,13 +992,13 @@ async def _decline(request: Request, mode: WizardMode):
 
 def _unconfirmed(e: APIError) -> bool:
     """The request may not have reached the API, or its answer was lost: the result is unknown."""
-    return e.status in (502, 503, 504) or (isinstance(e.data, dict) and e.data.get("code") == api.NO_RESPONSE)
+    return e.status in (502, 503, 504) or _code(e) == api.NO_RESPONSE
 
 
 async def _resolving_page(request: Request, mode: WizardMode, e: APIError, target: str, form, values: dict):
     """The restore was sent but its result is not known. Nothing is claimed either way;
     sending it again finishes it or opens the company it already made."""
-    lost = isinstance(e.data, dict) and e.data.get("code") == api.NO_RESPONSE
+    lost = _code(e) == api.NO_RESPONSE
     return wizard_page(
         request,
         auth_header(t(_TITLE)),
@@ -946,7 +1018,8 @@ async def _resolving_page(request: Request, mode: WizardMode, e: APIError, targe
 
 
 async def _password_again_page(request: Request, mode: WizardMode, e: APIError, target: str, form, values: dict):
-    """The login's email or password was wrong: the upload is kept and asked for again."""
+    """The login's email or password was wrong, or the problem was temporary: the upload is
+    kept and the password asked for again."""
     return wizard_page(
         request,
         auth_header(t(_TITLE)),
@@ -969,15 +1042,15 @@ async def _refused(request: Request, mode: WizardMode, upload_token: str, e: API
     again, checked afresh, with the reason; a refused backup or a gone upload starts over."""
     if _unconfirmed(e):
         return await _resolving_page(request, mode, e, target, form, values or {})
-    if isinstance(e.data, dict) and e.data.get("code") == "replaced_unfinished":
+    if _code(e) == "replaced_unfinished":
         # The company was replaced: the session moves to the new one, where sending it again
         # finishes the follow-up.
         resp = await _resolving_page(request, mode, e, target, form, values or {})
         set_session_cookies(resp, e.data["access_token"], e.data["refresh_token"], request)
         return resp
-    if mode is START_COMPANY and e.status == 401:
+    if mode is START_COMPANY and (e.status == 401 or _code(e) == TRY_AGAIN):
         return await _password_again_page(request, mode, e, target, form, values or {})
-    stale = isinstance(e.data, dict) and e.data.get("code") == "stale_preview"
+    stale = _code(e) == "stale_preview"
     return await _again(request, mode, upload_token, values=values, error=_message(e),
                         status_code=409 if stale else 200)
 
@@ -1105,6 +1178,7 @@ async def _done(request: Request, mode: WizardMode):
             request,
             auth_header(t("company_backup.replaced_title"), name),
             P(t(notice, company=name, date=date), cls="flash flash--success"),
+            *_not_restored(restored),
             _undo_replace(name, done["kept"]) if done.get("kept") else "",
             await _key_balances(token, company.get("currency")),
             open_company,
@@ -1130,6 +1204,7 @@ async def _done(request: Request, mode: WizardMode):
             P(t("company_backup.prepared_for_you", firm=firm), cls="flash flash--success") if firm else "",
             P(t("company_backup.restored_notice", date=format_value(restored["created_at"], "date")),
               cls="flash flash--success") if restored.get("created_at") else "",
+            *_not_restored(restored),
             P(t("company_backup.team_given_access", count=done["team"]), cls="flash flash--success")
             if created and done["team"] else "",
             P(t("company_backup.integrations_disconnected"), " ",
@@ -1310,7 +1385,7 @@ def _saved_table(items: list[dict], company: str, *, notice: str | None = None,
             cls="flex-col gap-sm")
     rows = [Tr(
         Td(format_value(item["kept_at"], "date") if item.get("kept_at") else "--", cls="cell--date"),
-        Td(item.get("company_name") or "--"),
+        Td(item.get("company_name") or "--", _file_list(item.get("missing_files") or [])),
         Td(fmt_size(_count(item.get("size"))), cls="cell--number"),
         Td(actions(item)),
     ) for item in sorted(items, key=lambda item: str(item.get("kept_at") or ""), reverse=True)]
@@ -1407,9 +1482,11 @@ async def _put_back(request: Request):
 
 
 async def _send_page(request: Request, *, error: str | None = None, values: dict | None = None,
-                     status_code: int = 200, account: bool = False):
+                     status_code: int = 200, account: bool = False,
+                     missing: list[dict] | None = None):
     """The send form. *account* embeds the free-account sign-in in place of the
-    error; once verified it submits this same form again (same operation)."""
+    error; once verified it submits this same form again (same operation).
+    *missing* lists the files the copy would be sent without, to accept or retry."""
     if (denied := await _gate(request, COPIES)) is not None:
         return denied
     if not values:
@@ -1451,6 +1528,9 @@ async def _send_page(request: Request, *, error: str | None = None, values: dict
                 Textarea(values.get("note", ""), id="note", name="note", maxlength="1500",
                          cls="form-input"), cls="form-group"),
             P(t("company_backup.send_privacy"), cls="form-hint"),
+            *([_file_list(missing),
+               Label(Input(type="checkbox", name="without_files", value="true"),
+                     " ", t("company_backup.send_without_files"), cls="form-label")] if missing else []),
             Button(t("company_backup.send_title"), type="submit", cls="btn btn--primary btn--full"),
             method="post", action=SEND, id="copy-send-form", cls="auth-form",
         ),
@@ -1475,11 +1555,12 @@ async def _send_handoff(request: Request):
     except ValueError:
         return await _send_page(request, error=t("company_backup.send_invalid"))
     try:
-        sent = await api.company_backup_send_handoff(get_token(request), values)
+        sent = await api.company_backup_send_handoff(
+            get_token(request), {**values, "without_files": form.get("without_files") == "true"})
     except APIError as exc:
         # Retain the same operation and secret for ambiguous delivery retries.
         return await _send_page(request, error=_message(exc), values=values, status_code=_status(exc),
-                                account=exc.status == 428)
+                                account=exc.status == 428, missing=_missing_files(exc))
     return await _ready_page(request, values, sent)
 
 

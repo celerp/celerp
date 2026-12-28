@@ -675,31 +675,30 @@ from celerp.modules.loader import with_writable_module_dir as _with_writable_mod
 os.environ["MODULE_DIR"] = _with_writable_module_dir(os.environ.get("MODULE_DIR"))
 _MODULE_DIR = os.environ["MODULE_DIR"]
 
-# Determine enabled modules from env (set by cli.py _config_to_env).
-# Fall back to config.toml when env is absent (e.g. Electron binary restart, a dev run).
-_ENABLED_MODULES: set[str] = set(
-    m.strip() for m in os.environ.get("ENABLED_MODULES", "").split(",") if m.strip()
-)
-if not _ENABLED_MODULES and _MODULE_DIR:
-    try:
-        from celerp.config import read_config as _read_config
-        _cfg = _read_config()
-        _ENABLED_MODULES = set(_cfg.get("modules", {}).get("enabled") or [])
-    except Exception:
-        pass
-
-# The API process decides which modules run. Offer only the ones it reports as
-# running; every other enabled module, and anything depending on it, is skipped
-# with the API's reason. Blocks until the API has finished starting.
+# The API process decides which modules run, and on a new install it also turns on the
+# first ones while it starts. So wait until it has finished starting, and only then read
+# the enabled list: from the env (set by cli.py _config_to_env), or from config.toml when
+# the env names none (e.g. a first start, an Electron binary restart, a dev run). Offer
+# only the modules the API reports as running; every other enabled module, and anything
+# depending on it, is skipped with the API's reason.
+_ENABLED_MODULES: set[str] = set()
 _admission = None
 _OFFERED_MODULES: set[str] = set()
-if _MODULE_DIR and _ENABLED_MODULES:
+if _MODULE_DIR:
     from celerp.config import settings as _settings
     from celerp.modules.outcome import admission_as_reported, reported_by_api
     from ui.config import API_BASE as _API_BASE
     _api_record = reported_by_api(_API_BASE, _settings.database_url)
-    _admission = admission_as_reported(_MODULE_DIR, _ENABLED_MODULES, _api_record)
-    _OFFERED_MODULES = {m.name for m in _admission.admitted}
+    _ENABLED_MODULES = {m.strip() for m in os.environ.get("ENABLED_MODULES", "").split(",") if m.strip()}
+    if not _ENABLED_MODULES:
+        try:
+            from celerp.config import read_config as _read_config
+            _ENABLED_MODULES = set(_read_config().get("modules", {}).get("enabled") or [])
+        except Exception:
+            pass
+    if _ENABLED_MODULES:
+        _admission = admission_as_reported(_MODULE_DIR, _ENABLED_MODULES, _api_record)
+        _OFFERED_MODULES = {m.name for m in _admission.admitted}
 
 # Kernel UI routes — always registered
 for mod in (auth, setup, search, settings, settings_import,
