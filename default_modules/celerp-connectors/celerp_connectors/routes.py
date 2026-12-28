@@ -195,9 +195,11 @@ async def _first_sync_row(session: AsyncSession, company_id, connector_name: str
         ConnectorFirstSync, (str(company_id), connector_name), with_for_update=for_update, populate_existing=True)
 
 
-async def _ready_config(session: AsyncSession, company_id, connector):
-    """The company's connection, refused while it is not connected or its first sync
-    has not completed: the first sync is always started from its preview."""
+async def _ready_config(session: AsyncSession, company_id, connector, entity: str | None = None):
+    """The company's connection, refused while it is not connected, its first sync was not
+    started (always from its preview) or, until that completes, may not go on yet
+    (execution.eligible) for ``entity``, or for any record it syncs."""
+    from celerp.connectors.execution import ExecutionRefused, eligible, execution_resource, plan_resources
     from celerp.models.connector_config import ConnectorConfig
     from sqlalchemy import select
 
@@ -210,8 +212,15 @@ async def _ready_config(session: AsyncSession, company_id, connector):
     if config is None:
         raise HTTPException(status_code=409, detail=t("error.connector_not_connected", service=connector.display_name))
     row = await _first_sync_row(session, company_id, connector.name)
-    if row is None or row.state != "completed":
+    if row is None or row.state == "pending":
         raise HTTPException(status_code=409, detail=t("connectors.err_first_sync_needed", service=connector.display_name))
+    if row.state != "completed":
+        resources = (plan_resources(connector, config.entity_directions) if entity is None
+                     else [execution_resource("entity", entity)])
+        reasons = [eligible(connector, config, row, "manual_sync", r) for r in resources]
+        if None not in reasons:
+            with _execution_refusals(connector):
+                raise ExecutionRefused(reasons[0] if reasons else "first_sync_not_finished")
     return config
 
 
@@ -281,7 +290,7 @@ async def trigger_sync(
             detail=t("connectors.err_display_name_does_not_support_entity", display_name=connector.display_name, entity=payload.entity),
         )
 
-    await _ready_config(session, company_id, connector)
+    await _ready_config(session, company_id, connector, payload.entity.value)
     result = await _manual_sync(session, company_id, connector, payload.entity.value)
     return SyncResponse(
         connector=connector_name,
@@ -1217,7 +1226,7 @@ async def import_order_under_next_number(
     require_on(await company_settings(company_id), *connector.sync_orders.needs_modules)
     if not order_id.isdigit():
         raise HTTPException(status_code=422, detail=t("connectors.err_order_id_must_woocommerce_order_number"))
-    await _ready_config(session, company_id, connector)
+    await _ready_config(session, company_id, connector, SyncEntity.ORDERS.value)
     await lock_company(session, uuid.UUID(str(company_id)))
 
     def _apply(entry: dict) -> None:
