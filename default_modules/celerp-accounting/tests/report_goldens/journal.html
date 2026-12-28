@@ -54,6 +54,7 @@
     for(var i=0;i<acts.length;i++){if(acts[i].value===val)return acts[i];}return null;}
   function runAction(bar,a){
     var t=table(bar);if(!t||!a)return;var ids=checkedIds(t);if(!ids.length)return;
+    // Always asked: what a row can take may have changed since the page was drawn.
     if(a.confirm){var q=a.confirm.replace('{n}',ids.length);a=Object.assign({},a,{confirm:null});
       celerpConfirm(q).then(function(yes){if(yes)runAction(bar,a);});return;}
     if(a.method==='open'){celerpOpen(a.url+(a.url.indexOf('?')>=0?'&':'?')+'ids='+encodeURIComponent(ids.join(',')),'_blank');return;}
@@ -147,6 +148,7 @@
     for(var i=0;i<acts.length;i++){if(acts[i].value===val)return acts[i];}return null;}
   function runAction(bar,a){
     var t=table(bar);if(!t||!a)return;var ids=checkedIds(t);if(!ids.length)return;
+    // Always asked: what a row can take may have changed since the page was drawn.
     if(a.confirm){var q=a.confirm.replace('{n}',ids.length);a=Object.assign({},a,{confirm:null});
       celerpConfirm(q).then(function(yes){if(yes)runAction(bar,a);});return;}
     if(a.method==='open'){celerpOpen(a.url+(a.url.indexOf('?')>=0?'&':'?')+'ids='+encodeURIComponent(ids.join(',')),'_blank');return;}
@@ -218,7 +220,7 @@
           <td class="cell--mono">2026-02-15</td>
           <td>Manual</td>
           <td class="cell--muted">
-<span>Late delivery charge</span>          </td>
+<span>Late delivery charge</span>           </td>
           <td class="cell--number"></td>
           <td class="cell--number"></td>
         </tr>
@@ -246,7 +248,7 @@
           <td>
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
           <td class="cell--muted">
-<span>Auto JE for INV-<ref> finalized</span>          </td>
+<span>Auto JE for INV-<ref> finalized</span>           </td>
           <td class="cell--number"></td>
           <td class="cell--number"></td>
         </tr>
@@ -273,7 +275,7 @@
           <td class="cell--mono">2026-02-01</td>
           <td>Manual</td>
           <td class="cell--muted">
-<span>February rent</span>          </td>
+<span>February rent</span>           </td>
           <td class="cell--number"></td>
           <td class="cell--number"></td>
         </tr>
@@ -301,7 +303,7 @@
           <td>
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
           <td class="cell--muted">
-<span>Auto JE for INV-<ref> payment</span>          </td>
+<span>Auto JE for INV-<ref> payment</span>           </td>
           <td class="cell--number"></td>
           <td class="cell--number"></td>
         </tr>
@@ -329,7 +331,7 @@
           <td>
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
           <td class="cell--muted">
-<span>Auto JE for INV-<ref> finalized</span>          </td>
+<span>Auto JE for INV-<ref> finalized</span>           </td>
           <td class="cell--number"></td>
           <td class="cell--number"></td>
         </tr>
