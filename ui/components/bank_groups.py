@@ -14,6 +14,7 @@ from urllib.parse import quote, urlencode
 from fasthtml.common import *
 
 from celerp.accounting_roles import account_label
+from celerp.importers.tabular import SOURCE_CHOICES
 from celerp.output.doc_print import money_step
 from ui.components.attrs import hx_vals
 from ui.components.encode import EVENT, THIS, call, safe_url
@@ -528,7 +529,7 @@ def reading_question(bank_id: str, job_id: str, question: dict, state: str) -> F
         return Button(t("bank.date_read_as", day=int(day), month=int(month), year=year), type="submit",
                       name="date_order", value=order, cls="btn btn--primary")
     dates = question["kind"] == "date_order"
-    pickers = [] if dates else source_choices(*(question.get(k) or [] for k in ("encodings", "sheets", "header_lines")))
+    pickers = [] if dates else source_choices(*(question.get(k) or [] for k in SOURCE_CHOICES))
     submits = [answer("day"), answer("month")] if dates else [Button(t("btn.continue"), type="submit", cls="btn btn--primary")]
     return Form(
         P(refusal_text(question["refusal"])), *pickers,

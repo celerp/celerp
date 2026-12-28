@@ -33,7 +33,7 @@ from celerp.agent_markers import agent_excluded
 from celerp.db import get_session
 from celerp.events.engine import emit_event, keyed_event, refuse_other_request, request_fingerprint
 from celerp.importers.results import keyed_reason
-from celerp.importers.tabular import TabularError
+from celerp.importers.tabular import SOURCE_CHOICES, TabularError
 from celerp.schemas.numbers import FiniteFloat, PositiveFloat
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.payments import lock_recorded_unmatched, ONLINE_DEPOSIT_ACCOUNT_KEY
@@ -248,14 +248,23 @@ def _table_name(filename: str, content_type: str | None) -> str:
     return filename + (".xlsx" if content_type == XLSX_CONTENT_TYPE else ".csv")
 
 
-def _source_question(exc: TabularError, filename: str) -> dict | None:
+def _source_question(exc: TabularError) -> dict | None:
     """What the table reader must be told before it can read the file, or None when no answer helps."""
-    for key, refusal in (("encodings", catalog_refusal("import.err_choose_encoding", file=filename)),
-                         ("sheets", catalog_refusal("import.err_choose_sheet", file=filename)),
-                         ("header_lines", catalog_refusal("import.err_choose_header", file=filename))):
+    for key in SOURCE_CHOICES:
         if options := getattr(exc, key):
-            return {"kind": "source", key: options, "refusal": refusal}
+            return {"kind": "source", key: options}
     return None
+
+
+def _question_refusal(question: dict, filename: str) -> dict:
+    """What is asked about a file that cannot be read before the question is answered."""
+    if question["kind"] == "date_order":
+        return catalog_refusal("bank.date_order_question", filename=filename, date=question["date"])
+    if "encodings" in question:
+        return catalog_refusal("import.err_choose_encoding", file=filename)
+    if "sheets" in question:
+        return catalog_refusal("import.err_choose_sheet", file=filename)
+    return catalog_refusal("import.err_choose_header", file=filename)
 
 
 def _parse_structured(content: bytes, meta: dict, column_map: dict | None, reading: dict | None = None) -> dict:
@@ -276,13 +285,12 @@ def _parse_structured(content: bytes, meta: dict, column_map: dict | None, readi
     try:
         parsed = parse_bank_csv(content, column_map, filename=_table_name(name, meta.get("content_type")), **answers)
     except TabularError as exc:
-        if (question := _source_question(exc, name)) is None:
+        if (question := _source_question(exc)) is None:
             raise
         return {**out, "question": question}
     if not parsed["lines"] and not (parsed["needs_mapping"] and parsed["headers"]):
         raise empty
     if question := read_dates(parsed["lines"], date_order):
-        question["refusal"] = catalog_refusal("bank.date_order_question", filename=name, date=question["date"])
         parsed["lines"] = []
     return {**out, **parsed, "question": question}
 
@@ -341,7 +349,8 @@ async def _read_job(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uu
             out["needs_mapping"] = out["needs_mapping"] or first["needs_mapping"]
             out["column_map"], out["headers"] = cmap, first["headers"] or out["headers"]
             if first["question"] and out["question"] is None:
-                out["question"] = {**first["question"], "file_id": file_id}
+                out["question"] = {**first["question"], "file_id": file_id, "filename": filename,
+                                   "refusal": _question_refusal(first["question"], filename)}
             out["statements"].append({"file_id": file_id, "filename": filename, "header": first["header"],
                                       "lines": first["lines"],
                                       "notes": [refusal_text(n) for n in first["notes"]]})
@@ -618,7 +627,7 @@ async def import_statement(payload: ImportStatement, company_id: uuid.UUID = Dep
     if len(read["statements"]) != len(payload.statements):
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_import_statement_count"))
     if (asked := read["question"]) is not None:
-        raise HTTPException(status_code=422, detail=asked["refusal"])
+        raise HTTPException(status_code=422, detail=_question_refusal(asked, asked["filename"]))
     if payload.column_map:
         for column in payload.column_map.values():
             if column not in (read["headers"] or []):

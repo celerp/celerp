@@ -131,6 +131,10 @@ def _limits(limits: Limits | None) -> Limits:
     return limits or Limits(MAX_ROWS, MAX_CELLS, MAX_TABLE_BYTES, MAX_XLSX_UNCOMPRESSED)
 
 
+# What a TabularError can ask for before a file is read, by its attribute.
+SOURCE_CHOICES = ("encodings", "sheets", "header_lines")
+
+
 class TabularError(ValueError):
     """A file that cannot be turned into a table. Carries the offending cell
     position (``row``/``column``) for formula errors and the available sheet
