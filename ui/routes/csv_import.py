@@ -1956,34 +1956,41 @@ def import_result_panel(
     extra: Any = "",
     updated: int = 0,
     left_out: Collection[int] = (),
+    uncertain: str = "",
 ) -> FT:
     """Shared import result panel with summary cards.
 
     ``left_out`` are the file's row numbers the review left out of the import: counted
     on a card and named, so they are corrected and imported later.
 
+    ``uncertain`` is the one of ``errors`` that says the outcome of some records is unknown
+    (api.import_uncertain): it is shown above the counts, and a count of 0 is left out, since
+    it is not known to be 0.
+
     ``extra`` is an optional FT element inserted after the summary cards
     (e.g. schema-merge info for inventory).
     ``updated`` shows a blue "Updated" card when > 0 (upsert mode).
     """
-    cards = [
-        Div(
+    errors = [e for e in errors if not uncertain or e != uncertain]
+    cards = []
+    if created or not uncertain:
+        cards.append(Div(
             Div(str(created), cls="import-card-value"),
             Div(t("msg.created"), cls="import-card-label"),
             cls="import-card import-card--success",
-        ),
-    ]
+        ))
     if updated > 0:
         cards.append(Div(
             Div(str(updated), cls="import-card-value"),
             Div(t("msg.updated"), cls="import-card-label"),
             cls="import-card import-card--info",
         ))
-    cards.append(Div(
-        Div(str(skipped), cls="import-card-value"),
-        Div(t("msg.skipped"), cls="import-card-label"),
-        cls="import-card import-card--warning",
-    ))
+    if skipped or not uncertain:
+        cards.append(Div(
+            Div(str(skipped), cls="import-card-value"),
+            Div(t("msg.skipped"), cls="import-card-label"),
+            cls="import-card import-card--warning",
+        ))
     if left_out:
         cards.append(Div(
             Div(str(len(left_out)), cls="import-card-value"),
@@ -2009,6 +2016,7 @@ def import_result_panel(
     label_title = entity_label.title()
     return Div(
         _step_indicator(1, has_mapping=has_mapping, all_done=True),
+        P(uncertain, cls="flash flash--warning") if uncertain else "",
         Div(*cards, cls="import-summary-cards"),
         P(t("import.left_out_one" if len(left_out) == 1 else "import.left_out_many",
             n=len(left_out), rows=", ".join(map(str, sorted(left_out)))),

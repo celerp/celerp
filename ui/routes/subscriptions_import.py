@@ -101,8 +101,9 @@ def setup_routes(app):
 
         created = skipped = 0
         errors: list[str] = []
+        uncertain = ""
 
-        for r in rows:
+        for i, r in enumerate(rows):
             name = str(r.get("name", "")).strip()
             # Map user-facing direction to internal subscription doc_type
             _DOC_TYPE_MAP = {
@@ -139,6 +140,9 @@ def setup_routes(app):
                 created += 1
             except APIError as e:
                 api.raise_if_signed_out(e)
+                if uncertain := api.import_uncertain(e, len(rows) - i, len(rows)):
+                    errors.append(uncertain)
+                    break
                 errors.append(f"{name}: {api.error_message(e)}")
 
         await discard_import_csv(token, form, {"errors": errors})
@@ -147,6 +151,7 @@ def setup_routes(app):
             skipped=skipped,
             updated=0,
             errors=errors,
+            uncertain=uncertain,
             entity_label=t("nav.subscriptions"),
             back_href="/subscriptions",
             import_more_href="/subscriptions/import",

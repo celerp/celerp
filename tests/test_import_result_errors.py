@@ -107,13 +107,15 @@ def test_four_confirm_routes_use_the_one_helper():
     wanted = {_IMPORTERS[name]["confirm"] for name in _RESULT_IMPORTERS}
     seen = set()
     for path in ("accounting_import.py", "settings_import.py"):
-        for node in ast.walk(ast.parse((_REPO / "ui" / "routes" / path).read_text(encoding="utf-8"))):
-            if not isinstance(node, ast.AsyncFunctionDef):
-                continue
+        tree = ast.parse((_REPO / "ui" / "routes" / path).read_text(encoding="utf-8"))
+        functions = [node for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef)]
+        for node in functions:
             routes = {p for p in map(_route_path, node.decorator_list) if p} & wanted
             if not routes:
                 continue
             seen |= routes
+            # The settings routes hand over to one confirm function: that is the one to check.
+            node = next((f for f in functions if f.name == "_confirm_settings_import" and f.name in _calls(node)), node)
             assert "import_result_errors" in _calls(node), f"{routes} builds its own result errors"
             assert "records_failed" not in ast.unparse(node), f"{routes} formats the failed count itself"
     assert seen == wanted

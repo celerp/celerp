@@ -125,6 +125,7 @@ def setup_routes(app):
             skipped=skipped,
             updated=updated,
             errors=errors,
+            uncertain=result.get("uncertain", ""),
             entity_label=t("lists_import.entity_lists"),
             back_href="/lists",
             import_more_href="/lists/import",

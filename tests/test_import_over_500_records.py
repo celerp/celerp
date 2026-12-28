@@ -8,10 +8,14 @@ are missing and the same file can be imported again without adding anything twic
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from html import escape
+from unittest.mock import AsyncMock
 
 import pytest
 from fasthtml.common import to_xml
 
+from celerp.services import import_stage
+from test_import_stage_invariants import _ALL, _IMPORTERS, _confirm
 from ui import api_client as api
 from ui.i18n import refusal_text, t
 from ui.routes.csv_import import import_numbered, import_result_panel
@@ -160,3 +164,39 @@ def test_the_result_page_lists_every_refused_row():
     page = to_xml(import_result_panel(created=0, skipped=0, errors=[f"Row {i} refused" for i in range(1, 201)],
                                       entity_label="contacts", back_href="/", import_more_href="/"))
     assert "Row 1 refused" in page and "Row 200 refused" in page
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", _ALL)
+async def test_a_time_out_never_reads_as_nothing_created(name, tmp_path, monkeypatch):
+    monkeypatch.setattr("celerp.config.settings.data_dir", tmp_path)
+    spec = {**_IMPORTERS[name]}
+    if spec["writer"] == "batch_import":
+        spec["writer"] = "_post_import"
+        monkeypatch.setitem(_IMPORTERS, name, spec)
+    ref, done = await _confirm(name, AsyncMock(side_effect=api.APIError(504, "Too slow.")))
+    assert escape(t("import.group_uncertain", n=1, total=1, reason="Too slow.")) in done.text
+    assert "import-card-value" not in done.text
+    assert import_stage.stage_paths(ref)[0].exists(), "the file is kept to import again"
+
+
+@pytest.mark.asyncio
+async def test_a_preview_that_times_out_does_not_say_records_may_have_been_added(wire):
+    wire.fail = {1: api.APIError(504, "Too slow.")}
+    with pytest.raises(api.APIError):
+        await api.batch_import("tok", "/accounting/accounts/import/preview", [{"code": "1"}])
+
+
+@pytest.mark.asyncio
+async def test_subscriptions_imported_again_after_a_time_out_are_not_added_twice(client, auth, monkeypatch, tmp_path):
+    monkeypatch.setattr("celerp.config.settings.data_dir", tmp_path)
+
+    async def create(token, payload):
+        r = await client.post("/docs", headers=auth["headers"], json=payload)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    for _ in range(2):
+        await _confirm("subscriptions", create)
+    docs = (await client.get("/docs?doc_type=subscription_invoice", headers=auth["headers"])).json()["items"]
+    assert len(docs) == 1

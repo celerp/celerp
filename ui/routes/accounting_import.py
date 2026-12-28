@@ -330,6 +330,7 @@ def setup_routes(app):
             created=int(result.get("created", 0) or 0),
             skipped=int(result.get("skipped", 0) or 0),
             errors=import_result_errors(result),
+            uncertain=result.get("uncertain", ""),
             extra=_kept_codes_note([str(c) for c in result.get("skipped_codes") or []]),
             entity_label=t("accounting_import.entity_accounts"),
             back_href="/settings/accounting?tab=chart",

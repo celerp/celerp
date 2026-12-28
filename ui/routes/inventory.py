@@ -1875,7 +1875,7 @@ def setup_routes(app):
                 return await _item_import_review(
                     token, csv_ref, notice=t("inventory.import_review_changed") if stale else "",
                 )
-            return _item_import_api_error(e)
+            return _item_import_api_error(e, api.import_uncertain(e, len(rows), len(rows)))
 
         await discard_import_csv(token, form, result)
         created = int(result.get("created", 0) or 0)
@@ -8040,7 +8040,9 @@ def _import_operation_key(rows: list[dict], upsert: bool) -> str:
     return f"ui-import:{fingerprint}"
 
 
-def _item_import_api_error(e: APIError):
+def _item_import_api_error(e: APIError, uncertain: str = ""):
+    """The page for an import the API failed; ``uncertain`` (api.import_uncertain) is what it
+    says when the rows were sent and may have been saved."""
     if e.status == 401:
         return import_abort_panel(
             message=t("error.session_expired"),
@@ -8049,7 +8051,7 @@ def _item_import_api_error(e: APIError):
             has_mapping=True,
         )
     return import_abort_panel(
-        message=t("inventory.import_failed", detail=e.detail),
+        message=uncertain or t("inventory.import_failed", detail=e.detail),
         import_more_href="/inventory/import",
         back_href="/inventory",
         has_mapping=True,

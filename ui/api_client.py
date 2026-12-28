@@ -585,6 +585,13 @@ def _later_rows(error, by: int):
     return {**error, "params": params}
 
 
+def import_uncertain(e: APIError, n: int, total: int) -> str:
+    """What an import page says when ``e`` leaves it unknown whether the last ``n`` of ``total``
+    records were saved (a time-out, a lost connection, a server fault); "" when the API refused
+    them, so nothing of them was saved."""
+    return t("import.group_uncertain", n=n, total=total, reason=error_message(e)) if e.status >= 500 else ""
+
+
 async def batch_import(token: str, path: str, records: list[dict], upsert: bool = False,
                        fund_choices: dict | None = None) -> dict:
     """POST a CIF batch import payload to an API path, with the funds an import screen chose
@@ -593,8 +600,9 @@ async def batch_import(token: str, path: str, records: list[dict], upsert: bool 
     This is intentionally generic so UI routes can reuse it for items/docs/lists/crm/etc.
     More than IMPORT_GROUP records go in groups of that size, each saved on its own, and the
     answer adds the groups up. A refused group is reported in ``errors`` and the next ones
-    still go; after a group whose outcome is unknown (a time-out, a lost connection, a server
-    fault) nothing more is sent. An ended sign-in is raised.
+    still go; after a group whose outcome is unknown (import_uncertain) nothing more is sent, and
+    the message is in ``errors`` and in ``uncertain``. An ended sign-in is raised, and so are the
+    refusal of a file sent whole and any failure of a preview, which saves nothing.
     """
     def payload(group: list[dict]) -> dict:
         body = {"records": group, "upsert": upsert}
@@ -606,22 +614,29 @@ async def batch_import(token: str, path: str, records: list[dict], upsert: bool 
             return {**body, "fund_choices": chosen} if any(chosen.values()) else body
         return {**body, "fund_choices": fund_choices} if fund_choices else body
 
-    if len(records) <= IMPORT_GROUP or path.startswith(_WHOLE_FILE_IMPORTS):
-        return await _post_import(token, path, payload(records))
     total = len(records)
     counts = dict(created=0, skipped=0)
+    if total <= IMPORT_GROUP or path.startswith(_WHOLE_FILE_IMPORTS):
+        try:
+            return await _post_import(token, path, payload(records))
+        except APIError as e:
+            uncertain = "" if path.endswith("/preview") else import_uncertain(e, total, total)
+            if not uncertain:
+                raise
+            return {**counts, "errors": [uncertain], "uncertain": uncertain}
     errors: list = []
     refused: dict[str, int] = {}
+    uncertain = ""
     for start in range(0, total, IMPORT_GROUP):
         group = records[start:start + IMPORT_GROUP]
         try:
             result = await _post_import(token, path, payload(group))
         except APIError as e:
             raise_if_signed_out(e)
-            reason = error_message(e)
-            if e.status >= 500:
-                errors.append(t("import.group_uncertain", n=total - start, total=total, reason=reason))
+            if uncertain := import_uncertain(e, total - start, total):
+                errors.append(uncertain)
                 break
+            reason = error_message(e)
             refused[reason] = refused.get(reason, 0) + len(group)
             continue
         for key, n in result.items():
@@ -629,7 +644,7 @@ async def batch_import(token: str, path: str, records: list[dict], upsert: bool 
                 counts[key] = counts.get(key, 0) + n
         errors += [_later_rows(e, start) for e in result.get("errors") or []]
     # What stopped whole groups comes first: the result page lists only the first reasons.
-    return {**counts, "errors": [
+    return {**counts, "uncertain": uncertain, "errors": [
         *(t("import.group_refused", n=n, total=total, reason=reason) for reason, n in refused.items()), *errors]}
 
 

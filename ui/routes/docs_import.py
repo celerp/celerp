@@ -754,6 +754,7 @@ def setup_routes(app):
             skipped=skipped,
             updated=updated,
             errors=errors,
+            uncertain=result.get("uncertain", ""),
             entity_label=t("docs_import.entity_documents"),
             back_href="/docs",
             import_more_href="/docs/import",

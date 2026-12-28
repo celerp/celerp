@@ -123,7 +123,7 @@ async def _confirm_settings_import(request, kind: str):
     await discard_import_csv(token, form, result)
     return import_result_panel(entity_label=t(entity_label_key), created=int(result.get("created", 0) or 0),
                                skipped=int(result.get("skipped", 0) or 0), errors=import_result_errors(result),
-                               **panel)
+                               uncertain=result.get("uncertain", ""), **panel)
 
 
 # The upload, mapping and review pages of each settings import (serve_mapped_import_steps).

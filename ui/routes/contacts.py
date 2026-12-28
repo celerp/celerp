@@ -2694,6 +2694,7 @@ def setup_routes(app):
             created=created,
             skipped=skipped,
             errors=errors,
+            uncertain=result.get("uncertain", ""),
             entity_label=t("dashboard.contacts"),
             back_href="/contacts/customers",
             import_more_href="/crm/import/contacts",
