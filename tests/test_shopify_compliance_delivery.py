@@ -237,6 +237,35 @@ async def test_a_shop_erasure_keeps_a_connection_the_relay_links_now(
     assert not any(ERASED in n for n in await _notes(real_engine, store_owner.cid))
 
 
+async def test_a_shop_erasure_keeps_a_connection_made_while_the_relay_was_asked(
+        store_owner, real_engine, relay_links, monkeypatch):
+    """While Celerp Connect is asked which store is linked, the person disconnects Shopify and
+    connects it again: the new connection is not the one that was checked, so it stays and the
+    company is not told it was removed."""
+    from celerp.connectors import execution
+    from celerp.connectors.ownership import release_connector_ownership
+    from celerp.db import get_session_ctx
+
+    await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+    [before] = await _shopify_link(real_engine, store_owner.cid)
+    relay_links(None)
+    ask = execution.store_context
+
+    async def _made_again_meanwhile(*args, **kwargs):
+        answer = await ask(*args, **kwargs)
+        async with get_session_ctx() as session:
+            await release_connector_ownership(session, store_owner.cid, "shopify")
+            await session.commit()
+        await connected(store_owner.cid, "shopify", {"customers": "inbound"})
+        return answer
+
+    monkeypatch.setattr(execution, "store_context", _made_again_meanwhile)
+    assert len(await _deliver("shop/redact", {"shop_id": 42})) == 1
+    [after] = await _shopify_link(real_engine, store_owner.cid)
+    assert after != before
+    assert not any(ERASED in n for n in await _notes(real_engine, store_owner.cid))
+
+
 OTHER_CUSTOMER = {"id": 7002, "first_name": "Grace", "last_name": "Shopper", "email": "grace@example.com"}
 
 
@@ -614,6 +643,19 @@ async def test_a_customer_request_naming_only_an_email_is_matched_by_the_email(s
     assert held["+15550199"].get("name") == "Bea Buyer"
     assert not any("Ada" in str(s.get("name")) for s in held.values())
 
+
+
+async def test_a_customer_erased_by_email_alone_stays_out_of_the_next_import(store_owner, real_engine):
+    """The request names only the email, the next customer sync names the customer by id: the
+    customer the email found is remembered as erased, so the import brings nothing back."""
+    from celerp.connectors.upsert import upsert_contact_from_shopify
+
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    assert len(await _deliver("customers/redact", {"customer": {"email": "ada@example.com"},
+                                                   "orders_to_redact": []})) == 1
+    await upsert_contact_from_shopify(store_owner.cid, CUSTOMER, store=SHOP)
+    _holds_none(repr(await _held(real_engine, store_owner.cid)))
+    _holds_none(await _history(real_engine, store_owner.cid))
 
 
 async def test_email_only_redact_erases_only_requesting_store_contacts(store_owner, real_engine):

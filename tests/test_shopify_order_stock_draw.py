@@ -8,7 +8,7 @@ agreed (the link's stock_agreed) moves with the draw, so the next stock push see
 as explained and holds nothing."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -32,16 +32,18 @@ async def db(session, monkeypatch):
     return session
 
 
-async def _linked_variant(session, *, on_hand: float, agreed: float | None = None) -> tuple:
+async def _linked_variant(session, *, on_hand: float, agreed: float | None = None,
+                          read_at: datetime | None = None) -> tuple:
     """A company whose Celerp product is linked to Shopify variant 7011, with ``on_hand`` free
-    units in one lot, and the figure both sides last agreed when ``agreed`` is given."""
+    units in one lot, and the figure both sides last agreed when ``agreed`` is given. The
+    store's figure was read at ``read_at`` when given."""
     from celerp.models.projections import Projection
     from celerp_inventory.services import set_external_link_state, upsert_external_product
 
     cid = await seed_company(session, "ShopDraw")
     _, root = await upsert_external_product(
         str(cid), platform="shopify", product_id="701", variation_id="7011", sku="TEE-S",
-        name="Tee", link_fields={"sync_enabled": True})
+        name="Tee", link_fields={"sync_enabled": True}, read_at=read_at.isoformat() if read_at else None)
     now = datetime.now(timezone.utc)
     session.add(Projection(
         company_id=cid, entity_id="item:tee-lot", entity_type="item", version=1,
@@ -222,6 +224,16 @@ async def test_an_order_placed_before_the_link_read_the_store_draws_nothing(db):
     assert await _sellable(db, cid, root) == 5
 
 
+async def test_an_order_placed_between_the_read_and_the_link_draws_its_goods(db):
+    """A large catalogue takes a while to write: an order placed after the store's figure was
+    read and before the product's link was written is not in that figure, so it draws."""
+    read = datetime.now(timezone.utc) - timedelta(hours=1)
+    cid, root = await _linked_variant(db, on_hand=5, read_at=read)
+    assert await _import(cid, _order(created_at=_at(read, 1800))) == []
+    assert await _held(db, cid) == 2
+    assert await _sellable(db, cid, root) == 3
+
+
 async def _pulled_variant(session, available: int, first_sync=None) -> tuple:
     """A company whose product sync read Shopify variant 7011 with ``available`` units, so the
     product was created holding the store's figure as it was read, and the time of the read."""
@@ -253,7 +265,6 @@ async def _pulled_variant(session, available: int, first_sync=None) -> tuple:
 
 
 def _at(when: datetime, seconds: int) -> str:
-    from datetime import timedelta
     return (when + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
 
 

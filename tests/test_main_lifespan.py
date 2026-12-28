@@ -313,6 +313,16 @@ async def test_projections_are_rebuilt_before_the_modules_settle_data(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_a_start_finishes_the_customer_erasures_the_last_run_left(monkeypatch):
+    """An erasure that waited for Contacts, or whose process stopped, is done at the next start."""
+    reapply = AsyncMock()
+    monkeypatch.setattr("celerp.connectors.shopify_compliance.reapply_erasures", reapply)
+    await _boot_in_order(
+        monkeypatch, AsyncMock(return_value={"changed": False, "rebuilt": False, "current": True}))
+    reapply.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_boot_stores_the_compliance_fixture_check_for_governed_issue(monkeypatch):
     """Every start runs the compliance modules' fixture check and keeps its failures where
     governed issue reads them."""

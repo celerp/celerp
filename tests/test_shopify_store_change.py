@@ -87,6 +87,33 @@ async def test_redeeming_another_stores_code_starts_over(store_owner, real_engin
     assert await _started_over(real_engine, store_owner.cid) == ("pending", None, False)
 
 
+async def test_another_store_gets_neither_the_old_stores_queued_work_nor_its_order_start_day(
+        store_owner, real_engine):
+    """Changes waiting to be sent were for the old store's products, and the day orders are
+    imported from was chosen for its history: neither carries over to the store linked now."""
+    from datetime import date
+
+    from celerp.connectors.outbound_queue import enqueue_outbound, queued_outbound
+    from celerp.db import get_session_ctx
+    from celerp.models.connector_config import ConnectorConfig
+
+    cid = store_owner.cid
+    with respx.mock(assert_all_called=False) as mock:
+        _cloud(mock)
+        await _synced_with(mock, cid, SHOP)
+        async with get_session_ctx() as session:
+            config = await session.get(ConnectorConfig, (await _config(real_engine, cid)).id)
+            config.orders_from = date(2026, 1, 15)
+            config.entity_directions = {**(config.entity_directions or {}), "stock": "outbound"}
+            await session.commit()
+        await enqueue_outbound(cid, "shopify", "inventory", ITEM)
+        assert await queued_outbound(cid, "shopify", "inventory") == [ITEM]
+        r, _ = await _redeem(store_owner.api, store_owner.tok, mock, httpx.Response(200, json=_view(OTHER)))
+    assert r.status_code == 200, r.text
+    assert await queued_outbound(cid, "shopify", "inventory") == []
+    assert (await _config(real_engine, cid)).orders_from is None
+
+
 async def test_redeeming_the_same_stores_code_changes_nothing(store_owner, real_engine):
     with respx.mock(assert_all_called=False) as mock:
         _cloud(mock)
