@@ -14,6 +14,8 @@ Proves:
    the company currency is refused rather than plugged.
 8. The selection toolbar counts entries, not the postings under them.
 9. Voiding a selection asks first, then voids every entry in it at once.
+10. The balance message appears under the lines, once, and never moves them.
+11. A long description leaves the amounts of the journal on the screen.
 """
 from __future__ import annotations
 
@@ -331,3 +333,56 @@ def test_journal_bulk_void_confirms_then_posts(page, ui_server, api, two_posted_
     for je_id in je_ids:
         assert voided[je_id]["status"] == "void", voided[je_id]
         assert voided[je_id].get("void_reason") == "Duplicate batch", voided[je_id]
+
+
+def test_the_balance_message_shows_once_and_does_not_move_the_lines(page, ui_server, seeded_chart):
+    page.goto(f"{ui_server}/accounting/journal/new", wait_until="domcontentloaded")
+    page.wait_for_selector("#je-lines", timeout=10000)
+    add_line = page.locator('button:has-text("Add line")')
+
+    def places():
+        return [page.locator("#je-lines").bounding_box()["y"], add_line.bounding_box()["y"]]
+
+    page.fill('input[name="ts"]', "2026-06-15")
+    _pick_account(page, 0, "1120")
+    _pick_account(page, 1, "4100")
+    before = places()
+    page.fill('#je-lines [name="debit_0"]', "10.00")
+    page.fill('#je-lines [name="credit_1"]', "3.00")
+    note = page.locator("#je-imbalance-note")
+    expect(note).to_contain_text("7.00")
+    assert places() == before
+
+    # The refusal takes the same place, and says it instead of the live note, not beside it.
+    page.click('button[type="submit"]')
+    refusal = page.locator("#je-error")
+    expect(refusal).to_contain_text("doesn't balance", timeout=10000)
+    expect(note).to_have_text("")
+    assert places() == before
+
+    # Working on the lines again puts the live message back.
+    page.wait_for_load_state("domcontentloaded")
+    page.fill('#je-lines [name="credit_1"]', "4.00")
+    expect(refusal).to_have_count(0)
+    expect(note).to_contain_text("6.00")
+    assert places() == before
+
+
+@pytest.mark.parametrize("width", [1280, 1470])
+def test_a_long_description_leaves_the_journal_amounts_on_screen(page, ui_server, api, seeded_chart, width):
+    tag = f"longmemo{uuid.uuid4().hex[:8]}"
+    r = api.post("/accounting/journal-entries", json={
+        "ts": "2026-06-21",
+        "memo": f"{tag} " + "Reclassification of the workshop rent and shared utilities " * 4,
+        "entries": [{"account": "6200", "debit": 1234567.89, "credit": 0},
+                    {"account": "1111", "debit": 0, "credit": 1234567.89}],
+        "idempotency_token": tag,
+    })
+    assert r.status_code == 200, r.text
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(f"{ui_server}/accounting?from=2026-06-21&to=2026-06-21&q={tag}", wait_until="domcontentloaded")
+    page.wait_for_selector(f"text={tag}", timeout=10000)
+    right = page.evaluate(
+        "Math.max(...Array.from(document.querySelectorAll('#journal-table th, #journal-table td'))"
+        ".map(c => c.getBoundingClientRect().right))")
+    assert right <= width, f"the journal runs {right - width:.0f}px past a {width}px screen"

@@ -78,6 +78,15 @@ async def test_bank_page_empty_state_is_drop_zone(ui_client):
     assert r.status_code == 200 and "Main Bank" in r.text
 
 
+@pytest.mark.parametrize("path", ["start", "bank/b1", "history/b1"])
+async def test_every_reconcile_page_lights_reconcile_in_the_side_menu(ui_client, path):
+    with patch("ui.api_client.get_bank_reconciliations", AsyncMock(return_value={"items": []})):
+        r = await _get(ui_client, f"/accounting/reconcile/{path}", _EMPTY)
+    assert r.status_code == 200, r.text
+    lit = re.findall(r'<a [^>]*href="([^"]+)"[^>]*nav-link--active', r.text)
+    assert lit == ["/accounting/reconcile/start"]
+
+
 async def test_bank_line_row_shows_the_line_in_full(ui_client):
     r = await _get(ui_client, "/accounting/reconcile/bank/b1?view=questions", _TABLE)
     html = r.text

@@ -624,6 +624,13 @@ function celerpJeFmt(v, cur) {
     return v.toLocaleString(undefined, {minimumFractionDigits: celerpJeDpOf(cur),
                                         maximumFractionDigits: celerpJeDpOf(cur)});
 }
+// A refusal and the live balance message share one place under the lines. The refusal
+// stands until the lines are worked on again.
+function celerpJeEdited() {
+    var refusal = document.getElementById('je-error');
+    if (refusal) refusal.remove();
+    celerpJeTotals();
+}
 function celerpJeAddLine() {
     var tpl = document.getElementById('je-line-tpl').content.cloneNode(true);
     tpl.querySelectorAll('[name]').forEach(function(el) {
@@ -644,11 +651,11 @@ function celerpJeAddLine() {
     // row's own visible cells and can be changed there like any other line.
     var lead = celerpJeLeadFx();
     if (lead) celerpJeSpreadFx(lead.currency, lead.rate);
-    celerpJeTotals();
+    celerpJeEdited();
 }
 function celerpJeRemoveLine(btn) {
     btn.closest('tr').remove();
-    celerpJeTotals();
+    celerpJeEdited();
 }
 function celerpJeRows() {
     return Array.prototype.slice.call(document.querySelectorAll('#je-lines tr'));
@@ -748,7 +755,7 @@ function celerpJeTotals() {
     // to an even amount is the user's own line to write, not a silent posting.
     var note = document.getElementById('je-imbalance-note');
     var gap = Math.abs(totalDebit - totalCredit);
-    if (gap && (totalDebit > 0 || totalCredit > 0)) {
+    if (gap && !document.getElementById('je-error')) {
         var short = totalDebit > totalCredit ? _celerpJeCfg.credit : _celerpJeCfg.debit;
         note.textContent = _celerpJeCfg.imbalanceNote
             .replace('{currency}', celerpJeBase)
@@ -764,14 +771,13 @@ function celerpJeInit() {
     // line's currency back to blank is the case that needs it: the combobox
     // empties its hidden input without firing change, and a stale conversion
     // left on screen is worse than no conversion at all.
-    document.getElementById('je-lines').addEventListener('input', celerpJeTotals);
+    document.getElementById('je-lines').addEventListener('input', celerpJeEdited);
     celerpJeFxToggle(document.getElementById('je-fx-reveal'));
 }
 if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', celerpJeInit); } else { celerpJeInit(); }
 """
 
     return Div(
-        Div(error, cls="error-banner") if error else None,
         Form(
             Div(
                 Div(
@@ -803,7 +809,6 @@ if (document.readyState === 'loading') { document.addEventListener('DOMContentLo
                 # that looks like it was never touched.
                 open=any_fx,
             ),
-            Div("", id="je-imbalance-note", cls="report-section"),
             Template(_je_line_row("__IDX__", {}, acct_opts, contact_opts, fund_opts), id="je-line-tpl"),
             Table(
                 Thead(Tr(
@@ -837,6 +842,11 @@ if (document.readyState === 'loading') { document.addEventListener('DOMContentLo
                     cls="valuation-bar",
                 ),
                 cls="flex-row flex-between mt-md",
+            ),
+            Div(
+                Div(error, id="je-error", cls="error-banner") if error else None,
+                Div("", id="je-imbalance-note"),
+                cls="je-message",
             ),
             Input(type="hidden", name="idempotency_token", value=idem_token),
             Input(type="hidden", name="date_from", value=date_from),
