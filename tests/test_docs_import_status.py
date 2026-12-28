@@ -319,7 +319,7 @@ async def test_a_file_line_carries_every_column_it_names():
             "line_stone_type": "Ruby", "line_weight_ct": "1.5", "line_qty": "2", "line_unit_price": "3.25",
             "line_total_price": "6.5", "line_cost_basis": "4"}
     bare = {"doc_type": "invoice", "doc_number": "L-1", "line_total_price": "7"}
-    lines = docs_import._group_documents([full, bare])[("invoice", "L-1")]["line_items"]
+    lines = docs_import._group_documents([full, bare], None)[0][("invoice", "L-1")]["line_items"]
     assert lines == [{"sku": "SKU-1", "barcode": "B-1", "description": "Ruby", "weight": 1.5, "quantity": 2.0,
                       "unit_price": 3.25, "line_total": 6.5, "cost_basis": 4.0},
                      {"quantity": 1.0, "line_total": 7.0}]
@@ -444,9 +444,9 @@ async def test_a_figure_in_the_file_that_is_no_number_refuses_its_document_namin
     from ui.routes import docs_import
 
     doc = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-1", "total": "100",
-                                         "amount_outstanding": figure}])[("invoice", "N-1")]
+                                         "amount_outstanding": figure}], None)[0][("invoice", "N-1")]
     assert f'"{figure}"' in doc["refusal"]
-    kept = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-2", "total": "1,234.56"}])
+    kept = docs_import._group_documents([{"doc_type": "invoice", "doc_number": "N-2", "total": "1,234.56"}], None)[0]
     assert kept[("invoice", "N-2")]["total"] == 1234.56
 
 
@@ -460,3 +460,59 @@ async def test_a_part_paid_document_owing_no_finite_figure_is_refused_naming_it(
             "amount_outstanding": outstanding}
     why = docs_import._status_refusal(data, "opening_balances")
     assert "L1-2 was not imported" in why and "amount outstanding" in why, why
+
+
+# G4: a header total its lines contradict is carried and flagged; a blank one is worked out
+
+_LINES_HEAD = "doc_type,doc_number,date,contact_name,status,total,amount_outstanding,line_stone_type,line_qty,line_total_price\n"
+
+
+def _two_lines(number: str, total, status="draft", outstanding=""):
+    return (f"invoice,{number},2026-03-01,Acme Corp,{status},{total},{outstanding},Service,1,50\n"
+            f"invoice,{number},2026-03-01,Acme Corp,{status},{total},{outstanding},Repair,1,30\n")
+
+
+async def test_a_header_total_its_lines_contradict_is_imported_and_flagged(client, session, auth, monkeypatch):
+    """RED before the change: an invoice whose file total is 90 while its lines come to 80 was
+    imported at 90 with nothing on the review or the result saying the two disagree."""
+    from ui.routes import docs_import
+    from ui.components.table import fmt_money
+
+    routes = _screen(monkeypatch, client, auth)
+    odd, even, unpriced = (f"T-{uuid.uuid4().hex[:6]}" for _ in range(3))
+    csv_text = (_LINES_HEAD + _two_lines(odd, 90) + _two_lines(even, 80)
+                + f"invoice,{unpriced},2026-03-01,Acme Corp,draft,70,,Service,1,\n")
+    flag = t("docs_import.total_differs", number=odd, total=fmt_money(Decimal("90"), None),
+             lines=fmt_money(Decimal("80"), None), difference=fmt_money(Decimal("10"), None))
+
+    review = to_xml(await docs_import._review_fields("tok", list(csv.DictReader(io.StringIO(csv_text)))))
+    assert flag in review, review
+    html = await _confirm(routes, csv_text)
+    assert flag in html, html
+    assert even not in review and even not in html and unpriced not in html, html
+
+    assert float((await _doc(client, auth, odd))["total"]) == 90.0
+    assert float((await _doc(client, auth, unpriced))["total"]) == 70.0
+
+
+@pytest.mark.parametrize("status,treatment", [("draft", ""), ("awaiting_payment", "opening_balances")])
+async def test_a_document_the_file_gives_no_total_takes_its_lines_flagged(
+        client, session, auth, monkeypatch, status, treatment):
+    """RED before the change: a blank total was read as 0, so the invoice was imported worth
+    nothing (and owing nothing) while its lines came to 80."""
+    from ui.routes import docs_import
+    from ui.components.table import fmt_money
+
+    routes = _screen(monkeypatch, client, auth)
+    number = f"B-{uuid.uuid4().hex[:6]}"
+    csv_text = _LINES_HEAD + _two_lines(number, "", status=status)
+    flag = t("docs_import.total_from_lines", number=number, lines=fmt_money(Decimal("80"), None))
+
+    review = to_xml(await docs_import._review_fields("tok", list(csv.DictReader(io.StringIO(csv_text)))))
+    assert flag in review, review
+    html = await _confirm(routes, csv_text, **({f"treatment:invoice:{number}": treatment} if treatment else {}))
+    assert "flash--error" not in html and flag in html, html
+    doc = await _doc(client, auth, number)
+    assert float(doc["total"]) == 80.0, doc
+    if status != "draft":
+        assert float(doc["amount_outstanding"]) == 80.0, doc

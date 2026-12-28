@@ -17,7 +17,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
-from celerp.services.money import document_line_amount, to_decimal, to_stored_float
+from celerp.services.money import document_line_amount, money_total, round_money, to_decimal, to_stored_float
 from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
 from ui.components.table import EMPTY, breadcrumbs, display_enum, doc_href, fmt_money, format_value, searchable_select
@@ -63,9 +63,11 @@ _DOC_IMPORT_LABEL_KEYS = {
 }
 
 
-def _group_documents(rows: list[dict]) -> OrderedDict:
+def _group_documents(rows: list[dict], currency: str | None) -> tuple[OrderedDict, dict]:
     """The documents in the spreadsheet, keyed by (doc_type, doc_number): one row per line
-    item, the document's own fields taken from its first row."""
+    item, the document's own fields taken from its first row; and, by the same key, the note
+    on each document whose total its lines contradict or had to be worked out from them
+    (_settle_total)."""
     doc_map: OrderedDict = OrderedDict()
     for r in rows:
         doc_type = str(r.get("doc_type", "")).strip().lower()
@@ -75,10 +77,48 @@ def _group_documents(rows: list[dict]) -> OrderedDict:
         key = (doc_type, doc_number)
         try:
             _group_row(doc_map, key, r)
-        except APIError as e:  # a figure the books cannot keep as typed: the document is refused
-            doc_map.setdefault(key, {"doc_type": doc_type, "doc_number": doc_number, "line_items": []})
-            doc_map[key]["refusal"] = t("import.record_refused", entity_id=doc_number, refusal=api.error_message(e))
-    return doc_map
+        except APIError as e:
+            _refuse_figure(doc_map, key, e)
+    notes: dict = {}
+    for key, doc in doc_map.items():
+        try:
+            if "refusal" not in doc and (note := _settle_total(doc, currency)):
+                notes[key] = note
+        except APIError as e:
+            _refuse_figure(doc_map, key, e)
+    return doc_map, notes
+
+
+def _refuse_figure(doc_map: OrderedDict, key: tuple, e: APIError) -> None:
+    """Refuse the document a figure the books cannot keep belongs to, naming the figure."""
+    doc_type, doc_number = key
+    doc_map.setdefault(key, {"doc_type": doc_type, "doc_number": doc_number, "line_items": []})
+    doc_map[key]["refusal"] = t("import.record_refused", entity_id=doc_number, refusal=api.error_message(e))
+
+
+def _settle_total(doc: dict, currency: str | None) -> str | None:
+    """Check the document's total against its lines, as the file gives both. A total the file
+    leaves blank is taken from the lines when every line has an amount (else it is 0, as there
+    is nothing to work it out from); a total the lines contradict is kept as the file gives it.
+    Either way the note says so, for the review and the result. No note when the lines agree,
+    or when some line has no amount to add up."""
+    given = doc["total"]
+    amounts = [document_line_amount(line, currency) for line in doc["line_items"]]
+    lines = money_total(amounts, currency) if amounts and None not in amounts else None
+    if given is None:
+        doc["total"] = to_stored_float(lines, what="field.total") if lines is not None else 0.0
+        return t("docs_import.total_from_lines", number=doc["doc_number"],
+                 lines=fmt_money(lines, currency)) if lines is not None else None
+    if lines is None or (total := round_money(given, currency)) == lines:
+        return None
+    return t("docs_import.total_differs", number=doc["doc_number"], total=fmt_money(total, currency),
+             lines=fmt_money(lines, currency), difference=fmt_money(abs(total - lines), currency))
+
+
+def _total_notes(notes: list[str]) -> FT | str:
+    """The documents whose total the review or the result flags, each saying what was done."""
+    return Div(Details(Summary(t("docs_import.totals_to_check", n=len(notes))), *(P(n) for n in notes), open=True),
+               cls="flash flash--info mt-sm") if notes else ""
 
 
 def _group_row(doc_map: OrderedDict, key: tuple, r: dict) -> None:
@@ -91,7 +131,7 @@ def _group_row(doc_map: OrderedDict, key: tuple, r: dict) -> None:
             "issue_date": str(r.get("date", "")).strip() or None,
             "due_date": str(r.get("due_date", "")).strip() or None,
             "contact_name": str(r.get("contact_name", "")).strip() or None,
-            "total": cell_number(r, "total") or 0.0,
+            "total": cell_number(r, "total"),
             "status": str(r.get("status", "")).strip().lower() or "draft",
             "line_items": [],
         }
@@ -325,9 +365,11 @@ async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:
         company = await api.get_company(token)
     except APIError:
         company = {}
-    docs = [d for d in _group_documents(rows).values() if "refusal" not in d]
+    doc_map, notes = _group_documents(rows, company.get("currency"))
+    docs = [d for d in doc_map.values() if "refusal" not in d]
     submitted = form or {}
-    parts = [part for part in (_treatment_choice(docs, _iso_date(company.get("opening_balance_date")), submitted),
+    parts = [part for part in (_total_notes(list(notes.values())),
+                               _treatment_choice(docs, _iso_date(company.get("opening_balance_date")), submitted),
                                await _fund_choice(token, docs, company, submitted)) if part]
     return Div(*parts) if parts else ""
 
@@ -714,9 +756,15 @@ def setup_routes(app):
             return import_upload_form("/docs/import", _DOC_IMPORT_SPEC, error=t("import.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
+        try:
+            currency = (await api.get_company(token)).get("currency")
+        except APIError:
+            currency = None
+        doc_map, notes = _group_documents(rows, currency)
         records: list[dict] = []
         refused: list[str] = []
-        for (doc_type, doc_number), data in _group_documents(rows).items():
+        flagged: list[str] = []
+        for (doc_type, doc_number), data in doc_map.items():
             chosen = str(form.get(_TREATMENT_FIELD.format(doc_type=doc_type, doc_number=doc_number)) or "")
             refusal = data.get("refusal") or _status_refusal(data, chosen)
             if refusal:
@@ -724,6 +772,8 @@ def setup_routes(app):
                 continue
             if chosen:
                 data["import_treatment"] = chosen
+            if note := notes.get((doc_type, doc_number)):
+                flagged.append(note)
             records.append({
                 "event_type": "doc.created",
                 "data": data,
@@ -759,6 +809,7 @@ def setup_routes(app):
             back_href="/docs",
             import_more_href="/docs/import",
             has_mapping=True,
-            extra=P(A(t("docs_import.check_opening"), href="/reports/opening-tie-out",
-                      cls="drilldown-link"), cls="mt-md") if opening else "",
+            extra=Div(_total_notes(flagged) if created + updated > 0 else "",
+                      P(A(t("docs_import.check_opening"), href="/reports/opening-tie-out",
+                          cls="drilldown-link"), cls="mt-md") if opening else ""),
         )
