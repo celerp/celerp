@@ -2029,7 +2029,7 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
             detail = line.get("SalesItemLineDetail") or {}
             line_items.append(_stated_line(line.get("Description"), detail.get("Qty"), detail.get("UnitPrice"),
                                            line.get("Amount"), currency, "QuickBooks"))
-        sold = money_total(line["line_total"] for line in line_items)
+        sold = money_total(require_line_amount(line, currency or "") for line in line_items)
         total = to_decimal(invoice.get("TotalAmt"), tolerant=True)
         tax = to_decimal((invoice.get("TxnTaxDetail") or {}).get("TotalTax"), tolerant=True)
         # Its lines and tax are the total only where no line is a discount or a group, or sells

@@ -36,7 +36,8 @@ def _at(seconds: int) -> str:
 
 
 def _order(status: str, *, created: int = BEFORE, paid: int | None = None, method: str = "stripe", **fields) -> dict:
-    """An order of 2 of product 1, placed and paid that many seconds from now."""
+    """An order of 2 of product 1, placed and paid that many seconds from now. Tests make it as
+    they run: one made while the file loads is in the past by the end of a long run."""
     return {"id": 900, "number": "900", "status": status, "currency": "USD", "total": "10.00", "total_tax": "0",
             "date_created_gmt": _at(created), "date_paid_gmt": None if paid is None else _at(paid),
             "payment_method": method, "shipping_lines": [], "fee_lines": [],
@@ -78,29 +79,29 @@ async def _with_eight(store) -> None:  # noqa: F811
 
 
 @pytest.mark.parametrize("order", [
-    _order("processing", paid=BEFORE),
-    _order("completed", paid=BEFORE),
-    _order("on-hold", method="bacs"),
+    {"status": "processing", "paid": BEFORE},
+    {"status": "completed", "paid": BEFORE},
+    {"status": "on-hold", "method": "bacs"},
     # Paid after the read, but the store took the goods when the order was placed.
-    _order("processing", method="bacs", paid=AFTER),
-    _order("completed", method="cod", paid=AFTER),
+    {"status": "processing", "method": "bacs", "paid": AFTER},
+    {"status": "completed", "method": "cod", "paid": AFTER},
 ], ids=["processing", "completed", "on_hold", "transfer_paid_later", "cash_on_delivery"])
 async def test_an_order_the_stores_figure_counts_draws_nothing(store, order):  # noqa: F811
     await _with_eight(store)
-    assert await _import(store, order) == "created"
+    assert await _import(store, _order(**order)) == "created"
     assert await _sellable(store) == 8 and await _sent(store) == [8]
     [line] = (await _doc(store))["line_items"]
     assert line.get("item_id") is None and line["catalog_item_id"] == ITEM
 
 
 @pytest.mark.parametrize("order", [
-    _order("processing", created=AFTER, paid=AFTER),
-    _order("on-hold", created=AFTER, method="bacs"),
-    _order("processing", paid=AFTER),
+    {"status": "processing", "created": AFTER, "paid": AFTER},
+    {"status": "on-hold", "created": AFTER, "method": "bacs"},
+    {"status": "processing", "paid": AFTER},
 ], ids=["placed_later", "on_hold_later", "paid_later"])
 async def test_an_order_whose_goods_the_store_took_later_draws_them(store, order):  # noqa: F811
     await _with_eight(store)
-    assert await _import(store, order) == "created"
+    assert await _import(store, _order(**order)) == "created"
     assert await _sellable(store) == 6 and await _sent(store) == [6]
 
 
