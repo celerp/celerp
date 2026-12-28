@@ -137,14 +137,16 @@ async def _texts_holding(session: AsyncSession, company_id, uuids: list[str], ow
         return sa.select(sa.func.unnest(sa.literal(list(values), ARRAY(sa.Text))))
 
     texts: list[tuple[str, str]] = []
-    for model, text in ((Projection, Projection.entity_id + "\n" + sa.cast(Projection.state, sa.Text)),
-                        (LedgerEntry, sa.cast(LedgerEntry.data, sa.Text))):
+    for model, key, text in (
+            (Projection, Projection.entity_id, Projection.entity_id + "\n" + sa.cast(Projection.state, sa.Text)),
+            (LedgerEntry, LedgerEntry.id, sa.cast(LedgerEntry.data, sa.Text))):
         held = sa.func.regexp_matches(text, _UUID, "g").table_valued(
-            sa.column("held", ARRAY(sa.Text))).render_derived()
+            sa.column("held", ARRAY(sa.Text))).render_derived().lateral()
+        # A join, not a test per row: PostgreSQL would list the ids again for every record.
+        holding = sa.select(key).join(held, sa.true()).where(
+            model.company_id == company_id, model.entity_id.not_in(listed(own)), held.c.held[1].in_(listed(uuids)))
         texts += [(eid, body) for eid, body in (await session.execute(sa.select(model.entity_id, text).where(
-            model.company_id == company_id, model.entity_id.not_in(listed(own)),
-            sa.exists(sa.select(sa.literal(1)).select_from(held).where(held.c.held[1].in_(listed(uuids)))),
-        ))).all()]
+            model.company_id == company_id, key.in_(holding.correlate(None))))).all()]
     return texts
 
 

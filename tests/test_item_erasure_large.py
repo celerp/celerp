@@ -56,6 +56,17 @@ async def test_what_mentions_the_items_of_a_large_import_is_found_in_one_read(se
     assert await depended_on(session, company_id, {line: [line], ids[3]: [ids[3]]}) == {line}
 
 
+async def test_the_ids_are_listed_once_and_not_again_for_every_other_record(session):
+    company_id = await _company(session)
+    ids = [f"item:{uuid.uuid4()}" for _ in range(20_000)]
+    await session.execute(sa.insert(Projection), [
+        {"company_id": company_id, "entity_id": f"note:{uuid.uuid4()}", "entity_type": "note", "version": 1,
+         "state": {"text": f"item:{uuid.uuid4()}"}, "updated_at": datetime.now(timezone.utc)} for _ in range(10_000)])
+    # Listing 20,000 ids for each of 10,000 records takes far longer than this; once takes well under a second.
+    await session.execute(sa.text("SET LOCAL statement_timeout = '4s'"))
+    assert await depended_on(session, company_id, {e: [e] for e in ids}) == set()
+
+
 async def test_only_an_item_a_connector_knows_is_remembered_as_erased(session):
     company_id = await _company(session)
     imported, synced = f"item:{uuid.uuid4()}", "item:shop:7"
