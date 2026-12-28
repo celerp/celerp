@@ -185,9 +185,13 @@ def stored_line(exc: BaseException, connector_name: str, about: str = "") -> str
     """One error line a sync or a queued change keeps of ``exc``, after what it was about
     ("SKU A-1"): a refusal as its keyed refusal's JSON (stored_refusal), which the card
     reads back in the reader's own language; anything else as its text."""
+    return reason_line(stored_refusal(exc, connector_name), about)
+
+
+def reason_line(stored: dict | str, about: str = "") -> str:
+    """The error line of a reason already kept by stored_refusal."""
     from celerp.json_text import dump_json
 
-    stored = stored_refusal(exc, connector_name)
     text = dump_json(stored) if isinstance(stored, dict) else stored
     return (f"{about}: {text}" if about else text)[:2000]
 

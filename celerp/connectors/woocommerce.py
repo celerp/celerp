@@ -26,7 +26,7 @@ from celerp.accounting_roles import catalog_refusal, refusal_detail
 from celerp.connectors.http import RateLimitedClient, raise_for_store_status
 from celerp.connectors.product_links import INVENTORY
 from celerp.services.outbound_url import validate_public_base_url
-from celerp.connectors.execution import stored_line
+from celerp.connectors.execution import reason_line, stored_line, stored_refusal
 from celerp.connectors.images import _CERT_TAGS, pull_store_files, retry_unpulled_files
 from celerp.connectors.base import (
     ConnectorBase,
@@ -40,6 +40,8 @@ from celerp.connectors.base import (
     SyncEntity,
     SyncResult,
     contact_matches,
+    follow_pages,
+    listed,
     direction_label,
     entity_allowed,
     flow_direction,
@@ -281,35 +283,21 @@ class WooCommerceConnector(ConnectorBase):
         params: dict | None = None,
     ) -> list[dict[str, Any]]:
         """Fetch all pages using WooCommerce page-based pagination."""
-        results: list[dict[str, Any]] = []
         base_url = _base_url(ctx)
         auth = _auth(ctx)
-        page = 1
 
         async with _http_client() as client:
-            while True:
-                page_params = {"per_page": _PER_PAGE, "page": page, **(params or {})}
-                resp = await client.get(
-                    f"{base_url}{path}",
-                    auth=auth,
-                    params=page_params,
-                )
+            async def ask(query: dict[str, Any]) -> tuple[list, dict[str, Any] | None]:
+                resp = await client.get(f"{base_url}{path}", auth=auth, params=query)
                 _raise_for_status(resp)
-                data = resp.json()
-                results.extend(data)
-                if not data:
-                    break
-                total_pages_hdr = resp.headers.get("X-WP-TotalPages")
-                if total_pages_hdr is not None:
-                    if page >= int(total_pages_hdr):
-                        break
-                elif len(data) < _PER_PAGE:
-                    # No total-pages header (proxy stripped it / error envelope):
-                    # keep paging until a short page rather than truncating at 1.
-                    break
-                page += 1
+                rows = listed({"rows": resp.json()}, "rows", self.display_name)
+                pages = resp.headers.get("X-WP-TotalPages")
+                # No total-pages header (proxy stripped it / error envelope):
+                # keep paging until a short page rather than truncating at 1.
+                more = query["page"] < int(pages) if pages is not None else len(rows) >= _PER_PAGE
+                return rows, {**query, "page": query["page"] + 1} if rows and more else None
 
-        return results
+            return await follow_pages(ask, {"per_page": _PER_PAGE, "page": 1, **(params or {})})
 
     # -- Products --------------------------------------------------------------
 
@@ -356,11 +344,11 @@ class WooCommerceConnector(ConnectorBase):
             params["dates_are_gmt"] = "true"
 
         try:
-            products, read_errors, incomplete, unread = await self._store_products(ctx, params, ids)
+            products, failed, incomplete, unread = await self._store_products(ctx, params, ids)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
             return result
-        errors += read_errors
+        errors += [reason_line(record.reason, record.label) for record in failed]
         _upsert.hold_unread(pending, unread)
 
         for remote in products:
@@ -407,12 +395,12 @@ class WooCommerceConnector(ConnectorBase):
 
     async def _store_products(
         self, ctx: ConnectorContext, params: dict, ids: Sequence[str] = (),
-    ) -> tuple[list[RemoteProduct], list[str], set[str], list[_upsert.UnreadRecord]]:
+    ) -> tuple[list[RemoteProduct], list[_upsert.UnreadRecord], set[str], list[_upsert.UnreadRecord]]:
         """Every sellable product the store returns for ``params`` or in ``ids``, a variable product's
-        variations each as their own: the products, the errors reading variations, the
-        products not read in full, and the records that could not be read."""
+        variations each as their own: the products, those whose variations the store did not
+        answer, the products not read in full, and the records that could not be read."""
         out: list[RemoteProduct] = []
-        errors: list[str] = []
+        failed: list[_upsert.UnreadRecord] = []
         incomplete: set[str] = set()
         unread: list[_upsert.UnreadRecord] = []
 
@@ -472,7 +460,9 @@ class WooCommerceConnector(ConnectorBase):
             try:
                 variations = await self._paginate(ctx, f"/products/{pid}/variations")
             except (httpx.HTTPStatusError, ValueError) as exc:
-                errors.append(stored_line(exc, self.name, f"Product {pid} variations"))
+                failed.append(_upsert.UnreadRecord(
+                    pid, f"Product {product.get('name') or pid} variations", self.display_name,
+                    stored_refusal(exc, self.name)))
                 incomplete.add(pid)
                 continue
             missed: list[_upsert.UnreadRecord] = []
@@ -483,14 +473,11 @@ class WooCommerceConnector(ConnectorBase):
                 incomplete.add(pid)
                 unread += [replace(record, key=f"{pid}:{record.key}" if record.key else pid) for record in missed]
         incomplete.update(record.key.partition(":")[0] for record in unread if record.key)
-        return out, errors, incomplete, unread
+        return out, failed, incomplete, unread
 
     async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct]:
-        products, errors, _, unread = await self._store_products(ctx, {})
-        errors += [record.line for record in unread]
-        if errors:
-            raise ValueError("; ".join(errors))
-        return products
+        products, failed, _, unread = await self._store_products(ctx, {})
+        return [*products, *failed, *unread]
 
     @needs_modules("celerp-docs")
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
@@ -500,12 +487,14 @@ class WooCommerceConnector(ConnectorBase):
             "after": _gmt_param(orders_from), "dates_are_gmt": "true",
             "_fields": "id,number,status,date_created_gmt,total,currency",
         })
-        return [RemoteOrder(
-            id=str(o.get("id")), number=str(o.get("number") or o.get("id")),
+        unread: list[_upsert.UnreadRecord] = []
+        read = _upsert.read_records(self, "Order", orders, id_field="id", name_field="number", unread=unread)
+        return [*(RemoteOrder(
+            id=key, number=str(o.get("number") or key),
             status=str(o.get("status") or ""), created=_gmt(o.get("date_created_gmt")),
             total=to_float(o.get("total"), tolerant=True), currency=o.get("currency"),
             posts=str(o.get("status") or "") in WOOCOMMERCE_ISSUED_STATUSES,
-        ) for o in orders]
+        ) for key, _, o in read), *unread]
 
     @needs_modules("celerp-inventory")
     async def _reconcile_missing_product_links(

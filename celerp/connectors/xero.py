@@ -40,6 +40,8 @@ from celerp.connectors.base import (
     SyncDirection,
     SyncEntity,
     SyncResult,
+    follow_pages,
+    listed,
 )
 import celerp.connectors.upsert as _upsert
 from celerp.modules.boundary import needs_modules
@@ -179,6 +181,11 @@ def _xero_when(value) -> datetime | None:
         return None
 
 
+def _xero_item(item: dict) -> tuple[str, dict]:
+    """An item as the import reads it: its SKU and itself."""
+    return (item.get("Code") or "").strip(), item
+
+
 class XeroConnector(ConnectorBase):
     name = "xero"
     display_name = "Xero"
@@ -210,25 +217,19 @@ class XeroConnector(ConnectorBase):
         """Fetch a resource. Paginating endpoints (Invoices, Contacts) use Xero's
         page-based paging; endpoints that return the full set in one response
         (Items) pass paginated=False and are fetched in a single request."""
-        results: list[dict[str, Any]] = []
-        page = 1
         headers = _headers()
         if since:
             headers["If-Modified-Since"] = since.strftime("%a, %d %b %Y %H:%M:%S GMT")
         async with RateLimitedClient(timeout=_RELAY_TIMEOUT_S, require_execution=True) as client:
-            while True:
-                params = {"page": page, "pageSize": _PAGE_SIZE} if paginated else {}
-                if where:
-                    params["where"] = where
+            async def ask(params: dict[str, Any]) -> tuple[list, dict[str, Any] | None]:
                 resp = await client.get(f"{_api_base()}{path}", headers=headers, params=params)
                 resp.raise_for_status()
-                data = resp.json()
-                items = data.get(key, [])
-                results.extend(items)
-                if not paginated or len(items) < _PAGE_SIZE:
-                    break
-                page += 1
-        return results
+                items = listed(resp.json(), key, self.display_name)
+                more = paginated and len(items) >= _PAGE_SIZE
+                return items, {**params, "page": params["page"] + 1} if more else None
+
+            first = {"page": 1, "pageSize": _PAGE_SIZE} if paginated else {}
+            return await follow_pages(ask, {**first, "where": where} if where else first)
 
     # -- Products (Items in Xero) ----------------------------------------------
 
@@ -264,8 +265,10 @@ class XeroConnector(ConnectorBase):
         unread: list[_upsert.UnreadRecord] = []
         for item_id, label, (sku, xero_item) in _upsert.read_records(
                 self, "Item", items, id_field="ItemID", name_field="Name", unread=unread,
-                parse=lambda row: ((row.get("Code") or "").strip(), row)):
+                parse=_xero_item):
+            processed.add(item_id)
             if not sku:
+                pending[item_id] = _upsert.no_sku_entry(self, item_id, label)
                 result.skipped += 1
                 continue
 
@@ -372,22 +375,27 @@ class XeroConnector(ConnectorBase):
 
     async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct]:
         items = await self._paginate(ctx, "/Items", "Items", paginated=False)
-        return [RemoteProduct(
-            key=str(i["ItemID"]), product_id=str(i["ItemID"]), variation_id=None,
-            sku=(i.get("Code") or "").strip(), name=i.get("Name") or "",
+        unread: list[_upsert.UnreadRecord] = []
+        read = _upsert.read_records(
+            self, "Item", items, id_field="ItemID", name_field="Name", unread=unread, parse=_xero_item)
+        return [*(RemoteProduct(
+            key=key, product_id=key, variation_id=None, sku=sku, name=i.get("Name") or "",
             description=i.get("Description"),
             price=to_float((i.get("SalesDetails") or {}).get("UnitPrice"), tolerant=True),
             modified=_xero_when(i.get("UpdatedDateUTC")),
-        ) for i in items]
+        ) for key, _, (sku, i) in read), *unread]
 
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
         invoices = await self._paginate(ctx, "/Invoices", "Invoices", where=_from_date(orders_from))
-        return [RemoteOrder(
-            id=str(inv["InvoiceID"]), number=str(inv.get("InvoiceNumber") or inv["InvoiceID"]),
+        unread: list[_upsert.UnreadRecord] = []
+        read = _upsert.read_records(
+            self, "Invoice", invoices, id_field="InvoiceID", name_field="InvoiceNumber", unread=unread)
+        return [*(RemoteOrder(
+            id=key, number=str(inv.get("InvoiceNumber") or key),
             status=str(inv.get("Status") or "").lower(),
             created=_xero_when(inv.get("DateString") or inv.get("Date")),
             total=to_float(inv.get("Total"), tolerant=True), currency=inv.get("CurrencyCode"), posts=False,
-        ) for inv in invoices if inv.get("Type") == "ACCREC"]
+        ) for key, _, inv in read if inv.get("Type") == "ACCREC"), *unread]
 
     # -- Contacts --------------------------------------------------------------
 

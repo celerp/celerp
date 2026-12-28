@@ -34,14 +34,7 @@ class UnreadRecord:
     key: str | None
     label: str
     service: str
-
-    @property
-    def line(self) -> str:
-        """The error line the run keeps of it."""
-        from celerp.accounting_roles import Refused
-        from celerp.connectors.execution import stored_line
-
-        return stored_line(Refused("connectors.record_unreadable", service=self.service), self.service, self.label)
+    reason: dict | str | None = None  # why it was left out, when it is not that it cannot be read
 
     @property
     def entry(self) -> dict:
@@ -49,7 +42,7 @@ class UnreadRecord:
         from celerp.accounting_roles import catalog_refusal
 
         return {"id": self.key or f"{_NO_ID}{self.label}", "label": self.label, "kind": UNWRITTEN,
-                "reason": catalog_refusal("connectors.record_unreadable", service=self.service)}
+                "reason": self.reason or catalog_refusal("connectors.record_unreadable", service=self.service)}
 
 
 def hold_unread(pending: dict, unread: list[UnreadRecord]) -> None:
@@ -74,11 +67,9 @@ def hold_unwritten(exc: Exception, connector, *, key: str, label: str, pending: 
     if not refused and not isinstance(exc, (*_MALFORMED, DataError, IntegrityError)):
         errors.append(stored_line(exc, connector.name, label))
         return
-    entry = UnreadRecord(key, label, connector.display_name).entry
     # A refusal says what to do; what a malformed value raised says nothing to a person.
-    if refused or hasattr(exc, "detail") or type(exc) is ValueError:
-        entry["reason"] = refusal_detail(exc)
-    pending[key] = entry
+    says = refused or hasattr(exc, "detail") or type(exc) is ValueError
+    pending[key] = UnreadRecord(key, label, connector.display_name, refusal_detail(exc) if says else None).entry
 
 
 def to_retry(attention: list[dict] | None, since):
@@ -134,6 +125,14 @@ def _text(value) -> str | None:
     return (str(value).strip() or None) if isinstance(value, (str, int)) and not isinstance(value, bool) else None
 
 
+def no_sku_entry(connector, key: str, label: str) -> dict:
+    """The attention entry of a product the platform holds without a SKU."""
+    from ui.i18n import t
+
+    return {"id": key, "label": label, "kind": "no_sku",
+            "reason": t("connectors.attention_no_sku", service=connector.display_name)}
+
+
 async def import_store_product(
     ctx, connector, *, key: str, label: str, result, pending: dict, first_sync=None,
     errors: list[str], stock_unknown: bool = False, **fields,
@@ -155,8 +154,7 @@ async def import_store_product(
 
     sku = fields.pop("sku")
     if not sku:
-        pending[key] = {"id": key, "label": label, "kind": "no_sku",
-                        "reason": t("connectors.attention_no_sku", service=connector.display_name)}
+        pending[key] = no_sku_entry(connector, key, label)
         result.skipped += 1
         return None
     # A store product the preview did not show (in the store since) is left alone.

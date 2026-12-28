@@ -416,3 +416,119 @@ async def test_a_customer_whose_contact_was_deleted_in_celerp_counts_as_unchange
     ctx.company_id = str(cid)
     orders = await connector.sync_orders(ctx)
     assert (orders.ok, orders.created, orders.attention) == (True, 1, [])
+
+
+# -- The first sync's preview, and an answer without its list ------------------------------------
+
+def _split(rows) -> tuple[list[str], list[str]]:
+    """What a preview read, and what it names as left out."""
+    return ([getattr(r, "sku", None) or r.number for r in rows if not isinstance(r, UnreadRecord)],
+            [r.label for r in rows if isinstance(r, UnreadRecord)])
+
+
+async def test_a_woocommerce_preview_shows_what_was_read_and_names_what_was_not():
+    with respx.mock as mock:
+        mock.get(f"{WOO}/products").mock(return_value=httpx.Response(200, json=[
+            _woo_product(1), _woo_product(2, sku=["odd"]), _woo_product(3, type="variable", name="Shoe")]))
+        mock.get(f"{WOO}/products/3/variations").mock(return_value=httpx.Response(500, json={}))
+        mock.get(f"{WOO}/orders").mock(return_value=httpx.Response(200, json=[{"id": 9, "number": "9"}, "text"]))
+        products = await WooCommerceConnector().preview_products(_woo_ctx())
+        orders = await WooCommerceConnector().preview_orders(_woo_ctx(), SINCE)
+    read, left_out = _split(products)
+    assert read == ["W-1"] and len(left_out) == 2
+    assert any("Shoe" in label for label in left_out) and any("Product 2" in label for label in left_out)
+    assert _split(orders) == (["9"], ["Order at position 2"])
+
+
+async def test_a_shopify_preview_shows_what_was_read_and_names_what_was_not():
+    card = copy.deepcopy(GQL_PRODUCTS_PAGE_2[0])
+    card["variants"]["nodes"][0]["sku"] = "GC"
+    broken = {**copy.deepcopy(card), "legacyResourceId": "103", "title": "No variants", "variants": None}
+    read, left_out = _split(await _shopify("preview_products", products=[broken, card]))
+    assert read == ["GC"] and len(left_out) == 1 and "No variants" in left_out[0]
+    with respx.mock as mock:
+        mock.post(GRAPHQL).mock(side_effect=_shop(orders=[{**GQL_ORDERS[0], "lineItems": None}, GQL_ORDERS[1]]))
+        read, left_out = _split(await ShopifyConnector().preview_orders(_shopify_ctx(), SINCE))
+    assert len(read) == 1 and "#1001" in left_out[0]
+
+
+@pytest.mark.parametrize("platform", ["quickbooks", "xero"])
+async def test_an_accounting_preview_shows_what_was_read_and_names_what_was_not(monkeypatch, platform):
+    connector, ctx, answer = _accounting(monkeypatch, platform)
+    answer(_ROWS[platform]["sync_products"])
+    read, left_out = _split(await connector.preview_products(ctx))
+    assert read == ["B"] and left_out == ["Item No id", "Item at position 2"]
+    answer(_ROWS[platform]["sync_orders"])
+    read, left_out = _split(await connector.preview_orders(ctx, SINCE))
+    assert read == ["1002"] and left_out == ["Invoice 1001", "Invoice at position 2"]
+
+
+async def test_the_preview_keeps_the_records_it_could_not_read_apart_from_its_counts(connector_session):
+    from datetime import date
+
+    from celerp.connectors.base import RemoteOrder, RemoteProduct
+    from celerp.connectors.first_sync import build_preview
+
+    cid = await seed_company(connector_session)
+    store = WooCommerceConnector()
+    missed = [UnreadRecord("2", "Product 2", "WooCommerce"), UnreadRecord(None, "Order at position 2", "WooCommerce")]
+    store.preview_products = AsyncMock(return_value=[
+        RemoteProduct(key="1", product_id="1", variation_id=None, sku="W-1", name="One", description=None,
+                      price=1.0, modified=None), missed[0]])
+    store.preview_orders = AsyncMock(return_value=[
+        RemoteOrder(id="9", number="9", status="pending", created=None, total=1.0, currency="USD", posts=False), missed[1]])
+    preview = await build_preview(store, _woo_ctx(str(cid)), {"products": "inbound", "orders": "inbound"},
+                                  date(2026, 5, 1), SINCE, config_id=1)
+    assert [p["sku"] for p in preview.new] == ["W-1"] and [o["number"] for o in preview.orders] == ["9"]
+    assert [r["label"] for r in preview.unread] == ["Product 2", "Order at position 2"]
+    assert all(r["reason"] for r in preview.unread) and "1 " in preview.order_effect
+
+
+@pytest.mark.parametrize("platform", ["shopify", "woocommerce", "quickbooks", "xero"])
+@pytest.mark.parametrize("answer", ["no-list", "not-an-object"])
+async def test_a_success_answer_without_its_list_is_a_failed_read(monkeypatch, platform, answer):
+    """It is never an empty list: the run fails and the next one starts from the same place."""
+    if platform == "shopify":
+        connector, ctx, bodies = ShopifyConnector(), _shopify_ctx(), ({"data": {"customers": {}}}, {"data": {}})
+    elif platform == "woocommerce":
+        connector, ctx, bodies = WooCommerceConnector(), _woo_ctx(), ({"code": "x"}, "text")
+    else:
+        ctx = ConnectorContext(company_id="test-co", access_token="t", store_handle="1", extra={"realm_id": "1"})
+        connector = QuickBooksConnector() if platform == "quickbooks" else XeroConnector()
+        bodies = ({"QueryResponse": {"maxResults": 5}} if platform == "quickbooks" else {"Status": "OK"}), ["odd"]
+        monkeypatch.setattr("celerp.connectors.outbound_queue.queued_payloads", AsyncMock(return_value=[]))
+    entity = "sync_products" if platform == "woocommerce" else "sync_contacts"
+    with respx.mock as mock:
+        mock.route().mock(return_value=httpx.Response(200, json=bodies[answer == "not-an-object"]))
+        try:
+            said = "; ".join((await getattr(connector, entity)(ctx, since=SINCE)).errors or [])
+        except ValueError as exc:
+            said = str(getattr(exc, "detail", exc))
+    assert "list_unreadable" in said and connector.display_name in said
+
+
+async def test_a_quickbooks_answer_that_found_nothing_is_an_empty_list():
+    ctx = ConnectorContext(company_id="test-co", access_token="t", store_handle="1", extra={"realm_id": "1"})
+    with respx.mock as mock:
+        mock.route().mock(return_value=httpx.Response(200, json={"QueryResponse": {}, "time": "2026-05-01"}))
+        result = await QuickBooksConnector().sync_contacts(ctx, since=SINCE)
+    assert result.ok and result.attention == []
+
+
+@pytest.mark.parametrize("platform,rows,named", [
+    ("quickbooks", [{"Id": "3", "Name": "Gift set", "Type": "Group"}, {"Id": "4", "Name": "Tools", "Type": "Category"},
+                    {"Id": "5", "Type": "Service"}], [("3", "unsupported"), ("5", "no_sku")]),
+    ("xero", [{"ItemID": "3", "Name": "Gift set"}], [("3", "no_sku")]),
+])
+async def test_an_accounting_item_left_out_is_named_with_what_to_do(monkeypatch, platform, rows, named):
+    """A QuickBooks category is a folder, not an item, so it is not named."""
+    connector, ctx, answer = _accounting(monkeypatch, platform)
+    answer(rows)
+    result = await connector.sync_products(ctx)
+    assert result.ok and [(e["id"], e["kind"]) for e in result.attention] == named
+    assert all(e["reason"] for e in result.attention)
+    again = await connector.sync_products(ctx, since=SINCE, attention=result.attention)
+    assert [e["id"] for e in again.attention] == [key for key, _ in named]
+    if platform == "quickbooks":
+        assert "Bundle" in str(result.attention[0]["reason"])
+        assert [r.label for r in await connector.preview_products(ctx) if isinstance(r, UnreadRecord)] == ["Item Gift set"]

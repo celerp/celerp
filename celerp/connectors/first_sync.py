@@ -40,6 +40,7 @@ class FirstSyncPreview:
     problems: list[dict] = field(default_factory=list)    # store products that cannot link
     to_publish: list[dict] = field(default_factory=list)  # Celerp products the store lacks
     orders: list[dict] = field(default_factory=list)
+    unread: list[dict] = field(default_factory=list)      # records the lists above leave out, and why
     posting_orders: int = 0
     order_effect: str = ""
     start_notice: str = ""  # why the first day is later than the day picked, when it is
@@ -68,6 +69,14 @@ class FirstSyncPreview:
         figure they reviewed and where the store held it (the row's stock_change). The stock
         push sets Celerp's count over that figure only, and only where it was read."""
         return {r["entity_id"]: r["stock_change"] for r in self.matches if r.get("stock_change")}
+
+
+def _apart(rows: list, preview: FirstSyncPreview) -> list:
+    """The records a connector's preview read; those it left out go on ``preview.unread``."""
+    from celerp.connectors.upsert import UnreadRecord
+
+    preview.unread += [row.entry for row in rows if isinstance(row, UnreadRecord)]
+    return [row for row in rows if not isinstance(row, UnreadRecord)]
 
 
 def _newest_first(rows: list[dict], key: str = "modified") -> list[dict]:
@@ -224,7 +233,7 @@ async def build_preview(
     preview.sent = tuple(key for key, each in runs.items() if each and not pulled[key])
 
     if "orders" in syncs:
-        orders = await connector.preview_orders(ctx, start)
+        orders = _apart(await connector.preview_orders(ctx, start), preview)
         preview.orders = _newest_first([
             {"id": o.id, "number": o.number, "status": o.status, "created": o.created,
              "status_key": _status_key(connector, o.status),
@@ -254,7 +263,7 @@ async def _preview_products(
     from celerp.connectors.execution import stored_refusal
     from celerp.connectors.product_links import external_link_for_state
 
-    remote_products = await connector.preview_products(ctx)
+    remote_products = _apart(await connector.preview_products(ctx), preview)
     cid = uuid.UUID(str(ctx.company_id))
     store_skus = set()
     stock_goes_out = entity_allowed(connector, "inventory_out", directions)

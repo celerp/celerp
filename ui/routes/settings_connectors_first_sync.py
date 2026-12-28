@@ -184,6 +184,7 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
         dated,
         P(preview["start_notice"], cls="flash flash--info") if preview.get("start_notice") else Span(),
         P(preview["order_effect"], cls="flash flash--info") if preview.get("order_effect") else Span(),
+        _left_out(platform, preview.get("unread") or [], lang),
         *[P(t("connectors.preview_uncounted", lang, kind=entity_flow_label(key, lang)), cls="settings-hint")
           for key in uncounted],
         *[P(t("connectors.preview_sends_only", lang, kind=entity_flow_label(key, lang)), cls="settings-hint")
@@ -196,6 +197,17 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
         hx_get=_preview_url(platform, show, orders_from) + "&fragment=1",
         hx_trigger="connectorDirectionsChanged from:body",
         hx_swap="outerHTML",
+    )
+
+
+def _left_out(platform: str, unread: list[dict], lang: str) -> FT:
+    """The records the tables leave out, each named with its reason and what to do."""
+    if not unread:
+        return Span()
+    return Details(
+        Summary(t("connectors.preview_unread", lang, service=get_connector(platform).display_name, n=len(unread))),
+        Ul(*[Li(Strong(r["label"]), ": ", refusal_text(r["reason"])) for r in unread]),
+        open=len(unread) <= 10, cls="flash flash--warning",
     )
 
 

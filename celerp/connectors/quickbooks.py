@@ -24,6 +24,7 @@ from typing import Any
 
 import httpx
 
+from celerp.accounting_roles import catalog_refusal
 from celerp.connectors.http import RateLimitedClient
 from celerp.connectors.execution import stored_line
 from celerp.connectors.base import (
@@ -39,6 +40,7 @@ from celerp.connectors.base import (
     SyncEntity,
     SyncResult,
     contact_matches,
+    listed,
     store_holds_records,
 )
 import celerp.connectors.upsert as _upsert
@@ -82,6 +84,22 @@ def _qb_sku(item: dict) -> str:
 _QB_ITEM_TYPES = ("Service", "Inventory", "NonInventory")
 
 
+def _qb_item(item: dict) -> tuple[str, dict]:
+    """An item as the import reads it: its SKU and itself. One without a type cannot be read."""
+    if not item.get("Type"):
+        raise ValueError("no Type")
+    return _qb_sku(item), item
+
+
+def _left_out(item: dict) -> dict | None:
+    """Why an item of a type Celerp does not import is left out, with what to do; None for a
+    category, which is a folder of items and not one itself."""
+    if item["Type"] == "Category":
+        return None
+    kind = {"Group": "Bundle"}.get(item["Type"], item["Type"])  # as QuickBooks shows it
+    return catalog_refusal("connectors.attention_item_type", service=QuickBooksConnector.display_name, type=kind)
+
+
 def _qb_when(value) -> datetime | None:
     try:
         return datetime.fromisoformat(str(value)) if value else None
@@ -108,6 +126,18 @@ def _headers(ctx: ConnectorContext) -> dict[str, str]:
     }
 
 
+def _answered(data) -> list[dict[str, Any]]:
+    """The rows of one query's answer. QuickBooks answers a query that finds nothing with
+    neither a list nor a count; any other answer without a list is a failed read."""
+    answer = data.get("QueryResponse") if isinstance(data, dict) else None
+    if isinstance(answer, dict):
+        rows = next((val for val in answer.values() if isinstance(val, list)), None)
+        if rows is None and not answer.get("maxResults"):
+            return []
+        answer = {"rows": rows}
+    return listed(answer, "rows", QuickBooksConnector.display_name)
+
+
 async def _query(ctx: ConnectorContext, sql: str) -> list[dict[str, Any]]:
     """Execute a QuickBooks query and return all rows."""
     base = _base_url(ctx)
@@ -122,13 +152,7 @@ async def _query(ctx: ConnectorContext, sql: str) -> list[dict[str, Any]]:
                 params={"query": paginated, "minorversion": "65"},
             )
             resp.raise_for_status()
-            data = resp.json()
-            query_resp = data.get("QueryResponse", {})
-            rows = []
-            for key, val in query_resp.items():
-                if isinstance(val, list):
-                    rows = val
-                    break
+            rows = _answered(resp.json())
             results.extend(rows)
             if len(rows) < _PAGE_SIZE:
                 break
@@ -243,13 +267,17 @@ class QuickBooksConnector(ConnectorBase):
         unread: list[_upsert.UnreadRecord] = []
         for item_id, label, (sku, qb_item) in _upsert.read_records(
                 self, "Item", items, id_field="Id", name_field="Name", unread=unread,
-                parse=lambda row: (_qb_sku(row), row)):
-            item_type = qb_item.get("Type", "")
+                parse=_qb_item):
+            processed.add(item_id)
+            item_type = qb_item["Type"]
             if item_type not in _QB_ITEM_TYPES:
+                if reason := _left_out(qb_item):
+                    pending[item_id] = {"id": item_id, "label": label, "kind": "unsupported", "reason": reason}
                 result.skipped += 1
                 continue
 
             if not sku:
+                pending[item_id] = _upsert.no_sku_entry(self, item_id, label)
                 result.skipped += 1
                 continue
 
@@ -283,21 +311,28 @@ class QuickBooksConnector(ConnectorBase):
 
     async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct]:
         items = await _query(ctx, f"SELECT * FROM Item{_where('Active = true')}")
-        return [RemoteProduct(
-            key=str(i["Id"]), product_id=str(i["Id"]), variation_id=None, sku=_qb_sku(i),
+        unread: list[_upsert.UnreadRecord] = []
+        read = _upsert.read_records(self, "Item", items, id_field="Id", name_field="Name", unread=unread, parse=_qb_item)
+        unread += [_upsert.UnreadRecord(key, label, self.display_name, reason) for key, label, (_, i) in read
+                   if i["Type"] not in _QB_ITEM_TYPES and (reason := _left_out(i))]
+        return [*(RemoteProduct(
+            key=key, product_id=key, variation_id=None, sku=sku,
             name=i.get("Name") or "", description=i.get("Description"),
             price=to_float(i.get("UnitPrice"), tolerant=True),
             modified=_qb_when((i.get("MetaData") or {}).get("LastUpdatedTime")),
-        ) for i in items if i.get("Type", "") in _QB_ITEM_TYPES]
+        ) for key, _, (sku, i) in read if i["Type"] in _QB_ITEM_TYPES), *unread]
 
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
         invoices = await _query(ctx, f"SELECT * FROM Invoice{_where(_from_date(orders_from))}")
-        return [RemoteOrder(
-            id=str(inv["Id"]), number=str(inv.get("DocNumber") or inv["Id"]),
+        unread: list[_upsert.UnreadRecord] = []
+        read = _upsert.read_records(
+            self, "Invoice", invoices, id_field="Id", name_field="DocNumber", unread=unread)
+        return [*(RemoteOrder(
+            id=key, number=str(inv.get("DocNumber") or key),
             status="paid" if to_float(inv.get("Balance"), tolerant=True) == 0 else "open",
             created=_qb_when(inv.get("TxnDate")), total=to_float(inv.get("TotalAmt"), tolerant=True),
             currency=(inv.get("CurrencyRef") or {}).get("value"), posts=False,
-        ) for inv in invoices]
+        ) for key, _, inv in read), *unread]
 
     # -- Invoices / Orders -----------------------------------------------------
 

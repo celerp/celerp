@@ -45,6 +45,7 @@ from celerp.connectors.base import (
     SyncEntity,
     SyncResult,
     follow_pages,
+    listed,
 )
 import celerp.connectors.upsert as _upsert
 from celerp.accounting_roles import Refused, catalog_refusal
@@ -207,8 +208,10 @@ class ShopifyConnector(ConnectorBase):
         connection (in the node, or in each entry of one of its lists) read to its end."""
         async with RateLimitedClient(require_execution=True) as client:
             async def ask(variables: dict) -> tuple[list, dict | None]:
-                page = _read_now((await self._graphql(ctx, client, conn.query, variables))[conn.root])
-                for node in page["nodes"]:
+                page = (await self._graphql(ctx, client, conn.query, variables)).get(conn.root)
+                nodes = listed(page, "nodes", self.display_name)
+                _read_now(page)
+                for node in nodes:
                     try:
                         for nested in conn.nested:
                             await self._read_rest_of(ctx, client, node, nested)
@@ -219,7 +222,7 @@ class ShopifyConnector(ConnectorBase):
                         # Part of this record is missing: it is read as malformed, never in part.
                         for nested in conn.nested if isinstance(node, dict) else ():
                             node[nested.field] = None
-                return page["nodes"], _next_page(page, variables)
+                return nodes, _next_page(page, variables)
 
             return await follow_pages(ask, {"after": None, "query": search})
 
@@ -340,17 +343,15 @@ class ShopifyConnector(ConnectorBase):
 
     async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct]:
         products, unread = await self._store_products(ctx, None)
-        _refuse_unread(unread)
-        return products
+        return [*products, *unread]
 
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
         orders, unread = await self._records(ctx, _ORDERS, _search(created_at=orders_from))
-        _refuse_unread(unread)
-        return [RemoteOrder(
+        return [*(RemoteOrder(
             id=str(o["id"]), number=str(o.get("name") or o["id"]),
             status=str(o.get("financial_status") or ""), created=_when(o.get("created_at")),
             total=to_float(o.get("total_price"), tolerant=True), currency=o.get("currency"), posts=False,
-        ) for o in orders]
+        ) for o in orders), *unread]
 
     @staticmethod
     def _product_files(product: dict[str, Any]) -> list[dict]:
@@ -966,12 +967,6 @@ def _paid_on(transactions: list[dict] | None) -> str | None:
     taken = [t.get("processedAt") for t in transactions or []
              if t.get("kind") in ("SALE", "CAPTURE") and t.get("status") == "SUCCESS" and t.get("processedAt")]
     return max(taken, default=None)
-
-
-def _refuse_unread(unread: list[_upsert.UnreadRecord]) -> None:
-    """Stop a preview that could not read every record, naming those it could not."""
-    if unread:
-        raise ValueError("; ".join(record.line for record in unread))
 
 
 def _product_record(node: dict) -> dict:

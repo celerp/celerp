@@ -169,6 +169,18 @@ async def test_a_problem_row_refused_keyed_shows_its_reason_never_its_dict():
 
 
 @pytest.mark.asyncio
+async def test_records_the_preview_leaves_out_are_named_with_their_reason_and_what_to_do():
+    from celerp.connectors.upsert import UnreadRecord
+
+    preview = PREVIEW | {"unread": [UnreadRecord("7", "Mug", "WooCommerce").entry]}
+    html = (await _client_get("/settings/connectors/woocommerce/first-sync",
+                              preview=AsyncMock(return_value=preview))).text
+    assert t("connectors.preview_unread", service="WooCommerce", n=1) in html
+    assert "Mug" in html and t("connectors.record_unreadable", service="WooCommerce") in html
+    assert "message_key" not in html
+
+
+@pytest.mark.asyncio
 async def test_the_orders_tab_states_the_accounting_effect_once():
     html = (await _client_get("/settings/connectors/woocommerce/first-sync?show=orders")).text
     assert html.count(PREVIEW["order_effect"]) == 1
