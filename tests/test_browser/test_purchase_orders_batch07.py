@@ -59,7 +59,8 @@ def test_po_mark_sent_and_receive(page, ui_server, api, width):
     _select_all_and_act(page, "li-fulfill", "li-bulk-fulfill-btn")
     assert fields.first.input_value() == "2"
     form.get_by_role("button", name="Receive Goods").click()
-    expect(page.locator(".badge").get_by_text("Received", exact=True)).to_be_visible()
+    # The lines carry the same word on their own badges; this one is the document's.
+    expect(page.locator(".badge:not(#fin-lines-body .badge)").get_by_text("Received", exact=True)).to_be_visible()
     expect(page.locator("#li-bulk-select option[value=li-fulfill]")).to_have_count(0)
     if width == 1280:
         old = api.get(f"/docs/{order}").json()["ref_id"]

@@ -921,7 +921,8 @@ def _label_settings_root(
     ft = _ft()
     Div, Style = ft["Div"], ft["Style"]
     from ui.components.table import breadcrumbs
-    crumbs = breadcrumbs([("Inventory", "/inventory"), (ft["Span"](icon("settings"), t("settings_inventory.page_header")), "/settings/inventory"), ("Labels", None)])
+    crumbs = breadcrumbs([(t("nav.settings"), "/settings/general"), (t("settings_inventory.page_header"), "/settings/inventory"),
+                          (t("nav.labels"), None)])
     return Div(
         Style(_LABELS_CSS, id="labels-css"),
         crumbs,

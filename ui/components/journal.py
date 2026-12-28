@@ -170,6 +170,9 @@ def journal_rows(data: dict, *, items: bool, newest_first: bool = True) -> list[
     for entry in reversed(entries) if newest_first else entries:
         source = entry.get("source_doc") or {}
         module = entry.get("module_source") or {}
+        reason = str(entry.get("void_reason") or entry.get("reason") or "").strip()
+        if source.get("doc_id") and source.get("doc_ref"):
+            reason = reason.replace(source["doc_id"], source["doc_ref"])
         shared = {
             "ts": str(entry.get("ts") or "")[:10],
             "je_id": entry.get("je_id", ""),
@@ -189,7 +192,7 @@ def journal_rows(data: dict, *, items: bool, newest_first: bool = True) -> list[
             out.append({
                 **shared,
                 "kind": "entry",
-                "void_reason": str(entry.get("void_reason") or entry.get("reason") or "").strip(),
+                "void_reason": reason,
             })
         for line in entry.get("lines", []):
             out.append({**line, **shared, "kind": "line"})
@@ -360,7 +363,7 @@ def _entry_cells(row: dict, has_fx: bool, change_fund: dict | None = None) -> li
     cells = [
         Td(row["ts"], cls="cell--mono"),
         Td(_source_cell(row)),
-        Td(*memo_bits, cls="cell--muted cell--note"),
+        Td(*[part for bit in memo_bits for part in (bit, " ")], cls="cell--muted cell--note"),
         Td("", cls="cell--number"),
         Td("", cls="cell--number"),
     ]

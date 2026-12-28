@@ -2565,14 +2565,14 @@ async def delete_recon_rule(token: str, rule_id: str) -> dict:
 # Reports
 # ---------------------------------------------------------------------------
 
-async def get_ar_aging(token: str, params: dict | None = None) -> dict:
+async def get_ar_aging(token: str) -> dict:
     async with _api_client(token) as c:
-        return _raise(await c.get("/reports/ar-aging", params=params or {})).json()
+        return _raise(await c.get("/reports/ar-aging")).json()
 
 
-async def get_ap_aging(token: str, params: dict | None = None) -> dict:
+async def get_ap_aging(token: str) -> dict:
     async with _api_client(token) as c:
-        return _raise(await c.get("/reports/ap-aging", params=params or {})).json()
+        return _raise(await c.get("/reports/ap-aging")).json()
 
 
 async def get_sales_report(token: str, params: dict | None = None) -> dict:

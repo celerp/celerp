@@ -190,14 +190,6 @@
     },
     {
       "members": [
-        "ui/routes/contacts.py::setup_routes.customers_page",
-        "ui/routes/contacts.py::setup_routes.vendors_page"
-      ],
-      "keep": "ui/routes/contacts.py::setup_routes.vendors_page",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
         "ui/routes/docs_import.py::setup_routes.docs_import_template",
         "ui/routes/lists_import.py::setup_routes.lists_import_template",
         "ui/routes/subscriptions_import.py::setup_routes.subs_import_template"

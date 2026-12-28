@@ -44,3 +44,15 @@ def test_accounting_link_is_named_after_the_page_it_opens(lang):
     titles = {_dl(label) for cfg in _CONFIGS.values()
               for href, label, _ in cfg.get("quick_links", []) if href == "/accounting"}
     assert titles == {i18n.t("page.accounting")}
+
+
+def test_no_figure_card_is_alone_on_its_row():
+    alone = [name for name, cfg in _CONFIGS.items()
+             for group in ("kpis", "secondary_kpis") if len(cfg.get(group, [])) % 3 == 1]
+    assert not alone
+
+
+def test_purchase_order_cards_open_a_list_that_holds_the_orders_counted():
+    """No purchase order has the status "pending", so a link filtering on it opens an empty list."""
+    hrefs = {spec["href"] for cfg in _CONFIGS.values() for spec in cfg.get("kpis", []) if spec["key"] == "pos_pending"}
+    assert hrefs == {"/docs?type=purchase_order"}

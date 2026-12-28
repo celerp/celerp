@@ -106,6 +106,7 @@ _CASES = [
      {"get_company": _COMPANY, "get_nav_overrides": _refused}, {}),
     ("migration scan", "get", "/setup/new-company/migrate/coverage", None,
      {"migration_scan_read": _refused}, {"celerp_migration_scan": "scan1"}),
+    ("aging report", "get", "/reports/ar-aging", None, {"get_company": _COMPANY, "get_ar_aging": _refused}, {}),
     ("payments settings", "get", "/settings/payments", None,
      {"get_company": _COMPANY, "installation_owner": True}, {}),
 ]

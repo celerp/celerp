@@ -76,7 +76,7 @@ def test_table_header_translates():
 
 def test_financial_card_label_translates():
     """Component t() mechanism: financial summary cards call t() at build time."""
-    html = to_xml(_financial_summary([], contact_id="contact:1"))
+    html = to_xml(_financial_summary({"contact_type": "customer"}, [], contact_id="contact:1"))
     assert "XX_TOTAL_INVOICED" in html
     assert "XX_YTD" in html
 

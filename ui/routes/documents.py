@@ -78,6 +78,7 @@ from celerp.output.doc_print import (
     money_step as _money_step,
     input_rate,
     render_doc_print_html,
+    source_doc_refs,
 )
 
 # Free-send quota advertised by the relay's public auth-methods endpoint.
@@ -631,7 +632,7 @@ _PER_PAGE = 50
 _DOC_FLAG_KEYS = ("overdue_only", "awaiting_only", "paid_only", "unfulfilled_only", "not_restocked", "not_stocked")
 _DOC_STATE_KEYS = ("q", "type", "status", "status_in", "contact_id", *_DOC_FLAG_KEYS, "all_issued",
                    "converted_to_type", "view", "ids", "sort", "dir", "per_page", "preset", "from", "to",
-                   "accounting_sync", "fund_choice")
+                   "accounting_sync", "fund_choice", "due_from", "due_to")
 _DOC_BOOL_KEYS = frozenset({*_DOC_FLAG_KEYS, "all_issued"})
 # The keys a status card replaces when clicked; card links carry everything else.
 _DOC_STATUS_KEYS = ("status", "status_in", *_DOC_FLAG_KEYS, "all_issued", "converted_to_type", "view", "ids")
@@ -694,7 +695,8 @@ def _doc_api_params(state: dict[str, str], date_from: str, date_to: str, *, limi
     params: dict = {}
     if limit is not None:
         params["limit"], params["offset"] = limit, offset
-    for src, dst in (("q", "q"), ("contact_id", "contact_id"), ("ids", "ids"), ("type", "doc_type")):
+    for src, dst in (("q", "q"), ("contact_id", "contact_id"), ("ids", "ids"), ("type", "doc_type"),
+                     ("due_from", "due_from"), ("due_to", "due_to")):
         if state.get(src):
             params[dst] = state[src]
     if is_drafts_view:
@@ -6485,18 +6487,19 @@ def _doc_table(
 
     return Div(
         bulk_bar,
-        Table(
+        Div(Table(
             Thead(Tr(
                 *checkbox_th,
                 _th(t("th.number"), "number"), _th(t("th.type"), "type"), _th(t("th.contact"), "contact"), _th(t("th.date"), "date"),
                 _th(t("documents.th_last_updated"), "updated") if is_drafts_view else _th(t("documents.th_due"), "due"),
                 *([] if no_money else [_th(t("th.total"), "total", "cell--number"), _th(t("th.outstanding"), "outstanding", "cell--number")]),
                 _th(t("th.status"), "status"),
-                Th(t("documents.accounting_sync")),
+                Th(t("documents.accounting_sync"),
+                   title=t("documents.accounting_sync_hint", action=t("documents.accounting_sync_exclude_action"))),
             )),
             Tbody(*[_row(d) for d in docs]),
             cls="data-table sticky-head",
-        ),
+        ), cls="table-scroll-wrap"),
         bulk_js,
         id="doc-table",
     )
@@ -6575,6 +6578,7 @@ async def _contact_picker(token: str, *, resource: str, entity_id: str, field: s
             options=options,
             value=value,
             placeholder=t("documents.search_contacts"),
+            autofocus=True,
             record_type="contact",
             search_url=f"/contacts/search-options?contact_type={contact_type}&field={field}",
             **save_attrs,
@@ -7243,11 +7247,9 @@ def _shipment_fields(doc: dict, entity_id: str, is_draft: bool) -> list:
         _text_cell("importer"),
         Datalist(*[Option(value=c) for c in COUNTRIES], id="country-options"),
     ]
-    _srcs = [str(s) for s in (doc.get("source_docs") or []) if s]
-    if _srcs:
+    if _srcs := source_doc_refs(doc):
         _links = []
-        for _s in _srcs:
-            _ref = _s.split(":", 1)[1] if ":" in _s else _s
+        for _s, _ref in _srcs:
             if _links:
                 _links.append(Span(", "))
             _links.append(A(_ref, href=f"/docs/{_s}", cls="auth-link"))
@@ -7504,6 +7506,10 @@ def _receive_remaining(line: dict) -> float:
     return max(0.0, float(line.get("quantity") or 0) - float(line.get("quantity_received") or 0))
 
 
+def _awaits_goods(line_items: list) -> bool:
+    return any(_receive_remaining(line) > 1e-9 for line in line_items)
+
+
 def _returnable(line: dict) -> float:
     return float(line.get("returnable_quantity") or 0)
 
@@ -7516,7 +7522,7 @@ def _goods_buttons(line_items: list, receivable: bool) -> list:
         Button(t(label), type="button", cls="btn btn--secondary btn--sm", data_line_action=action,
                onclick="celerpLineAction(this.dataset.lineAction)")
         for label, action, shown in (
-            ("doc.receive_goods", "li-fulfill", receivable and any(_receive_remaining(li) > 1e-9 for li in line_items)),
+            ("doc.receive_goods", "li-fulfill", receivable and _awaits_goods(line_items)),
             ("documents.return_goods", "li-revert", any(_returnable(li) > 1e-9 for li in line_items)),
         ) if shown
     ]
@@ -11693,6 +11699,9 @@ async function celerpCsvImport(input, entityId) {
             ))
         )
         _fin_show_fulfill = _fulfillable_status or _inbound_receivable
+        # Receive Goods is offered while a line still awaits goods; Return Goods stays after that.
+        _can_receive = not bill_not_issued(doc) and (
+            not _is_vendor_doc or _awaits_goods(line_items))
         # Reservable surface (manual reservation): an invoice/memo in a reservable status, OR a
         # finalized list of any type but a transfer, whose goods are held until it is received.
         # Reserve/Release are ledger-neutral, so a list qualifies
@@ -11878,9 +11887,9 @@ async function celerpCsvImport(input, entityId) {
         _fin_total = line_total if line_total is not None else len(line_items)
         _fin_pager = _list_line_pager(entity_id, line_offset, line_limit, _fin_total) if is_list else None
         lines_section = Div(
-            _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, is_inbound=_is_vendor_doc, can_receive=not bill_not_issued(doc), inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
+            _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, is_inbound=_is_vendor_doc, can_receive=_can_receive, inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
             (fund_set_all(_fv) if _fv else None),
-            Table(
+            Div(Table(
                 Thead(Tr(*_thead_base)),
                 Tbody(*([_li_row(li, line_offset + i) for i, li in enumerate(line_items)] if line_items else [
                     Tr(Td(t("doc.no_line_items"), colspan=str(_colspan), cls="empty-state-msg"))
@@ -11889,7 +11898,7 @@ async function celerpCsvImport(input, entityId) {
                     + (" doc-lines--no-money" if pol["no_money"] and not pol["customs"] else "")
                     + (" doc-lines--customs" if pol["customs"] else "")
                     + (" doc-lines--audit" if pol["audit"] else ""),
-            ),
+            ), cls="table-scroll-wrap"),
             Script("""
 (function(){
   var CFG = JSON.parse(document.currentScript.dataset.cfg);
@@ -12287,7 +12296,8 @@ async function celerpCsvImport(input, entityId) {
         # Company (left) + Contact/Ship To (right, stacked)
         "" if is_stock_list else Div(
             Div(
-                Div(Span(icon("building"), cls="section-icon"), H3(t("page.from"), cls="section-title"), cls="section-header"),
+                Div(Span(icon("building"), cls="section-icon"), H3(t("documents.party_bill_to" if doc_type in SUPPLIER_DOC_TYPES else "page.from"), cls="section-title"),
+                    cls="section-header"),
                 Div(Div(t("doc.company"), cls="form-label"), _cell("company_name", doc.get("company_name") or "--"), cls="form-group"),
                 Div(
                     Div(t("doc.address"), cls="form-label"),
@@ -12582,13 +12592,13 @@ _DOC_CARD_KINDS: dict[str, _DocCard] = {
 }
 
 # The status cards of each list, fixed by its document type (never by the rows), and which totals
-# they show: "receivable" every card's total (the invoice list, where every row is an invoice),
+# they show: "owed" every card's total (the invoice and bill lists, one type of document each),
 # "status" the totals of the cards linked by status (one type's documents in that status), None
 # none (the all-types list would add documents of different types and of both sides).
 _DOC_CARDS: dict[str, tuple[tuple[str, ...], str | None]] = {
     "all": (("all", "draft", "awaiting_payment", "paid", "overdue", "void"), None),
-    "invoice": (("pro_forma", "all_issued", "awaiting_payment", "overdue", "unfulfilled", "paid", "void"), "receivable"),
-    "bill": (("draft", "all_issued", "not_stocked", "awaiting_payment", "overdue", "paid", "void"), None),
+    "invoice": (("pro_forma", "all_issued", "awaiting_payment", "overdue", "unfulfilled", "paid", "void"), "owed"),
+    "bill": (("draft", "all_issued", "not_stocked", "awaiting_payment", "overdue", "paid", "void"), "owed"),
     "credit_note": (("draft", "all_issued", "not_restocked", "void"), None),
     "debit_note": (("draft", "all_issued", "void"), None),
     "memo": (("draft", "all_issued", "overdue", "converted", "void"), None),
@@ -12634,7 +12644,7 @@ def _doc_status_cards(summary: dict | None, doc_type: str = "", state: dict[str,
         card = _DOC_CARD_KINDS[kind]
         statuses = [s for k, v in card.link if k in ("status", "status_in") for s in v.split(",")]
         if card.count:
-            count, total = sm.get(card.count, 0), sm.get(card.total, 0.0) if card.total and totals == "receivable" else None
+            count, total = sm.get(card.count, 0), sm.get(card.total, 0.0) if card.total and totals == "owed" else None
         else:
             count = sum(by_count.get(s, 0) for s in statuses)
             total = money_total(by_total.get(s) for s in statuses) if totals else None
@@ -12692,12 +12702,10 @@ def _doc_summary_line(state: dict[str, str], chips: dict, summary: dict, currenc
     def money(key: str) -> str:
         return fmt_money(chips.get(key, 0) or 0, currency)
 
-    count_label = t("chip.invoices", lang) if doc_type == "invoice" else None
     parts = {
         "documents": lambda: f"{t('page.documents', lang)}: {rows}",
         "issued_invoices": lambda: f"{t('chip.issued_invoices', lang)}: {chips.get('invoice_count', 0)}",
-        "count": lambda: (f"{count_label}: {rows}" if count_label else
-                          t("documents.doc_type_count", lang, type=doc_type_label(doc_type), count=rows)),
+        "count": lambda: t("documents.doc_type_count", lang, type=_doc_section_label(doc_type), count=rows),
         "ar": lambda: f"{t('chip.ar', lang)}: {money('ar_outstanding')}",
         "billed": lambda: f"{t('chip.billed', lang)}: {money('ar_total')}",
         "paid": lambda: f"{t('chip.paid', lang)}: {money('ar_paid')}",

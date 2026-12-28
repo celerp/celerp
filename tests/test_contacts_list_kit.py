@@ -56,7 +56,7 @@ async def test_contact_list_is_on_the_list_kit(kind):
     assert panel.select_one("a.filter-reset")["href"] == f"/contacts/{kind}s"
     # The header keeps every action; the old in-header search is gone.
     header = page.select_one(".page-header")
-    assert header.select_one("button[hx-post^='/contacts/create']") is not None
+    assert header.select_one("button[hx-get^='/contacts/create']") is not None
     assert header.select_one(f"a[href='/contacts/{kind}s/export/csv']") is not None
     assert header.select_one("a[href='/crm/import/contacts']") is not None
     assert header.select_one("input[name=q]") is None and header.select_one(".search-scope") is None

@@ -268,6 +268,13 @@ def _pay_bar(tr, pay_url: str | None, doc: dict, currency: str):
     )
 
 
+def source_doc_refs(doc: dict) -> list[tuple[str, str]]:
+    """The id and number of each document a shipment ships: its current number, or the one in
+    its id when the document can no longer be read."""
+    numbers = doc.get("source_doc_numbers") or {}
+    return [(s, numbers.get(s) or s.split(":", 1)[-1]) for s in map(str, doc.get("source_docs") or []) if s]
+
+
 def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                           import_from_page: bool = False,
                           pay_url: str | None = None, auto_print: bool = False,
@@ -301,8 +308,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         raise ValueError(t("documents.err_print_layout"))
     ship_layout = (layout or "delivery_note") if is_shipping else None
     doc_number = doc.get("doc_number") or doc.get("ref_id") or entity_id
-    source_doc_refs = [s.split(":", 1)[1] if ":" in s else s
-                       for s in (doc.get("source_docs") or []) if s]
+    source_refs = [number for _, number in source_doc_refs(doc)]
     if ship_layout:
         title = tr("settings_sales.doc_type_shipping_doc" if ship_layout == "delivery_note" else "print.commercial_invoice")
     else:
@@ -551,7 +557,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         # origins defer to the per-line column (never a guessed single country).
         _origins = {li.get("country_of_origin") for li in line_items if li.get("country_of_origin")}
         _manufacture = next(iter(_origins)) if len(_origins) == 1 else (tr("print.see_line_items") if _origins else "")
-        _refs = " / ".join(x for x in (doc_number, *source_doc_refs) if x)
+        _refs = " / ".join(x for x in (doc_number, *source_refs) if x)
         _carrier_awb = " / ".join(x for x in (doc.get("carrier") or "", doc.get("tracking") or "") if x)
         shipmeta_section = Table(
             Tr(_fx(tr("print.date_of_export"), issue_date), _fx(tr("print.export_references"), _refs)),

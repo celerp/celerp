@@ -197,8 +197,8 @@ def test_aging_drilldown_links_ar():
     assert f"due_from={(today - timedelta(days=90)).isoformat()}" in html
     # d90plus: due_to=today-91, no due_from
     assert f"due_to={(today - timedelta(days=91)).isoformat()}" in html
-    # doc_type=invoice for AR
-    assert "doc_type=invoice" in html
+    # the invoices awaiting payment, whatever their age
+    assert "type=invoice&amp;awaiting_only=1&amp;preset=all" in html
     # contact_id embedded
     assert "contact_id=cust-123" in html
     # zero bucket (d60=0) must NOT be a link
@@ -206,7 +206,7 @@ def test_aging_drilldown_links_ar():
 
 
 def test_aging_drilldown_links_ap():
-    """AP aging cells link with doc_type=purchase_order."""
+    """AP aging cells link to every document owed to the vendor: bills and purchase orders alike."""
     from datetime import date
     from ui.routes.reports import _aging_view
     today = date.today()
@@ -227,7 +227,7 @@ def test_aging_drilldown_links_ap():
         "buckets": {},
     }
     html = str(_aging_view(data, "AP"))
-    assert "doc_type=purchase_order" in html
+    assert "?awaiting_only=1&amp;preset=all" in html and "type=" not in html
     assert f"due_from={today.isoformat()}" in html
     assert "contact_id=sup-456" in html
 
@@ -270,7 +270,7 @@ def test_aging_drilldown_unlinked_contact_no_contact_id():
     }
     html = str(_aging_view(data, "AR"))
     assert "contact_id=unlinked" not in html
-    assert "doc_type=invoice" in html
+    assert "type=invoice&amp;awaiting_only=1" in html
 
 
 # ---------------------------------------------------------------------------

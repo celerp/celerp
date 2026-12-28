@@ -6,7 +6,7 @@
   "routes": ["/contacts/vendors", "/contacts/{contact_id}"],
   "permission": "view_contacts",
   "order": 2,
-  "checked": "fa2488290084b5e1e505945460bc59207272c177e2763ca073de6033b82f030b",
+  "checked": "b1eeb9f3791dd22dfc339f89ba6e739d3c6fd259a09e817e9eadbe77c3223f6f",
   "steps": [
     {
       "text": "Open {vend} from the sidebar to see the vendor list.",
@@ -15,7 +15,7 @@
       "capture": {"route": "/contacts/vendors", "selector": "main", "actions": [], "evidence": ["{vend}"]}
     },
     {
-      "text": "Click {new} to create a blank vendor, the same way as a customer.",
+      "text": "Click {new}, type the name and save, the same way as for a customer.",
       "labels": {"new": "contacts.new_vendor"},
       "image": "img/add-vendor-2.webp",
       "capture": {"route": "/contacts/vendors", "selector": "main", "actions": [], "evidence": ["{new}"]}

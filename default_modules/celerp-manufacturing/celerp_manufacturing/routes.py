@@ -614,9 +614,11 @@ async def _all_item_states(session: AsyncSession, company_id) -> dict[str, dict]
 
 
 async def _all_runs(session: AsyncSession, company_id) -> list[Projection]:
-    """Every production run of this company."""
+    """Every production run of this company, by id: a reader sorting them by time alone keeps
+    runs made at one moment in the same order on every read."""
     return list((await session.execute(
         select(Projection).where(Projection.company_id == company_id, Projection.entity_type == "mfg_order")
+        .order_by(Projection.entity_id)
     )).scalars().all())
 
 

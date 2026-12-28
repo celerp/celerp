@@ -14,13 +14,14 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.auto_je import IMPORTED_ISSUE_STATUSES
 from celerp.services.lot_origin import RETIRED, booked_value, held_value
-from celerp.services.business_time import business_today
+from celerp.services.business_time import business_timezone, business_today
 from celerp.services.expiry import EXPIRING_DAYS, lot_expiry
 from celerp.services.holdings import memo_holdings
 from celerp.services.ledger_display import shown_in_history
 from celerp.services.doc_balance import CREDITED_DOC_TYPES, is_awaiting_payment, is_overdue_document, outstanding_balance, sent_unissued
 from celerp.services.auth import get_current_company_id, get_current_user, get_current_role
 from celerp.services.permissions import get_current_company_settings
+from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES
 from celerp.services.reorder import is_below_reorder
 from celerp.services.money import books_currency, doc_rate, money_net, money_text, money_total, to_base
 
@@ -122,6 +123,12 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
     revenue_without_rate = sum(1 for month, amount in dated_revenue if amount is None
                                and (month in trend_months or month.startswith(year_prefix)))
 
+    # Records whose finishing event was recorded since the company's month began.
+    month_start = datetime(today.year, today.month, 1, tzinfo=business_timezone(settings.get("timezone")))
+    finished_mtd = set((await session.execute(select(LedgerEntry.entity_id).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.ts >= month_start,
+        LedgerEntry.event_type.in_(("mfg.order.completed", "crm.deal.won"))))).scalars())
+
     return {
         "inventory": {
             "total_items": active_item_count_inv,
@@ -152,13 +159,13 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
         },
         "manufacturing": {
             "orders_in_progress": sum(1 for o in mfg if o.state.get("status") == "in_progress"),
-            "orders_completed_mtd": sum(1 for o in mfg if o.state.get("status") == "completed"),
-            "orders_overdue": sum(1 for o in mfg if o.state.get("due_date") and o.state.get("due_date") < now and o.state.get("status") != "completed"),
+            "orders_completed_mtd": sum(1 for o in mfg if o.state.get("status") == "completed" and o.entity_id in finished_mtd),
+            "orders_overdue": sum(1 for o in mfg if o.state.get("due_date") and o.state.get("due_date") < now and o.state.get("status") in INCOMPLETE_RUN_STATUSES),
         },
         "crm": {
             "total_contacts": len(contacts),
             "active_deals": sum(1 for d in deals if d.state.get("status") not in {"won", "lost"}),
-            "deals_won_mtd": sum(1 for d in deals if d.state.get("status") == "won"),
+            "deals_won_mtd": sum(1 for d in deals if d.state.get("status") == "won" and d.entity_id in finished_mtd),
             "deal_value_pipeline": money_text(money_total((d.state.get("value") for d in deals if d.state.get("status") not in {"won", "lost"})), books),
         },
         "subscriptions": {

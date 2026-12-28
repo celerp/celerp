@@ -20,12 +20,12 @@ import ui.api_client as api
 from ui.components.icons import icon, import_icon
 from ui.api_client import APIError
 from ui.components.attrs import hx_vals
-from ui.components.shell import base_shell, page_header, flash, toast_header, page_title, error_flash
+from ui.components.shell import base_shell, page_header, flash, toast_header, page_title, error_flash, relay_dot
 from ui.components.cards import section_card
 from ui.components.tax_upgrade import tax_upgrade_links
 from ui.components.operation_key import operation_key_input
 from ui.components.preview_confirm import binding_input
-from ui.components.table import EMPTY, bulk_toolbar, editable_cell, searchable_select, select_all_th, unwrap_address
+from ui.components.table import EMPTY, bulk_toolbar, editable_cell, name_first_button, name_first_form, name_first_slot, searchable_select, select_all_th, unwrap_address
 from celerp.localization.subdivision import subdivision_label, subdivision_names
 from celerp.localization.taxcodes import NoRateInForce, TaxCode, list_fingerprint, version_on
 from celerp.tax_regimes import TAX_LIST_PAGES, TAX_TYPES, country_name, taxes_on
@@ -1883,16 +1883,25 @@ def setup_routes(app):
         return _R("", status_code=204, headers={"HX-Redirect": _cat_fields_url(category)})
 
     # ── Module toggle endpoints ──────────────────────────────────────
+    @app.get("/settings/locations/new")
+    async def new_location_form(request: Request):
+        """The new location's name, asked before anything is saved."""
+        return name_first_form("/settings/locations/new", t("btn.new_location"))
+
     @app.post("/settings/locations/new")
     async def create_location_route(request: Request):
         from starlette.responses import Response as _R
         token = _token(request)
         if not token:
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
+        name = str((await request.form()).get("name", "")).strip()
+        if not name:
+            return P(t("settings.name_required"), cls="cell-error")
         try:
-            await api.create_location(token, {"name": "New Location", "type": "warehouse", "address": None})
+            await api.create_location(token, {"name": name, "type": "warehouse", "address": None})
         except APIError as e:
-            return api.refusal_response(e)
+            api.raise_if_signed_out(e)
+            return P(api.error_message(e), cls="cell-error")
         return _R("", status_code=204, headers={"HX-Redirect": "/settings/inventory?tab=locations"})
 
     @app.get("/settings/locations/{location_id}/{field}/edit")
@@ -2268,23 +2277,7 @@ def setup_routes(app):
                     data = r.json()
         except Exception:
             pass
-        connected = bool(data.get("connected"))
-        public_url = data.get("public_url") or ""
-        dot_cls = "relay-dot relay-dot--on" if connected else "relay-dot relay-dot--off"
-        if connected and public_url:
-            dot_title = f"{t('msg.relay_connected', lang)}: {public_url}"
-            dot_href = public_url
-            dot_target = "_blank"
-        else:
-            dot_title = t("msg.relay_not_connected", lang)
-            dot_href = "/settings/cloud"
-            dot_target = "_self"
-        dot = Span(
-            A(Span(cls=dot_cls, title=dot_title), href=safe_url(dot_href), target=dot_target,
-              cls="relay-dot-link", onclick="event.stopPropagation()"),
-            id="relay-dot-wrap",
-        )
-        return html_response(dot)
+        return html_response(relay_dot(data, lang))
 
     def _cloud_claim_selection(
         matches: list[dict], email: str, iid: str,
@@ -4333,10 +4326,11 @@ def _locations_tab(locations: list[dict], settings: dict, lang: str = "en") -> F
             Thead(Tr(Th(t("th.name")), Th(t("th.doc_type")), Th(t("th.address")), Th(t("label.country")),
                      Th(t("label.subdivision")), Th(t("th.default")), Th(t("th.actions")))),
             Tbody(*[_row(l) for l in locations]) if locations else Tbody(Tr(Td(t("settings.no_locations_yet"), colspan="7", cls="empty-state-msg"))),
-            Tfoot(Tr(Td(Button(t("btn.new_location"), cls="btn btn--primary btn--xs",
-                               hx_post="/settings/locations/new", hx_swap="none"), colspan="7", cls="cell"))),
+            Tfoot(Tr(Td(name_first_button(t("btn.new_location"), "/settings/locations/new", cls="btn btn--primary btn--xs"),
+                        colspan="7", cls="cell"))),
             cls="data-table sticky-head",
         ),
+        name_first_slot(),
         P(t("settings.location_country_hint"), cls="form-hint mt-sm"),
         cls="settings-card",
     )

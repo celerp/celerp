@@ -4442,15 +4442,6 @@ class TestCollapsibleSidebar:
 class TestDateRangeFilters:
 
     @pytest.mark.asyncio
-    async def test_ar_aging_has_date_filter(self, ui_client):
-        ui_client.cookies.update(_authed())
-        with patch("ui.api_client.get_ar_aging", new=AsyncMock(return_value={"lines": [], "buckets": {}})):
-            r = await ui_client.get("/reports/ar-aging")
-        assert r.status_code == 200
-        assert b"date-filter-bar" in r.content
-        assert b"preset-btn" in r.content
-
-    @pytest.mark.asyncio
     async def test_sales_report_has_date_filter(self, ui_client):
         ui_client.cookies.update(_authed())
         with patch("ui.api_client.get_sales_report", new=AsyncMock(return_value={"lines": [], "group_by": "customer", "total": 0})):
@@ -8299,7 +8290,7 @@ class TestSprint5ContactCreation:
             patch("ui.api_client.list_contacts", new=AsyncMock(return_value={"items": [], "total": 0})),
             patch("ui.api_client.create_contact", new=AsyncMock(return_value={"entity_id": "ct:new1"})),
         ):
-            r = await ui_client.post("/contacts/create?type=customer")
+            r = await ui_client.post("/contacts/create?type=customer", data={"name": "Harbor Supply"})
         assert r.status_code == 204
         assert "/contacts/ct:new1" in r.headers["HX-Redirect"]
 
@@ -22668,13 +22659,9 @@ class TestOwnContactNavigation:
         return stack
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("listing", ["/contacts/customers", "/contacts/vendors"])
-    async def test_an_operator_reads_the_company_contact_from_either_list(self, ui_client, listing):
+    async def test_an_operator_reads_the_company_contact(self, ui_client):
         ui_client.cookies.update(_authed(role="operator"))
         with self._patches():
-            page = await ui_client.get(listing)
-            assert page.status_code == 200, page.text
-            assert 'href="/contacts/contact:self"' in page.text and 'href="/finance/company-details"' not in page.text
             r = await ui_client.get("/contacts/contact:self", follow_redirects=False)
         assert r.status_code == 200, r.headers
         assert html.escape(t("contacts.own_contact_read_only"), quote=False) in r.text

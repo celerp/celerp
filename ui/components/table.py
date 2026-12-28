@@ -198,7 +198,7 @@ def status_cards(cards: list[dict], base_url: str, active_status: str | None = N
             active_key=c.get("_active_key"),
             title=c.get("title"),
         ))
-    return Div(*els, cls="status-cards")
+    return Div(*els, cls="status-cards", style=f"--cards: {len(els)}")
 
 
 # Shared bulk-action toolbar: [N selected] [Action ▾] [Clear]. Reused across list pages so bulk
@@ -705,8 +705,10 @@ def empty_state_cta(
     icon: FT | None = None,
     hint: str | None = None,
     more: tuple = (),
+    name_first: bool = False,
 ) -> FT:
-    """Centered card with message + optional action button for empty pages. ``icon``
+    """Centered card with message + optional action button for empty pages. With
+    ``name_first`` the button is a ``name_first_button`` for ``action_url``. ``icon``
     goes on the button's left (an import action passes the spreadsheet icon); ``hint``
     is a line under the message saying what the page is for; ``more`` are further
     actions beside the button."""
@@ -715,7 +717,9 @@ def empty_state_cta(
     if hint:
         inner.append(P(hint, cls="empty-state-cta-hint"))
     if action_label:
-        if hx_post and action_url:
+        if name_first:
+            inner.append(name_first_button(action_label, action_url, cls="empty-state-cta-btn"))
+        elif hx_post and action_url:
             inner.append(
                 Button(*label, hx_post=action_url, hx_swap="none", cls="empty-state-cta-btn")
             )
@@ -724,6 +728,34 @@ def empty_state_cta(
     if more:
         inner.append(Div(inner.pop(), *more, cls="empty-state-cta-actions"))
     return Div(*inner, cls="empty-state-cta")
+
+
+NAME_FIRST_SLOT = "name-first-slot"
+
+
+def name_first_button(label: str, url: str, cls: str = "btn btn--primary") -> FT:
+    """A New button that asks for the name before anything is saved: it opens
+    ``name_first_form`` (GET ``url``) in the page's ``name_first_slot``."""
+    return Button(label, type="button", hx_get=url, hx_target=f"#{NAME_FIRST_SLOT}", hx_swap="innerHTML", cls=cls)
+
+
+def name_first_slot() -> FT:
+    return Div(id=NAME_FIRST_SLOT)
+
+
+def name_first_form(url: str, label: str) -> FT:
+    """The unsaved new record: a name, Save (POST ``url``) and Cancel. The POST answers with
+    HX-Redirect once saved, or with the reason it was not, shown under the name."""
+    return Form(
+        Input(type="text", name="name", placeholder=t("th.name"), aria_label=f"{label}: {t('th.name')}",
+              autofocus=True, autocomplete="off", cls="form-input form-input--sm cat-add-input"),
+        Button(t("btn.save"), type="submit", cls="btn btn--primary btn--sm"),
+        Button(t("btn.cancel"), type="button", onclick="this.closest('form').remove()", cls="btn btn--secondary btn--sm"),
+        Div(id="name-first-result", cls="cat-add-result"),
+        hx_post=url, hx_target="#name-first-result", hx_swap="innerHTML", hx_disabled_elt="find button[type=submit]",
+        onkeydown="if(event.key==='Escape')this.remove()",
+        cls="cat-add-form mb-md",
+    )
 
 
 def period_empty_text(period: tuple[str, str, str] | None, lang: str | None = None) -> str:
@@ -1545,7 +1577,6 @@ def data_row(
         )
     ]
     status_val = str(row.get("status", "") or "").lower()
-    row_read_only = bool(row.get("_row_read_only"))
     # autocomplete off: the stored selection decides the tick, never the browser
     # restoring a form on Back or Forward.
     checkbox_td = [Td(Input(type="checkbox", cls="row-select", name="selected", value=entity_id,
@@ -1558,7 +1589,6 @@ def data_row(
                  data_weight_unit=row.get("weight_unit", ""),
                  data_sell_by=row.get("sell_by", ""),
                  data_status=status_val,
-                 disabled=row_read_only,
            ), cls="col-checkbox")] if show_checkboxes else []
     row_cls = "data-row data-row--inactive" if status_val in INACTIVE_ITEM_STATUSES else "data-row"
     if str(row.get("inventory_type") or "") == "component":
@@ -1591,7 +1621,7 @@ def data_row(
                 value=row.get(f["key"], ""),
                 cell_type=f.get("type", "text"),
                 options=f.get("options"),
-                editable=(f.get("editable", True) or f["key"] in row_editable) and not row_read_only,
+                editable=(f.get("editable", True) or f["key"] in row_editable),
                 currency=currency,
                 link_href=(link_fn[f["key"]].format(id=entity_id) if link_fn and f["key"] in link_fn else None),
                 edit_url=(edit_url_tpl.format(id=entity_id, field=f["key"]) if edit_url_tpl else None),
@@ -2372,6 +2402,12 @@ function sendToTypeChanged(docType, docLabel){
     if(revertOpt) revertOpt.hidden=!hasNonDraft;
     var deleteOpt=document.querySelector('#bulk-action-select option[value="delete"]');
     if(deleteOpt) deleteOpt.hidden=!(deleteOpt.hasAttribute('data-samples')||((hasDraft||hasDeleted)&&!hasNonDraft));
+    // An action some selected row cannot take stays in the list, off, and says why.
+    document.querySelectorAll('#bulk-action-select option[data-blocked-statuses]').forEach(function(o){
+      var no=o.dataset.blockedStatuses.split(' ');
+      o.disabled=Object.keys(all).some(function(id){return no.indexOf(all[id].status)>=0});
+      o.textContent=o.disabled?o.dataset.blockedLabel:o.dataset.label;
+    });
   }
   var table=document.getElementById('data-table');
   if(!table) return;

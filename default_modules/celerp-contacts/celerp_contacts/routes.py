@@ -178,12 +178,13 @@ async def list_contacts(
     offset: int = 0,
     contact_type: str | None = None,
     include_deleted: bool = False,
+    exclude_self: bool = Query(default=False, description="Leave out the company's own record."),
     company_id: str = Depends(get_current_company_id),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     # Deterministic order (name, then unique id) so OFFSET pagination is stable - otherwise the
     # DB's arbitrary row order lets a contact be skipped between pages.
-    filters = {"include_deleted": include_deleted, "contact_type": contact_type}
+    filters = {"include_deleted": include_deleted, "contact_type": contact_type, "exclude_self": exclude_self}
     items = await search_contacts(session, company_id, q, limit=limit, offset=offset, **filters)
     return {"items": items, "total": await count_contacts(session, company_id, q, **filters)}
 

@@ -135,3 +135,11 @@ def test_clearing_search_restores_static_options(page, contact_search_page):
     # Static options (loaded at page render time) should be back
     opts = page.locator(".combobox-list.open .combobox-option:not(.combobox-option--empty)")
     assert opts.count() > 0, "Static options not restored after clearing search"
+
+def test_opening_the_contact_field_puts_the_cursor_in_it(page, ui_server, api):
+    """What the person types after one click goes into the search, not to the page."""
+    created = api.post("/docs", json={"doc_type": "invoice", "line_items": []})
+    assert created.status_code in {200, 201}, created.text
+    page.goto(f"{ui_server}/docs/{created.json()['id']}")
+    page.locator("[hx-get*='field/contact_id/edit']").first.click()
+    expect(page.locator(".combobox-wrap[hx-get*='/contacts/search-options'] .combobox-input")).to_be_focused()
