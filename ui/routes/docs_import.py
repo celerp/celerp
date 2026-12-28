@@ -65,9 +65,9 @@ _DOC_IMPORT_LABEL_KEYS = {
 
 def _group_documents(rows: list[dict], currency: str | None) -> tuple[OrderedDict, dict]:
     """The documents in the spreadsheet, keyed by (doc_type, doc_number): one row per line
-    item, the document's own fields taken from its first row; and, by the same key, the note
-    on each document whose total its lines contradict or had to be worked out from them
-    (_settle_total)."""
+    item, the document's own fields taken from its first row; and, by the same key, the notes
+    on each document whose total or quantities were filled in or do not agree
+    (_settle_quantities, _settle_total)."""
     doc_map: OrderedDict = OrderedDict()
     for r in rows:
         doc_type = str(r.get("doc_type", "")).strip().lower()
@@ -82,8 +82,9 @@ def _group_documents(rows: list[dict], currency: str | None) -> tuple[OrderedDic
     notes: dict = {}
     for key, doc in doc_map.items():
         try:
-            if "refusal" not in doc and (note := _settle_total(doc, currency)):
-                notes[key] = note
+            if "refusal" not in doc and (
+                    said := [n for n in (_settle_quantities(doc), _settle_total(doc, currency)) if n]):
+                notes[key] = said
         except APIError as e:
             _refuse_figure(doc_map, key, e)
     return doc_map, notes
@@ -96,29 +97,57 @@ def _refuse_figure(doc_map: OrderedDict, key: tuple, e: APIError) -> None:
     doc_map[key]["refusal"] = t("import.record_refused", entity_id=doc_number, refusal=api.error_message(e))
 
 
+def _settle_quantities(doc: dict) -> str | None:
+    """Fill in the quantity of each line the file gives none: the line's amount over its unit
+    price where that comes out exactly, else 1. The note says on how many lines."""
+    missing = [line for line in doc["line_items"] if line["quantity"] is None]
+    for line in missing:
+        amount, price = (to_decimal(line.get(k) or 0) for k in ("line_total", "unit_price"))
+        quantity = round(amount / price, 3) if price else 0
+        line["quantity"] = float(quantity) if quantity > 0 and quantity * price == amount else 1.0
+    return t("docs_import.quantity_filled_in", number=doc["doc_number"], n=len(missing)) if missing else None
+
+
 def _settle_total(doc: dict, currency: str | None) -> str | None:
     """Check the document's total against its lines, as the file gives both. A total the file
-    leaves blank is taken from the lines when every line has an amount (else it is 0, as there
-    is nothing to work it out from); a total the lines contradict is kept as the file gives it.
-    Either way the note says so, for the review and the result. No note when the lines agree,
-    or when some line has no amount to add up."""
+    leaves blank is taken from the lines when every line has an amount, else from what an unpaid
+    document still owes; with neither, the document comes in at 0 and as a draft, so the books
+    never hold an issued document of an unknown amount. A total the lines contradict is kept as
+    the file gives it. The note says so, for the review and the result. No note when the lines
+    agree with the total, or when some line has no amount to add up."""
     given = doc["total"]
     amounts = [document_line_amount(line, currency) for line in doc["line_items"]]
     lines = money_total(amounts, currency) if amounts and None not in amounts else None
+    if given is None and lines is not None:
+        doc["total"] = to_stored_float(lines, what="field.total")
+        return t("docs_import.total_from_lines", number=doc["doc_number"], lines=fmt_money(lines, currency))
     if given is None:
-        doc["total"] = to_stored_float(lines, what="field.total") if lines is not None else 0.0
-        return t("docs_import.total_from_lines", number=doc["doc_number"],
-                 lines=fmt_money(lines, currency)) if lines is not None else None
+        status = _STATUS_ALIASES.get(doc["status"], doc["status"])
+        if status in _OPEN_STATUSES and (owed := doc.get("amount_outstanding")):
+            doc["total"] = owed
+            return t("docs_import.total_from_outstanding", number=doc["doc_number"],
+                     outstanding=fmt_money(owed, currency))
+        doc["total"] = 0.0
+        if status in IMPORTED_ISSUE_STATUSES.get(doc["doc_type"], ()):
+            doc["status"] = "draft"
+            doc.pop("amount_outstanding", None)
+        return t("docs_import.total_unknown", number=doc["doc_number"], status=display_enum(doc["status"]))
     if lines is None or (total := round_money(given, currency)) == lines:
         return None
     return t("docs_import.total_differs", number=doc["doc_number"], total=fmt_money(total, currency),
              lines=fmt_money(lines, currency), difference=fmt_money(abs(total - lines), currency))
 
 
-def _total_notes(notes: list[str]) -> FT | str:
-    """The documents whose total the review or the result flags, each saying what was done."""
-    return Div(Details(Summary(t("docs_import.totals_to_check", n=len(notes))), *(P(n) for n in notes), open=True),
+def _document_notes(notes: list[str]) -> FT | str:
+    """What the review or the result flags on the documents, each note saying what was done."""
+    return Div(Details(Summary(t("docs_import.documents_to_check", n=len(notes))), *(P(n) for n in notes), open=True),
                cls="flash flash--info mt-sm") if notes else ""
+
+
+# A document line's fields and the file columns they come from: what names it, and its figures.
+_LINE_NAMES = {"sku": "line_sku", "barcode": "line_barcode", "description": "line_stone_type"}
+_LINE_FIGURES = {"weight": "line_weight_ct", "quantity": "line_qty", "unit_price": "line_unit_price",
+                 "line_total": "line_total_price", "cost_basis": "line_cost_basis"}
 
 
 def _group_row(doc_map: OrderedDict, key: tuple, r: dict) -> None:
@@ -138,30 +167,10 @@ def _group_row(doc_map: OrderedDict, key: tuple, r: dict) -> None:
         outstanding = cell_number(r, "amount_outstanding")
         if outstanding is not None:
             doc_map[key]["amount_outstanding"] = outstanding
-    line_sku = str(r.get("line_sku", "")).strip()
-    line_total = cell_number(r, "line_total_price")
-    if line_sku or line_total:
-        line: dict = {}
-        if line_sku:
-            line["sku"] = line_sku
-        if str(r.get("line_barcode", "")).strip():
-            line["barcode"] = str(r.get("line_barcode", "")).strip()
-        if str(r.get("line_stone_type", "")).strip():
-            line["description"] = str(r.get("line_stone_type", "")).strip()
-        wt = cell_number(r, "line_weight_ct")
-        if wt:
-            line["weight"] = wt
-        qty = cell_number(r, "line_qty")
-        line["quantity"] = qty if qty is not None else 1.0
-        up = cell_number(r, "line_unit_price")
-        if up:
-            line["unit_price"] = up
-        if line_total:
-            line["line_total"] = line_total
-        cost = cell_number(r, "line_cost_basis")
-        if cost:
-            line["cost_basis"] = cost
-        doc_map[key]["line_items"].append(line)
+    names = {field: text for field, col in _LINE_NAMES.items() if (text := str(r.get(col) or "").strip())}
+    figures = {field: value for field, col in _LINE_FIGURES.items() if (value := cell_number(r, col)) is not None}
+    if names or any(figures.values()):  # a line of zeros alone, with nothing named, says nothing
+        doc_map[key]["line_items"].append({"quantity": None, **names, **figures})
 
 
 # Document types whose money the import books (receivable or payable), and the statuses a
@@ -368,7 +377,7 @@ async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:
     doc_map, notes = _group_documents(rows, company.get("currency"))
     docs = [d for d in doc_map.values() if "refusal" not in d]
     submitted = form or {}
-    parts = [part for part in (_total_notes(list(notes.values())),
+    parts = [part for part in (_document_notes([n for said in notes.values() for n in said]),
                                _treatment_choice(docs, _iso_date(company.get("opening_balance_date")), submitted),
                                await _fund_choice(token, docs, company, submitted)) if part]
     return Div(*parts) if parts else ""
@@ -772,8 +781,7 @@ def setup_routes(app):
                 continue
             if chosen:
                 data["import_treatment"] = chosen
-            if note := notes.get((doc_type, doc_number)):
-                flagged.append(note)
+            flagged += notes.get((doc_type, doc_number), [])
             records.append({
                 "event_type": "doc.created",
                 "data": data,
@@ -809,7 +817,7 @@ def setup_routes(app):
             back_href="/docs",
             import_more_href="/docs/import",
             has_mapping=True,
-            extra=Div(_total_notes(flagged) if created + updated > 0 else "",
+            extra=Div(_document_notes(flagged) if created + updated > 0 else "",
                       P(A(t("docs_import.check_opening"), href="/reports/opening-tie-out",
                           cls="drilldown-link"), cls="mt-md") if opening else ""),
         )

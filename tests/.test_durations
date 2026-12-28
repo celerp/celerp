@@ -9766,7 +9766,7 @@
     "tests/test_import_upsert.py::test_import_item_starts_in_a_safe_status[None-available]": 0.068,
     "tests/test_import_upsert.py::test_import_item_starts_in_a_safe_status[available-available]": 0.088,
     "tests/test_import_upsert.py::test_import_item_starts_in_a_safe_status[draft-draft]": 0.086,
-    "tests/test_import_upsert.py::test_import_malformed_csv_shows_error": 0.055,
+    "tests/test_import_upsert.py::test_a_row_with_an_extra_comma_is_named_and_the_file_goes_on": 0.055,
     "tests/test_import_upsert.py::test_import_missing_sell_by_counted_as_error": 0.055,
     "tests/test_import_upsert.py::test_import_refuses_fields_the_app_manages[cost_base-1.0-item.created]": 0.073,
     "tests/test_import_upsert.py::test_import_refuses_fields_the_app_manages[cost_base-1.0-item.snapshot]": 0.075,

@@ -516,3 +516,75 @@ async def test_a_document_the_file_gives_no_total_takes_its_lines_flagged(
     assert float(doc["total"]) == 80.0, doc
     if status != "draft":
         assert float(doc["amount_outstanding"]) == 80.0, doc
+
+
+# A line is kept for whatever the file says about it, a stated 0 is a 0, and what was filled in is named
+
+
+async def test_a_line_with_only_quantity_and_price_or_a_description_is_kept():
+    from ui.routes import docs_import
+
+    head = {"doc_type": "invoice", "doc_number": "K-1", "total": "26"}
+    docs, notes = docs_import._group_documents([
+        {**head, "line_qty": "2", "line_unit_price": "13"},
+        {**head, "line_stone_type": "Free sample", "line_qty": "1", "line_unit_price": "0", "line_total_price": "0",
+         "line_weight_ct": "0", "line_cost_basis": "0"},
+        {**head, "line_qty": "0", "line_total_price": "0"}], None)
+    assert docs[("invoice", "K-1")]["line_items"] == [
+        {"quantity": 2.0, "unit_price": 13.0},
+        {"description": "Free sample", "quantity": 1.0, "unit_price": 0.0, "line_total": 0.0, "weight": 0.0,
+         "cost_basis": 0.0}]
+    assert notes == {}
+
+
+async def test_a_quantity_the_file_leaves_out_is_worked_out_or_1_and_named():
+    from ui.routes import docs_import
+
+    head = {"doc_type": "invoice", "doc_number": "Q-1", "total": "107"}
+    docs, notes = docs_import._group_documents([
+        {**head, "line_sku": "A", "line_unit_price": "25", "line_total_price": "100"},
+        {**head, "line_sku": "B", "line_total_price": "7"},
+        {**head, "line_sku": "C", "line_qty": "3", "line_total_price": "0"}], None)
+    assert [line["quantity"] for line in docs[("invoice", "Q-1")]["line_items"]] == [4.0, 1.0, 3.0]
+    assert notes == {("invoice", "Q-1"): [t("docs_import.quantity_filled_in", number="Q-1", n=2)]}
+
+
+@pytest.mark.parametrize("status,outstanding", [("draft", ""), ("awaiting_payment", ""), ("paid", "0")])
+async def test_a_document_with_no_amounts_at_all_comes_in_as_a_draft_and_is_named(
+        client, session, auth, monkeypatch, status, outstanding):
+    from ui.components.table import display_enum
+    from ui.routes import docs_import
+
+    routes = _screen(monkeypatch, client, auth)
+    number = f"Z-{uuid.uuid4().hex[:6]}"
+    csv_text = _LINES_HEAD + f"invoice,{number},2026-03-01,Acme Corp,{status},,{outstanding},Service,1,\n"
+    flag = t("docs_import.total_unknown", number=number, status=display_enum("draft"))
+    assert flag in to_xml(await docs_import._review_fields("tok", list(csv.DictReader(io.StringIO(csv_text)))))
+    html = await _confirm(routes, csv_text)
+    assert "flash--error" not in html and flag in html, html
+    doc = await _doc(client, auth, number)
+    assert (doc["status"], float(doc["total"]), len(doc["line_items"])) == ("draft", 0.0, 1), doc
+
+
+async def test_an_unpaid_document_with_no_total_takes_what_it_owes(client, session, auth, monkeypatch):
+    from ui.components.table import fmt_money
+
+    routes = _screen(monkeypatch, client, auth)
+    number = f"O-{uuid.uuid4().hex[:6]}"
+    html = await _confirm(routes, _LINES_HEAD + f"invoice,{number},2026-03-01,Acme Corp,unpaid,,80,Service,1,\n")
+    assert t("docs_import.total_from_outstanding", number=number, outstanding=fmt_money(Decimal("80"), None)) in html
+    doc = await _doc(client, auth, number)
+    assert (float(doc["total"]), float(doc["amount_outstanding"])) == (80.0, 80.0), doc
+    assert doc["status"] != "draft"
+
+
+@pytest.mark.parametrize("treatment", ["record_now", "opening_balances"])
+async def test_an_issued_document_with_an_unpriced_line_still_comes_in(client, session, auth, monkeypatch, treatment):
+    routes = _screen(monkeypatch, client, auth)
+    number = f"U-{uuid.uuid4().hex[:6]}"
+    html = await _confirm(routes, _LINES_HEAD + f"invoice,{number},2026-03-01,Acme Corp,unpaid,70,,Service,1,\n",
+                          **{f"treatment:invoice:{number}": treatment})
+    doc = await _doc(client, auth, number)
+    assert "flash--error" not in html and "import-card--error" not in html, html
+    assert (float(doc["total"]), doc["line_items"][0]["description"]) == (70.0, "Service"), doc
+    assert await _posted_for(session, auth, doc["id"]) == (1 if treatment == "record_now" else 0)
