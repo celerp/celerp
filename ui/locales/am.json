@@ -2497,6 +2497,7 @@
   "reports.avg_unit_cost": "አማካይ የክፍል ዋጋ",
   "reports.period": "ጊዜ",
   "reports.aging_current": "የአሁኑ",
+  "reports.aging_empty": "ክፍያ የሚጠብቅ ምንም ነገር የለም።",
   "reports.no_data_period": "ለዚህ ጊዜ ምንም ውሂብ የለም። የቀን ክልልን ለማስተካከል ይሞክሩ።",
   "reports.no_expiring": "በዚህ የጊዜ ገደብ ውስጥ ጊዜው የሚያበቃ ምንም ንጥል የለም።",
   "reports.related_settings": "ተዛማጅ ቅንብሮች",

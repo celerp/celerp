@@ -14,6 +14,7 @@ from fasthtml.common import to_xml
 from httpx import ASGITransport, AsyncClient
 
 from celerp.output.document_context import prepare_document_output
+from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
 from ui.i18n import t
 from ui.routes.documents import _doc_detail
 
@@ -35,8 +36,9 @@ def _doc(doc_type: str, **fields) -> dict:
     return base | fields
 
 
-def _from_block(html: str) -> str:
-    start = html.index(t("page.from"))
+def _from_block(html: str, doc_type: str = "invoice") -> str:
+    """The company's own card: who a purchase bills, who any other document is from."""
+    start = html.index(t("documents.party_bill_to" if doc_type in SUPPLIER_DOC_TYPES else "page.from"))
     return html[start:html.index(t("page.ship_to"), start)]
 
 
@@ -46,7 +48,7 @@ def _website_cell(block: str) -> re.Match | None:
 
 @pytest.mark.parametrize("doc_type", ["invoice", "quotation", "memo", "bill", "purchase_order", "list"])
 def test_from_block_shows_the_website_on_every_doc_type(doc_type):
-    block = _from_block(to_xml(_doc_detail(_doc(doc_type, company_website="https://seller.example"))))
+    block = _from_block(to_xml(_doc_detail(_doc(doc_type, company_website="https://seller.example"))), doc_type)
     assert t("doc.website") in block
     cell = _website_cell(block)
     assert cell and cell.group(1).strip() == "https://seller.example", block

@@ -2320,6 +2320,7 @@
   "reports.avg_unit_cost": "Biaya Satuan Rata-rata",
   "reports.period": "Periode",
   "reports.aging_current": "Saat Ini",
+  "reports.aging_empty": "Tidak ada yang menunggu pembayaran.",
   "reports.no_data_period": "Tidak ada data untuk periode ini. Coba sesuaikan rentang tanggal.",
   "reports.no_expiring": "Tidak ada item yang akan kedaluwarsa dalam rentang waktu ini.",
   "reports.related_settings": "Pengaturan terkait",

@@ -163,7 +163,7 @@ async def test_the_summary_counts_the_rows_the_list_shows_for_every_filter(owner
 # The page parameter for each list filter. The rest are API-only: no page sets them, so no card
 # link carries them.
 _PAGE_KEYS = {"doc_type": "type", "date_from": "from", "date_to": "to"}
-_API_ONLY = {"exclude_status", "due_from", "due_to", "currency"}
+_API_ONLY = {"exclude_status", "currency"}
 _TYPES = ("invoice", "quotation", "credit_note", "bill", "memo")
 
 

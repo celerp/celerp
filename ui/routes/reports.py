@@ -14,7 +14,7 @@ from starlette.responses import PlainTextResponse, RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
-from ui.components.shell import base_shell, no_access_banner, page_header, page_title
+from ui.components.shell import base_shell, error_flash, no_access_banner, page_header, page_title
 from ui.components.table import EMPTY, empty_state_cta, fmt_money
 from ui.config import PAYMENT_TERMS_URL, get_token as _token, get_role as _get_role
 from ui.i18n import t, get_lang, category_label
@@ -88,38 +88,37 @@ async def _no_access_page(request: Request, header: FT, error: APIError, title_k
 
 def setup_routes(app):
 
-    async def _aging_page(request: Request, label: str, fetch, path: str, title_key: str):
+    async def _aging_page(request: Request, label: str, fetch, title_key: str):
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
         company = await _get_company(token)
         currency = company.get("currency") or None
-        date_from, date_to, preset = _parse_dates(request, company)
         sort = request.query_params.get("sort", "outstanding")
         sort_dir = request.query_params.get("dir", "desc")
         header = page_header(t(title_key), A(t("label.back"), href="/reports", cls="btn btn--secondary"))
         try:
-            data = await fetch(token, params={"date_from": date_from, "date_to": date_to} if date_from else None)
+            data = await fetch(token)
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             if e.status == 403:
                 return await _no_access_page(request, header, e, title_key)
-            data = {"lines": [], "buckets": {}}
+            return await _page_or_fragment(request, header, error_flash(e), title=page_title(title_key), nav_active="reports")
         content = [
             header,
-            _date_filter_bar(path, date_from, date_to, preset, settings_link=PAYMENT_TERMS_URL, lang=get_lang(request)),
+            _as_of_bar(data.get("as_of")),
             _aging_view(data, label, sort=sort, sort_dir=sort_dir, currency=currency),
         ]
         return await _page_or_fragment(request, *content, title=page_title(title_key), nav_active="reports")
 
     @app.get("/reports/ar-aging")
     async def ar_aging(request: Request):
-        return await _aging_page(request, "AR", api.get_ar_aging, "/reports/ar-aging", "page.ar_aging")
+        return await _aging_page(request, "AR", api.get_ar_aging, "page.ar_aging")
 
     @app.get("/reports/ap-aging")
     async def ap_aging(request: Request):
-        return await _aging_page(request, "AP", api.get_ap_aging, "/reports/ap-aging", "page.ap_aging")
+        return await _aging_page(request, "AP", api.get_ap_aging, "page.ap_aging")
 
     async def _grouped_report_page(request: Request, fetch, path: str, title_key: str, first_option: str):
         """A sales or purchases report: totals grouped by ``first_option`` (or the chosen group) over the period."""
@@ -307,9 +306,19 @@ def _date_filter_bar(base_url: str, date_from: str, date_to: str, active_preset:
         custom_form,
     ]
     if settings_link:
-        parts.append(A(icon("settings"), href=safe_url(settings_link), cls="settings-gear", title=t("reports.related_settings", lang)))
+        parts.append(_settings_gear(settings_link, lang))
 
     return Div(*parts, cls="date-filter-bar")
+
+
+def _settings_gear(href: str, lang: str | None = None) -> FT:
+    return A(icon("settings"), href=safe_url(href), cls="settings-gear", title=t("reports.related_settings", lang))
+
+
+def _as_of_bar(as_of: str | None) -> FT:
+    """The one day an aging report counts from, where other reports choose a period."""
+    return Div(Span(f'{t("label.as_of_date")} {as_of}') if as_of else "", _settings_gear(PAYMENT_TERMS_URL),
+               cls="date-filter-bar")
 
 
 # Report cards other than the financial reports on the /reports index: the
@@ -345,7 +354,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
     lines = [l for l in raw_lines if _is_meaningful(l)]
 
     if not lines:
-        return empty_state_cta(t("reports.no_data_period"))
+        return empty_state_cta(t("reports.aging_empty"))
 
     def _get_outstanding(l: dict) -> float:
         return to_float(l.get("total", 0) or l.get("outstanding", 0) or 0)
@@ -379,10 +388,10 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
         linked = bool(cid) and cid not in ("unlinked", "Unlinked", "unknown")
         contact_cell = Td(A(name, href=f"/crm/contacts/{cid}", cls="link") if linked else name)
 
-        # Build doc list drilldown links using due_date ranges, counted back from the day the
-        # API aged the balances on (the company's today).
-        doc_type_param = "invoice" if label == "AR" else "purchase_order"
-        status_param = "status_in=final,partial"
+        # Drilldown links to the documents awaiting payment, of any age, by due date counted back
+        # from the day the API aged the balances on (the company's today). A vendor is owed on
+        # bills and purchase orders alike, so its link names no type.
+        types = "type=invoice&" if label == "AR" else "" if linked else "type=bill&"
 
         def _bucket_link(amount, due_from_val: str | None, due_to_val: str | None) -> FT:
             if not to_float(amount or 0):
@@ -392,7 +401,7 @@ def _aging_view(data: dict, label: str, sort: str = "outstanding", sort_dir: str
                 cell = A(fmt_money(amount, currency), href=f"/reports/statement?account=c:{cid}", cls="drilldown-link") if linked \
                     else fmt_money(amount, currency)
                 return Td(cell, cls="cell--number")
-            params = f"doc_type={doc_type_param}&{status_param}"
+            params = f"{types}awaiting_only=1&preset=all"
             if linked:
                 params += f"&contact_id={cid}"
             if due_from_val:

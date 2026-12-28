@@ -2320,6 +2320,7 @@
   "reports.avg_unit_cost": "平均単価",
   "reports.period": "期間",
   "reports.aging_current": "現在",
+  "reports.aging_empty": "支払い待ちのものはありません。",
   "reports.no_data_period": "この期間のデータはありません。日付範囲を調整してください。",
   "reports.no_expiring": "この期間内に有効期限が切れる商品はありません。",
   "reports.related_settings": "関連設定",

@@ -2320,6 +2320,7 @@
   "reports.avg_unit_cost": "ต้นทุนเฉลี่ยต่อหน่วย",
   "reports.period": "ช่วงเวลา",
   "reports.aging_current": "ยังไม่ถึงกำหนด",
+  "reports.aging_empty": "ไม่มีรายการที่รอชำระเงิน",
   "reports.no_data_period": "ไม่มีข้อมูลสำหรับช่วงเวลานี้ ลองปรับช่วงวันที่",
   "reports.no_expiring": "ไม่มีรายการที่จะหมดอายุในช่วงเวลานี้",
   "reports.related_settings": "การตั้งค่าที่เกี่ยวข้อง",

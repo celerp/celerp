@@ -2321,6 +2321,7 @@
   "reports.avg_unit_cost": "Costo unitario medio",
   "reports.period": "Periodo",
   "reports.aging_current": "Attuale",
+  "reports.aging_empty": "Non c'è nulla in attesa di pagamento.",
   "reports.no_data_period": "Nessun dato per questo periodo. Prova a modificare l'intervallo di date.",
   "reports.no_expiring": "Nessun articolo in scadenza in questo intervallo di tempo.",
   "reports.related_settings": "Impostazioni correlate",

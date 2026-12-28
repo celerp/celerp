@@ -50,7 +50,7 @@ def _spy(co, name: str, result):
 
 
 PRESET_PAGES = ["/docs", "/lists", "/payments", "/reports/pnl", "/reports/trial-balance",
-                "/reports/general-ledger", "/reports/cash-flow", "/reports/ar-aging", "/reports/ap-aging",
+                "/reports/general-ledger", "/reports/cash-flow",
                 "/reports/sales", "/reports/purchases", "/accounting",
                 "/reports/ledger/1000?src=trial-balance&"]
 

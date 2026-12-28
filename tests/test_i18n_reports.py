@@ -33,7 +33,7 @@ _XX = {
     "th.contact": "XX_CONTACT",
     "th.total": "XX_TOTAL",
     "reports.aging_current": "XX_CURRENT",
-    "reports.no_data_period": "XX_NO_DATA",
+    "reports.aging_empty": "XX_NO_DATA",
     "reports.total_revenue": "XX_TOTAL_REV",
     "reports.margin_pct": "XX_MARGIN",
     "reports.supplier": "XX_SUPPLIER",

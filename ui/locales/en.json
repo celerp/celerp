@@ -2575,6 +2575,7 @@
   "reports.avg_unit_cost": "Avg Unit Cost",
   "reports.period": "Period",
   "reports.aging_current": "Current",
+  "reports.aging_empty": "Nothing is waiting for payment.",
   "reports.no_data_period": "No data for this period. Try adjusting the date range.",
   "reports.no_expiring": "No items expiring in this timeframe.",
   "reports.related_settings": "Related settings",

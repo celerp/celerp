@@ -2320,6 +2320,7 @@
   "reports.avg_unit_cost": "متوسط تكلفة الوحدة",
   "reports.period": "الفترة",
   "reports.aging_current": "الحالي",
+  "reports.aging_empty": "لا يوجد ما ينتظر الدفع.",
   "reports.no_data_period": "لا توجد بيانات لهذه الفترة. حاول تعديل نطاق التاريخ.",
   "reports.no_expiring": "لا توجد عناصر تنتهي صلاحيتها في هذا الإطار الزمني.",
   "reports.related_settings": "الإعدادات ذات الصلة",

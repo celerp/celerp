@@ -4432,15 +4432,6 @@ class TestCollapsibleSidebar:
 class TestDateRangeFilters:
 
     @pytest.mark.asyncio
-    async def test_ar_aging_has_date_filter(self, ui_client):
-        ui_client.cookies.update(_authed())
-        with patch("ui.api_client.get_ar_aging", new=AsyncMock(return_value={"lines": [], "buckets": {}})):
-            r = await ui_client.get("/reports/ar-aging")
-        assert r.status_code == 200
-        assert b"date-filter-bar" in r.content
-        assert b"preset-btn" in r.content
-
-    @pytest.mark.asyncio
     async def test_sales_report_has_date_filter(self, ui_client):
         ui_client.cookies.update(_authed())
         with patch("ui.api_client.get_sales_report", new=AsyncMock(return_value={"lines": [], "group_by": "customer", "total": 0})):

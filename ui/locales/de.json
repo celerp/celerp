@@ -2321,6 +2321,7 @@
   "reports.avg_unit_cost": "Durchschnittliche Stückkosten",
   "reports.period": "Zeitraum",
   "reports.aging_current": "Aktuell",
+  "reports.aging_empty": "Es sind keine Zahlungen offen.",
   "reports.no_data_period": "Keine Daten für diesen Zeitraum. Passen Sie den Datumsbereich an.",
   "reports.no_expiring": "In diesem Zeitraum verfallen keine Artikel.",
   "reports.related_settings": "Zugehörige Einstellungen",

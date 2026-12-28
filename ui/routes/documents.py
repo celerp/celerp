@@ -615,7 +615,7 @@ _PER_PAGE = 50
 _DOC_FLAG_KEYS = ("overdue_only", "awaiting_only", "paid_only", "unfulfilled_only", "not_restocked", "not_stocked")
 _DOC_STATE_KEYS = ("q", "type", "status", "status_in", "contact_id", *_DOC_FLAG_KEYS, "all_issued",
                    "converted_to_type", "view", "ids", "sort", "dir", "per_page", "preset", "from", "to",
-                   "accounting_sync", "fund_choice")
+                   "accounting_sync", "fund_choice", "due_from", "due_to")
 _DOC_BOOL_KEYS = frozenset({*_DOC_FLAG_KEYS, "all_issued"})
 # The keys a status card replaces when clicked; card links carry everything else.
 _DOC_STATUS_KEYS = ("status", "status_in", *_DOC_FLAG_KEYS, "all_issued", "converted_to_type", "view", "ids")
@@ -678,7 +678,8 @@ def _doc_api_params(state: dict[str, str], date_from: str, date_to: str, *, limi
     params: dict = {}
     if limit is not None:
         params["limit"], params["offset"] = limit, offset
-    for src, dst in (("q", "q"), ("contact_id", "contact_id"), ("ids", "ids"), ("type", "doc_type")):
+    for src, dst in (("q", "q"), ("contact_id", "contact_id"), ("ids", "ids"), ("type", "doc_type"),
+                     ("due_from", "due_from"), ("due_to", "due_to")):
         if state.get(src):
             params[dst] = state[src]
     if is_drafts_view:
@@ -12267,7 +12268,8 @@ async function celerpCsvImport(input, entityId) {
         # Company (left) + Contact/Ship To (right, stacked)
         "" if is_stock_list else Div(
             Div(
-                Div(Span(icon("building"), cls="section-icon"), H3(t("page.from"), cls="section-title"), cls="section-header"),
+                Div(Span(icon("building"), cls="section-icon"), H3(t("documents.party_bill_to" if doc_type in SUPPLIER_DOC_TYPES else "page.from"), cls="section-title"),
+                    cls="section-header"),
                 Div(Div(t("doc.company"), cls="form-label"), _cell("company_name", doc.get("company_name") or "--"), cls="form-group"),
                 Div(
                     Div(t("doc.address"), cls="form-label"),

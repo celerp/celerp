@@ -2320,6 +2320,7 @@
   "reports.avg_unit_cost": "Chi phí đơn vị trung bình",
   "reports.period": "Khoảng thời gian",
   "reports.aging_current": "Hiện tại",
+  "reports.aging_empty": "Không có khoản nào đang chờ thanh toán.",
   "reports.no_data_period": "Không có dữ liệu cho khoảng thời gian này. Hãy thử điều chỉnh khoảng thời gian.",
   "reports.no_expiring": "Không có mặt hàng hết hạn trong khoảng thời gian này.",
   "reports.related_settings": "Cài đặt liên quan",
