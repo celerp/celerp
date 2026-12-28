@@ -2206,7 +2206,7 @@ async def trial_balance(
     total_credit = Decimal(0)
     for code in sorted(raw):
         acc = account_map.get(code)
-        net = raw[code][0] - raw[code][1]
+        net = money_net(*raw[code])
         d, c = max(net, Decimal(0)), max(-net, Decimal(0))
         total_debit = money_total((total_debit, d))
         total_credit = money_total((total_credit, c))

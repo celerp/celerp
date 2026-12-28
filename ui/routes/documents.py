@@ -47,7 +47,7 @@ from celerp.services.document_lines import line_item_id
 from celerp.services.business_time import business_today
 from celerp.services.doc_balance import MEMO_DRAW_STATUSES, doc_tax, doc_value, is_awaiting_payment, is_owed, outstanding_balance, sent_unissued
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, RECEIVABLE_STATUSES, bill_not_issued, receivable
-from celerp.services.money import (allocate_pro_rata, currency_dp, document_line_amount, money_text, money_total, own_currency, rate_dp, require_line_amount, round_money,
+from celerp.services.money import (allocate_pro_rata, currency_dp, document_line_amount, money_net, money_text, money_total, own_currency, rate_dp, require_line_amount, round_money,
                                    round_rate, to_decimal, to_float, to_stored_float)
 from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, is_cost_list_name, line_price_list, resolve_price
 from celerp.tax_regimes import (charged, default_line_taxes, doc_side, holds_tax, item_line_taxes, legacy_line_taxes, line_tax,
@@ -331,7 +331,7 @@ def _credited_charges(bill: dict) -> dict:
             for li, charge, off in shares))}
     if not lines:
         return {"line_items": [], **memo}
-    owed -= money_total(goods)
+    owed = money_net(owed, money_total(goods))
 
     def _money() -> dict:
         return document_money(memo, [dict(li) for li in lines], currency, keep_unrated_tax=True)
