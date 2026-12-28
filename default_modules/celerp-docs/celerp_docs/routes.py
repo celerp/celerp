@@ -11610,8 +11610,7 @@ async def batch_import_lists(
 
     for rec in body.records:
         if rec.event_type != "list.created":
-            if len(errors) < 10:
-                errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
+            errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
             skipped += 1
             continue
         if rec.idempotency_key in existing_keys:
@@ -11626,8 +11625,7 @@ async def batch_import_lists(
                     refuse_reused_import_key(replay, event_type="list.created", entity_id=rec.entity_id,
                                              data=rec.data)
             except HTTPException as exc:
-                if len(errors) < 10:
-                    errors.append(row_refusal(rec.entity_id, exc))
+                errors.append(row_refusal(rec.entity_id, exc))
                 skipped += 1
                 continue
             if not body.upsert:
@@ -11654,8 +11652,7 @@ async def batch_import_lists(
                 else:
                     updated += 1
             except Exception as exc:
-                if len(errors) < 10:
-                    errors.append(row_refusal(replay.entity_id, exc))
+                errors.append(row_refusal(replay.entity_id, exc))
             continue
         if rec.entity_id in existing_entities:
             skipped += 1
@@ -11679,8 +11676,7 @@ async def batch_import_lists(
             else:
                 created += 1
         except Exception as exc:
-            if len(errors) < 10:
-                errors.append(row_refusal(rec.entity_id, exc))
+            errors.append(row_refusal(rec.entity_id, exc))
 
     await session.commit()
     return BatchImportResult(created=created, skipped=skipped, updated=updated, errors=errors)

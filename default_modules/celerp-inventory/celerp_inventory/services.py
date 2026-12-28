@@ -4339,7 +4339,7 @@ async def import_items(
     await recognize_opening_lots(
         session, company_id, [r.entity_id for r in outcome.records if r.status == "created"], actor_id, batch_id)
 
-    counts = outcome.route_counts(cap_rejections=False)
+    counts = outcome.route_counts()
     reversible = await _record_reversible(
         session, batch_id, counts, bool(plan.locations_to_create or schema_changed or outcome.lasting_effects))
     await session.commit()
@@ -5079,7 +5079,7 @@ async def commit_import_batch(
            for rec, done in zip(body.records, outcome.records, strict=True)):
         await place_company_stock(session, company_id)
     await session.commit()
-    return BatchImportResult(**outcome.route_counts(cap_rejections=False), batch_id=batch_id)
+    return BatchImportResult(**outcome.route_counts(), batch_id=batch_id)
 
 
 # Statuses hidden from the default inventory view. Users must explicitly request them.

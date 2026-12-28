@@ -2002,7 +2002,7 @@ def import_result_panel(
     if details:
         error_block = Details(
             Summary(t("import.error_details", n=len(details))),
-            *(P(refusal_text(e)) for e in details[:10]),
+            *(P(refusal_text(e)) for e in details),
             cls="mt-sm",
         )
 

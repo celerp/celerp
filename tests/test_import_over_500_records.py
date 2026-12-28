@@ -10,10 +10,11 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 import pytest
+from fasthtml.common import to_xml
 
 from ui import api_client as api
 from ui.i18n import refusal_text, t
-from ui.routes.csv_import import import_numbered
+from ui.routes.csv_import import import_numbered, import_result_panel
 
 
 class _Wire:
@@ -143,3 +144,19 @@ async def test_a_chart_file_is_sent_whole(wire):
         result = await api.batch_import("tok", f"/accounting/accounts/import/{step}", [child, *rest, parent])
         assert (result["created"], result["errors"]) == (502, [])
     assert wire.sizes == [502, 502]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/crm/contacts/import/batch", "/docs/import/batch", "/lists/import/batch",
+                                  "/accounting/import/batch", "/manufacturing/import/batch", "/companies/import/batch"])
+async def test_every_refused_record_is_reported(wire, path):
+    records = [{"entity_id": f"x:{i}", "event_type": "sys.nope", "source": "csv_import", "data": {},
+                "idempotency_key": f"x:{i}"} for i in range(12)]
+    result = await api.batch_import("tok", path, records)
+    assert (result["created"], len(result["errors"])) == (0, 12), result
+
+
+def test_the_result_page_lists_every_refused_row():
+    page = to_xml(import_result_panel(created=0, skipped=0, errors=[f"Row {i} refused" for i in range(1, 201)],
+                                      entity_label="contacts", back_href="/", import_more_href="/"))
+    assert "Row 1 refused" in page and "Row 200 refused" in page

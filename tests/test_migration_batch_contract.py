@@ -264,7 +264,7 @@ def test_import_outcomes_live_in_a_neutral_module():
     import importlib
     import pathlib
 
-    names = {"RecordOutcome", "ImportOutcome", "OutcomeStatus", "ROUTE_ERROR_LIMIT"}
+    names = {"RecordOutcome", "ImportOutcome", "OutcomeStatus"}
     results = importlib.import_module("celerp.importers.results")
     assert results.RecordOutcome.__module__ == results.ImportOutcome.__module__ == "celerp.importers.results"
     root = pathlib.Path(__file__).resolve().parents[1]
