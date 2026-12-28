@@ -527,7 +527,7 @@ def column_mapping_form(
     col_labels: dict[str, str] | None = None,
     mutex_groups: list[list[str]] | None = None,
     skip_cols: frozenset[str] = SYSTEM_SKIP_COLS,
-    custom_fields: bool = True,
+    custom_fields: bool = False,
     aliases: dict[str, str] | None = None,
 ) -> FT:
     """Render a horizontal spreadsheet-style column mapping UI.
@@ -535,9 +535,9 @@ def column_mapping_form(
     Each CSV column stays as a visual column with a searchable mapping dropdown
     and 3-5 sample data rows below - matching the user's spreadsheet mental model.
     ``col_labels`` names core and category targets in the reader's language; ``skip_cols``
-    are the file's columns the importer manages itself, suggested as Skip. Without
-    ``custom_fields`` the records hold no custom fields, so a column no target matches
-    is suggested as Skip and custom is not offered. ``aliases`` are further header names
+    are the file's columns the importer manages itself, suggested as Skip. ``custom_fields``
+    is for records that hold custom fields: a column no target matches is suggested as one.
+    For any other record it is suggested as Skip and custom is not offered. ``aliases`` are further header names
     suggested as their target, such as the headers of the importer's own template.
     """
     attrs = category_attrs or []

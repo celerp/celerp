@@ -6,6 +6,8 @@ it never reads as an import of nothing, and never goes back to the start without
 
 from __future__ import annotations
 
+import html
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -40,3 +42,12 @@ async def test_an_expired_upload_says_so_and_asks_for_the_file_again(pages, base
     assert t("import.csv_expired") in page.text
     assert f'action="{base}/preview"' in page.text
     assert "import-result" not in page.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base", [b for b in _IMPORTS if b != "/inventory/import"])
+async def test_a_column_the_import_cannot_keep_is_not_offered_as_a_custom_field(pages, base):
+    page = await pages.post(f"{base}/preview", files={"csv_file": ("a.csv", b"name,Shoe size\nA,42\n", "text/csv")})
+    assert 'name="map__Shoe size"' in page.text
+    assert t("import.map_intro_no_custom") in html.unescape(page.text)
+    assert t("import.opt_import_as_custom") not in page.text

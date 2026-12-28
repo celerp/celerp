@@ -120,7 +120,7 @@ def _mapping(form, csv_text: str, csv_ref: str, errors: list[str] | None = None)
     return column_mapping_form(csv_cols=list(reader.fieldnames or []), target_cols=list(COLUMNS), csv_ref=csv_ref,
                                sample_rows=list(reader), confirm_action=f"{_HOME}/mapped", back_href=_HOME,
                                required_targets=_REQUIRED, errors=errors, form_values=dict(form) if errors else None,
-                               col_labels=_labels(), custom_fields=False, aliases=_headers())
+                               col_labels=_labels(), aliases=_headers())
 
 
 def _draft_rows(loaded: tuple[str, dict, int]) -> tuple[list[dict], list[str], dict, int]:
