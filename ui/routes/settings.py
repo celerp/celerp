@@ -4739,18 +4739,18 @@ def _system_recovery_content(lang: str = "en", backup_data: dict | None = None) 
     # open; the relay enforces the exact retention boundary.
     _tier = (backup_data or {}).get("subscription_tier")
     _status = (backup_data or {}).get("subscription_status")
-    gw_ok = bool(
+    paid = bool(
         backup_data
         and backup_data.get("gateway_token_set")
-        and enc_ok
         and _tier not in (None, "", "free")
         and _status in ("active", "trialing", "canceled")
     )
+    gw_ok = paid and enc_ok
 
     if not gw_ok:
         return Div(
             *heading,
-            upgrade_banner(
+            P(t("error.backup_key_missing"), cls="flash flash--warning") if paid else upgrade_banner(
                 t("cloud.backup_feature_name", lang),
                 t("cloud.backup_desc", lang),
                 plan="cloud",

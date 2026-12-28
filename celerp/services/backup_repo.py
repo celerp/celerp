@@ -31,6 +31,7 @@ from celerp.config import settings
 from celerp.services.backup import (
     _CHUNK,
     ENC_OVERHEAD,
+    BackupFailed,
     BackupResult,
     _parse_key,
     add_bytes_member,
@@ -132,7 +133,7 @@ async def _get_blob(client: httpx.AsyncClient, blob_hash: str, key: bytes, dest:
 async def run_snapshot(label: str | None = None) -> BackupResult:
     """Back up the database + files as a deduplicated snapshot. Never raises."""
     if not settings.backup_encryption_key:
-        return BackupResult(ok=False, size_bytes=0, error="BACKUP_ENCRYPTION_KEY is not configured")
+        return BackupResult(ok=False, size_bytes=0, error=t("error.backup_key_missing"))
     if settings.cloud_disconnected:
         return BackupResult(ok=False, size_bytes=0, error=t("error.cloud_backup_disconnected"))
 
@@ -203,6 +204,17 @@ async def run_snapshot(label: str | None = None) -> BackupResult:
         return BackupResult(ok=False, size_bytes=0, error=str(exc))
 
 
+def key_problem() -> str | None:
+    """Why the backup key kept here cannot open any backup, or None when it can be used."""
+    if not settings.backup_encryption_key:
+        return t("error.backup_key_missing")
+    try:
+        _parse_key(settings.backup_encryption_key)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 async def list_snapshots() -> dict:
     """Return the relay's snapshot list payload (items + totals). Raises on error."""
     async with _relay() as client:
@@ -226,7 +238,11 @@ async def reassemble_snapshot(snapshot_id: str) -> Path:
         try:
             with disk_full_as_error(), tempfile.TemporaryDirectory() as work:
                 blob = Path(work) / "blob"
-                await _get_blob(client, snap["manifest_hash"], key, blob)
+                try:
+                    await _get_blob(client, snap["manifest_hash"], key, blob)
+                except BackupFailed as exc:
+                    # The first thing read: once it opens, the key is the right one.
+                    raise BackupFailed(t("error.backup_key_mismatch")) from exc
                 manifest = json.loads(blob.read_bytes())
                 with tarfile.open(tmp.name, "w:gz") as tar:
                     await _get_blob(client, manifest["db_dump"], key, blob)
@@ -247,7 +263,7 @@ async def reassemble_snapshot(snapshot_id: str) -> Path:
 async def restore_snapshot(snapshot_id: str) -> BackupResult:
     """Reassemble a cloud snapshot and restore it through the canonical importer."""
     if not settings.backup_encryption_key:
-        return BackupResult(ok=False, size_bytes=0, error="BACKUP_ENCRYPTION_KEY is not configured")
+        return BackupResult(ok=False, size_bytes=0, error=t("error.backup_key_missing"))
     try:
         from celerp.services import backup_import
         path = await reassemble_snapshot(snapshot_id)

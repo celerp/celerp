@@ -172,12 +172,21 @@ def _left_off(labels: list[str]) -> FT | str:
              cls="flash flash--warning") if labels else ""
 
 
+def _differing(names: list[str], count: int) -> FT | str:
+    """The restored records that do not match their own history."""
+    return P(t("company_backup.records_differ.body", count=count,
+               names=", ".join(names) + ("..." if count > len(names) else "")),
+             cls="flash flash--warning") if names else ""
+
+
 def _not_restored(restored: dict) -> list:
-    """The files the restored copy did not hold and the modules left off, and what to do about them."""
+    """What the owner should check after a restore: files the copy did not hold, modules left
+    off and records that do not match their history."""
     files = restored.get("missing_files") or []
     return [_file_list(files, restored.get("missing_count")),
             P(t("company_backup.attach_again"), cls="form-hint") if files else "",
-            _left_off(restored.get("modules_left_off") or [])]
+            _left_off(restored.get("modules_left_off") or []),
+            _differing(restored.get("differing_records") or [], restored.get("differing_count") or 0)]
 
 
 def _download_choice(files: list[dict], again: dict) -> list:

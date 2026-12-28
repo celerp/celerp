@@ -205,7 +205,8 @@ async def list_backups(request: Request):
     """List cloud snapshots.
 
     Returns a rendered HTML table on HTMX requests, else JSON. Returns the
-    empty-state when the relay is not connected.
+    empty-state when the relay is not connected, and the reason when this installation has
+    no backup key it can open them with.
     """
     from celerp.gateway.state import get_session_token
     from celerp.services import backup_repo
@@ -214,11 +215,16 @@ async def list_backups(request: Request):
     # account credential plus recovered encryption key is enough to ask the
     # relay; the relay remains authoritative for exact backup access.
     from celerp.services.cloud_entitlement import stored_api_key
-    if not await stored_api_key() or not settings.backup_encryption_key:
+    if not await stored_api_key():
         if request.headers.get("HX-Request"):
             from fasthtml.common import Div
             return html_response(Div(t("settings.cloud_not_connected"), cls="empty-state-msg"))
         return {"items": []}
+    if (problem := backup_repo.key_problem()) is not None:
+        if request.headers.get("HX-Request"):
+            from fasthtml.common import Div
+            return html_response(Div(problem, cls="flash flash--warning"))
+        return {"items": [], "detail": problem}
 
     try:
         data = await backup_repo.list_snapshots()

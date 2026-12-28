@@ -181,6 +181,8 @@ EXCLUDED = ("users", "passwords", "sessions", "connections", "share_links")
 # Columns every reader expects to hold a JSON object.
 # Missing files kept with the restored company, and named in its notice.
 FILES_SHOWN, _FILES_NAMED = 50, 10
+# Records whose difference from their history can be one of amounts.
+_AMOUNT_RECORDS = ("journal_entry", "doc")
 # How storing a file fails when this computer cannot hold its name.
 _UNUSABLE_NAME = {errno.EINVAL, errno.ENAMETOOLONG, errno.EILSEQ}
 OBJECT_COLUMNS = {"ledger": "data", "projections": "state"}
@@ -727,7 +729,7 @@ def _record_name(table: str, row: dict) -> str:
     if table != "projections":
         return ""
     state = row.get("state") or {}
-    return str(state.get("ref_id") or state.get("name") or row.get("entity_id") or "")
+    return str(state.get("ref_id") or state.get("name") or state.get("memo") or row.get("entity_id") or "")
 
 
 async def _share_schema(session: AsyncSession, *, restoring: bool) -> None:
@@ -1873,10 +1875,12 @@ async def _as_replayed(session: AsyncSession, company_id) -> None:
     await session.flush()
 
 
-async def _check_replay(session: AsyncSession, company_id, *, rebuild: bool) -> None:
-    """Replay the restored ledger with the running modules and refuse the restore unless it
-    produces exactly the records the backup holds. The replay itself is undone, so the
-    restored records keep their own times and versions. A backup whose records were built
+async def _check_replay(session: AsyncSession, company_id, *, rebuild: bool) -> list[str]:
+    """Replay the restored ledger with the running modules and name the records it does not
+    produce exactly as the backup holds them, those that carry amounts first. The replay
+    itself is undone, so every restored record stays as the backup saved it, with its own
+    times and versions. A backup whose ledger produces none of its records is not whole and
+    is refused. A backup whose records were built
     by older projection rules (``rebuild``) keeps the replay instead, as an upgraded
     database does (run_upgrade_guard), each record keeping the amounts its journal was
     booked from (ProjectionEngine.rebuild keep_booked)."""
@@ -1887,7 +1891,7 @@ async def _check_replay(session: AsyncSession, company_id, *, rebuild: bool) -> 
     if rebuild:
         await ProjectionEngine.rebuild(session, company_id, keep_booked=True)
         await session.flush()
-        return
+        return []
     savepoint = await session.begin_nested()
     try:
         await ProjectionEngine.rebuild(session, company_id)
@@ -1895,11 +1899,16 @@ async def _check_replay(session: AsyncSession, company_id, *, rebuild: bool) -> 
         replayed = await _projection_states(session, company_id)
     finally:
         await savepoint.rollback()
-    if replayed != restored:
-        differ = sorted(k for k in restored.keys() | replayed.keys() if restored.get(k) != replayed.get(k))
-        logger.warning("Company restore refused: %d records do not agree with the ledger (first: %s)",
-                       len(differ), differ[0])
+    if replayed == restored:
+        return []
+    if not restored.keys() & replayed.keys():
+        logger.warning("Company restore refused: none of its records agree with the ledger")
         raise BackupError(422, t(DISAGREE))
+    saved = replayed | restored
+    differ = sorted((k for k in saved if restored.get(k) != replayed.get(k)),
+                    key=lambda k: (saved[k][0] not in _AMOUNT_RECORDS, k))
+    logger.warning("Company restore: %d records do not agree with the ledger (first: %s)", len(differ), differ[0])
+    return [_record_name("projections", {"entity_id": k, "state": saved[k][1]}) for k in differ]
 
 
 async def _rebind_actors(session: AsyncSession, company_id) -> None:
@@ -1965,8 +1974,14 @@ async def _store_file(company_id, name: str, content: bytes) -> str:
 async def _notify_missing(session: AsyncSession, company_id, missing: tuple[dict, ...]) -> None:
     """Tell the restored company which attached files did not come with it."""
     names = [f"{f['name']} ({f['record']})" if f["record"] else f["name"] for f in missing[:_FILES_NAMED]]
-    await create_keyed(session, company_id, "system", "company_backup.files_missing",
-                       {"count": len(missing), "names": ", ".join(names) + ("..." if len(missing) > len(names) else "")},
+    await _notify_names(session, company_id, "company_backup.files_missing", names, len(missing))
+
+
+async def _notify_names(session: AsyncSession, company_id, key: str, names: list[str], count: int) -> None:
+    """The restored company's notice ``key``, naming the first of ``count`` things."""
+    shown = names[:_FILES_NAMED]
+    await create_keyed(session, company_id, "system", key,
+                       {"count": count, "names": ", ".join(shown) + ("..." if count > len(shown) else "")},
                        priority="high")
 
 
@@ -2156,10 +2171,16 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     raise BackupError(422, t(UNSAVABLE)) from None
             await _verify(session, checked, m, new_id, {new: old for old, new in id_map.items()}, cleared)
             await _as_replayed(session, new_id)
-            await _check_replay(session, new_id,
-                                rebuild=m.get("projection_semantics", 0) < PROJECTION_SEMANTICS)
+            differing = await _check_replay(session, new_id,
+                                            rebuild=m.get("projection_semantics", 0) < PROJECTION_SEMANTICS)
             if await upgrade_restored(session, new_id, m.get("projection_semantics", 0)):
                 await session.refresh(company)
+            if differing:
+                company = await locked_company(session, new_id)
+                company.settings = {**company.settings, "restored_backup": {
+                    **company.settings["restored_backup"],
+                    "differing_records": differing[:FILES_SHOWN], "differing_count": len(differing)}}
+                await _notify_names(session, new_id, "company_backup.records_differ", differing, len(differing))
             if retain_peer_identities:
                 from celerp.services.peer_identity import seed_restored_identities
                 await seed_restored_identities(
