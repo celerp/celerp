@@ -193,6 +193,7 @@ _CARVERS = {
     (_DOCS, "return_consignment_items"): "value_moved",
     ("default_modules/celerp-manufacturing/celerp_manufacturing/movements.py", "_issue"): "value_moved",
     ("default_modules/celerp-manufacturing/celerp_manufacturing/movements.py", "_receive"): "wip_to_lot",
+    ("default_modules/celerp-manufacturing/celerp_manufacturing/movements.py", "_return"): "wip_to_lot",
 }
 
 # Every caller of split_off_child. A part carved off to leave the books posts value_moved; a

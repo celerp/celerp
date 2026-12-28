@@ -971,6 +971,7 @@ _NOT_A_RECORD_NUMBER = {
         ("celerp-fixed-assets/celerp_fixed_assets/ui_physical.py", "_files_card"),
         ("celerp-manufacturing/celerp_manufacturing/routes.py", "_compute_to_make"),
         ("celerp-manufacturing/celerp_manufacturing/routes.py", "item_manufacturing_hub"),
+        ("celerp-manufacturing/celerp_manufacturing/routes.py", "skip"),
         ("celerp-subscriptions/celerp_subscriptions/billing.py", "_result"),
         ("celerp-subscriptions/celerp_subscriptions/billing.py", "_listed_row"),
         ("celerp-subscriptions/celerp_subscriptions/billing.py", "period_list"),
