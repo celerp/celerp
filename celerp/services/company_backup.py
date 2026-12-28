@@ -178,13 +178,13 @@ LIFECYCLE = "manage_company_lifecycle"
 INCLUDED = ("records", "settings", "attachments")
 EXCLUDED = ("users", "passwords", "sessions", "connections", "share_links")
 
-# Columns every reader expects to hold a JSON object.
 # Missing files kept with the restored company, and named in its notice.
 FILES_SHOWN, _FILES_NAMED = 50, 10
 # Records whose difference from their history can be one of amounts.
 _AMOUNT_RECORDS = ("journal_entry", "doc")
 # How storing a file fails when this computer cannot hold its name.
 _UNUSABLE_NAME = {errno.EINVAL, errno.ENAMETOOLONG, errno.EILSEQ}
+# Columns every reader expects to hold a JSON object.
 OBJECT_COLUMNS = {"ledger": "data", "projections": "state"}
 
 MODES = frozenset({"settings", "new_company", "start_company", "bootstrap"})

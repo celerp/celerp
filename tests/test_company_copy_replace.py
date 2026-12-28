@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import text
 
 import mutation_observer
-from company_backup_support import download, manifest, member, owner, read, token
+from company_backup_support import download, manifest, member, members, owner, read, rezip, token
 from migration_support import auth, real_client, real_engine  # noqa: F401
 from company_backup_support import _data_dir  # noqa: F401
 from ui.i18n import refusal_text
@@ -224,6 +224,36 @@ async def _locations(engine, company_id) -> list[str]:
     async with engine.connect() as conn:
         return sorted((await conn.execute(text("SELECT name FROM locations WHERE company_id = :c"),
                                           {"c": uuid.UUID(str(company_id))})).scalars())
+
+
+async def test_a_missing_file_stops_neither_the_replace_nor_its_undo(real_client, real_engine, _data_dir):
+    """The books come in and go back whole; the file that is gone is listed each time."""
+    tok, _ = await _demo(real_client)
+    old = _cid(tok)
+    url = await _with_photo(real_client, tok)
+    name = url.rpartition("/")[2]
+    data = await download(real_client, tok)
+    docs = await _docs(real_engine, old)
+    [stored] = _data_dir.rglob(name)
+    stored.unlink()
+    parts = members(data)
+    del parts[f"attachments/{name}"]
+    preview = (await read(real_client, tok, rezip(parts))).json()
+    assert [f["name"] for f in preview["missing_files"]] == [name]
+    r = await real_client.post("/company-backups/replace", json=_replace_request(preview), headers=auth(tok))
+    assert r.status_code == 200, r.text
+    done = r.json()
+    assert await _docs(real_engine, done["company_id"]) == docs
+    headers = auth(done["access_token"])
+    [entry] = (await real_client.get("/company-backups/kept", headers=headers)).json()["items"]
+    assert [f["name"] for f in entry["missing_files"]] == [name]
+    undone = await real_client.post(f"/company-backups/kept/{entry['id']}/replace", json={"company_name": NAME},
+                                    headers=headers)
+    assert undone.status_code == 200, undone.text
+    assert await _docs(real_engine, undone.json()["company_id"]) == docs
+    async with real_engine.connect() as conn:
+        settings = (await conn.execute(text("SELECT settings FROM companies"))).scalar_one()
+    assert settings["restored_backup"]["missing_files"] == [{"name": name, "record": ""}]
 
 
 @pytest.mark.parametrize("change", ["location", "other_table", "attachment"])
