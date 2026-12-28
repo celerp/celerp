@@ -1383,7 +1383,7 @@ input[type="number"] { text-align: right; }
 
 /* Help: the "Help" top bar panel and the /help viewer */
 .topbar-help { position: relative; }
-.topbar-help__btn { font-size: 12px; padding: 0.2rem 0.6rem; color: var(--c-text2); background: var(--c-bg3); border: 1px solid var(--c-border); border-radius: var(--radius); cursor: pointer; }
+.topbar-help__btn { display: inline-block; line-height: normal; font-size: 12px; padding: 0.2rem 0.6rem; color: var(--c-text2); background: var(--c-bg3); border: 1px solid var(--c-border); border-radius: var(--radius); cursor: pointer; }
 .topbar-help__btn:hover, .topbar-help__btn:focus { color: var(--c-text); border-color: var(--c-accent); outline: none; }
 .help-panel__title { font-weight: 600; margin-bottom: 6px; }
 .help-panel__none { color: var(--c-text2); margin: 0 0 8px; }
@@ -2823,7 +2823,7 @@ th.cell--right { text-align: right !important; }
 .user-menu__item--logout:hover { background: color-mix(in srgb, var(--c-red) 10%, transparent); }
 
 /* ── Relay dot ─────────────────────────────────────────────────────────── */
-.relay-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.relay-dot { background: var(--c-border); display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .relay-dot--on  { background: #22c55e; box-shadow: 0 0 4px #22c55e88; }
 .relay-dot--off { background: #ef4444; box-shadow: 0 0 4px #ef444488; }
 .relay-dot-link { display: flex; align-items: center; line-height: 1; text-decoration: none; }
@@ -3694,6 +3694,9 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 
 /* --- Toast notifications --- */
 /* A toast stays inside the screen on any width; a long account name or code wraps. */
+/* The computer's load, memory and disk warnings lie over the page, so nothing on it moves. */
+#sys-health-banner { position: fixed; bottom: 1.5rem; left: calc(var(--c-sidebar) + 1.5rem); z-index: 900; max-width: min(480px, calc(100vw - 3rem)); gap: 1rem; border-radius: var(--radius); box-shadow: 0 4px 16px rgba(0,0,0,0.15); }
+@media (max-width: 768px) { #sys-health-banner { left: 1.5rem; } }
 .toast-container { position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 9999; display: flex; flex-direction: column; align-items: flex-end; gap: 0.5rem; pointer-events: none; max-width: calc(100vw - 3rem); }
 .toast { pointer-events: all; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem 0.75rem; padding: 0.75rem 1rem; border-radius: var(--radius); box-shadow: 0 4px 16px rgba(0,0,0,0.15); font-size: 0.875rem; max-width: min(360px, 100%); opacity: 0; transform: translateY(8px); transition: opacity 0.2s ease, transform 0.2s ease; }
 .toast--visible { opacity: 1; transform: translateY(0); }

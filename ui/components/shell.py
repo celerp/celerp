@@ -1208,8 +1208,8 @@ document.addEventListener('DOMContentLoaded', function() {
 _HEALTH_BANNER_HTML = Div(
     Span("", cls="sys-health-banner__msg"),
     Button(
-        "x",
-        cls="sys-health-banner__dismiss",
+        "×",
+        cls="toast__close",
         type="button",
         onclick="this.parentElement.style.display='none'",
     ),
@@ -1360,19 +1360,24 @@ function _notifItem(n) {
 window._celerpUpdateLit = window._celerpUpdateLit || false;
 window._lastNotifData = window._lastNotifData || { items: [], unread_count: 0 };
 
+// The count is painted once the inbox has answered. Until then the page shows the last
+// page's count, so the badge does not blink on every page.
+window._notifsAnswered = window._notifsAnswered || false;
+
+function _paintBadge(badge, count) {
+  badge.textContent = count > 99 ? '99+' : count;
+  badge.style.display = count > 0 ? '' : 'none';
+}
+
 function _renderNotifs(data) {
   if (data) window._lastNotifData = data;
   data = window._lastNotifData;
   var badge = document.getElementById('notif-badge');
   var list = document.getElementById('notif-list');
-  var count = (data.unread_count || 0) + (window._celerpUpdateLit ? 1 : 0);
-  if (badge) {
-    if (count > 0) {
-      badge.textContent = count > 99 ? '99+' : count;
-      badge.style.display = '';
-    } else {
-      badge.style.display = 'none';
-    }
+  if (badge && window._notifsAnswered) {
+    var count = (data.unread_count || 0) + (window._celerpUpdateLit ? 1 : 0);
+    _paintBadge(badge, count);
+    try { sessionStorage.setItem('celerp_bell_count', count); } catch (e) {}
   }
   if (list) {
     if (!data.items || data.items.length === 0) {
@@ -1394,7 +1399,7 @@ window.celerpSetUpdateBell = function(lit) {
 window._loadNotifs = function() {
   return fetch('/notifications?unread_only=true')
     .then(function(r) { return r.json(); })
-    .then(_renderNotifs)
+    .then(function(data) { window._notifsAnswered = true; _renderNotifs(data); })
     .catch(function() {});
 };
 
@@ -1425,6 +1430,7 @@ document.addEventListener('DOMContentLoaded', function() {
   var panel = document.getElementById('notif-panel');
   var list = document.getElementById('notif-list');
   if (!badge || !panel) return;
+  try { if (!window._notifsAnswered) _paintBadge(badge, +sessionStorage.getItem('celerp_bell_count') || 0); } catch (e) {}
 
   var NOTIF_FLOOR_MS = 60000;   // cap opportunistic refreshes to ~1/min
   var lastNotifFetch = 0;
@@ -2722,6 +2728,21 @@ def search_help(lang: str = "en", panel_id: str = "global-search-help-panel") ->
     )
 
 
+def relay_dot(info: dict, lang: str = "en") -> FT:
+    """The dot beside the email: whether remote access is connected, as its title and its name."""
+    public_url = info.get("public_url") or ""
+    if info.get("connected") and public_url:
+        title, href, target = f"{t('msg.relay_connected', lang)}: {public_url}", public_url, "_blank"
+    else:
+        title, href, target = t("msg.relay_not_connected", lang), "/settings/cloud", "_self"
+    state = "on" if info.get("connected") else "off"
+    return Span(
+        A(Span(cls=f"relay-dot relay-dot--{state}"), href=safe_url(href), target=target, title=title,
+          aria_label=title, cls="relay-dot-link", onclick="event.stopPropagation()"),
+        id="relay-dot-wrap",
+    )
+
+
 def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = None, relay_info: dict | None = None, help_path: str | None = None) -> FT:
     """Top bar with hamburger toggle, global search, and optional company switcher."""
     parts: list[FT] = [
@@ -2744,15 +2765,18 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
             cls="global-search-wrap",
         ),
     ]
-    # Help for this page: lazy-loaded like the company switcher, for the page it sits on.
+    # Help for this page: lazy-loaded like the company switcher, for the page it sits on. Until
+    # it arrives, a link to all of Help holds its place, so the top bar does not move.
     parts.append(
         Div(
+            A(t("help.title", lang), href="/help", cls="topbar-help__btn"),
             id="topbar-help",
             hx_get="/help/for-page",
             hx_vals=json.dumps({"path": help_path}) if help_path else "js:{path: location.pathname + location.search}",
             hx_trigger="load",
             hx_swap="outerHTML",
             data_quiet_error="1",
+            cls="topbar-help",
         ),
     )
     # Company switcher — lazy-loaded so it appears on every page without
@@ -2805,28 +2829,12 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
     )
     # User email + relay indicator + logout dropdown
     if user_email:
-        relay_known = relay_info is not None
-        _ri = relay_info or {}
-        connected = bool(_ri.get("connected"))
-        public_url = _ri.get("public_url") or ""
-        dot_cls = "relay-dot relay-dot--on" if connected else "relay-dot relay-dot--off"
-        if connected and public_url:
-            dot_title = f"{t('msg.relay_connected', lang)}: {public_url}"
-            dot_href = public_url
-            dot_target = "_blank"
+        if relay_info is not None:
+            dot = relay_dot(relay_info, lang)
         else:
-            dot_title = t("msg.relay_not_connected", lang)
-            dot_href = "/settings/cloud"
-            dot_target = "_self"
-        if relay_known:
-            relay_dot = Span(
-                A(Span(cls=dot_cls, title=dot_title), href=safe_url(dot_href), target=dot_target,
-                  cls="relay-dot-link", onclick="event.stopPropagation()"),
-                id="relay-dot-wrap",
-            )
-        else:
-            relay_dot = Span(
-                Span(cls="relay-dot relay-dot--off", title=""),
+            # Not known yet: a neutral dot, never the red of "not connected".
+            dot = Span(
+                Span(cls="relay-dot"),
                 id="relay-dot-wrap",
                 hx_get="/topbar-relay-status",
                 hx_trigger="load",
@@ -2879,7 +2887,7 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
                     style="display:none;",
                 ),
                 # Relay dot — separate element to the right of the email pill
-                relay_dot,
+                dot,
                 cls="user-menu",
             )
         )
@@ -2960,6 +2968,13 @@ _SIDEBAR_JS = """
   /* Mobile hamburger */
   var btn = document.querySelector('.sidebar-toggle');
   if (btn && sb) btn.addEventListener('click', function() { sb.classList.toggle('sidebar--open'); });
+  /* The menu stays where the person left it from one page to the next. */
+  if (sb) {
+    try { sb.scrollTop = +sessionStorage.getItem('celerp_sidebar_scroll') || 0; } catch (e) {}
+    window.addEventListener('pagehide', function() {
+      try { sessionStorage.setItem('celerp_sidebar_scroll', sb.scrollTop); } catch (e) {}
+    });
+  }
   /* Bring the active nav item into view when its group sits below the fold on a short viewport.
      Adjusts only the sidebar's own scroll (never the window), and only when off-screen. */
   var activeLink = sb && sb.querySelector('.nav-link--active');

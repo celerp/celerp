@@ -17,14 +17,14 @@ _SEVERITY_ORDER = {"ok": 0, "warning": 1, "critical": 2}
 
 _MESSAGES = {
     "ram_warning": (
-        "Your computer is running low on memory. Performance may be affected."
+        "The computer Celerp runs on is low on memory. Performance may be affected."
         " Consider closing other applications."
     ),
     "ram_critical": (
-        "Your computer is critically low on memory. Celerp may slow down or become"
-        " unresponsive. Upgrade your RAM or close other applications."
+        "The computer Celerp runs on is critically low on memory. Celerp may slow down or become"
+        " unresponsive. Close other applications on it or add memory."
     ),
-    "cpu_warning": "Your computer's processor is under heavy load. Response times may be slow.",
+    "cpu_warning": "The computer Celerp runs on is busy. Pages may load slowly.",
 }
 
 
@@ -36,9 +36,9 @@ def _disk_message(suffix: str, used_percent: float, free_gb: float, total_gb: fl
     to_free = round(max(0.0, (used_percent - _DISK_WARN) / 100.0 * total_gb), 1)
     where = f"{free_gb:.1f} GB free of {total_gb:.1f} GB"
     if suffix == "critical":
-        return (f"Your disk is almost full: {where}. Free up about {to_free:.1f} GB to"
+        return (f"The disk of the computer Celerp runs on is almost full: {where}. Free up about {to_free:.1f} GB to"
                 " clear this warning, or Celerp may stop working if space runs out.")
-    return (f"Your disk is getting full: {where}. Free up about {to_free:.1f} GB more"
+    return (f"The disk of the computer Celerp runs on is getting full: {where}. Free up about {to_free:.1f} GB more"
             " to clear this warning.")
 
 
