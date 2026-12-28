@@ -3,10 +3,10 @@
   "title": "Import or export inventory",
   "summary": "Bring items in from a spreadsheet, or export the current list.",
   "keywords": ["import", "export", "csv", "spreadsheet", "bulk"],
-  "routes": ["/inventory", "/inventory/import", "/inventory/import/draft/{csv_ref}"],
+  "routes": ["/inventory", "/inventory/import", "/inventory/import/draft/{csv_ref}", "/import/progress/{ref}"],
   "permission": "import_export_data",
   "order": 2,
-  "checked": "f6b5a8a81815cf0bb0848166ce907f5748ffa403605f4aba59f34d3cfc63770e",
+  "checked": "c5a58b8e5df4fcfeff78d11d8ddf6fc5c996c9754e8d956fddde5e1f498752a2",
   "steps": [
     {
       "text": "On {inv}, use {exp} to download the current list, or {imp} to start an import.",
@@ -21,7 +21,7 @@
       "capture": {"route": "/inventory/import", "selector": "main", "actions": [], "evidence": ["{dl}"]}
     },
     {
-      "text": "After the upload, a review page shows each row as it will be imported, so you can fix a row or upload a corrected file before anything is created.",
+      "text": "After the upload, a review page shows each row as it will be imported, so you can fix a row or upload a corrected file before anything is created. A long import shows how far it has come; you can leave the page and open it again from the import page.",
       "labels": {},
       "image": "img/import-export-3.webp",
       "capture": {"route": "/inventory/import", "selector": "main", "actions": [{"upload": "#csv_file", "value": "sku,name,category,quantity,retail_price,sell_by\nDESK-101,Standing Desk,Furniture,4,420,piece\nCHAIR-102,Task Chair,Furniture,12,180,piece\nLAMP-103,LED Desk Lamp,Electronics,30,35,\n"}, {"click": "#csv-preview-btn"}, {"click": "#import-preview button.btn--primary"}, {"wait": "main .import-preview-table"}], "evidence": ["#import-preview .import-step--active"]}

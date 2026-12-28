@@ -10,7 +10,6 @@ import functools
 import logging
 
 from fasthtml.common import *
-from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
@@ -126,7 +125,7 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         state = await _state(request, token, ref)
         if state is None:
-            raise HTTPException(404)
+            raise api.APIError(404, t("error.page_not_found_body"))
         if state["goto"]:
             return RedirectResponse(state["goto"], status_code=302)
         return await base_shell(

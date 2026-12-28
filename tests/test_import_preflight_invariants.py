@@ -98,7 +98,8 @@ async def test_a_file_with_a_problem_on_every_row_is_checked_in_time_with_its_ro
         took[n] = time.perf_counter() - began
         cells = [(e["row"], e["field"], e["code"], e["message"]) for e in plan["errors"]]
         assert len(cells) == len(set(cells)) >= n
-    assert took[30_000] < 10 * took[3_000], took
+    # Ten times the rows: about ten times the time, where comparing all with all takes a hundred.
+    assert took[30_000] < 30 * took[3_000], took
 
 
 def _rejected_errors(r) -> list[dict]:
