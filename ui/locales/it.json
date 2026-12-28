@@ -4469,6 +4469,8 @@
   "company_backup.err_disk_full": "Il disco su cui Celerp conserva i dati è pieno. Non è stato ripristinato nulla. Libera spazio, poi riprova.",
   "company_backup.err_files_missing": "Non è stato possibile leggere alcuni file allegati. Puoi creare la copia senza di essi.",
   "company_backup.files_not_in_copy": "Questi file non sono nella copia:",
+  "company_backup.modules_left_off.title": "Alcuni moduli restano disattivati",
+  "company_backup.modules_left_off.body": "Questi moduli erano attivi nell'azienda copiata ma non possono funzionare qui, quindi restano disattivati: {names}. La copia non contiene record che ne hanno bisogno. Per usarne uno, installalo nella pagina Moduli.",
   "company_backup.files_missing.title": "File allegati mancanti",
   "company_backup.files_missing.body": "File allegati che non erano nella copia aziendale ({count}): {names}. Apri ogni record e allega di nuovo il file.",
   "company_backup.attach_again": "Apri ogni record e allega di nuovo il file.",

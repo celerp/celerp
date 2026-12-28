@@ -4469,6 +4469,8 @@
   "company_backup.err_disk_full": "Celerp መረጃውን የሚያስቀምጥበት ዲስክ ሞልቷል። ምንም አልተመለሰም። ጥቂት ቦታ ያስለቅቁ፣ ከዚያ እንደገና ይሞክሩ።",
   "company_backup.err_files_missing": "አንዳንድ የተያያዙ ፋይሎች ሊነበቡ አልቻሉም። ቅጂውን ያለ እነሱ ማዘጋጀት ይችላሉ።",
   "company_backup.files_not_in_copy": "እነዚህ ፋይሎች በቅጂው ውስጥ የሉም፦",
+  "company_backup.modules_left_off.title": "አንዳንድ ሞጁሎች ጠፍተው ቀርተዋል",
+  "company_backup.modules_left_off.body": "እነዚህ ሞጁሎች በተቀዳው ኩባንያ ውስጥ በርተው ነበር፣ ግን እዚህ መስራት ስለማይችሉ ጠፍተው ይቆያሉ፦ {names}። ቅጂው እነሱን የሚፈልጉ መዝገቦች የሉትም። አንዱን ለመጠቀም በሞጁሎች ገጽ ላይ ይጫኑት።",
   "company_backup.files_missing.title": "የተያያዙ ፋይሎች ይጎድላሉ",
   "company_backup.files_missing.body": "በኩባንያ ቅጂው ውስጥ ያልነበሩ የተያያዙ ፋይሎች ({count})፦ {names}። እያንዳንዱን መዝገብ ይክፈቱና ፋይሉን እንደገና ያያይዙ።",
   "company_backup.attach_again": "እያንዳንዱን መዝገብ ይክፈቱና ፋይሉን እንደገና ያያይዙ።",

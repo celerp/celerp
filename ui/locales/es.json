@@ -4469,6 +4469,8 @@
   "company_backup.err_disk_full": "El disco donde Celerp guarda sus datos está lleno. No se restauró nada. Libere espacio y vuelva a intentarlo.",
   "company_backup.err_files_missing": "No se pudieron leer algunos archivos adjuntos. Puede hacer la copia sin ellos.",
   "company_backup.files_not_in_copy": "Estos archivos no están en la copia:",
+  "company_backup.modules_left_off.title": "Algunos módulos quedaron desactivados",
+  "company_backup.modules_left_off.body": "Estos módulos estaban activados en la empresa copiada, pero no pueden funcionar aquí, así que quedan desactivados: {names}. La copia no contiene registros que los necesiten. Para usar uno, instálelo en la página Módulos.",
   "company_backup.files_missing.title": "Faltan archivos adjuntos",
   "company_backup.files_missing.body": "Archivos adjuntos que no venían en la copia de empresa ({count}): {names}. Abra cada registro y adjunte el archivo de nuevo.",
   "company_backup.attach_again": "Abra cada registro y adjunte el archivo de nuevo.",

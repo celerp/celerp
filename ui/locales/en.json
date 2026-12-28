@@ -4534,6 +4534,8 @@
   "company_backup.err_disk_full": "The disk Celerp keeps its data on is full. Nothing was restored. Free up some space, then try again.",
   "company_backup.err_files_missing": "Some attached files could not be read. You can make the copy without them.",
   "company_backup.files_not_in_copy": "These files are not in the copy:",
+  "company_backup.modules_left_off.title": "Some modules were left off",
+  "company_backup.modules_left_off.body": "These modules were on in the copied company but cannot run here, so they stay off: {names}. The copy holds no records that need them. To use one, install it on the Modules page.",
   "company_backup.files_missing.title": "Attached files missing",
   "company_backup.files_missing.body": "Attached files that did not come with the company copy ({count}): {names}. Open each record and attach the file again.",
   "company_backup.attach_again": "Open each record and attach the file again.",

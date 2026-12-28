@@ -4469,6 +4469,8 @@
   "company_backup.err_disk_full": "Le disque sur lequel Celerp conserve ses données est plein. Rien n'a été restauré. Libérez de l'espace, puis réessayez.",
   "company_backup.err_files_missing": "Certains fichiers joints n'ont pas pu être lus. Vous pouvez faire la copie sans eux.",
   "company_backup.files_not_in_copy": "Ces fichiers ne sont pas dans la copie :",
+  "company_backup.modules_left_off.title": "Certains modules restent désactivés",
+  "company_backup.modules_left_off.body": "Ces modules étaient activés dans la société copiée, mais ne peuvent pas fonctionner ici et restent donc désactivés : {names}. La copie ne contient aucune fiche qui en a besoin. Pour en utiliser un, installez-le sur la page Modules.",
   "company_backup.files_missing.title": "Fichiers joints manquants",
   "company_backup.files_missing.body": "Fichiers joints absents de la copie d'entreprise ({count}) : {names}. Ouvrez chaque fiche et joignez à nouveau le fichier.",
   "company_backup.attach_again": "Ouvrez chaque fiche et joignez à nouveau le fichier.",

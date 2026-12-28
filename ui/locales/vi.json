@@ -4469,6 +4469,8 @@
   "company_backup.err_disk_full": "Ổ đĩa mà Celerp dùng để lưu dữ liệu đã đầy. Chưa có gì được khôi phục. Hãy giải phóng dung lượng rồi thử lại.",
   "company_backup.err_files_missing": "Không đọc được một số tệp đính kèm. Bạn có thể tạo bản sao không có các tệp đó.",
   "company_backup.files_not_in_copy": "Các tệp này không có trong bản sao:",
+  "company_backup.modules_left_off.title": "Một số mô-đun vẫn tắt",
+  "company_backup.modules_left_off.body": "Các mô-đun này đã bật trong công ty được sao chép nhưng không thể chạy ở đây nên vẫn tắt: {names}. Bản sao không có bản ghi nào cần đến chúng. Để dùng một mô-đun, hãy cài đặt nó trên trang Mô-đun.",
   "company_backup.files_missing.title": "Thiếu tệp đính kèm",
   "company_backup.files_missing.body": "Các tệp đính kèm không có trong bản sao công ty ({count}): {names}. Hãy mở từng bản ghi và đính kèm lại tệp.",
   "company_backup.attach_again": "Hãy mở từng bản ghi và đính kèm lại tệp.",

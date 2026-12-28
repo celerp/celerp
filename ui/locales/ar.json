@@ -4469,6 +4469,8 @@
   "company_backup.err_disk_full": "القرص الذي يحفظ عليه Celerp بياناته ممتلئ. لم تتم استعادة أي شيء. أخلِ بعض المساحة، ثم حاول مرة أخرى.",
   "company_backup.err_files_missing": "تعذرت قراءة بعض الملفات المرفقة. يمكنك إنشاء النسخة بدونها.",
   "company_backup.files_not_in_copy": "هذه الملفات غير موجودة في النسخة:",
+  "company_backup.modules_left_off.title": "بقيت بعض الوحدات متوقفة",
+  "company_backup.modules_left_off.body": "كانت هذه الوحدات مفعّلة في الشركة المنسوخة لكن لا يمكن تشغيلها هنا، لذلك تبقى متوقفة: {names}. لا تحتوي النسخة على سجلات تحتاج إليها. لاستخدام إحداها، ثبّتها من صفحة الوحدات.",
   "company_backup.files_missing.title": "ملفات مرفقة مفقودة",
   "company_backup.files_missing.body": "ملفات مرفقة لم تكن في نسخة الشركة ({count}): {names}. افتح كل سجل وأرفق الملف مرة أخرى.",
   "company_backup.attach_again": "افتح كل سجل وأرفق الملف مرة أخرى.",

@@ -4628,13 +4628,14 @@ async def test_team_count_stated_in_preview_and_result(real_engine, real_client,
 
 
 async def test_enabled_module_without_version_refused_before_writes(real_engine, real_client, tmp_path, monkeypatch):
-    """A backup naming an enabled module that is not installed here is refused, naming it, even with no version recorded."""
+    """A backup holding what a module not installed here saved is refused, naming it, even with no version recorded."""
     _bk_local(monkeypatch, tmp_path)
     user, _, tok = await _bk_setup(real_engine)
 
     def change(m):
         m["modules"]["enabled"].append("zz-absent")
         m["modules"]["versions"].pop("zz-absent", None)
+        m["company"]["settings"]["zz_absent"] = {"rate": 5}
     data = _bk_edit_manifest(await download(real_client, tok), change)
     await _bk_modules_required(real_engine, real_client, tok, user, tmp_path, data, "zz-absent", "missing")
 

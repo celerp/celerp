@@ -166,11 +166,18 @@ def _file_list(files: list[dict], count: int | None = None) -> FT | str:
     return Div(P(t("company_backup.files_not_in_copy")), Ul(*shown), cls="flash flash--warning")
 
 
+def _left_off(labels: list[str]) -> FT | str:
+    """The modules a restore leaves off because they cannot run here."""
+    return P(t("company_backup.modules_left_off.body", names=", ".join(labels)),
+             cls="flash flash--warning") if labels else ""
+
+
 def _not_restored(restored: dict) -> list:
-    """The files the restored copy did not hold, and what to do about them."""
+    """The files the restored copy did not hold and the modules left off, and what to do about them."""
     files = restored.get("missing_files") or []
     return [_file_list(files, restored.get("missing_count")),
-            P(t("company_backup.attach_again"), cls="form-hint")] if files else []
+            P(t("company_backup.attach_again"), cls="form-hint") if files else "",
+            _left_off(restored.get("modules_left_off") or [])]
 
 
 def _download_choice(files: list[dict], again: dict) -> list:
@@ -495,6 +502,7 @@ async def _preview_page(request: Request, mode: WizardMode, preview: dict, *, va
         flash(error) if error else "",
         wizard_table(Tbody(*[Tr(Td(k), Td(v)) for k, v in rows])),
         _file_list(preview.get("missing_files") or []),
+        _left_off([m["label"] for m in preview.get("modules_left_off") or []]) if action == _CREATE else "",
         *_plan_lines(mode, preview, replace=bool(replace)),
         *_scope_lines(preview),
         P(t("company_backup.nothing_written"), cls="form-hint"),

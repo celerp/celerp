@@ -69,10 +69,12 @@ from celerp.services.money import to_decimal
 from celerp.models.accounting import UserCompany
 from celerp.models.company import Company, Location, User
 from celerp.modules.importer import TABLE_NAME, InstalledModules, installed_modules
+from celerp.help.schema import module_prefix
 from celerp.modules import requirements
 from celerp.modules.boundary import take_company_locks
 from celerp.modules.loader import module_label, modules_holding_events, unidentified_events
 from celerp.modules.registry import commit_with_load_set, company_modules, hold_module_state, set_enabled
+from celerp.notifications.service import create_keyed
 from celerp.services import attachments, bootstrap, company_lifecycle, location_default_notice, payments
 from celerp.services.auth import HAS_COMPANY, hold_companyless_login, password_attempts
 from celerp.services.business_time import business_today
@@ -1177,25 +1179,50 @@ class _Checked:
     digests: dict[str, int]
 
 
-def needed_modules(backup: BackupFile) -> set[str]:
-    """Every module the backup's company uses: enabled in the copy, holding its data, or
-    owning the events its ledger records."""
+def _saved_settings(name: str, settings: dict) -> bool:
+    """Whether the company settings hold something under the module's own name."""
+    own = tuple(n.replace("-", "_") for n in (name, module_prefix(name)))
+    return any(value not in (None, "", [], {}) and key.replace("-", "_").startswith(own)
+               for key, value in settings.items())
+
+
+def _holding_modules(backup: BackupFile) -> set[str]:
+    """Every module the backup holds something of: rows of its tables, events its handlers
+    own, or what it saved in the company settings, and the modules those depend on. Rows of
+    a table no module here owns may belong to any module that is not installed, so each of
+    those counts."""
     m = backup.manifest
-    holding = {PORTABLE_TABLES[name] for name, meta in m["tables"].items()
-               if PORTABLE_TABLES.get(name) and meta["rows"]}
-    return (set(m["modules"]["enabled"]) | set(m["modules"]["versions"]) | holding
-            | modules_holding_events(set(backup.event_types)))
+    enabled, installed = set(m["modules"]["enabled"]), installed_modules()
+    holding = (set(m["modules"]["versions"]) - enabled) | modules_holding_events(set(backup.event_types))
+    holding |= {name for name in enabled if _saved_settings(name, m["company"]["settings"])}
+    for table in (name for name, meta in m["tables"].items() if meta["rows"]):
+        if table in PORTABLE_TABLES:
+            holding |= {PORTABLE_TABLES[table]} - {None}
+        elif owner := _owner(table, installed.prefixes):
+            holding.add(owner)
+        else:
+            holding |= enabled - set(installed.manifests)
+    waiting = list(holding)
+    while waiting:  # a module that is kept needs the modules it depends on
+        needs = set(installed.manifests.get(waiting.pop(), {}).get("depends_on") or ()) & enabled - holding
+        holding |= needs
+        waiting += needs
+    return holding
 
 
 def requirement_plan(backup: BackupFile) -> requirements.RequirementPlan:
     """Every module the backup needs, with what stands between it and running here at a
-    version that will do. A backup whose ledger records events core does not apply and no
-    module installed here owns is refused: which module they need cannot be known, and
-    restoring without it would leave those records unread."""
+    version that will do. One that was on but holds nothing is kept on where it can run
+    here, at any version, and is otherwise left off. A backup whose ledger records events
+    core does not apply and no module installed here owns is refused: which module they need
+    cannot be known, and restoring without it would leave those records unread."""
     if unknown := unidentified_events(set(backup.event_types)):
         raise BackupError(422, t(UNIDENTIFIED_EVENTS, events=", ".join(unknown)))
-    versions = backup.manifest["modules"]["versions"]
-    return requirements.plan_requirements({name: versions.get(name) for name in needed_modules(backup)})
+    modules, holding = backup.manifest["modules"], _holding_modules(backup)
+    plan = requirements.plan_requirements({name: modules["versions"].get(name) if name in holding else None
+                                           for name in holding | set(modules["enabled"])})
+    left_off = tuple(r for r in plan.blocked if r.name not in holding)
+    return requirements.RequirementPlan(tuple(r for r in plan.requirements if r not in left_off), left_off)
 
 
 def _lines(zf: zipfile.ZipFile, name: str):
@@ -1593,6 +1620,7 @@ class RestorePlan:
                 "scope": {"included": list(INCLUDED), "excluded": list(EXCLUDED),
                           "role_permissions": self.role_permissions},
                 "modules": self.modules.public(), "modules_ready": self.modules.ready,
+                "modules_left_off": [{"name": r.name, "label": r.label} for r in self.modules.left_off],
                 "plan_fingerprint": self.fingerprint}
 
 
@@ -1936,7 +1964,6 @@ async def _store_file(company_id, name: str, content: bytes) -> str:
 
 async def _notify_missing(session: AsyncSession, company_id, missing: tuple[dict, ...]) -> None:
     """Tell the restored company which attached files did not come with it."""
-    from celerp.notifications.service import create_keyed
     names = [f"{f['name']} ({f['record']})" if f["record"] else f["name"] for f in missing[:_FILES_NAMED]]
     await create_keyed(session, company_id, "system", "company_backup.files_missing",
                        {"count": len(missing), "names": ", ".join(names) + ("..." if len(missing) > len(names) else "")},
@@ -2085,7 +2112,9 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                 url_map |= {f["url"]: attachments.missing_file_url(new_id) for f in missing}
                 id_map = {source: str(new_id), **{old: str(uuid.uuid4()) for old in checked.ids}, **url_map}
                 settings = remap(_kept_settings(m["company"]["settings"]), id_map)
-                settings = set_enabled(settings, needed_modules(backup))  # the checked list, never the copied key
+                # The checked list, never the copied key.
+                settings = set_enabled(settings, {r.name for r in plan.modules.requirements})
+                left_off = [r.label for r in plan.modules.left_off]
                 settings[LINEAGE_SETTING] = _copy_lineage(m["company"])
                 team_to_add, grants = plan.team_to_add, plan.role_grants
                 if replacing is not None:
@@ -2101,6 +2130,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
                     # Settings are read on every request, so a long list is kept short.
                     **({"missing_files": [{"name": f["name"], "record": f["record"]} for f in missing[:FILES_SHOWN]],
                         "missing_count": len(missing)} if missing else {}),
+                    **({"modules_left_off": left_off} if left_off else {}),
                 }
                 settings = written_from_copy(settings, m["created_at"])
                 # The carried team keeps what its roles may do in the current company.
@@ -2141,6 +2171,9 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             await _turn_off_shop_sync(session, new_id, user.id)
             if missing:
                 await _notify_missing(session, new_id, missing)
+            if left_off:
+                await create_keyed(session, new_id, "system", "company_backup.modules_left_off",
+                                   {"names": ", ".join(left_off)}, priority="high")
             await place_company_stock(session, new_id)
             # Restored data must satisfy each enabled first-party module's current schema
             # before this new company is committed or can replace an existing one.

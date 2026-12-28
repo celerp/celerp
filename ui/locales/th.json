@@ -4469,6 +4469,8 @@
   "company_backup.err_disk_full": "ดิสก์ที่ Celerp ใช้เก็บข้อมูลเต็ม ยังไม่มีการกู้คืนข้อมูลใด ๆ โปรดเพิ่มพื้นที่ว่าง แล้วลองอีกครั้ง",
   "company_backup.err_files_missing": "อ่านไฟล์แนบบางไฟล์ไม่ได้ คุณทำสำเนาโดยไม่มีไฟล์เหล่านั้นได้",
   "company_backup.files_not_in_copy": "ไฟล์เหล่านี้ไม่อยู่ในสำเนา:",
+  "company_backup.modules_left_off.title": "บางโมดูลยังคงปิดอยู่",
+  "company_backup.modules_left_off.body": "โมดูลเหล่านี้เปิดอยู่ในบริษัทต้นทาง แต่ทำงานในระบบนี้ไม่ได้ จึงยังคงปิดอยู่: {names} สำเนานี้ไม่มีรายการที่ต้องใช้โมดูลเหล่านี้ หากต้องการใช้ ให้ติดตั้งในหน้าโมดูล",
   "company_backup.files_missing.title": "ไฟล์แนบขาดหาย",
   "company_backup.files_missing.body": "ไฟล์แนบที่ไม่ได้มากับไฟล์สำเนาบริษัท ({count}): {names} เปิดแต่ละรายการแล้วแนบไฟล์อีกครั้ง",
   "company_backup.attach_again": "เปิดแต่ละรายการแล้วแนบไฟล์อีกครั้ง",

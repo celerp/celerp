@@ -4469,6 +4469,8 @@
   "company_backup.err_disk_full": "Der Datenträger, auf dem Celerp seine Daten speichert, ist voll. Es wurde nichts wiederhergestellt. Geben Sie Speicherplatz frei und versuchen Sie es dann erneut.",
   "company_backup.err_files_missing": "Einige angehängte Dateien konnten nicht gelesen werden. Sie können die Kopie ohne sie erstellen.",
   "company_backup.files_not_in_copy": "Diese Dateien sind nicht in der Kopie enthalten:",
+  "company_backup.modules_left_off.title": "Einige Module bleiben ausgeschaltet",
+  "company_backup.modules_left_off.body": "Diese Module waren in der kopierten Firma eingeschaltet, können hier aber nicht ausgeführt werden und bleiben daher ausgeschaltet: {names}. Die Kopie enthält keine Datensätze, die sie benötigen. Um eines zu nutzen, installieren Sie es auf der Seite Module.",
   "company_backup.files_missing.title": "Angehängte Dateien fehlen",
   "company_backup.files_missing.body": "Angehängte Dateien, die nicht in der Unternehmenskopie enthalten waren ({count}): {names}. Öffnen Sie jeden Datensatz und hängen Sie die Datei erneut an.",
   "company_backup.attach_again": "Öffnen Sie jeden Datensatz und hängen Sie die Datei erneut an.",

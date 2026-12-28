@@ -415,6 +415,7 @@ async def test_restore_page_names_missing_module(ui, real_engine, real_client):
     meta = json.loads(parts["manifest.json"])
     meta["modules"]["enabled"] = list(meta["modules"]["enabled"]) + ["celerp-example-widgets"]
     meta["modules"].setdefault("versions", {})["celerp-example-widgets"] = "1.0.0"
+    meta["company"]["settings"]["example_widgets"] = {"rate": 5}
     parts["manifest.json"] = json.dumps(meta).encode()
     data = rezip(parts)
     ui.cookies.set("celerp_token", tok)

@@ -57,6 +57,8 @@ class Requirement:
 @dataclass(frozen=True)
 class RequirementPlan:
     requirements: tuple[Requirement, ...]
+    # Modules that were on but cannot run here and hold nothing: named to the owner, not required.
+    left_off: tuple[Requirement, ...] = ()
 
     @property
     def ready(self) -> bool:

@@ -4469,6 +4469,8 @@
   "company_backup.err_disk_full": "Celerp のデータを保存しているディスクがいっぱいです。何も復元されていません。空き容量を増やしてから、もう一度お試しください。",
   "company_backup.err_files_missing": "一部の添付ファイルを読み取れませんでした。これらを除いてコピーを作成できます。",
   "company_backup.files_not_in_copy": "次のファイルはコピーに含まれていません:",
+  "company_backup.modules_left_off.title": "一部のモジュールはオフのままです",
+  "company_backup.modules_left_off.body": "次のモジュールはコピー元の会社ではオンでしたが、ここでは動作しないためオフのままになります: {names}。このコピーには、これらを必要とするレコードはありません。使用するには、モジュールページでインストールしてください。",
   "company_backup.files_missing.title": "添付ファイルが不足しています",
   "company_backup.files_missing.body": "会社コピーに含まれていなかった添付ファイル ({count}): {names}。各レコードを開いて、ファイルをもう一度添付してください。",
   "company_backup.attach_again": "各レコードを開いて、ファイルをもう一度添付してください。",
