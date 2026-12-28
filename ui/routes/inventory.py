@@ -64,7 +64,7 @@ from celerp.events.schemas import _WORKFLOW_TIME_UNITS
 from celerp.importers.tabular import known_headers
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 from celerp.services.money import currency_dp, rate_dp, to_decimal, to_float
-from celerp.services.lot_origin import is_draft
+from celerp.services.lot_origin import OFF_BOOKS, is_draft
 from celerp.output.doc_print import fmt_rate, input_money, input_rate
 from ui.i18n import t, t_or, get_lang, is_rtl, field_label, price_list_label, category_label, category_labels, refusal_text, doc_type_label
 from celerp.services.units import format_qty, is_weight_unit, is_pieces_unit, plain_number
@@ -5100,15 +5100,18 @@ def _bulk_toolbar(locations: list[dict], p: dict | None = None, total_items: int
     action_options.append(Option(t("inv.archive"), value="archive"))
     if role_has_permission(settings or {}, role, "edit_documents"):
         action_options.append(Option(t("inv.writeoff"), value="write_off"))
-    action_options.append(Option(t("inv.expire"), value="expire"))
+    # Expire answers for the whole selection, so one row it cannot take turns it off, with the reason.
+    action_options.append(Option(t("inv.expire"), value="expire", data_label=t("inv.expire"),
+                                 data_blocked_label=t("inventory.expire_blocked"),
+                                 data_blocked_statuses=" ".join(sorted(_NOT_EXPIRABLE))))
     if role_has_permission(settings or {}, role, "edit_inventory"):
         action_options.append(Option(t("inv.duplicate"), value="duplicate"))
     # Restore only shown when viewing archived/expired items
     active_status = (p or {}).get("status", "")
     if active_status in ("archived", "expired"):
-        action_options.append(Option(t("inv.restore"), value="restore"))
+        action_options.append(Option(t("btn.restore"), value="restore"))
     if active_status == "deleted" and role_has_permission(settings or {}, role, "adjust_inventory"):
-        action_options.append(Option(t("inv.restore"), value="restore_deleted"))
+        action_options.append(Option(t("btn.restore"), value="restore_deleted"))
     # JS shows/hides these three based on the actual checked rows' statuses (updateBulkToolbar).
     # On the demo items list, which the dashboard's "Remove demo items" link opens, Delete
     # removes the untouched samples in any status, so it stays shown there.
@@ -5351,11 +5354,14 @@ _VERTICAL_STATUS_TABS: dict[str, list[tuple[str, str]]] = {
         ("sold", "chip.sold"), ("expired", "chip.expired"), ("archived", "chip.archived"), ("deleted", "chip.deleted"), ("all", "doc.all"),
     ],
 }
+# Lots Expire refuses: off the books, expired already, or held by a document.
+_NOT_EXPIRABLE = OFF_BOOKS | {"expired", "reserved", "memo_out"}
+
 # The inventory search label per status filter: one whole sentence each, so every
 # language can word it naturally. Any other status gets the plain "Search inventory".
 _STATUS_SEARCH_LABELS: dict[str, str] = {
     s: f"inventory.search_{s}"
-    for s in ("available", "reserved", "sold", "archived", "all", "expired", "memo_out", "draft", "deleted")
+    for s in ("available", "reserved", "sold", "archived", "all", "expired", "memo_out", "draft", "deleted", "disposed")
 }
 
 _DEFAULT_STATUS_TABS: list[tuple[str, str]] = [
@@ -5365,6 +5371,7 @@ _DEFAULT_STATUS_TABS: list[tuple[str, str]] = [
 
 # The name of each status some vertical has a tab for.
 _STATUS_LABEL_KEYS: dict[str, str] = {s: key for tabs in _VERTICAL_STATUS_TABS.values() for s, key in tabs if s}
+_STATUS_LABEL_KEYS["disposed"] = "enum.item_status.disposed"  # opened from the side menu, never a tab
 
 # Status card definitions (status_key, label_key, color) per vertical; the label
 # key is resolved with t() at render so the active request language wins.
@@ -8453,7 +8460,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
 
     restore_card = Div(
         Form(
-            Strong(t("inv.u21a9_restore"), cls="action-card-title"),
+            Strong(t("btn.restore"), cls="action-card-title"),
             Div(
                 Input(type="text", name="reason", placeholder=t("inventory.ph_reason"), cls="form-input form-input--sm"),
                 Button(t("btn.go"), type="submit", cls="btn btn--primary btn--xs"),
@@ -8474,7 +8481,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
     elif item_status == "deleted":
         lifecycle_cards = [Div(
             Form(
-                Strong(t("inv.u21a9_restore"), cls="action-card-title"),
+                Strong(t("btn.restore"), cls="action-card-title"),
                 Div(Button(t("btn.go"), type="submit", cls="btn btn--primary btn--xs"), cls="action-card-row"),
                 P(t("inventory.restore_deleted_hint"), cls="action-card-hint"),
                 hx_post=f"/api/items/{entity_id}/restore-deleted",

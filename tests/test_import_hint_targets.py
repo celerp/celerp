@@ -112,6 +112,7 @@ _SEARCH_LABELS = [
     ("/inventory", "inventory.search_available", "Search available inventory"),
     ("/inventory?status=sold", "inventory.search_sold", "Search sold inventory"),
     ("/inventory?status=memo_out", "inventory.search_memo_out", "Search memo out inventory"),
+    ("/inventory?status=disposed", "inventory.search_disposed", "Search disposed inventory"),
     ("/inventory?status=nonsense", "inventory.search_any", "Search inventory"),
     ("/docs", "documents.search_all", "Search documents"),
     ("/docs?type=invoice", "documents.search_invoice", "Search invoices"),

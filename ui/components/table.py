@@ -2402,6 +2402,12 @@ function sendToTypeChanged(docType, docLabel){
     if(revertOpt) revertOpt.hidden=!hasNonDraft;
     var deleteOpt=document.querySelector('#bulk-action-select option[value="delete"]');
     if(deleteOpt) deleteOpt.hidden=!(deleteOpt.hasAttribute('data-samples')||((hasDraft||hasDeleted)&&!hasNonDraft));
+    // An action some selected row cannot take stays in the list, off, and says why.
+    document.querySelectorAll('#bulk-action-select option[data-blocked-statuses]').forEach(function(o){
+      var no=o.dataset.blockedStatuses.split(' ');
+      o.disabled=Object.keys(all).some(function(id){return no.indexOf(all[id].status)>=0});
+      o.textContent=o.disabled?o.dataset.blockedLabel:o.dataset.label;
+    });
   }
   var table=document.getElementById('data-table');
   if(!table) return;
