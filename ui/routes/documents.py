@@ -7487,6 +7487,10 @@ def _receive_remaining(line: dict) -> float:
     return max(0.0, float(line.get("quantity") or 0) - float(line.get("quantity_received") or 0))
 
 
+def _awaits_goods(line_items: list) -> bool:
+    return any(_receive_remaining(line) > 1e-9 for line in line_items)
+
+
 def _returnable(line: dict) -> float:
     return float(line.get("returnable_quantity") or 0)
 
@@ -7499,7 +7503,7 @@ def _goods_buttons(line_items: list, receivable: bool) -> list:
         Button(t(label), type="button", cls="btn btn--secondary btn--sm", data_line_action=action,
                onclick="celerpLineAction(this.dataset.lineAction)")
         for label, action, shown in (
-            ("doc.receive_goods", "li-fulfill", receivable and any(_receive_remaining(li) > 1e-9 for li in line_items)),
+            ("doc.receive_goods", "li-fulfill", receivable and _awaits_goods(line_items)),
             ("documents.return_goods", "li-revert", any(_returnable(li) > 1e-9 for li in line_items)),
         ) if shown
     ]
@@ -11665,6 +11669,9 @@ async function celerpCsvImport(input, entityId) {
             ))
         )
         _fin_show_fulfill = _fulfillable_status or _inbound_receivable
+        # Receive Goods is offered while a line still awaits goods; Return Goods stays after that.
+        _can_receive = not bill_not_issued(doc) and (
+            not _is_vendor_doc or _awaits_goods(line_items))
         # Reservable surface (manual reservation): an invoice/memo in a reservable status, OR a
         # finalized list of any type but a transfer, whose goods are held until it is received.
         # Reserve/Release are ledger-neutral, so a list qualifies
@@ -11850,7 +11857,7 @@ async function celerpCsvImport(input, entityId) {
         _fin_total = line_total if line_total is not None else len(line_items)
         _fin_pager = _list_line_pager(entity_id, line_offset, line_limit, _fin_total) if is_list else None
         lines_section = Div(
-            _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, is_inbound=_is_vendor_doc, can_receive=not bill_not_issued(doc), inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
+            _li_bulk_toolbar(entity_id, is_list, labels_only=True, show_fulfill=_fin_show_fulfill, show_reserve=_fin_show_reserve, is_inbound=_is_vendor_doc, can_receive=_can_receive, inbound_line_items=line_items if _is_vendor_doc else None, locations=locations, unit_map=_unit_map, item_meta_map=item_meta_map, draw_panel=_fin_draw_panel) if _fin_show_bulk else None,
             (fund_set_all(_fv) if _fv else None),
             Div(Table(
                 Thead(Tr(*_thead_base)),
