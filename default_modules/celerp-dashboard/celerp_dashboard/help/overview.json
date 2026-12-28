@@ -6,7 +6,7 @@
   "routes": ["/dashboard"],
   "permission": "view_dashboards",
   "order": 1,
-  "checked": "321f406c20ca2480da0ed84e961e539d6ad7f8c3272ad220a1fe05bfa98891f8",
+  "checked": "2787bd489d7cac50dfc2e4994bdb357d99eba774c381419b4523450414dc2400",
   "steps": [
     {
       "text": "Open {dashboard} from the sidebar. The cards at the top show the numbers your company's business type cares about most, such as stock value and receivables.",

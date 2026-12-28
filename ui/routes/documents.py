@@ -3042,7 +3042,6 @@ def setup_routes(app):
         type_label = _doc_singular_label(doc_type)
         section_label = _doc_section_label(doc_type)
         section_url = _doc_section_url(doc_type)
-        back_url = _doc_section_url(doc_type)
         # Bulk-fetch inventory statuses for fulfillable doc types to show status column
         item_status_map: dict[str, str] = {}
         # eid -> (doc_entity_id, doc_number) of the document causing the status, so the
@@ -9120,7 +9119,6 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             counted = li.get("counted_qty")
             display_val = f"{float(counted):g}" if counted is not None else _EMPTY
             edit_url = f"/lists/{audit_id}/line/{item_id}/counted/edit"
-            restore_url = f"/lists/{audit_id}/line/{item_id}/counted/display"
             return Td(
                 Div(
                     Span(display_val,

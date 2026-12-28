@@ -114,6 +114,10 @@ def test_notification_link_drops_script_scheme(page):
     page.evaluate("window._loadNotifs()")
     notif = page.locator("#notif-list")
     notif.locator(".notif-item").nth(3).wait_for(state="attached")
+    buttons = notif.locator(".notif-item__dismiss")
+    assert buttons.count() == len(items)
+    assert buttons.evaluate_all("""buttons => buttons.every(button =>
+        button.getAttribute('aria-label') === window.__shellI18n.markAsRead && !button.hasAttribute('title'))""")
     assert _IMG in notif.inner_text() and "<b>bold</b>" in notif.inner_text()
     hrefs = notif.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href'))")
     assert hrefs == ["/docs/doc:1"], hrefs

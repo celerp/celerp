@@ -7314,8 +7314,6 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
         cls="data-table",
     )
 
-    has_recipe = bool((item.get("recipe") or {}).get("components"))
-
     # Mark-to-market is automatic: changing a component's cost recosts every item that uses it
     # (see the inventory pricing endpoint + manufacturing set_item_recipe), so there is no
     # manual "re-cost dependents" control here.
@@ -7472,7 +7470,7 @@ def _production_block(entity_id: str, item: dict, hub: dict, cur: str,
     def _wo_extras(run: dict) -> list:
         """An in-progress run's extras as quantity inputs (prefilled with what is still to come),
         sent with its own row's Complete; a completed run's extras as received."""
-        rid, status = run.get("id"), run.get("status")
+        status = run.get("status")
         if status == "in_progress":
             return [Label(x.get("sku") or x["item_id"],
                           Input(type="number", name=f"{_EXTRA_FIELD}{x['item_id']}", min="0", step="any",
