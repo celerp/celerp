@@ -20,13 +20,12 @@ from ui.routes.csv_import import (
     cell_number,
     CsvImportSpec,
     discard_import_csv,
+    import_upload_form,
     resolve_import_csv,
-    error_report_response,
     import_upload_page,
     serve_mapped_import_steps,
     import_result_panel,
     import_numbered,
-    validate_cell,
 )
 from ui.i18n import t, get_lang
 from celerp.services.list_behavior import LIST_STATUSES
@@ -64,17 +63,7 @@ def setup_routes(app):
         )
 
     serve_mapped_import_steps(app, home="/lists", title_key="lists_import.import_lists", spec=_LIST_IMPORT_SPEC,
-                              nav_active="lists", upsert_key="lists_import.upsert_label")
-
-    @app.post("/lists/import/errors")
-    async def lists_import_errors(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        rows = list(csv.DictReader(io.StringIO(await resolve_import_csv(token, form))))
-        cols = list(rows[0].keys()) if rows else _LIST_IMPORT_SPEC.cols
-        return error_report_response(rows, cols, lambda c, v: validate_cell(_LIST_IMPORT_SPEC, c, v), "lists_errors.csv")
+                              errors_file="lists_errors.csv", nav_active="lists", upsert_key="lists_import.upsert_label")
 
     @app.post("/lists/import/confirm")
     async def lists_import_confirm(request: Request):
@@ -84,6 +73,8 @@ def setup_routes(app):
         form = await request.form()
         upsert = form.get("upsert") == "1"
         csv_data = await resolve_import_csv(token, form)
+        if not csv_data:
+            return import_upload_form("/lists/import", _LIST_IMPORT_SPEC, error=t("import.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
         records: list[dict] = []

@@ -27,14 +27,13 @@ from ui.routes.csv_import import (
     CsvImportSpec,
     cell_number,
     discard_import_csv,
+    import_upload_form,
     resolve_import_csv,
-    error_report_response,
     import_result_panel,
     import_numbered,
     import_upload_page,
     serve_mapped_import_steps,
     translated_labels,
-    validate_cell,
 )
 from ui.i18n import get_lang, refusal_text, t
 from celerp.services.auto_je import IMPORTED_ISSUE_STATUSES
@@ -699,20 +698,9 @@ def setup_routes(app):
         )
 
     serve_mapped_import_steps(app, home="/docs", title_key="docs_import.import_documents", spec=_DOC_IMPORT_SPEC,
-                              nav_active="docs", upsert_key="docs_import.upsert_label",
+                              errors_file="documents_errors.csv", nav_active="docs", upsert_key="docs_import.upsert_label",
                               upload_extra=lambda: (shared_import_panel(),),
                               col_labels=translated_labels(_DOC_IMPORT_LABEL_KEYS), review_fields=_review_fields)
-
-    @app.post("/docs/import/errors")
-    async def docs_import_errors(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        csv_data = await resolve_import_csv(token, form)
-        rows = list(csv.DictReader(io.StringIO(csv_data)))
-        cols = list(rows[0].keys()) if rows else _DOC_IMPORT_SPEC.cols
-        return error_report_response(rows, cols, lambda c, v: validate_cell(_DOC_IMPORT_SPEC, c, v), "documents_errors.csv")
 
     @app.post("/docs/import/confirm")
     async def docs_import_confirm(request: Request):
@@ -722,6 +710,8 @@ def setup_routes(app):
         form = await request.form()
         upsert = form.get("upsert") == "1"
         csv_data = await resolve_import_csv(token, form)
+        if not csv_data:
+            return import_upload_form("/docs/import", _DOC_IMPORT_SPEC, error=t("import.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
         records: list[dict] = []

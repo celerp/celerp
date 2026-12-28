@@ -22,9 +22,9 @@ from ui.routes.csv_import import (
     serve_import_template,
     discard_import_csv,
     resolve_import_csv,
-    error_report_response,
     import_result_errors,
     import_result_panel,
+    import_upload_form,
     import_upload_page,
     serve_mapped_import_steps,
     validate_cell,
@@ -77,6 +77,55 @@ def _settings_records(kind: str, rows: list[dict]) -> list[dict]:
     } for i, r in enumerate(rows)]
 
 
+def _strip(r: dict, *cols: str) -> dict:
+    return {c: (r.get(c) or "").strip() for c in cols}
+
+
+def _tax_record(r: dict) -> dict:
+    return {**_strip(r, "name", "rate", "is_default", "description"),
+            "tax_type": (r.get("tax_type") or "both").strip() or "both"}
+
+
+# kind -> (batch API path, rows -> records, list label key, settings tab it lives on)
+_SETTINGS_IMPORTS = {
+    "locations": ("/companies/me/locations/import/batch",
+                  lambda rows: [_strip(r, "name", "type") for r in rows],
+                  "settings.tab_locations", "/settings/inventory?tab=locations"),
+    "taxes": ("/companies/me/taxes/import/batch",
+              lambda rows: _settings_records("taxes", [_tax_record(r) for r in rows]),
+              "settings.tab_taxes", "/settings/sales?tab=taxes"),
+    "payment-terms": ("/companies/me/payment-terms/import/batch",
+                      lambda rows: _settings_records(
+                          "payment_terms", [_strip(r, "name", "days", "description") for r in rows]),
+                      "settings.tab_terms", PAYMENT_TERMS_URL),
+}
+
+
+async def _confirm_settings_import(request, kind: str):
+    """Import the rows the review kept of a staged settings list (``_SETTINGS_IMPORTS[kind]``)."""
+    api_path, records_of, entity_label_key, back_href = _SETTINGS_IMPORTS[kind]
+    home = f"/settings/import/{kind}"
+    token = _token(request)
+    if not token:
+        return RedirectResponse("/login", status_code=302)
+    form = await request.form()
+    csv_data = await resolve_import_csv(token, form)
+    if not csv_data:
+        return import_upload_form(home, _PAGES[kind]["spec"], error=t("import.csv_expired"))
+    rows = list(csv.DictReader(io.StringIO(csv_data)))
+    panel = {"back_href": back_href, "import_more_href": home, "has_mapping": True}
+    try:
+        result = await api.batch_import(token, api_path, records_of(rows))
+    except APIError as e:
+        if e.status == 401:
+            raise
+        return import_result_panel(entity_label=t(entity_label_key), created=0, skipped=0, errors=[e.detail], **panel)
+    await discard_import_csv(token, form, result)
+    return import_result_panel(entity_label=t(entity_label_key), created=int(result.get("created", 0) or 0),
+                               skipped=int(result.get("skipped", 0) or 0), errors=import_result_errors(result),
+                               **panel)
+
+
 # The upload, mapping and review pages of each settings import (serve_mapped_import_steps).
 _PAGES = {
     name: {"home": home, "base": f"/settings/import/{name}", "title_key": f"settings_import.{title}", "spec": spec,
@@ -91,9 +140,12 @@ _PAGES = {
 
 def setup_routes(app):
     serve_import_template(app, "/companies", "/settings")
-    serve_mapped_import_steps(app, **_PAGES["locations"], validate=_loc_validate)
-    serve_mapped_import_steps(app, **_PAGES["taxes"], validate=_tax_validate)
-    serve_mapped_import_steps(app, **_PAGES["payment-terms"], validate=_terms_validate)
+    serve_mapped_import_steps(app, **_PAGES["locations"], validate=_loc_validate,
+                              errors_file="locations_errors.csv")
+    serve_mapped_import_steps(app, **_PAGES["taxes"], validate=_tax_validate,
+                              errors_file="taxes_errors.csv")
+    serve_mapped_import_steps(app, **_PAGES["payment-terms"], validate=_terms_validate,
+                              errors_file="payment_terms_errors.csv")
 
     # ── Locations ───────────────────────────────────────────────
 
@@ -112,51 +164,9 @@ def setup_routes(app):
         header = ",".join(_LOCATION_SPEC.cols) + "\n"
         return PlainTextResponse(header + "Main Store,store\n", media_type="text/csv")
 
-    @app.post("/settings/import/locations/errors")
-    async def import_locations_errors(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        csv_data = await resolve_import_csv(token, form)
-        rows = list(csv.DictReader(io.StringIO(csv_data)))
-        return error_report_response(rows, _LOCATION_SPEC.cols, _loc_validate, "locations_errors.csv")
-
     @app.post("/settings/import/locations/confirm")
     async def import_locations_confirm(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        token = _token(request)
-        form = await request.form()
-        csv_data = await resolve_import_csv(token, form)
-        if not csv_data:
-            return RedirectResponse("/settings/import/locations", status_code=302)
-        rows = list(csv.DictReader(io.StringIO(csv_data)))
-        records = [{"name": (r.get("name") or "").strip(), "type": (r.get("type") or "").strip()} for r in rows]
-        try:
-            result = await api.batch_import(token, "/companies/me/locations/import/batch", records)
-        except APIError as e:
-            if e.status == 401:
-                raise
-            return import_result_panel(
-                created=0, skipped=0, errors=[e.detail],
-                entity_label=t("settings.tab_locations"),
-                back_href="/settings/inventory?tab=locations",
-                import_more_href="/settings/import/locations",
-                has_mapping=True,
-            )
-        created = int(result.get("created", 0) or 0)
-        skipped = int(result.get("skipped", 0) or 0)
-        errors = import_result_errors(result)
-        await discard_import_csv(token, form, result)
-        return import_result_panel(
-            created=created, skipped=skipped, errors=errors,
-            entity_label=t("settings.tab_locations"),
-            back_href="/settings/inventory?tab=locations",
-            import_more_href="/settings/import/locations",
-            has_mapping=True,
-        )
+        return await _confirm_settings_import(request, "locations")
 
     # ── Taxes ───────────────────────────────────────────────────
 
@@ -175,57 +185,9 @@ def setup_routes(app):
         header = ",".join(_TAX_SPEC.cols) + "\n"
         return PlainTextResponse(header + "VAT 7%,7,both,true,Thailand standard VAT\n", media_type="text/csv")
 
-    @app.post("/settings/import/taxes/errors")
-    async def import_taxes_errors(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        rows = list(csv.DictReader(io.StringIO(await resolve_import_csv(token, form))))
-        return error_report_response(rows, _TAX_SPEC.cols, _tax_validate, "taxes_errors.csv")
-
     @app.post("/settings/import/taxes/confirm")
     async def import_taxes_confirm(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        token = _token(request)
-        form = await request.form()
-        csv_data = await resolve_import_csv(token, form)
-        if not csv_data:
-            return RedirectResponse("/settings/import/taxes", status_code=302)
-        rows = list(csv.DictReader(io.StringIO(csv_data)))
-        records = [{
-            "name": (r.get("name") or "").strip(),
-            "rate": (r.get("rate") or "").strip(),
-            "tax_type": (r.get("tax_type") or "both").strip() or "both",
-            "is_default": (r.get("is_default") or "").strip(),
-            "description": (r.get("description") or "").strip(),
-        } for r in rows]
-        try:
-            result = await api.batch_import(token, "/companies/me/taxes/import/batch",
-                                          _settings_records("taxes", records))
-        except APIError as e:
-            if e.status == 401:
-                raise
-            return import_result_panel(
-                created=0, skipped=0, errors=[e.detail],
-                entity_label=t("settings.tab_taxes"),
-                back_href="/settings/sales?tab=taxes",
-                import_more_href="/settings/import/taxes",
-                has_mapping=True,
-            )
-        created = int(result.get("created", 0) or 0)
-        skipped = int(result.get("skipped", 0) or 0)
-        errors = import_result_errors(result)
-        await discard_import_csv(token, form, result)
-        return import_result_panel(
-            created=created, skipped=skipped, errors=errors,
-            entity_label=t("settings.tab_taxes"),
-            back_href="/settings/sales?tab=taxes",
-            import_more_href="/settings/import/taxes",
-            has_mapping=True,
-        )
+        return await _confirm_settings_import(request, "taxes")
 
     # ── Payment Terms ─────────────────────────────────────────────
 
@@ -244,52 +206,6 @@ def setup_routes(app):
         header = ",".join(_TERMS_SPEC.cols) + "\n"
         return PlainTextResponse(header + "Net 30,30,Due within 30 days\n", media_type="text/csv")
 
-    @app.post("/settings/import/payment-terms/errors")
-    async def import_terms_errors(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        rows = list(csv.DictReader(io.StringIO(await resolve_import_csv(token, form))))
-        return error_report_response(rows, _TERMS_SPEC.cols, _terms_validate, "payment_terms_errors.csv")
-
     @app.post("/settings/import/payment-terms/confirm")
     async def import_terms_confirm(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        token = _token(request)
-        form = await request.form()
-        csv_data = await resolve_import_csv(token, form)
-        if not csv_data:
-            return RedirectResponse("/settings/import/payment-terms", status_code=302)
-        rows = list(csv.DictReader(io.StringIO(csv_data)))
-        records = [{
-            "name": (r.get("name") or "").strip(),
-            "days": (r.get("days") or "").strip(),
-            "description": (r.get("description") or "").strip(),
-        } for r in rows]
-        try:
-            result = await api.batch_import(token, "/companies/me/payment-terms/import/batch",
-                                          _settings_records("payment_terms", records))
-        except APIError as e:
-            if e.status == 401:
-                raise
-            return import_result_panel(
-                created=0, skipped=0, errors=[e.detail],
-                entity_label=t("settings.tab_terms"),
-                back_href=PAYMENT_TERMS_URL,
-                import_more_href="/settings/import/payment-terms",
-                has_mapping=True,
-            )
-        created = int(result.get("created", 0) or 0)
-        skipped = int(result.get("skipped", 0) or 0)
-        errors = import_result_errors(result)
-        await discard_import_csv(token, form, result)
-        return import_result_panel(
-            created=created, skipped=skipped, errors=errors,
-            entity_label=t("settings.tab_terms"),
-            back_href=PAYMENT_TERMS_URL,
-            import_more_href="/settings/import/payment-terms",
-            has_mapping=True,
-        )
+        return await _confirm_settings_import(request, "payment-terms")

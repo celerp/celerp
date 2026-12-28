@@ -157,15 +157,6 @@
     },
     {
       "members": [
-        "ui/routes/accounting_import.py::setup_routes.import_chart_errors",
-        "ui/routes/settings_import.py::setup_routes.import_taxes_errors",
-        "ui/routes/settings_import.py::setup_routes.import_terms_errors"
-      ],
-      "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_errors",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
         "ui/routes/contacts.py::setup_routes.contact_add_note",
         "ui/routes/contacts.py::setup_routes.contact_edit_note"
       ],
@@ -288,14 +279,6 @@
     },
     {
       "members": [
-        "ui/routes/lists_import.py::setup_routes.lists_import_errors",
-        "ui/routes/subscriptions_import.py::setup_routes.subs_import_errors"
-      ],
-      "keep": "ui/routes/lists_import.py::setup_routes.lists_import_errors",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
         "ui/routes/migrations.py::_mapping",
         "ui/routes/migrations.py::_review"
       ],
@@ -325,15 +308,6 @@
         "ui/routes/settings_connectors_first_sync.py::setup_first_sync_routes.outbound_retry"
       ],
       "keep": "ui/routes/settings_connectors_first_sync.py::setup_first_sync_routes.outbound_retry",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
-        "ui/routes/settings_import.py::setup_routes.import_locations_confirm",
-        "ui/routes/settings_import.py::setup_routes.import_taxes_confirm",
-        "ui/routes/settings_import.py::setup_routes.import_terms_confirm"
-      ],
-      "keep": "ui/routes/settings_import.py::setup_routes.import_taxes_confirm",
       "approval": "initial inventory"
     }
   ],

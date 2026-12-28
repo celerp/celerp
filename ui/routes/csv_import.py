@@ -26,7 +26,7 @@ import json
 import logging
 import uuid
 from pathlib import Path
-from typing import Any, Collection
+from typing import Any, Callable, Collection
 
 from fasthtml.common import *
 from starlette.responses import StreamingResponse
@@ -367,10 +367,10 @@ async def import_upload_page(request, title_key: str, home: str, spec: CsvImport
 def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImportSpec, nav_active: str,
                               upsert_key: str | None = None, upload_extra: Any = None,
                               col_labels: dict[str, str] | None = None, review_fields: Any = None,
-                              base: str | None = None, validate: Any = None) -> None:
+                              base: str | None = None, validate: Any = None, errors_file: str) -> None:
     """Serve steps 1 to 3 of a mapped CSV import under ``home``: ``/import/preview`` (upload, then map
-    columns), ``/import/mapped`` (apply the mapping, then validate) and ``/import/revalidate`` (on-screen
-    fixes). ``upload_extra()`` returns the panels shown beside the upload form; ``review_fields(token, rows,
+    columns), ``/import/mapped`` (apply the mapping, then validate), ``/import/revalidate`` (on-screen
+    fixes) and ``/import/errors`` (the rows with a problem, downloaded as ``errors_file``). ``upload_extra()`` returns the panels shown beside the upload form; ``review_fields(token, rows,
     form)`` returns the fields asked for on the review step. ``base`` replaces ``home/import`` as the address of
     the steps, ``validate(col, value, row)`` the check of a cell against ``spec``."""
     from starlette.requests import Request
@@ -455,6 +455,30 @@ def serve_mapped_import_steps(app, *, home: str, title_key: str, spec: CsvImport
         rows = apply_fixes_to_rows(form, rows, cols)
         csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), form=form)
         return await review(token, csv_ref, rows, cols, form)
+
+    serve_import_errors(app, base, spec.cols, validate, errors_file,
+                        lambda request: upload_page(request, t("import.csv_expired")))
+
+
+def serve_import_errors(app, base: str, cols: list[str], validate: ValidateFn, filename: str,
+                        expired_page: Callable) -> None:
+    """Serve ``base/errors``: the rows with a problem, downloaded as ``filename``, or
+    ``expired_page(request)`` when the upload is gone."""
+    from starlette.requests import Request
+    from starlette.responses import RedirectResponse
+
+    import ui.config as config
+
+    @app.post(f"{base}/errors")
+    async def import_errors(request: Request):
+        token = config.get_token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        csv_data = await resolve_import_csv(token, await request.form())
+        if not csv_data:
+            return await expired_page(request)
+        rows = list(csv.DictReader(io.StringIO(csv_data)))
+        return error_report_response(rows, list(rows[0].keys()) if rows else cols, validate, filename)
 
 
 def _mapping_js_labels() -> dict[str, str]:

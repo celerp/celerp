@@ -20,12 +20,11 @@ from ui.routes.csv_import import (
     cell_number,
     CsvImportSpec,
     discard_import_csv,
+    import_upload_form,
     resolve_import_csv,
-    error_report_response,
     import_upload_page,
     serve_mapped_import_steps,
     import_result_panel,
-    validate_cell,
 )
 from ui.i18n import t, get_lang
 
@@ -85,18 +84,8 @@ def setup_routes(app):
         )
 
     serve_mapped_import_steps(app, home="/subscriptions", title_key="subscriptions_import.hdr_import",
-                              spec=_SUB_IMPORT_SPEC, nav_active="subscriptions",
+                              spec=_SUB_IMPORT_SPEC, nav_active="subscriptions", errors_file="subscriptions_errors.csv",
                               upsert_key="subscriptions_import.upsert_label")
-
-    @app.post("/subscriptions/import/errors")
-    async def subs_import_errors(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        rows = list(csv.DictReader(io.StringIO(await resolve_import_csv(token, form))))
-        cols = list(rows[0].keys()) if rows else _SUB_IMPORT_SPEC.cols
-        return error_report_response(rows, cols, lambda c, v: validate_cell(_SUB_IMPORT_SPEC, c, v), "subscriptions_errors.csv")
 
     @app.post("/subscriptions/import/confirm")
     async def subs_import_confirm(request: Request):
@@ -106,6 +95,8 @@ def setup_routes(app):
 
         form = await request.form()
         csv_data = await resolve_import_csv(token, form)
+        if not csv_data:
+            return import_upload_form("/subscriptions/import", _SUB_IMPORT_SPEC, error=t("import.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
         created = skipped = 0

@@ -2426,10 +2426,10 @@ def setup_routes(app):
 
     from ui.routes.csv_import import (
         finite_float,
-        CsvImportSpec, discard_import_csv, resolve_import_csv, _rows_to_csv, stash_import_csv,
+        CsvImportSpec, discard_import_csv, import_upload_form, resolve_import_csv, _rows_to_csv, stash_import_csv,
         upload_form as _csv_upload_form, validate_cell as _csv_validate_cell,
         stage_tabular_upload, validation_result as _csv_validation_result,
-        error_report_response as _csv_error_report, apply_fixes_to_rows as _csv_apply_fixes,
+        serve_import_errors, apply_fixes_to_rows as _csv_apply_fixes,
         column_mapping_form as _csv_column_mapping_form,
         validate_column_mapping as _csv_validate_column_mapping,
         apply_column_mapping as _csv_apply_column_mapping,
@@ -2443,6 +2443,19 @@ def setup_routes(app):
         required={"name"},
         type_map={"credit_limit": finite_float},
     )
+
+    def _expired_form() -> FT:
+        """The upload form again, for a file that is no longer there."""
+        return import_upload_form("/crm/import/contacts", _CONTACT_IMPORT_SPEC, error=t("contacts.csv_expired"))
+
+    async def _expired_page(request: Request) -> FT:
+        return await base_shell(
+            page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
+            _expired_form(),
+            title=page_title("contacts.import_contacts"),
+            nav_active="customers",
+            request=request,
+        )
 
     @app.get("/crm/import/contacts")
     async def crm_import_contacts_page(request: Request):
@@ -2530,19 +2543,7 @@ def setup_routes(app):
         form = await request.form()
         csv_text = await resolve_import_csv(token, form)
         if not csv_text:
-            return await base_shell(
-                page_header(t("contacts.import_contacts"), _csv_import_back_link("/contacts/customers")),
-                _csv_upload_form(
-                    cols=_CONTACT_IMPORT_SPEC.cols,
-                    template_href="/crm/import/contacts/template",
-                    preview_action="/crm/import/contacts/preview",
-                    has_mapping=True,
-                    error=t("contacts.csv_expired"),
-                ),
-                title=page_title("contacts.import_contacts"),
-                nav_active="customers",
-                request=request,
-            )
+            return await _expired_page(request)
 
         original_cols = list(_csv_mod.DictReader(_io.StringIO(csv_text)).fieldnames or [])
         mapping_errors = _csv_validate_column_mapping(form, original_cols, core_fields=set(_CONTACT_IMPORT_SPEC.cols), required_targets=_CONTACT_IMPORT_SPEC.required)
@@ -2601,12 +2602,7 @@ def setup_routes(app):
         form = await request.form()
         csv_data = await resolve_import_csv(token, form)
         if not csv_data:
-            return _csv_upload_form(
-                cols=_CONTACT_IMPORT_SPEC.cols, template_href="/crm/import/contacts/template",
-                preview_action="/crm/import/contacts/preview",
-                has_mapping=True,
-                error=t("contacts.csv_expired"),
-            )
+            return _expired_form()
         rows = list(_csv_mod.DictReader(_io.StringIO(csv_data)))
         cols = list(rows[0].keys()) if rows else _CONTACT_IMPORT_SPEC.cols
         rows = _csv_apply_fixes(form, rows, cols)
@@ -2623,16 +2619,9 @@ def setup_routes(app):
             has_mapping=True,
         )
 
-    @app.post("/crm/import/contacts/errors")
-    async def crm_import_contacts_errors(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        import csv as _csv_mod, io as _io
-        form = await request.form()
-        rows = list(_csv_mod.DictReader(_io.StringIO(await resolve_import_csv(token, form))))
-        cols = list(rows[0].keys()) if rows else _CONTACT_IMPORT_SPEC.cols
-        return _csv_error_report(rows, cols, lambda c, v: _csv_validate_cell(_CONTACT_IMPORT_SPEC, c, v), "contacts_errors.csv")
+    serve_import_errors(app, "/crm/import/contacts", _CONTACT_IMPORT_SPEC.cols,
+                        lambda c, v, r=None: _csv_validate_cell(_CONTACT_IMPORT_SPEC, c, v),
+                        "contacts_errors.csv", _expired_page)
 
     @app.post("/crm/import/contacts/confirm")
     async def crm_import_contacts_confirm(request: Request):
@@ -2645,6 +2634,8 @@ def setup_routes(app):
 
         form = await request.form()
         csv_data = await resolve_import_csv(token, form)
+        if not csv_data:
+            return _expired_form()
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
         records: list[dict] = []
