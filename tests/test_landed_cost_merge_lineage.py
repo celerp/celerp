@@ -540,3 +540,30 @@ async def test_reverting_and_finalizing_again_twice_conserves_the_freight(client
         assert await _pools(session, auth, doc, x) == held
         assert await _b(session, auth, "5100", "6970", "1130-FRT") == books
     await assert_settled(client, session, auth)
+
+
+@pytest.mark.parametrize("sold_first", [0, 3])
+async def test_freight_a_sale_took_after_the_second_bill_comes_back_off_the_cost_of_the_sale(
+        client, session, auth, sold_first):
+    """The same lots with the bill taken back to its order once and finalized again: units sold
+    after that take freight along, and when the bill goes back once more that freight comes off
+    cost of goods sold. Stock shrinkage ends as it was before the bill."""
+    await _seed(session, auth)
+    start = await _b(session, auth, "6970")
+    doc, lot = await _shared_lot(client, auth)
+    [part] = await _split(client, auth, lot, 10)
+    x = await _merge(client, auth, [part, await _like(client, session, auth, lot, 5, 50.0)])
+    if sold_first:
+        await _sell(client, auth, x, sold_first)
+    r = await _return(client, auth, doc, lot, 10)
+    assert r.status_code == 200, r.text
+    assert (await _post(client, auth, doc, "revert-to-draft")).status_code == 200
+    bare = await _b(session, auth, "5100", "6970", "1130-FRT")
+    assert bare["6970"] == start["6970"]
+    unit = (await _state(session, auth, x))["cost_total"] / (15 - sold_first)
+    await _finalize(client, auth, doc)
+    await _sell(client, auth, x, 4)
+    assert (await _post(client, auth, doc, "revert-to-draft")).status_code == 200
+    after = await _b(session, auth, "5100", "6970", "1130-FRT")
+    assert after == {**bare, "5100": round(bare["5100"] + 4 * unit, 2)}
+    await assert_settled(client, session, auth)

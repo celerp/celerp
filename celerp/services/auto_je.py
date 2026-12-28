@@ -7674,10 +7674,12 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     returned = _held_by_fund(went_back, lambda e: R.STOCK_SHRINKAGE.value in line_roles(settings, e),
                              cell=lambda e: (e["account"], *_landed_cell(e)))
     if sent_back is not None and total > 0:
-        shrinkage = min(total, max(round_money(to_decimal(sent_back), currency), _Dec(0)))
-        # Never more than those returns booked there: goods gone before the bill were expensed
-        # by the capitalisation voided above, so what their lots record came off no stock. A
-        # return an earlier release booked no entry for leaves ``sent_back`` as it is.
+        # Goods gone before the bill were expensed by the capitalisation voided above, so what
+        # their lots record came off no stock.
+        gone = money_total(_held_by_fund(entry_lines(rows), lambda e: R.STOCK_SHRINKAGE.value in line_roles(settings, e)).values())
+        shrinkage = min(total, max(round_money(to_decimal(sent_back) - gone, currency), _Dec(0)))
+        # Never more than those returns booked there. A return an earlier release booked no
+        # entry for leaves the rest of ``sent_back`` as it is.
         if returned:
             shrinkage = min(shrinkage, money_total(returned.values()))
     entries = [*(_lot_line(settings, code, debit=max(v, _Dec(0)),
@@ -7721,7 +7723,7 @@ async def void_landed_capitalisation(session, *, company_id, user_id, doc_id: st
     # account, in the fund and for the lines that paid each return expensed it on, and onto the
     # stock account the capitalisation put that lot's landed cost on, in the same fund and for
     # the same lines; what the sales expensed carries no fund, as the sales booked it.
-    spent = dict(split_on_weights(returned, shrinkage, currency))
+    spent = dict(split_on_weights(returned, shrinkage, currency)) if returned else {}
     funded = shrinkage > 0 and any(fund for _, _, _, fund, _ in spent)
     for (code, *cell), amount in spent.items() if funded else ():
         cell_takes((R.STOCK_SHRINKAGE, code), tuple(cell), amount)
