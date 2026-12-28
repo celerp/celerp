@@ -367,8 +367,14 @@ def holds_work(session) -> bool:
 
 def _wrote(session: Session) -> None:
     taken_in = session.get_nested_transaction() or session.get_transaction()
-    if not any(k == "wrote" and t is taken_in for k, _, t in session.info.get(_PROOFS, ())):
-        note(session, "wrote", None)
+    # The open savepoint's latest proofs are the last ones: an import writes each row in a
+    # savepoint of its own, so reading the earlier ones too would cost the square of its rows.
+    for kind, _, t in reversed(session.info.get(_PROOFS, ())):
+        if t is not taken_in:
+            break
+        if kind == "wrote":
+            return
+    note(session, "wrote", None)
 
 
 @event.listens_for(Session, "after_flush")
