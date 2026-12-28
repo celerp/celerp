@@ -10326,6 +10326,7 @@
   "connectors.shopify_link": "Tautkan toko Shopify",
   "connectors.shopify_link_code": "Kode penautan",
   "connectors.shopify_workspace_linked_elsewhere": "Ruang kerja Celerp ini sudah tertaut ke toko Shopify {store}. Di Celerp, buka Pengaturan > Konektor, klik \"Putuskan tautan\" pada toko itu, lalu tautkan lagi.",
+  "connectors.shopify_address_needed": "Masukkan alamat Shopify toko Anda, yang berakhiran .myshopify.com (misalnya mystore.myshopify.com). Domain milik toko sendiri tidak dapat digunakan di sini. Alamat Shopify dapat ditemukan di admin Shopify Anda pada Pengaturan > Domain.",
   "connectors.shopify_paste_code": "Setelah memasang aplikasi, buka Inventory Sync dan tempel kode ini.",
   "connectors.shopify_unlink": "Putuskan tautan",
   "notice.shopify_data_request.title": "Permintaan data pelanggan Shopify",

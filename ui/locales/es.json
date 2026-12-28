@@ -10326,6 +10326,7 @@
   "connectors.shopify_link": "Vincular una tienda de Shopify",
   "connectors.shopify_link_code": "Código de vinculación",
   "connectors.shopify_workspace_linked_elsewhere": "Este espacio de trabajo de Celerp ya está vinculado a la tienda de Shopify {store}. En Celerp, abra Configuración > Conectores, haga clic en «Desvincular» en esa tienda y vuelva a vincular.",
+  "connectors.shopify_address_needed": "Introduzca la dirección de Shopify de su tienda, que termina en .myshopify.com (por ejemplo, mystore.myshopify.com). El dominio propio de la tienda no funciona aquí. Encontrará la dirección de Shopify en el panel de Shopify, en Configuración > Dominios.",
   "connectors.shopify_paste_code": "Después de instalar, abra Inventory Sync en la aplicación y pegue este código.",
   "connectors.shopify_unlink": "Desvincular",
   "notice.shopify_data_request.title": "Solicitud de datos de cliente de Shopify",

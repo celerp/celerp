@@ -10326,6 +10326,7 @@
   "connectors.shopify_link": "Collega un negozio Shopify",
   "connectors.shopify_link_code": "Codice di collegamento",
   "connectors.shopify_workspace_linked_elsewhere": "Questo spazio di lavoro Celerp è già collegato al negozio Shopify {store}. In Celerp, apri Impostazioni > Connettori, fai clic su \"Scollega\" per quel negozio, poi collega di nuovo.",
+  "connectors.shopify_address_needed": "Inserisci l'indirizzo Shopify del tuo negozio, che termina con .myshopify.com (ad esempio mystore.myshopify.com). Il dominio proprio del negozio qui non funziona. Trovi l'indirizzo Shopify nell'admin di Shopify, in Impostazioni > Domini.",
   "connectors.shopify_paste_code": "Dopo l'installazione, apri Inventory Sync nell'app e incolla questo codice.",
   "connectors.shopify_unlink": "Scollega",
   "notice.shopify_data_request.title": "Richiesta di dati cliente Shopify",

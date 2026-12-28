@@ -865,6 +865,9 @@ async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
     if r.is_success and isinstance(body, dict):
         return body
     detail = body.get("detail") if isinstance(body, dict) else None
+    if r.status_code == 422 and isinstance(detail, list) and any("shop" in e.get("loc", ()) for e in detail):
+        # The one address Celerp Connect takes is the store's myshopify.com one.
+        raise refused(422, "connectors.shopify_address_needed")
     fields = detail if isinstance(detail, dict) else {"message": detail}
     words = fields.get("message")
     if r.status_code in (400, 409, 422, 429) and isinstance(words, str) and words:

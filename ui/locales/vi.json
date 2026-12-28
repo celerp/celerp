@@ -10326,6 +10326,7 @@
   "connectors.shopify_link": "Liên kết cửa hàng Shopify",
   "connectors.shopify_link_code": "Mã liên kết",
   "connectors.shopify_workspace_linked_elsewhere": "Không gian làm việc Celerp này đã được liên kết với cửa hàng Shopify {store}. Trong Celerp, mở Cài đặt > Bộ kết nối, nhấp \"Hủy liên kết\" ở cửa hàng đó, rồi liên kết lại.",
+  "connectors.shopify_address_needed": "Hãy nhập địa chỉ Shopify của cửa hàng, có đuôi .myshopify.com (ví dụ mystore.myshopify.com). Tên miền riêng của cửa hàng không dùng được ở đây. Bạn có thể tìm địa chỉ Shopify trong trang quản trị Shopify, tại Cài đặt > Tên miền.",
   "connectors.shopify_paste_code": "Sau khi cài đặt, mở Inventory Sync trong ứng dụng và dán mã này.",
   "connectors.shopify_unlink": "Hủy liên kết",
   "notice.shopify_data_request.title": "Yêu cầu dữ liệu khách hàng Shopify",

@@ -10326,6 +10326,7 @@
   "connectors.shopify_link": "Shopify-Shop verknüpfen",
   "connectors.shopify_link_code": "Verknüpfungscode",
   "connectors.shopify_workspace_linked_elsewhere": "Dieser Celerp-Arbeitsbereich ist bereits mit dem Shopify-Shop {store} verknüpft. Öffnen Sie in Celerp Einstellungen > Konnektoren, klicken Sie bei diesem Shop auf „Verknüpfung aufheben“ und verknüpfen Sie dann erneut.",
+  "connectors.shopify_address_needed": "Geben Sie die Shopify-Adresse Ihres Shops ein, die auf .myshopify.com endet (zum Beispiel mystore.myshopify.com). Die eigene Domain des Shops funktioniert hier nicht. Sie finden die Shopify-Adresse in Ihrem Shopify-Admin unter Einstellungen > Domains.",
   "connectors.shopify_paste_code": "Öffnen Sie nach der Installation Inventory Sync in der App und fügen Sie diesen Code ein.",
   "connectors.shopify_unlink": "Verknüpfung aufheben",
   "notice.shopify_data_request.title": "Shopify-Anfrage zu Kundendaten",

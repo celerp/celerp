@@ -10326,6 +10326,7 @@
   "connectors.shopify_link": "Link a Shopify store",
   "connectors.shopify_link_code": "Link code",
   "connectors.shopify_workspace_linked_elsewhere": "This Celerp workspace is already linked to the Shopify store {store}. In Celerp, open Settings > Connectors and click Unlink on that store, then link again.",
+  "connectors.shopify_address_needed": "Enter your store's Shopify address, which ends in .myshopify.com (for example mystore.myshopify.com). The store's own domain does not work here. You can find the Shopify address in your Shopify admin under Settings > Domains.",
   "connectors.shopify_paste_code": "After installing, open Inventory Sync in the app and paste this code.",
   "connectors.shopify_unlink": "Unlink",
   "notice.shopify_data_request.title": "Shopify customer data request",

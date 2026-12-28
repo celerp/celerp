@@ -10326,6 +10326,7 @@
   "connectors.shopify_link": "เชื่อมโยงร้านค้า Shopify",
   "connectors.shopify_link_code": "รหัสเชื่อมโยง",
   "connectors.shopify_workspace_linked_elsewhere": "พื้นที่ทำงาน Celerp นี้เชื่อมโยงกับร้านค้า Shopify {store} อยู่แล้ว โปรดเปิด การตั้งค่า > ตัวเชื่อมต่อ ใน Celerp แล้วคลิก \"ยกเลิกการเชื่อมโยง\" ที่ร้านค้านั้น จากนั้นเชื่อมโยงอีกครั้ง",
+  "connectors.shopify_address_needed": "กรอกที่อยู่ Shopify ของร้านค้าของคุณ ซึ่งลงท้ายด้วย .myshopify.com (เช่น mystore.myshopify.com) โดเมนของร้านค้าเองใช้ที่นี่ไม่ได้ คุณดูที่อยู่ Shopify ได้ในหน้าผู้ดูแล Shopify ที่ การตั้งค่า > โดเมน",
   "connectors.shopify_paste_code": "หลังติดตั้ง ให้เปิด Inventory Sync ในแอปแล้ววางรหัสนี้",
   "connectors.shopify_unlink": "ยกเลิกการเชื่อมโยง",
   "notice.shopify_data_request.title": "คำขอข้อมูลลูกค้าจาก Shopify",

@@ -10326,6 +10326,7 @@
   "connectors.shopify_link": "ربط متجر Shopify",
   "connectors.shopify_link_code": "رمز الربط",
   "connectors.shopify_workspace_linked_elsewhere": "مساحة عمل Celerp هذه مرتبطة بالفعل بمتجر Shopify {store}. في Celerp، افتح الإعدادات > الموصلات وانقر على «إلغاء الربط» لذلك المتجر، ثم اربط مرة أخرى.",
+  "connectors.shopify_address_needed": "أدخل عنوان Shopify لمتجرك، وهو العنوان الذي ينتهي بـ .myshopify.com (مثل mystore.myshopify.com). لا يعمل هنا النطاق الخاص بالمتجر. تجد عنوان Shopify في لوحة إدارة Shopify ضمن الإعدادات > النطاقات.",
   "connectors.shopify_paste_code": "بعد التثبيت، افتح Inventory Sync في التطبيق والصق هذا الرمز.",
   "connectors.shopify_unlink": "إلغاء الربط",
   "notice.shopify_data_request.title": "طلب بيانات عميل Shopify",

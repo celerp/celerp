@@ -151,6 +151,27 @@ async def test_a_refused_mint_connects_nothing(store_owner, real_engine):
     assert await _config(real_engine, store_owner.cid) is None
 
 
+@pytest.mark.parametrize("field, status, key", [
+    ("shop", 422, "connectors.shopify_address_needed"), ("code", 502, None)])
+async def test_an_address_that_is_not_a_shopify_one_is_told_which_to_use(store_owner, real_engine, field, status, key):
+    """Celerp Connect refuses a store's own domain by naming the field: the person reads which
+    address to enter. Another field refused is not blamed on the address."""
+    refusal = {"detail": [{"loc": ["body", field], "msg": "Value error", "type": "value_error"}]}
+    with respx.mock(assert_all_called=False) as mock:
+        _cloud(mock)
+        mock.post(f"{_relay()}/shopify/link/codes").mock(return_value=httpx.Response(422, json=refusal))
+        r = await store_owner.api.post("/connectors/shopify/link/codes", json={"shop": "mystore.com"},
+                                       headers=_h(store_owner.tok))
+    assert r.status_code == status, r.text
+    detail = r.json()["detail"]
+    if key:
+        assert detail["message_key"] == key
+        assert "mystore.myshopify.com" in detail["message"]
+    else:
+        assert "myshopify.com" not in str(detail)
+    assert await _config(real_engine, store_owner.cid) is None
+
+
 async def test_cancel_after_a_code_was_shown_ends_the_code(store_owner, real_engine):
     """The connection was started with a code no store has used yet, so Celerp Connect has no
     link to name. Cancel still asks it to disconnect, naming no link, which ends the code; the
