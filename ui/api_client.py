@@ -5567,8 +5567,9 @@ async def fixed_assets_get(token: str, path: str, params: dict | None = None) ->
 
 async def fixed_assets_send(token: str, method: str, path: str, data: dict) -> dict:
     """Write to the fixed assets API (POST or PATCH); ``path`` is relative to it. A register is
-    reviewed, imported and undone whole, which takes minutes for thousands of assets."""
-    async with _bulk_api_client(token, timeout=600.0) if path.startswith("/imports") else _api_client(token) as c:
+    reviewed, imported and undone whole: at the 10,000 assets one import may hold, 4 to 6
+    minutes on a fast computer."""
+    async with _bulk_api_client(token, timeout=1800.0) if path.startswith("/imports") else _api_client(token) as c:
         return _raise(await c.request(method, f"{_FIXED_ASSETS_API}{path}", json=data)).json()
 
 
