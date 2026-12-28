@@ -6680,6 +6680,8 @@
   "connectors.review_first_sync": "Erste Synchronisierung prüfen",
   "connectors.err_read_only_key": "Dieser API-Schlüssel ist schreibgeschützt. Erstellen Sie in WooCommerce einen Schlüssel mit Lese- und Schreibberechtigung und stellen Sie die Verbindung erneut her.",
   "connectors.attention_no_sku": "Dieses Produkt hat keine SKU und wurde daher nicht importiert. Hinterlegen Sie in {service} eine SKU, um es zu importieren.",
+  "connectors.attention_stock_unknown": "{service} hat für dieses Produkt keine Bestandsmenge geliefert, die Celerp lesen kann. Der Bestand ist daher unbekannt. Tragen Sie die Menge beim Artikel in Celerp ein.",
+  "connectors.record_unreadable": "{service} hat diesen Datensatz in einer Form gesendet, die Celerp nicht lesen kann. Er wurde daher nicht importiert. Öffnen Sie ihn in {service}, prüfen Sie die Angaben und speichern Sie ihn. Die nächste Synchronisierung versucht es erneut.",
   "connectors.attention_unreviewed": "Dieses Produkt hat sich nach der Vorschau der ersten Synchronisierung in {service} oder Celerp geändert, daher hat die erste Synchronisierung es nicht angerührt. Die nächste Synchronisierung übernimmt es wie jedes andere Produkt.",
   "connectors.attention_conflict": "Sowohl in Celerp als auch in {service} geändert: {fields}. Bis zu Ihrer Entscheidung behält Celerp seine Werte bei.",
   "connectors.conflict_field_sku": "SKU",

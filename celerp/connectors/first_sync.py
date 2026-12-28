@@ -277,10 +277,11 @@ async def _preview_products(
                 preview.new.append(row)
                 continue
             state = found.state or {}
-            celerp_stock = sellable.get(found.entity_id, 0.0)
+            celerp_stock = sellable.get(found.entity_id)
             # The stock push sets the store's count to Celerp's sellable quantity.
             stock_change = ({"store": remote.stock, "celerp": celerp_stock, "at": remote.stock_at}
-                            if stock_goes_out and remote.stock is not None and remote.stock != celerp_stock
+                            if stock_goes_out and None not in (remote.stock, celerp_stock)
+                            and remote.stock != celerp_stock
                             else None)
             preview.stock_changes += stock_change is not None
             preview.matches.append({**row, "entity_id": found.entity_id,

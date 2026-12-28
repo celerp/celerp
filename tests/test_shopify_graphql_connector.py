@@ -249,7 +249,7 @@ async def test_graphql_products_parity(ctx):
     calls: list = []
     with respx.mock(assert_all_called=False) as mock:
         mock.post(GRAPHQL).mock(side_effect=_graphql_store(calls))
-        got = await ShopifyConnector()._store_products(ctx, None)
+        got, _ = await ShopifyConnector()._store_products(ctx, None)
 
     # The REST view of the same store, reduced exactly as the connector reduced it until now.
     expected = [
@@ -1002,7 +1002,7 @@ async def test_graphql_401_refetches_token_once(ctx, monkeypatch):
     calls: list = []
     with respx.mock(assert_all_called=False) as mock:
         mock.post(GRAPHQL).mock(side_effect=_graphql_store(calls, refuse_tokens={"shpat_old"}))
-        got = await ShopifyConnector()._store_products(ctx, None)
+        got, _ = await ShopifyConnector()._store_products(ctx, None)
     assert refetch.await_count == 1
     assert refetch.await_args.args[:2] == ("test-co", "shopify")
     assert [c[0] for c in calls][:2] == ["shpat_old", "shpat_new"]

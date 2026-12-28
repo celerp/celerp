@@ -6680,6 +6680,8 @@
   "connectors.review_first_sync": "Tinjau sinkronisasi pertama",
   "connectors.err_read_only_key": "Kunci API ini hanya memiliki izin baca. Buat kunci dengan izin Baca/Tulis di WooCommerce, lalu hubungkan kembali.",
   "connectors.attention_no_sku": "Produk ini tidak memiliki SKU sehingga tidak diimpor. Tambahkan SKU di {service} agar dapat diimpor.",
+  "connectors.attention_stock_unknown": "{service} tidak memberikan jumlah stok yang dapat dibaca Celerp untuk produk ini sehingga stoknya tidak diketahui. Isi jumlahnya pada item di Celerp.",
+  "connectors.record_unreadable": "{service} mengirim catatan ini dalam bentuk yang tidak dapat dibaca Celerp sehingga tidak diimpor. Buka di {service}, periksa rinciannya, lalu simpan. Sinkronisasi berikutnya akan mencobanya lagi.",
   "connectors.attention_unreviewed": "Produk ini berubah di {service} atau Celerp setelah pratinjau sinkronisasi pertama, jadi sinkronisasi pertama tidak mengubahnya. Sinkronisasi berikutnya akan memasukkannya seperti produk lainnya.",
   "connectors.attention_conflict": "Berubah di Celerp dan {service}: {fields}. Celerp mempertahankan nilainya sampai Anda memilih.",
   "connectors.conflict_field_sku": "SKU",

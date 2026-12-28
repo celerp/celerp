@@ -6680,6 +6680,8 @@
   "connectors.review_first_sync": "مراجعة المزامنة الأولى",
   "connectors.err_read_only_key": "مفتاح واجهة البرمجة هذا للقراءة فقط. أنشئ في WooCommerce مفتاحًا بصلاحية القراءة والكتابة ثم أعد الاتصال.",
   "connectors.attention_no_sku": "لا يحتوي هذا المنتج على رمز SKU، ولذلك لم يُستورد. أضف رمز SKU في {service} لاستيراده.",
+  "connectors.attention_stock_unknown": "لم يقدّم {service} كمية مخزون يستطيع Celerp قراءتها لهذا المنتج، ولذلك فإن مخزونه غير معروف. حدّد الكمية في الصنف داخل Celerp.",
+  "connectors.record_unreadable": "أرسل {service} هذا السجل بصيغة لا يستطيع Celerp قراءتها، ولذلك لم يُستورد. افتحه في {service} وتحقق من بياناته ثم احفظه. ستحاول المزامنة التالية استيراده مرة أخرى.",
   "connectors.attention_unreviewed": "تغيّر هذا المنتج في {service} أو Celerp بعد معاينة المزامنة الأولى، لذا تركته المزامنة الأولى دون تغيير. ستجلبه المزامنة التالية مثل أي منتج آخر.",
   "connectors.attention_conflict": "تغييرات في Celerp و{service} معًا: {fields}. احتفظ Celerp بقيمه لحين اتخاذ قرارك.",
   "connectors.conflict_field_sku": "SKU",

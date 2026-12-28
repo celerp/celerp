@@ -12,7 +12,9 @@ API: WooCommerce REST API v3 (/wp-json/wc/v3/)
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from datetime import datetime, timezone
+from functools import partial
 from typing import Any
 
 import httpx
@@ -140,9 +142,8 @@ class LinkNeedsConfirmation(ValueError):
 
 def _counted_stock(product: dict) -> float | None:
     """The stock WooCommerce counts for a product or variation; None when it counts none
-    (manage_stock false, or a variation whose parent counts it)."""
-    quantity = product.get("stock_quantity")
-    return float(quantity) if product.get("manage_stock") is True and quantity is not None else None
+    (manage_stock false, or a variation whose parent counts it) or gives no figure."""
+    return to_float(product.get("stock_quantity"), tolerant=True) if product.get("manage_stock") is True else None
 
 
 # The WooCommerce field each sent item field goes to.
@@ -353,17 +354,16 @@ class WooCommerceConnector(ConnectorBase):
             params["dates_are_gmt"] = "true"
 
         try:
-            products, read_errors, incomplete_parents = await self._store_products(ctx, params)
+            products, read_errors, incomplete, unread = await self._store_products(ctx, params)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
             return result
-        errors += read_errors
+        errors += read_errors + [record.line for record in unread]
 
         for remote in products:
             seen_identities.add((remote.product_id, remote.variation_id))
             processed.add(remote.key)
             manage_stock = remote.extra["manage_stock"]
-            stock_quantity = remote.extra["stock_quantity"]
             non_stock_virtual = remote.extra["virtual"] and manage_stock is False
             entity_id = await _upsert.import_store_product(
                 ctx, self, key=remote.key, label=remote.name, result=result, pending=pending,
@@ -374,8 +374,9 @@ class WooCommerceConnector(ConnectorBase):
                 name=remote.name or remote.sku,
                 description=remote.description,
                 sale_price=remote.price,
-                quantity=float(stock_quantity) if stock_quantity is not None else None,
+                quantity=remote.stock,
                 seed_quantity=(manage_stock is True),
+                stock_unknown=manage_stock is True and remote.stock is None,
                 link_fields={"manage_stock": manage_stock},
                 inventory_type="service" if non_stock_virtual else None,
                 sell_by="service" if non_stock_virtual else None,
@@ -383,14 +384,15 @@ class WooCommerceConnector(ConnectorBase):
             if entity_id:
                 await pull_store_files(
                     ctx, self, key=remote.key, label=remote.name, entity_id=entity_id,
-                    files=self._product_files(remote.extra["files"]), pending=pending, processed=processed,
+                    files=remote.extra["files"], pending=pending, processed=processed,
                     operation=first_sync and first_sync.operation)
         await retry_unpulled_files(ctx, self, attention, pending, processed)
 
-        if full_scan:
+        # A record without an id could be any linked product, so none is taken as deleted.
+        if full_scan and all(record.key for record in unread):
             try:
                 result.updated += await self._reconcile_missing_product_links(
-                    ctx, seen_identities, incomplete_parents
+                    ctx, seen_identities, incomplete
                 )
             except Exception as exc:
                 errors.append(stored_line(exc, self.name, "Product reconciliation"))
@@ -401,70 +403,85 @@ class WooCommerceConnector(ConnectorBase):
 
     async def _store_products(
         self, ctx: ConnectorContext, params: dict
-    ) -> tuple[list[RemoteProduct], list[str], set[str]]:
+    ) -> tuple[list[RemoteProduct], list[str], set[str], list[_upsert.UnreadRecord]]:
         """Every sellable product the store returns for ``params``, a variable product's
-        variations each as their own: the products, the errors reading variations,
-        and the parents whose variations could not be read."""
-        products = await self._paginate(ctx, "/products", params=params or None)
+        variations each as their own: the products, the errors reading variations, the
+        products not read in full, and the records that could not be read."""
         out: list[RemoteProduct] = []
         errors: list[str] = []
         incomplete: set[str] = set()
+        unread: list[_upsert.UnreadRecord] = []
 
         def _price(raw: dict):
             price = to_float(raw.get("regular_price"), tolerant=True)
             return price if price is not None else to_float(raw.get("price"), tolerant=True)
 
-        for product in products:
-            pid = str(product.get("id"))
-            name = product.get("name") or ""
-            description = product.get("description") or ""
+        def _product(product: dict) -> dict | RemoteProduct:
             if product.get("type") == "variable":
-                try:
-                    variations = await self._paginate(ctx, f"/products/{pid}/variations")
-                except (httpx.HTTPStatusError, ValueError) as exc:
-                    errors.append(stored_line(exc, self.name, f"Product {pid} variations"))
-                    incomplete.add(pid)
-                    continue
-                for var in variations:
-                    vid = str(var.get("id"))
-                    opts = " / ".join(
-                        str(a.get("option", "")) for a in (var.get("attributes") or [])
-                        if a.get("option")
-                    )
-                    var_img = var.get("image")
-                    out.append(RemoteProduct(
-                        key=f"{pid}:{vid}", product_id=pid, variation_id=vid,
-                        sku=(var.get("sku") or "").strip(),
-                        name=f"{name} - {opts}" if opts else name,
-                        description=var.get("description") or description,
-                        price=_price(var), modified=_modified(var), stock=_counted_stock(var),
-                        extra={
-                            "manage_stock": var.get("manage_stock"),
-                            "stock_quantity": var.get("stock_quantity"),
-                            "virtual": bool(var.get("virtual", product.get("virtual", False))),
-                            "files": {
-                                "images": ([var_img] if var_img and var_img.get("src") else [])
-                                + product.get("images", []),
-                                "meta_data": product.get("meta_data", []),
-                            },
-                        },
-                    ))
-                continue
-            out.append(RemoteProduct(
+                return product
+            pid = str(product["id"])
+            return RemoteProduct(
                 key=pid, product_id=pid, variation_id=None,
-                sku=(product.get("sku") or "").strip(), name=name, description=description,
+                sku=(product.get("sku") or "").strip(), name=product.get("name") or "",
+                description=product.get("description") or "",
                 price=_price(product), modified=_modified(product), stock=_counted_stock(product),
                 extra={
                     "manage_stock": product.get("manage_stock"),
-                    "stock_quantity": product.get("stock_quantity"),
                     "virtual": bool(product.get("virtual", False)),
-                    "files": product,
+                    "files": self._product_files(product),
                 },
-            ))
-        return out, errors, incomplete
+            )
+
+        def _variation(product: dict, var: dict) -> RemoteProduct:
+            pid, vid = str(product["id"]), str(var["id"])
+            name = product.get("name") or ""
+            opts = " / ".join(
+                str(a.get("option", "")) for a in (var.get("attributes") or [])
+                if a.get("option")
+            )
+            var_img = var.get("image")
+            return RemoteProduct(
+                key=f"{pid}:{vid}", product_id=pid, variation_id=vid,
+                sku=(var.get("sku") or "").strip(),
+                name=f"{name} - {opts}" if opts else name,
+                description=var.get("description") or product.get("description") or "",
+                price=_price(var), modified=_modified(var), stock=_counted_stock(var),
+                extra={
+                    "manage_stock": var.get("manage_stock"),
+                    "virtual": bool(var.get("virtual", product.get("virtual", False))),
+                    "files": self._product_files({
+                        "images": ([var_img] if var_img and var_img.get("src") else [])
+                        + product.get("images", []),
+                        "meta_data": product.get("meta_data", []),
+                    }),
+                },
+            )
+
+        for pid, _, product in _upsert.read_records(
+                self, "Product", await self._paginate(ctx, "/products", params=params or None),
+                id_field="id", name_field="name", unread=unread, parse=_product):
+            if isinstance(product, RemoteProduct):
+                out.append(product)
+                continue
+            try:
+                variations = await self._paginate(ctx, f"/products/{pid}/variations")
+            except (httpx.HTTPStatusError, ValueError) as exc:
+                errors.append(stored_line(exc, self.name, f"Product {pid} variations"))
+                incomplete.add(pid)
+                continue
+            missed: list[_upsert.UnreadRecord] = []
+            out += [variation for _, _, variation in _upsert.read_records(
+                self, f"Product {product.get('name') or pid} variation", variations,
+                id_field="id", name_field="id", unread=missed, parse=partial(_variation, product))]
+            if missed:
+                incomplete.add(pid)
+                unread += [replace(record, key=f"{pid}:{record.key}" if record.key else pid) for record in missed]
+        incomplete.update(record.key.partition(":")[0] for record in unread if record.key)
+        return out, errors, incomplete, unread
 
     async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct]:
-        products, errors, _ = await self._store_products(ctx, {})
+        products, errors, _, unread = await self._store_products(ctx, {})
+        errors += [record.line for record in unread]
         if errors:
             raise ValueError("; ".join(errors))
         return products
@@ -1091,7 +1108,7 @@ class WooCommerceConnector(ConnectorBase):
         async with _http_client(max_retries=max_retries) as client:
             for item in items:
                 product_id = item.get("woocommerce_product_id")
-                if not product_id:
+                if not product_id or item.get("quantity", 0) is None:  # stock Celerp was never given
                     result.skipped += 1
                     continue
                 link = item.get("external_link") or {}

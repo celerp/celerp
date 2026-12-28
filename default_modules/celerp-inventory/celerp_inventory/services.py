@@ -2434,7 +2434,7 @@ def _outbound_link(
 
 
 def _outbound_row(
-    anchor: Projection, platform: str, quantity: float, sku_anchor_count: int
+    anchor: Projection, platform: str, quantity: float | None, sku_anchor_count: int
 ) -> dict:
     from celerp.connectors.product_links import external_link_for_state
     st = anchor.state or {}
@@ -2460,7 +2460,8 @@ def _outbound_row(
 def _outbound_totals(
     rows: list[Projection],
 ) -> tuple[dict[str, tuple[str, str]], dict[tuple[str, str], float], dict[str, int]]:
-    """Family keys, sellable quantity per family and product anchors per SKU."""
+    """Family keys, sellable quantity per family (none for a family whose stock Celerp was
+    never given) and product anchors per SKU."""
     from celerp_inventory.projections import is_item_available
 
     roots_by_sku: dict[str, int] = {}
@@ -2472,21 +2473,22 @@ def _outbound_totals(
         if sku_key and _is_product_anchor_state(st):
             roots_by_sku[sku_key] = roots_by_sku.get(sku_key, 0) + 1
         family_key = family_keys.get(r.entity_id)
-        if family_key and is_item_available(st):
+        if family_key and st.get("quantity") is not None:
             sellable_by_family[family_key] = (
                 sellable_by_family.get(family_key, 0.0)
-                + float(st.get("quantity") or 0)
+                + (float(st["quantity"]) if is_item_available(st) else 0.0)
             )
     return family_keys, sellable_by_family, roots_by_sku
 
 
-async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float]:
-    """Each item's sellable quantity as the stock push sends it: its catalog family's total."""
+async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float | None]:
+    """Each item's sellable quantity as the stock push sends it: its catalog family's total,
+    None when Celerp was never given one, which is not sent."""
     rows = list((await session.execute(select(Projection).where(
         Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item",
     ))).scalars().all())
     family_keys, sellable_by_family, _ = _outbound_totals(rows)
-    return {r.entity_id: sellable_by_family.get(family_keys.get(r.entity_id), 0.0) for r in rows}
+    return {r.entity_id: sellable_by_family.get(family_keys.get(r.entity_id)) for r in rows}
 
 
 def _outbound_rows(
@@ -2496,7 +2498,7 @@ def _outbound_rows(
     return [
         _outbound_row(
             r, platform,
-            sellable_by_family.get(family_keys.get(r.entity_id), 0.0),
+            sellable_by_family.get(family_keys.get(r.entity_id)),
             roots_by_sku.get(normalize_sku((r.state or {}).get("sku")), 0),
         )
         for r in anchors

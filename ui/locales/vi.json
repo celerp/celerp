@@ -6680,6 +6680,8 @@
   "connectors.review_first_sync": "Xem lại lần đồng bộ đầu tiên",
   "connectors.err_read_only_key": "Khóa API này chỉ có quyền đọc. Hãy tạo khóa có quyền Đọc/Ghi trong WooCommerce rồi kết nối lại.",
   "connectors.attention_no_sku": "Sản phẩm này không có SKU nên chưa được nhập. Hãy thêm SKU trong {service} để nhập sản phẩm.",
+  "connectors.attention_stock_unknown": "{service} không cung cấp số lượng tồn kho mà Celerp đọc được cho sản phẩm này nên chưa rõ tồn kho. Hãy đặt số lượng cho mặt hàng trong Celerp.",
+  "connectors.record_unreadable": "{service} đã gửi bản ghi này ở dạng Celerp không đọc được nên chưa được nhập. Hãy mở bản ghi trong {service}, kiểm tra thông tin rồi lưu lại. Lần đồng bộ tiếp theo sẽ thử lại.",
   "connectors.attention_unreviewed": "Sản phẩm này đã thay đổi trong {service} hoặc Celerp sau bản xem trước của lần đồng bộ đầu tiên, nên lần đồng bộ đầu tiên không động đến nó. Lần đồng bộ tiếp theo sẽ đưa nó vào như mọi sản phẩm khác.",
   "connectors.attention_conflict": "Đã thay đổi ở cả Celerp và {service}: {fields}. Celerp giữ nguyên giá trị của mình cho đến khi bạn lựa chọn.",
   "connectors.conflict_field_sku": "SKU",

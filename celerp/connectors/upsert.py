@@ -8,12 +8,65 @@ light and to respect default-module load order.
 """
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
 from celerp.modules.boundary import needs_modules
+
+log = logging.getLogger(__name__)
+
+# What reading a record of an unexpected shape raises.
+_MALFORMED = (ArithmeticError, AttributeError, LookupError, TypeError, ValueError)
+
+
+@dataclass(frozen=True)
+class UnreadRecord:
+    """One record a platform sent in a form the import cannot read: its remote id, None when
+    it states none that can be used, and what a person knows it by."""
+    key: str | None
+    label: str
+    service: str
+
+    @property
+    def line(self) -> str:
+        """The error line the run keeps of it."""
+        from celerp.accounting_roles import Refused
+        from celerp.connectors.execution import stored_line
+
+        return stored_line(Refused("connectors.record_unreadable", service=self.service), self.service, self.label)
+
+
+def read_records(connector, kind: str, rows: list, *, id_field: str, name_field: str,
+                 unread: list[UnreadRecord], parse: Callable[[dict], Any] = lambda row: row,
+                 ) -> list[tuple[str, str, Any]]:
+    """Each of a platform's ``rows`` as (its remote id, what a person knows it by, ``parse`` of
+    it). A row with no usable id, or one ``parse`` cannot read, stops at itself: it is kept on
+    ``unread``, named by its name, its id or its place in the list, and the rest are read."""
+    records = []
+    for position, row in enumerate(rows, 1):
+        key, name = ((_text(row.get(field)) for field in (id_field, name_field))
+                     if isinstance(row, dict) else (None, None))
+        label = f"{kind} {name or key or f'at position {position}'}"
+        try:
+            if key is None:
+                raise ValueError(f"no {id_field}")
+            records.append((key, label, parse(row)))
+        except _MALFORMED as exc:
+            log.warning("%s: %s could not be read: %r", connector.name, label, exc)
+            unread.append(UnreadRecord(key, label, connector.display_name))
+    return records
+
+
+def _text(value) -> str | None:
+    """A remote id or name as text; None for anything else."""
+    return (str(value).strip() or None) if isinstance(value, (str, int)) and not isinstance(value, bool) else None
 
 
 async def import_store_product(
     ctx, connector, *, key: str, label: str, result, pending: dict, first_sync=None,
-    errors: list[str], **fields,
+    errors: list[str], stock_unknown: bool = False, **fields,
 ) -> str | None:
     """Import one store product for a product pull and return the item it landed on,
     or None when nothing more should happen to it (no SKU, refused, disabled, or left
@@ -23,7 +76,9 @@ async def import_store_product(
     by ``key``). A linked product changed in both systems keeps Celerp's values and
     waits on a person with both. ``first_sync`` carries the first sync's choices and
     collects what it did; it acts only on the store products its preview showed, each
-    resolving to the item shown, and any other waits on a person."""
+    resolving to the item shown, and any other waits on a person. ``stock_unknown`` is a
+    product the store counts without giving a figure: it comes in, and waits on a person
+    until its item has a quantity in Celerp."""
     from celerp.connectors.base import ExternalImportRecord
     from celerp.connectors.execution import stored_line
     from celerp_inventory.services import upsert_external_product
@@ -69,7 +124,15 @@ async def import_store_product(
                         fields=", ".join(t(f"connectors.conflict_field_{f}")
                                          for f in conflict["fields"])),
         }
-    return None if outcome in ("disabled", "skipped") else entity_id
+    if outcome in ("disabled", "skipped"):
+        return None
+    if stock_unknown and key not in pending:
+        rows = await list_item_for_external_identity(
+            ctx.company_id, connector.name, fields["product_id"], fields["variation_id"])
+        if rows and rows[0]["quantity"] is None:
+            pending[key] = {"id": key, "label": label, "kind": "stock_unknown", "entity_id": entity_id,
+                            "reason": t("connectors.attention_stock_unknown", service=connector.display_name)}
+    return entity_id
 
 
 def carried_attention(attention: list[dict] | None, pending: dict, processed: set[str]) -> list[dict]:

@@ -252,13 +252,15 @@ class XeroConnector(ConnectorBase):
             result.errors = [f"Xero API error: {exc}"]
             return result
 
-        for xero_item in items:
-            sku = (xero_item.get("Code") or "").strip()
+        unread: list[_upsert.UnreadRecord] = []
+        for item_id, _, (sku, xero_item) in _upsert.read_records(
+                self, "Item", items, id_field="ItemID", name_field="Name", unread=unread,
+                parse=lambda row: ((row.get("Code") or "").strip(), row)):
             if not sku:
                 result.skipped += 1
                 continue
 
-            idempotency_key = f"xero:item:{xero_item['ItemID']}"
+            idempotency_key = f"xero:item:{item_id}"
 
             try:
                 from celerp_inventory.routes import ItemCreate
@@ -275,7 +277,7 @@ class XeroConnector(ConnectorBase):
             except Exception as exc:
                 errors.append(stored_line(exc, self.name, f"SKU {sku}"))
 
-        result.errors = errors or None
+        result.errors = [record.line for record in unread] + errors or None
         log.info(
             "xero.sync_products company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),
@@ -326,19 +328,21 @@ class XeroConnector(ConnectorBase):
             for state in await queued_payloads(str(ctx.company_id), self.name, "invoice")
             if state.get("tenant_id") == ctx.store_handle
         }
-        for inv in invoices:
+        unread: list[_upsert.UnreadRecord] = []
+        for invoice_id, label, inv in _upsert.read_records(
+                self, "Invoice", invoices, id_field="InvoiceID", name_field="InvoiceNumber", unread=unread):
             if inv.get("Type") != "ACCREC" or inv.get("InvoiceNumber") in unresolved:
                 result.skipped += 1
                 continue
-            processed.add(str(inv["InvoiceID"]))
+            processed.add(invoice_id)
             try:
                 result.record(await _upsert.upsert_invoice_from_xero(ctx.company_id, inv, first_sync))
             except GovernedChange as change:
-                _upsert.hold_issued_change(pending, attention, str(inv["InvoiceID"]), str(inv.get("InvoiceNumber") or inv["InvoiceID"]), change)
+                _upsert.hold_issued_change(pending, attention, invoice_id, str(inv.get("InvoiceNumber") or invoice_id), change)
             except Exception as exc:
-                errors.append(stored_line(exc, self.name, f"Invoice {inv.get('InvoiceNumber')}"))
+                errors.append(stored_line(exc, self.name, label))
 
-        result.errors = errors or None
+        result.errors = [record.line for record in unread] + errors or None
         result.attention = await _upsert.invoices_awaiting_issue(
             ctx.company_id, self.name
         ) + await _upsert.issued_change_attention(ctx.company_id, self, attention, pending, processed)
@@ -381,13 +385,15 @@ class XeroConnector(ConnectorBase):
             result.errors = [f"Xero API error: {exc}"]
             return result
 
-        for contact in contacts:
+        unread: list[_upsert.UnreadRecord] = []
+        for _, label, contact in _upsert.read_records(
+                self, "Contact", contacts, id_field="ContactID", name_field="Name", unread=unread):
             try:
                 result.record(await _upsert.upsert_contact_from_xero(ctx.company_id, contact))
             except Exception as exc:
-                errors.append(stored_line(exc, self.name, f"Contact {contact.get('ContactID')}"))
+                errors.append(stored_line(exc, self.name, label))
 
-        result.errors = errors or None
+        result.errors = [record.line for record in unread] + errors or None
         return result
 
     # -- Outbound: Invoices push -----------------------------------------------

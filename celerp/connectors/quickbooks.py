@@ -230,18 +230,20 @@ class QuickBooksConnector(ConnectorBase):
             result.errors = [f"QuickBooks API error: {exc}"]
             return result
 
-        for qb_item in items:
+        unread: list[_upsert.UnreadRecord] = []
+        for item_id, _, (sku, qb_item) in _upsert.read_records(
+                self, "Item", items, id_field="Id", name_field="Name", unread=unread,
+                parse=lambda row: (_qb_sku(row), row)):
             item_type = qb_item.get("Type", "")
             if item_type not in _QB_ITEM_TYPES:
                 result.skipped += 1
                 continue
 
-            sku = _qb_sku(qb_item)
             if not sku:
                 result.skipped += 1
                 continue
 
-            idempotency_key = f"quickbooks:item:{qb_item['Id']}"
+            idempotency_key = f"quickbooks:item:{item_id}"
             sell_by = "service" if item_type == "Service" else "piece"
 
             try:
@@ -259,7 +261,7 @@ class QuickBooksConnector(ConnectorBase):
             except Exception as exc:
                 errors.append(stored_line(exc, self.name, f"SKU {sku}"))
 
-        result.errors = errors or None
+        result.errors = [record.line for record in unread] + errors or None
         log.info(
             "quickbooks.sync_products company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),
@@ -318,16 +320,18 @@ class QuickBooksConnector(ConnectorBase):
             result.errors = [f"QuickBooks API error: {exc}"]
             return result
 
-        for inv in invoices:
-            processed.add(str(inv["Id"]))
+        unread: list[_upsert.UnreadRecord] = []
+        for invoice_id, label, inv in _upsert.read_records(
+                self, "Invoice", invoices, id_field="Id", name_field="DocNumber", unread=unread):
+            processed.add(invoice_id)
             try:
                 result.record(await _upsert.upsert_invoice_from_quickbooks(ctx.company_id, inv, first_sync))
             except GovernedChange as change:
-                _upsert.hold_issued_change(pending, attention, str(inv["Id"]), str(inv.get("DocNumber") or inv["Id"]), change)
+                _upsert.hold_issued_change(pending, attention, invoice_id, str(inv.get("DocNumber") or invoice_id), change)
             except Exception as exc:
-                errors.append(stored_line(exc, self.name, f"Invoice {inv.get('DocNumber')}"))
+                errors.append(stored_line(exc, self.name, label))
 
-        result.errors = errors or None
+        result.errors = [record.line for record in unread] + errors or None
         result.attention = await _upsert.invoices_awaiting_issue(
             ctx.company_id, self.name
         ) + await _upsert.issued_change_attention(ctx.company_id, self, attention, pending, processed)
@@ -352,13 +356,15 @@ class QuickBooksConnector(ConnectorBase):
             result.errors = [f"QuickBooks API error: {exc}"]
             return result
 
-        for customer in customers:
+        unread: list[_upsert.UnreadRecord] = []
+        for _, label, customer in _upsert.read_records(
+                self, "Customer", customers, id_field="Id", name_field="DisplayName", unread=unread):
             try:
                 result.record(await _upsert.upsert_contact_from_quickbooks(ctx.company_id, customer))
             except Exception as exc:
-                errors.append(stored_line(exc, self.name, f"Customer {customer.get('Id')}"))
+                errors.append(stored_line(exc, self.name, label))
 
-        result.errors = errors or None
+        result.errors = [record.line for record in unread] + errors or None
         return result
 
     # -- Outbound: Invoices push -----------------------------------------------
