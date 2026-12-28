@@ -43791,5 +43791,14 @@
     "tests/test_vendor_credit_from_bill.py::test_vendor_credit_of_a_bill_of_charges_credits_it_whole[untaxed allowance]": 0.570438583032228,
     "tests/test_vertical_presets.py::test_a_category_is_looked_up_without_copying_the_library": 0.013593418058007956,
     "default_modules/celerp-inventory/tests/test_import_service.py::test_a_row_that_needs_a_change_is_not_counted_as_ready_too": 0.11723985080607235,
-    "tests/test_sink_check.py::test_kept_markup_is_read_back_only_by_the_import_progress_page": 4.111647670157254
+    "tests/test_sink_check.py::test_kept_markup_is_read_back_only_by_the_import_progress_page": 4.111647670157254,
+    "tests/test_manager_foreign_parts.py::test_a_foreign_document_paid_in_parts_reconciles[another_rate-cutover]": 3.381872718920931,
+    "tests/test_manager_foreign_parts.py::test_a_foreign_document_paid_in_parts_reconciles[another_rate-full_history]": 2.215095480205491,
+    "tests/test_manager_foreign_parts.py::test_a_foreign_document_paid_in_parts_reconciles[the_same_rate-cutover]": 2.626607940066606,
+    "tests/test_manager_foreign_parts.py::test_a_foreign_document_paid_in_parts_reconciles[the_same_rate-full_history]": 2.3147615240886807,
+    "tests/test_migrated_foreign_settlement_cents.py::test_the_last_payment_takes_what_is_left[10.00-10.00-GBP-1-payments4-cleared4]": 0.0356726311147213,
+    "tests/test_migrated_foreign_settlement_cents.py::test_the_last_payment_takes_what_is_left[5.02-10.03-USD-0.5-payments1-cleared1]": 0.036354162730276585,
+    "tests/test_migrated_foreign_settlement_cents.py::test_the_last_payment_takes_what_is_left[5.02-10.03-USD-0.5-payments2-cleared2]": 0.031576592242345214,
+    "tests/test_migrated_foreign_settlement_cents.py::test_the_last_payment_takes_what_is_left[6.00-10.00-USD-0.5-payments3-cleared3]": 0.023584425216540694,
+    "tests/test_migrated_foreign_settlement_cents.py::test_the_last_payment_takes_what_is_left[78.50-100.00-USD-0.785-payments0-cleared0]": 0.02384546771645546
 }
