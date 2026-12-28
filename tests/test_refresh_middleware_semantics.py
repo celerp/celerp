@@ -163,3 +163,51 @@ async def test_route_minted_session_wins_over_sliding_refresh(needs_refresh, coo
     refresh.assert_awaited_once()
     last = {c.split("=", 1)[0]: c.split("=", 1)[1].split(";", 1)[0] for c in sent}
     assert last == {COOKIE_NAME: "route-access", REFRESH_COOKIE_NAME: "route-refresh"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("held", ["lapsed-access", "no-access"])
+async def test_the_request_that_renews_a_session_runs_on_the_renewed_one(held):
+    """The access token can lapse while its cookie is still sent. The page that renews the
+    session reads the renewed token, so the API accepts it and the person stays signed in
+    with the new cookies. Every other cookie reaches the page exactly as it was sent."""
+    import time
+    from unittest.mock import AsyncMock, patch
+
+    from celerp.services.auth import AUTH_TOKEN_VERSION
+    from jose import jwt
+    from starlette.requests import Request
+    from starlette.responses import Response
+
+    from ui.app import COOKIE_NAME, REFRESH_COOKIE_NAME, TokenRefreshMiddleware, _401_redirect
+
+    lapsed = jwt.encode({"sub": "u", "type": "access", "auth_ver": AUTH_TOKEN_VERSION,
+                         "exp": int(time.time()) - 5}, "secret", algorithm="HS256")
+    seen: dict = {}
+
+    async def _route(scope, receive, send):
+        request = Request(scope, receive)
+        seen["cookies"], seen["header"] = request.cookies, request.headers["cookie"]
+        ok = request.cookies.get(COOKIE_NAME) == "new-access"
+        await (Response("page") if ok else _401_redirect("Token expired", request))(scope, receive, send)
+
+    sent: list[dict] = []
+
+    async def _send(message):
+        sent.append(message)
+
+    async def _receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    others = 'celerp_lang=th; prefs="a\\073 b"'
+    access = f"{COOKIE_NAME}={lapsed}; " if held == "lapsed-access" else ""
+    scope = {"type": "http", "method": "GET", "path": "/dashboard", "query_string": b"",
+             "headers": [(b"cookie", f"{access}{REFRESH_COOKIE_NAME}=old-refresh; {others}".encode())]}
+    with patch.object(api, "refresh_access_token", AsyncMock(return_value=("new-access", "new-refresh"))):
+        await TokenRefreshMiddleware(_route)(scope, _receive, _send)
+
+    assert sent[0]["status"] == 200, _location(sent[0])
+    assert seen["cookies"][REFRESH_COOKIE_NAME] == "new-refresh"
+    assert others in seen["header"]
+    cookies = [v.decode().split(";", 1)[0] for k, v in sent[0]["headers"] if k == b"set-cookie"]
+    assert cookies == [f"{COOKIE_NAME}=new-access", f"{REFRESH_COOKIE_NAME}=new-refresh"]

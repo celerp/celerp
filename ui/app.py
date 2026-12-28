@@ -145,20 +145,24 @@ def _token_needs_refresh(access_token: str) -> bool:
         return False
 
 
+def _use_renewed_session(scope, access_token: str, refresh_token: str) -> None:
+    """Put the renewed session in the request's Cookie header, so the route runs on it
+    and not on a token about to lapse. Every other cookie stays exactly as it was sent."""
+    session = (COOKIE_NAME, REFRESH_COOKIE_NAME)
+    pairs = [pair.strip() for name, value in scope["headers"] if name.lower() == b"cookie"
+             for pair in value.decode("latin-1").split(";")]
+    kept = [pair for pair in pairs if pair and pair.split("=", 1)[0].strip() not in session]
+    header = "; ".join([f"{COOKIE_NAME}={access_token}", f"{REFRESH_COOKIE_NAME}={refresh_token}", *kept])
+    scope["headers"] = [h for h in scope["headers"] if h[0].lower() != b"cookie"] + [
+        (b"cookie", header.encode("latin-1"))]
+
+
 class TokenRefreshMiddleware:
     """Pure ASGI sliding-window JWT refresh middleware.
 
-    Two refresh scenarios handled on every authenticated request:
-
-    1. Access token absent, refresh token present:
-       Exchange immediately before the route handler runs (proactive).
-       Patches the cookie header in-scope so the route sees a valid token.
-
-    2. Access token present but past half its lifetime (sliding window):
-       Exchange after the route handler returns. The route succeeds with the
-       current token; the response silently carries fresh cookies.
-
-    In both cases, new cookies are set on the response.
+    A request whose access token is absent, stale or past half its lifetime
+    exchanges its refresh token before the route handler runs. The route runs on
+    the renewed session, and the response carries the new cookies.
     """
 
     def __init__(self, app):
@@ -180,57 +184,28 @@ class TokenRefreshMiddleware:
         new_access: str | None = None
         new_refresh: str | None = None
 
-        # Case 1: no access token — try proactive exchange before route
-        if not access_token and refresh_token:
-            from ui.api_client import refresh_access_token, APIError as _APIError
-            try:
-                new_access, new_refresh = await refresh_access_token(refresh_token)
-            except _APIError as exc:
-                if exc.status == 401:
-                    # The refresh credential is dead or revoked, so no session can
-                    # be minted: converge to login now and drop the rejected
-                    # cookies, rather than letting the route bounce on its own 401.
-                    resp = _401_redirect("Refresh token rejected", request)
-                    await resp(scope, receive, send)
-                    return
-                # A transient upstream failure (5xx) is not a revoked session:
-                # leave the request unauthenticated and let the route's own guard
-                # decide, without discarding a still-usable credential.
-            except Exception:
-                pass
-            else:
-                existing = dict(request.cookies)
-                existing[COOKIE_NAME] = new_access
-                existing[REFRESH_COOKIE_NAME] = new_refresh
-                cookie_header = "; ".join(f"{k}={v}" for k, v in existing.items())
-                scope["headers"] = [
-                    (k, v) for k, v in scope.get("headers", [])
-                    if k.lower() != b"cookie"
-                ] + [(b"cookie", cookie_header.encode())]
-
         # A pre-v2 / wrong-type access cookie is rejected outright by the API, so
-        # it must converge to login now rather than waiting for its expiry.
-        stale_access = bool(access_token) and is_stale_cookie(request)
-
-        # Case 2: access token present and either past half-life or a stale
-        # pre-v2 token - exchange it for a v2 pair.
-        if not new_access and access_token and refresh_token and (
-            _token_needs_refresh(access_token) or stale_access
+        # it is exchanged now rather than at its half-life.
+        if refresh_token and (
+            not access_token or _token_needs_refresh(access_token) or is_stale_cookie(request)
         ):
             from ui.api_client import refresh_access_token, APIError as _APIError
             try:
                 new_access, new_refresh = await refresh_access_token(refresh_token)
             except _APIError as exc:
                 if exc.status == 401:
-                    # A revoked refresh credential means this session is over even
-                    # though the access token has not expired yet: converge to
-                    # login and clear the cookies instead of serving on borrowed
-                    # time. A transient 5xx keeps the still-valid access cookie.
+                    # The refresh credential is dead or revoked, so this session is
+                    # over even if the access token has not expired yet: converge to
+                    # login now and drop the rejected cookies.
                     resp = _401_redirect("Refresh token rejected", request)
                     await resp(scope, receive, send)
                     return
+                # A transient upstream failure (5xx) is not a revoked session: the
+                # request goes on with whatever access cookie it already had.
             except Exception:
                 pass
+            else:
+                _use_renewed_session(scope, new_access, new_refresh)
 
         # A stale pre-v2 cookie that could not be exchanged is NOT cleared here:
         # the route runs with it, the API rejects it, and the 401 handler
