@@ -6179,6 +6179,8 @@
   "mfg.this_product": "สินค้านี้",
   "import.row_refused": "แถว (SKU={sku}): {refusal}",
   "import.record_refused": "{entity_id}: {refusal}",
+  "import.group_refused": "ไม่ได้เพิ่ม {n} จาก {total} รายการ แก้ไขสาเหตุด้านล่าง แล้วนำเข้าไฟล์เดิมอีกครั้ง รายการที่เพิ่มแล้วจะไม่ถูกเพิ่มซ้ำ สาเหตุ: {reason}",
+  "import.group_uncertain": "Celerp หยุดก่อนที่จะยืนยัน {n} รายการสุดท้ายจาก {total} รายการได้ รายการเหล่านั้นอาจถูกเพิ่มแล้วหรือยังไม่ถูกเพิ่ม นำเข้าไฟล์เดิมอีกครั้งเพื่อให้เสร็จสมบูรณ์ รายการที่เพิ่มแล้วจะไม่ถูกเพิ่มซ้ำ สาเหตุ: {reason}",
   "import.record.key_reused": "คีย์ idempotency ถูกใช้กับการดำเนินการอื่นแล้ว",
   "import.record.not_import_safe": "ไม่สามารถนำเข้าประเภทเหตุการณ์ '{event_type}' ได้",
   "import.record.not_found": "ไม่พบระเบียนที่จะอัปเดต",

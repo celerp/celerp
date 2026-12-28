@@ -6181,6 +6181,8 @@
   "mfg.this_product": "Produk ini",
   "import.row_refused": "Baris (SKU={sku}): {refusal}",
   "import.record_refused": "{entity_id}: {refusal}",
+  "import.group_refused": "{n} dari {total} catatan tidak ditambahkan. Perbaiki penyebab di bawah, lalu impor lagi file yang sama; catatan yang sudah ditambahkan tidak akan ditambahkan dua kali. Penyebab: {reason}",
+  "import.group_uncertain": "Celerp berhenti sebelum dapat memastikan {n} catatan terakhir dari {total}, jadi catatan itu mungkin sudah atau belum ditambahkan. Impor lagi file yang sama untuk menyelesaikannya; catatan yang sudah ditambahkan tidak akan ditambahkan dua kali. Penyebab: {reason}",
   "import.record.key_reused": "kunci idempotensi sudah dipakai untuk operasi lain",
   "import.record.not_import_safe": "jenis peristiwa '{event_type}' tidak dapat diimpor",
   "import.record.not_found": "catatan yang akan diperbarui tidak ditemukan",

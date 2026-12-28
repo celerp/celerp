@@ -6181,6 +6181,8 @@
   "mfg.this_product": "Dieses Produkt",
   "import.row_refused": "Zeile (SKU={sku}): {refusal}",
   "import.record_refused": "{entity_id}: {refusal}",
+  "import.group_refused": "{n} von {total} Datensätzen wurden nicht hinzugefügt. Beheben Sie den unten genannten Grund und importieren Sie dieselbe Datei erneut; bereits hinzugefügte Datensätze werden nicht doppelt angelegt. Grund: {reason}",
+  "import.group_uncertain": "Celerp hat angehalten, bevor die letzten {n} von {total} Datensätzen bestätigt waren. Sie wurden möglicherweise hinzugefügt, möglicherweise auch nicht. Importieren Sie dieselbe Datei erneut, um den Import abzuschließen; bereits hinzugefügte Datensätze werden nicht doppelt angelegt. Grund: {reason}",
   "import.record.key_reused": "der Idempotenzschlüssel wurde bereits für einen anderen Vorgang verwendet",
   "import.record.not_import_safe": "der Ereignistyp '{event_type}' kann nicht importiert werden",
   "import.record.not_found": "der zu aktualisierende Datensatz wurde nicht gefunden",

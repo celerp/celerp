@@ -6289,6 +6289,8 @@
   "mfg.this_product": "This product",
   "import.row_refused": "Row (SKU={sku}): {refusal}",
   "import.record_refused": "{entity_id}: {refusal}",
+  "import.group_refused": "{n} of the {total} records were not added. Fix the reason below, then import the same file again; records already added are not added twice. Reason: {reason}",
+  "import.group_uncertain": "Celerp stopped before it could confirm the last {n} of the {total} records, so they may or may not have been added. Import the same file again to finish; records already added are not added twice. Reason: {reason}",
   "import.record.key_reused": "idempotency key was already used for another operation",
   "import.record.not_import_safe": "event type '{event_type}' is not import-safe",
   "import.record.not_found": "upsert target was not found",

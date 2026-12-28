@@ -6181,6 +6181,8 @@
   "mfg.this_product": "Sản phẩm này",
   "import.row_refused": "Dòng (SKU={sku}): {refusal}",
   "import.record_refused": "{entity_id}: {refusal}",
+  "import.group_refused": "{n} trong số {total} bản ghi chưa được thêm. Hãy khắc phục lý do bên dưới rồi nhập lại chính tệp đó; các bản ghi đã thêm sẽ không bị thêm hai lần. Lý do: {reason}",
+  "import.group_uncertain": "Celerp đã dừng trước khi xác nhận được {n} bản ghi cuối trong số {total}, nên chúng có thể đã hoặc chưa được thêm. Hãy nhập lại chính tệp đó để hoàn tất; các bản ghi đã thêm sẽ không bị thêm hai lần. Lý do: {reason}",
   "import.record.key_reused": "khóa idempotency đã được dùng cho một thao tác khác",
   "import.record.not_import_safe": "loại sự kiện '{event_type}' không thể nhập",
   "import.record.not_found": "không tìm thấy bản ghi cần cập nhật",

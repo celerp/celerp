@@ -560,22 +560,77 @@ def _raise(r: httpx.Response) -> httpx.Response:
 # Generic helpers
 # ---------------------------------------------------------------------------
 
+# The most records an import route takes in one request (each route's ``records`` limit).
+IMPORT_GROUP = 500
+# Sent whole, whatever its size: an account's parent can be anywhere in the chart file.
+_WHOLE_FILE_IMPORTS = "/accounting/accounts/import/"
+
+
+async def _post_import(token: str, path: str, payload: dict) -> dict:
+    """POST one import payload. Timeout is set high (300s) because it involves many DB writes
+    server-side; the request holds its connection for the whole write, so it rides the bulk
+    pool rather than pinning an interactive slot a page fan-out needs."""
+    async with _bulk_api_client(token, timeout=300.0) as c:
+        return _raise(await c.post(path, json=payload)).json()
+
+
+def _later_rows(error, by: int):
+    """A group's refusal with the file rows it names (``import.row_n``) counted from the
+    start of the file, ``by`` rows before the group."""
+    if not isinstance(error, dict) or not isinstance(error.get("params"), dict):
+        return error
+    params = {k: _later_rows(v, by) for k, v in error["params"].items()}
+    if error.get("message_key") in ("import.row_n", "import.row_n_code"):
+        params["n"] += by
+    return {**error, "params": params}
+
+
 async def batch_import(token: str, path: str, records: list[dict], upsert: bool = False,
                        fund_choices: dict | None = None) -> dict:
     """POST a CIF batch import payload to an API path, with the funds an import screen chose
     for its records when given.
 
     This is intentionally generic so UI routes can reuse it for items/docs/lists/crm/etc.
-    Timeout is set high (300s) because large batches involve many DB writes server-side.
-    A large import holds its connection for the whole write, so it rides the bulk pool
-    rather than pinning an interactive slot a page fan-out needs.
+    More than IMPORT_GROUP records go in groups of that size, each saved on its own, and the
+    answer adds the groups up. A refused group is reported in ``errors`` and the next ones
+    still go; after a group whose outcome is unknown (a time-out, a lost connection, a server
+    fault) nothing more is sent. An ended sign-in is raised.
     """
-    async with _bulk_api_client(token, timeout=300.0) as c:
-        payload = {"records": records, "upsert": upsert}
-        if fund_choices:
-            payload["fund_choices"] = fund_choices
-        r = _raise(await c.post(path, json=payload))
-        return r.json()
+    def payload(group: list[dict]) -> dict:
+        body = {"records": group, "upsert": upsert}
+        if fund_choices and len(group) < len(records):
+            ids = {r.get("entity_id") for r in group}
+            chosen = {
+                "records": {k: v for k, v in (fund_choices.get("records") or {}).items() if k in ids},
+                "lines": {k: v for k, v in (fund_choices.get("lines") or {}).items() if k.rpartition(":")[0] in ids}}
+            return {**body, "fund_choices": chosen} if any(chosen.values()) else body
+        return {**body, "fund_choices": fund_choices} if fund_choices else body
+
+    if len(records) <= IMPORT_GROUP or path.startswith(_WHOLE_FILE_IMPORTS):
+        return await _post_import(token, path, payload(records))
+    total = len(records)
+    counts = dict(created=0, skipped=0)
+    errors: list = []
+    refused: dict[str, int] = {}
+    for start in range(0, total, IMPORT_GROUP):
+        group = records[start:start + IMPORT_GROUP]
+        try:
+            result = await _post_import(token, path, payload(group))
+        except APIError as e:
+            raise_if_signed_out(e)
+            reason = error_message(e)
+            if e.status >= 500:
+                errors.append(t("import.group_uncertain", n=total - start, total=total, reason=reason))
+                break
+            refused[reason] = refused.get(reason, 0) + len(group)
+            continue
+        for key, n in result.items():
+            if isinstance(n, int):
+                counts[key] = counts.get(key, 0) + n
+        errors += [_later_rows(e, start) for e in result.get("errors") or []]
+    # What stopped whole groups comes first: the result page lists only the first reasons.
+    return {**counts, "errors": [
+        *(t("import.group_refused", n=n, total=total, reason=reason) for reason, n in refused.items()), *errors]}
 
 
 async def plan_import_rows(

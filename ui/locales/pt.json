@@ -6181,6 +6181,8 @@
   "mfg.this_product": "Este produto",
   "import.row_refused": "Linha (SKU={sku}): {refusal}",
   "import.record_refused": "{entity_id}: {refusal}",
+  "import.group_refused": "{n} dos {total} registros não foram adicionados. Corrija o motivo abaixo e importe o mesmo arquivo novamente; os registros já adicionados não são duplicados. Motivo: {reason}",
+  "import.group_uncertain": "O Celerp parou antes de confirmar os últimos {n} dos {total} registros, que podem ou não ter sido adicionados. Importe o mesmo arquivo novamente para concluir; os registros já adicionados não são duplicados. Motivo: {reason}",
   "import.record.key_reused": "a chave de idempotência já foi usada para outra operação",
   "import.record.not_import_safe": "o tipo de evento '{event_type}' não pode ser importado",
   "import.record.not_found": "o registro a atualizar não foi encontrado",

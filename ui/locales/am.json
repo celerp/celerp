@@ -6179,6 +6179,8 @@
   "mfg.this_product": "ይህ ምርት",
   "import.row_refused": "ረድፍ (SKU={sku}): {refusal}",
   "import.record_refused": "{entity_id}: {refusal}",
+  "import.group_refused": "ከ{total} መዝገቦች ውስጥ {n} አልተጨመሩም። ከታች ያለውን ምክንያት ያስተካክሉና ያንኑ ፋይል እንደገና ያስገቡ፤ አስቀድመው የተጨመሩ መዝገቦች ሁለት ጊዜ አይጨመሩም። ምክንያት፦ {reason}",
+  "import.group_uncertain": "Celerp ከ{total} መዝገቦች ውስጥ የመጨረሻዎቹን {n} ከማረጋገጡ በፊት ቆሟል፤ ስለዚህ ተጨምረው ወይም ሳይጨመሩ ቀርተው ሊሆን ይችላል። ለመጨረስ ያንኑ ፋይል እንደገና ያስገቡ፤ አስቀድመው የተጨመሩ መዝገቦች ሁለት ጊዜ አይጨመሩም። ምክንያት፦ {reason}",
   "import.record.key_reused": "የidempotency ቁልፉ ለሌላ ክዋኔ ቀድሞ ጥቅም ላይ ውሏል",
   "import.record.not_import_safe": "የክስተት አይነት '{event_type}' ሊመጣ አይችልም",
   "import.record.not_found": "የሚዘመነው መዝገብ አልተገኘም",

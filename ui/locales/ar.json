@@ -6181,6 +6181,8 @@
   "mfg.this_product": "هذا المنتج",
   "import.row_refused": "الصف (SKU={sku}): {refusal}",
   "import.record_refused": "{entity_id}: {refusal}",
+  "import.group_refused": "لم يُضَف {n} من أصل {total} من السجلات. عالج السبب المذكور أدناه ثم استورد الملف نفسه مرة أخرى؛ السجلات المضافة سابقًا لا تُضاف مرتين. السبب: {reason}",
+  "import.group_uncertain": "توقف Celerp قبل أن يتمكن من تأكيد آخر {n} من أصل {total} من السجلات، لذا ربما أُضيفت وربما لم تُضَف. استورد الملف نفسه مرة أخرى للإكمال؛ السجلات المضافة سابقًا لا تُضاف مرتين. السبب: {reason}",
   "import.record.key_reused": "مفتاح عدم التكرار مستخدم بالفعل لعملية أخرى",
   "import.record.not_import_safe": "لا يمكن استيراد نوع الحدث '{event_type}'",
   "import.record.not_found": "لم يتم العثور على السجل المراد تحديثه",

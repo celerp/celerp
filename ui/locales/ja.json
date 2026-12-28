@@ -6179,6 +6179,8 @@
   "mfg.this_product": "この製品",
   "import.row_refused": "行 (SKU={sku}): {refusal}",
   "import.record_refused": "{entity_id}: {refusal}",
+  "import.group_refused": "{total} 件中 {n} 件のレコードが追加されませんでした。下記の理由を解消してから、同じファイルをもう一度インポートしてください。追加済みのレコードが二重に追加されることはありません。理由: {reason}",
+  "import.group_uncertain": "{total} 件中、最後の {n} 件のレコードを確認できないまま Celerp が停止したため、追加されたかどうかは不明です。同じファイルをもう一度インポートして完了してください。追加済みのレコードが二重に追加されることはありません。理由: {reason}",
   "import.record.key_reused": "冪等キーは別の操作で既に使用されています",
   "import.record.not_import_safe": "イベント種別 '{event_type}' はインポートできません",
   "import.record.not_found": "更新対象のレコードが見つかりません",

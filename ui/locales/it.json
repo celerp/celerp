@@ -6181,6 +6181,8 @@
   "mfg.this_product": "Questo prodotto",
   "import.row_refused": "Riga (SKU={sku}): {refusal}",
   "import.record_refused": "{entity_id}: {refusal}",
+  "import.group_refused": "{n} dei {total} record non sono stati aggiunti. Risolvi il motivo indicato sotto, poi importa di nuovo lo stesso file; i record già aggiunti non vengono aggiunti due volte. Motivo: {reason}",
+  "import.group_uncertain": "Celerp si è fermato prima di poter confermare gli ultimi {n} dei {total} record, che potrebbero essere stati aggiunti oppure no. Importa di nuovo lo stesso file per completare; i record già aggiunti non vengono aggiunti due volte. Motivo: {reason}",
   "import.record.key_reused": "la chiave di idempotenza è già stata usata per un'altra operazione",
   "import.record.not_import_safe": "il tipo di evento '{event_type}' non può essere importato",
   "import.record.not_found": "il record da aggiornare non è stato trovato",

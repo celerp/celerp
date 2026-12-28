@@ -6181,6 +6181,8 @@
   "mfg.this_product": "Ce produit",
   "import.row_refused": "Ligne (SKU={sku}) : {refusal}",
   "import.record_refused": "{entity_id} : {refusal}",
+  "import.group_refused": "{n} des {total} enregistrements n'ont pas été ajoutés. Corrigez la cause indiquée ci-dessous, puis importez à nouveau le même fichier ; les enregistrements déjà ajoutés ne le seront pas deux fois. Cause : {reason}",
+  "import.group_uncertain": "Celerp s'est arrêté avant de pouvoir confirmer les {n} derniers des {total} enregistrements ; ils ont peut-être été ajoutés, ou non. Importez à nouveau le même fichier pour terminer ; les enregistrements déjà ajoutés ne le seront pas deux fois. Cause : {reason}",
   "import.record.key_reused": "la clé d'idempotence a déjà servi pour une autre opération",
   "import.record.not_import_safe": "le type d'événement '{event_type}' ne peut pas être importé",
   "import.record.not_found": "l'enregistrement à mettre à jour est introuvable",
