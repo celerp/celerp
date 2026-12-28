@@ -10437,5 +10437,13 @@
   "tax_return.record_acknowledgement": "Accusé de réception de l'administration fiscale, le cas échéant",
   "import.leave_out_and_import": "Importer les {ok} lignes sans problème et laisser de côté les {bad} autres",
   "import.left_out_one": "La ligne {rows} avait un problème et a été laissée de côté. Corrigez-la dans le fichier et importez de nouveau cette ligne.",
+  "import.progress_starting": "Démarrage de l'importation",
+  "import.progress_checking": "Vérification des enregistrements : {done} sur {total}",
+  "import.progress_saving": "Enregistrement des données : {done} sur {total}",
+  "import.progress_under_minute": "Moins d'une minute restante pour cette étape",
+  "import.progress_minutes": "Environ {n} minutes restantes pour cette étape",
+  "import.progress_leave": "Vous pouvez quitter cette page. L'importation continue tant que Celerp est ouvert, et cette page affiche le résultat.",
+  "import.interrupted": "L'importation s'est arrêtée avant la fin. Au moins {done} enregistrements sur {total} avaient été traités. Importez à nouveau le même fichier pour ajouter le reste ; les enregistrements déjà ajoutés ne sont pas ajoutés deux fois.",
+  "import.interrupted_early": "L'importation s'est arrêtée avant l'enregistrement de la moindre donnée. Importez à nouveau le même fichier.",
   "import.left_out_many": "{n} lignes avaient des problèmes et ont été laissées de côté : lignes {rows}. Corrigez-les dans le fichier et importez de nouveau ces lignes."
 }

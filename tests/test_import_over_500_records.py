@@ -109,7 +109,7 @@ async def test_a_refused_group_does_not_stop_the_ones_after_it(wire, monkeypatch
 @pytest.mark.asyncio
 async def test_an_ended_sign_in_goes_to_the_sign_in_page(wire, monkeypatch):
     monkeypatch.setattr(api, "IMPORT_GROUP", 2)
-    wire.fail = {2: api.APIError(401, "Signed out")}
+    wire.fail = {1: api.APIError(401, "Signed out")}
     with pytest.raises(api.APIError):
         await api.batch_import("tok", "/crm/contacts/import/batch", _contacts(3))
 

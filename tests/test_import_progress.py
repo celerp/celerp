@@ -1,0 +1,194 @@
+# Copyright (c) 2026 Noah Severs
+# SPDX-License-Identifier: LicenseRef-Proprietary
+
+"""A long import goes on in the background while its page shows how far it is.
+
+An import that takes longer than a moment answers with a progress bar and an address the
+person can leave and come back to. A second press joins the running import, only the person
+who started it sees it, and an import cut off half way says how far it got.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, patch
+
+from httpx import ASGITransport, AsyncClient
+
+from celerp.services import import_stage
+from test_helpers import make_test_token
+from test_import_stage_invariants import _COMPANY_A, _COMPANY_B, _patched_api, stage_dir  # noqa: F401
+
+_CONFIRM = "/crm/import/contacts/confirm"
+_ROWS = 1200
+
+
+def _csv(rows: int = _ROWS) -> str:
+    return "name,email\n" + "".join(f"Buyer {n},b{n}@example.com\n" for n in range(rows))
+
+
+class _Api:
+    """Stands in for the API: every group waits for ``gate`` unless it is among the ``free`` first ones."""
+
+    def __init__(self, free: int = 1):
+        self.gate, self.free, self.tokens = asyncio.Event(), free, []
+
+    async def post(self, token, path, payload):
+        self.tokens.append(token)
+        if len(self.tokens) > self.free:
+            await self.gate.wait()
+        return {"created": len(payload["records"]), "skipped": 0, "errors": []}
+
+
+@asynccontextmanager
+async def _started(api: _Api, *, rows: int = _ROWS, show_after: float = 0.1, company: str = _COMPANY_A):
+    """A signed-in browser and a staged contacts file, with the API replaced by ``api``."""
+    from ui.app import app
+    ref = import_stage.write_stage(_COMPANY_A, _csv(rows))
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    with _patched_api(company), patch("ui.api_client._post_import", api.post), \
+            patch("ui.routes.import_progress.SHOW_AFTER", show_after):
+        async with AsyncClient(transport=transport, base_url="http://ui") as c:
+            c.cookies.update({"celerp_token": make_test_token(role="owner")})
+            try:
+                yield c, ref
+            finally:
+                api.gate.set()
+                await _settle()
+
+
+async def _settle():
+    from ui import import_runs
+    for _ in range(200):
+        if not import_runs.runs:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("an import is still running")
+
+
+async def test_a_long_import_shows_its_progress_and_then_its_result(stage_dir):
+    api = _Api()
+    async with _started(api) as (c, ref):
+        r = await c.post(_CONFIRM, data={"csv_ref": ref})
+        assert r.status_code == 200, r.text
+        assert 'role="progressbar"' in r.text and "500 of 1,200" in r.text
+        assert r.headers["HX-Push-Url"] == f"/import/progress/{ref}"
+        # Another page answers while the import is going on, and so does the bar's own address.
+        page = await c.get(f"/import/progress/{ref}")
+        assert page.status_code == 200 and "<title>" in page.text and "500 of 1,200" in page.text
+        api.gate.set()
+        await _settle()
+        done = await c.get(f"/import/progress/{ref}/bar")
+        assert done.headers["HX-Retarget"] == "#import-preview"
+        assert re.search(r'import-card-value">1200<', done.text), done.text
+        again = await c.get(f"/import/progress/{ref}")
+        assert re.search(r'import-card-value">1200<', again.text), "the result is there after a reload"
+        assert import_stage.read_stage(_COMPANY_A, ref) is None, "the rows are not kept after a clean import"
+        late = await c.post(_CONFIRM, data={"csv_ref": ref})
+        assert re.search(r'import-card-value">1200<', late.text), "a late press shows the result, not expired"
+    assert len(api.tokens) == 3
+
+
+async def test_a_second_press_joins_the_running_import(stage_dir):
+    api = _Api()
+    async with _started(api) as (c, ref):
+        await c.post(_CONFIRM, data={"csv_ref": ref})
+        second = await c.post(_CONFIRM, data={"csv_ref": ref})
+        assert "500 of 1,200" in second.text
+        api.gate.set()
+        await _settle()
+    assert len(api.tokens) == 3, "the file was sent once"
+
+
+async def test_a_short_import_answers_its_result_and_keeps_nothing(stage_dir):
+    async with _started(_Api(free=9), rows=3, show_after=5) as (c, ref):
+        r = await c.post(_CONFIRM, data={"csv_ref": ref})
+        assert "progressbar" not in r.text and "HX-Push-Url" not in r.headers
+        assert re.search(r'import-card-value">3<', r.text)
+        assert not list(stage_dir.glob(f"{ref}*"))
+
+
+async def test_only_the_person_who_started_it_sees_an_import(stage_dir):
+    api = _Api()
+    async with _started(api) as (c, ref):
+        await c.post(_CONFIRM, data={"csv_ref": ref})
+        with patch("ui.api_client.get_company", AsyncMock(return_value={"id": _COMPANY_B, "settings": {}})):
+            assert (await c.get(f"/import/progress/{ref}")).status_code == 404
+            assert "500 of" not in (await c.post(_CONFIRM, data={"csv_ref": ref})).text
+        c.cookies.clear()
+        c.cookies.update({"celerp_token": make_test_token(user_id="00000000-0000-0000-0000-0000000000ff")})
+        assert (await c.get(f"/import/progress/{ref}")).status_code == 404
+        assert "500 of" not in (await c.post(_CONFIRM, data={"csv_ref": ref})).text
+    assert len(api.tokens) == 3
+
+
+async def test_an_import_cut_off_half_way_says_how_far_it_got(stage_dir):
+    from ui import import_runs
+    api = _Api()
+    async with _started(api) as (c, ref):
+        await c.post(_CONFIRM, data={"csv_ref": ref})
+        run = import_runs.runs[ref]
+        run.task.cancel()  # Celerp closes
+        await _settle()
+        r = await c.get(f"/import/progress/{ref}")
+        assert "500 of 1,200" in r.text and "not added twice" in r.text
+        assert "progressbar" not in r.text
+        assert import_stage.read_stage(_COMPANY_A, ref), "the file is still there to import again"
+
+
+async def test_the_sign_in_is_renewed_during_a_long_import(stage_dir):
+    from ui import api_client, import_runs
+    run = import_runs.ImportRun(ref="imp_" + "0" * 32, company_id=_COMPANY_A, user="u", page={},
+                                first_token="old", token="old", refresh_token="r1")
+    renew = AsyncMock(return_value=("new", "r2"))
+    with patch("ui.api_client.refresh_access_token", renew), \
+            patch("ui.config.token_needs_refresh", lambda token: token == "old"):
+        assert await import_runs.live_token("old") == "old", "outside an import nothing is renewed"
+        reset = import_runs.current.set(run)
+        try:
+            async with api_client._bulk_api_client("old") as c:
+                assert c.headers["Authorization"] == "Bearer new"
+            async with api_client._api_client("old") as c:
+                assert c.headers["Authorization"] == "Bearer new"
+        finally:
+            import_runs.current.reset(reset)
+    renew.assert_awaited_once_with("r1")
+
+
+async def test_a_sign_in_that_ends_half_way_reports_what_was_added(stage_dir):
+    from ui import api_client
+    calls = []
+
+    async def post(token, path, payload):
+        calls.append(path)
+        if len(calls) == 2:
+            raise api_client.APIError(401, "Signed out")
+        return {"created": len(payload["records"]), "skipped": 0, "errors": []}
+
+    with patch("ui.api_client._post_import", post), patch("ui.api_client.signed_out", lambda e: e.status == 401):
+        result = await api_client.batch_import("t", "/crm/contacts/import/batch", [{"n": n} for n in range(_ROWS)])
+    assert result["created"] == 500 and len(calls) == 2
+    assert "700 of the 1200" in result["errors"][0]
+
+
+async def test_deleting_the_company_removes_a_finished_imports_result(stage_dir):
+    api = _Api()
+    async with _started(api) as (c, ref):
+        await c.post(_CONFIRM, data={"csv_ref": ref})
+        api.gate.set()
+        await _settle()
+        assert list(stage_dir.glob(f"{ref}*"))
+        import_stage.delete_company_stages(_COMPANY_A)
+        assert not list(stage_dir.glob(f"{ref}*"))
+
+
+def test_the_time_left_is_only_given_once_it_is_measured():
+    from ui.components.import_progress import time_left
+    now = time.time()
+    assert time_left({"done": 0, "total": 100, "phase_started": now - 60}) == ""
+    assert time_left({"done": 50, "total": 100, "phase_started": now - 1}) == ""
+    assert "minute" in time_left({"done": 90, "total": 100, "phase_started": now - 60})
+    assert "3 minutes" in time_left({"done": 50, "total": 100, "phase_started": now - 150})

@@ -16,6 +16,7 @@ import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.table import display_enum
 from ui.config import get_token as _token
+from ui.routes.import_progress import background_import
 from ui.routes.csv_import import (
     finite_float,
     cell_number,
@@ -110,6 +111,7 @@ def setup_routes(app):
                               review_fields=_review_fields)
 
     @app.post("/lists/import/confirm")
+    @background_import(home="/lists", base="/lists/import", title_key="lists_import.import_lists", nav_active="lists")
     async def lists_import_confirm(request: Request):
         token = _token(request)
         if not token:

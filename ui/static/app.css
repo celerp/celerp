@@ -1528,7 +1528,9 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .import-preview-table td.import-problem { min-width: 16rem; max-width: 24rem; white-space: normal; overflow: visible; }
 .import-preview-table td:has(> input.cell-edit) { min-width: 9rem; max-width: none; overflow: visible; }
 
-/* Error progress bar */
+/* Read by screen readers only */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Progress bar of the error review and of a running import */
 .import-progress { height: 6px; border-radius: 3px; background: var(--c-border); overflow: hidden; margin-bottom: 12px; }
 .import-progress-fill { height: 100%; background: var(--c-green, #22c55e); border-radius: 3px; transition: width 0.3s; }
 

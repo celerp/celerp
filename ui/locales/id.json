@@ -10437,5 +10437,13 @@
   "tax_return.record_acknowledgement": "Tanda terima dari otoritas pajak, jika ada",
   "import.leave_out_and_import": "Impor {ok} baris tanpa masalah dan lewati {bad} baris lainnya",
   "import.left_out_one": "Baris {rows} bermasalah dan dilewati dari impor. Perbaiki di file lalu impor baris itu lagi.",
+  "import.progress_starting": "Memulai impor",
+  "import.progress_checking": "Memeriksa data: {done} dari {total}",
+  "import.progress_saving": "Menyimpan data: {done} dari {total}",
+  "import.progress_under_minute": "Kurang dari satu menit lagi untuk langkah ini",
+  "import.progress_minutes": "Sekitar {n} menit lagi untuk langkah ini",
+  "import.progress_leave": "Anda dapat meninggalkan halaman ini. Impor tetap berjalan selama Celerp aktif, dan halaman ini menampilkan hasilnya.",
+  "import.interrupted": "Impor berhenti sebelum selesai. Setidaknya {done} dari {total} data sudah diproses. Impor file yang sama lagi untuk menambahkan sisanya; data yang sudah ditambahkan tidak ditambahkan dua kali.",
+  "import.interrupted_early": "Impor berhenti sebelum ada data yang disimpan. Impor file yang sama lagi.",
   "import.left_out_many": "{n} baris bermasalah dan dilewati dari impor: baris {rows}. Perbaiki di file lalu impor baris-baris itu lagi."
 }

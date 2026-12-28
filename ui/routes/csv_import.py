@@ -35,6 +35,7 @@ import ui.api_client as api
 from celerp.services import import_stage
 from ui.components.icons import icon, import_icon
 from ui.i18n import get_lang, refusal_text, t
+from ui.import_runs import report
 from ui.components.table import display_unit, empty_mark, searchable_select
 
 from celerp.importers import tabular
@@ -261,7 +262,7 @@ async def discard_import_csv(token: str, form, result: dict) -> None:
     except api.APIError:
         return  # the import is done and its result is shown; the stage expires on its own
     if found:
-        import_stage.delete_ref(ref)
+        import_stage.discard_rows(ref)
 
 
 def _row_numbers(value: Any) -> set[int]:
@@ -1988,7 +1989,8 @@ async def import_numbered(token: str, resource: str, records: list[dict], number
     errors: list[str] = []
     beside: list[str] = []
     fund_choices: dict = {"records": {}, "lines": {}}
-    for rec in records:
+    for i, rec in enumerate(records):
+        report("checking", i, len(records))
         chosen = rec.pop("fund_choices", None) or {}
         own_key = rec.pop("own_key", None)
         number = rec["data"][number_field]

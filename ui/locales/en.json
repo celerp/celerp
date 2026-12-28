@@ -10437,5 +10437,13 @@
   "tax_return.record_acknowledgement": "Acknowledgement from the tax authority, if any",
   "import.leave_out_and_import": "Import the {ok} rows without problems and leave out the other {bad}",
   "import.left_out_one": "Row {rows} had a problem and was left out of the import. Correct it in the file and import that row again.",
+  "import.progress_starting": "Starting the import",
+  "import.progress_checking": "Checking records: {done} of {total}",
+  "import.progress_saving": "Saving records: {done} of {total}",
+  "import.progress_under_minute": "Less than a minute left in this step",
+  "import.progress_minutes": "About {n} minutes left in this step",
+  "import.progress_leave": "You can leave this page. The import goes on while Celerp is running, and this page shows the result.",
+  "import.interrupted": "The import stopped before it finished. At least {done} of {total} records had been processed. Import the same file again to add the rest; records already added are not added twice.",
+  "import.interrupted_early": "The import stopped before any records were saved. Import the same file again.",
   "import.left_out_many": "{n} rows had problems and were left out of the import: rows {rows}. Correct them in the file and import those rows again."
 }

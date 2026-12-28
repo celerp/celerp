@@ -14,6 +14,7 @@ Each stage is a ``<ref>.meta`` naming its company, written first, and a ``<ref>.
 A ``table`` stage holds the rows of an import as CSV together with the draft state of
 its review; a ``source`` stage holds an uploaded file (base64) while the user chooses
 its sheet or header row. Each kind is only ever read as itself.
+A ``<ref>.progress`` holds how far the import of a stage has come, and its result.
 A stage's files therefore always carry their company, and deleting a company deletes
 its stages."""
 
@@ -160,12 +161,42 @@ def update_draft(company_id: str, ref: str, csv_text: str, draft: dict, revision
         os.close(fd)
 
 
+def _progress_path(ref: str) -> Path:
+    return stage_dir() / f"{ref}.progress"
+
+
+def write_progress(ref: str, state: dict) -> None:
+    """Keep ``state`` beside the stage ``ref``. Nothing is written once the stage is gone, as after
+    its company was deleted."""
+    if stage_paths(ref) is not None and _meta(ref) is not None:
+        _write_private(_progress_path(ref), json.dumps(state))
+
+
+def read_progress(company_id: str, ref: str) -> dict | None:
+    """The state kept for ``ref`` if its stage belongs to ``company_id`` and is fresh."""
+    if stage_meta(company_id, ref) is None:
+        return None
+    try:
+        return json.loads(_progress_path(ref).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def discard_rows(ref: str) -> None:
+    """Remove a stage whose import finished. While its progress is kept, only the rows go, so the
+    result can still be shown until the stage expires."""
+    if stage_paths(ref) is not None and _progress_path(ref).exists():
+        stage_paths(ref)[0].unlink(missing_ok=True)
+    else:
+        delete_ref(ref)
+
+
 def delete_ref(ref: str) -> None:
-    """Remove a stage and its lock. Malformed references are ignored."""
+    """Remove a stage with its lock and progress. Malformed references are ignored."""
     paths = stage_paths(ref)
     if paths is None:
         return
-    for path in (*paths, stage_dir() / f"{ref}.lock"):
+    for path in (*paths, stage_dir() / f"{ref}.lock", _progress_path(ref)):
         path.unlink(missing_ok=True)
 
 

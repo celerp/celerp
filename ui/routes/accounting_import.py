@@ -16,6 +16,7 @@ from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
 from ui.config import get_token as _token
 from ui.i18n import t
+from ui.routes.import_progress import background_import
 from ui.routes.csv_import import (
     CsvImportSpec,
     serve_import_template,
@@ -309,6 +310,8 @@ def setup_routes(app):
                         "chart_errors.csv", _chart_expired_page)
 
     @app.post("/accounting/import/chart/confirm")
+    @background_import(home="/accounting", base="/accounting/import/chart", title_key="accounting_import.header_chart",
+                       nav_active="accounting")
     async def import_chart_confirm(request: Request):
         token = _token(request)
         if not token:

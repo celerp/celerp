@@ -10437,5 +10437,13 @@
   "tax_return.record_acknowledgement": "Eingangsbestätigung der Steuerbehörde, falls vorhanden",
   "import.leave_out_and_import": "Die {ok} Zeilen ohne Probleme importieren und die übrigen {bad} auslassen",
   "import.left_out_one": "Zeile {rows} hatte ein Problem und wurde beim Import ausgelassen. Korrigieren Sie sie in der Datei und importieren Sie diese Zeile erneut.",
+  "import.progress_starting": "Import wird gestartet",
+  "import.progress_checking": "Datensätze werden geprüft: {done} von {total}",
+  "import.progress_saving": "Datensätze werden gespeichert: {done} von {total}",
+  "import.progress_under_minute": "Noch weniger als eine Minute für diesen Schritt",
+  "import.progress_minutes": "Noch etwa {n} Minuten für diesen Schritt",
+  "import.progress_leave": "Sie können diese Seite verlassen. Der Import läuft weiter, solange Celerp geöffnet ist, und diese Seite zeigt das Ergebnis.",
+  "import.interrupted": "Der Import wurde vor dem Abschluss unterbrochen. Mindestens {done} von {total} Datensätzen waren verarbeitet. Importieren Sie dieselbe Datei erneut, um den Rest hinzuzufügen; bereits hinzugefügte Datensätze werden nicht doppelt angelegt.",
+  "import.interrupted_early": "Der Import wurde unterbrochen, bevor Datensätze gespeichert wurden. Importieren Sie dieselbe Datei erneut.",
   "import.left_out_many": "{n} Zeilen hatten Probleme und wurden beim Import ausgelassen: Zeilen {rows}. Korrigieren Sie sie in der Datei und importieren Sie diese Zeilen erneut."
 }

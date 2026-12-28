@@ -20,6 +20,7 @@ from celerp.services.auth import CALLER_HEADER, CONNECT_HEADER, connect_caller, 
 from celerp.services.company_settings import BOOKS_KEYS, GENERAL
 from celerp.tax_regimes import doc_side, taxes_on
 from ui.i18n import current_lang, refusal_text, t
+from ui.import_runs import live_token, report
 from celerp.services.money import to_float
 from ui.components.operation_key import FIELD
 
@@ -360,7 +361,7 @@ async def _api_client(token: str, timeout: float | httpx.Timeout = 10.0):
     connection failures.
     """
     async with _local_error_mapping():
-        async with _client(token, timeout=timeout) as c:
+        async with _client(await live_token(token), timeout=timeout) as c:
             yield c
 
 
@@ -402,7 +403,7 @@ async def _bulk_api_client(token: str, timeout: float | httpx.Timeout = 10.0):
     """
     async with _local_error_mapping():
         async with _local_client(
-            token,
+            await live_token(token),
             timeout=timeout,
             follow_redirects=True,
             bulk=True,
@@ -601,7 +602,8 @@ async def batch_import(token: str, path: str, records: list[dict], upsert: bool 
     More than IMPORT_GROUP records go in groups of that size, each saved on its own, and the
     answer adds the groups up. A refused group is reported in ``errors`` and the next ones
     still go; after a group whose outcome is unknown (import_uncertain) nothing more is sent, and
-    the message is in ``errors`` and in ``uncertain``. An ended sign-in is raised, and so are the
+    the message is in ``errors`` and in ``uncertain``. A sign-in that ends after the first group
+    stops there and the answer says how many are left; before it, it is raised, and so are the
     refusal of a file sent whole and any failure of a preview, which saves nothing.
     """
     def payload(group: list[dict]) -> dict:
@@ -616,11 +618,14 @@ async def batch_import(token: str, path: str, records: list[dict], upsert: bool 
 
     total = len(records)
     counts = dict(created=0, skipped=0)
+    preview = path.endswith("/preview")
+    if not preview:
+        report("saving", 0, total)
     if total <= IMPORT_GROUP or path.startswith(_WHOLE_FILE_IMPORTS):
         try:
             return await _post_import(token, path, payload(records))
         except APIError as e:
-            uncertain = "" if path.endswith("/preview") else import_uncertain(e, total, total)
+            uncertain = "" if preview else import_uncertain(e, total, total)
             if not uncertain:
                 raise
             return {**counts, "errors": [uncertain], "uncertain": uncertain}
@@ -629,14 +634,20 @@ async def batch_import(token: str, path: str, records: list[dict], upsert: bool 
     uncertain = ""
     for start in range(0, total, IMPORT_GROUP):
         group = records[start:start + IMPORT_GROUP]
+        if start and not preview:
+            report("saving", start, total)
         try:
             result = await _post_import(token, path, payload(group))
         except APIError as e:
-            raise_if_signed_out(e)
+            if preview or not start:
+                raise_if_signed_out(e)
             if uncertain := import_uncertain(e, total - start, total):
                 errors.append(uncertain)
                 break
             reason = error_message(e)
+            if signed_out(e):
+                refused[reason] = refused.get(reason, 0) + total - start
+                break
             refused[reason] = refused.get(reason, 0) + len(group)
             continue
         for key, n in result.items():

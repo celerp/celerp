@@ -16,6 +16,7 @@ from ui.api_client import APIError
 from ui.config import PAYMENT_TERMS_URL, get_token as _token
 from ui.i18n import t
 from ui.routes.settings import _check_permission
+from ui.routes.import_progress import background_import
 from ui.routes.csv_import import (
     finite_float,
     CsvImportSpec,
@@ -138,6 +139,10 @@ _PAGES = {
 }
 
 
+# What the progress page of a running import needs of its entry above.
+_RUN_PAGE = ("home", "base", "title_key", "nav_active")
+
+
 def setup_routes(app):
     serve_import_template(app, "/companies", "/settings")
     serve_mapped_import_steps(app, **_PAGES["locations"], validate=_loc_validate,
@@ -165,6 +170,7 @@ def setup_routes(app):
         return PlainTextResponse(header + "Main Store,store\n", media_type="text/csv")
 
     @app.post("/settings/import/locations/confirm")
+    @background_import(**{k: _PAGES["locations"][k] for k in _RUN_PAGE})
     async def import_locations_confirm(request: Request):
         return await _confirm_settings_import(request, "locations")
 
@@ -186,6 +192,7 @@ def setup_routes(app):
         return PlainTextResponse(header + "VAT 7%,7,both,true,Thailand standard VAT\n", media_type="text/csv")
 
     @app.post("/settings/import/taxes/confirm")
+    @background_import(**{k: _PAGES["taxes"][k] for k in _RUN_PAGE})
     async def import_taxes_confirm(request: Request):
         return await _confirm_settings_import(request, "taxes")
 
@@ -207,5 +214,6 @@ def setup_routes(app):
         return PlainTextResponse(header + "Net 30,30,Due within 30 days\n", media_type="text/csv")
 
     @app.post("/settings/import/payment-terms/confirm")
+    @background_import(**{k: _PAGES["payment-terms"][k] for k in _RUN_PAGE})
     async def import_terms_confirm(request: Request):
         return await _confirm_settings_import(request, "payment-terms")

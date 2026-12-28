@@ -34,6 +34,7 @@ from ui.components.phone import phone_input_td, phone_head_items as _phone_head_
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services.permissions import role_has_permission
 from ui.i18n import doc_ref_label, t, get_lang, lang_label, language_options
+from ui.routes.import_progress import background_import
 from ui.routes.csv_import import (
     CsvImportSpec, discard_import_csv, import_notes, import_result_panel, import_upload_form, import_upload_page,
     resolve_import_csv, serve_mapped_import_steps,
@@ -2510,6 +2511,8 @@ def setup_routes(app):
                               review_fields=_contact_import_review, errors_file="contacts_errors.csv")
 
     @app.post("/crm/import/contacts/confirm")
+    @background_import(home="/contacts/customers", base="/crm/import/contacts", title_key="contacts.import_contacts",
+                       nav_active="customers")
     async def crm_import_contacts_confirm(request: Request):
         token = _token(request)
         if not token:

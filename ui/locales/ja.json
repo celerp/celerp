@@ -10437,5 +10437,13 @@
   "tax_return.record_acknowledgement": "税務当局の受付番号（ある場合）",
   "import.leave_out_and_import": "問題のない {ok} 行をインポートし、残りの {bad} 行は除外する",
   "import.left_out_one": "{rows} 行目に問題があったため、インポートから除外しました。ファイルで修正して、その行をもう一度インポートしてください。",
+  "import.progress_starting": "インポートを開始しています",
+  "import.progress_checking": "レコードを確認中: {total} 件中 {done} 件",
+  "import.progress_saving": "レコードを保存中: {total} 件中 {done} 件",
+  "import.progress_under_minute": "このステップの残り時間は 1 分未満です",
+  "import.progress_minutes": "このステップの残り時間は約 {n} 分です",
+  "import.progress_leave": "このページを離れてもかまいません。Celerp の実行中はインポートが続き、結果はこのページに表示されます。",
+  "import.interrupted": "インポートは完了前に停止しました。{total} 件中少なくとも {done} 件のレコードが処理されていました。残りを追加するには、同じファイルをもう一度インポートしてください。追加済みのレコードが重複して追加されることはありません。",
+  "import.interrupted_early": "レコードが保存される前にインポートが停止しました。同じファイルをもう一度インポートしてください。",
   "import.left_out_many": "{n} 行に問題があったため、インポートから除外しました: {rows} 行目。ファイルで修正して、それらの行をもう一度インポートしてください。"
 }

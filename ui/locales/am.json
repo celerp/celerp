@@ -10437,5 +10437,13 @@
   "tax_return.record_acknowledgement": "ከግብር ባለሥልጣኑ የተሰጠ የመቀበያ ማረጋገጫ ካለ",
   "import.leave_out_and_import": "ችግር የሌላቸውን {ok} ረድፎች አስገባ እና ሌሎቹን {bad} ተው",
   "import.left_out_one": "ረድፍ {rows} ችግር ስለነበረው ከማስገባቱ ተትቷል። በፋይሉ ውስጥ አስተካክለው ያንን ረድፍ እንደገና ያስገቡ።",
+  "import.progress_starting": "ማስመጣቱ በመጀመር ላይ ነው",
+  "import.progress_checking": "መዝገቦችን በማረጋገጥ ላይ፦ {done} ከ{total}",
+  "import.progress_saving": "መዝገቦችን በማስቀመጥ ላይ፦ {done} ከ{total}",
+  "import.progress_under_minute": "ለዚህ ደረጃ ከአንድ ደቂቃ ያነሰ ይቀራል",
+  "import.progress_minutes": "ለዚህ ደረጃ ወደ {n} ደቂቃ ገደማ ይቀራል",
+  "import.progress_leave": "ከዚህ ገጽ መውጣት ይችላሉ። Celerp እየሠራ እስካለ ድረስ ማስመጣቱ ይቀጥላል፣ ውጤቱም በዚህ ገጽ ላይ ይታያል።",
+  "import.interrupted": "ማስመጣቱ ሳይጠናቀቅ ቆሟል። ከ{total} መዝገቦች ቢያንስ {done} ተሠርተዋል። የቀሩትን ለመጨመር ያንኑ ፋይል እንደገና ያስመጡ፤ ቀድሞ የተጨመሩ መዝገቦች ሁለት ጊዜ አይጨመሩም።",
+  "import.interrupted_early": "ምንም መዝገብ ሳይቀመጥ ማስመጣቱ ቆሟል። ያንኑ ፋይል እንደገና ያስመጡ።",
   "import.left_out_many": "{n} ረድፎች ችግር ስለነበራቸው ከማስገባቱ ተትተዋል፦ ረድፎች {rows}። በፋይሉ ውስጥ አስተካክለው እነዚያን ረድፎች እንደገና ያስገቡ።"
 }

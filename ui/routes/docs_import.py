@@ -22,6 +22,7 @@ from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
 from ui.components.table import EMPTY, breadcrumbs, display_enum, doc_href, fmt_money, format_value, searchable_select
 from ui.config import get_token as _token
+from ui.routes.import_progress import background_import
 from ui.routes.csv_import import (
     finite_float,
     CsvImportSpec,
@@ -817,6 +818,7 @@ def setup_routes(app):
                               label_keys=_DOC_IMPORT_LABEL_KEYS, review_fields=_review_fields)
 
     @app.post("/docs/import/confirm")
+    @background_import(home="/docs", base="/docs/import", title_key="docs_import.import_documents", nav_active="docs")
     async def docs_import_confirm(request: Request):
         token = _token(request)
         if not token:

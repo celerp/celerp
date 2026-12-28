@@ -109,6 +109,38 @@ def get_claims(request) -> dict:
         return {}
 
 
+def token_needs_refresh(access_token: str) -> bool:
+    """Return True if the access token has consumed more than half its lifetime.
+
+    Decodes the JWT payload without signature verification (the API already
+    verified it). If decoding fails for any reason, returns False (safe default:
+    let the route handler deal with it).
+    """
+    import base64
+    import json as _json
+    import time
+
+    try:
+        # JWT: header.payload.signature — payload is base64url-encoded
+        payload_b64 = access_token.split(".")[1]
+        # Pad to a multiple of 4
+        padding = 4 - len(payload_b64) % 4
+        payload_bytes = base64.urlsafe_b64decode(payload_b64 + "=" * (padding % 4))
+        claims = _json.loads(payload_bytes)
+        exp = claims.get("exp")
+        if not isinstance(exp, (int, float)):
+            return False
+        now = time.time()
+        # iat is not always present; estimate iss time from settings TTL
+        from celerp.config import settings as _settings
+        total_ttl = int(_settings.access_token_expire_minutes) * 60
+        issued_at = exp - total_ttl
+        elapsed = now - issued_at
+        return elapsed > total_ttl / 2
+    except Exception:
+        return False
+
+
 def is_stale_cookie(request) -> bool:
     """Return True when the access cookie is a pre-v2 or wrong-type token that the
     API will reject outright.
