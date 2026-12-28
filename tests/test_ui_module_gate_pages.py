@@ -65,7 +65,9 @@ async def test_api_unreachable_is_not_reported_as_module_off(ui_client, status, 
     assert detail in r.text
     # No company was read, so no menu built from guessed settings.
     assert "FakeModuleNav" not in r.text
-    assert 'href="/fake-page"' in r.text  # retry this page
+    # Retry sends the same request again: the page kept its address, and a submitted form its lines.
+    assert "location" not in r.headers
+    assert 'onclick="location.reload()"' in r.text
 
 
 @pytest.mark.asyncio
