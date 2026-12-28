@@ -469,10 +469,10 @@ def preview_loading(bank_id: str, job_id: str) -> FT:
                hx_trigger="load delay:1s", hx_swap="outerHTML", data_testid="statement-loading")
 
 
-def preview_state(headers: list[dict], column_map: dict | None) -> str:
+def preview_state(headers: list[dict], column_map: dict | None, reading: dict | None) -> str:
     """What the preview carries between re-checks and into Import: each statement's header
-    figures and the columns a tabular file is read by."""
-    return json.dumps({"headers": headers, "column_map": column_map})
+    figures, the columns a tabular file is read by and the answers to what it leaves open."""
+    return json.dumps({"headers": headers, "column_map": column_map, "reading": reading})
 
 
 def header_cell(bank_id: str, job_id: str, idx: int, field: str, value, state: str) -> FT:
@@ -513,8 +513,32 @@ def column_mapper(bank_id: str, job_id: str, columns: list[str], state: str) -> 
         cls="bank-preview__mapper", data_testid="column-mapper")
 
 
+def reading_question(bank_id: str, job_id: str, question: dict, state: str) -> FT:
+    """What a tabular file leaves open, asked before its lines are shown. Dates that fit with
+    the day or the month first: one date of the file, read each way. Escape leaves for the
+    bank page."""
+    def answer(order: str) -> FT:
+        year, month, day = question[order].split("-")
+        return Button(t("bank.date_read_as", day=int(day), month=int(month), year=year), type="submit",
+                      name="date_order", value=order, cls="btn btn--primary")
+    return Form(
+        P(t("bank.date_order_question", filename=question["filename"], date=question["date"])),
+        Input(type="hidden", name="state", value=state),
+        Div(answer("day"), answer("month"), A(t("btn.cancel"), href=bank_url(bank_id), cls="btn btn--secondary"),
+            cls="form-actions"),
+        hx_post=bank_url(bank_id, "preview", job_id), hx_target="closest [data-testid=statement-preview]",
+        hx_swap="outerHTML", onkeydown=call("celerpGoOnEscape", EVENT, bank_url(bank_id)), data_testid="reading-question")
+
+
 def _import_form_id(job_id: str) -> str:
     return f"statement-import-{job_id}"
+
+
+def _preview_date(line: dict) -> FT:
+    """The line's date, marked when it was worked out because the file states none."""
+    marked = "date_derived" in (line.get("flags") or [])
+    return Span(line.get("line_date") or EMPTY,
+                *((Br(), Small(t("bank.preview_date_derived"), cls="text-muted")) if marked else ()))
 
 
 def _preview_status(job_id: str, idx: int, j: int, line: dict) -> FT:
@@ -534,11 +558,14 @@ def _preview_status(job_id: str, idx: int, j: int, line: dict) -> FT:
 def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
     """The statements a reading job found, each with its header figures (click to edit),
     whether it ties, what blocks Import, and its lines. A tabular file whose columns were
-    not recognised asks for them first. Import confirms first."""
+    not recognised asks for them first, then for what else it leaves open. Import confirms
+    first."""
     headers = [{f: st["header"].get(f) for f, _ in PREVIEW_FIELDS} for st in preview["statements"]]
-    state = preview_state(headers, preview.get("column_map"))
-    if preview.get("needs_mapping"):
-        return Div(H2(t("bank.preview_title")), column_mapper(bank_id, job_id, preview.get("headers") or [], state),
+    state = preview_state(headers, preview.get("column_map"), preview.get("reading"))
+    if preview.get("needs_mapping") or preview.get("question"):
+        ask = (column_mapper(bank_id, job_id, preview.get("headers") or [], state) if preview.get("needs_mapping")
+               else reading_question(bank_id, job_id, preview["question"], state))
+        return Div(H2(t("bank.preview_title")), ask,
                    cls="bank-preview settings-card", data_testid="statement-preview")
     blocks = []
     for idx, st in enumerate(preview["statements"]):
@@ -553,7 +580,7 @@ def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
             *[P(b["text"], cls="flash flash--error") for b in st.get("blocking") or []],
             *[P(n, cls="text-muted") for n in st.get("notices") or []],
             Div(_head(_PREVIEW_HEAD, "bank-row--preview"),
-                *[_row(Span(l.get("line_date") or EMPTY), Span(l.get("description") or EMPTY, cls="bank-cell--text"),
+                *[_row(_preview_date(l), Span(l.get("description") or EMPTY, cls="bank-cell--text"),
                        Span(money(l.get("amount"), cur), cls="bank-cell--money"),
                        Span(money(l.get("raw_balance"), cur), cls="bank-cell--money"),
                        _preview_status(job_id, idx, j, l),

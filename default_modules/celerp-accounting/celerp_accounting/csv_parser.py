@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal, get_args
 
+from celerp.importers.adapters.exports.files import DateReader, ScanError
 from celerp.importers.tabular import read_csv
 from celerp.services.money import money_number
 
@@ -112,6 +113,56 @@ def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int) -> dict
         "raw_csv_row": dict(row),
         "_row_idx": idx,
     }
+
+
+# What a date such as 03/02/2026 starts with.
+DateOrder = Literal["day", "month"]
+DATE_ORDERS = get_args(DateOrder)
+# A time printed after a date, a year-first date in any separator, and a date with its month in letters.
+_CLOCK = re.compile(r"(?<=\d)[ T]+\d{1,2}[:.]\d{2}.*$")
+_YEAR_FIRST = re.compile(r"(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})")
+_NAMED_MONTH = re.compile(r"(\d{1,2})[ /.-]([^\W\d_]+)[ /.-](\d{4})")
+
+
+def _date_text(raw: str) -> str:
+    """A statement date in the forms DateReader takes."""
+    text = _CLOCK.sub("", raw.strip())
+    if m := _YEAR_FIRST.fullmatch(text):
+        return "-".join((m[1], m[2].zfill(2), m[3].zfill(2)))
+    if m := _NAMED_MONTH.fullmatch(text):
+        return " ".join(m.groups())
+    return _ofx_date(text) or text if text.isdigit() else text
+
+
+def read_dates(lines: list[dict], date_order: DateOrder | None = None) -> dict | None:
+    """Write each line's date as YYYY-MM-DD. A date with a day above 12 reads one way only and
+    proves the order of the others; when none does, or they disagree, ``date_order`` (which of
+    the two comes first) settles it. Without that answer no date is changed and the question is
+    returned: a date of the file and what it is each way. A date that cannot be read stays as
+    written, for the review to flag."""
+    readers = (DateReader([], day_first=True), DateReader([], day_first=False))
+
+    def read(reader: DateReader, raw: str) -> str | None:
+        try:
+            return reader(_date_text(raw)).isoformat()
+        except ScanError:
+            return None
+
+    dates = [tuple(read(r, line.get("line_date") or "") for r in readers) for line in lines]
+    proven = {bool(day) for day, month in dates if bool(day) != bool(month)}
+    if len(proven) == 1:
+        (day_first,) = proven
+    elif date_order is None:
+        for line, both in zip(lines, dates):
+            if all(both) and both[0] != both[1]:
+                return {"kind": "date_order", "date": line["line_date"], **dict(zip(DATE_ORDERS, both))}
+        day_first = True
+    else:
+        day_first = date_order == DATE_ORDERS[0]
+    for line, both in zip(lines, dates):
+        first, second = both if day_first else both[::-1]
+        line["line_date"] = first or second or line.get("line_date")
+    return None
 
 
 def parse_bank_csv(content: bytes, column_map: dict[str, str] | None = None) -> dict:

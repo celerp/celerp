@@ -13,10 +13,12 @@ lines that may repeat one.
 from __future__ import annotations
 
 import re
+from datetime import date
 from decimal import Decimal, InvalidOperation
 
 from fastapi import HTTPException
 
+from celerp.importers.tabular import _some
 from celerp.services.field_fingerprints import statement_line, statement_line_fitid, statement_line_ident
 from celerp.services.money import round_money, to_decimal, to_stored_float, money_total
 from celerp_accounting.models import BankStatementLine, ReconciliationSession, length
@@ -171,6 +173,26 @@ def _reading(opening: Decimal | None, closing: Decimal | None, amounts: list[Dec
     return tie(*(proven or readings)[0], opening)
 
 
+def _line_dates(lines: list[dict], period_end: str | None) -> tuple[list[str | None], list[int]]:
+    """(each line's date, the lines whose own date is missing or cannot be read). Such a line
+    takes the date of the line above it, as banks print a day's date once; with none above,
+    the first date below, else the end of the period."""
+    dates: list[str | None] = []
+    for line in lines:
+        text = str(line.get("line_date") or "").strip()
+        try:
+            date.fromisoformat(text[:10])
+            dates.append(text)
+        except ValueError:
+            dates.append(None)
+    # A line sent back from the review keeps its flag: its date is still not the bank's own.
+    derived = [i for i, (d, line) in enumerate(zip(dates, lines)) if d is None or "date_derived" in (line.get("flags") or [])]
+    above = next((d for d in dates if d), period_end)
+    for i, d in enumerate(dates):
+        above = dates[i] = d or above
+    return dates, derived
+
+
 def _external_id(line: dict) -> str | None:
     """The id the bank gave the line (OFX FITID), if any: sent as ``fitid`` or read from an
     OFX file as the line's reference."""
@@ -219,7 +241,6 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
     if currency != bank_currency.upper():
         blocking.append(_block("currency", currency=currency, bank_currency=bank_currency))
     blocking += [_block("header_too_long", **params) for params in _too_long(header, _HEADER_LIMITS)]
-    start, end = header.get("period_start"), header.get("period_end")
     opening = _money(header.get("opening_balance"), bank_currency)
     closing = _money(header.get("closing_balance"), bank_currency)
     balances = [_money(raw.get("raw_balance"), bank_currency) for raw in lines]
@@ -234,6 +255,13 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
     if newest_first:
         lines = lines[::-1]
         notices.append(t("acct.recon_newest_first"))
+    dates, derived = _line_dates(lines, header.get("period_end"))
+    start = header.get("period_start") or min(filter(None, dates), default=None)
+    end = header.get("period_end") or max(filter(None, dates), default=None)
+    if not end:
+        blocking.append(_block("period_missing"))
+    if derived:
+        notices.append(t("acct.recon_dates_derived", lines=_some(i + 1 for i in derived)))
     out: list[dict] = []
     seen: dict[tuple, int] = {}
     for i, raw in enumerate(lines):
@@ -243,12 +271,14 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
         if amount is None:
             flags = sorted(set(flags) | {"no_amount"})
             blocking.append(_block("no_amount", i, n=i + 1))
-        date = raw.get("line_date") or ""
-        if (start and date < start) or (end and date > end):
-            blocking.append(_block("outside_period", i, n=i + 1, date=date))
+        if i in derived:
+            flags = sorted(set(flags) | {"date_derived"})
+        day = dates[i] or ""
+        if day and ((start and day < start) or (end and day > end)):
+            blocking.append(_block("outside_period", i, n=i + 1, date=day))
         blocking += [_block("too_long", i, n=i + 1, **params)
                      for params in _too_long({**raw, "fitid": _external_id(raw)}, _LINE_LIMITS)]
-        out.append({**{k: v for k, v in raw.items() if not k.startswith("_")}, "amount": amount,
+        out.append({**{k: v for k, v in raw.items() if not k.startswith("_")}, "line_date": day, "amount": amount,
                     "raw_balance": balance, "flags": flags})
     if flipped:
         for line in out:
@@ -326,7 +356,7 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
             if line[field] is not None:
                 line[field] = str(line[field])
     return {
-        "header": {**header, "currency": currency,
+        "header": {**header, "currency": currency, "period_start": start, "period_end": end,
                    "closing_balance": None if closing is None else str(closing)},
         "lines": out,
         "tie": {"ok": ties, "first_break": first_break},

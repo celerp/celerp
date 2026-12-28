@@ -489,6 +489,31 @@ async def test_a_tabular_file_that_would_lose_values_says_why_and_reads_nothing(
     assert step["reason"] == t("import.err_header_duplicate", first="C", column="D", header=repr("Amount"))
 
 
+async def test_day_first_dates_are_asked_then_import_as_dates(client):
+    """A mapped file whose dates fit both ways: the columns, then the dates, then the lines,
+    each re-check sent with the empty header figures the page carries."""
+    co, bk = await _co_bank(client)
+    content = b"Posted,Narrative,Value\n03/02/2026,A,-5.00\n05/02/2026,B,-6.00\n"
+    preview = await B.read(client, co, [(content, "feb.csv", "text/csv")], bank_id=bk["id"])
+    header = {"opening_balance": None, "closing_balance": None, "period_start": None, "period_end": None}
+    body = {"statements": [{"header": header}],
+            "column_map": {"date": "Posted", "description": "Narrative", "amount": "Value"}}
+    url = f"{B.API}/statement-preview/{preview['job_id']}"
+    asked = (await client.post(url, json=body, headers=co["h"])).json()
+    assert asked["question"]["date"] == "03/02/2026" and asked["question"]["filename"] == "feb.csv"
+    body["statements"][0]["header"] = {**header, "opening_balance": "11.00", "closing_balance": "0.00"}
+    send = {**body, "job_id": preview["job_id"], "bank_id": bk["id"], "idempotency_key": B.key()}
+    r = await client.post(f"{B.API}/import-statement", json=send, headers=co["h"])
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "bank.date_order_question", r.text
+    body["reading"] = {"date_order": "day"}
+    read = (await client.post(url, json=body, headers=co["h"])).json()
+    st = read["statements"][0]
+    assert read["question"] is None and read["reading"] == {"date_order": "day"} and st["blocking"] == []
+    assert (st["header"]["period_start"], st["header"]["period_end"]) == ("2026-02-03", "2026-02-05")
+    r = await client.post(f"{B.API}/import-statement", json={**send, **body, "idempotency_key": B.key()}, headers=co["h"])
+    assert r.status_code == 200 and r.json()["sessions"][0]["statement_date"] == "2026-02-05", r.text
+
+
 async def test_a_newest_first_file_imports_and_a_line_left_out_by_its_place_in_the_file_is_that_line(client):
     """The review turns the file round; what is sent in the file's own order keeps its choice."""
     co, bk = await _co_bank(client)
@@ -1174,10 +1199,12 @@ async def test_a_statement_spans_its_earliest_to_latest_date_and_an_entry_names_
     a blank date is not one of them), and an entry's party is the first non-bank entry that
     names one."""
     from celerp_accounting.bank_statements import _contact, _parse_structured
+    from celerp_accounting.statement_reader import review_statement
 
     rows = [("", "NOTE", "1.00"), ("2026-01-20", "WIRE", "50.00"), ("2026-01-05", "FEE", "-5.00"),
             ("2026-01-12", "FEE", "-5.00")]
-    header = _parse_structured(B.csv_bytes(rows), {"filename": "jan.csv", "content_type": "text/csv"}, None)["header"]
+    read = _parse_structured(B.csv_bytes(rows), {"filename": "jan.csv", "content_type": "text/csv"}, None)
+    header = review_statement(read["header"], read["lines"], bank_currency="USD")["header"]
     assert (header["period_start"], header["period_end"]) == ("2026-01-05", "2026-01-20")
     state = {"entries": [{"account": "1010", "contact": "bank-side"}, {"account": "4000", "contact": "first"},
                          {"account": "5000", "contact": "second"}]}

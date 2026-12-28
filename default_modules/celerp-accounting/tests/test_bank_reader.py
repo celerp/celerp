@@ -9,7 +9,7 @@ from decimal import Decimal
 
 import pytest
 
-from celerp_accounting.csv_parser import parse_bank_csv, parse_ofx
+from celerp_accounting.csv_parser import parse_bank_csv, parse_ofx, read_dates
 from celerp_accounting.statement_reader import counterparty_key, review_statement
 from ui.i18n import t
 
@@ -455,3 +455,55 @@ def test_a_line_named_by_a_block_is_the_line_shown():
     out = _review(_HEADER, lines)
     (block,) = out["blocking"]
     assert out["lines"][block["line"]]["description"] == "A" and block["params"]["n"] == 1
+
+
+# ── Dates as banks write them ───────────────────────────────────────────────
+
+def _dated(*dates: str) -> list[dict]:
+    return parse_bank_csv(("Date,Description,Amount\n" + "".join(f"{d},X,1.00\n" for d in dates)).encode())["lines"]
+
+
+@pytest.mark.parametrize("written, read", [
+    (("28/01/2026", "03/02/2026"), ("2026-01-28", "2026-02-03")),
+    (("01/28/2026", "03/02/2026"), ("2026-01-28", "2026-03-02")),
+    (("28.01.26", "3.2.26"), ("2026-01-28", "2026-02-03")),
+    (("28/01/2026 14:05", "03/02/2026 09:10:11"), ("2026-01-28", "2026-02-03")),
+    (("28-Jan-2026", "2026/2/3", "20260204"), ("2026-01-28", "2026-02-03", "2026-02-04")),
+    (("02/02/2026",), ("2026-02-02",)),
+])
+def test_statement_dates_are_read_in_the_order_the_file_proves(written, read):
+    lines = _dated(*written)
+    assert read_dates(lines) is None
+    assert tuple(l["line_date"] for l in lines) == read
+
+
+def test_dates_that_fit_both_ways_are_asked_and_read_as_answered():
+    lines = _dated("03/02/2026", "05/02/2026")
+    assert read_dates(lines) == {"kind": "date_order", "date": "03/02/2026", "day": "2026-02-03", "month": "2026-03-02"}
+    assert lines[0]["line_date"] == "03/02/2026"
+    assert read_dates(lines, "day") is None and [l["line_date"] for l in lines] == ["2026-02-03", "2026-02-05"]
+
+
+def test_an_answer_never_overrules_a_date_that_reads_one_way():
+    lines = _dated("28/01/2026", "03/02/2026")
+    assert read_dates(lines, "month") is None and lines[1]["line_date"] == "2026-02-03"
+    mixed = _dated("28/01/2026", "01/28/2026", "03/02/2026")
+    assert read_dates(mixed)["date"] == "03/02/2026"
+    read_dates(mixed, "month")
+    assert [l["line_date"] for l in mixed] == ["2026-01-28", "2026-01-28", "2026-03-02"]
+
+
+def test_a_line_without_a_date_takes_the_one_above_and_is_marked():
+    lines = [_line("", "1.00", "A"), _line("2026-01-05", "2.00", "B"), _line("soon", "3.00", "C")]
+    out = _review({"opening_balance": "0.00", "closing_balance": "6.00"}, lines)
+    assert out["blocking"] == [] and [l["line_date"] for l in out["lines"]] == ["2026-01-05"] * 3
+    assert [l["flags"] for l in out["lines"]] == [["date_derived"], [], ["date_derived"]]
+    assert t("acct.recon_dates_derived", lines="1, 3") in out["notices"]
+    assert (out["header"]["period_start"], out["header"]["period_end"]) == ("2026-01-05", "2026-01-05")
+
+
+def test_a_statement_without_any_date_asks_for_its_last_day():
+    lines, header = [_line("", "1.00", "A")], {"opening_balance": "0.00", "closing_balance": "1.00"}
+    assert [b["code"] for b in _review(header, lines)["blocking"]] == ["period_missing"]
+    given = _review({**header, "period_end": "2026-01-31"}, lines)
+    assert given["blocking"] == [] and given["lines"][0]["line_date"] == "2026-01-31"

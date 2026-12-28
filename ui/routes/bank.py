@@ -200,20 +200,20 @@ def setup_routes(app):
         if field not in dict(BG.PREVIEW_FIELDS):
             return Response(status_code=400)
         return BG.header_cell(bank_id, job_id, int(p.get("idx", "0") or 0), field, p.get("value") or None,
-                              p.get("state") or BG.preview_state([], None))
+                              p.get("state") or BG.preview_state([], None, None))
 
-    def _state(form) -> tuple[list[dict], dict | None] | None:
-        """The headers and column map the preview carried; None when the form's state is
+    def _state(form) -> tuple[list[dict], dict | None, dict | None] | None:
+        """The headers, column map and answers the preview carried; None when the form's state is
         not one the preview rendered."""
         try:
             state = json.loads(str(form.get("state") or "{}"))
-            headers, column_map = state.get("headers") or [], state.get("column_map")
+            headers, column_map, reading = state.get("headers") or [], state.get("column_map"), state.get("reading")
         except (ValueError, AttributeError):
             return None
         if not (isinstance(headers, list) and all(isinstance(h, dict) for h in headers)
-                and (column_map is None or isinstance(column_map, dict))):
+                and all(v is None or isinstance(v, dict) for v in (column_map, reading))):
             return None
-        return headers, column_map
+        return headers, column_map, reading
 
     @app.post("/accounting/reconcile/bank/{bank_id}/preview/{job_id}")
     async def preview_edit(request: Request, bank_id: str, job_id: str):
@@ -226,14 +226,17 @@ def setup_routes(app):
         state, idx = _state(form), str(form.get("idx", "0")) or "0"
         if state is None or not idx.isdigit():
             return Response(status_code=400)
-        (headers, column_map), field, idx = state, str(form.get("field", "")), int(idx)
+        (headers, column_map, reading), field, idx = state, str(form.get("field", "")), int(idx)
         if field in dict(BG.PREVIEW_FIELDS) and 0 <= idx < len(headers):
             headers[idx][field] = str(form.get("value", "")).strip() or None
         named = {str(v): k[4:] for k, v in form.multi_items() if k.startswith("map_") and v != "ignore"}
         if named:
             column_map = named
+        if answer := str(form.get("date_order", "")):
+            reading = {**(reading or {}), "date_order": answer}
         try:
-            found = await api.statement_preview(token, job_id, [{"header": h} for h in headers], column_map)
+            found = await api.statement_preview(token, job_id, [{"header": h} for h in headers], column_map,
+                                                reading)
         except APIError as e:
             return error_flash(e)
         return BG.statement_preview(bank_id, job_id, found)
@@ -246,27 +249,27 @@ def setup_routes(app):
         form = await request.form()
         if (state := _state(form)) is None:
             return Response(status_code=400)
-        headers, column_map = state
+        headers, column_map, reading = state
         statements = [{"header": h} for h in headers]
         ticks = {tuple(v.split(":")) for v in form.getlist("tick")}
         try:
             if ticks:
                 # Lines left out as possible repeats and ticked in: send the statements' lines as
                 # read with those ticked; every other line keeps the review's choice.
-                found = await api.statement_preview(token, job_id, statements, column_map)
+                found = await api.statement_preview(token, job_id, statements, column_map, reading)
                 for i, (st, read) in enumerate(zip(statements, found["statements"])):
                     st["lines"] = [{**{k: l.get(k) for k in _LINE_FIELDS},
                                     **({"ticked": True} if (str(i), str(j)) in ticks else {})}
                                    for j, l in enumerate(read["lines"])]
             await api.import_statement(token, {"job_id": job_id, "bank_id": bank_id, "statements": statements,
-                                               "column_map": column_map,
+                                               "column_map": column_map, "reading": reading,
                                                "idempotency_key": str(form.get("idempotency_key"))})
         except APIError as e:
             # The refusal stays on screen with the review re-read; when that read is refused
             # too, the refusal alone (as the preview edit answers one).
             try:
                 return Div(error_flash(e), BG.statement_preview(
-                    bank_id, job_id, await api.statement_preview(token, job_id, statements, column_map)))
+                    bank_id, job_id, await api.statement_preview(token, job_id, statements, column_map, reading)))
             except APIError:
                 return error_flash(e)
         return Response(status_code=204, headers={"HX-Redirect": bank_url(bank_id) + "?view=all"})

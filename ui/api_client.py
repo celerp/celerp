@@ -2523,14 +2523,16 @@ async def read_statement(token: str, data: dict) -> dict:
 
 
 async def statement_preview(token: str, job_id: str, statements: list[dict] | None = None,
-                            column_map: dict | None = None) -> dict:
+                            column_map: dict | None = None, reading: dict | None = None) -> dict:
     """The reading job's statements checked for import; ``statements`` re-checks them
-    with edited header figures, ``column_map`` with a tabular file's columns named."""
+    with edited header figures, ``column_map`` with a tabular file's columns named and
+    ``reading`` with the answers to what the file leaves open."""
     path = f"{_RECON}/statement-preview/{_segment(job_id)}"
     async with _api_client(token) as c:
         if statements is None:
             return _raise(await c.get(path)).json()
-        return _raise(await c.post(path, json={"statements": statements, "column_map": column_map})).json()
+        return _raise(await c.post(path, json={"statements": statements, "column_map": column_map,
+                                               "reading": reading})).json()
 
 
 async def import_statement(token: str, data: dict) -> dict:

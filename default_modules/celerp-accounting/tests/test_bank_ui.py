@@ -268,8 +268,25 @@ async def test_named_columns_read_the_file_again_by_them(ui_client):
             "state": state})
     assert r.status_code == 200, r.text
     assert preview.await_args.args[1:] == ("j1", [{"header": {"opening_balance": "0.00"}}],
-                                           {"date": "Col A", "description": "Col B", "amount": "Col C"})
+                                           {"date": "Col A", "description": "Col B", "amount": "Col C"}, None)
     imp.assert_not_called()
+
+
+async def test_dates_that_fit_both_ways_are_asked_with_one_button_each_and_the_answer_is_carried(ui_client):
+    asked = {"job_id": "j1", "bank_id": "b1", "receipts": [], "failed_steps": [], "column_map": {"date": "D"}, "reading": None,
+             "question": {"kind": "date_order", "filename": "feb.csv", "date": "03/02/2026", "day": "2026-02-03",
+                          "month": "2026-03-02"},
+             "statements": [{"file_id": "f1", "header": {}, "lines": [], "tie": {}, "blocking": [], "notices": []}]}
+    preview = AsyncMock(return_value=asked)
+    _signed_in(ui_client)
+    with patch("ui.api_client.statement_preview", preview):
+        page = await ui_client.get("/accounting/reconcile/bank/b1/preview/j1")
+        assert "Day 3, month 2, 2026" in page.text and "Day 2, month 3, 2026" in page.text
+        assert "03/02/2026" in page.text and "/import" not in page.text
+        r = await ui_client.post("/accounting/reconcile/bank/b1/preview/j1", data={
+            "date_order": "day", "state": '{"headers": [{}], "column_map": {"date": "D"}, "reading": null}'})
+    assert r.status_code == 200, r.text
+    assert preview.await_args.args[1:] == ("j1", [{"header": {}}], {"date": "D"}, {"date_order": "day"})
 
 
 @pytest.mark.parametrize("path", ["/accounting/reconcile/bank/b1/preview/j1",

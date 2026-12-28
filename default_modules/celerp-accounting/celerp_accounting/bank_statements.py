@@ -38,6 +38,7 @@ from celerp.services.payments import lock_recorded_unmatched, ONLINE_DEPOSIT_ACC
 from celerp.services.money import money_text, money_total, money_value, round_money, to_decimal
 from celerp.services.permissions import require_permission
 from celerp_accounting import statement_lines as SL
+from celerp_accounting.csv_parser import DateOrder
 from celerp_accounting.models import (Account, BankAccount, BankStatementLine, ReconciliationRule,
                                       ReconciliationSession, holding_any, stored_text)
 from celerp_accounting.routes import BankAccountCreate, refuse_mislabelled_bank
@@ -251,9 +252,10 @@ def _statement_csv_bytes(content: bytes, filename: str, content_type: str | None
     return content
 
 
-def _parse_structured(content: bytes, meta: dict, column_map: dict | None) -> dict:
-    """A CSV, spreadsheet or OFX statement read without the model."""
-    from celerp_accounting.csv_parser import parse_bank_csv, parse_ofx
+def _parse_structured(content: bytes, meta: dict, column_map: dict | None, reading: dict | None = None) -> dict:
+    """A CSV, spreadsheet or OFX statement read without the model. ``reading`` holds the
+    answers to what the file leaves open; ``question`` is the one still to be answered."""
+    from celerp_accounting.csv_parser import parse_bank_csv, parse_ofx, read_dates
     name = meta.get("filename") or ""
     empty = HTTPException(status_code=422, detail=catalog_refusal("acct.err_statement_no_lines", filename=name))
     if name.lower().endswith((".ofx", ".qfx")):
@@ -261,15 +263,14 @@ def _parse_structured(content: bytes, meta: dict, column_map: dict | None) -> di
         if not parsed["lines"]:
             raise empty
         return {"header": {k: parsed.get(k) for k in ("period_start", "period_end", "closing_balance", "currency")},
-                "lines": parsed["lines"], "needs_mapping": False, "headers": []}
+                "lines": parsed["lines"], "needs_mapping": False, "headers": [], "question": None}
     parsed = parse_bank_csv(_statement_csv_bytes(content, name, meta.get("content_type")), column_map)
     lines = parsed.get("lines") or []
     if not lines and not (parsed.get("needs_mapping") and parsed.get("headers")):
         raise empty
-    dates = sorted(l["line_date"] for l in lines if l.get("line_date"))
-    return {"header": {"period_start": dates[0] if dates else None, "period_end": dates[-1] if dates else None,
-                       "opening_balance": None, "closing_balance": None},
-            "lines": lines, "needs_mapping": parsed["needs_mapping"], "headers": parsed.get("headers") or []}
+    question = read_dates(lines, (reading or {}).get("date_order"))
+    return {"header": {}, "lines": [] if question else lines, "needs_mapping": parsed["needs_mapping"],
+            "headers": parsed.get("headers") or [], "question": question and {**question, "filename": name}}
 
 
 def _saved_map(bank: BankAccount | None, headers: list[str]) -> dict | None:
@@ -283,7 +284,7 @@ def _step_file(key: str) -> tuple[str, str | None]:
 
 
 async def _read_job(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uuid.UUID, bank: BankAccount | None,
-                    column_map: dict | None = None) -> dict:
+                    column_map: dict | None = None, reading: dict | None = None) -> dict:
     """The statements, receipts and failed reads of a finished reading job, before review."""
     from celerp.ai import jobs
     from celerp.ai.files import load_file
@@ -298,7 +299,7 @@ async def _read_job(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uu
     steps = list((await db.execute(select(AIJobStep).where(AIJobStep.job_id == job.id)
                                    .order_by(AIJobStep.seq))).scalars())
     out = {"statements": [], "receipts": [], "failed_steps": [], "needs_mapping": False, "layout_saved": False,
-           "column_map": column_map, "headers": None}
+           "column_map": column_map, "headers": None, "reading": reading, "question": None}
     by_file: dict[str, dict] = {}
     for step in steps:
         file_id, pages = _step_file(step.key)
@@ -313,7 +314,7 @@ async def _read_job(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uu
         if result.get("structured"):
             content, meta = load_file(file_id, company_id, user_id)
             try:
-                first = _parse_structured(content, meta, column_map)
+                first = _parse_structured(content, meta, column_map, reading)
             except (TabularError, HTTPException) as exc:  # a header that would lose values, an unreadable sheet
                 reason = refusal_text(exc.detail)
                 out["failed_steps"].append({"filename": filename, "pages": None, "reason": reason, "retry": False,
@@ -321,10 +322,11 @@ async def _read_job(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uu
                 continue
             cmap = column_map
             if first["needs_mapping"] and cmap is None and (saved := _saved_map(bank, first["headers"])):
-                first, cmap = _parse_structured(content, meta, saved), saved
+                first, cmap = _parse_structured(content, meta, saved, reading), saved
                 out["layout_saved"] = True
             out["needs_mapping"] = out["needs_mapping"] or first["needs_mapping"]
             out["column_map"], out["headers"] = cmap, first["headers"] or out["headers"]
+            out["question"] = out["question"] or first["question"]
             out["statements"].append({"file_id": file_id, "header": first["header"], "lines": first["lines"]})
             continue
         extraction = result.get("extraction") or {}
@@ -354,13 +356,14 @@ def _review(st: dict, bank: BankAccount | None, base: str, known: list, held: di
 
 
 async def _preview(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uuid.UUID,
-                   given: list[dict] | None = None, column_map: dict | None = None) -> dict:
+                   given: list[dict] | None = None, column_map: dict | None = None,
+                   reading: dict | None = None) -> dict:
     """The reading job's statements reviewed for import; ``given`` (one entry per
     statement, as Import takes them) replaces header figures and lines first, and
-    ``column_map`` reads a tabular file's columns as Import will."""
+    ``column_map`` and ``reading`` read a tabular file as Import will."""
     from celerp_accounting.routes import _base_currency
     bank = await _read_bank(db, company_id, job_id)
-    read = await _read_job(db, company_id, user_id, job_id, bank, column_map=column_map)
+    read = await _read_job(db, company_id, user_id, job_id, bank, column_map=column_map, reading=reading)
     if given is not None and len(given) != len(read["statements"]):
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_import_statement_count"))
     base = await _base_currency(db, company_id)
@@ -372,7 +375,8 @@ async def _preview(db: AsyncSession, company_id: uuid.UUID, user_id, job_id: uui
                  "lines": st["lines"] if edit.get("lines") is None else edit["lines"]}
         statements.append({"file_id": st["file_id"], **_review(found, bank, base, known, held)})
     out = {"job_id": str(job_id), "bank_id": None if bank is None else str(bank.id), "statements": statements,
-           **{k: read[k] for k in ("receipts", "failed_steps", "needs_mapping", "layout_saved", "column_map", "headers")}}
+           **{k: read[k] for k in ("receipts", "failed_steps", "needs_mapping", "layout_saved", "column_map", "headers",
+                                "reading", "question")}}
     if bank is None:
         first = statements[0]["header"] if statements else {}
         out["bank"] = None
@@ -429,9 +433,15 @@ class StatementIn(BaseModel):
                 "lines": None if self.lines is None else [l.model_dump(exclude_unset=True) for l in self.lines]}
 
 
+class Reading(BaseModel):
+    """The answers to what a tabular file leaves open."""
+    date_order: DateOrder | None = None
+
+
 class PreviewEdit(BaseModel):
     statements: list[StatementIn] = Field(min_length=1, max_length=50)
     column_map: dict[str, str] | None = None  # {field: column} for a file whose columns were not recognised
+    reading: Reading | None = None
 
 
 @router.post(f"{API}/statement-preview/{{job_id}}", summary="Check a reading job's statements again with edited "
@@ -443,7 +453,7 @@ async def statement_preview_edited(job_id: uuid.UUID, payload: PreviewEdit,
                                    db: AsyncSession = Depends(get_session)) -> dict:
     """Nothing is written: the same review Import runs, on the figures given."""
     return await _preview(db, company_id, user.id, job_id, [s.edit() for s in payload.statements],
-                          payload.column_map)
+                          payload.column_map, payload.reading and payload.reading.model_dump())
 
 
 # ── Import ──────────────────────────────────────────────────────────────────
@@ -454,6 +464,7 @@ class ImportStatement(BaseModel):
     bank_id: uuid.UUID | None = None
     new_bank: BankAccountCreate | None = None
     column_map: dict[str, str] | None = None
+    reading: Reading | None = None
     idempotency_key: RequestKey
 
 
@@ -536,9 +547,13 @@ async def import_statement(payload: ImportStatement, company_id: uuid.UUID = Dep
     if payload.bank_id is None and payload.new_bank is None:
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_import_needs_bank"))
     bank = await _bank(db, company_id, payload.bank_id) if payload.bank_id is not None else None
-    read = await _read_job(db, company_id, user.id, payload.job_id, bank, column_map=payload.column_map)
+    read = await _read_job(db, company_id, user.id, payload.job_id, bank, column_map=payload.column_map,
+                           reading=payload.reading and payload.reading.model_dump())
     if len(read["statements"]) != len(payload.statements):
         raise HTTPException(status_code=422, detail=catalog_refusal("acct.err_import_statement_count"))
+    if (asked := read["question"]) is not None:
+        raise HTTPException(status_code=422, detail=catalog_refusal("bank.date_order_question", filename=asked["filename"],
+                                                                    date=asked["date"]))
     if payload.column_map:
         for column in payload.column_map.values():
             if column not in (read["headers"] or []):
