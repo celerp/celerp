@@ -68,7 +68,7 @@ def test_the_report_labels_an_overdue_lot_expired_and_splits_the_summary():
 def test_the_dashboard_card_says_how_many_already_expired(expired, sub, alert):
     from ui.routes.dashboard import _kpi_values
 
-    values = _kpi_values({"inventory": {"items_expiring_30d": 0, "items_expired": expired}}, {}, {}, {}, {}, {}, "USD")
+    values = _kpi_values({"inventory": {"items_expiring_30d": 0, "items_expired": expired}}, {}, {}, {}, "USD")
     assert (values["within_30d_sub"], values["expiring_positive"]) == (sub, alert)
 
 

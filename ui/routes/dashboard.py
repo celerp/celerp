@@ -330,7 +330,7 @@ _VERTICAL_CONFIGS: dict[str, dict] = {
         ],
         "secondary_kpis": [
             {"key": "revenue_mtd",    "label": "Revenue MTD",      "value_fn": "revenue_mtd",       "sub_fn": None,                    "href": "/reports"},
-            {"key": "pipeline",       "label": "Active Deals",     "value_fn": "deal_value_pipeline","sub_fn": None,                   "href": "/crm"},
+            {"key": "pipeline",       "label": "Active Deals",     "value_fn": "active_deals_count", "sub_fn": None,                    "href": "/crm"},
         ],
         "quick_links": [
             ("/inventory",                "Stock",           "All inventory"),
@@ -587,19 +587,17 @@ _DEFAULT_CONFIG: dict = {
 
 # ---------------------------------------------------------------------------
 # KPI value/sub-label functions
-# All take (kpis: dict, currency: str | None) and return a string.
 # ---------------------------------------------------------------------------
 
 
 
 def _kpi_values(kpis: dict, valuation: dict, doc_summary: dict,
-                crm: dict, manufacturing: dict, purchasing: dict, currency: str | None) -> dict:
+                purchasing: dict, currency: str | None) -> dict:
     """Build a lookup of value_fn/sub_fn name -> rendered string."""
     inv = kpis.get("inventory", {})
     sales = kpis.get("sales", {})
     purch = kpis.get("purchasing", {})
     crm_data = kpis.get("crm", {})
-    mfg = kpis.get("manufacturing", {})
 
     cost_total = to_decimal(inv.get("total_value_cost", valuation.get("cost_total", 0)))
     retail_total = to_decimal(inv.get("total_value_retail", valuation.get("retail_total", 0)))
@@ -762,12 +760,8 @@ def setup_routes(app):
         cfg = _VERTICAL_CONFIGS.get(vertical, _DEFAULT_CONFIG)
         currency = company.get("currency")
 
-        crm_data = kpis_data.get("crm", {})
-        mfg_data = kpis_data.get("manufacturing", {})
         purchasing_data = kpis_data.get("purchasing", {})
-
-        values = _kpi_values(kpis_data, valuation, doc_summary,
-                             crm_data, mfg_data, purchasing_data, currency)
+        values = _kpi_values(kpis_data, valuation, doc_summary, purchasing_data, currency)
 
         # Strip margin sub-text unless the caller may see costs.
         if not _role_has_permission(settings, role, "view_inventory_costs"):
