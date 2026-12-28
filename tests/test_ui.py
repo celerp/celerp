@@ -1929,9 +1929,13 @@ class TestDocsPage:
     @pytest.mark.asyncio
     async def test_docs_search(self, ui_client):
         ui_client.cookies.update(_authed())
-        with patch("ui.api_client.list_docs", new=AsyncMock(return_value={"items": _DOCS, "total": len(_DOCS)})):
+        with (
+            patch("ui.api_client.list_docs", new=AsyncMock(return_value={"items": _DOCS, "total": len(_DOCS)})),
+            patch("ui.api_client.get_doc_summary", new=AsyncMock(return_value=_DOC_SUMMARY)),
+        ):
             r = await ui_client.get("/docs/search?q=INV")
         assert r.status_code == 200
+        assert _DOCS[0]["entity_id"] in r.text
 
     @pytest.mark.asyncio
     async def test_docs_empty(self, ui_client):

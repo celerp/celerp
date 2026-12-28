@@ -33,7 +33,7 @@ from celerp.services.units import (
     quantity_step, unit_decimals,
 )
 from celerp.services.line_measures import identifier_backfill, item_measure_meta, line_identifier, line_label, line_name, measure_locks, measure_sublines, qty_label, resolve_line_measures, splitting_allowed
-from ui.components.shell import base_shell, page_header, toast_header, page_title
+from ui.components.shell import base_shell, load_error, page_header, toast_header, page_title
 from ui.components.list_page import date_range_select, filter_field, filter_panel, list_page_header, period_fields, select_field
 from ui.security import attachment_sender, not_permitted_redirect
 from celerp.services.peer_lines import UNRESTRICTED
@@ -2071,9 +2071,10 @@ def setup_routes(app):
         try:
             docs, total_count, summary, chips = await _doc_results(token, state, date_from, date_to, page, per_page)
         except APIError as e:
-            if e.status == 401:
-                raise
-            docs, total_count, summary, chips = [], 0, {}, {}
+            api.raise_if_signed_out(e)
+            label = _DOC_TYPE_PAGE_LABELS.get(state.get("type", ""), "page.documents")
+            return await base_shell(page_header(t(label)), load_error(api.error_message(e)),
+                                    title=page_title(label), nav_active=_doc_nav_key(state.get("type", "")), request=request)
         draft_count = summary.get("draft_count", 0)
 
         # Auto-redirect to drafts when no finalized docs exist but drafts do.
@@ -2129,9 +2130,7 @@ def setup_routes(app):
         try:
             docs, total_count, summary, chips = await _doc_results(token, state, date_from, date_to, page, per_page)
         except APIError as e:
-            if e.status == 401:
-                raise
-            docs, total_count, summary, chips = [], 0, {}, {}
+            return api.refusal_response(e)
         lang = get_lang(request)
         can_export = role_has_permission(company.get("settings") or {}, _get_role(request), "import_export_data")
         currency = company.get("currency") or None
@@ -4598,9 +4597,9 @@ def setup_routes(app):
             docs_resp = await api.list_docs(token, {"exclude_status": "draft"})
             all_docs = docs_resp.get("items", []) if isinstance(docs_resp, dict) else docs_resp
         except APIError as e:
-            if e.status == 401:
-                raise
-            all_docs = []
+            api.raise_if_signed_out(e)
+            return await base_shell(page_header(t("documents.payments")), load_error(api.error_message(e)),
+                                    title=page_title("documents.payments"), nav_active="payments", request=request)
 
         # Build flat payment list from all docs
         payments_list: list[dict] = []
@@ -5282,9 +5281,10 @@ def setup_routes(app):
         try:
             lists, filtered_total, summary = await _list_results(token, state, date_from, date_to, page, per_page)
         except APIError as e:
-            if e.status == 401:
-                raise
-            lists, summary, filtered_total = [], {}, 0
+            api.raise_if_signed_out(e)
+            heading = _lists_page_heading(list_type, get_lang(request))
+            return await base_shell(page_header(heading), load_error(api.error_message(e)),
+                                    title=f"{heading} - Celerp", nav_active="lists", request=request)
         lang = get_lang(request)
         _role = _get_role(request)
         _settings = company.get("settings") or {}
@@ -5335,10 +5335,7 @@ def setup_routes(app):
         try:
             lists, filtered_total, summary = await _list_results(token, state, date_from, date_to, page, per_page)
         except APIError as e:
-            if e.status == 401:
-                raise
-            logger.warning("API error on lists_search: %s", e.detail)
-            lists, filtered_total, summary = [], 0, {}
+            return api.refusal_response(e)
         lang = get_lang(request)
         can_export = role_has_permission(company.get("settings") or {}, _get_role(request), "import_export_data")
         return search_results(

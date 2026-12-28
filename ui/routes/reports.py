@@ -14,7 +14,7 @@ from starlette.responses import PlainTextResponse, RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
-from ui.components.shell import base_shell, error_flash, no_access_banner, page_header, page_title
+from ui.components.shell import base_shell, error_flash, load_error, no_access_banner, page_header, page_title
 from ui.components.table import EMPTY, empty_state_cta, fmt_money
 from ui.config import PAYMENT_TERMS_URL, get_token as _token, get_role as _get_role
 from ui.i18n import t, get_lang, category_label
@@ -148,7 +148,8 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             if e.status == 403:
                 return await _no_access_page(request, header, e, title_key)
-            data = {"lines": [], "group_by": group_by, "total": 0}
+            return await _page_or_fragment(request, header, load_error(api.error_message(e)),
+                                           title=page_title(title_key), nav_active="reports")
 
         content = [
             header,
@@ -183,12 +184,13 @@ def setup_routes(app):
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            header = page_header(t("page.expiring_items"),
+                                 A(t("label.back"), href="/reports", cls="btn btn--secondary"))
             if e.status == 403:
-                header = page_header(t("page.expiring_items"),
-                                     A(t("label.back"), href="/reports", cls="btn btn--secondary"))
                 return await _page_or_fragment(request, header, Div(t("perm.page_no_access"), cls="error-banner"),
                                                title=page_title("page.expiring_items"), nav_active="reports")
-            data = {"count": 0, "days_threshold": days, "lines": []}
+            return await _page_or_fragment(request, header, load_error(api.error_message(e)),
+                                           title=page_title("page.expiring_items"), nav_active="reports")
         try:
             category_names = await api.get_category_display_names(token)
         except APIError:

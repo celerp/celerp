@@ -20,7 +20,7 @@ from ui.components import bank_groups as BG
 from ui.components.bank_groups import bank_url
 from ui.components.encode import safe_url
 from ui.components.funds import chosen_fund, funds_in_use
-from ui.components.shell import base_shell, flash, no_access_banner, page_header, page_title, error_flash, refusal_line
+from ui.components.shell import base_shell, flash, load_error, no_access_banner, page_header, page_title, error_flash, refusal_line
 from ui.components.table import EMPTY
 from ui.config import get_token as _token
 from ui.i18n import refusal_text, t
@@ -106,7 +106,8 @@ def setup_routes(app):
                 return _login()
             if e.status == 403:
                 return await _no_access(request, e, t("bank.list_title"))
-            banks = []
+            return await base_shell(page_header(t("bank.list_title")), load_error(api.error_message(e)),
+                                    title=page_title("bank.list_title"), nav_active="reconcile", request=request)
         rows = [Div(A(f"{b['bank_name']} {b.get('account_number') or ''}".strip(), href=bank_url(b["id"]),
                       cls="bank-list__name"),
                     Span(b.get("currency") or EMPTY, cls="text-muted"),

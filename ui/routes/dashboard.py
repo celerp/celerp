@@ -15,7 +15,7 @@ from ui.components.demo_items import DEMO_ITEMS_FILTER, DEMO_ITEMS_URL
 from ui.components.icons import icon, import_icon
 from ui.components.import_access import can_import_documents
 from ui.components.module_off import can_open
-from ui.components.shell import base_shell, page_header, star_supporter_card, page_title
+from ui.components.shell import base_shell, load_error, page_header, star_supporter_card, page_title
 from ui.components.start_options import start_options, supported_sources
 from ui.config import get_token as _token, get_role as _get_role
 from ui.components.table import fmt_money as _fmt_money
@@ -899,7 +899,8 @@ def setup_routes(app):
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
-            result, company = {"activities": [], "total": 0, "page": 1, "per_page": per_page, "pages": 1}, {}
+            return await base_shell(page_header(t("dashboard.activity_history")), load_error(api.error_message(e)),
+                                    title=page_title("dashboard.activity_history"), nav_active="dashboard", request=request)
         category_names = await api.get_category_labels(token)
 
         activities = result.get("activities", [])

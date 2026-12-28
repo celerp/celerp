@@ -21,7 +21,7 @@ from ui.components.operation_key import (
 from ui.components.deleted_items import deleted_items, deleted_label
 from ui.components.posting_accounts import account_picker, distinct_name
 from ui.components.list_page import DATE_KEYS, filter_field, filter_panel, list_page_header
-from ui.components.shell import base_shell, page_header, page_title, toast_header
+from ui.components.shell import base_shell, load_error, page_header, page_title, toast_header
 from ui.components.table import (EMPTY, select_all_th, empty_mark, status_cards, empty_state_cta, format_value, search_bar, search_results,
                                  bulk_toolbar, filter_th, display_enum, breadcrumbs, COLUMN_FILTER_JS, doc_href)
 from ui.config import get_token as _token
@@ -500,7 +500,8 @@ def setup_routes(app):
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
-            rows = []
+            return await base_shell(page_header(t("manufacturing.demand_planning")), load_error(api.error_message(e)),
+                                    title=page_title("manufacturing.demand_planning"), nav_active="manufacturing", request=request)
         all_lines = _demand_lines(rows)
         lines = _dp_search(_demand_filter(all_lines, dtype), q)
         body = (
@@ -550,7 +551,8 @@ def setup_routes(app):
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
-            cards, table, active, q = await _queue(token, request, orders=[])
+            return await base_shell(page_header(t("manufacturing.work_in_progress")), load_error(api.error_message(e)),
+                                    title=page_title("manufacturing.work_in_progress"), nav_active="manufacturing", request=request)
         path = "/manufacturing/production"
         body = (
             _intro("factory", t("manufacturing.wip_intro")),
@@ -745,8 +747,8 @@ def setup_routes(app):
         dtype, q = _dp_filter_args(request)
         try:
             rows = (await api.manufacturing_to_make(token)).get("items", [])
-        except APIError:
-            rows = []
+        except APIError as e:
+            return api.refusal_response(e)
         lines = _dp_search(_demand_filter(_demand_lines(rows), dtype), q)
         return search_results(_demand_table(lines), "/manufacturing?" + urlencode(request.query_params))
 
@@ -758,8 +760,8 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         try:
             _cards, table, *_ = await _queue(token, request)
-        except APIError:
-            _cards, table, *_ = await _queue(token, request, orders=[])
+        except APIError as e:
+            return api.refusal_response(e)
         return search_results(table, "/manufacturing/production?" + urlencode(request.query_params))
 
     def _searched_runs(orders, status, query):

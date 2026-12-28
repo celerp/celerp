@@ -3437,9 +3437,10 @@ def spinner() -> FT:
 
 def load_error(message: str, lang: str = "en", *, href: str | None = None,
                hx_get: str | None = None, target: str | None = None) -> FT:
-    """Recoverable read failure with its retry. Empty-state copy is reserved for successful reads."""
-    if href:
-        retry: FT = A(t("btn.retry", lang), href=safe_url(href), cls="btn btn--secondary btn--sm")
+    """Recoverable read failure with its retry, which opens the page again unless told otherwise.
+    Empty-state copy is reserved for successful reads."""
+    if not hx_get:
+        retry: FT = A(t("btn.retry", lang), href=safe_url(href) if href else "", cls="btn btn--secondary btn--sm")
     else:
         retry = Button(
             t("btn.retry", lang), type="button", cls="btn btn--secondary btn--sm",

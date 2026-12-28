@@ -22,7 +22,7 @@ from ui.components.report_kit import date_params
 from ui.api_client import APIError
 from ui.components.attrs import hx_vals
 from ui.components.pack_fields import add_pack_field_routes, pack_fields_card, pack_fields_state
-from ui.components.shell import base_shell, info_tip, page_header, page_title, toast_header
+from ui.components.shell import base_shell, info_tip, load_error, page_header, page_title, toast_header
 from ui.components.list_page import filter_field, filter_panel, list_page_header
 from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, name_first_button, name_first_form, name_first_slot, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
@@ -1119,7 +1119,9 @@ def setup_routes(app):
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
-            resp = {"items": [], "total": 0}
+            label = f"nav.{contact_type}s"
+            return await base_shell(page_header(t(label)), load_error(api.error_message(e)),
+                                    title=page_title(label), nav_active=f"{contact_type}s", request=request)
         try:
             company = await api.get_company(token)
         except APIError:
@@ -1229,9 +1231,7 @@ def setup_routes(app):
         try:
             resp = await api.list_contacts(token, params)
         except APIError as e:
-            if e.status == 401:
-                raise
-            resp = {"items": [], "total": 0}
+            return api.refusal_response(e)
         try:
             company = await api.get_company(token)
         except APIError:
