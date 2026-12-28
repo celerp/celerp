@@ -93,11 +93,13 @@ async def test_removing_a_tag_keeps_the_others(client):
     assert (await client.get(f"/crm/contacts/{cid}", headers=h)).json()["tags"] == ["export"]
 
 
-async def test_company_own_contact_is_marked_and_opens_company_details(client):
+async def test_company_own_contact_is_left_out_of_the_lists_and_opens_company_details(client):
     h = {"Authorization": f"Bearer {await register_admin(client)}"}
     sid = await _self_contact_id(client, h)
-    listing = (await ui_request(h, "GET", "/contacts/customers")).text
-    assert "Your company" in listing and f'href="/contacts/{sid}"' in listing
+    cid = await _customer(client, h, contact_type="both")
+    for route in ("/contacts/customers", "/contacts/vendors"):
+        listing = (await ui_request(h, "GET", route)).text
+        assert f'hx-get="/contacts/{cid}/field/' in listing and sid not in listing
     r = await ui_request(h, "GET", f"/contacts/{sid}", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "/finance/company-details"
     details = (await ui_request(h, "GET", "/finance/company-details")).text
@@ -170,17 +172,4 @@ async def test_company_contact_is_displayed_without_edit_actions_for_an_operator
     editable = (await ui_request(operator, "GET", f"/contacts/{cid}")).text
     assert f'hx-get="/contacts/{cid}/field/email/edit"' in editable
 
-async def test_company_contact_list_row_is_view_only(client):
-    h = {"Authorization": f"Bearer {await register_admin(client)}"}
-    sid = await _self_contact_id(client, h)
-    cid = await _customer(client, h)
-    marker = f'id="row-{sid.replace(":", "-")}"'
-    for route in ("/contacts/customers", "/contacts/vendors"):
-        listing = (await ui_request(h, "GET", route)).text
-        assert marker in listing
-        row = listing.split(marker, 1)[1].split("</tr>", 1)[0]
-        assert "disabled" in row
-        assert f'hx-get="/contacts/{sid}/field/' not in row
-    listing = (await ui_request(h, "GET", "/contacts/customers")).text
-    other = listing.split(f'id="row-{cid.replace(":", "-")}"', 1)[1].split("</tr>", 1)[0]
-    assert f'hx-get="/contacts/{cid}/field/' in other
+

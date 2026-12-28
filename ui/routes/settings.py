@@ -1900,7 +1900,7 @@ def setup_routes(app):
             await api.create_location(token, {"name": name, "type": "warehouse", "address": None})
         except APIError as e:
             api.raise_if_signed_out(e)
-            return _refusal(e)
+            return P(api.error_message(e), cls="cell-error")
         return _R("", status_code=204, headers={"HX-Redirect": "/settings/inventory?tab=locations"})
 
     @app.get("/settings/locations/{location_id}/{field}/edit")
