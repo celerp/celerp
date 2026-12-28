@@ -1070,3 +1070,12 @@ async def test_a_file_of_forty_thousand_items_fits_every_whole_file_query(sessio
     rows = [{"sku": f"S{n}", "barcode": f"B{n}", "name": "Part", "sell_by": "piece"} for n in range(40_000)]
     plan = await svc.build_import_plan(session, company_id, "owner", {"currency": "USD"}, rows, upsert=True)
     assert len(plan.rows) == 40_000
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_needs_a_change_is_not_counted_as_ready_too(session):
+    company_id, _user_id, _ = await _seed(session, locations=[{"name": "Main"}])
+    rows = [{"name": "Good", "sell_by": "piece", "quantity": "1", "cost_price": "2"},
+            {"name": "Bad cost", "sell_by": "piece", "quantity": "1", "cost_price": "abc"}]
+    plan = await svc.build_import_plan(session, company_id, "admin", {}, rows, upsert=False)
+    assert plan.counts == {"create": 1, "update": 0, "excluded": 0, "blocked": 1}

@@ -3842,12 +3842,14 @@ class ImportPlan:
 
     @property
     def counts(self) -> dict:
-        """Rows the import creates, updates, leaves out by decision, and is blocked on."""
+        """Rows the import creates, updates, leaves out by decision, and is blocked on. Each row is one of them."""
+        blocked = {e["row"] for e in self.errors if e["row"]}
+        ready = [r["event_type"] for r, n in zip(self.records, self.record_rows) if n not in blocked]
         return {
-            "create": sum(1 for r in self.records if r["event_type"] == "item.created"),
-            "update": sum(1 for r in self.records if r["event_type"] == "item.patched"),
+            "create": ready.count("item.created"),
+            "update": ready.count("item.patched"),
             "excluded": len(self.decisions["exclude"]),
-            "blocked": len({e["row"] for e in self.errors if e["row"]}),
+            "blocked": len(blocked),
         }
 
 
