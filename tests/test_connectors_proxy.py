@@ -674,8 +674,25 @@ async def test_mark_reconciled_route_sends_the_reviewed_signature(reconcile_ui):
                               data={"signature": "sig-7"})
     assert r.status_code == 200
     setter.assert_awaited_once_with(cookies["celerp_token"], "woocommerce", "7", "sig-7")
-    assert 'id="connector-attention-woocommerce-7"' in r.text
+    assert 'hx-target="closest li"' in r.text
     assert 'hx-delete="/settings/connectors/woocommerce/attention/7/reconciled"' in r.text
+
+
+@pytest.mark.asyncio
+async def test_a_refused_mark_answers_with_the_order_not_the_product_of_the_same_number(reconcile_ui):
+    from ui.api_client import APIError
+    from ui.routes import settings_connectors as routes
+
+    client, cookies, setter = reconcile_ui
+    setter.side_effect = APIError(409, "The order changed")
+    product = {"id": "7", "label": "Clay pot", "kind": "no_sku", "reason": "No SKU"}
+    order = {"id": "7", "label": "Order 7", "reason": "has a refund", "signature": "sig-7"}
+    with patch.object(routes, "_attention", AsyncMock(return_value=[product, order])):
+        async with client:
+            client.cookies.update(cookies)
+            r = await client.post("/settings/connectors/woocommerce/attention/7/reconciled",
+                                  data={"signature": "old"})
+    assert "Order 7" in r.text and "The order changed" in r.text and "Clay pot" not in r.text
 
 
 @pytest.mark.asyncio

@@ -172,3 +172,52 @@ async def test_reading_a_listed_variant_again_leaves_the_others_of_its_product_a
     assert result.ok and after == [e for e in before if e["kind"] == "conflict"], (result.errors, after)
     assert (await item_state(store.session, store.cid, entity_id))["sale_price"] == 6.0
     assert await items.resolve_external_product(store.session, store.cid, "shopify", "1", "11") is None
+
+
+@BOTH
+async def test_a_product_without_a_sku_leaves_the_list_once_the_store_deleted_it(store, product, none, some):
+    store.products = store.changed = [product(1, sku=""), product(2)]
+    _, listed = await store.sync()
+    assert [e["kind"] for e in listed] == ["no_sku"]
+
+    store.changed = []
+    _, listed = await store.sync()
+    assert [e["kind"] for e in listed] == ["no_sku"]
+
+    store.products = [product(2)]
+    result, listed = await store.sync()
+    assert result.ok and listed == [], (result.errors, listed)
+
+
+@SHOPIFY
+async def test_each_product_and_variant_without_an_id_is_listed(store):
+    rings = [_shopify_product(n) | {"legacyResourceId": None, "id": None, "title": "Ring"} for n in (1, 2)]
+    pair = _gql_product({"id": 3, "title": "Pair", "updated_at": "2026-05-01T00:00:00Z", "variants": [
+        {"id": 30 + n, "title": "One", "sku": f"P-{n}", "price": "5.00", "inventory_management": None} for n in (1, 2)]})
+    for variant in pair["variants"]["nodes"]:
+        variant["legacyResourceId"] = variant["id"] = None
+    store.products = [*rings, pair, _shopify_product(4)]
+    result, listed = await store.sync()
+    assert result.ok and result.created == 1
+    assert sorted(e["label"] for e in listed) == [
+        "Product Pair variant P-1", "Product Pair variant P-2", "Product Ring", "Product Ring"]
+    assert len({e["id"] for e in listed}) == 4
+
+    # Corrected in the store: read again, each comes in and none stays listed.
+    store.products = [_shopify_product(n) for n in (1, 2, 3, 4)]
+    result, listed = await store.sync()
+    assert result.ok and listed == [], (result.errors, listed)
+
+
+def test_a_button_on_a_listed_record_redraws_the_row_it_is_on():
+    """A product and an order, or an item and an invoice, can carry the same number."""
+    from fasthtml.common import to_xml
+    from ui.routes.settings_connectors import _attention_item
+
+    conflict = {"id": "7:5", "label": "Ring", "kind": "conflict", "fields": {"name": {"celerp": "a", "remote": "b"}}}
+    order = {"id": "7", "label": "Order 7", "reason": "x", "signature": "s"}
+    product = {"id": "7", "label": "Clay pot", "kind": "no_sku", "reason": "No SKU"}
+    for entry, buttons in ((conflict, 2), (order, 1), (product, 0)):
+        html = to_xml(_attention_item("woocommerce", entry, "en"))
+        assert html.count('hx-target="closest li"') == html.count("<button") == buttons
+        assert ' id="' not in html

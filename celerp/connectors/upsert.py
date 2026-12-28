@@ -37,6 +37,9 @@ VALUES_KEPT = "values_kept"
 # is not sent to the store while the order waits, because the store took its goods and Celerp's
 # figure does not count them yet (hold_order_stock).
 STOCK_HELD = "stock_held"
+# The kinds of entry a listed record that did not come in can have: each run reads it again, so
+# it leaves the list once it is corrected or deleted on the platform.
+_NOT_IN = (UNWRITTEN, "no_sku", "unsupported", "unreviewed")
 _NO_ID = "unread:"  # the id of such an entry for a record that states no id of its own
 _RETRY_CHUNK = 50
 
@@ -61,9 +64,17 @@ class UnreadRecord:
 
 
 def hold_unread(pending: dict, unread: list[UnreadRecord]) -> None:
-    """List the records that could not be read."""
+    """List the records that could not be read, each on its own: those that state no id of their
+    own can share what they are known by, or the product they are part of."""
+    listed: dict[str, UnreadRecord] = {}
     for record in unread:
-        pending[record.entry["id"]] = record.entry
+        key = shared = record.entry["id"]
+        number = 1
+        while key in listed and (record.key is None or listed[key].label != record.label):
+            number += 1
+            key = f"{shared}:#{number}"
+        listed[key] = record
+        pending[key] = {**record.entry, "id": key}
 
 
 def hold_unwritten(exc: Exception, connector, *, key: str, label: str, pending: dict, errors: list[str],
@@ -137,7 +148,7 @@ def to_retry(attention: list[dict] | None, since) -> tuple[list[dict], Any]:
     """The entries of the listed records that did not come in, to be read again by id
     (with_retries), and when this run reads from: the start, which reads them all, when one
     of them has no id to be read by."""
-    held = [entry for entry in attention or [] if entry.get("kind") == UNWRITTEN]
+    held = [entry for entry in attention or [] if entry.get("kind") in _NOT_IN]
     if since is None or any(str(entry["id"]).startswith(_NO_ID) for entry in held):
         return [], None
     return held, since
@@ -145,7 +156,7 @@ def to_retry(attention: list[dict] | None, since) -> tuple[list[dict], Any]:
 
 def listed_products(attention: list[dict] | None) -> list[dict]:
     """The listed products that wait to come in and can be read again by id."""
-    return [entry for entry in attention or [] if entry.get("kind") in (UNWRITTEN, "no_sku", "unreviewed")
+    return [entry for entry in attention or [] if entry.get("kind") in _NOT_IN
             and not str(entry["id"]).startswith(_NO_ID)]
 
 
@@ -339,7 +350,7 @@ def carried_attention(attention: list[dict] | None, pending: dict, processed: se
         key, kind = str(entry.get("id") or ""), entry.get("kind")
         if not key or kind == STOCK_UNKNOWN:
             return False
-        if kind == UNWRITTEN:
+        if kind in _NOT_IN:
             return key not in pending and not failed.isdisjoint((key, key.partition(":")[0]))
         return key not in processed or key in failed and key not in pending
 

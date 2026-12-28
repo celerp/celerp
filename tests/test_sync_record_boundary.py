@@ -430,7 +430,7 @@ async def test_a_service_failure_in_the_read_by_id_fails_the_run_and_keeps_the_l
     connector, ctx = _by_id_fails(monkeypatch, name, entity, _answered(status))
     result = await getattr(connector, entity)(ctx, since=SINCE, attention=_LISTED)
     assert not result.ok
-    assert (result.attention or _LISTED) == _LISTED  # None leaves the stored list as it is
+    assert result.attention is None or result.attention == _LISTED  # None leaves the stored list as it is
 
 
 async def test_a_refused_read_keeps_what_a_person_chose_for_a_woocommerce_order(monkeypatch):
@@ -880,6 +880,8 @@ async def test_an_accounting_item_left_out_is_named_with_what_to_do(monkeypatch,
     if platform == "quickbooks":
         assert "Bundle" in str(result.attention[0]["reason"])
         assert [r.label for r in await connector.preview_products(ctx) if isinstance(r, UnreadRecord)] == ["Item Gift set"]
+    answer([])  # deleted there, or no longer active
+    assert (await connector.sync_products(ctx, since=SINCE, attention=again.attention)).attention == []
 
 
 # -- An invoice whose figures its accounting system does not give --------------------------------
