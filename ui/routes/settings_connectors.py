@@ -691,6 +691,11 @@ def _cell(value) -> str:
     return "--" if value in (None, "") else str(value)
 
 
+# The reasons a record did not come in that themselves say what to do and what the next sync does.
+_SAYS_WHAT_TO_DO = frozenset({"connectors.record_unreadable", "connectors.attention_figure_missing",
+                              "connectors.attention_reread_refused"})
+
+
 def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | None = None) -> FT:
     """One record waiting on a person. A change only a person can reconcile
     (it carries a signature) offers Mark reconciled, and Undo once marked or while an earlier
@@ -761,9 +766,8 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
     if entry.get("kind") == STOCK_UNKNOWN:  # its quantity is set on the item
         label = A(label, href=safe_url(f"/inventory/{entry['entity_id']}"))
     reason = entry.get("reason", "")
-    # A record that could not be read says itself what to do.
     if entry.get("kind") == UNWRITTEN and not entry.get("reconciled") and not (
-            isinstance(reason, dict) and reason.get("message_key") == "connectors.record_unreadable"):
+            isinstance(reason, dict) and reason.get("message_key") in _SAYS_WHAT_TO_DO):
         action = Span(" ", t("connectors.attention_retried", lang, service=get_connector(platform).display_name), action)
     kept = Span()
     if entry.get(STOCK_HELD) and not entry.get("reconciled"):

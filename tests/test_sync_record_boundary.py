@@ -1053,3 +1053,22 @@ async def test_a_quickbooks_total_its_lines_do_not_settle_is_not_worked_out(invo
 async def test_a_xero_balance_left_out_is_what_its_payments_leave(invoices, stated, due):
     result, doc = await invoices("xero", {**_invoice("xero", due=None), **stated})
     assert (result.attention, doc["amount_outstanding"]) == ([], due)
+
+
+@pytest.mark.parametrize("key, params, told", [
+    ("connectors.record_unreadable", {}, False),
+    ("connectors.attention_figure_missing", {"figure": "total"}, False),
+    ("connectors.attention_reread_refused", {}, False),
+    ("connectors.attention_item_type", {"type": "Bundle"}, True),
+])
+def test_the_card_says_once_what_to_do_about_a_record_that_did_not_come_in(key, params, told):
+    from fasthtml.common import to_xml
+
+    from celerp.accounting_roles import catalog_refusal
+    from ui.i18n import t
+    from ui.routes.settings_connectors import _attention_item
+
+    entry = {"id": "900", "label": "Order 900", "kind": "unwritten",
+             "reason": catalog_refusal(key, service="WooCommerce", **params)}
+    html = to_xml(_attention_item("woocommerce", entry, "en"))
+    assert (t("connectors.attention_retried", "en", service="WooCommerce") in html) is told
