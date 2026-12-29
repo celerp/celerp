@@ -140,7 +140,7 @@ _NAMED_ELSEWHERE: dict[str, dict[str, str]] = {
     "core.web-access#3": {"access": _SETTINGS_MENU},
     "backup.cloud-backup#1": {"access": _SETTINGS_MENU},
     "backup.cloud-backup#3": {"recovery": "the installation owner's recovery page, where the step sends the reader to restore"},
-    "connectors.connect-store#1": {"access": _SETTINGS_MENU},
+    "connectors.connect-store#1": {"access": _SETTINGS_MENU, "shopify": "the Shopify card on the Website Sync tab, which the step names"},
     "connectors.connect-store#4": {
         "sync_now": "the QuickBooks or Xero page, where the picture shows a store's preview",
         "invoices": "the directions on the QuickBooks or Xero page"},
