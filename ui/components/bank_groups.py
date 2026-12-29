@@ -541,7 +541,8 @@ def reading_question(bank_id: str, job_id: str, question: dict, state: str) -> F
         hx_swap="outerHTML", onkeydown=call("celerpGoOnEscape", EVENT, bank_url(bank_id)), data_testid="reading-question")
 
 
-_AMOUNT_NOTES = {"amount_derived": "bank.preview_amount_derived", "amount_conflict": "bank.preview_amount_conflict"}
+_AMOUNT_NOTES = {"amount_derived": "bank.preview_amount_derived", "amount_conflict": "bank.preview_amount_conflict",
+                 "debit_negative": "bank.preview_debit_negative"}
 
 
 def _import_form_id(job_id: str) -> str:

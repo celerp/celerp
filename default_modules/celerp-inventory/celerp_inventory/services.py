@@ -5005,7 +5005,10 @@ async def write_import_batch(
         elif event_type == "item.created":
             if primary is not None:
                 if primary.event_type != "item.created" or primary.entity_id != entity_id:
-                    outcome.add(entity_id, "rejected", record_refused(entity_id, "key_reused"))
+                    # A company opened from a copy keeps its import keys and has other ids for new rows.
+                    repeated = _repeats_write(primary, event_type, primary.entity_id, data, status, user.id)
+                    outcome.add(entity_id, "rejected",
+                                record_refused(entity_id, "already_imported" if repeated else "key_reused"))
                     continue
                 if not body.upsert:
                     outcome.add(primary.entity_id, "skipped")

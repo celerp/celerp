@@ -592,6 +592,28 @@ def test_an_amount_the_debit_or_credit_column_contradicts_is_named():
     assert t("acct.recon_amounts_conflict", lines="1") in out["notices"]
 
 
+def _debit_only(*rows: str) -> list[dict]:
+    return parse_bank_csv("\n".join(("Date,Description,Debit,Credit,Balance", *rows)).encode())["lines"]
+
+
+@pytest.mark.parametrize("rows, closing, amounts", [
+    # Every debit is printed as a negative figure: they are money out.
+    (("2026-01-02,A,-10.00,,", "2026-01-03,B,-5.00,,", "2026-01-04,C,,20.00,"), "105.00",
+     [("-10.00", ["debit_negative"], True), ("-5.00", ["debit_negative"], True), ("20.00", [], True)]),
+    # Among positive debits a negative one takes a debit back.
+    (("2026-01-02,A,10.00,,", "2026-01-03,B,-5.00,,"), "95.00",
+     [("-10.00", [], True), ("5.00", ["debit_negative"], True)]),
+    # The running balances prove the other direction.
+    (("2026-01-02,A,10.00,,90.00", "2026-01-03,B,-5.00,,85.00"), "85.00",
+     [("-10.00", [], True), ("-5.00", ["amount_derived", "debit_negative"], True)]),
+])
+def test_a_negative_debit_with_no_amount_beside_it_is_named(rows, closing, amounts):
+    out = _review({**_HEADER, "closing_balance": closing}, _debit_only(*rows))
+    assert out["blocking"] == [] and _amounts(out) == amounts
+    lines = ", ".join(str(i + 1) for i, (_, flags, _) in enumerate(amounts) if "debit_negative" in flags)
+    assert t("acct.recon_debits_negative", lines=lines) in out["notices"]
+
+
 @pytest.mark.parametrize("balance, amount, flags", [
     ("88.00", "-12.00", ["amount_conflict"]),  # the balances agree with the amount column
     ("90.00", "-10.00", ["amount_conflict", "amount_derived"]),  # and here with the debit column

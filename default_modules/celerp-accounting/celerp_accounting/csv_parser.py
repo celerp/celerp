@@ -78,8 +78,9 @@ def _parse_decimal(raw: str) -> Decimal | None:
     return money_number(cleaned)
 
 
-def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int) -> dict[str, Any]:
-    """Convert a CSV row dict → normalised line dict using column_map."""
+def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int, *, debits_negative: bool) -> dict[str, Any]:
+    """Convert a CSV row dict → normalised line dict using column_map. ``debits_negative``: the
+    file prints no debit as a positive figure, so its negative ones are money out."""
     def get(field: str) -> str:
         return row.get(col_map.get(field, ""), "").strip()
 
@@ -98,6 +99,10 @@ def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int) -> dict
         amount = net
         if amount is None:
             flags = ["no_amount", *(["amount_unread"] if unread or get("amount") else [])]
+        elif debit and debit < 0:
+            flags = ["debit_negative"]
+            if debits_negative:
+                amount = (credit or Decimal("0")) + debit
     # A debit printed as a negative figure says the same as the amount beside it.
     elif net is not None and amount != net and not (amount < 0 and amount == debit and not credit):
         flags = ["amount_conflict"]
@@ -194,7 +199,9 @@ def parse_bank_csv(content: bytes, column_map: dict[str, str] | None = None, *, 
         return {"needs_mapping": True, "headers": headers, "lines": [], "notes": notes}
     # Columns the reader had to name are only of interest where the columns are chosen.
     notes = [n for n in notes if n["message_key"] != "import.note_headings"]
-    lines = [_row_to_line(r, column_map, i) for i, r in enumerate(rows)]
+    debits = [_parse_decimal(r.get(column_map.get("debit", ""), "")) for r in rows]
+    debits_negative = not any(d and d > 0 for d in debits)
+    lines = [_row_to_line(r, column_map, i, debits_negative=debits_negative) for i, r in enumerate(rows)]
     return {"needs_mapping": False, "headers": headers, "lines": lines, "notes": notes}
 
 

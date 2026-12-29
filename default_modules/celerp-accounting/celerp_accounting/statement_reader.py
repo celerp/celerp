@@ -311,8 +311,8 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
     # running balance, every line in them, those already imported too (the balances count them).
     # Only then is each line's identity read, from its amount in the bank's convention, and the
     # duplicates left out of the import.
-    unread, unsure = ({i for i, raw in enumerate(lines) if flag in (raw.get("flags") or [])}
-                      for flag in ("amount_unread", "amount_conflict"))
+    unread, unsure = ({i for i, raw in enumerate(lines) if named & set(raw.get("flags") or [])}
+                      for named in ({"amount_unread"}, {"amount_conflict", "debit_negative"}))
     found = _reading(given, closing, amounts, balances, unread)
     if unsure and found[4] is False:
         # An amount the file contradicts gives way to the one the balances prove.
@@ -363,7 +363,8 @@ def review_statement(header: dict, lines: list[dict], *, bank_currency: str,
     for i, amount in worked.items():
         out[i]["amount"] = amount or None
     for flag, notice in (("amount_derived", "acct.recon_amounts_derived"), ("no_amount", "acct.recon_lines_left_out"),
-                         ("amount_conflict", "acct.recon_amounts_conflict")):
+                         ("amount_conflict", "acct.recon_amounts_conflict"),
+                         ("debit_negative", "acct.recon_debits_negative")):
         named = [i + 1 for i, line in enumerate(out) if flag in line["flags"] and (flag != "no_amount" or i in worked)]
         if named:
             notices.append(t(notice, lines=_some(named)))

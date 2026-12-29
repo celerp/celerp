@@ -55,7 +55,7 @@ async def test_a_connector_connected_while_the_reset_waits_makes_it_refuse(
         await connecting.close()
 
     assert r.status_code == 409, r.text
-    assert refusal_text(r.json()["detail"]) == "Disconnect shopify before resetting this company. Nothing was deleted."
+    assert refusal_text(r.json()["detail"]) == "Disconnect Shopify in Remote Access before resetting or replacing this company. Nothing was deleted."
     # The connect itself wrote its config and its pending first-sync record; the reset
     # changed nothing.
     connect_rows = {"connector_configs", "connector_first_syncs"}

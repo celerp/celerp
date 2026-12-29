@@ -572,6 +572,9 @@ def _replace_section(mode: WizardMode, preview: dict, replace: dict) -> list:
     if changed := _count(replace.get("changed_after_copy")):
         key = "company_backup.replace_changed_after_one" if changed == 1 else "company_backup.replace_changed_after"
         lines.append(P(t(key, company=company, count=changed), cls="flash flash--warning"))
+    if connected := ", ".join(replace.get("connected") or []):
+        lines.append(P(t("company_backup.replace_connected", company=company, connectors=connected),
+                       cls="flash flash--warning"))
     if replace.get("can_replace"):
         lines.append(Form(
             Input(type="hidden", name="plan_fingerprint", value=str(preview.get("plan_fingerprint") or "")),

@@ -2378,12 +2378,13 @@ async def replace_offer(session: AsyncSession, backup: BackupFile, plan: Restore
     side by side, for the preview: None when the copy opens as a company of its own
     only. ``older`` (what of the company would be lost because the copy is older) and
     ``changed_after_copy`` (records changed here since the copy was made) are what the
-    owner is warned of."""
+    owner is warned of; ``connected`` names the services to disconnect first."""
     if plan.replace_id is None:
         return None
     company = await session.get(Company, uuid.UUID(plan.replace_id))
     if company is None:
         return None
+    from celerp.services.company_reset import connected_services
     from celerp.services.permissions import read_authority, role_has_permission
     role, settings = await read_authority(session, company.id, uuid.UUID(str(user_id)))
     incoming = await asyncio.to_thread(_copy_facts, backup)
@@ -2394,7 +2395,8 @@ async def replace_offer(session: AsyncSession, backup: BackupFile, plan: Restore
         older = {**newer, "since": incoming["last_changed"]}
     return {"company_id": str(company.id), "company_name": company.name,
             "can_replace": role_has_permission(settings, role, LIFECYCLE),
-            "current": current, "incoming": incoming, "older": older, "changed_after_copy": after}
+            "current": current, "incoming": incoming, "older": older, "changed_after_copy": after,
+            "connected": await connected_services(session, company.id)}
 
 
 async def _check_replacing(session: AsyncSession, replacing: _Replacing, user_id) -> tuple[Company, str]:
