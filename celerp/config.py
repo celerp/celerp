@@ -5,6 +5,7 @@ import json
 import os
 import platform
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 from pydantic import Field
@@ -13,6 +14,70 @@ from pydantic_settings import BaseSettings
 
 _DEFAULT_JWT_SECRET = "dev-secret"
 _CONFIG_ENV_VAR = "CELERP_CONFIG"
+
+
+def config_path() -> Path:
+    override = os.environ.get(_CONFIG_ENV_VAR)
+    if override:
+        return Path(override)
+    if platform.system() == "Windows":
+        base = Path(os.environ.get("APPDATA", Path.home()))
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+    return base / "celerp" / "config.toml"
+
+
+def read_config() -> dict:
+    """Read config.toml. Returns {} if missing."""
+    try:
+        import tomllib  # Python 3.11+
+    except ImportError:
+        import tomli as tomllib  # type: ignore[no-redef]
+
+    path = config_path()
+    if not path.exists():
+        return {}
+    with open(path, "rb") as f:
+        return tomllib.load(f)
+
+
+def own_data_dir() -> Path:
+    """The data folder of an installation that names no other: beside config.toml, so it is the
+    same one whatever folder Celerp is started from."""
+    return (config_path().parent / "data").absolute()
+
+
+def configured_data_dir() -> Path | None:
+    """The data folder config.toml names ([data_folder] path), None when it names none."""
+    try:
+        named = (read_config().get("data_folder") or {}).get("path")
+    except Exception:
+        named = None
+    return (config_path().parent / named).absolute() if named else None
+
+
+def stored_files(folder: Path) -> Iterator[Path]:
+    """The files Celerp stored in *folder*, relative to it. Nothing for a folder that is not a
+    data folder of Celerp (every start makes static/attachments), and without what a start
+    writes by itself: lock files and the cached module catalog."""
+    if not os.path.isdir(folder / "static" / "attachments"):
+        return
+    for root, _dirs, names in os.walk(folder):
+        for name in names:
+            if not name.endswith(".lock") and name != "marketplace-catalog-v2.json":
+                yield (Path(root) / name).relative_to(folder)
+
+
+def _find_data_dir() -> Path:
+    """The data folder when the environment names none: the one in config.toml, else ./data when
+    an earlier version stored files there, else the installation's own. ./data also replaces a
+    configured folder that went away with the folder around it, as one that was moved does."""
+    configured = configured_data_dir()
+    if configured and configured.parent.is_dir():
+        return configured
+    if any(stored_files(Path("data"))):
+        return Path("data").absolute()
+    return configured or own_data_dir()
 
 
 class Settings(BaseSettings):
@@ -108,9 +173,9 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("EXTERNAL_DB", "external_db"),
     )
     # Data directory for runtime artifacts (uploads, caches).
-    # Accepts CELERP_DATA_DIR (Electron) or DATA_DIR (legacy). Defaults to ./data.
+    # Accepts CELERP_DATA_DIR (Electron) or DATA_DIR (legacy). See _find_data_dir for the default.
     data_dir: Path = Field(
-        default=Path("data"),
+        default_factory=_find_data_dir,
         validation_alias=AliasChoices("CELERP_DATA_DIR", "DATA_DIR", "data_dir"),
     )
     # Directory containing pg_dump / pg_restore binaries.
@@ -446,31 +511,6 @@ def assert_secure_jwt() -> None:
 # Config file helpers — shared by CLI and API layer
 # ---------------------------------------------------------------------------
 
-def config_path() -> Path:
-    override = os.environ.get(_CONFIG_ENV_VAR)
-    if override:
-        return Path(override)
-    if platform.system() == "Windows":
-        base = Path(os.environ.get("APPDATA", Path.home()))
-    else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
-    return base / "celerp" / "config.toml"
-
-
-def read_config() -> dict:
-    """Read config.toml. Returns {} if missing."""
-    try:
-        import tomllib  # Python 3.11+
-    except ImportError:
-        import tomli as tomllib  # type: ignore[no-redef]
-
-    path = config_path()
-    if not path.exists():
-        return {}
-    with open(path, "rb") as f:
-        return tomllib.load(f)
-
-
 def effective_idle_logout_minutes() -> int:
     """Idle-logout minutes for the current deployment, or 0 when it must be off.
 
@@ -628,6 +668,9 @@ def _write_config_unlocked(cfg: dict) -> None:
             f's3_secret_key = {_str(sbak.get("s3_secret_key", ""))}',
             "",
         ]
+
+    if "data_folder" in cfg:
+        lines += ["[data_folder]", f'path = {_str(cfg["data_folder"].get("path", ""))}', ""]
 
     if "backup" in cfg:
         bak = cfg["backup"]

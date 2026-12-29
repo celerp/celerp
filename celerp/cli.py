@@ -1123,6 +1123,9 @@ def init(db_url, api_port, ui_port, cloud_token, force, assume_yes, no_start, wa
     if no_start:
         cfg["server"]["headless"] = True
     setup_code = _mint_setup_code(cfg, config_path)
+    from celerp.config import settings as _settings
+    if "data_dir" not in _settings.model_fields_set:
+        cfg["data_folder"] = {"path": str(_settings.data_dir)}
     _write_config(cfg)
 
     api_port_val = cfg["server"]["api_port"]
@@ -1135,7 +1138,6 @@ def init(db_url, api_port, ui_port, cloud_token, force, assume_yes, no_start, wa
   Modules: none - choose an industry preset in the setup wizard
 """)
 
-    from celerp.config import settings as _settings
     from celerp.gateway.state import build_handoff_url as _handoff
     if _settings.star_cta_enabled:
         click.echo(
@@ -1284,6 +1286,30 @@ def _exit_if_rollback_failed(result: dict | None) -> None:
         sys.exit(1)
 
 
+def _settle_data_dir() -> None:
+    """Say which data folder is in use, and keep one an earlier version made in the folder
+    Celerp is started from for every later start. Files left in another folder are named."""
+    from celerp import config
+
+    used = config.settings.data_dir
+    click.echo(f"Data folder: {used}")
+    if "data_dir" in config.settings.model_fields_set:
+        return  # named by the environment
+    own, configured, here = config.own_data_dir(), config.configured_data_dir(), Path("data").absolute()
+    if used not in (own, configured):
+        try:
+            config._update_config(lambda cfg: cfg.update(data_folder={"path": str(used)}))
+        except OSError:
+            pass  # a start from this folder finds it again
+    elif not configured:
+        click.echo("  If attachments or added modules are missing, start Celerp once from the folder "
+                   "you started it from before. It will then keep using the files there.")
+    for other in {own, here} - {used}:
+        if any(not (used / name).exists() for name in config.stored_files(other)):
+            click.echo(f"  Files in {other} are not in use. To use them, stop Celerp and copy them into "
+                       "the data folder without replacing any.")
+
+
 def _start(cfg: dict) -> None:
     """Launch API and UI servers and block until one exits or Ctrl+C.
 
@@ -1315,6 +1341,7 @@ def _start(cfg: dict) -> None:
     signal.signal(signal.SIGTERM, _stop)
     release_lock = _hold_update_lock("start")
     try:
+        _settle_data_dir()
         ensure_database(cfg, own=True)
         _supervise(cfg, release_lock)
     finally:
