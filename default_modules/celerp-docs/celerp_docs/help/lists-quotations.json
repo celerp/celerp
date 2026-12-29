@@ -20,7 +20,7 @@
   ],
   "permission": "view_documents",
   "order": 3,
-  "checked": "6504a28357fb12a79774c8eaee6a31a82f00d936f493ca9dd1aaba93c2e4c5c6",
+  "checked": "7daf72374956644a2e74561236aa12cd7152519f74492c35d0a8ce136638998b",
   "steps": [
     {
       "text": "Open {lists} from the sidebar, then click {new} to start a draft.",
