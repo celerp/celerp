@@ -785,7 +785,7 @@ _QUANTITIES_JS = """
   if(window.__celerpQuantities)return;window.__celerpQuantities=true;
   document.addEventListener('htmx:configRequest',function(e){
     var f=e.detail.elt.closest('form[data-quantities]');if(!f)return;var q={};
-    f.querySelectorAll('.amend-qty').forEach(function(box){q[box.dataset.line]=box.value;});
+    f.querySelectorAll('.amend-qty').forEach(function(box){if(box.value)q[box.dataset.line]=box.value;});
     e.detail.parameters.quantities=JSON.stringify(q);});
 })();
 """
@@ -1188,13 +1188,13 @@ def _quantity_text(value) -> str:
 
 
 def _quantities_section(entity_id: str, sub: dict, today, doc_refs: dict[str, str]) -> FT | str:
-    """Each line's quantity in force today, a box for its new quantity and the date the change
-    takes effect (today unless chosen), and the changes made so far, newest first, each with the
+    """Each line's quantity in force today, an empty box for its new quantity and the date the
+    change takes effect (today unless chosen), and the changes made so far, newest first, each with the
     documents that settled the days already billed, each by its number (``doc_refs``, the
-    periods answer's ``amendment_refs``). The boxes post as the one ``quantities``
-    field (a JSON object of line id to quantity), so a long agreement stays under the form's
-    field limit. A change is undone by changing the quantity
-    back from the same date."""
+    periods answer's ``amendment_refs``). The boxes that hold a quantity post as the one
+    ``quantities`` field (a JSON object of line id to quantity), so a long agreement stays under
+    the form's field limit and a line left empty keeps the changes planned for it. A change is
+    undone by typing the old quantity from the same date, or from a later one to end it then."""
     lines = [li for li in lines_on(sub, today) if li.get("line_id")]
     if not lines:
         return ""
@@ -1203,7 +1203,7 @@ def _quantities_section(entity_id: str, sub: dict, today, doc_refs: dict[str, st
     def _line_row(li: dict) -> FT:
         qty = _quantity_text(li.get("quantity"))
         return Tr(Td(li.get("description") or EMPTY), Td(qty, cls="cell--number"),
-                  Td(Input(type="number", value=qty, min="0", step="any", data_line=li["line_id"],
+                  Td(Input(type="number", placeholder=EMPTY, min="0", step="any", data_line=li["line_id"],
                            cls="form-input form-input--sm form-input--width-sm amend-qty"), cls="cell--number"))
 
     def _change_row(a: dict) -> FT:
@@ -2079,6 +2079,8 @@ def setup_routes(app) -> None:
             quantities = {"": math.nan}
         if not all(math.isfinite(q) for q in quantities.values()):
             return _action_error(t("subscriptions.err_amend_quantity"))
+        if not quantities:
+            return _action_error(t("subscriptions.err_amend_none"))
         body = {"effective": str(form.get("effective", "")).strip(), "quantities": quantities,
                 "request_key": str(form.get(FIELD, "")).strip()}
         try:
