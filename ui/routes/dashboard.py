@@ -1104,10 +1104,9 @@ def _tax_upgrade_banner(settings: dict, role: str) -> FT | str:
         return ""
     return Div(Span(icon("info"), cls="info-banner-icon"),
                Span(t("dashboard.tax_upgrade"), *items),
-               Button("×", type="button", cls="getting-started-dismiss info-banner-close",
-                      title=t("settings.dismiss"), aria_label=t("settings.dismiss"),
+               Button(icon("x"), type="button", cls="hint-close",
                       hx_post="/settings/taxes/upgrade-notice/dismiss",
-                      hx_target="#tax-upgrade-banner", hx_swap="outerHTML"),
+                      hx_target="#tax-upgrade-banner", hx_swap="outerHTML", **tip_attrs(t("settings.dismiss"), label=True)),
                cls="info-banner", id="tax-upgrade-banner")
 
 

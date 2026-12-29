@@ -9012,14 +9012,16 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         if _can_finalize and not suppress_doc_actions and doc.get("issued_in"):
             # Issued already, in an accounting system or before it was imported: never issued
             # anew, so the two actions say where it stands with the tax authority.
-            action_btns_left.extend([
+            # One group, so the header keeps both beside the primary's place, never in More.
+            action_btns_left.append(Div(
                 Form(Input(type="text", name="authority_reference", maxlength="200",
                            placeholder=t("documents.authority_reference"), cls="form-input"),
                      Button(t("documents.record_reported"), type="submit", cls="btn btn--primary"),
-                     **_on_lines(f"/docs/{entity_id}/action/finalize?provenance=reported", form=True)),
+                     **_on_lines(f"/docs/{entity_id}/action/finalize?provenance=reported", form=True),
+                     cls="inline-form-row"),
                 Button(t("documents.report_issued"),
                        **_on_lines(f"/docs/{entity_id}/action/finalize?provenance=report"), cls="btn"),
-            ])
+                cls="inline-form-row"))
         elif _can_finalize and not suppress_doc_actions:
             action_btns_left.append(
                 Button(finalize_label,
@@ -12561,7 +12563,8 @@ async function celerpCsvImport(input, entityId) {
     _can_discount = is_draft and doc_type in _HEADER_DISCOUNT_DOC_TYPES and not pol["no_money"]
 
     total_panel = Div(
-        _prices_include_tax_row(doc, can_edit_lines) if not pol["no_money"] else "",
+        # A list is no document: the choices that save to a document's routes show as text on one.
+        _prices_include_tax_row(doc, can_edit_lines and not is_list) if not pol["no_money"] else "",
         Div(Span(t("doc.subtotal"), cls="total-label"),
             Span(fmt_money(gross_subtotal, currency), id="doc-gross-subtotal", cls="total-value"), cls="total-row") if line_discount > 0.005 else "",
         Div(Span(t("doc.discount"), cls="total-label"),
@@ -12573,7 +12576,7 @@ async function celerpCsvImport(input, entityId) {
         stored_tax_rows,
         *_memo_take_rows(doc, currency),
         Div(Span(t("doc.shipping"), cls="total-label"),
-            _shipping_tax_choice(doc, company_taxes, can_edit_lines),
+            _shipping_tax_choice(doc, company_taxes, can_edit_lines and not is_list),
             Span(fmt_money(shipping, currency), id="doc-shipping", cls="total-value"),
             cls="total-row") if shipping else "",
         Div(
@@ -12588,7 +12591,8 @@ async function celerpCsvImport(input, entityId) {
             ),
             Span(fmt_money(total_amount, currency), id="doc-total", cls="total-value total-value--final"),
             cls="total-row total-row--final"),
-        *_withheld_rows(doc, total_amount, currency),
+        # A void document owes nothing: no Amount payable, as no Paid or Balance due (GEN-101).
+        *([] if is_void else _withheld_rows(doc, total_amount, currency)),
         # An issued invoice or bill says what was paid and what is still due under its total (GEN-067).
         *([Div(Span(t("label.paid"), cls="total-label"),
                Span(fmt_money(doc.get("amount_paid") or 0, currency), cls="total-value"), cls="total-row"),
@@ -12780,6 +12784,7 @@ async function celerpCsvImport(input, entityId) {
                     if not is_list else ""))),
             cls="doc-meta-bar",
         ),
+        "" if is_list else
         pack_fields_card(f"/docs/{doc.get('id') or doc.get('entity_id')}", "document", settings or {},
                          doc.get("attributes"), doc.get("field_messages"),
                          read_only=is_void or not role_has_permission(settings or {}, role, "edit_documents")),

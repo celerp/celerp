@@ -16359,8 +16359,9 @@ class TestPriceLists:
         html = r.content.decode()
         assert f'hx-patch="/docs/{doc["entity_id"]}/field/shipping_taxes"' in html
         assert 'data-value="tc-vat"' in html and 'value="tc-vat"' in html
-        # The shipping's tax counts in the VAT row, so the rows add up to the stored tax.
-        assert "VAT (7%):" in html
+        # The shipping's tax counts in the VAT row, so the rows add up to the stored tax. The
+        # totals name a tax with its rate once, without brackets (GEN-067).
+        assert "VAT 7%:" in html
         for value, sent in (("tc-vat", [{"code_id": "tc-vat"}]), ("", [])):
             with patch("ui.api_client.patch_doc", new=AsyncMock(return_value={})) as mock_patch:
                 r = await ui_client.patch("/docs/doc:1/field/shipping_taxes", data={"value": value})
