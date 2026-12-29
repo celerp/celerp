@@ -2312,7 +2312,7 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
                             currency, "Xero", discount_rate=li.get("DiscountRate"), discount=li.get("DiscountAmount"))
         line_items.append(line)
         if invoice.get("LineAmountTypes") == "Inclusive" and (held := _amt(li.get("TaxAmount") or 0, currency)):
-            _net_of_tax(line, to_decimal(line["line_total"]) - to_decimal(held), currency)
+            _net_of_tax(line, document_line_amount(line, currency or "") - to_decimal(held), currency)
     total, due, subtotal, tax, paid, credited = (
         to_decimal(invoice.get(key), tolerant=True)
         for key in ("Total", "AmountDue", "SubTotal", "TotalTax", "AmountPaid", "AmountCredited"))
