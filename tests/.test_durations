@@ -32082,8 +32082,6 @@
     "tests/test_ci_l10n_packs.py::test_pack_token_check_catches_a_branch_push_build": 0.03055885201320052,
     "tests/test_company_backup.py::test_restore_of_a_copy_with_two_default_locations_keeps_the_oldest": 1.0597589000826702,
     "tests/test_l10n_golden.py::test_a_later_pack_version_is_compared_with_its_own_expectation": 0.003106241929344833,
-    "tests/test_l10n_golden.py::test_a_pinned_pack_version_is_compared_with_the_pin[2026.1]": 0.0026854599127545953,
-    "tests/test_l10n_golden.py::test_a_pinned_pack_version_is_compared_with_the_pin[2026.2]": 0.0026124119758605957,
     "tests/test_l10n_packs.py::test_a_failing_pack_notice_does_not_stop_company_creation": 0.07097125507425517,
     "tests/test_l10n_packs.py::test_a_pack_upgrade_never_changes_saved_taxes": 0.12250606017187238,
     "tests/test_l10n_packs_script.py::test_l10n_packs_check_refuses[default flag a number]": 0.01062009995803237,
@@ -45172,5 +45170,8 @@
     "tests/test_shopify_stock_switch.py::test_an_item_whose_unseen_content_would_go_out_is_listed_instead[description]": 2.0787567370571196,
     "tests/test_shopify_stock_switch.py::test_an_item_whose_unseen_content_would_go_out_is_listed_instead[image]": 2.0935164019465446,
     "tests/test_shopify_stock_switch.py::test_first_sync_items_send_their_later_stock": 1.324477334972471,
-    "tests/test_shopify_stock_switch.py::test_nothing_is_switched_on_or_listed_while_stock_does_not_go_out": 0.4241056938190013
+    "tests/test_shopify_stock_switch.py::test_nothing_is_switched_on_or_listed_while_stock_does_not_go_out": 0.4241056938190013,
+    "tests/test_l10n_golden.py::test_a_pinned_pack_version_is_compared_with_the_pin": 0.0026854599127545953,
+    "tests/test_l10n_golden.py::test_another_countrys_pinned_version_is_not_the_pin": 0.0026854599127545953,
+    "tests/test_l10n_golden.py::test_every_locked_pack_version_has_its_expectation": 0.030244367895647883
 }

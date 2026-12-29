@@ -969,3 +969,19 @@ def fastest_cpu_seconds(*runs, times: int = 3) -> list[float]:
             finally:
                 gc.enable()
     return took
+
+
+# The countries whose tax catalog has no default, and why. Every other country has exactly one.
+NO_DEFAULT_TAX = {
+    "AF": "no value added tax in force; the seller's own receipts are taxed, not the invoice line",
+    "IQ": "sales tax falls on listed goods and services only",
+    "LY": "no general sales tax or value added tax",
+    "SY": "a consumption levy on listed goods and services, at a rate for each",
+}
+
+
+def assert_default_tax(country: str, taxes: list[dict]) -> None:
+    """Assert the one default rule: the default is the country's standard code, and a country
+    named in NO_DEFAULT_TAX has none, so its new lines carry no tax until the user picks one."""
+    found = [tax["category"] for tax in taxes if tax.get("is_default")]
+    assert found == ([] if country in NO_DEFAULT_TAX else ["standard"]), (country, found)

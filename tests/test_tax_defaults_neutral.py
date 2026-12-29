@@ -12,7 +12,7 @@ import pytest
 
 from celerp.services.currencies import CURRENCIES
 from celerp.tax_regimes import DEFAULT_REGIME, get_regime, tax_countries
-from test_helpers import save_taxes
+from test_helpers import assert_default_tax, save_taxes
 from ui.i18n import t
 
 _GENERIC = DEFAULT_REGIME["taxes"]
@@ -157,7 +157,7 @@ async def test_every_tax_country_starts_with_exactly_its_catalog(client, country
     regime = get_regime(country)
     assert t(f"country.{country}") != f"country.{country}"
     assert regime["currency"] in CURRENCIES
-    assert len([x for x in regime["taxes"] if x.get("is_default")]) == 1
+    assert_default_tax(country, regime["taxes"])
     h = await _register(client, f"catalog-{country.lower()}@test.example")
     await _update_localization(client, h, country)
     assert _names((await _settings(client, h))["taxes"]) == _names(regime["taxes"])
