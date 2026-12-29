@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: LicenseRef-Proprietary
 """The unit and browser shards split their suites by the measured durations in
 tests/.test_durations. A shard's own `timeout N` is the only budget: a shard pays for
-collection on top of its measured share (up to 155 s for the unit job's tests across the 50
-shards of one run, 111 s at the median; under 20 s for the browser job's), and a slow runner
+collection on top of its measured share (up to 179 s for the unit job's tests across the 70
+shards of one run, on the same slow runner that took 1.58 times its share for the tests, 125 s
+at the median; under 20 s for the browser job's), and a slow runner
 stretches the run by up to 1.6 times (177 s against 110 s to the first 7% at one head), so the
 split keeps share * 1.6 + collection <= N, and the matrix runs every group the split makes. A shard that takes help
 pictures also fills the capture company once (about 210 s on a CI runner at one head), which the
@@ -37,7 +38,7 @@ pytestmark = pytest.mark.timeout(1200)
 
 SLOW_RUNNER = 1.6
 # By job: collecting takes as long as the tests the job is pointed at, whatever its group runs.
-COLLECTION_S = {"shard": 155, "browser": 80}
+COLLECTION_S = {"shard": 179, "browser": 80}
 CAPTURE_SEED_S = 210
 # A release of any of these can change the collected ids or the shard each id lands on.
 SHAPES_THE_SPLIT = ("pytest", "pytest-playwright", "pytest-split")

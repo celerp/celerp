@@ -134,6 +134,8 @@ async def test_opening_balances_posts_nothing_and_records_the_treatment(client, 
     assert r.status_code == 200, r.text
     st = await _state(session, auth, rec["entity_id"])
     assert st.get("import_treatment") == "opening_balances"
+    # The 2 received are marked as held in their lot, so a return can take them back off it.
+    assert [x.get("lot_quantity_added") for x in st.get("received_items") or []] == [2.0], st.get("received_items")
     assert await _doc_jes(session, auth, rec["entity_id"]) == {}
     assert await _lot(session, auth, lot) == (10.0, _OPENING)
     await _check(session, auth, [rec["entity_id"]], "imported")

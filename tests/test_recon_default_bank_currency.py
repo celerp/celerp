@@ -1,7 +1,7 @@
 # CLASS money-in-the-wrong-currency: the default bank follows the books' currency.
 """A new install: register creates the company with no currency, so the default bank is
-seeded at the fallback base. The setup wizard (or the default location's country) then
-sets the books' currency. The default bank follows it while nothing on it was posted in
+seeded at the fallback base. The setup wizard then sets the books' currency (a location's
+country never does). The default bank follows it while nothing on it was posted in
 another currency, so its reconciliation reads every posting and completes."""
 from __future__ import annotations
 
@@ -33,17 +33,6 @@ async def _wizard_new_install(client, currency="THB"):
 async def test_default_bank_follows_the_currency_the_wizard_sets(client, session, currency):
     h, default = await _wizard_new_install(client, currency)
     assert default["currency"] == currency, default
-
-
-async def test_default_bank_follows_the_currency_of_the_default_locations_country(client, session):
-    from celerp.tax_regimes import get_regime
-    currency = get_regime("AU")["currency"]
-    _, h = await admin(client)
-    r = await client.post("/companies/me/locations", headers=h, json={
-        "name": "Sydney", "type": "warehouse", "is_default": True, "address": {"country": "AU"}})
-    assert r.status_code == 200, r.text
-    assert (await client.get("/companies/me", headers=h)).json()["settings"]["currency"] == currency
-    assert (await _default_bank(client, h))["currency"] == currency
 
 
 @pytest.mark.parametrize("currency", ["THB", "JPY"])

@@ -15,8 +15,8 @@ payments) at any point of an attempt, an amendment) under a seeded random story,
 Cloud that charges, fails or cancels each attempt it was asked for. After every step, each open invoice whose collection may go on has an
 attempt in progress, or its charge is on the way from Cloud, or the company was told why nothing
 is asked: its charge was kept among the unmatched payments, a charge on it succeeded and left it
-owing, the attempts Cloud takes for it were used up, or it came to owe again after its collection
-ended. An invoice that comes to owe again outside a pass (a payment voided) is told by
+owing, the attempts Cloud takes for it were used up, Cloud refused the attempt asked for it, or it
+came to owe again after its collection ended. An invoice that comes to owe again outside a pass (a payment voided) is told by
 the next pass, so between passes its ended collection still counts; right after a pass it never
 does. No attempt is ever asked on an invoice a charge already succeeded on. And whenever an attempt is asked for, it and the invoice's other attempts Cloud may still
 charge, or charged and whose payment is on the way, never ask more than the invoice owes: the payer
@@ -40,6 +40,7 @@ import pytest
 from sqlalchemy import select
 
 from agreement_kit import tick
+from celerp.services.collection import STOP_REASONS
 from test_collection import _attempt_outcome, _pay, cloud  # noqa: F401  (cloud: fixture)
 from test_collection_settlement import _amend, _asked, _docs, _july
 
@@ -194,8 +195,8 @@ async def _left_alone(session, cid, eid, story: _Story | None, *, passed: bool) 
             continue
         if c.get("state") == "succeeded" and c.get("kept") and await _told(session, c["kept"]):
             continue
-        if c.get("state") == "stopped" and c.get("reason") in ("owes_again", "charged_once", "attempts_used") \
-                and await _told(session, doc["ref_id"]):
+        by_hand = c.get("reason") in ("owes_again", "charged_once", "attempts_used") or c.get("reason") not in STOP_REASONS
+        if c.get("state") == "stopped" and by_hand and await _told(session, doc["ref_id"]):
             continue
         if c.get("state") == "succeeded" and story and any(p[0] == doc_id for p in story.payments):
             continue
@@ -373,6 +374,14 @@ def _random_seed(i: int) -> int:
 @pytest.mark.parametrize("seed", FIXED_SEEDS)
 async def test_no_open_invoice_is_left_with_nothing_asked_and_nobody_told(seed, client, session, monkeypatch, cloud):
     await _run_story(seed, client, session, monkeypatch, cloud)
+
+
+async def test_an_attempt_cloud_refuses_for_asking_more_than_the_first_tells_the_company(
+        client, session, monkeypatch, cloud):
+    """A hand payment voided after the first attempt leaves the invoice owing more than that
+    attempt asked; Cloud refuses a later attempt for more (amount_above_first_attempt), so
+    collection stops on that refusal and the company is told to collect the rest by hand."""
+    await _run_story(1647064807, client, session, monkeypatch, cloud)
 
 
 @pytest.mark.parametrize("i", range(RANDOM_COUNT), ids=lambda i: f"random-{i}")

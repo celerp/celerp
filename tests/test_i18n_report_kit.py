@@ -61,7 +61,7 @@ def test_period_subtitle_translates_all_periods():
 
 
 def test_report_header_translates_tax_id_and_printed():
-    company = {"name": "Acme", "address": "", "tax_id": "TX-1"}
+    company = {"name": "Acme", "address": "", "settings": {"tax_ids": [{"scheme": "other", "number": "TX-1", "label": "", "valid_from": None}]}}
     out = to_xml(report_header(company, "Trial Balance"))
     assert "XX_TAXID TX-1" in out
     assert "XX_PRINTED" in out

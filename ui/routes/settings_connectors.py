@@ -11,6 +11,7 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 from urllib.parse import quote
 
 from fasthtml.common import *
@@ -37,6 +38,7 @@ from ui.components.encode import call, html_response, safe_url
 from ui.components.icons import icon
 from ui.components.funds import DefaultsView, connection_default, connection_defaults_card, connection_defaults_of
 from celerp.connectors.celerp import CELERP
+from celerp.connectors.shopify import SETTINGS_PAGE
 from celerp.services.money import CURRENCY
 from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY, STRIPE
 
@@ -451,12 +453,39 @@ def _local_connector_entry(platform: str) -> dict:
         "id": platform,
         "name": connector.display_name,
         "category": category,
-        "auth_type": _AUTH_TYPES.get(platform, "oauth"),
+        "auth_type": "store_link" if connector.connects_by_link else _AUTH_TYPES.get(platform, "oauth"),
         "connected": False,
         "entities": [
             key for key, flow in connector.entity_flows.items() if flow.inbound or flow.outbound
         ],
     }
+
+
+def _store_linked(view: dict | None) -> bool:
+    """Whether the link *view* names a linked store: the one answer to "is a store linked",
+    read by the link panel and by the card's status alike."""
+    return bool(view and view.get("shop"))
+
+
+async def _with_link_state(token: str, entry: dict) -> dict:
+    """*entry*, a store link's `connected` taken from the link view, so the card's badge,
+    steps and actions agree with the panel on both rails. When Celerp Connect cannot say,
+    the entry stays as it is."""
+    if entry.get("auth_type") != "store_link":
+        return entry
+    from ui.api_client import APIError, shopify_link
+    try:
+        view = await shopify_link(token)
+    except APIError:
+        return entry
+    return {**entry, "connected": _store_linked(view)}
+
+
+async def _catalog_entry(catalog: list, platform: str, token: str) -> dict:
+    """The catalog's entry for *platform*, or its local entry when the catalog has none
+    (no Connect plan: the relay lists nothing), its link state from the link view."""
+    entry = next((c for c in catalog if c["id"] == platform), None) or _local_connector_entry(platform)
+    return await _with_link_state(token, entry)
 
 
 async def _owned_connector_configs(company_id: str) -> list:
@@ -727,8 +756,11 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
         if entry.get("kind") != "conflict" and str(entry.get("entity_id") or "").startswith("doc:") else None)
     holder = Span(" ", A(t("connectors.attention_open_holder", lang, holder=opens[0]),
                          href=safe_url(doc_href(opens[1])))) if opens else Span()
+    label = Strong(str(entry.get("label", record_id)))
+    if entry.get("doc_id"):  # the imported document the reason is about
+        label = A(label, href=safe_url(doc_href(entry["doc_id"])))
     return Li(
-        Strong(str(entry.get("label", record_id))), ": ", refusal_text(entry.get("reason", "")),
+        label, ": ", refusal_text(entry.get("reason", "")),
         holder, locked, action, flash(error) if error else Span(), id=item_id,
     )
 
@@ -1107,6 +1139,18 @@ def _disconnect_failed(
     )
 
 
+def _cancel_claim_button(cid: str, lang: str) -> FT:
+    """Cancel on a connection this company started but never finished: the disconnect
+    releases the company's claim, so another company of the installation can connect."""
+    return Button(
+        t("btn.cancel", lang),
+        cls="btn btn--sm btn--outline",
+        hx_delete=f"/settings/connectors/{cid}/disconnect",
+        hx_target=f"#connector-card-{cid}",
+        hx_swap="outerHTML",
+    )
+
+
 def _connector_card(
     c: dict,
     last_run,
@@ -1121,11 +1165,9 @@ def _connector_card(
     connected = c.get("connected", False)
     ownership = c.get("ownership")
     ambiguous = ownership == "ambiguous"
-    # An authorization this company started that never finished.
-    pending = (
-        config is not None and not connected and not ambiguous
-        and c.get("auth_type") == "oauth"
-    )
+    # An authorization this company started that never finished: the company owns the
+    # claim, and Cancel releases it. A store link's claim is the link panel's to show.
+    pending = config is not None and not connected and not ambiguous and c.get("auth_type") == "oauth"
     category = c.get("category", "website")
     name = c.get("name", cid)
     description = c.get("description", "")
@@ -1244,46 +1286,27 @@ def _connector_card(
             Div(id=f"connector-connect-result-{cid}"),
             cls="connector-action-area",
         )
+    elif c.get("auth_type") == "store_link":
+        # Connected by a link code: the store link panel, the same one the detail page shows.
+        action_area = Div(
+            Div(id="shopify-panel", hx_get=f"{SETTINGS_PAGE}/panel", hx_trigger="load",
+                hx_swap="outerHTML"),
+            cls="connector-action-area",
+        )
     elif c.get("auth_type") == "oauth":
-        # Shopify needs the shop domain on every authorize; the other OAuth
-        # connectors authorize from the button alone.
         connect_label = t("connectors.finish", lang) if pending else t("connectors.connect", lang)
-        if cid == "shopify":
-            connect = Form(
-                Input(
-                    name="shop",
-                    placeholder=t("connectors.shop_url_placeholder", lang),
-                    cls="input input--sm settings-connector-key",
-                ),
-                Button(
-                    connect_label,
-                    type="submit",
-                    cls="btn btn--sm btn--primary",
-                ),
-                hx_post=f"/settings/connectors/{cid}/oauth-redirect",
-                hx_target=f"#connector-card-{cid}",
-                hx_swap="outerHTML",
-                cls="settings-action-group",
-            )
-        else:
-            connect = Button(
-                connect_label,
-                cls="btn btn--sm btn--primary",
-                hx_post=f"/settings/connectors/{cid}/oauth-redirect",
-                hx_target=f"#connector-card-{cid}",
-                hx_swap="outerHTML",
-            )
+        connect = Button(
+            connect_label,
+            cls="btn btn--sm btn--primary",
+            hx_post=f"/settings/connectors/{cid}/oauth-redirect",
+            hx_target=f"#connector-card-{cid}",
+            hx_swap="outerHTML",
+        )
         if pending:
             action_area = Div(
                 P(t("connectors.pending_hint", lang, name=name), cls="flash flash--info"),
                 connect,
-                Button(
-                    t("btn.cancel", lang),
-                    cls="btn btn--sm btn--outline",
-                    hx_delete=f"/settings/connectors/{cid}/disconnect",
-                    hx_target=f"#connector-card-{cid}",
-                    hx_swap="outerHTML",
-                ),
+                _cancel_claim_button(cid, lang),
                 cls="connector-action-area",
             )
         else:
@@ -1373,6 +1396,75 @@ def _connector_card(
     )
 
 
+# The Shopify store link (Celerp Connect's /shopify/link): Connect Shopify opens the app in the
+# store's Shopify Admin with a code, Link takes a code the app showed, and a linked store
+# shows its scopes and Unlink, below why Celerp Connect does not sync it yet when it does not.
+
+
+def _shopify_button(label: str, path: str) -> FT:
+    return Button(label, type="button", cls="btn btn--sm btn--secondary", hx_post=f"{SETTINGS_PAGE}/{path}",
+                  hx_target="#shopify-panel", hx_swap="outerHTML", hx_disabled_elt="this")
+
+
+def _shopify_form(path: str, field: str, placeholder: str, label: str) -> FT:
+    return Form(Input(name=field, placeholder=placeholder, required=True, cls="input input--sm settings-connector-key"),
+                Button(label, type="submit", cls="btn btn--sm btn--primary"),
+                hx_post=f"{SETTINGS_PAGE}/{path}", hx_target="#shopify-panel", hx_swap="outerHTML",
+                hx_disabled_elt="find button", cls="settings-action-group")
+
+
+def _shopify_follow(on_return: bool = False) -> FT:
+    """The whole page comes back with what the store linked now needs next: at once, or
+    *on_return* to this window."""
+    return Div(hx_post=f"{SETTINGS_PAGE}/follow", hx_trigger="focus from:window" if on_return else "load",
+               hx_swap="none")
+
+
+def _shopify_panel(view: dict | None, lang: str, notice: FT | str = "", claim_held: bool = False) -> FT:
+    """The panel for the link *view* (None when Celerp Connect could not say), *notice* above it.
+    *claim_held*: this company owns the Shopify connection; with no store linked yet, the
+    panel says so and offers Cancel, which releases the claim."""
+    if view is None:
+        body = ""
+    elif _store_linked(view):
+        from celerp.connectors.relay_token import store_sync_refusal
+        refused = store_sync_refusal(view.get("sync_refused"))
+        body = Div(P(t(refused.detail["message_key"], lang, **refused.detail["params"]), cls="flash flash--warning")
+                   if refused is not None else "",
+                   P(Strong(view["shop"])),
+                   P(f"{t('field.scopes', lang)}: {', '.join(view.get('scopes') or []) or '--'}"),
+                   # Another store was linked in Shopify: the page comes back with its first sync to review.
+                   _shopify_follow() if view.get("other_store") else "",
+                   _shopify_button(t("connectors.shopify_unlink", lang), "unlink"))
+    else:
+        name = _local_connector_entry("shopify")["name"]
+        body = Div(*([P(t("connectors.store_link_pending_hint", lang, name=name), cls="flash flash--info")]
+                     if claim_held else []),
+                   _shopify_form("connect", "shop", t("connectors.shop_url_placeholder", lang),
+                                 t("connectors.shopify_connect", lang)),
+                   _shopify_form("link", "code", t("connectors.shopify_link_code", lang),
+                                 t("connectors.shopify_link", lang)),
+                   *([_cancel_claim_button("shopify", lang)] if claim_held else []))
+    return Div(notice, body, id="shopify-panel", cls="card settings-card")
+
+
+def _shopify_refusal(exc: Exception, lang: str) -> FT:
+    """What a refused link call shows: the refusal's own words."""
+    from ui.api_client import APIError, error_message
+    return P(error_message(exc) if isinstance(exc, APIError) else str(exc), cls="flash flash--warning")
+
+
+async def _shopify_view(token: str, company_id: str, lang: str, notice: FT | str = "") -> FT:
+    """The panel as Celerp Connect has the link now, *notice* above it."""
+    from ui.api_client import APIError, error_message, shopify_link
+    try:
+        view = await shopify_link(token)
+        claim_held = any(c.connector == "shopify" for c in await _owned_connector_configs(company_id))
+        return _shopify_panel(view, lang, notice, claim_held=claim_held)
+    except APIError as exc:
+        return _shopify_panel(None, lang, Div(notice, P(error_message(exc), cls="flash flash--warning")))
+
+
 def _entitlement_cta(lang: str = "en") -> FT:
     """Shown when connecting is blocked by no active/trialing subscription - the trial
     paywall moment. A clear CTA to start the trial, not a raw error. Links straight to
@@ -1443,6 +1535,20 @@ async def _deposit_context(token: str) -> dict:
     }
 
 
+async def _connector_cards(entries: list[dict], configs: dict, relay_url: str,
+                           company_id: str, lang: str) -> list[FT]:
+    """The card of each catalog entry, with its last run and, when connected, the count
+    of records waiting on a person; the same on both rails."""
+    last_runs = await _get_last_runs(company_id)
+    return [
+        _connector_card(c, last_runs.get(c["id"]), relay_url, company_id,
+                        config=configs.get(c["id"]), lang=lang,
+                        attention=_open_attention_count(await _attention(company_id, c["id"]))
+                        if c.get("connected") else 0)
+        for c in entries
+    ]
+
+
 async def connectors_tab_content(lang: str, token: str, category: str, company_id: str) -> FT:
     """Render one connectors tab: the catalog entries of a single category
     ("website" or "accounting" - each has its own tab on the Web Access page)."""
@@ -1453,32 +1559,27 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
 
     if not catalog:
         if needs_plan:
-            owned_cards = []
+            owned, configs = [], {}
             for config in await _owned_connector_configs(company_id):
                 try:
-                    entry = _local_connector_entry(config.connector)
+                    entry = await _with_link_state(token, _local_connector_entry(config.connector))
                 except KeyError:
                     continue
                 if entry["category"] != category:
                     continue
-                owned_cards.append(
-                    _connector_card(
-                        entry,
-                        None,
-                        relay_url,
-                        company_id,
-                        config=config,
-                        lang=lang,
-                    )
-                )
-            return Div(_entitlement_cta(lang), *owned_cards, cls="settings-card")
+                owned.append(entry)
+                configs[entry["id"]] = config
+            return Div(_entitlement_cta(lang),
+                       *await _connector_cards(owned, configs, relay_url, company_id, lang),
+                       cls="settings-card")
         return Div(
             P(fetch_err or t("connectors.fetch_error", lang),
               cls="flash flash--warning"),
             cls="settings-card",
         )
 
-    catalog = [c for c in catalog if c.get("category", "website") == category]
+    catalog = [await _with_link_state(token, c) for c in catalog
+               if c.get("category", "website") == category]
     # Stripe sync runs on the account connected for card payments, never through the
     # relay's catalog, so the tab of its category lists its card itself.
     stripe = _local_connector_entry(STRIPE)
@@ -1491,8 +1592,6 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
             cls="settings-card",
         )
 
-    last_runs = await _get_last_runs(company_id)
-
     configs: dict[str, object] = {}
     for c in catalog:
         cfg = await _get_connector_config(company_id, c["id"])
@@ -1502,16 +1601,7 @@ async def connectors_tab_content(lang: str, token: str, category: str, company_i
             c["connected"] = False
 
     # The tab label already names the category, so the cards render directly.
-    attention = {
-        c["id"]: _open_attention_count(await _attention(company_id, c["id"]))
-        for c in catalog if c.get("connected")
-    }
-    cards = [
-        _connector_card(c, last_runs.get(c["id"]), relay_url, company_id,
-                      config=configs.get(c["id"]), lang=lang,
-                      attention=attention.get(c["id"], 0))
-        for c in catalog
-    ]
+    cards = await _connector_cards(catalog, configs, relay_url, company_id, lang)
     names = {c["id"]: c.get("name", c["id"]) for c in catalog}
     lost = [names[cid] for cid in await _awaiting_reconnect(company_id) if cid in names]
 
@@ -1933,7 +2023,7 @@ def setup_routes(app):
         return await _grant_action(request, grant_id, api.revoke_accountant_peer_grant)
 
     @app.post("/settings/connectors/{platform}/oauth-redirect")
-    async def connector_oauth_redirect(request: Request, platform: str, shop: str = ""):
+    async def connector_oauth_redirect(request: Request, platform: str):
         """HTMX: get OAuth authorize URL and return JS to open it in a new tab."""
         token = _token(request)
         if not token:
@@ -1945,7 +2035,7 @@ def setup_routes(app):
         from celerp.connectors.registry import service_name
         from ui.api_client import APIError, get_connector_authorize_url
         try:
-            result = await get_connector_authorize_url(token, platform, shop=shop)
+            result = await get_connector_authorize_url(token, platform)
         except APIError as exc:
             if exc.status == 402:  # no active/trialing subscription
                 return _entitlement_cta(lang)
@@ -2002,10 +2092,7 @@ def setup_routes(app):
             return _frequency_select(platform, frequency, lang, detail=True)
 
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c_data = next(
-            (c for c in catalog if c["id"] == platform),
-            _local_connector_entry(platform),
-        )
+        c_data = await _catalog_entry(catalog, platform, token)
         last_runs = await _get_last_runs(company_id)
         config = await _get_connector_config(company_id, platform)
         return _connector_card(c_data, last_runs.get(platform), RELAY_URL, company_id,
@@ -2054,7 +2141,7 @@ def setup_routes(app):
                 "HX-Retarget": f"#connector-directions-{platform}", "HX-Reswap": "outerHTML"})
 
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c_data = next((c for c in catalog if c["id"] == platform), _local_connector_entry(platform))
+        c_data = await _catalog_entry(catalog, platform, token)
         last_runs = await _get_last_runs(company_id)
         config = await _get_connector_config(company_id, platform)
         return _connector_card(c_data, last_runs.get(platform), RELAY_URL, company_id,
@@ -2109,7 +2196,7 @@ def setup_routes(app):
             return Response(status_code=204, headers={"HX-Redirect": f"/settings/cloud?tab={tab}"})
 
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c_data = next((c for c in catalog if c["id"] == platform), {"id": platform, "name": platform})
+        c_data = await _catalog_entry(catalog, platform, token)
         last_runs = await _get_last_runs(company_id)
         return _connector_card(c_data, last_runs.get(platform), RELAY_URL, company_id, lang=lang)
 
@@ -2146,7 +2233,7 @@ def setup_routes(app):
             )
 
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c_data = next((c for c in catalog if c["id"] == platform), {"id": platform, "name": platform})
+        c_data = await _catalog_entry(catalog, platform, token)
         last_runs = await _get_last_runs(company_id)
         return _connector_card(c_data, last_runs.get(platform), RELAY_URL, company_id, lang=lang)
 
@@ -2255,24 +2342,23 @@ def setup_routes(app):
 
     async def _set_reconciled(request: Request, platform: str, record_id: str, mark: bool):
         """HTMX: mark or unmark one attention entry as reconciled by hand, then
-        re-render it. WooCommerce orders, the Stripe balance moves Celerp does not post and the
-        Stripe payments no Celerp action can record carry this action."""
+        re-render it. The orders of a store or accounting system, the Stripe balance moves Celerp
+        does not post and the Stripe payments no Celerp action can record carry this action."""
         token = _token(request)
         if not token:
             return Span(t("error.session_expired"), cls="flash flash--warning")
         if (r := await _check_permission(request, "manage_integrations")):
             return r
         from ui import api_client
-        setter = {"woocommerce": api_client.set_woocommerce_order_reconciled,
-                  STRIPE: api_client.set_stripe_balance_move_reconciled if record_id.startswith("txn_")
-                  else api_client.set_stripe_payment_reconciled}.get(platform)
-        if setter is None:
-            return Span(t("connectors.unknown_connector", platform=platform), cls="flash flash--warning")
 
         lang = get_lang(request)
         signature = str((await request.form()).get("signature", "")).strip() if mark else None
         try:
-            result = await setter(token, record_id, signature)
+            if platform == STRIPE:
+                result = await (api_client.set_stripe_balance_move_reconciled if record_id.startswith("txn_")
+                                else api_client.set_stripe_payment_reconciled)(token, record_id, signature)
+            else:
+                result = await api_client.set_order_reconciled(token, platform, record_id, signature)
         except api_client.APIError as exc:
             api_client.raise_if_signed_out(exc)
             entries = await _attention(_request_company_id(request), platform)
@@ -2368,6 +2454,102 @@ def setup_routes(app):
         return html_response(section, headers=toast_header(
             t("accountant_access.from_posted", lang, date=date), "success"))
 
+    async def _shopify_press(request: Request, action, field: str | None = None):
+        """One press of a panel button: the action, then the panel as Celerp Connect has it now
+        with what the action answered (or why it was refused) above it."""
+        token = _token(request)
+        if not token:
+            return Span(t("error.session_expired"), cls="flash flash--warning")
+        if (r := await _check_permission(request, "manage_integrations")):
+            return r
+        from ui.api_client import APIError
+        lang = get_lang(request)
+        form = await request.form()
+        value = str(form.get(field) or "").strip() if field else ""
+        try:
+            notice = await action(token, value, lang)
+        except APIError as exc:
+            notice = _shopify_refusal(exc, lang)
+        return await _shopify_view(token, _request_company_id(request), lang, notice or "")
+
+    async def _connect(token, shop, lang):
+        from ui.api_client import shopify_link_code
+        answer = await shopify_link_code(token, shop)
+        url = answer.get("url") or ""
+        return Div(Script(call("celerpOpen", url, "_blank", "noopener")) if url.startswith("https://admin.shopify.com/") else "",
+                   P(t("connectors.shopify_paste_code", lang)), P(Strong(answer.get("code") or "")),
+                   # The code is used in Shopify: coming back from there shows the linked store.
+                   _shopify_follow(on_return=True),
+                   cls="flash flash--info")
+
+    async def _link(token, code, lang):
+        from ui.api_client import APIError, shopify_link_redeem
+        refusal = ""
+        try:
+            await shopify_link_redeem(token, code)
+        except APIError as exc:  # the store may be linked all the same, when only the answer was lost
+            refusal = _shopify_refusal(exc, lang)
+        return Div(refusal, _shopify_follow())
+
+    async def _unlink(token, _value, _lang):
+        from ui.api_client import shopify_unlink
+        answer = await shopify_unlink(token)
+        if answer.get("ok") is False:
+            return P(answer.get("detail") or answer.get("error") or "", cls="flash flash--warning")
+
+    @app.get(f"{SETTINGS_PAGE}/panel")
+    async def shopify_panel(request: Request):
+        token = _token(request)
+        if not token:
+            return Span(t("error.session_expired"), cls="flash flash--warning")
+        if (r := await _check_permission(request, "manage_integrations")):
+            return r
+        return await _shopify_view(token, _request_company_id(request), get_lang(request))
+
+    @app.post(f"{SETTINGS_PAGE}/follow")
+    async def shopify_follow(request: Request):
+        """The page is shown again for the store linked now; when that is another store than the
+        connection's, the connection starts over first. While it cannot yet, or no store is
+        linked, the page stays as it is."""
+        from starlette.responses import Response
+
+        from ui.api_client import APIError, shopify_link_follow
+        if (r := await _check_permission(request, "manage_integrations")):
+            return r
+        try:
+            view = await shopify_link_follow(_token(request) or "")
+        except APIError as exc:
+            log.info("the Shopify store was not followed: %s", exc)
+            view = None
+        if not _store_linked(view) or view.get("other_store"):
+            return Response(status_code=204)
+        return Response(headers={"HX-Refresh": "true"})
+
+    @app.get(f"{SETTINGS_PAGE}/privacy-export")
+    async def shopify_privacy_export_download(request: Request):
+        """The download a Shopify customer's data request notice links to."""
+        from starlette.responses import Response
+
+        from ui.api_client import APIError, refusal_response, shopify_privacy_export
+        try:
+            data = await shopify_privacy_export(_token(request) or "", list(request.query_params.multi_items()))
+        except APIError as e:
+            return refusal_response(e)
+        return Response(content=data, media_type="text/csv",
+                        headers={"Content-Disposition": "attachment; filename=shopify-data-request.csv"})
+
+    @app.post(f"{SETTINGS_PAGE}/connect")
+    async def shopify_connect(request: Request):
+        return await _shopify_press(request, _connect, "shop")
+
+    @app.post(f"{SETTINGS_PAGE}/link")
+    async def shopify_link_press(request: Request):
+        return await _shopify_press(request, _link, "code")
+
+    @app.post(f"{SETTINGS_PAGE}/unlink")
+    async def shopify_unlink_press(request: Request):
+        return await _shopify_press(request, _unlink)
+
     @app.get("/settings/connectors/{platform}")
     async def connector_detail_page(request: Request, platform: str):
         """Full-page connector detail (status + config + actions). Reached from the overview
@@ -2389,7 +2571,7 @@ def setup_routes(app):
         company_id = _request_company_id(request)
         lang = get_lang(request)
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c = next((x for x in catalog if x["id"] == platform), _local_connector_entry(platform))
+        c = await _catalog_entry(catalog, platform, token)
         if platform == STRIPE:
             c = {**c, **await _stripe_views(token, lang)}
         config = await _get_connector_config(company_id, platform)
@@ -2401,6 +2583,9 @@ def setup_routes(app):
         body = (_connector_card(c, None, RELAY_URL, company_id, None, lang) if config is None
                 else _connector_detail_body(c, runs, config, lang, deposit=deposit,
                                             attention=await _attention(company_id, platform)))
+        if platform == "shopify":
+            body = Div(await _shopify_view(token, company_id, lang), body if config is not None else "",
+                       id=f"connector-card-{platform}")
         return await base_shell(
             breadcrumbs([(t("settings_cloud.web_access", lang), f"/settings/cloud?tab={c.get('category', 'website')}"), (name, None)]),
             page_header(
@@ -2636,7 +2821,7 @@ def setup_routes(app):
 
         # Create connector config with defaults
         catalog, _fetch_err, _needs_plan = await _fetch_catalog(RELAY_URL, company_id, token=token)
-        c_data = next((c for c in catalog if c["id"] == platform), {"id": platform, "name": platform})
+        c_data = await _catalog_entry(catalog, platform, token)
         config = await _get_connector_config(company_id, platform)
         if config is None:
             return Div(

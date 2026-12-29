@@ -8,6 +8,8 @@ light and to respect default-module load order.
 """
 from __future__ import annotations
 
+from celerp.modules.boundary import needs_modules
+
 
 async def import_store_product(
     ctx, connector, *, key: str, label: str, result, pending: dict, first_sync=None,
@@ -78,6 +80,41 @@ def carried_attention(attention: list[dict] | None, pending: dict, processed: se
     ]
 
 
+def hold_issued_change(pending: dict, attention: list[dict] | None, record_id: str, label: str, change) -> None:
+    """List the order ``change`` (GovernedChange) left unrecorded. A person's Mark reconciled
+    stays while the order is still the state they reviewed."""
+    entry = {"id": record_id, "label": label, "doc_id": change.doc_id, "reason": change.detail}
+    if change.signature:
+        entry["signature"] = change.signature
+        marked = next((e for e in attention or [] if str(e.get("id")) == record_id), {})
+        if marked.get("reconciled") and marked.get("signature") == change.signature:
+            entry = marked
+    if change.payment:
+        entry["payment"] = change.payment
+    pending[record_id] = entry
+
+
+async def issued_change_attention(company_id: str, connector, attention: list[dict] | None, pending: dict,
+                                  processed: set[str]) -> list[dict]:
+    """The entries of issued invoices their platform changed (``hold_issued_change``): this
+    run's, then the previous run's for orders this run did not read. A payment that waited is
+    recorded here once it can be, so it never depends on the platform sending the order again."""
+    from celerp.connectors.base import GovernedChange
+    from celerp_docs import doc_service as docs_svc
+
+    for entry in attention or []:
+        record_id = str(entry.get("id"))
+        if not entry.get("payment") or record_id in processed:
+            continue
+        processed.add(record_id)
+        try:
+            await docs_svc.record_waiting_payment(company_id, connector.display_name, entry)
+        except GovernedChange as change:
+            hold_issued_change(pending, attention, record_id, entry.get("label") or record_id, change)
+    return carried_attention(
+        [e for e in attention or [] if e.get("signature") or e.get("payment")], pending, processed)
+
+
 def _operation(first_sync) -> str | None:
     """The first sync a document import belongs to, recorded on the document's creation."""
     return None if first_sync is None else first_sync.operation
@@ -97,6 +134,11 @@ async def upsert_order_from_shopify(company_id: str, order: dict, first_sync=Non
     return await docs_svc.upsert_order_from_shopify(company_id, order, operation=_operation(first_sync))
 
 
+async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.draw_shopify_order_stock(company_id, order_id)
+
+
 async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, first_sync=None) -> str:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.upsert_invoice_from_quickbooks(company_id, invoice, operation=_operation(first_sync))
@@ -105,6 +147,11 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, first_s
 async def upsert_invoice_from_xero(company_id: str, invoice: dict, first_sync=None) -> str:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.upsert_invoice_from_xero(company_id, invoice, operation=_operation(first_sync))
+
+
+async def invoices_awaiting_issue(company_id: str, connector: str, refused: dict | None = None) -> list[dict]:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.invoices_awaiting_issue(company_id, connector, refused)
 
 
 async def upsert_order_from_woocommerce(company_id: str, order: dict, first_sync=None, *,
@@ -221,9 +268,26 @@ async def hold_missing_woocommerce_order(company_id: str, order_id: str) -> dict
     return await docs_svc.hold_missing_woocommerce_order(company_id, order_id)
 
 
-async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
+async def upsert_contact_from_shopify(company_id: str, customer: dict, *, store: str) -> str:
     from celerp_contacts import services as contacts_svc
-    return await contacts_svc.upsert_contact_from_shopify(company_id, customer)
+    return await contacts_svc.upsert_contact_from_shopify(company_id, customer, store=store)
+
+
+# A Shopify privacy request reaches the contacts only while Contacts runs; refused before,
+# so the delivery is not acknowledged and comes again.
+_on_contacts = needs_modules("celerp-contacts", company=lambda company_id, customer_id: company_id)
+
+
+@_on_contacts
+async def shopify_customer_contacts(company_id: str, customer_id) -> dict:
+    from celerp_contacts import services as contacts_svc
+    return await contacts_svc.shopify_customer_contacts(company_id, customer_id)
+
+
+@_on_contacts
+async def redact_shopify_customer(company_id: str, customer_id) -> None:
+    from celerp_contacts import services as contacts_svc
+    await contacts_svc.redact_shopify_customer(company_id, customer_id)
 
 
 async def upsert_contact_from_quickbooks(company_id: str, customer: dict) -> str:
@@ -270,6 +334,17 @@ async def record_link_push(ctx, platform: str, item: dict, link: dict, updates: 
             expected_identity=external_identity_key(platform, link),
         )
         await session.commit()
+
+
+async def first_sync_reviewed_stock(company_id: str, platform: str) -> dict:
+    """The store stock figure per item the person reviewed on the connection's first sync,
+    with where it was read (ConnectorFirstSync.reviewed_stock); empty when none was reviewed."""
+    from celerp.db import SessionLocal as AsyncSessionLocal
+    from celerp.models.connector_first_sync import ConnectorFirstSync
+
+    async with AsyncSessionLocal() as session:
+        row = await session.get(ConnectorFirstSync, (str(company_id), platform))
+        return dict(row.reviewed_stock or {}) if row is not None else {}
 
 
 async def list_unsynced_invoices(company_id: str, platform: str) -> list:

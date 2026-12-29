@@ -554,7 +554,7 @@ FUND_MOVEMENT_TYPES = frozenset({"fund_transfer", "fund_release", "fund_realloca
 YEAR_CLOSE = "year_close"
 # Account types whose lines are what a fund holds or owes (rule 4's BS measure); income
 # and expense lines are neither.
-_BALANCE_SHEET_TYPES = frozenset({"asset", "liability", "equity"})
+BALANCE_SHEET_TYPES = frozenset({"asset", "liability", "equity"})
 
 
 @dataclass
@@ -621,7 +621,7 @@ def fund_measures(entries: list[dict], accounts: dict[str, dict], net_assets: se
         amount = money_net(e.get("debit"), e.get("credit"))
         if e["account"] in net_assets:
             na[fund_id] = money_total((na.get(fund_id, Decimal(0)), to_decimal(amount).copy_negate()))
-        elif (accounts.get(e["account"]) or {}).get("account_type") in _BALANCE_SHEET_TYPES:
+        elif (accounts.get(e["account"]) or {}).get("account_type") in BALANCE_SHEET_TYPES:
             bs[fund_id] = money_total((bs.get(fund_id, Decimal(0)), amount))
     return na, bs
 
@@ -1350,14 +1350,14 @@ async def _check_movement(session: AsyncSession, company_id, data: dict, entries
     moved = [e for e in entries if e["account"] not in net_assets]
     if je_type == YEAR_CLOSE:
         for e in moved:
-            if (accounts.get(e["account"]) or {}).get("account_type") in _BALANCE_SHEET_TYPES:
+            if (accounts.get(e["account"]) or {}).get("account_type") in BALANCE_SHEET_TYPES:
                 raise _movement_template(funds, e.get("fund_id"))
         return
 
     parties = set().union(*(scope_codes(settings, role) for role in (AccountRole.RECEIVABLE, AccountRole.PAYABLE)))
     delta: dict[str, dict[str | None, Decimal]] = {}
     for e in moved:
-        if (accounts.get(e["account"]) or {}).get("account_type") not in _BALANCE_SHEET_TYPES:
+        if (accounts.get(e["account"]) or {}).get("account_type") not in BALANCE_SHEET_TYPES:
             raise RestrictedFundMovement("posting.fund.movement_income_expense", code=e["account"])
         if e["account"] in parties and je_type != "fund_opening":
             raise _movement_template(funds, e.get("fund_id"))

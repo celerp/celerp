@@ -22,7 +22,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import math
 import re
 import secrets
 import uuid as _uuid
@@ -35,13 +34,14 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.accounting_roles import Refused, refusal_detail
+from celerp.accounting_roles import Refused, catalog_refusal, refusal_detail
 from celerp.config import settings
 from celerp.db import get_session
 from celerp.downloads import content_disposition
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.models.share import DocShareToken, is_active as share_is_active
+from celerp.schemas.numbers import within_money_limit
 from celerp.services.auth import get_current_company_id, get_current_user
 from celerp.services.company_lock import end_before_waiting, lock_company
 from celerp.services.money import document_line_amount, round_money, to_decimal, to_float, to_stored_float
@@ -52,12 +52,13 @@ from celerp.output.doc_print import (
     import_accept_url, render_doc_print_html,
 )
 from celerp.output.share_render import _not_found_page
-from celerp.output.document_context import prepare_document_output
-from celerp.tax_regimes import line_tax_unset, tax_text, unreadable_tax
+from celerp.output.document_context import letterhead_fields, prepare_document_output
+from celerp.tax_regimes import doc_tax_lists, line_tax_unset, tax_text, unreadable_tax
 from celerp_docs import received
 from celerp_docs.doc_constants import SHAREABLE_DOC_TYPES, is_shareable, share_doc_type
-from celerp_docs.doc_money import UnratedTaxError, computable_tax, document_money
-from celerp_docs.taxes import TaxApplication
+from celerp_docs.doc_money import (STATED_TAXES_FIELD, UnratedTaxError, code_claims, computable_tax, document_money,
+                                   refuse_negative_taxes, stated_tax_groups)
+from celerp.localization.taxcodes import LineTaxSnapshot
 from celerp.services.currencies import CURRENCY_CODES
 from ui.i18n import t
 from ui.components.encode import html_response
@@ -90,7 +91,7 @@ _DOC_STR_FIELDS = frozenset({
     "customer_note", "payment_terms", "discount_type", "carrier", "tracking",
 })
 _DOC_NUM_FIELDS = frozenset({
-    "discount", "shipping", "subtotal", "tax", "tax_rate", "total",
+    "discount", "shipping", "subtotal", "tax", "tax_rate", "total", "stated_paid",
 })
 _LINE_STR_FIELDS = frozenset({
     "sku", "name", "description", "unit", "sell_by", "weight_unit",
@@ -144,11 +145,13 @@ async def _read_body_capped(request: Request, limit: int) -> bytes:
 
 
 def _num(v) -> float:
+    """A bundle number; one that is not finite or is past the money limit (within_money_limit)
+    is refused, so no figure of a shared document reaches a computation it cannot be held in."""
     try:
         f = to_float(v)
     except (TypeError, ValueError):
         return 0.0
-    if not math.isfinite(f):
+    if not within_money_limit(to_decimal(f)):
         raise HTTPException(status_code=422, detail=t("documents.err_share_bad_number"))
     return f
 
@@ -159,22 +162,23 @@ def _str(v, limit: int = _MAX_STR) -> str | None:
     return str(v)[:limit]
 
 
-def _sanitize_taxes(raw) -> list[TaxApplication]:
+def _sanitize_taxes(raw) -> list[LineTaxSnapshot]:
     """The bundle's taxes as tax definitions, amounts left to be recomputed. A tax entry that
     cannot be read is refused by name, never dropped from the totals; only its sender can
     correct it."""
     named = unreadable_tax(raw)
     if named is not None:
         raise HTTPException(status_code=422, detail=t("documents.err_tax_unreadable_shared", tax=named))
-    out: list[TaxApplication] = []
+    out: list[LineTaxSnapshot] = []
     for tax in (raw or [])[:20]:
-        out.append(TaxApplication(
+        out.append(LineTaxSnapshot(
             code=str(tax.get("code") or "")[:64],
             rate=_num(tax.get("rate")),
             amount=0.0,  # recomputed below — never trust the sender's amount
             order=int(_num(tax.get("order"))),
             is_compound=bool(tax.get("is_compound")),
             label=str(tax.get("label") or "")[:64],
+            base_fraction=tax.get("base_fraction"),
         ))
     return out
 
@@ -189,6 +193,7 @@ def _public_tax(tax) -> dict | str:
     rate, amount, order = _num(tax.get("rate")), _num(tax.get("amount")), _num(tax.get("order"))
     if not computable_tax(tax):
         return tax_text(tax)
+    share = {} if tax.get("base_fraction") is None else {"base_fraction": float(tax["base_fraction"])}
     return {
         "code": str(tax.get("code") or "")[:64],
         "rate": rate,
@@ -196,6 +201,7 @@ def _public_tax(tax) -> dict | str:
         "order": int(order),
         "is_compound": bool(tax.get("is_compound")),
         "label": str(tax.get("label") or "")[:64],
+        **share,
     }
 
 
@@ -204,6 +210,9 @@ def _public_taxes(raw) -> list:
     if raw is None:
         return []
     return [_public_tax(tax) for tax in (raw if isinstance(raw, list) else [raw])[:20]]
+
+
+_TAX_LISTS = ("doc_taxes", "shipping_taxes")
 
 
 def _public_bundle_doc(doc: dict) -> dict:
@@ -253,19 +262,35 @@ def _public_bundle_doc(doc: dict) -> dict:
         lines.append(line)
     out["line_items"] = lines
 
-    doc_taxes = _public_taxes(doc.get("doc_taxes"))
-    if doc_taxes:
-        out["doc_taxes"] = doc_taxes
+    for key in _TAX_LISTS:
+        taxes = _public_taxes(doc.get(key))
+        if taxes:
+            out[key] = taxes
     return out
 
 
-def _sanitize_bundle_doc(doc: dict) -> dict:
+def _refuse_code_claims(doc: dict) -> None:
+    """Refuse (documents.err_tax_needs_code) a bundle tax, on a line, the shipping or the document,
+    that sets a field only a company tax code decides (code_claims), whether or not it names a
+    code id: a sender's code id is never one of this company's, so a shared tax is its name and
+    rate, and a claim the allowlist would drop is refused rather than ignored."""
+    for value in doc_tax_lists(doc):
+        for tax in value if isinstance(value, list) else [value]:
+            if isinstance(tax, dict) and code_claims(tax):
+                raise HTTPException(status_code=422, detail=catalog_refusal(
+                    "documents.err_tax_needs_code", name=tax_text(tax)))
+
+
+def _sanitize_bundle_doc(doc: dict, *, stated_nets: bool = False) -> dict:
     """Rebuild a doc from an allowlist and recompute every monetary value locally.
 
     Nothing from the sender's bundle is trusted for money or status: line totals
     are derived here from quantity × price, and the discount, taxes and totals
     from the same calculation every document uses, so a tampered bundle can
-    never misstate the figures the recipient sees.
+    never misstate the figures the recipient sees; a tax claiming what only a
+    company tax code decides is refused (_refuse_code_claims). ``stated_nets`` takes each
+    line's amount as the line states it instead (an e-invoice's BT-131, which
+    en16931.check has already bound), so the one calculation runs on them.
     """
     if not isinstance(doc, dict):
         raise HTTPException(status_code=422, detail=t("documents.err_share_damaged"))
@@ -273,6 +298,7 @@ def _sanitize_bundle_doc(doc: dict) -> dict:
     if doc_type not in SHAREABLE_DOC_TYPES:
         raise HTTPException(status_code=422, detail=t("documents.err_share_type_unsupported"))
 
+    _refuse_code_claims(doc)
     public = _public_bundle_doc(doc)
     currency = public.get("currency")
     if currency not in CURRENCY_CODES:
@@ -280,7 +306,7 @@ def _sanitize_bundle_doc(doc: dict) -> dict:
     # Payment state and derived totals are local accounting facts. Never
     # accept them from an untrusted sender: totals are recomputed below, and a
     # received document carries no payment state at all.
-    derived = {"line_items", "doc_taxes", "subtotal", "tax", "total", "amount_paid", "amount_outstanding"}
+    derived = {"line_items", "doc_taxes", "shipping_taxes", "subtotal", "tax", "total", "amount_paid", "amount_outstanding"}
     out: dict = {k: v for k, v in public.items() if k not in derived}
     out["currency"] = currency
     out["discount_type"] = public.get("discount_type") or "flat"
@@ -292,7 +318,7 @@ def _sanitize_bundle_doc(doc: dict) -> dict:
     lines: list[dict] = []
     for raw in public.get("line_items") or []:
         line: dict = {k: v for k, v in raw.items() if k in _LINE_STR_FIELDS or k in _LINE_NUM_FIELDS}
-        line["line_total"] = to_stored_float(document_line_amount(line, currency) or to_decimal(0),
+        line["line_total"] = to_stored_float(document_line_amount(raw if stated_nets else line, currency) or to_decimal(0),
                                              what="received.th_line_total")
         taxes = _sanitize_taxes(raw.get("taxes"))
         if taxes:
@@ -306,9 +332,10 @@ def _sanitize_bundle_doc(doc: dict) -> dict:
     # recompute it from, the document is refused rather than imported with a
     # different amount.
     inputs = {**out, "tax": _num(public.get("tax"))}
-    doc_taxes = _sanitize_taxes(public.get("doc_taxes"))
-    if doc_taxes:
-        inputs["doc_taxes"] = [t.model_dump() for t in doc_taxes]
+    for key in _TAX_LISTS:
+        taxes = _sanitize_taxes(public.get(key))
+        if taxes:
+            inputs[key] = [t.model_dump() for t in taxes]
     try:
         out.update(document_money(inputs, lines, currency, keep_unrated_tax=False))
     except UnratedTaxError as exc:
@@ -545,7 +572,7 @@ async def revoke_share_link(
 # Public endpoints (no auth)
 # ---------------------------------------------------------------------------
 
-async def _letterhead(session: AsyncSession, company_id) -> dict:
+async def _letterhead(session: AsyncSession, company_id, issue_date=None) -> dict:
     """Company letterhead fields for the shared document - the DB-side mirror
     of the UI's resolution: the company's self-contact first, company
     settings as the fallback."""
@@ -561,31 +588,29 @@ async def _letterhead(session: AsyncSession, company_id) -> dict:
         if crow is not None and crow.entity_type == "contact":
             contact_state = crow.state or {}
     prepared = prepare_document_output(
-        {}, company={"name": company.name, "settings": cfg}, self_contact=contact_state,
+        {"issue_date": issue_date}, company={"name": company.name, "settings": cfg}, self_contact=contact_state,
     )
-    return {
-        key: prepared.get(key) or ""
-        for key in ("company_name", "company_address", "company_phone", "company_tax_id", "company_email", "company_website")
-    }
+    return letterhead_fields(prepared)
 
 
 async def _resolve_share_contact(session: AsyncSession, company_id, state: dict) -> None:
     """Fill the Bill-To block from the contact projection when the doc state
-    only carries a contact_id."""
+    only carries a contact_id, and the document language from the contact and
+    the company settings."""
+    from celerp.services.account_roles import current_settings
     cid = state.get("contact_id")
-    if not cid:
-        return
-    crow = await session.get(Projection, (company_id, cid))
-    if crow is None or crow.entity_type != "contact":
-        return
-    state.update(prepare_document_output(state, contact=crow.state or {}))
+    crow = await session.get(Projection, (company_id, cid)) if cid else None
+    contact = (crow.state or {}) if crow is not None and crow.entity_type == "contact" else {}
+    settings = await current_settings(session, company_id)
+    state.update(prepare_document_output(state, company={"settings": settings}, contact=contact))
 
 
 async def _enrich_share_lines(session: AsyncSession, company_id, state: dict) -> str:
     """Source pieces/weight (and the weight's unit) from each line's item for
-    the shared view - the DB-side mirror of the UI print enrichment. Shipping
-    documents also backfill HS code / country of origin from the item, and an issued
-    one reads each item as it was at Issue (shipping.issued_item). When the
+    the shared view - the DB-side mirror of the UI print enrichment. It also
+    backfills HS code / country of origin from the item, and an issued one reads each
+    item as it was at Issue (shipping.issued_item); shipping documents add the gross
+    weight. When the
     company shows barcodes on lines, every doc type backfills barcodes onto
     lines saved before barcode stamping.
 
@@ -625,8 +650,8 @@ async def _enrich_share_lines(session: AsyncSession, company_id, state: dict) ->
         meta = item_measure_meta(item, umap)
         li["pieces"], li["weight"], li["weight_unit"], _, qty_is_weight = resolve_line_measures(
             li, unit_map=umap, item_meta=meta)
+        backfill_item_customs(li, item, state)
         if is_shipping:
-            backfill_item_customs(li, item, state)
             li["gross_weight"], li["gross_weight_unit"] = line_gross_weight(li, item, qty_is_weight)
     return ident_mode
 
@@ -653,7 +678,7 @@ async def view_shared_doc(
         state.setdefault("doc_type", "list")
         if not state.get("issue_date"):
             state["issue_date"] = state.get("created_at") or state.get("date")
-    for key, value in (await _letterhead(session, share_row.company_id)).items():
+    for key, value in (await _letterhead(session, share_row.company_id, state.get("issue_date"))).items():
         if key not in state and value:
             state[key] = value
     await _resolve_share_contact(session, share_row.company_id, state)
@@ -854,6 +879,74 @@ async def import_bundle_upload(
     return await _import_bundle(bundle, company_id, user.id, session, None)
 
 
+def einvoice_document(invoice) -> dict:
+    """The document a received e-invoice files as: its terms checked (en16931.check), then the
+    shared-bundle allowlist and money computed once from the net each line states (BT-131,
+    already bound by the check), so the bill owes what the supplier asks; a shared bundle's lines
+    are recomputed, an e-invoice's are not. The recompute is held to the file within the check's
+    tolerance; then each rate takes the tax the file states and the money is computed as the
+    booking computes it. Each tax keeps the supplier's declaration (its category as its code, its
+    rate and share): the company's own code is picked when the document is booked
+    (received.classified), so a later change to the company's codes never changes what was
+    received. The document returned is held to the file exactly (check_recomputed booked).
+    Raises en16931.Unreadable naming the term a file fails."""
+    from celerp.exchange import en16931
+
+    en16931.check(invoice)
+    document = _sanitize_bundle_doc(en16931.to_document(invoice), stated_nets=True)
+    en16931.check_recomputed(invoice, document)
+    document[STATED_TAXES_FIELD] = stated_tax_groups(document, en16931.stated_tax(invoice))
+    document.update(document_money(document, document["line_items"], invoice.currency, keep_unrated_tax=False))
+    en16931.check_recomputed(invoice, document, booked=True)
+    return document
+
+
+@public_router.post("/docs/import-einvoice", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/docs/received"}, summary="Import an e-invoice file a supplier sent (UBL or CII) and file it under Received.")
+async def import_einvoice(
+    request: Request,
+    company_id: _uuid.UUID = Depends(get_current_company_id),
+    _: None = require_permission("edit_documents"),
+    user=Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> Response:
+    """File a received EN 16931 e-invoice (multipart field ``file``) under Received with the
+    file kept as its original. Its terms are checked (en16931.check) and its money recomputed
+    locally; a file that fails is refused naming the term, and nothing is filed."""
+    from celerp.exchange import en16931, read
+    from celerp.services.attachments import storing
+
+    async with request.form(max_files=1) as form:
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise HTTPException(status_code=422, detail=t("documents.err_share_no_file"))
+        raw = await upload.read(en16931.MAX_BYTES + 1)
+        filename = (upload.filename or "e-invoice.xml")[:_MAX_STR]
+    try:
+        invoice = read(raw)
+        document = einvoice_document(invoice)
+    except en16931.Unreadable as exc:
+        raise HTTPException(status_code=422, detail=catalog_refusal("exchange.err_unreadable", reason=exc.refusal))
+    # Checked as the document it books as (a bill, or a supplier credit note): refused here, with
+    # nothing kept, when that could not post.
+    refuse_negative_taxes({**document, "doc_type": received.BOOK_TARGETS[document["doc_type"]].type})
+    seller = invoice.seller
+    # A supplier's number is unique only within its document type and year (BT-1 with BT-3 and
+    # BT-2): a credit note numbered like an invoice, or a number reused in a new year, is another
+    # document, and a file sent again for the same one revises it.
+    bundle = {"source": {"installation": received.EINVOICE_INSTALLATION, "company": seller.tax_id or seller.name,
+                         "document": f"{invoice.type_code}/{invoice.issue_date[:4]}/{invoice.number}"}}
+    async with storing(session, company_id) as store:
+        # Stored as plain text: the bytes are kept exactly, and never served as markup.
+        meta = await store.file(raw, filename, "text/plain")
+        rid = await received.record_received(session, company_id, user.id, bundle=bundle, document=document,
+                                             link=None, original=meta)
+        row = await session.get(Projection, (company_id, rid), populate_existing=True)
+        kept = (row.state or {}).get("original") or {}
+        if kept.get("id") != meta["id"]:
+            await store.discard(meta)
+    return Response(status_code=302, headers={"Location": f"/docs/received/{rid}"})
+
+
 # ---------------------------------------------------------------------------
 # Shared import helper
 # ---------------------------------------------------------------------------
@@ -865,9 +958,13 @@ async def _import_bundle(
     session: AsyncSession,
     link: str | None,
 ) -> Response:
-    """File a .celerp bundle in Received. Returns a redirect to the Received entry."""
+    """File a .celerp bundle in Received. Returns a redirect to the Received entry. A bundle
+    whose source names the e-invoice installation is refused: it would land on, and revise, a
+    received e-invoice with a document no e-invoice check has passed."""
     if not isinstance(bundle, dict):
         raise HTTPException(status_code=422, detail=t("documents.err_share_damaged"))
+    if received.source_identity(bundle, link, "").installation == received.EINVOICE_INSTALLATION:
+        raise HTTPException(status_code=422, detail=catalog_refusal("documents.err_share_einvoice_source"))
     doc = bundle.get("doc") or {}
     if not isinstance(doc, dict) or not doc:
         raise HTTPException(status_code=422, detail=t("documents.err_share_empty"))

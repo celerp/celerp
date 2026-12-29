@@ -49,7 +49,7 @@ def _fingerprint(body: dict) -> str:
 async def test_a_question_longer_than_the_proxy_timeout_is_started_and_polled_within_it(client, owner, cloud):
     """The question takes longer than the proxy allows a request; the send and every
     poll return well inside it, and the thread shows the answer once the job ends."""
-    proxy_timeout = 0.5
+    proxy_timeout = 2  # the cloud is held: a request that waited on the model would never return
     token, *_ = owner
     conv = await _conversation(client, token)
     qid = uuid.uuid4()

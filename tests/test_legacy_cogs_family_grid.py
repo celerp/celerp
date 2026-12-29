@@ -18,7 +18,7 @@ import inspect
 
 import pytest
 
-from celerp.services import auto_je, lot_origin
+from celerp.services import auto_je, cash_basis, lot_origin, withholding_correction
 from gl_support import gl_totals
 from test_cost_restatement import _state
 from test_legacy_cogs_takeback import A_B, COGS, HALF_CENT, _play, normalized_by_upgrade, on_purchased, placed_elsewhere
@@ -38,6 +38,9 @@ NOT_LEGACY_BOOKING = {
     "fin": "an invoice that keeps its allocation",
     "bill": "a purchase",
     "cogs-adj": "a take-back or cost correction posted against a booking",
+    withholding_correction.FIX: "a bill's withheld tax booked after an upgrade",
+    cash_basis.MOVE: "cash-basis tax moved from pending to due",
+    cash_basis.CUTOFF: "cash-basis tax left pending at a cut-off",
 }
 _FAMILIES = {*auto_je._RECOGNITION_FAMILIES, auto_je._FULFILLMENT_COGS.pattern.split("(")[0]}
 if set(SALES) != _FAMILIES - set(NOT_LEGACY_BOOKING):

@@ -151,6 +151,26 @@ async def test_stock_given_back_no_longer_counts_as_used(session):
     assert await suggest_reorder(session, co.id, eid) == {"reorder_point": None, "reorder_qty": None}
 
 
+# Quantities used in the window -> (reorder point, reorder quantity). The single totals are the
+# ones Celerp Connect's daily usage rule for Shopify stores is held to (its reorder rule
+# tests), so both suggest the same units; the split ones total exactly 45 and 90.
+_USED_TO_LEVELS = [
+    ([1], (1, 1)), ([45], (4, 7)), ([90], (7, 14)), ([100], (8, 16)), ([450], (35, 70)), ([1234], (96, 192)),
+    ([2.2, 38.6, 4.2], (4, 7)), ([2.2, 74.9, 12.9], (7, 14)),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("used,levels", _USED_TO_LEVELS)
+async def test_suggestion_does_not_round_up_whole_units(session, used, levels):
+    co = await _company(session, "WholeCo")
+    eid = "item:whole-1"
+    await _emit(session, co.id, eid, "item.created", {"sku": "W", "name": "A", "quantity": 2000, "sell_by": "kg"})
+    for quantity in used:
+        await _emit(session, co.id, eid, "item.consumed", {"quantity_consumed": quantity})
+    assert await suggest_reorder(session, co.id, eid) == dict(zip(("reorder_point", "reorder_qty"), levels))
+
+
 @pytest.mark.asyncio
 async def test_suggest_no_history_is_blank(session):
     co = await _company(session, "BlankCo")

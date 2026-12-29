@@ -18,11 +18,17 @@ HOSTILE = ["12_50", "nan", "inf", "-Infinity", "1e3", "12 50"]
 _MEMO = {"entity_id": "doc:M1", "doc_type": "memo", "status": "paid", "memo_fixed_amounts": {"tax": 7},
          "currency": "USD"}
 
+_TAXES = [{"name": "VAT", "tax_type": "sales", "versions": [{"rate": 7.0}]}]
+
 # door: (method, url, form, {api mock: return}, the write, read the figure from its call)
 DOORS = {
+    # The rate cell edits the version in force on the company's today.
     "tax rate cell": ("PATCH", "/settings/taxes/0/rate", {}, {
-        "get_taxes": [{"name": "VAT", "rate": 7.0, "tax_type": "sales"}], "patch_taxes": None},
-        "patch_taxes", lambda c: c.args[1][0]["rate"]),
+        "get_taxes": _TAXES, "get_company": {"timezone": "UTC"}, "patch_taxes": None},
+        "patch_taxes", lambda c: c.args[1][0]["versions"][0]["rate"]),
+    "tax version rate cell": ("PATCH", "/settings/taxes/0/versions/0/rate", {}, {
+        "get_taxes": _TAXES, "get_company": {"timezone": "UTC"}, "patch_taxes": None},
+        "patch_taxes", lambda c: c.args[1][0]["versions"][0]["rate"]),
     "price-list multiplier": ("PATCH", "/settings/price-lists/1/multiplier", {}, {
         "get_price_lists": [{"name": "Retail"}, {"name": "Trade", "base": "Retail"}], "patch_price_lists": None},
         "patch_price_lists", lambda c: c.args[1][1]["multiplier"]),
@@ -123,6 +129,7 @@ async def _paste(col: str, text: str):
     mocks = {"get_doc": AsyncMock(return_value={"entity_id": "doc:1", "doc_type": "invoice", "line_items": [],
                                                 "version": 1}),
              "list_items": AsyncMock(return_value={"items": []}), "get_document_taxes": AsyncMock(return_value=[]),
+             "get_line_tax_component": AsyncMock(return_value=None),
              "patch_doc": AsyncMock(return_value={"event_id": "e"})}
     csv = f'description,{col}\nFirst,\nSecond,"{text}"\n'.encode()
     with patch.multiple("ui.api_client", **mocks):

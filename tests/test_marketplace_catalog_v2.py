@@ -93,7 +93,8 @@ def test_a_community_entry_without_its_exact_commit_is_not_listed(commit):
 def test_a_cached_community_entry_without_its_exact_commit_is_not_listed(_data_dir):
     unpinned = {k: v for k, v in GOOD.items() if k != "commit"}
     mc._cache_path().write_text(json.dumps({"fetched_at": 1, "modules": [unpinned, GOOD]}))
-    assert [m.get("commit") for m in mc.read_cached()] == [PIN]
+    modules, fetched_at = mc.read_cached()
+    assert [m.get("commit") for m in modules] == [PIN] and fetched_at == 1
 
 
 def test_an_official_entry_needs_no_commit():

@@ -834,6 +834,12 @@ class RelayCredentialError(RuntimeError):
         self.status_code = status_code
         super().__init__(f"relay auth failed ({status_code})")
 
+    @property
+    def refused(self) -> bool:
+        """The relay refused the credential itself; any other status is the relay failing,
+        so whether the credential is good is not known."""
+        return self.status_code in (401, 403)
+
 
 class RelayProtocolError(RuntimeError):
     """The relay answered successfully but violated the token response contract."""
@@ -948,6 +954,28 @@ def relay_session_headers() -> dict[str, str]:
         "X-Session-Token": _session_token,
         "X-Instance-ID": _instance_id or settings.gateway_instance_id,
     }
+
+
+async def relay_auth_headers(http_client) -> dict[str, str]:
+    """Request headers that sign this installation in to Celerp Connect: its live Connect
+    session when it has one, else its own credential (the bearer from /auth/token), which
+    the relay accepts with or without a Connect plan. RuntimeError when this installation
+    cannot sign in: it holds no credential, or the relay refused it (RelayCredentialError).
+    httpx.HTTPError when the relay could not be asked: no connection, or a sign-in answer
+    that neither accepts nor refuses the credential."""
+    import httpx
+
+    session = relay_session_headers()
+    if session["X-Session-Token"]:
+        return session
+    try:
+        bearer = await fetch_relay_bearer(http_client)
+    except (RelayCredentialError, RelayProtocolError) as exc:
+        if isinstance(exc, RelayCredentialError) and exc.refused:
+            raise
+        from ui.i18n import t
+        raise httpx.RemoteProtocolError(t("error.relay_unreachable")) from exc
+    return {"Authorization": f"Bearer {bearer}"}
 
 
 HANDOFF_BASE = "https://celerp.com"

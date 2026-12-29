@@ -19,6 +19,7 @@ document editor's item picker.
 """
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import time
@@ -32,6 +33,7 @@ import pytest
 
 from celerp.tax_regimes import default_line_taxes, get_regime, line_tax
 from celerp_docs.doc_money import draft_route
+from test_helpers import tax_list_body
 from ui.i18n import t
 
 from .conftest import _API_LIMITS, set_session_cookies
@@ -47,12 +49,13 @@ _INDIA_BEFORE = [
     {"name": "IGST 18%", "rate": 18.0, "tax_type": "both", "is_default": False},
     {"name": "Exempt", "rate": 0.0, "tax_type": "both", "is_default": False},
 ]
-_VAT_WHOLE = line_tax(next(tax for tax in get_regime("TH")["taxes"] if tax["name"] == "VAT 7%"))
+_VAT_WHOLE = line_tax(next(tax for tax in get_regime("TH")["taxes"] if tax["name"] == "VAT 7%"),
+                      dt.date.today(), "sales")
 
 
 def _default_factor(country: str) -> float:
     """What an invoice line of a company newly set up in ``country`` costs per unit of price."""
-    taxes = default_line_taxes(get_regime(country)["taxes"], "invoice", doc=None)
+    taxes = default_line_taxes(get_regime(country)["taxes"], "invoice", dt.date.today(), doc=None)
     return 1 + sum(tax["rate"] for tax in taxes) / 100
 
 
@@ -65,12 +68,17 @@ def _demo_company(api_server, ui_server, api, country: str, taxes: list[dict] | 
     with httpx.Client(base_url=api_server, headers={"Authorization": f"Bearer {token}"}, timeout=10,
                       limits=_API_LIMITS) as company, \
             httpx.Client(base_url=ui_server, cookies={"celerp_token": token}, timeout=30) as ui:
-        default = next(loc for loc in company.get("/companies/me/locations").json()["items"] if loc["is_default"])
-        r = company.patch(f"/companies/me/locations/{default['id']}",
-                          json={"address": {**(default.get("address") or {}), "country": country}})
+        # The company's country, then Update localization adds that country's taxes.
+        r = company.patch("/companies/me", json={"settings": {"country": country}})
+        assert r.status_code == 200, r.text
+        r = company.post("/settings/taxes/localization/preview")
+        assert r.status_code == 200, r.text
+        r = company.post("/settings/taxes/localization/confirm",
+                         json={"binding": r.json()["fingerprint"], "idempotency_key": uuid.uuid4().hex})
         assert r.status_code == 200, r.text
         if taxes is not None:
-            r = company.patch("/companies/me/taxes", json={"taxes": taxes})
+            r = company.patch("/companies/me/taxes",
+                              json=tax_list_body(company.get("/companies/me/taxes").json(), taxes))
             assert r.status_code == 200, r.text
         _seed_demo_items(company)
         items = company.get("/items", params={"filter": "demo", "limit": 500}).json()["items"]
@@ -283,11 +291,13 @@ def test_a_tax_changed_in_settings_is_not_charged_again_on_a_draft_that_holds_it
         assert r.status_code in (200, 201), r.text
         doc_id = r.json()["id"]
         for kind in ("taxes", "purchasing-taxes"):
-            taxes = [{**tax, **change} if tax["name"] == "VAT 7%" else tax
-                     for tax in company.get(f"/companies/me/{kind}").json()]
+            current = company.get(f"/companies/me/{kind}").json()
+            # A new rate replaces the row's versions with one open version at that rate.
+            taxes = [{**{k: v for k, v in tax.items() if not ("rate" in change and k == "versions")}, **change}
+                     if tax["name"] == "VAT 7%" else tax for tax in current]
             # Purchasing taxes the company never saved mirror its sales taxes, already changed.
             assert any(tax["name"] == change.get("name", "VAT 7%") and tax["is_default"] for tax in taxes), taxes
-            r = company.patch(f"/companies/me/{kind}", json={"taxes": taxes})
+            r = company.patch(f"/companies/me/{kind}", json=tax_list_body(current, taxes))
             assert r.status_code == 200, r.text
         _add_line(path, page, ui_server, company, ui, token, doc_id, items[1])
         doc = _each_line_at_100(company, doc_id)

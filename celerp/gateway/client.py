@@ -42,8 +42,8 @@ _CONNECT_FAILURES_ERROR = 3
 _OWNERSHIP_RETRY_SECONDS = 10
 _RETRYABLE_ERROR_SECONDS = 5
 # Lazy free-tier teardown: check this often, and drop the tunnel only after this
-# many seconds with no live share AND no proxied request (the grace window debounces
-# a revoke-then-reshare so it does not flap connect/disconnect).
+# many seconds without needing it (needs_connection) AND no proxied request (the grace
+# window debounces a revoke-then-reshare so it does not flap connect/disconnect).
 _REAP_INTERVAL = 15 * 60   # seconds
 _REAP_GRACE = 5 * 60       # seconds
 # A single websocket send that cannot be handed to the transport within this long means the
@@ -157,16 +157,6 @@ async def _pieces(body: bytes, size: int):
 def _declared_length(resp: httpx.Response) -> int | None:
     raw = resp.headers.get("content-length", "")
     return int(raw) if raw.isdigit() else None
-
-
-def _shop_key(handle: str | None) -> str:
-    """Normalize a Shopify store handle/shop domain for comparison (strip scheme,
-    trailing slash, and the .myshopify.com suffix), so a token's `store_handle`
-    and a webhook's `shop` compare equal regardless of stored form."""
-    s = (handle or "").strip().lower()
-    for pre in ("https://", "http://"):
-        s = s.removeprefix(pre)
-    return s.rstrip("/").removesuffix(".myshopify.com")
 
 
 class GatewayClient:
@@ -443,8 +433,8 @@ class GatewayClient:
         await self._close_http_transport()
 
     async def _should_reap(self) -> bool:
-        """A free instance with no live share and no recent proxied request should
-        drop its tunnel. A paid instance (public_url set) is never reaped. Best
+        """A free instance that does not need its tunnel (needs_connection) and has
+        no recent proxied request should drop it. A paid instance (public_url set) is never reaped. Best
         effort: any error reading state defers teardown (returns False)."""
         try:
             if self._proxy_draining is not None or self._inflight:
@@ -452,8 +442,8 @@ class GatewayClient:
             from celerp.config import settings
             if settings.celerp_public_url:
                 return False
-            from celerp.gateway import has_active_share
-            if await has_active_share():
+            from celerp.gateway import needs_connection
+            if await needs_connection():
                 return False
             last = self._last_request_monotonic
             if last and (time.monotonic() - last) < _REAP_GRACE:
@@ -475,10 +465,11 @@ class GatewayClient:
             if not self._running:
                 return
             if await self._should_reap():
-                log.info("Gateway: no active share and idle past grace; dropping tunnel.")
-                await self.close()
+                log.info("Gateway: tunnel not needed and idle past grace; dropping tunnel.")
+                # The slot empties first: close() ends run(), which cancels this task.
                 if get_client() is self:
                     set_client(None)
+                await self.close()
                 return
 
     @property
@@ -552,6 +543,8 @@ class GatewayClient:
             async with websockets.connect(
                 self._url, ssl=_ssl_ctx, ping_interval=20, ping_timeout=20, max_size=160 * 1024 * 1024
             ) as ws:
+                if self._stop_event.is_set():
+                    return  # stopped while connecting: close() had no socket to close
                 self._ws = ws
                 # Read current TOS version from config
                 from celerp.config import read_config
@@ -622,6 +615,7 @@ class GatewayClient:
         "invoice.dispute": "_handle_invoice_dispute",
         "collection.attempt": "_handle_collection_attempt",
         "collection.binding": "_handle_collection_binding",
+        "shopify.compliance": "_handle_shopify_compliance",
     }
     # Payload forms this install reads, declared beside the delivery types: Cloud holds
     # a delivery of a payment Stripe split over invoices (its "shares") from a version
@@ -825,6 +819,7 @@ class GatewayClient:
         try:
             import sqlalchemy as sa
 
+            from celerp.connectors.shopify import shop_key
             from celerp.connectors.webhooks import WebhookEvent, handle_webhook
             from celerp.db import get_session_ctx
             from celerp.models.connector_config import ConnectorConfig
@@ -838,7 +833,7 @@ class GatewayClient:
                 configs = rows.all()
 
             event = WebhookEvent(platform="shopify", topic=topic, payload=data)
-            want = _shop_key(shop)
+            want = shop_key(shop)
             for (company_id,) in configs:
                 # Guard against a misrouted/stale delivery: only sync when the webhook's
                 # shop matches this instance's connected store. (Companies on an instance
@@ -847,7 +842,7 @@ class GatewayClient:
                 await handle_webhook(
                     event,
                     company_id,
-                    store_matches=lambda handle: not want or _shop_key(handle) == want,
+                    store_matches=lambda handle: not want or shop_key(handle) == want,
                 )
         except Exception as exc:
             log.warning("shopify webhook handling failed (topic=%s): %s", topic, exc)
@@ -903,6 +898,11 @@ class GatewayClient:
         """Record a payer's card on file for automatic collection and acknowledge it once recorded."""
         from celerp.services.collection import receive_binding
         await self._receive_delivery("collection.binding", receive_binding, payload)
+
+    async def _handle_shopify_compliance(self, payload: dict) -> None:
+        """Handle a Shopify privacy request and acknowledge it once handled."""
+        from celerp.connectors.shopify_compliance import receive_compliance
+        await self._receive_delivery("shopify.compliance", receive_compliance, payload)
 
     async def _receive_delivery(self, kind: str, receive, payload: dict) -> None:
         """Hand a Celerp Connect delivery to *receive*; acknowledge it once *receive*

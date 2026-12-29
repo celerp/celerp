@@ -37,6 +37,13 @@ _INSTALL_CONTROLS = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _empty_catalog(monkeypatch):
+    """The Modules page reads the marketplace catalog for update notices: an empty one, never
+    the network. A test that needs entries patches its own over this."""
+    monkeypatch.setattr("ui.marketplace_catalog.fetch_catalog", AsyncMock(return_value=([], False)))
+
+
 @pytest.fixture
 async def ui_client():
     from ui.app import app as ui_app

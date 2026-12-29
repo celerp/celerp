@@ -32,6 +32,7 @@ SERVER_BUILT = {
     "celerp/events/engine.py::connector_upsert": "the primitive; each connector's caller is its own row here",
     "celerp/services/attachments.py::attach_file": "writes only the files list it builds",
     "celerp/services/demo.py::follow_books_currency": "writes the books' currency onto the demo documents it seeded",
+    "celerp/services/withholding_correction.py::_mark": "writes the withholding correction flag and entry it posts",
     "default_modules/celerp-admin/celerp_admin/routes.py::_check_inverted_doc_dates":
         "rewrites the issue and due dates of a document already stored",
     "default_modules/celerp-contacts/celerp_contacts/routes.py::merge_contacts_service":
@@ -45,6 +46,8 @@ SERVER_BUILT = {
         "builds the order from the fields it maps",
     "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_invoice_from_stripe":
         "builds the invoice from the Stripe fields it maps, its subscription link included",
+    "default_modules/celerp-docs/celerp_docs/doc_service.py::draw_shopify_order_stock":
+        "writes only the amount outstanding the store stated, back over the figure a line rebinding recounted",
     "default_modules/celerp-docs/celerp_docs/doc_service.py::link_stripe_invoice":
         "writes only the agreement period and service dates it places the invoice on",
     "default_modules/celerp-docs/celerp_docs/doc_service.py::upsert_credit_note_from_stripe":

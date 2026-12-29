@@ -6,7 +6,7 @@
   "routes": ["/modules"],
   "permission": "manage_company_settings",
   "order": 8,
-  "checked": "c4e1a069ef31ad072279ce483725977af063c4efd3e1fc2a3321dd85a2131919",
+  "checked": "447d91cf9c900a64c2fdc556837fee46d2650f342b9fe20328aaecfbfc90b954",
   "steps": [
     {
       "text": "{title} lists the modules this company can use. Turn one on to add its screens to the side menu, or off to hide them; turning a module off keeps its records.",
@@ -19,6 +19,12 @@
       "labels": {"market": "modules.tab_marketplace", "community": "modules.tab_community"},
       "image": "img/modules-2.webp",
       "capture": {"route": "/modules", "selector": "main", "actions": [], "evidence": ["{market}", "{community}"]}
+    },
+    {
+      "text": "When the marketplace lists a newer version of a module, its version column reads Update available with the release notes; nothing installs from the notice. A module that a tax authority obligation names can't be turned off while that obligation is in force or starts later, and the page names the obligation beside the button.",
+      "labels": {},
+      "image": "img/modules-versions.webp",
+      "capture": {"route": "/modules", "selector": "main", "actions": [], "evidence": ["#local-modules-table th:nth-child(4)"]}
     },
     {
       "text": "You can also ask the assistant which modules are on, or to turn one on or off. It shows each change as a card and makes it only when you confirm.",

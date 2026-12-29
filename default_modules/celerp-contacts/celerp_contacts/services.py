@@ -1,17 +1,21 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: MIT
 
+import json
 import uuid
 from collections.abc import Sequence
 
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from celerp.events.engine import emit_event, find_event_by_idempotency
 from celerp.importers.results import REFUSED_STATUSES, ImportOutcome, failure_reason, record_refused, row_refusal
 from celerp.models.projections import Projection
 from celerp.accounting_roles import Refused, catalog_refusal
+from celerp.localization.identity import checked_rows, legacy_identity_row
+from celerp.localization.language import require_document_language
+from celerp.services.account_roles import current_settings
 from celerp.services.currencies import require_currency_code, require_email, require_phone
 from celerp.services.money import check_typed_amount
 from celerp.services.peer_import import SourceRevision
@@ -22,8 +26,8 @@ CONTACT_CREATED = "crm.contact.created"
 _DELETED = "deleted"
 CONTACT_WRITE_FIELDS = frozenset({
     "name", "company_name", "website", "email", "phone", "currency",
-    "billing_address", "shipping_address", "tax_id", "contact_type",
-    "price_list", "payment_terms", "credit_limit", "attributes", "tags",
+    "billing_address", "shipping_address", "tax_ids", "contact_type",
+    "price_list", "payment_terms", "credit_limit", "attributes", "tags", "document_language",
 })
 
 
@@ -33,7 +37,7 @@ def require_contact_write_fields(values: dict) -> None:
 
 
 _NULLABLE_CONTACT_FIELDS = frozenset({
-    "company_name", "email", "phone", "billing_address", "shipping_address", "currency",
+    "company_name", "email", "phone", "billing_address", "shipping_address", "currency", "document_language",
 })
 
 
@@ -50,15 +54,38 @@ class CRMImportRecord(BaseModel):
 def require_contact_fields(values: dict, current: dict | None = None) -> None:
     """Refuse (422) a contact write breaking the rules every contact keeps, whichever door
     it comes through: a name that is not blank, a recognised currency, a phone with enough
-    digits, one email address and a credit limit the books can store (money's storage
-    check). ``values`` are the fields the write sets; ``current`` is the contact as it
-    stands, None for a new one."""
+    digits, one email address, a document language the app has and a credit limit the books
+    can store (money's storage check). ``values`` are the fields the write sets; ``current``
+    is the contact as it stands, None for a new one."""
     if (current is None or "name" in values) and not str(values.get("name") or "").strip():
         raise HTTPException(status_code=422, detail=catalog_refusal("contacts.err_name_required"))
     require_currency_code(values.get("currency"))
     require_phone(values.get("phone"))
     require_email(values.get("email"))
+    require_document_language(values.get("document_language"))
     check_typed_amount(values.get("credit_limit"))
+
+
+def imported_tax_ids(data: dict, settings: dict) -> tuple[dict, list[dict]]:
+    """An imported row's data with its tax numbers as a ``tax_ids`` list, and the rows converted
+    from a plain ``tax_id``. A ``tax_ids`` cell from a CSV file is JSON text and wins over a
+    ``tax_id`` beside it (an exported file carries both); a blank cell leaves the field as it is.
+    A ``tax_id`` alone becomes one row by the company's country rule, a value over 64 characters
+    kept whole under ``other``. Rows that are not JSON or not a list refuse the row (422)."""
+    out = {k: v for k, v in data.items() if k not in ("tax_id", "tax_ids")}
+    cell, plain = data.get("tax_ids"), data.get("tax_id")
+    if isinstance(cell, str) and cell.strip():
+        try:
+            out["tax_ids"] = json.loads(cell)
+        except ValueError:
+            raise HTTPException(status_code=422, detail=catalog_refusal("tax_id.err_list")) from None
+    elif cell not in (None, ""):
+        out["tax_ids"] = cell
+    elif isinstance(plain, str) and plain.strip():
+        row, _ = legacy_identity_row(plain.strip(), (settings.get("localization") or {}).get("country"), settings)
+        out["tax_ids"] = [row]
+        return out, [row]
+    return out, []
 
 
 def contact_import_identity(data: dict) -> str:
@@ -125,6 +152,7 @@ async def import_contact_records(
         select(Projection.entity_id).where(Projection.company_id == company_id, Projection.entity_type == "contact")
     )).scalars().all()
     states = {cid: dict(r.state or {}) for cid, r in (await lock_contacts(session, company_id, ids)).items()}
+    settings = await current_settings(session, company_id)
     outcome = ImportOutcome()
     for rec in records:
         label = str(rec.data.get("name") or rec.entity_id)
@@ -135,11 +163,12 @@ async def import_contact_records(
             outcome.add(rec.entity_id, "rejected", row_refusal(label, catalog_refusal("contacts.err_import_own_contact")))
             continue
         try:
-            require_contact_write_fields(rec.data)
+            data, converted = imported_tax_ids(rec.data, settings)
+            require_contact_write_fields(data)
         except HTTPException as exc:
             outcome.add(rec.entity_id, "rejected", row_refusal(label, exc))
             continue
-        identity = contact_import_identity(rec.data)
+        identity = contact_import_identity(data)
         keyed = await find_event_by_idempotency(session, company_id, rec.idempotency_key)
         # A row sharing the identity of the company's own contact is another contact.
         candidates = {cid for cid, state in states.items() if match_identity and identity and _live(state)
@@ -160,10 +189,13 @@ async def import_contact_records(
             continue
         contact_id = next(iter(candidates), None)
         state = states[contact_id] if contact_id else None
-        incoming = {k: v for k, v in rec.data.items()
+        incoming = {k: v for k, v in data.items()
                     if v is not None or (contact_id and allow_null_updates and k in _NULLABLE_CONTACT_FIELDS)}
         try:
             require_contact_fields(incoming, state)
+            if "tax_ids" in incoming:
+                incoming["tax_ids"] = checked_rows(
+                    incoming["tax_ids"], [*(state or {}).get("tax_ids", []), *converted], settings)
         except HTTPException as exc:
             outcome.add(rec.entity_id, "rejected", row_refusal(label, exc))
             continue
@@ -219,15 +251,18 @@ async def create_crm_entity(session, company_id: str, entity_type: str, data: di
     )
 
 
-async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
+async def upsert_contact_from_shopify(company_id: str, customer: dict, *, store: str) -> str:
     """
-    Create or update a CRM contact from a Shopify customer dict.
-    Returns "created", "updated", or "noop".
+    Create or update a CRM contact from a Shopify customer dict imported from ``store``.
+    Returns "created", "updated", or "noop" (also for a customer erased at Shopify's request).
 
     Idempotency key: shopify:customer:{customer_id}
-    Maps: id, email, first_name, last_name, phone → CelERP contact fields.
+    Maps: id, email, first_name, last_name, phone → CelERP contact fields, and the store
+    (attributes.shopify_store, SHOPIFY_STORE) that a privacy request naming only an email
+    is matched against.
     """
-    idem_key = f"shopify:customer:{customer['id']}"
+    from celerp.connectors.shopify import SHOPIFY_STORE, customer_key, shop_key
+    idem_key = customer_key(customer["id"])
     addr = (customer.get("addresses") or [{}])[0]
     name_parts = [customer.get("first_name", ""), customer.get("last_name", "")]
     name = " ".join(p for p in name_parts if p).strip() or customer.get("email", f"shopify:{customer['id']}")
@@ -237,12 +272,139 @@ async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
         "phone": customer.get("phone") or addr.get("phone"),
         "attributes": {
             "shopify_id": str(customer["id"]),
+            SHOPIFY_STORE: shop_key(store),
             "city": addr.get("city"),
             "country": addr.get("country"),
         },
     }
-    outcome, _ = await _emit_contact(company_id, idem_key, data)
+    outcome, _ = await _emit_contact(company_id, idem_key, data, shopify_customer=customer["id"])
     return outcome
+
+
+async def _shopify_customer(session, company_id, customer_id) -> dict:
+    """The contacts a Shopify customer was imported as, by entity id: the one keyed by its id
+    first and, when that one was merged away, the live contact it was merged into."""
+    from celerp.connectors.shopify import customer_key
+    states = await _contact_states(session, company_id, customer_key(customer_id))
+    keyed = next(iter(states), None)
+    held = dict.fromkeys(e for e in (keyed, live_successor(states, keyed)) if e is not None)
+    return {eid: states[eid] for eid in held}
+
+
+async def shopify_customer_contacts(company_id: str, customer_id) -> dict:
+    """The contacts this company holds for a Shopify customer, by entity id (_shopify_customer)."""
+    from celerp.db import SessionLocal
+    async with SessionLocal() as session:
+        return await _shopify_customer(session, company_id, customer_id)
+
+
+async def _shopify_values(session, company_id, imported: dict, kept: str, key: str,
+                          personal) -> dict:
+    """What the Shopify customer gave each personal field: its imported contact's values,
+    and what Shopify's later updates wrote onto the contact it was merged into."""
+    from celerp.connectors.shopify import CUSTOMER_PLACE
+    from celerp.models.ledger import LedgerEntry
+    given: dict[str, set] = {}
+
+    def add(values: dict) -> None:
+        for field in personal:
+            if values.get(field) is not None:
+                given.setdefault(field, set()).add(values[field])
+        for field in CUSTOMER_PLACE:
+            if (values.get("attributes") or {}).get(field) is not None:
+                given.setdefault(field, set()).add(values["attributes"][field])
+
+    add(imported)
+    rows = (await session.execute(select(LedgerEntry.data).where(
+        LedgerEntry.company_id == uuid.UUID(str(company_id)), LedgerEntry.entity_id == kept,
+        LedgerEntry.metadata_["import_key"].as_string() == key))).scalars().all()
+    for data in rows:
+        add({k: c.get("new") for k, c in ((data or {}).get("fields_changed") or {}).items()})
+    return given
+
+
+def _scrubbed(values: dict, erased, anonymized: dict) -> dict:
+    """``values`` with each personal field ``erased`` says the customer gave set as the
+    erasure leaves it, and each such city or country taken out of its attributes."""
+    from celerp.connectors.shopify import CUSTOMER_PLACE
+    out = dict(values)
+    for field in anonymized:
+        if out.get(field) is not None and erased(field, out[field]):
+            out[field] = anonymized[field]
+    if isinstance(out.get("attributes"), dict):
+        out["attributes"] = {k: v for k, v in out["attributes"].items()
+                             if not (k in CUSTOMER_PLACE and v is not None and erased(k, v))}
+    return out
+
+
+async def _scrub_history(session, company_id, entity_id: str, erased, anonymized: dict) -> None:
+    """Rewrite the contact's earlier events so none keeps a value ``erased`` says the
+    customer gave: History shows none and a replay of the ledger brings none back. A
+    rewritten event no longer holds the content its idempotency key was made from, so it is
+    keyed as erased, and the same content imported again is written. A contact's events hold
+    no money, so the books are as they were."""
+    from celerp.models.ledger import LedgerEntry
+    cid = uuid.UUID(str(company_id))
+    rows = (await session.execute(select(LedgerEntry.id, LedgerEntry.data).where(
+        LedgerEntry.company_id == cid, LedgerEntry.entity_id == entity_id))).all()
+    for row_id, data in rows:
+        data = data or {}
+        scrubbed = _scrubbed(data, erased, anonymized)
+        if isinstance(data.get("fields_changed"), dict):
+            scrubbed["fields_changed"] = {
+                field: {k: (_scrubbed({field: v}, erased, anonymized)[field] if k in ("old", "new") else v)
+                        for k, v in change.items()} if isinstance(change, dict) else change
+                for field, change in data["fields_changed"].items()}
+        if scrubbed != data:
+            await session.execute(update(LedgerEntry).where(
+                LedgerEntry.company_id == cid, LedgerEntry.id == row_id).values(
+                data=scrubbed, idempotency_key=f"shopify-erased:{row_id}"))
+
+
+async def redact_shopify_customer(company_id: str, customer_id) -> None:
+    """Anonymize what a Shopify customer was imported as: its contact stays, named by the
+    customer's Shopify id as an import without a name is, with no email, phone, city or
+    country. When the person merged it into a contact of their own, that contact loses only
+    the values Shopify gave it (_shopify_values); its own stay. The contacts' earlier events
+    lose the same values (_scrub_history). Runs under the company's lock, the lock a rebuild
+    of its records takes, with the contacts locked and read again, so no write or replay
+    lands mid-erasure. Safe to run again. Not undoable: the store's customer asked for the
+    erasure."""
+    from celerp.connectors.shopify import anonymized_customer, customer_key
+    from celerp.db import SessionLocal
+    from celerp.services.company_lock import lock_company
+    from celerp_contacts.migration_sink import CONTACT
+    from celerp_contacts.references import lock_contacts
+    anonymized = anonymized_customer(customer_id)
+    key = customer_key(customer_id)
+    async with SessionLocal() as session:
+        await lock_company(session, uuid.UUID(str(company_id)))
+        locked: set = set()
+        while set(held := await _shopify_customer(session, company_id, customer_id)) - locked:
+            locked |= set(held)
+            await lock_contacts(session, uuid.UUID(str(company_id)), sorted(locked))
+        keyed = next(iter(held), None)
+        given = None
+        for eid, state in held.items():
+            if eid == keyed:
+                def erased(field, value):
+                    return True
+            else:
+                if given is None:
+                    given = await _shopify_values(session, company_id, held[keyed], eid, key, anonymized)
+
+                def erased(field, value, given=given):
+                    return value in given.get(field, ())
+            await _scrub_history(session, company_id, eid, erased, anonymized)
+            changes = _scrubbed(state, erased, anonymized)
+            changed = {k: {"new": v} for k, v in changes.items() if state.get(k) != v}
+            if changed:
+                await emit_event(
+                    session, company_id=company_id, entity_id=eid, entity_type=CONTACT,
+                    event_type="crm.contact.updated", data={"fields_changed": changed},
+                    actor_id=None, location_id=None, source="connector",
+                    idempotency_key=f"shopify-redact:{eid}:{uuid.uuid4()}", metadata_={})
+        await session.commit()
 
 
 class ContactGone(Refused):
@@ -266,18 +428,23 @@ async def _contact_states(session, company_id, idem_key: str) -> dict:
 
 
 async def _emit_contact(company_id: str, idem_key: str, data: dict,
-                        on_create: dict | None = None) -> tuple[str, str]:
+                        on_create: dict | None = None, shopify_customer=None) -> tuple[str, str]:
     """Shared contact create-or-update of a platform's record, as (outcome, entity_id): drop
     None fields, then upsert (content-based dedup, resolved to the contact's stable idem_key);
     outcome "created", "updated" or "noop". ``on_create`` holds what only a new contact is
     given (connector_upsert), so the same record met again is the same content. A contact a person merged into another is followed
     (live_successor): the change lands on the contact they kept, its attributes kept beside the
-    platform's, through the contact import's own writer. One they deleted refuses the record."""
+    platform's, through the contact import's own writer. One they deleted refuses the record.
+    ``shopify_customer`` is the record's Shopify customer id: one Shopify had erased is not
+    written again (customer_erased)."""
+    from celerp.connectors.shopify_compliance import customer_erased
     from celerp.db import SessionLocal
     from celerp.events.engine import connector_upsert
 
     data = {k: v for k, v in data.items() if v is not None}
     async with SessionLocal() as session:
+        if shopify_customer is not None and await customer_erased(session, shopify_customer):
+            return "noop", f"contact:{idem_key}"
         states = await _contact_states(session, company_id, idem_key)
         keyed = next(iter(states), None)
         try:

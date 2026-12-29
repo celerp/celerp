@@ -18,10 +18,21 @@ import respx
 # ── relay_token.fetch_context ────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_fetch_context_none_without_session():
-    from celerp.connectors.relay_token import fetch_context
-    with patch("celerp.gateway.state.get_session_token", return_value=None):
-        assert await fetch_context("co", "shopify") is None
+async def test_fetch_context_without_any_credential_cannot_ask_the_relay():
+    """With no Connect session and no installation credential there is no way to sign in:
+    whether the relay holds the connection is not known, and no token read is sent."""
+    from celerp.config import settings
+    from celerp.connectors.relay_token import RelaySignedOut, fetch_context
+    with patch("celerp.gateway.state._session_token", ""), \
+         patch.object(settings, "gateway_token", ""), \
+         patch("celerp.gateway.state.relay_http_url", return_value="https://relay.test"), \
+         patch("celerp.connectors.ownership.connector_owned_by_company",
+               new=AsyncMock(return_value=True)), \
+         respx.mock(assert_all_called=False) as mock, \
+         pytest.raises(RelaySignedOut):
+        read = mock.get("https://relay.test/tokens/shopify/access-token")
+        await fetch_context("co", "shopify")
+    assert not read.called
 
 
 @pytest.mark.asyncio
@@ -29,7 +40,7 @@ async def test_fetch_context_builds_ctx_from_relay():
     from celerp.connectors.relay_token import fetch_context
     with patch("celerp.gateway.state.get_session_token", return_value="tok"), \
          patch("celerp.gateway.state.relay_http_url", return_value="https://relay.test"), \
-         patch("celerp.gateway.state.relay_session_headers", return_value={}), \
+         patch("celerp.gateway.state.relay_session_headers", return_value={"X-Session-Token": "tok"}), \
          patch("celerp.connectors.ownership.connector_owned_by_company",
                new=AsyncMock(return_value=True)), \
          respx.mock:
@@ -47,7 +58,7 @@ async def test_fetch_context_xero_reads_connected_organisation():
     from celerp.connectors.relay_token import fetch_context
     with patch("celerp.gateway.state.get_session_token", return_value="tok"), \
          patch("celerp.gateway.state.relay_http_url", return_value="https://relay.test"), \
-         patch("celerp.gateway.state.relay_session_headers", return_value={}), \
+         patch("celerp.gateway.state.relay_session_headers", return_value={"X-Session-Token": "tok"}), \
          patch("celerp.connectors.ownership.connector_owned_by_company",
                new=AsyncMock(return_value=True)), \
          respx.mock:
@@ -64,7 +75,7 @@ async def test_fetch_context_none_on_relay_error():
     from celerp.connectors.relay_token import fetch_context
     with patch("celerp.gateway.state.get_session_token", return_value="tok"), \
          patch("celerp.gateway.state.relay_http_url", return_value="https://relay.test"), \
-         patch("celerp.gateway.state.relay_session_headers", return_value={}), \
+         patch("celerp.gateway.state.relay_session_headers", return_value={"X-Session-Token": "tok"}), \
          patch("celerp.connectors.ownership.connector_owned_by_company",
                new=AsyncMock(return_value=True)), \
          respx.mock:
@@ -77,13 +88,31 @@ async def test_fetch_context_raises_when_relay_requires_update():
     from celerp.connectors.relay_token import ConnectorUpgradeRequired, fetch_context
     with patch("celerp.gateway.state.get_session_token", return_value="tok"), \
          patch("celerp.gateway.state.relay_http_url", return_value="https://relay.test"), \
-         patch("celerp.gateway.state.relay_session_headers", return_value={}), \
+         patch("celerp.gateway.state.relay_session_headers", return_value={"X-Session-Token": "tok"}), \
          patch("celerp.connectors.ownership.connector_owned_by_company",
                new=AsyncMock(return_value=True)), \
          respx.mock:
         respx.get("https://relay.test/tokens/xero/context").mock(return_value=httpx.Response(426))
         with pytest.raises(ConnectorUpgradeRequired, match="Update Celerp to keep syncing Xero."):
             await fetch_context("co-1", "xero")
+
+
+@pytest.mark.asyncio
+async def test_a_store_to_open_from_shopify_admin_is_asked_for_not_retried():
+    """The relay answers 409 when the store's token must be granted again from Shopify
+    Admin: the person is asked to reconnect, the work is not retried as unreachable."""
+    from celerp.connectors.relay_token import StoreSyncRefused, fetch_context
+    with patch("celerp.gateway.state.get_session_token", return_value="tok"), \
+         patch("celerp.gateway.state.relay_http_url", return_value="https://relay.test"), \
+         patch("celerp.gateway.state.relay_session_headers", return_value={"X-Session-Token": "tok"}), \
+         patch("celerp.connectors.ownership.connector_owned_by_company",
+               new=AsyncMock(return_value=True)), \
+         respx.mock:
+        respx.get("https://relay.test/tokens/shopify/access-token").mock(
+            return_value=httpx.Response(409, json={"detail": "Open the app from Shopify Admin"}))
+        with pytest.raises(StoreSyncRefused) as refused:
+            await fetch_context("co-1", "shopify")
+    assert refused.value.detail["message_key"] == "connectors.shopify_reconnect"
 
 
 # ── gateway webhook dispatch ─────────────────────────────────────────────────

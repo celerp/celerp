@@ -1,22 +1,37 @@
 {
   "TH": {
     "version": "fixture",
-    "schema_version": 1,
-    "sha256": "1c1a2679a1e7f99dbee7b914501212570d3c0f6c6580f124e5a4406c4f744416"
+    "schema_version": 2,
+    "sha256": "be6152a01b33f31d6b9fad2da5017b95f36ac639da8730425fe60757a85abe7f"
   },
   "MY": {
     "version": "fixture",
-    "schema_version": 1,
-    "sha256": "1694b05c375535dbe55068b854c2c4f1b356395d7c0ebf096e8182013e55f321"
+    "schema_version": 2,
+    "sha256": "252e2b4000161356e5ab3a66e72ceb7953f1c093231ccf9c778a3d30cf5a3cd7"
   },
   "AU": {
     "version": "fixture",
-    "schema_version": 1,
-    "sha256": "7720729a2dc480e51fa2f6d4f22fbd5c2bb69d724bdaf1df328005746efb3078"
+    "schema_version": 2,
+    "sha256": "57d945cd32df596d9c36c66ab9770675c5624d7792b8ad7fcd2d5f089aa38eb7"
   },
   "IN": {
     "version": "fixture",
-    "schema_version": 1,
-    "sha256": "5211832646f83bd7b85fe1e82b01e36348d9a7a5942ae9dd8185498559e80c23"
+    "schema_version": 2,
+    "sha256": "281566e9b20d31377beaabae4d9c764cb36acf47878c0e27549b1d5cbbba9af9"
+  },
+  "zzPH": {
+    "version": "fixture",
+    "schema_version": 2,
+    "sha256": "b1f9a46e76d76f3f91563f4e87258576895a4b0bc185fa77abbe1fd929bee475"
+  },
+  "zzES": {
+    "version": "fixture",
+    "schema_version": 2,
+    "sha256": "742fdd439668f477538656d178f9e0ecaa714c6ce3b7899842baf4b2f6af01ea"
+  },
+  "zzET": {
+    "version": "fixture",
+    "schema_version": 2,
+    "sha256": "ffc278f44de6d3186fb4e7979f2fa4f1105b20c6b2b5f1e08842c7af8067d269"
   }
 }

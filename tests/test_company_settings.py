@@ -3,11 +3,11 @@
 """Tests: company settings read-back, settings persistence, and accounting API availability.
 
 Covers:
-  - PATCH /companies/me stores the general settings (timezone, tax_id, phone, address)
+  - PATCH /companies/me stores the general settings (timezone, tax_ids, phone, address)
     and PATCH /companies/me/books the books settings (currency, fiscal_year_start);
     GET /companies/me returns them
   - Merging: PATCH with a subset does not clobber other settings keys
-  - api_client._flatten_company exposes tax_id, phone, address at top level
+  - api_client._flatten_company exposes tax_ids, phone, address at top level
   - Accounting routes exist (chart, P&L, balance sheet, trial balance)
     when celerp-accounting module is loaded
   - cli._config_to_env sets MODULE_DIR
@@ -64,8 +64,8 @@ async def test_patch_company_currency_roundtrips(client):
 
 
 @pytest.mark.asyncio
-async def test_patch_company_tax_id_phone_address(client):
-    """tax_id, phone, address stored in settings are returned by GET."""
+async def test_patch_company_tax_ids_phone_address(client):
+    """tax_ids, phone, address stored in settings are returned by GET."""
     token = await _register(client)
 
     r = await client.patch("/companies/me/books", json={"currency": "THB", "fiscal_year_start": "01-01"},
@@ -73,7 +73,7 @@ async def test_patch_company_tax_id_phone_address(client):
     assert r.status_code == 200, r.text
     settings = {
         "timezone": "Asia/Bangkok",
-        "tax_id": "1234567890123",
+        "tax_ids": [{"scheme": "other", "number": "1234567890123", "label": "", "valid_from": None}],
         "phone": "+66-2-123-4567",
         "address": "123 Main St\nBangkok 10110",
     }
@@ -83,7 +83,7 @@ async def test_patch_company_tax_id_phone_address(client):
     r2 = await client.get("/companies/me", headers=_auth(token))
     assert r2.status_code == 200
     s = r2.json()["settings"]
-    assert s["tax_id"] == "1234567890123"
+    assert s["tax_ids"] == [{"scheme": "other", "number": "1234567890123", "label": "", "valid_from": None}]
     assert s["phone"] == "+66-2-123-4567"
     assert s["address"] == "123 Main St\nBangkok 10110"
     assert (s["currency"], s["fiscal_year_start"]) == ("THB", "01-01")
@@ -98,10 +98,10 @@ async def test_patch_company_merge_does_not_clobber(client):
     """
     token = await _register(client)
 
-    # First: the currency through the books, tax_id through company settings
+    # First: the currency through the books, tax_ids through company settings
     assert (await client.patch("/companies/me/books", json={"currency": "USD"},
                                headers=_auth(token))).status_code == 200
-    assert (await client.patch("/companies/me", json={"settings": {"tax_id": "999888777"}},
+    assert (await client.patch("/companies/me", json={"settings": {"tax_ids": [{"scheme": "other", "number": "999888777", "label": "", "valid_from": None}]}},
                                headers=_auth(token))).status_code == 200
 
     # Second patch: update only timezone
@@ -112,7 +112,7 @@ async def test_patch_company_merge_does_not_clobber(client):
     s = r.json()["settings"]
     # Both the first and second patch values must survive
     assert s["currency"] == "USD"
-    assert s["tax_id"] == "999888777"
+    assert s["tax_ids"] == [{"scheme": "other", "number": "999888777", "label": "", "valid_from": None}]
     assert s["timezone"] == "UTC"
 
 
@@ -134,7 +134,7 @@ async def test_patch_company_name_direct(client):
 # ---------------------------------------------------------------------------
 
 def test_flatten_company_exposes_settings_fields():
-    """_flatten_company must expose tax_id, phone, address, currency etc. at top level."""
+    """_flatten_company must expose tax_ids, phone, address, currency etc. at top level."""
     from ui.api_client import _flatten_company
 
     raw = {
@@ -145,7 +145,7 @@ def test_flatten_company_exposes_settings_fields():
             "currency": "SGD",
             "timezone": "Asia/Singapore",
             "fiscal_year_start": "04-01",
-            "tax_id": "T1234567X",
+            "tax_ids": [{"scheme": "other", "number": "T1234567X", "label": "", "valid_from": None}],
             "phone": "+65-6123-4567",
             "address": "1 Marina Blvd",
         },
@@ -154,7 +154,7 @@ def test_flatten_company_exposes_settings_fields():
     assert flat["currency"] == "SGD"
     assert flat["timezone"] == "Asia/Singapore"
     assert flat["fiscal_year_start"] == "04-01"
-    assert flat["tax_id"] == "T1234567X"
+    assert flat["tax_ids"] == [{"scheme": "other", "number": "T1234567X", "label": "", "valid_from": None}]
     assert flat["phone"] == "+65-6123-4567"
     assert flat["address"] == "1 Marina Blvd"
 
@@ -164,7 +164,7 @@ def test_flatten_company_missing_settings_fields_are_none():
     from ui.api_client import _flatten_company
 
     flat = _flatten_company({"id": "x", "name": "X", "slug": "x", "settings": {}})
-    assert flat["tax_id"] is None
+    assert flat["tax_ids"] is None
     assert flat["phone"] is None
     assert flat["address"] is None
     assert flat["currency"] is None
@@ -284,3 +284,26 @@ def test_config_to_env_pythonpath_includes_module_dirs():
     assert "celerp-accounting" in pythonpath
     assert "celerp-inventory" in pythonpath
     assert "celerp-contacts" in pythonpath
+
+
+def test_tax_id_valid_from_takes_only_a_hyphenated_calendar_day():
+    import datetime as dt
+
+    from celerp.localization.identity import iso_day
+
+    assert iso_day("2026-01-05") == dt.date(2026, 1, 5)
+    # date.fromisoformat also reads these; the row date is YYYY-MM-DD only.
+    for value in ("20260105", "2026-W02-1", "2026-005", 20260105):
+        with pytest.raises(ValueError):
+            iso_day(value)
+
+
+def test_tax_ids_that_are_not_a_list_of_rows_are_refused():
+    from fastapi import HTTPException
+
+    from celerp.localization.identity import checked_rows
+
+    for rows in ({}, "", ["other"], [{"scheme": "other", "number": "1", "extra": 1}]):
+        with pytest.raises(HTTPException) as refused:
+            checked_rows(rows, [], {})
+        assert refused.value.status_code == 422 and "tax_id.err_list" in str(refused.value.detail)

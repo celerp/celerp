@@ -12,6 +12,7 @@ provide it.
 from __future__ import annotations
 
 import ast
+import functools
 import sys
 import uuid
 from pathlib import Path
@@ -27,6 +28,8 @@ _ROOT = Path(__file__).resolve().parents[2]
 # argument on to it.
 _DIRECT = {"get", "get_slot", "fire_lifecycle"}
 _INDIRECT = {"visible_slot_contributions": False, "required_connectors": True}
+# The keyed slot reader reads the slot its constructor names (KeyedSlot("name", ...)).
+_KEYED = ("celerp.modules.keyed_slot", "KeyedSlot", "celerp/modules/keyed_slot.py", "registry")
 # The assistant's gate reads the slot a route names in this openapi_extra field
 # (celerp.ai.tools._any_permission), so the route declaration is the read.
 _ROUTE_SLOT_FIELD = "x-celerp-agent-any-permission"
@@ -40,6 +43,32 @@ def _sources() -> list[Path]:
                   and f != _ROOT / "celerp" / "modules" / "slots.py")
 
 
+def _constants(tree: ast.Module) -> dict[str, str]:
+    """The names a source gives a string at its top level."""
+    return {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign)
+            and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
+            for t in n.targets if isinstance(t, ast.Name)}
+
+
+@functools.cache
+def _module_constants(module: str) -> dict[str, str]:
+    """The string constants of celerp's source ``module``; none where it is not one file of the repo."""
+    path = _ROOT / (module.replace(".", "/") + ".py")
+    return _constants(ast.parse(path.read_text())) if path.is_file() else {}
+
+
+def _named(arg: ast.expr, constants: dict[str, str], modules: dict[str, str]) -> str | None:
+    """The slot name ``arg`` gives: a string, a constant of its source or of the source it is
+    imported from (``NAME`` or ``module.NAME``); None where the source shows no name."""
+    if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+        return arg.value
+    if isinstance(arg, ast.Name):
+        return constants.get(arg.id)
+    if isinstance(arg, ast.Attribute) and isinstance(arg.value, ast.Name):
+        return _module_constants(modules.get(arg.value.id, "")).get(arg.attr)
+    return None
+
+
 def _slot_reads() -> tuple[dict[str, list[str]], list[str]]:
     """Slot name -> where it is read (a route naming one for the assistant's gate
     included), and every read whose name the source does not show (outside the
@@ -48,9 +77,11 @@ def _slot_reads() -> tuple[dict[str, list[str]], list[str]]:
     unnamed: list[str] = []
     for path in _sources():
         tree = ast.parse(path.read_text())
-        constants = {t.id: n.value.value for n in tree.body if isinstance(n, ast.Assign)
-                     and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
-                     for t in n.targets if isinstance(t, ast.Name)}
+        imports = [(n.module, a) for n in tree.body if isinstance(n, ast.ImportFrom) and n.module and not n.level
+                   for a in n.names]
+        modules = {a.asname or a.name: f"{module}.{a.name}" for module, a in imports}
+        constants = {a.asname or a.name: _module_constants(module)[a.name] for module, a in imports
+                     if a.name in _module_constants(module)} | _constants(tree)
         readers, registries = {}, set()
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module == "celerp.modules.slots":
@@ -58,6 +89,8 @@ def _slot_reads() -> tuple[dict[str, list[str]], list[str]]:
             elif isinstance(node, ast.ImportFrom) and node.module == "celerp.modules":
                 registries |= {a.asname or a.name for a in node.names if a.name == "slots"}
                 readers |= {(a.asname or a.name): False for a in node.names if a.name == "get_slot"}
+            elif isinstance(node, ast.ImportFrom) and node.module == _KEYED[0]:
+                readers |= {(a.asname or a.name): False for a in node.names if a.name == _KEYED[1]}
             elif isinstance(node, ast.ImportFrom) and node.module == "ui.module_slots":
                 readers |= {(a.asname or a.name): _INDIRECT[a.name]
                             for a in node.names if a.name in _INDIRECT}
@@ -66,7 +99,7 @@ def _slot_reads() -> tuple[dict[str, list[str]], list[str]]:
                                if a.name == "celerp.modules.slots" and a.asname}
         helpers = {n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                    and ((n.name in _INDIRECT and path.name == "module_slots.py")
-                        or (str(path.relative_to(_ROOT)), n.name) == _ROUTE_SLOT_READER)}
+                        or (str(path.relative_to(_ROOT)), n.name) in (_ROUTE_SLOT_READER, _KEYED[2:]))}
         for node in ast.walk(tree):
             if isinstance(node, ast.Dict):
                 for key, value in zip(node.keys, node.values):
@@ -87,10 +120,8 @@ def _slot_reads() -> tuple[dict[str, list[str]], list[str]]:
                 continue
             where = f"{path.relative_to(_ROOT)}:{node.lineno}"
             for arg in node.args if every else node.args[:1]:
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                    reads.setdefault(arg.value, []).append(where)
-                elif isinstance(arg, ast.Name) and arg.id in constants:
-                    reads.setdefault(constants[arg.id], []).append(where)
+                if (name := _named(arg, constants, modules)) is not None:
+                    reads.setdefault(name, []).append(where)
                 elif id(node) not in inside:
                     unnamed.append(where)
     return reads, unnamed

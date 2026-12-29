@@ -33,7 +33,7 @@ async def test_migrate_collapses_legacy_self_contacts(client, session):
     cid = company.id
 
     # Simulate a LEGACY company: emit the two registration self-contacts directly, plus a real invoice
-    # on the customer-self and a real bill on the vendor-self. The vendor carries a tax_id the customer
+    # on the customer-self and a real bill on the vendor-self. The vendor carries tax_ids the customer
     # lacks (exercises the field backfill, T5).
     cust_id = f"contact:{uuid.uuid4()}"
     vend_id = f"contact:{uuid.uuid4()}"
@@ -43,7 +43,7 @@ async def test_migrate_collapses_legacy_self_contacts(client, session):
                 actor_id=user.id, source="registration", idempotency_key=f"reg:contact:customer:{cid}")
     await _emit(session, company_id=cid, entity_id=vend_id, entity_type="contact",
                 event_type="crm.contact.created",
-                data={"name": "SelfMig Co", "company_name": "SelfMig Co", "tax_id": "TAX-123", "contact_type": "vendor"},
+                data={"name": "SelfMig Co", "company_name": "SelfMig Co", "tax_ids": [{"scheme": "other", "number": "TAX-123", "label": "", "valid_from": None}], "contact_type": "vendor"},
                 actor_id=user.id, source="registration", idempotency_key=f"reg:contact:vendor:{cid}")
     await _emit(session, company_id=cid, entity_id="doc:inv-1", entity_type="doc", event_type="doc.created",
                 data={"doc_type": "invoice", "contact_id": cust_id, "contact_name": "SelfMig Co"},
@@ -57,10 +57,10 @@ async def test_migrate_collapses_legacy_self_contacts(client, session):
     await session.commit()
     assert res["status"] == "migrated" and res["winner"] == cust_id and res["merged_vendor"] is True
 
-    # Winner retyped both+is_self; tax_id backfilled from vendor (T5).
+    # Winner retyped both+is_self; tax_ids backfilled from vendor (T5).
     win = await session.get(Projection, {"company_id": cid, "entity_id": cust_id})
     assert win.state["contact_type"] == "both" and win.state["is_self"] is True
-    assert win.state.get("tax_id") == "TAX-123"
+    assert win.state.get("tax_ids") == [{"scheme": "other", "number": "TAX-123", "label": "", "valid_from": None}]
     # Vendor tombstoned into the winner.
     ven = await session.get(Projection, {"company_id": cid, "entity_id": vend_id})
     assert ven.state.get("deleted") is True and ven.state.get("merged_into") == cust_id
@@ -139,7 +139,7 @@ async def test_migrate_single_survivor_just_retypes(client, session):
 
 @pytest.mark.asyncio
 async def test_identity_backfill_address_taxid_phone(client, session):
-    """tax_id / phone (from company settings) and a billing address (from the default Location) are copied
+    """tax_ids / phone (from company settings) and a billing address (from the default Location) are copied
     onto the self-contact when it lacks them - so Company Details + letterhead show them. Idempotent."""
     from celerp.models.company import Location
     from celerp_contacts.migrations import backfill_self_contact_identity
@@ -147,8 +147,8 @@ async def test_identity_backfill_address_taxid_phone(client, session):
     cid = (await session.execute(select(Company.id))).scalars().first()
     company = await locked_company(session, cid)
     sid = (company.settings or {})["self_contact_id"]  # set by the P1 seed
-    # Company setup put tax_id/phone on company settings and the address on the Head Office Location.
-    company.settings = {**(company.settings or {}), "tax_id": "TX-99", "phone": "+66 2 123"}
+    # Company setup put tax_ids/phone on company settings and the address on the Head Office Location.
+    company.settings = {**(company.settings or {}), "tax_ids": [{"scheme": "other", "number": "TX-99", "label": "", "valid_from": None}], "phone": "+66 2 123"}
     loc = (await session.execute(
         select(Location).where(Location.company_id == cid, Location.is_default.is_(True))
     )).scalars().first()
@@ -158,7 +158,7 @@ async def test_identity_backfill_address_taxid_phone(client, session):
     assert await backfill_self_contact_identity(session, cid) is True
     await session.commit()
     contact = await session.get(Projection, {"company_id": cid, "entity_id": sid})
-    assert contact.state.get("tax_id") == "TX-99" and contact.state.get("phone") == "+66 2 123"
+    assert contact.state.get("tax_ids") == [{"scheme": "other", "number": "TX-99", "label": "", "valid_from": None}] and contact.state.get("phone") == "+66 2 123"
     addrs = contact.state.get("addresses") or []
     assert len(addrs) == 1 and addrs[0]["address_type"] == "billing" and addrs[0]["line1"] == "1 Main St, Town"
 

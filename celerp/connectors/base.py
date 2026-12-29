@@ -227,6 +227,9 @@ class RemoteProduct:
     price: float | None
     modified: datetime | None   # when the platform last changed it
     stock: float | None = None  # the platform's stock count; None when it does not count it
+    # Where the platform holds that count, when it holds it in more than one place
+    # (Shopify: the inventory item at its one location); empty otherwise.
+    stock_at: dict = field(default_factory=dict)
     extra: dict = field(default_factory=dict)  # platform fields only its sync reads
 
 
@@ -398,6 +401,27 @@ def first_sync_metadata(operation: str | None) -> dict:
     return {FIRST_SYNC_METADATA_KEY: operation} if operation else {}
 
 
+class IssueRefused(Exception):
+    """The check before issuing refused a shop order under a tax authority obligation: the
+    order is kept as a draft, and ``detail`` is the refusal Issue on the document answers."""
+
+    def __init__(self, detail):
+        super().__init__(str(detail))
+        self.detail = detail
+
+
+class GovernedChange(Exception):
+    """A platform changed an order whose invoice is issued under a tax authority obligation and
+    the change was not recorded: ``detail`` says what a person does next. ``signature`` names
+    the order state only a person reconciles (a refund, a changed order); ``payment`` is what
+    the platform reports paid when its payment waits (the authority's answer, a deposit
+    account) and a later run records."""
+
+    def __init__(self, detail, *, doc_id: str, signature: str | None = None, payment: dict | None = None):
+        super().__init__(str(detail))
+        self.detail, self.doc_id, self.signature, self.payment = detail, doc_id, signature, payment
+
+
 @dataclass
 class SyncResult:
     entity: SyncEntity
@@ -475,6 +499,9 @@ class ConnectorBase(ABC):
     entity_flows: dict[str, EntityFlow]
     category: ConnectorCategory
     conflict_strategy: dict[str, str]
+    # Connected by a link code (the store's app and Celerp each show one), never by an
+    # OAuth authorization from here.
+    connects_by_link: bool = False
     # Syncs that send records referring to records another sync sends (a journal names
     # its contacts): each runs only once the syncs it needs have completed.
     outbound_dependencies: dict[str, frozenset[str]] = {}

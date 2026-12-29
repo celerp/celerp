@@ -204,6 +204,11 @@ async def _linked_full(api, doc, item, who, p):
     await _note(api, who, 500.0, against=doc, item=item)
 
 
+async def _linked_after_paid(api, doc, item, who, p):
+    await _paid(api, doc, 500.0, "2026-03-02")
+    await _note(api, who, 500.0, against=doc)
+
+
 async def _linked_partial(api, doc, item, who, p):
     await _note(api, who, p, against=doc)
     await _paid(api, doc, 500.0 - p, "2026-03-02")
@@ -228,7 +233,7 @@ async def _unapplied(api, doc, item, who, p):
     await _note(api, who, 500.0)
 
 
-_CREDIT_PATHS = {_linked_full: False, _linked_partial: True, _standalone_full: False, _standalone_partial: True,
+_CREDIT_PATHS = {_linked_full: False, _linked_after_paid: False, _linked_partial: True, _standalone_full: False, _standalone_partial: True,
                  _mixed: False, _unapplied: True}
 
 

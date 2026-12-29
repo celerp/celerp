@@ -80,6 +80,19 @@ PositiveFloat = Annotated[float, Field(gt=0, lt=_BOUND, allow_inf_nan=False), Be
 # int refuses it, never rounded or cut to another count.
 WholeCount = Annotated[int, Field(ge=0, lt=_BOUND), BeforeValidator(_as_typed)]
 
+# The largest magnitude a received tax figure (a rate, an amount, a base, a term of an
+# e-invoice) may have. Every real figure sits far inside it; past it a figure can no longer be
+# rounded to a currency's places, so it is refused where it enters, naming the field.
+MONEY_LIMIT = 10 ** 15
+
+
+def within_money_limit(value: Decimal) -> bool:
+    """Whether a received figure is a finite number no larger than MONEY_LIMIT either way."""
+    return value.is_finite() and abs(value) <= MONEY_LIMIT
+
+
+# A tax figure sent in a request: finite and within MONEY_LIMIT (within_money_limit).
+MoneyFloat = Annotated[float, Field(allow_inf_nan=False, ge=-MONEY_LIMIT, le=MONEY_LIMIT)]
 # The largest whole numbers a 4-byte (Integer) and an 8-byte (BigInteger) column store.
 # A larger number can name nothing stored, so it is refused as invalid input rather than
 # reaching the database.

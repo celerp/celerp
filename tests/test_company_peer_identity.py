@@ -114,6 +114,8 @@ async def test_peer_contact_clears_optional_value_without_changing_regular_impor
     class Session:
         async def execute(self, query):
             return Rows()
+        async def get(self, model, ident, **kwargs):
+            return SimpleNamespace(settings={}) if model is Company else None
     async def no_prior_event(*args, **kwargs):
         return None
 

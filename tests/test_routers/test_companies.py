@@ -23,9 +23,10 @@ async def test_companies_me_patch_and_locations(client):
     assert r.status_code == 200
     assert r.json()["name"] == "Acme"
 
-    r = await client.patch("/companies/me", json={"settings": {"tax_id": "1"}}, headers=headers)
+    rows = [{"scheme": "other", "number": "1", "label": "", "valid_from": None}]
+    r = await client.patch("/companies/me", json={"settings": {"tax_ids": rows}}, headers=headers)
     assert r.status_code == 200
-    assert (await client.get("/companies/me", headers=headers)).json()["settings"]["tax_id"] == "1"
+    assert (await client.get("/companies/me", headers=headers)).json()["settings"]["tax_ids"] == rows
 
     r = await client.post(
         "/companies/me/locations",

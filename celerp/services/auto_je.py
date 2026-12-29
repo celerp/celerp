@@ -78,11 +78,13 @@ from celerp.services.lot_origin import (
     booked_value, held_value, in_stock, is_stock_type, left_since_added, placed_automatically, recorded_not_placed,
     recorded_value, value_moved,
 )
-from celerp.services.money import LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, stored_parts, to_base, to_decimal, to_float, to_stored_float
+from celerp.services.money import LINE_NO, Booked, booked_shares, line_no, numbered, allocate_pro_rata, books_currency, checked_exchange_rate, currency_dp, document_line_amount, line_moves, money_text, money_net, money_total, received_share, require_doc_rate, require_line_amount, round_basis, round_money, SIDE_PAIRS, SIDES, split_to_base, stored_parts, to_base, to_decimal, to_float, to_stored_float
 from celerp.services.posting_dates import correction_day, void_reversal
 from celerp.services.pick import as_lot, attribute_holds, line_draw_sources, plan_line_draws, resolve_pick_method
 from celerp.services.units import is_non_stock_line, line_receive_kind
-from celerp.tax_regimes import doc_side, misplaced_tax, tax_entries
+from celerp.services.withholding_correction import FIX as WITHHOLDING_FIX
+from celerp.tax_regimes import (cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax, self_assessed,
+                                tax_entries, withheld_on_document)
 from sqlalchemy import ARRAY, String, any_, bindparam, func, or_
 from sqlalchemy import select as _select
 from ui.i18n import t
@@ -123,6 +125,15 @@ def _revenue_line(settings: dict, code: str, debit=0.0, credit=0.0) -> dict:
     if code in scope_codes(settings, R.SALES_REVENUE):
         return _line(code, R.SALES_REVENUE, debit, credit)
     return {"account": code, "account_roles": [], "debit": debit, "credit": credit}
+
+
+def _tax_line(acc: dict, role, code: str, debit=0.0, credit=0.0) -> dict:
+    """A tax line on ``code``: posted for ``role`` on that role's account; an account a tax code
+    names for itself (a perception's account for the authority) is classified by the books at
+    posting, as any line naming only its account, so it is never read as the side's tax role."""
+    if code == acc.get(role):
+        return _line(code, role, debit, credit)
+    return {"account": code, "debit": debit, "credit": credit}
 
 
 def _lot_line(settings: dict, key: str, debit=0.0, credit=0.0) -> dict:
@@ -182,9 +193,8 @@ def imported_issue_kind(data: dict) -> str | None:
     the import screen (which asks for the treatment) and the Doctor (which only repairs
     an entry the document's own history says should exist)."""
     status = str(data.get("status") or "draft")
-    total = to_float(data.get("total", 0) or 0)
     doc_type = str(data.get("doc_type") or "")
-    if total > 0 and status in IMPORTED_ISSUE_STATUSES.get(doc_type, ()):
+    if status in IMPORTED_ISSUE_STATUSES.get(doc_type, ()) and books_entry(data):
         return doc_type
     return None
 
@@ -749,6 +759,15 @@ def _sale_totals(doc: dict, base_currency: str) -> tuple[float, float, float]:
     return total, tax, to_stored_float(money_net(total, tax))
 
 
+def _ledger_withheld(doc: dict, base_currency: str) -> _Dec:
+    """The tax withheld on a document (its ``withheld``, tax the payer keeps back for the
+    authority; its withheld role, tax_roles), in the books' currency: 0 when none was."""
+    withheld = role_amount(doc, "withheld")
+    if not withheld:
+        return _Dec(0)
+    return to_decimal(to_base(to_stored_float(withheld), require_doc_rate(doc, base_currency), base_currency))
+
+
 def _line_allocations(doc: dict, base_currency: str, revenue) -> dict[str, dict]:
     """Each line's share of a sale's net (its total less tax), in the document's currency
     and in the books', keyed by the line's index as a string. The header discount and
@@ -810,24 +829,15 @@ def _finalize_cycle(doc: dict, kind: str) -> tuple[str, str]:
     return (f"fin:{cycle}", f"{kind}.finalized:{cycle}") if cycle else ("fin", f"{kind}.finalized")
 
 
-def refuse_negative_output_tax(doc: dict) -> None:
-    """Refuse (409) a sale whose taxes come to less than zero. Output tax is never
-    negative: a withholding tax netted into it would understate it."""
-    if to_decimal(doc.get("tax") or 0) < 0:
-        from fastapi import HTTPException
-
-        raise HTTPException(status_code=409, detail=t("error.output_tax_negative"))
-
-
 def refuse_misplaced_tax(settings: dict, doc_type: str | None, state: dict, lines: list[dict]) -> None:
     """Refuse (422, naming the tax) a document carrying a tax for the other side: a
     withholding or other purchase tax on a sale, or a sales-only tax on a purchase. Every
-    tax line counts: each line's taxes (or its rate and code), the document taxes and the
-    header rate."""
-    applied = [*tax_entries(state.get("doc_taxes")), {"code": "", "rate": state.get("tax_rate")}]
+    tax line counts: each line's taxes (or its code), the document taxes and the shipping
+    taxes."""
+    applied = [*tax_entries(state.get("doc_taxes")), *tax_entries(state.get("shipping_taxes"))]
     for line in lines:
         if isinstance(line, dict):
-            applied += tax_entries(line.get("taxes")) or [{"code": line.get("tax_code"), "rate": line.get("tax_rate")}]
+            applied += tax_entries(line.get("taxes")) or [{"code": line.get("tax_code")}]
     name = misplaced_tax(settings, doc_type, applied)
     if name is not None:
         from fastapi import HTTPException
@@ -838,12 +848,9 @@ def refuse_misplaced_tax(settings: dict, doc_type: str | None, state: dict, line
 
 def refuse_unissuable_taxes(settings: dict, doc_type: str | None, doc: dict) -> None:
     """Refuse a document issued as ``doc_type`` with a tax for the other side
-    (refuse_misplaced_tax), and a sale or customer credit note whose taxes come to less than
-    zero (refuse_negative_output_tax). Every way a document is issued checks it: finalize,
-    import and unvoid, and every posting of an issued document's entry."""
+    (refuse_misplaced_tax). Every way a document is issued checks it: finalize, import and
+    unvoid, and every posting of an issued document's entry."""
     refuse_misplaced_tax(settings, doc_type, doc, doc.get("line_items") or [])
-    if doc_side(doc_type) == "sales":
-        refuse_negative_output_tax(doc)
 
 
 def finalized_entry_day(doc: dict) -> str | None:
@@ -947,11 +954,206 @@ async def _emit_schedules(session, *, company_id, user_id, cycle: str, records: 
                          source="doc.finalized", idempotency_key=f"{sid}:created:{cycle}", metadata_={})
 
 
-def _line_tax_basis(doc: dict):
-    """Where a document's tax belongs: each line's tax (bill_line_charges) by line number, or
-    the document's own fund when no line carries any."""
-    basis = {n: tax for n, (_, _, tax) in enumerate(bill_line_charges(doc), 1) if tax > 0}
+@dataclass(frozen=True)
+class Pending:
+    """Where a cash-basis code's tax posts at issue: the side's pending tax ``role``, held for its
+    ``code`` (cash_basis_key) and the account it is due on once paid, ``due`` (the code's own
+    account; None: the side's tax role)."""
+    role: AccountRole
+    code: str | None
+    due: str | None
+
+
+def held_for(e: dict) -> tuple[str | None, str | None]:
+    """On a line of a pending tax role, the code it holds cash-basis tax for and the account that
+    tax is due on (due_tags); (None, None) on a line that names neither."""
+    return e.get("tax_code"), e.get("tax_account")
+
+
+def due_tags(held: tuple[str | None, str | None]) -> dict:
+    """What a pending tax line holding tax for ``held`` (held_for) carries: ``tax_code`` and
+    ``tax_account``, each only when set."""
+    code, account = held
+    return {**({"tax_code": code} if code else {}), **({"tax_account": account} if account else {})}
+
+
+DOC_LINE = "doc_line"  # on a tax line taking back a document's tax: the document line (0-based) it is that line's
+
+
+def takes_back_tax(doc_id: str, je_id: str) -> bool:
+    """Whether ``je_id`` is an entry of ``doc_id`` that takes the document's tax back from the
+    lines it was charged on (a return to the supplier, create_for_supplier_return) or puts that
+    back (the bill going back to its order, reverse_return_charges), restores included. Its tax
+    lines name the document line they take tax back from (DOC_LINE); one naming none stands for
+    no one line, never for the document's own tax."""
+    prefix = _doc_je_prefix(doc_id)
+    return je_id.startswith(prefix) and je_id[len(prefix):].split(":")[0] in ("rtn", "rtn-bill")
+
+
+def doc_line_tag(line: int | None) -> dict:
+    """What a tax line taking back the tax of document line ``line`` carries (DOC_LINE); nothing
+    for tax no one line stands behind."""
+    return {DOC_LINE: line} if line is not None else {}
+
+
+def _by_doc_line(behind: dict, line: dict, currency: str) -> list[tuple[dict, list[dict]]]:
+    """``line``, one account's part of the input tax a supplier return takes back, over the document
+    lines ``behind`` it (what each takes back, by line), each piece naming its line (doc_line_tag) so
+    the tax return puts it in that line's box: as (the line behind it, [its piece]). The pieces add up
+    to ``line``."""
+    named = [(n, w) for n, w in behind.items() if w]
+    if not named:
+        return [(behind, [line])]
+    parts = allocate_pro_rata(to_decimal(line["credit"]), [abs(w) for _, w in named], currency)
+    return [({n: w}, [{**line, "credit": part, **doc_line_tag(n)}]) for (n, w), part in zip(named, parts) if part]
+
+
+def _posts_to(tax: dict, target) -> bool:
+    """Whether a charged ``tax`` posts where ``target`` says (_tax_by_target): a Pending for a
+    cash-basis code, an account a code names for itself, or None for the side's tax role."""
+    if isinstance(target, Pending):
+        return bool(tax.get("cash_basis")) and cash_basis_key(tax) == (target.code, target.due)
+    return not tax.get("cash_basis") and (tax.get("account") or None) == target
+
+
+def _line_tax_basis(doc: dict, target):
+    """Where a document's tax that posts to ``target`` (_posts_to) belongs: each line's share of
+    it (bill_line_charges) by line number, or the document's own fund when no line carries any.
+    The side's tax role (target None) takes each line's whole tax less what posts elsewhere, so
+    tax the document states without itemising it stays on the lines (as _sale_tax_lines' rest)."""
+    if target is None:
+        elsewhere = bill_line_charges(doc, lambda t: not _posts_to(t, None))
+        taxes = [tax - other for (_, _, tax), (_, _, other) in zip(bill_line_charges(doc), elsewhere)]
+    else:
+        taxes = [tax for _, _, tax in bill_line_charges(doc, lambda t: _posts_to(t, target))]
+    basis = {n: tax for n, tax in enumerate(taxes, 1) if tax > 0}
     return basis or HEADER
+
+
+def pending_line_tax(doc: dict, pending: AccountRole) -> dict[Pending, list[_Dec]]:
+    """Per cash-basis target of a document (_tax_by_target on the ``pending`` role), the tax its
+    codes charge on each line (bill_line_charges), in the document's currency."""
+    return {target: [tax for _, _, tax in bill_line_charges(doc, lambda t, target=target: _posts_to(t, target))]
+            for target in _tax_by_target(doc, pending) if isinstance(target, Pending)}
+
+
+def due_tag(target, due: str) -> dict:
+    """What a tax line for ``target`` carries: on a Pending, its code and the account its tax is
+    due on (due_tags; the code's own account, else ``due``, the side's tax account)."""
+    return due_tags((target.code, target.due or due)) if isinstance(target, Pending) else {}
+
+
+def _tax_by_target(doc: dict, pending: AccountRole) -> dict[Pending | str, _Dec]:
+    """The tax a document charges (charged) that does not post to the side's tax role, in the
+    document's currency, by where it posts: a cash-basis code's tax on the ``pending`` role, held
+    for its code and the account it is due on (Pending; due as the document is paid,
+    cash_basis.settle), and a
+    code naming its own account (a snapshot's ``account``, such as a perception credited to the
+    authority's account) on that account. Every other tax posts to the side's tax role."""
+    out: dict[Pending | str, _Dec] = {}
+    for tax in (tax for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes)):
+        target = Pending(pending, *cash_basis_key(tax)) if tax.get("cash_basis") else tax.get("account") or None
+        if charged(tax) and target:
+            out[target] = money_total((out.get(target, _Dec(0)), to_decimal(tax.get("amount") or 0)))
+    return {target: amount for target, amount in sorted(out.items(), key=lambda kv: str(kv[0])) if amount}
+
+
+def cash_basis_charged(tax: dict) -> bool:
+    """Whether ``tax`` is charged on a cash-basis code."""
+    return charged(tax) and bool(tax.get("cash_basis"))
+
+
+def has_cash_basis_tax(doc: dict) -> bool:
+    """Whether a document charges tax on a cash-basis code."""
+    return any(cash_basis_charged(tax) for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes))
+
+
+def tax_parts(doc: dict, pending: AccountRole, tax: _Dec) -> list[tuple[Pending | str | None, _Dec]]:
+    """A document's charged tax ``tax`` (in its own currency) by where it posts: each target of
+    _tax_by_target its codes' tax, and the side's tax role (target None) the rest."""
+    own = _tax_by_target(doc, pending)
+    rest = tax - money_total(own.values())
+    return [*([(None, rest)] if rest else []), *own.items()]
+
+
+@dataclass(frozen=True)
+class TaxRole:
+    """One tax role a document's entry books (tax_roles): its ``kind`` (charged, self_assessed,
+    withheld), where a charged part posts (``target``, as tax_parts; None for the others), its
+    ``amount`` in the document's currency, the snapshots behind it (``picks``) and the roles or
+    accounts it moves (``books``)."""
+    kind: str
+    target: Pending | str | None
+    amount: _Dec
+    picks: Callable[[dict], bool]
+    books: tuple[AccountRole | str, ...]
+
+
+def tax_roles(doc: dict) -> list[TaxRole]:
+    """Every tax role a document's entry books, each at its net over every line, the shipping and
+    the document taxes, and only those that are not zero: each charged part (tax_parts: the side's
+    tax role, a cash-basis code's pending role, an account a code names), on a supplier document
+    the self-assessed tax (booked both ways, input and output), and the tax withheld on it
+    (``withheld``). Posting books these and nothing else, and a document is admitted only when
+    none is below zero (doc_money.negative_tax_role), so the two cannot disagree on which exist."""
+    from celerp.services.cash_basis import side_roles
+
+    currency = doc.get("currency")  # its places: a document with none is in two (currency_dp)
+    pending, side = side_roles(doc)
+    purchase = side == R.TAX_INPUT
+    roles = [TaxRole("charged", target, amount, lambda t, target=target: charged(t) and _posts_to(t, target),
+                     (target.role if isinstance(target, Pending) else target or side,))
+             for target, amount in tax_parts(doc, pending, round_money(to_decimal(doc.get("tax") or 0), currency))]
+    if (books := self_assessed_books(purchase)) and (assessed := _tax_by_line(doc, self_assessed)[1]):
+        roles.append(TaxRole("self_assessed", None, assessed, self_assessed, books))
+    if withheld := round_money(to_decimal(doc.get("withheld") or 0), currency):
+        roles.append(TaxRole("withheld", None, withheld, withheld_on_document,
+                             (R.TAX_WITHHELD_PAYABLE if purchase else R.TAX_WITHHELD_CREDIT,)))
+    return roles
+
+
+def self_assessed_books(purchase: bool) -> tuple[AccountRole, ...]:
+    """The roles a self-assessed tax books on a document of a side: both ways (input and output)
+    on a supplier document, none on a sale. The one place this is decided (tax_roles, the return)."""
+    return (R.TAX_INPUT, R.TAX_OUTPUT) if purchase else ()
+
+
+def books_entry(doc: dict) -> bool:
+    """Whether an issued document's entry books anything: a total above zero, or any tax role
+    (tax_roles), which books at its net whatever the total is (a self-assessed or withheld tax
+    never enters it). The one place an entry decides this; a document with neither posts nothing."""
+    return round_money(to_decimal(doc.get("total") or 0), doc.get("currency")) > 0 or bool(tax_roles(doc))
+
+
+def role_amount(doc: dict, kind: str) -> _Dec:
+    """What a document's entry books on the tax roles of ``kind`` (tax_roles), in its currency."""
+    return money_total(role.amount for role in tax_roles(doc) if role.kind == kind)
+
+
+def role_codes(doc: dict, role: TaxRole) -> list[str]:
+    """The codes behind a tax role of a document (tax_roles), by the name the document shows
+    them, each once."""
+    return sorted({str(tax.get("code") or tax.get("label")) for taxes in doc_tax_lists(doc) for tax in tax_entries(taxes)
+                   if role.picks(tax) and (tax.get("code") or tax.get("label"))})
+
+
+def tax_in_base(doc: dict, pending: AccountRole, base_currency: str) -> list[tuple[Pending | str | None, _Dec]]:
+    """A document's tax by where it posts (tax_parts) in the books' currency: the document's tax
+    converted once and split over its parts (split_to_base), so the parts add up to the converted
+    tax at any rate, and a cash-basis code is released by exactly the figure its issue booked."""
+    parts = tax_parts(doc, pending, round_money(to_decimal(doc.get("tax", 0) or 0), doc.get("currency", "USD")))
+    return list(zip([target for target, _ in parts],
+                    split_to_base([a for _, a in parts], require_doc_rate(doc, base_currency), base_currency)))
+
+
+def _sale_tax_lines(doc: dict, acc: dict, base_currency: str) -> list[tuple[dict, object]]:
+    """Where a sale's tax is credited, as (credit line, its target), at tax_in_base: the pending
+    output tax role for each cash-basis code, each account its codes name, and the output tax
+    role's account (target None) the rest. ``acc`` holds the pending role when has_cash_basis_tax."""
+    return [({**_tax_line(acc, *((target.role, acc[target.role]) if isinstance(target, Pending) else
+                                (R.TAX_OUTPUT, target or acc[R.TAX_OUTPUT])), credit=to_stored_float(a)),
+              **due_tag(target, acc[R.TAX_OUTPUT])}, target)
+            for target, a in tax_in_base(doc, R.TAX_OUTPUT_PENDING, base_currency)]
 
 
 def _clearing_bases(doc: dict, allocations: dict | None, clearing: list[dict]) -> list[dict]:
@@ -982,9 +1184,14 @@ async def create_for_doc_finalized(session, *, company_id, user_id, doc_id: str,
     # bound lot recognizes at the sibling lots that will actually be drawn.
     cogs_result = await compute_doc_cogs(session, company_id, doc, span_lots=span_lots, doc_id=doc_id)
     cogs = cogs_result.total
+    kept = _ledger_withheld(doc, base_currency)
     roles = [R.RECEIVABLE, R.SALES_REVENUE]
     if tax:
         roles.append(R.TAX_OUTPUT)
+    if tax and has_cash_basis_tax(doc):
+        roles.append(R.TAX_OUTPUT_PENDING)
+    if kept:
+        roles.append(R.TAX_WITHHELD_CREDIT)
     if cogs > 0:
         roles.append(R.COGS)
     if periods:
@@ -1003,11 +1210,17 @@ async def create_for_doc_finalized(session, *, company_id, user_id, doc_id: str,
               if allocations else HEADER for e in income]
     income, behind = _stamp_gifts(income, behind, [{n: w for n, w in b.items() if n in gifts}
                                                    if isinstance(b, dict) else None for b in behind], base_currency)
-    entries = [_line(acc[R.RECEIVABLE], R.RECEIVABLE, debit=total), *clearing, *income]
+    entries = [_line(acc[R.RECEIVABLE], R.RECEIVABLE, debit=to_stored_float(to_decimal(total) - kept)),
+               *clearing, *income]
     bases = [CONTROL, *_clearing_bases(doc, allocations, clearing), *behind]
-    if tax:
-        entries.append(_line(acc[R.TAX_OUTPUT], R.TAX_OUTPUT, credit=tax))
-        bases.append(_line_tax_basis(doc))
+    for line, target in _sale_tax_lines(doc, acc, base_currency) if tax else []:
+        entries.append(line)
+        bases.append(_line_tax_basis(doc, target))
+    if kept:
+        # The customer keeps the withheld tax back for the authority: a credit against the
+        # company's own tax, not part of what the customer owes.
+        entries.append(_line(acc[R.TAX_WITHHELD_CREDIT], R.TAX_WITHHELD_CREDIT, debit=to_stored_float(kept)))
+        bases.append(_tax_by_line(doc, withheld_on_document)[0] or HEADER)
     if cogs > 0:
         cost = _cogs_lines(settings, {acc[R.COGS]: _Dec(1)}, cogs_result.by_account, await company_currency(session, company_id))
         entries += cost
@@ -1269,9 +1482,9 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     account and its gifts exactly what the invoice posted. The fourth value is what its entry
     records: its whole credit per account (_REVENUE_SPREAD) and its linked part per account
     (_REVENUE_LINKED). A release spreads afresh."""
-    total, tax, revenue = _sale_totals(doc, base_currency)
-    if not total:
+    if not books_entry(doc):
         return None
+    total, tax, revenue = _sale_totals(doc, base_currency)
     allocations, clearing, revenue = await _asset_split(session, company_id, doc, base_currency, revenue,
                                                         debit=not releasing)
     settings = await current_settings(session, company_id)
@@ -1286,7 +1499,10 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     funds_on = funds_enabled(settings)
     line_funds = leg_funds(carried)[0] if funds_on else {}
     roles = [r for r, have in ((R.RECEIVABLE, ar), (R.SALES_REVENUE, sold_on)) if not have]
-    acc = await resolve_many(session, company_id, roles)
+    withheld = _ledger_withheld(doc, base_currency)
+    acc = await resolve_many(session, company_id, [*roles, *([R.TAX_OUTPUT] if tax else []),
+                                                   *([R.TAX_OUTPUT_PENDING] if tax and has_cash_basis_tax(doc) else []),
+                                                   *([R.TAX_WITHHELD_CREDIT] if withheld else [])])
 
     def side(amount: float, debit: bool) -> dict:
         debit = (debit != releasing) != (amount < 0)
@@ -1433,16 +1649,27 @@ async def _credit_note_lines(session, company_id, doc: dict, base_currency: str,
     entries += clearing
     bases += _clearing_bases(doc, allocations, clearing)
     if tax:
-        # Tax goes back off the accounts the invoice holds it on; a release, off those the note's
-        # own entry took it to.
+        # Output tax goes back off the accounts the invoice holds it on; a release, off those the
+        # note's own entry took it to. A cash-basis code's tax and a code's own account go back
+        # where they post (_sale_tax_lines).
         held = (entry_lines(await _doc_auto_jes(session, company_id, doc_id, posted=True)) if releasing and doc_id
                 else await held_legs(session, company_id, original, "credit_note", doc_id) if original else [])
-        for code, part in split_on_weights(await booked_role_weights(session, company_id, held, R.TAX_OUTPUT,
-                                                                     credit=not releasing), tax, base_currency):
-            entries.append(_origin_line(settings, code, R.TAX_OUTPUT, **side(to_stored_float(part), True)))
-            bases.append(_line_tax_basis(doc))
-    entries.append(_origin_line(settings, ar, R.RECEIVABLE, **side(total, False)) if ar
-                   else _line(acc[R.RECEIVABLE], R.RECEIVABLE, **side(total, False)))
+        for line, target in _sale_tax_lines(doc, acc, base_currency):
+            if target in (None, acc[R.TAX_OUTPUT]):
+                lines = [_origin_line(settings, on, R.TAX_OUTPUT, **side(to_stored_float(part), True))
+                         for on, part in split_on_weights(await booked_role_weights(
+                             session, company_id, held, R.TAX_OUTPUT, credit=not releasing), line["credit"], base_currency)]
+            else:
+                lines = [{**line, **side(line["credit"], True)}]
+            entries += lines
+            bases += [_line_tax_basis(doc, target)] * len(lines)
+    if withheld:
+        entries.append(_line(acc[R.TAX_WITHHELD_CREDIT], R.TAX_WITHHELD_CREDIT,
+                             **side(to_stored_float(withheld), False)))
+        bases.append(_tax_by_line(doc, withheld_on_document)[0] or HEADER)
+    owed = to_stored_float(to_decimal(total) - withheld)
+    entries.append(_origin_line(settings, ar, R.RECEIVABLE, **side(owed, False)) if ar
+                   else _line(acc[R.RECEIVABLE], R.RECEIVABLE, **side(owed, False)))
     entries = _document_fund_legs(settings, carried, entries, [*bases, CONTROL], base_currency)
     return entries, allocations, credits, record
 
@@ -1532,11 +1759,16 @@ async def create_for_debit_note_finalized(session, *, company_id, user_id, doc_i
             parts = [_origin_line(settings, ap, R.PAYABLE, debit=back["debit"])]
         elif held and len(roles) == 1 and code == await resolve(session, company_id, roles[0]):
             # A line booked for a role (tax, expense, an asset) goes back off the accounts the
-            # bill holds that role on, never where the role maps to now.
+            # bill holds that role on, never where the role maps to now: a line the bill credited
+            # (withheld tax payable, self-assessed output tax) off the accounts it credited. A
+            # pending tax line keeps the code it holds tax for (due_tags), as the bill's does.
             role = AccountRole(roles[0])
-            parts = [_origin_line(settings, code, role, credit=to_stored_float(part))
-                     for code, part in split_on_weights(await booked_role_weights(session, company_id, held, role),
-                                                        back["credit"], base_currency)]
+            credited = bool(to_decimal(back["debit"]))
+            side = "debit" if credited else "credit"
+            parts = [{**_origin_line(settings, code, role, **{side: to_stored_float(part)}), **due_tags(held_for(e))}
+                     for code, part in split_on_weights(
+                         await booked_role_weights(session, company_id, held, role, credit=credited),
+                         back[side], base_currency)]
         else:
             parts = [back]
         entries += parts
@@ -1558,28 +1790,57 @@ async def create_for_debit_note_finalized(session, *, company_id, user_id, doc_i
     )
 
 
+def _open_share_taxes(doc: dict, amount: _Dec, owed: _Dec, currency: str) -> dict:
+    """``doc`` with every tax it charges (doc_tax_holders) cut to the share of it ``amount`` of
+    ``owed`` holds (booked_shares), so each code's tax goes back where it posts in that share."""
+    def cut(tax):
+        if not isinstance(tax, dict) or not tax.get("amount"):
+            return tax
+        whole = to_decimal(tax["amount"])
+        part = booked_shares([Booked(abs(whole), owed)], [amount], currency)[0]
+        return {**tax, "amount": to_stored_float(part if whole > 0 else -part)}
+    out = {**doc, "line_items": list(doc.get("line_items") or [])}
+    for holder, taxes in doc_tax_holders(doc):
+        if not isinstance(taxes, list):
+            continue
+        if isinstance(holder, int):
+            out["line_items"][holder] = {**out["line_items"][holder], "taxes": [cut(t) for t in taxes]}
+        else:
+            out[holder] = [cut(t) for t in taxes]
+    return out
+
+
 async def release_credit_note_open(session, *, company_id, user_id, doc_id: str, doc: dict, amount,
                                    base_currency: str = "USD") -> None:
     """Take back the part of a credit note's issue entry its open balance holds, once its
     invoice is void: the sale it reversed no longer stands, so the credit nobody used is
-    released (Dr receivable, Cr revenue and output tax, in the issue entry's proportions)
-    and only what it already paid out stays booked. Posts nothing when nothing is open."""
+    released (Dr receivable, Cr revenue, output tax and withheld tax, in the issue entry's
+    proportions, each code's tax in its own share: _open_share_taxes) and only what it already
+    paid out stays booked, with the cash-basis tax that part holds (moved where it is due as it was
+    paid out, or left pending as an import found it). ``amount`` is part of what the note owes
+    (its total less the tax withheld on it). Posts nothing when nothing is open."""
     currency = doc.get("currency", "USD")
     total = to_decimal(round_money(doc.get("total", 0), currency))
+    owed = total - to_decimal(round_money(doc.get("withheld") or 0, currency))
     amount = to_decimal(round_money(amount or 0, currency))
-    if amount <= 0 or total <= 0:
+    if amount <= 0 or owed <= 0:
         return
-    [tax] = booked_shares([Booked(to_decimal(round_money(doc.get("tax") or 0, currency)), total)], [amount], currency)
-    share = {**doc, "total": to_stored_float(amount), "tax": to_stored_float(tax)}
+    part, tax = booked_shares([Booked(total, owed), Booked(to_decimal(round_money(doc.get("tax") or 0, currency)), owed)],
+                              [amount, amount], currency)
+    share = {**_open_share_taxes(doc, amount, owed, currency), "total": to_stored_float(part), "tax": to_stored_float(tax),
+             "withheld": to_stored_float(part - amount)}
     built = await _credit_note_lines(session, company_id, share, base_currency, releasing=True, doc_id=doc_id)
     if not built:
         return
     entries = built[0]
+    # It takes back part of the issue entry, so it posts on that entry's day while it is open.
+    issued_on = finalized_entry_day(doc)
     await _emit_auto_posted_je(
         session, company_id=company_id, user_id=user_id, je_id=f"je:auto:{doc_id}:release", record_id=doc_id,
         idem_create=je_idempotency_key(doc_id, "credit_note.release", "c"),
         idem_posted=je_idempotency_key(doc_id, "credit_note.release", "p"),
         memo=f"Credit left open on {doc_id} released: its invoice is void",
+        ts=await correction_day(session, company_id, issued_on) or issued_on,
         entries=entries,
         metadata_={"trigger": "doc.voided", "doc_id": doc_id},
     )
@@ -1893,7 +2154,25 @@ async def payment_bank_fx(session, company_id, doc_id: str, base_currency: str, 
     return lambda code: fx if currencies.get(code) == currency else None
 
 
-async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, amount: float, payment_index: int, bank_account_code: str | None, doc_type: str = "invoice", payment_date: str, base_currency: str = "USD", doc_rate: float, settlement_rate: float, fund_allocation: list[tuple[str | None, float]] | None = None) -> None:
+# The roles of the line a payment posts for tax its payer withheld (withheld_payment_line).
+WITHHELD_PAYMENT_ROLES = frozenset({str(R.TAX_WITHHELD_PAYABLE), str(R.TAX_WITHHELD_CREDIT)})
+
+
+async def withheld_payment_line(session, company_id, doc_type: str, ledger_withheld: float) -> list[dict]:
+    """The line a payment posts for the tax its payer withheld, *ledger_withheld* in the
+    books' currency: a bill payment credits withheld tax payable (the company owes it to the
+    authority), a receipt debits withheld tax credit (the customer paid it to the authority
+    for the company). None when nothing was withheld."""
+    if not ledger_withheld:
+        return []
+    if doc_type in _PURCHASE_TYPES:
+        role = R.TAX_WITHHELD_PAYABLE
+        return [_line((await resolve_many(session, company_id, [role]))[role], role, credit=ledger_withheld)]
+    role = R.TAX_WITHHELD_CREDIT
+    return [_line((await resolve_many(session, company_id, [role]))[role], role, debit=ledger_withheld)]
+
+
+async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, amount: float, payment_index: int, bank_account_code: str | None, doc_type: str = "invoice", payment_date: str, base_currency: str = "USD", doc_rate: float, settlement_rate: float, fund_allocation: list[tuple[str | None, float]] | None = None, withheld: float = 0.0) -> None:
     """Create JE for a payment.
 
     bank_account_code: chart account the cash moves through. None only for a payment
@@ -1917,13 +2196,21 @@ async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, a
 
     With funds in use the payment settles each fund's open share of the document's balance
     (journal_accounts.fund_open_shares), or the shares of ``fund_allocation`` (fund or None,
-    in the document's currency, adding up to ``amount``), and the entry records the split.
+    withheld: the part of ``amount`` the payer kept back for the tax authority (doc currency).
+    The control line still clears ``amount``; the bank moves the rest, and the withheld part
+    is debited to withheld tax credit on a receipt or credited to withheld tax payable on a
+    bill payment (withheld_payment_line), at the document's rate.
     """
     paid_key = str(payment_index)
-    ledger_amount, bank_amount = payment_amounts(amount=amount, base_currency=base_currency, doc_rate=doc_rate,
-                                                 settlement_rate=settlement_rate)
+    cash = to_stored_float(to_decimal(amount) - to_decimal(withheld))
+    ledger_amount = payment_amounts(amount=amount, base_currency=base_currency, doc_rate=doc_rate,
+                                    settlement_rate=settlement_rate)[0]
+    ledger_cash, bank_amount = payment_amounts(amount=cash, base_currency=base_currency, doc_rate=doc_rate,
+                                               settlement_rate=settlement_rate)
+    kept = await withheld_payment_line(session, company_id, doc_type,
+                                       to_stored_float(to_decimal(ledger_amount) - to_decimal(ledger_cash)))
 
-    bank_fx = await payment_bank_fx(session, company_id, doc_id, base_currency, amount, settlement_rate)
+    bank_fx = await payment_bank_fx(session, company_id, doc_id, base_currency, cash, settlement_rate)
     control_codes: set[str] = set()
 
     def entries_for(control, bank):
@@ -1932,7 +2219,7 @@ async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, a
             control_codes.add(line["account"])
             return line
         return payment_lines(doc_type, control_line, {"account": bank}, ledger_amount, bank_amount,
-                             bank_fx=bank_fx(bank))
+                             bank_fx=bank_fx(bank)) + kept
 
     entries = await _settlement_accounts(
         session, company_id, doc_id=doc_id, control=_control_role(doc_type), bank=bank_account_code,
@@ -1955,6 +2242,14 @@ async def create_for_doc_payment(session, *, company_id, user_id, doc_id: str, a
         metadata_={"trigger": "doc.payment.received", "doc_id": doc_id, "payment_index": payment_index},
         extra={"fund_allocation": split} if split else None,
     )
+    await settle_cash_basis(session, company_id, user_id, [doc_id], payment_date)
+
+
+async def settle_cash_basis(session, company_id, user_id, doc_ids: list[str], day: str) -> None:
+    """Move the cash-basis tax of documents an allocation changed to where it is due
+    (cash_basis.settle), on the allocation's day."""
+    from celerp.services import cash_basis
+    await cash_basis.settle(session, company_id, user_id, doc_ids, day)
 
 
 async def doc_fund_open(session, company_id, doc_id: str, doc_type: str) -> dict[str | None, Decimal]:
@@ -2274,27 +2569,40 @@ def _reversal_template(entry: dict) -> dict:
 
 async def payment_return_entries(session, company_id, *, doc_id: str, payment_index: int, doc_type: str,
                                  bank_account_code: str | None, amount: float, already_given_back: float,
-                                 base_currency: str, doc_rate: float, settlement_rate: float) -> list[dict]:
-    """The balanced lines that give back *amount* of a payment after *already_given_back*
-    of it was given back (``payment_amounts``), on the accounts the payment's own entry
-    posted to - its bank, its receivable or payable, and its exchange difference -
-    never on what the company's roles point at today. A payment with no entry of its
-    own (recorded before automatic entries existed) gives back on its document's origin
-    account and *bank_account_code*. A restored piece posts these lines swapped."""
+                                 base_currency: str, doc_rate: float, settlement_rate: float,
+                                 withheld: bool = False) -> list[dict]:
+    """The balanced lines that give back *amount* of a payment's cash after
+    *already_given_back* of it was given back (``payment_amounts``), on the accounts the
+    payment's own entry posted to - its bank, its receivable or payable, and its exchange
+    difference - never on what the company's roles point at today. A payment with no entry
+    of its own (recorded before automatic entries existed) gives back on its document's
+    origin account and *bank_account_code*. A restored piece posts these lines swapped.
+
+    The tax the payer withheld never moved through the bank, so a refund leaves it; with
+    *withheld* (a void) its lines are reversed as posted (WITHHELD_PAYMENT_ROLES) and the
+    receivable or payable gives that much back too."""
     ledger_amount, bank_amount = payment_amounts(
         amount=amount, base_currency=base_currency, doc_rate=doc_rate, settlement_rate=settlement_rate,
         already_given_back=already_given_back)
     outflow = doc_type in _PURCHASE_TYPES or doc_type == "credit_note"
     bank_fx = await payment_bank_fx(session, company_id, doc_id, base_currency, amount, settlement_rate)
 
-    def entries_for(control, bank):
-        bank_line = bank if isinstance(bank, dict) else {"account": bank}
-        return payment_lines(doc_type, control, bank_line, ledger_amount, bank_amount, returning=True,
-                             bank_fx=bank_fx(bank_line["account"]))
-
     paid_id = f"je:auto:{doc_id}:pay:{payment_index}"
     original = await session.get(Projection, {"company_id": company_id, "entity_id": paid_id})
     posted = (original.state or {}).get("entries") or [] if original is not None else []
+    kept = [e for e in posted if set(e.get("account_roles") or ()) & WITHHELD_PAYMENT_ROLES]
+    posted = [e for e in posted if e not in kept]
+    kept_back = [{**_reversal_template(e), "debit": e.get("credit") or 0.0, "credit": e.get("debit") or 0.0}
+                 for e in kept] if withheld else []
+    ledger_kept = to_stored_float(money_total(side for e in kept_back
+                                              for side in (e.get("debit") or 0, e.get("credit") or 0)))
+
+    def entries_for(control, bank):
+        bank_line = bank if isinstance(bank, dict) else {"account": bank}
+        return payment_lines(doc_type, control, bank_line,
+                             to_stored_float(to_decimal(ledger_amount) + to_decimal(ledger_kept)), bank_amount,
+                             returning=True, bank_fx=bank_fx(bank_line["account"])) + kept_back
+
     # One line per account: a payment split by fund wrote each of its lines once per fund.
     distinct = list({(e["account"], tuple(e.get("account_roles") or ())): e for e in posted[::-1]}.values())
     distinct = sorted(distinct, key=posted.index)
@@ -2327,12 +2635,16 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
         ledger = payment_amounts(amount=given_back, base_currency=base_currency, doc_rate=doc_rate,
                                  settlement_rate=settlement_rate)[0] if given_back else 0
         return booked_shares([Booked(share, 1) for _, share in shares], ledger, base_currency) if shares else []
-    pieces = [after - before for after, before in zip(taken(already_given_back + amount), taken(already_given_back))]
+    if kept_back:
+        # A void gives back each fund's whole part, the withheld share with it.
+        pieces = [share - before for (_, share), before in zip(shares, taken(already_given_back))]
+    else:
+        pieces = [after - before for after, before in zip(taken(already_given_back + amount), taken(already_given_back))]
     return copy_fund_split(entries, [(fund, piece) for (fund, _), piece in zip(shares, pieces) if piece],
                            base_currency, paid_id)
 
 
-async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, payment_index: int, amount: float, bank_account_code: str | None, doc_type: str = "invoice", refund_date: str | None = None, base_currency: str = "USD", doc_rate: float, settlement_rate: float, refund_number: int | None = None, already_given_back: float = 0.0, source_key: str | None = None) -> None:
+async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, payment_index: int, amount: float, bank_account_code: str | None, doc_type: str = "invoice", refund_date: str | None = None, base_currency: str = "USD", doc_rate: float, settlement_rate: float, refund_number: int | None = None, already_given_back: float = 0.0, withheld: bool = False, source_key: str | None = None) -> None:
     """Reverse a payment JE, or the refunded share of it, by creating a counter-entry.
 
     The counter-entry posts to the accounts the payment's own entry posted to - its
@@ -2341,8 +2653,9 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
     automatic entries existed) reverses on its document's origin account and
     ``bank_account_code``.
 
-    refund_date: ISO date for the reversal JE (defaults to today if None). Used when
-        void is actually a refund - the date affects bank ledger position.
+    refund_date: ISO date for the reversal JE and the cash-basis tax it moves (today in the
+        company's timezone if None, entry_day). Used when void is actually a refund - the date
+        affects bank ledger position.
     base_currency: company base currency for JE conversion.
     doc_rate, settlement_rate: the same two rates the payment posted at, so the counter
         entry is the mirror of it line for line, exchange difference included. Reversing
@@ -2352,7 +2665,9 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
         payment is its own entry, reversing `amount` of it at the payment's rates.
     already_given_back: how much of the payment earlier refunds reversed. Each piece
         reverses what the payment's total so far converts to, less what the earlier pieces
-        did, so the pieces add up to exactly what the payment posted.
+        did, so the pieces add up to exactly what the payment posted. Both count cash only.
+    withheld: the payment had tax withheld from it, which a void reverses too
+        (payment_return_entries).
     source_key: the idempotency key of the refund's event, kept on the entry so a reader
         finds the entry that event posted.
     """
@@ -2364,10 +2679,11 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
         memo = f"Auto JE for {doc_id} payment refund (index {payment_index})"
     op = trigger.removeprefix("doc.")
     key = await unminted_payment_key(session, company_id, doc_id, op, key)
+    day = await entry_day(session, company_id, refund_date)
     entries = await payment_return_entries(
         session, company_id, doc_id=doc_id, payment_index=payment_index, doc_type=doc_type,
         bank_account_code=bank_account_code, amount=amount, already_given_back=already_given_back,
-        base_currency=base_currency, doc_rate=doc_rate, settlement_rate=settlement_rate,
+        base_currency=base_currency, doc_rate=doc_rate, settlement_rate=settlement_rate, withheld=withheld,
     )
     await _emit_auto_posted_je(
         session,
@@ -2377,15 +2693,16 @@ async def void_for_doc_payment(session, *, company_id, user_id, doc_id: str, pay
         idem_create=je_idempotency_key(doc_id, f"{op}:{key}", "c"),
         idem_posted=je_idempotency_key(doc_id, f"{op}:{key}", "p"),
         memo=memo,
-        ts=refund_date,
+        ts=day,
         currency=base_currency.upper(),
         entries=entries,
         metadata_={"trigger": trigger, "doc_id": doc_id, "payment_index": payment_index,
                    **({"source_key": source_key} if source_key else {})},
     )
+    await settle_cash_basis(session, company_id, user_id, [doc_id], day)
 
 
-async def create_for_cn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str | None = None, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
+async def create_for_cn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
     """Create JE for credit note application: AR-to-AR transfer.
 
     The invoice's receivable is credited on the account the invoice recognized it on,
@@ -2406,7 +2723,7 @@ async def create_for_cn_application(session, *, company_id, user_id, doc_id: str
     )
 
 
-async def create_for_dn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str | None = None, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
+async def create_for_dn_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int = 0, payment_date: str, base_currency: str = "USD", conversion_rate: float, target_rate: float, currency: str) -> None:
     """Create JE for a supplier credit note applied to a bill: AP-to-AP transfer, the
     bill's payable debited and the note's credited, each on the account it sits on."""
     await _create_for_note_application(
@@ -2416,7 +2733,7 @@ async def create_for_dn_application(session, *, company_id, user_id, doc_id: str
     )
 
 
-async def _create_for_note_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int, payment_date: str | None, base_currency: str, conversion_rate: float, target_rate: float, currency: str, role, kind: str, label: str) -> None:
+async def _create_for_note_application(session, *, company_id, user_id, doc_id: str, note_id: str, amount: float, payment_index: int, payment_date: str, base_currency: str, conversion_rate: float, target_rate: float, currency: str, role, kind: str, label: str) -> None:
     """One credit note applied to one document: the document's control balance cleared
     against the note's, on the accounts each recognized it on. A receivable is credited
     on the document's side, a payable debited. With funds in use it settles only what both
@@ -2459,6 +2776,7 @@ async def _create_for_note_application(session, *, company_id, user_id, doc_id: 
         metadata_={"trigger": f"{kind}.applied", "doc_id": doc_id, f"{kind}_id": note_id},
         extra={"settles": [note_id]},
     )
+    await settle_cash_basis(session, company_id, user_id, [doc_id, note_id], payment_date)
 
 
 def bill_line_kind(line: dict) -> str:
@@ -3063,18 +3381,22 @@ async def create_for_landed_capitalisation(
     )
 
 
-def _bill_debit_parts(doc: dict) -> list[tuple[int | AccountRole, _Dec]]:
+def _bill_debit_parts(doc: dict) -> list[tuple[int | AccountRole | str, _Dec]]:
     """What a bill's entry debits, in the document's currency: each line it charges for (by
-    line index) at its amount less its share of the discount, the tax, and the shipping."""
+    line index) at its amount less its share of the discount, the tax (on the input tax role,
+    the pending input tax role for a cash-basis code, or the account a code names for itself),
+    and the shipping."""
     currency = doc.get("currency", "USD")
-    parts: list[tuple[int | AccountRole, _Dec]] = [
+    parts: list[tuple[int | AccountRole | str, _Dec]] = [
         (index, line_total - discount)
         for index, (line_total, discount, _tax) in enumerate(bill_line_charges(doc)) if line_total > 0]
     # Input VAT: debit the EFFECTIVE tax that create_doc rolled into `total` (line `taxes[].amount`
     # + doc_taxes), not a per-line `tax_rate` the structured-tax create path never sets.
+    # A cash-basis code's tax waits on the pending input tax role, and a code naming its own
+    # account (a perception paid) is debited there (_tax_by_target).
     tax_d = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if doc.get("line_items") else _Dec(0)
     if tax_d > 0:
-        parts.append((R.TAX_INPUT, tax_d))
+        parts += [(target or R.TAX_INPUT, a) for target, a in tax_parts(doc, R.TAX_INPUT_PENDING, tax_d)]
     # Doc-level shipping on a bill is inbound freight: debit the freight clearing account.
     shipping_d = round_money(doc.get("shipping", 0) or 0, currency)
     if shipping_d > 0:
@@ -3082,13 +3404,16 @@ def _bill_debit_parts(doc: dict) -> list[tuple[int | AccountRole, _Dec]]:
     return parts
 
 
-def _base_debits(parts: list[tuple[object, _Dec]], base_total: float, rate, base_currency: str) -> list[_Dec]:
-    """AP is the bill total in base; the debits are converted one by one, and the unit of
-    rounding that conversion can leave goes to the largest goods line (a line index) so the
-    entry balances. Input VAT and freight are booked exactly as converted: VAT is reclaimed
-    at that figure and freight clearing must empty to the cent. Only a bill with no goods
-    line puts it on its largest debit."""
-    debits = [to_decimal(to_base(to_stored_float(a), rate, base_currency)) for _, a in parts]
+def _base_debits(doc: dict, parts: list[tuple[object, _Dec]], base_total: float, rate,
+                 base_currency: str) -> list[_Dec]:
+    """AP is the bill total in base. The tax parts are the bill's tax in base (tax_in_base, as
+    its return and a cash-basis release read it); every other debit is converted on its own,
+    and the unit of rounding that leaves goes to the largest goods line (a line index) so the
+    entry balances. Freight is booked exactly as converted, so freight clearing empties to the
+    cent. Only a bill with no goods line puts it on its largest debit."""
+    taxes = {target or R.TAX_INPUT: a for target, a in tax_in_base(doc, R.TAX_INPUT_PENDING, base_currency)}
+    debits = [taxes[part] if not isinstance(part, int) and part in taxes
+              else to_decimal(to_base(to_stored_float(a), rate, base_currency)) for part, a in parts]
     goods = [i for i, (part, _) in enumerate(parts) if isinstance(part, int)] or range(len(debits))
     largest = max(goods, key=lambda i: debits[i])
     debits[largest] = money_total((debits[largest], to_decimal(base_total) - money_total(debits)))
@@ -3104,30 +3429,55 @@ def bill_line_base(doc: dict, base_currency: str) -> dict[int, _Dec]:
     rate = require_doc_rate(doc, base_currency)
     total_d = round_money(doc.get("total", 0) or 0, doc.get("currency", "USD"))
     if money_total(a for _, a in parts) == total_d:
-        debits = _base_debits(parts, to_base(to_stored_float(total_d), rate, base_currency), rate, base_currency)
+        debits = _base_debits(doc, parts, to_base(to_stored_float(total_d), rate, base_currency), rate, base_currency)
     else:  # a bill that does not add up is refused at finalize; each line converts on its own
         debits = [to_decimal(to_base(to_stored_float(a), rate, base_currency)) for _, a in parts]
     return {part: d for (part, _), d in zip(parts, debits) if isinstance(part, int)}
 
 
-def bill_line_charges(doc: dict) -> list[tuple[_Dec, _Dec, _Dec]]:
+def bill_line_charges(doc: dict, kept: Callable[[dict], bool] | None = None) -> list[tuple[_Dec, _Dec, _Dec]]:
     """Per document line, what a bill charged for it in the document's currency: the line's
     amount, its share of the bill's discount and the tax on it. The discount is shared over
     the lines in proportion to their amounts, as the bill's entry books it
     (create_for_bill_conversion). Each line carries the tax computed on it, and tax the bill
     computed on its total is shared over the lines in proportion to what they cost after
-    the discount."""
+    the discount. A line below 0 (a document allowance stated as its own line, in its VAT group)
+    is part of the discount and keeps no tax: what its taxes take off goes to the lines charging
+    the same tax (code and rate), in proportion to what that tax charges them, so each tax's sum
+    stays and no line's tax goes below 0. With ``kept`` the tax is only what the charged codes it keeps charge (such as
+    cash_basis_charged: the part the bill booked as pending, _tax_by_target), shared the same way."""
     currency = doc.get("currency", "USD")
     items = doc.get("line_items") or []
-    gross = [max(require_line_amount(li, currency), _Dec(0)) for li in items]
+    amounts = [require_line_amount(li, currency) for li in items]
+    gross = [max(amount, _Dec(0)) for amount in amounts]
     goods = money_total(gross)
     tax = round_money(to_decimal(doc.get("tax", 0) or 0), currency) if items else _Dec(0)
     discount = (goods + tax + round_money(doc.get("shipping", 0) or 0, currency)
                 - round_money(doc.get("total", 0) or 0, currency))
     discounts = (allocate_pro_rata(discount, gross, currency) if 0 < discount <= goods
                  else [_Dec(0)] * len(items))
-    taxes = [round_money(money_total(t.get("amount") or 0 for t in tax_entries(li.get("taxes"))), currency)
-             for li in items]
+
+    def counted(t: dict) -> bool:
+        return charged(t) and (kept is None or kept(t))
+    if kept is not None and items:
+        tax = round_money(money_total(t.get("amount") or 0 for taxes in doc_tax_lists(doc)
+                                      for t in tax_entries(taxes) if counted(t)), currency)
+    held: list[dict[tuple, _Dec]] = []
+    for li in items:
+        by_tax: dict[tuple, _Dec] = {}
+        for t in tax_entries(li.get("taxes")):
+            if counted(t):
+                key = (t.get("code_id") or t.get("code"), to_decimal(t.get("rate") or 0))
+                by_tax[key] = money_total((by_tax.get(key, _Dec(0)), to_decimal(t.get("amount") or 0)))
+        held.append(by_tax)
+    for n, amount in enumerate(amounts):
+        for key, tax_off in (held[n].items() if amount < 0 else ()):
+            into = [m for m in range(len(items)) if gross[m] > 0 and held[m].get(key)]
+            if into:
+                for m, share in zip(into, allocate_pro_rata(tax_off, [abs(held[m][key]) for m in into], currency)):
+                    held[m][key] = money_total((held[m][key], share))
+                held[n][key] = _Dec(0)
+    taxes = [round_money(money_total(by_tax.values()), currency) for by_tax in held]
     net = [g - d for g, d in zip(gross, discounts)]
     rest = tax - money_total(taxes)
     if rest and money_total(net) > 0:
@@ -3175,13 +3525,33 @@ async def lot_restatements(session, company_id, lot_id: str) -> tuple[dict[str, 
 
 @dataclass(frozen=True)
 class BillOwed:
-    """What a bill owes, for taking returns off it: its total in its own currency and in the
-    company's (``base``, what it put on accounts payable), and what earlier returns already
-    took off it in its own currency."""
+    """What a bill owes, for taking returns off it. In its own currency: its ``total``, the
+    tax ``withheld`` on it, what it owes (``whole``, doc_balance.amount_due) and what earlier
+    returns already took off that (``credited``). In the company's: what it put on accounts
+    payable (``base``) and on withheld tax payable (``withheld_base``)."""
 
+    currency: str
+    total: _Dec
+    withheld: _Dec
     whole: _Dec
     base: _Dec
+    withheld_base: _Dec
     credited: _Dec
+
+    @classmethod
+    def of(cls, state: dict, rate, base_currency: str) -> "BillOwed":
+        currency = str(state.get("currency") or base_currency)
+        total = round_money(state.get("total", 0) or 0, currency)
+        withheld = round_money(state.get("withheld") or 0, currency)
+        kept = to_decimal(to_base(withheld, rate, base_currency))
+        return cls(currency=currency, total=total, withheld=withheld, whole=total - withheld,
+                   base=to_decimal(to_base(total, rate, base_currency)) - kept, withheld_base=kept,
+                   credited=to_decimal(state.get("returned_credit") or 0))
+
+    def kept(self, charged: _Dec) -> _Dec:
+        """The tax withheld on ``charged`` of the bill's total, in its own currency: the same
+        share of what the bill withheld. The bill owes the rest of ``charged``."""
+        return booked_shares([Booked(self.withheld, self.total)], [charged], self.currency)[0] if self.withheld else _Dec(0)
 
 
 @dataclass(frozen=True)
@@ -3189,13 +3559,15 @@ class ReturnCharges:
     """What a supplier return takes off a bill beyond the goods' own cost, in the company's
     currency. ``rate`` and ``currency`` are the document's exchange rate and currency. ``tax`` is
     the tax the bill booked on the goods, per document line (0-based index; None for goods no
-    one line stands behind). ``settles`` is set on the return that sends back the
-    last of the bill's goods: what all its returns together take off accounts payable and input
-    tax. ``owed`` is set for a bill (BillOwed)."""
+    one line stands behind); ``pending`` the part of it on cash-basis codes, which the bill booked
+    as pending input tax, per line the same way. ``settles`` is set on the return that sends back the
+    last of the bill's goods: what all its returns together take off accounts payable, input
+    tax (``tax``, of it ``pending`` pending) and withheld tax payable. ``owed`` is set for a bill (BillOwed)."""
 
     rate: _Dec
     currency: str
     tax: dict = field(default_factory=dict)
+    pending: dict = field(default_factory=dict)
     settles: dict | None = None
     owed: BillOwed | None = None
 
@@ -3229,8 +3601,8 @@ async def create_for_supplier_return(
     landed_counted: Collection[tuple[int | None, str]],
 ) -> _Dec:
     """Goods sent back to the supplier come off accounts payable at what the document charged
-    for them. Returns what the return takes off what the document owes, in the document's
-    currency.
+    for them, less the tax a bill withheld on that, which comes back off withheld tax payable.
+    Returns what the return takes off what the document owes, in the document's currency.
 
     ``goods`` is what the goods carried and ``billed`` what the document charged for them after
     its discount, both keyed by the inventory account of the lot the goods leave, or by the role
@@ -3309,6 +3681,7 @@ async def create_for_supplier_return(
         )
     credits = dict(rounded)
     tax_d = round_money(money_total(charges.tax.values()), currency)
+    pending_d = round_money(money_total(charges.pending.values()), currency)
     settled: dict = {}
     if charges.settles is not None:
         # The last goods back take what the earlier returns left, so the bill's goods and
@@ -3317,39 +3690,70 @@ async def create_for_supplier_return(
         # that is classified, never spread over the stock.
         earlier = await _sum_lines(session, company_id, f"je:auto:{doc_id}:rtn:", settings,
                                    {R.PAYABLE.value: "debit", R.TAX_INPUT.value: "credit",
+                                    R.TAX_INPUT_PENDING.value: "credit", R.TAX_WITHHELD_PAYABLE.value: "debit",
                                     R.FX_GAIN.value: "credit", R.FX_LOSS.value: "debit"})
         payable = round_money(charges.settles["payable"], currency) - earlier[R.PAYABLE.value]
-        tax_d = round_money(charges.settles["tax"], currency) - earlier[R.TAX_INPUT.value]
+        pending_d = round_money(charges.settles["pending"], currency) - earlier[R.TAX_INPUT_PENDING.value]
+        tax_d = (round_money(charges.settles["tax"], currency) - earlier[R.TAX_INPUT.value]
+                 - earlier[R.TAX_INPUT_PENDING.value])
+        kept_d = round_money(charges.settles["withheld"], currency) - earlier[R.TAX_WITHHELD_PAYABLE.value]
         exchanged = earlier[R.FX_GAIN.value] - earlier[R.FX_LOSS.value]
-        settled = _return_difference(_Dec(0), money_total(credits.values()) - (payable - tax_d + exchanged))
+        taken_off = payable + kept_d - tax_d + exchanged
+        settled = _return_difference(_Dec(0), money_total(credits.values()) - taken_off)
     goods_d = money_total(credits.values()) - money_total(settled.values())
     payable_d = goods_d + tax_d
     taken = round_money(payable_d / charges.rate, charges.currency)
     if charges.settles is not None:
         payable_d = payable
     elif (owed := charges.owed) is not None and owed.whole > 0:
+        # The bill owes what it charged less the tax withheld on that: the return takes that
+        # part of what the bill put on accounts payable, and the withheld tax at the bill's rate.
         # A bill that charged nothing owes nothing, so there is no share of it to take.
+        kept = owed.kept(taken)
+        taken -= kept
+        kept_d = to_decimal(to_base(kept, charges.rate, currency))
         payable_d = received_share(owed.base, owed.credited, owed.credited + taken, owed.whole, currency)
+    else:
+        kept_d = _Dec(0)
     if payable_d or goods_d or tax_d:
         roles = [k for k, amt in credits.items() if amt and isinstance(k, AccountRole)]
-        acc = await resolve_many(session, company_id, [*roles, *(role for role, amt in settled.items() if amt)])
+        acc = await resolve_many(session, company_id, [*roles, *([R.TAX_WITHHELD_PAYABLE] if kept_d else []),
+                                                       *(role for role, amt in settled.items() if amt)])
         ap_line = await _payable_line(session, company_id, doc_id, settings, debit=payable_d)
+        kept_lines = _return_difference_lines(settings, acc, {R.TAX_WITHHELD_PAYABLE: kept_d})
         goods_lines = [_line(acc[k], k, credit=amt) if isinstance(k, AccountRole)
                        else _lot_line(settings, k, credit=amt)
                        for k, amt in credits.items() if amt]
         difference_lines = _return_difference_lines(settings, acc, settled)
-        tax_lines = [_origin_line(settings, code, R.TAX_INPUT, credit=part) for code, part in split_on_weights(
-            await booked_role_weights(session, company_id, await held_legs(session, company_id, doc_id, "debit_note"),
-                                      R.TAX_INPUT), tax_d, currency)]
-        entries = await _with_fx_difference(session, company_id, [ap_line, *goods_lines, *difference_lines, *tax_lines])
+        # The tax of the goods on a cash-basis code comes off where the bill left it pending; the
+        # settle after the return then keeps pending the share of what the bill still owes.
+        # Each cash-basis code's tax comes off pending for that code and the account it is due on
+        # (due_tags).
+        legs = await held_legs(session, company_id, doc_id, "debit_note")
+        tax_parts: list[tuple[dict, list[dict]]] = []  # (the lines behind it, by line; its lines)
+        if round_money(tax_d - pending_d, currency):
+            behind = {n: money_net(t, charges.pending.get(n, 0)) for n, t in charges.tax.items()}
+            for code, part in split_on_weights(await booked_role_weights(session, company_id, legs, R.TAX_INPUT),
+                                               tax_d - pending_d, currency):
+                tax_parts += _by_doc_line(behind, _origin_line(settings, code, R.TAX_INPUT, credit=part), currency)
+        if round_money(pending_d, currency):
+            held_on = await booked_role_weights(session, company_id, legs, R.TAX_INPUT_PENDING)
+            for held, (amount, behind) in (await _returned_pending(session, company_id, doc_id, charges, pending_d,
+                                                                   currency)).items():
+                tax_parts.append((behind, [{**_origin_line(settings, code, R.TAX_INPUT_PENDING, credit=part),
+                                            **due_tags(held)}
+                                           for code, part in split_on_weights(held_on, amount, currency)]))
+        tax_lines = [line for _, lines in tax_parts for line in lines]
+        entries = await _with_fx_difference(session, company_id, [ap_line, *kept_lines, *goods_lines, *difference_lines, *tax_lines])
         if funds_enabled(settings):
             def _basis(by_line: dict) -> dict:  # fund_legs numbers lines from 1; 0 names no line
                 return {(n + 1 if n is not None else 0): v for n, v in by_line.items()}
 
             every = _basis({n: money_total(by[n] for by in billed.values() if n in by)
                             for n in {n for by in billed.values() for n in by}})
-            bases = [CONTROL, *(_basis(billed[k]) for k, amt in credits.items() if amt),
-                     *([every] * len(difference_lines)), *([_basis(charges.tax)] * len(tax_lines))]
+            bases = [CONTROL, *([every] * len(kept_lines)), *(_basis(billed[k]) for k, amt in credits.items() if amt),
+                     *([every] * len(difference_lines)),
+                     *(_basis(behind) for behind, lines in tax_parts for _ in lines)]
             entries = fund_legs(entries, [*bases, *([every] * (len(entries) - len(bases)))],
                                 await _posted_line_funds(session, company_id, doc_id), None, currency)
         await _emit_auto_posted_je(
@@ -3452,17 +3856,57 @@ async def create_for_supplier_return(
     return taken
 
 
+async def _returned_pending(session, company_id, doc_id: str, charges: ReturnCharges, pending_d: _Dec,
+                            currency: str) -> dict[tuple[str | None, str], tuple[_Dec, dict]]:
+    """A supplier return's cash-basis tax ``pending_d`` by the code it is held for and the account
+    it is due on (held_for; the code's own account, else the input tax account), with what of it
+    each returned line carries (by line, as ``charges.pending``). Each line's share
+    (``charges.pending``) splits by the cash-basis tax the bill charged on that line per code
+    (pending_line_tax; goods no one line stands behind by every line's); the return of the last
+    goods takes what the bill's entries still hold pending for each code (cash_basis.issued), so
+    every code empties to the cent."""
+    from celerp.services import cash_basis
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+    state = row.state or {}
+    acc = await resolve_many(session, company_id, [R.TAX_INPUT])
+    on_line: dict[int | None, dict[tuple[str | None, str], _Dec]] = {}
+    for target, taxes in pending_line_tax(state, R.TAX_INPUT_PENDING).items():
+        held = (target.code, target.due or acc[R.TAX_INPUT])
+        for n, tax in enumerate(taxes):
+            for key in (n, None):
+                cell = on_line.setdefault(key, {})
+                cell[held] = money_total((cell.get(held, _Dec(0)), tax))
+    behind: dict[tuple[str | None, str], dict] = {}
+    for n, share in charges.pending.items():
+        weights = {a: w for a, w in sorted(on_line.get(n, {}).items(), key=lambda kv: str(kv[0])) if w > 0}
+        for account, part in zip(weights, allocate_pro_rata(share, list(weights.values()), currency) if share and weights else []):
+            behind.setdefault(account, {})[n] = part
+    if charges.settles is not None:
+        stands = {a: v for a, v in sorted((await cash_basis.issued(session, company_id, doc_id, state)).items(),
+                                          key=lambda kv: str(kv[0])) if v > 0}
+    else:
+        stands = {a: money_total(by.values()) for a, by in sorted(behind.items(), key=lambda kv: str(kv[0]))}
+    if not stands:
+        return {}
+    return {a: (part, behind.get(a, {})) for a, part in zip(stands, allocate_pro_rata(
+        pending_d, list(stands.values()), currency)) if part}
+
+
 async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, revert_count: int) -> None:
     """A bill going back to its purchase order leaves its returns to the supplier with the order
     (void_for_doc_finalized, goods_movements=False): the goods they took off stock stay off,
-    against the payable the order's receipts booked. The input tax they took off and the
-    exchange difference they booked belong to the bill, so they reverse with it, against
-    accounts payable, in one entry per revert. Finalizing the bill again voids that entry
+    against the payable the order's receipts booked. The input tax and withheld tax they took
+    off and the exchange difference they booked belong to the bill, so they reverse with it, against
+    accounts payable, in one entry per revert (their cash-basis tax back onto pending input tax,
+    where they took it from). Finalizing the bill again voids that entry
     (restore_return_charges), so the returns take off what they did before. Each leg copies the
     fund of the legs it reverses (rule V), and accounts payable balances each fund."""
     settings = await current_settings(session, company_id)
-    charged = {R.TAX_INPUT.value, R.FX_GAIN.value, R.FX_LOSS.value}
-    back: dict[tuple[str, str, str | None], _Dec] = {}  # (account, role, fund) -> what reverses, debit positive
+    charged = {R.TAX_INPUT.value, R.TAX_INPUT_PENDING.value, R.TAX_WITHHELD_PAYABLE.value, R.FX_GAIN.value,
+               R.FX_LOSS.value}
+    # (account, role, fund, what a pending line holds tax for: held_for, the document line it took tax
+    # back from: DOC_LINE) -> what reverses, debit positive
+    back: dict[tuple[str, str, str | None, tuple[str | None, str | None], int | None], _Dec] = {}
     for row in (await session.execute(_select(Projection).where(
             Projection.company_id == company_id,
             Projection.entity_type == "journal_entry",
@@ -3472,17 +3916,19 @@ async def reverse_return_charges(session, *, company_id, user_id, doc_id: str, r
             continue
         for e in row.state.get("entries") or []:
             for role in charged.intersection(line_roles(settings, e)):
-                key = (e["account"], role, e.get("fund_id") or None)
+                key = (e["account"], role, e.get("fund_id") or None, held_for(e), e.get(DOC_LINE))
                 back[key] = money_total((back.get(key, _Dec(0)), money_net(e.get("credit"), e.get("debit"))))
-    back = {key: amount for key, amount in sorted(back.items(), key=lambda kv: (*kv[0][:2], kv[0][2] or "")) if amount}
+    back = {key: amount for key, amount in sorted(back.items(), key=lambda kv: (*kv[0][:2], kv[0][2] or "", str(kv[0][3]), str(kv[0][4])))
+            if amount}
     if not back:
         return
     owed: dict[str | None, _Dec] = {}
-    for (_, _, fund), amount in back.items():
+    for (_, _, fund, _, _), amount in back.items():
         owed[fund] = money_total((owed.get(fund, _Dec(0)), amount))
     payable = await _payable_line(session, company_id, doc_id, settings)
-    legs = [*((fund, _line(code, role, debit=max(v, _Dec(0)), credit=max(-v, _Dec(0))))
-              for (code, role, fund), v in back.items()),
+    legs = [*((fund, {**_line(code, role, debit=max(v, _Dec(0)), credit=max(-v, _Dec(0))), **due_tags(held),
+                       **doc_line_tag(line)})
+              for (code, role, fund, held, line), v in back.items()),
             *((fund, {**payable, "debit": max(-total, _Dec(0)), "credit": max(total, _Dec(0))})
               for fund, total in owed.items() if total)]
     await _emit_auto_posted_je(
@@ -3537,7 +3983,10 @@ async def _bill_line_target(session, company_id, li: dict):
 
 
 def _bill_debit_line(acc: dict, target, amount: float) -> dict:
-    """The debit line for a bill line's target (see _bill_line_target); ``acc`` resolves roles."""
+    """The debit line for a bill line's target (see _bill_line_target, _tax_by_target); ``acc``
+    resolves roles."""
+    if isinstance(target, Pending):
+        return {**_line(acc[target.role], target.role, debit=amount), **due_tag(target, acc[R.TAX_INPUT])}
     if isinstance(target, AccountRole):
         return _line(acc[target], target, debit=amount)
     if isinstance(target, tuple):
@@ -3656,11 +4105,30 @@ async def void_po_receipts(session, *, company_id, user_id, doc_id: str, undo_ke
             reason="Goods received undone", trigger="doc.receive_undone")
 
 
+def _tax_by_line(doc: dict, keep) -> tuple[dict[int, _Dec], _Dec]:
+    """The tax a document computed on the snapshots ``keep`` picks (self_assessed,
+    withheld_on_document), in the document's currency: by line number the tax on each line above
+    zero (the weights a fund split takes), and the net of it over every line, the shipping and the
+    document taxes, a line that takes money off included."""
+    currency = doc.get("currency", "USD")
+
+    def due(taxes) -> _Dec:
+        return money_total((t.get("amount") or 0 for t in tax_entries(taxes) if keep(t)), currency)
+
+    lines = [due(li.get("taxes")) if isinstance(li, dict) else _Dec(0) for li in doc.get("line_items") or []]
+    whole = money_total(lines) + due(doc.get("shipping_taxes")) + due(doc.get("doc_taxes"))
+    return {n: d for n, d in enumerate(lines, 1) if d > 0}, whole
+
+
 async def _bill_entries(session, company_id, doc_id: str, doc: dict,
                         base_currency: str) -> tuple[list[dict], list[int | None], list[_Dec]] | None:
     """What a bill books, before any netting: its debit lines and then the AP line, the
     line index each debit comes from (None for tax and shipping), and each debit in base
-    currency. None for a bill with nothing to book.
+    currency. None for a bill with nothing to book. Self-assessed tax (self_assessed) is
+    booked both ways just before the AP line, input debited and output credited (debits holds
+    it as a positive and a negative amount), and never in the AP. Tax withheld on the document
+    (``withheld``) is credited to the withheld tax payable just before the AP line (debits holds
+    it as a negative amount), and the AP is what is owed, the total less it (amount_due).
 
     A line's own account_code takes priority; otherwise the line posts to the role
     for what it brings in: inventory for stock, general expense for anything else."""
@@ -3674,7 +4142,7 @@ async def _bill_entries(session, company_id, doc_id: str, doc: dict,
     lines: list[tuple[str | AccountRole | tuple[str, AccountRole], _Dec]] = [
         (await _bill_line_target(session, company_id, line_items[part]) if isinstance(part, int) else part, amount)
         for part, amount in parts]
-    if total_d <= 0:
+    if not books_entry(doc):
         return None
     # A bill total below its lines, tax and shipping is a discount on those lines: each line's
     # cost is reduced by its share (bill_line_charges), so the debits sum to what the bill says
@@ -3700,23 +4168,49 @@ async def _bill_entries(session, company_id, doc_id: str, doc: dict,
         return min(held, key=lambda c: (-held[c], c)), target
 
     lines = [(drawn_home(target), a) for target, a in lines]
-    acc = await resolve_many(session, company_id, [t for t, _ in lines if isinstance(t, AccountRole)])
+    assessed = role_amount(doc, "self_assessed")
+    kept = _ledger_withheld(doc, base_currency)
+    pending = {t.role for t, _ in lines if isinstance(t, Pending)}
+    acc = await resolve_many(session, company_id, [*(t for t, _ in lines if isinstance(t, AccountRole)),
+                                                   *([*pending, R.TAX_INPUT] if pending else []),
+                                                   *([R.TAX_INPUT, R.TAX_OUTPUT] if assessed else []),
+                                                   *([R.TAX_WITHHELD_PAYABLE] if kept else [])])
     base_total = to_base(to_stored_float(total_d), rate, base_currency)
-    debits = _base_debits(parts, base_total, rate, base_currency)
+    debits = _base_debits(doc, parts, base_total, rate, base_currency)
     entries = [_bill_debit_line(acc, target, to_stored_float(d)) for (target, _), d in zip(lines, debits)]
-    entries.append(await _payable_line(session, company_id, doc_id, settings, credit=base_total))
+    if assessed:
+        both = to_decimal(to_base(to_stored_float(assessed), rate, base_currency))
+        entries += [_line(acc[R.TAX_INPUT], R.TAX_INPUT, debit=to_stored_float(both)),
+                    _line(acc[R.TAX_OUTPUT], R.TAX_OUTPUT, credit=to_stored_float(both))]
+        sources += [None, None]
+        debits = [*debits, both, -both]
+    if kept:
+        entries.append(_line(acc[R.TAX_WITHHELD_PAYABLE], R.TAX_WITHHELD_PAYABLE, credit=to_stored_float(kept)))
+        sources.append(None)
+        debits = [*debits, -kept]
+    entries.append(await _payable_line(session, company_id, doc_id, settings, credit=to_decimal(base_total) - kept))
     return entries, sources, debits
 
 
 def _bill_bases(doc: dict, built) -> list:
     """The document lines behind each line _bill_entries books: a debit its own line, tax the
-    lines that incurred it, shipping every goods line, and the payable each fund's balance."""
+    lines that incurred it, shipping every goods line, the self-assessed pair and the withheld
+    tax the lines that computed them, and the payable each fund's balance."""
     entries, sources, debits = built
     goods = {index + 1: d for index, d in zip(sources, debits) if index is not None}
-    return [*({index + 1: d} if index is not None
-              else _line_tax_basis(doc) if R.TAX_INPUT.value in (e.get("account_roles") or [])
+    behind = {role.kind: _tax_by_line(doc, role.picks)[0] or HEADER for role in tax_roles(doc)}
+    assessed_lines, withheld_lines = behind.get("self_assessed", HEADER), behind.get("withheld", HEADER)
+    pair = 2 if "self_assessed" in behind else 0
+    kept = 1 if any(R.TAX_WITHHELD_PAYABLE.value in (e.get("account_roles") or []) for e in entries) else 0
+    charged_lines = len(debits) - pair - kept
+    # The part each charged line books (_bill_debit_parts; a bill with no lines books one expense).
+    parts = [part for part, _ in _bill_debit_parts(doc)] or [R.GENERAL_EXPENSE]
+    return [*({part + 1: d} if isinstance(part, int)
+              else _line_tax_basis(doc, None if part == R.TAX_INPUT else part)
+              if part == R.TAX_INPUT or not isinstance(part, AccountRole)
               else goods or HEADER
-              for index, e, d in zip(sources, entries, debits)), CONTROL]
+              for part, d in zip(parts, debits[:charged_lines], strict=True)),
+            *[assessed_lines] * pair, *[withheld_lines] * kept, CONTROL]
 
 
 async def create_for_bill_conversion(
@@ -3760,11 +4254,14 @@ async def create_for_bill_conversion(
         key = _net_key(settings, e)
         booked[key] = money_total((booked.get(key, _Dec(0)), money_net(e["debit"], e["credit"])))
     if booked:
+        # A pending tax line nets as its own line for each code and account it holds tax for
+        # (held_for); no receipt books one.
+        booked = {(*key, (None, None)): amount for key, amount in booked.items()}
         unfilled = dict(booked)
         net: dict[tuple, _Dec] = {}
         source_lines: dict[tuple, set[int]] = {}
         for e in entries:
-            key = _net_key(settings, e)
+            key = (*_net_key(settings, e), held_for(e))
             source_lines.setdefault(key, set()).update(e.get("source_lines") or [])
             left = money_net(e["debit"], e["credit"])
             slots = sorted((k for k in unfilled if k[1] and _net_group(k[1]) == _net_group(key[1]) and k[2] == key[2]),
@@ -3782,8 +4279,8 @@ async def create_for_bill_conversion(
         entries = [{"account": acct, "account_roles": list(roles),
                     "debit": max(v, _Dec(0)), "credit": max(-v, _Dec(0)),
                     **({"source_lines": sorted(source_lines[key])} if key in source_lines else {}),
-                    **({"fund_id": fund} if fund else {})}
-                   for key, v in net.items() if v for acct, roles, fund in [key]]
+                    **({"fund_id": fund} if fund else {}), **due_tags(held)}
+                   for key, v in net.items() if v for acct, roles, fund, held in [key]]
         if not entries:
             return by_line
 
@@ -3947,7 +4444,7 @@ async def _bill_carriage_parts(session, company_id, doc_id: str, snapshot: dict)
             if amount:
                 in_stock.append(amount)
                 e = {**e, "debit": d - amount}
-            if to_decimal(e["debit"]):
+            if to_decimal(e["debit"]) or to_decimal(e["credit"]):
                 held.append((e, s, basis))
         if moved := money_total(in_stock):
             held.append((_line(await resolve(session, company_id, R.RETAINED_EARNINGS), R.RETAINED_EARNINGS,
@@ -3986,21 +4483,35 @@ class OpeningHeld:
     goods_by_account: dict[str, _Dec]
 
 
-async def opening_held_documents(session, company_id) -> list[OpeningHeld]:
-    """Every document imported with the treatment "opening_balances", from its import
-    snapshot. Later payments and voids do not change it: at cutover the opening held it."""
+async def _opening_held(session, company_id) -> list:
+    """The creation rows of the documents imported issued with the treatment "opening_balances"
+    (the import keeps a treatment only for an issued document), whether or not their entry books anything."""
     from celerp.models.ledger import LedgerEntry
 
-    base = await company_currency(session, company_id)
     created = (await session.execute(_select(LedgerEntry).where(
         LedgerEntry.company_id == company_id, LedgerEntry.event_type == "doc.created",
         LedgerEntry.metadata_[IMPORT_TREATMENT].as_string() == "opening_balances",
     ).order_by(LedgerEntry.id))).scalars().all()
+    return [row for row in created if (row.metadata_ or {}).get(IMPORTED_SNAPSHOT)]
+
+
+async def opening_held_ids(session, company_id) -> set[str]:
+    """The ids of the documents the opening balances hold (_opening_held): issued before these
+    books, so their tax is never booked or reported here."""
+    return {row.entity_id for row in await _opening_held(session, company_id)}
+
+
+async def opening_held_documents(session, company_id) -> list[OpeningHeld]:
+    """Every document imported with the treatment "opening_balances", from its import
+    snapshot (_opening_held) whose entry books something. Later payments and voids do not change it:
+    at cutover the opening held it."""
+    base = await company_currency(session, company_id)
     out: list[OpeningHeld] = []
-    for row in created:
+    for row in await _opening_held(session, company_id):
         snapshot = row.data or {}
-        kind = imported_issue_kind(snapshot)
-        if not (row.metadata_ or {}).get(IMPORTED_SNAPSHOT) or kind is None:
+        # One held as a draft for the tax authority (issued_in) was issued before its import.
+        kind = imported_issue_kind(snapshot) or (snapshot.get("issued_in") and str(snapshot.get("doc_type")))
+        if not kind:
             continue
         currency = str(snapshot.get("currency") or base).upper()
         rate = require_doc_rate(snapshot, base)
@@ -4172,28 +4683,39 @@ async def _void_je_if_posted(session, *, company_id, user_id, doc_id: str, je_id
 
 
 async def void_supplier_return(session, *, company_id, user_id, doc_id: str, return_key: str,
-                               note_id: str) -> None:
+                               note_id: str) -> str:
     """Reverse the entries one return to the supplier posted on a document (the goods, their
     corrected cost and their landed cost), when the supplier credit note it raised is voided,
     each at the entry standing for it (current_entry). An entry already void is skipped, so a
-    retry reverses nothing twice."""
+    retry reverses nothing twice. Returns the day the goods entry comes off: its own day, or the
+    day a locked period sends the reversal to (void_reversal), so what the return moved with it
+    goes back in the same period."""
+    undone_on = None
     for kind in ("rtn", "rtn-value", "landed-rtn"):
         je_id = await current_entry(session, company_id, f"je:auto:{doc_id}:{kind}:{return_key}")
+        if kind == "rtn":
+            goods = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
+            sent_back_on = (goods.state or {}).get("ts") if goods is not None else None
+            undone_on = (await correction_day(session, company_id, sent_back_on)
+                         or await entry_day(session, company_id, sent_back_on))
         await _void_je_if_posted(
             session, company_id=company_id, user_id=user_id, doc_id=doc_id, je_id=je_id,
             idem_key=f"{je_id}:void:{note_id}", reason=f"Reversed: supplier credit note {note_id} voided",
             trigger="doc.supplier_return_undone")
+    return undone_on
 
 
 # The JE families that carry a doc's recognized economics: finalize (fin, and
 # fin:{cycle} after reverts), bill conversion, the one-time COGS backfill, the
 # fulfillment COGS adjustment (cogs-adj:{cycle_tag}), and the COGS an invoice
 # booked at fulfillment before COGS moved into the finalize JE (fulfill,
-# fulfill-{cycle}), which no flow posts or reverses any more. These are what a
+# fulfill-{cycle}), which no flow posts or reverses any more, and the withholding
+# correction of an upgraded bill (wht-fix:{n}), and the moves of cash-basis tax
+# from pending to due (cashbasis:{n}, cashcutoff:{n}). These are what a
 # doc void or revert to draft reverses and an unvoid restores. Settlement and
 # stock-movement JEs (payments, credit-note applications, receiving, landed
 # cost, returns) are not recognition: they reverse through their own flows.
-_RECOGNITION_FAMILIES = ("fin", "bill", "cogs-backfill", "cogs-adj")
+_RECOGNITION_FAMILIES = ("fin", "bill", "cogs-backfill", "cogs-adj", WITHHOLDING_FIX, "cashbasis", "cashcutoff")
 _FULFILLMENT_COGS = re.compile(r"fulfill(?:-\d+)?")
 # The entries of a bill's own receipts and returns to the supplier: the goods, the landed
 # cost the receipts capitalised and the returns expensed, that expense put back when the bill
@@ -4249,10 +4771,91 @@ async def _doc_recognition_jes(session, company_id, doc_id: str,
     return jes
 
 
+# The families of a document's own recognition entries: its finalize entries (fin, fin:2, and the
+# credit note rate true-up fin:rate that restates them) and a bill's entry.
+_ISSUE_FAMILIES = ("fin", "bill")
+# The roots of a document's issue entries proper, one per issue cycle: a finalize cycle
+# (_finalize_cycle: fin, fin:2) and a bill's entry. An entry restating one of them (fin:rate)
+# carries none of the document's base.
+_ISSUE_CYCLE = re.compile(r"fin(?::\d+)?|bill")
+
+
+def issue_entry(doc_id: str, je_id: str) -> bool:
+    """Whether ``je_id`` is one of document ``doc_id``'s own issue entries: its finalize or bill
+    entry, a later finalize cycle and an unvoid restore of either, never an entry that restates
+    one of them (_ISSUE_CYCLE)."""
+    prefix = _doc_je_prefix(doc_id)
+    root = _recognition_root(je_id[len(prefix):]) if je_id.startswith(prefix) else None
+    return root is not None and _ISSUE_CYCLE.fullmatch(root) is not None
+
+
+def _issue_weights(doc_id: str, row) -> list[tuple[str, int]] | None:
+    """The days automatic entry ``row`` lists document ``doc_id`` on when it is one of its own
+    issue entries (issue_entry): the day it posts, +1, and the day its reversal posts (an entry
+    voided out of a locked period), -1, as the ledger reads them (entry_rows); none for one voided
+    in place, and None for an entry that is not an issue entry."""
+    from celerp.services.ledger_rows import REVERSAL_SUFFIX, entry_rows
+    if not issue_entry(doc_id, row.entity_id):
+        return None
+    return [(day, -1 if entry.endswith(REVERSAL_SUFFIX) else 1) for entry, _, day in entry_rows(row.entity_id, row.state)]
+
+
+async def issue_postings(session, company_id) -> dict[str, list[tuple[str, int]]]:
+    """By document, the days its own issue entries post on and their reversals post on, each
+    with its weight (_issue_weights). A document whose issue entries were all voided in place has
+    none listed; one with no issue entry is absent."""
+    out: dict[str, list[tuple[str, int]]] = {}
+    for row in sorted(await _doc_auto_jes(session, company_id, None), key=lambda r: r.entity_id):
+        doc_id = str((row.state or {}).get("record_id") or "")
+        if (weights := _issue_weights(doc_id, row)) is not None:
+            out.setdefault(doc_id, []).extend(weights)
+    return out
+
+
+@dataclass(frozen=True)
+class Restatement:
+    """The legacy settlement's re-rate of a credit note: ``day``, the day its rate true-up entry
+    ``entry`` is dated on; ``rate``, the rate it replaced; ``carried``, the weights (_issue_weights)
+    of the note's issue entries posted before that day, at the replaced rate."""
+    day: str
+    rate: object
+    entry: str
+    carried: tuple[tuple[str, int], ...]
+
+
+async def rate_restatements(session, company_id) -> dict[str, Restatement]:
+    """By document, the re-rate the legacy settlement made when it brought the credit note to its
+    invoice's rate (its first doc.updated with takes_invoice_rate, the one change a finalized
+    document's rate takes), with its rate true-up entry (fin:rate, true_up_credit_note_rate)
+    posted or voided since. A document re-rated with nothing posted at the old rate has no
+    true-up entry and is absent."""
+    from celerp.models.ledger import LedgerEntry
+    rows = (await session.execute(
+        _select(LedgerEntry).where(LedgerEntry.company_id == company_id, LedgerEntry.event_type == "doc.updated",
+                                   LedgerEntry.data["takes_invoice_rate"].as_string().isnot(None))
+        .order_by(LedgerEntry.id))).scalars().all()
+    replaced: dict[str, object] = {}
+    for row in rows:
+        change = ((row.data or {}).get("fields_changed") or {}).get("conversion_rate")
+        if (row.data or {}).get("takes_invoice_rate") and change:
+            replaced.setdefault(row.entity_id, change.get("old"))
+    out: dict[str, Restatement] = {}
+    for doc_id, old in replaced.items():
+        entry_id = f"{_doc_je_prefix(doc_id)}fin:rate"
+        entry = await session.get(Projection, {"company_id": company_id, "entity_id": entry_id})
+        day = str(((entry.state or {}).get("ts") if entry else None) or "")[:10]
+        if not day:
+            continue
+        issues = [_issue_weights(doc_id, row) for row in await _doc_auto_jes(session, company_id, doc_id)]
+        out[doc_id] = Restatement(day, old, entry_id, tuple(w for weights in issues if weights and weights[0][0] < day
+                                                            for w in weights))
+    return out
+
+
 async def _doc_bill_recognition_jes(session, company_id, doc_id: str) -> list[Projection]:
     """The document's own recognition entries (its finalize and bill entries), posted or not."""
     return [row for suffix, row in (await _doc_recognition_jes(session, company_id, doc_id)).items()
-            if suffix.split(":")[0] in ("fin", "bill")]
+            if suffix.split(":")[0] in _ISSUE_FAMILIES]
 
 
 async def _doc_goods_movement_jes(session, company_id, doc_id: str) -> list[str]:
@@ -5973,13 +6576,15 @@ async def reconcile_doc_cogs(
     )
 
 
-async def _doc_auto_jes(session, company_id, doc_id: str, under: str = "", *, posted: bool = False) -> list[Projection]:
-    """The automatic entries of document ``doc_id`` whose id continues its prefix with ``under``
-    (every one by default), only the posted ones when ``posted``: the one read of a document's
-    automatic entries."""
+async def _doc_auto_jes(session, company_id, doc_id: str | None, under: str = "", *,
+                        posted: bool = False) -> list[Projection]:
+    """The automatic entries of document ``doc_id`` (of every document when None) whose id
+    continues its prefix with ``under`` (every one by default), only the posted ones when
+    ``posted``: the one read of a document's automatic entries."""
+    prefix = recognition.PREFIX if doc_id is None else f"{_doc_je_prefix(doc_id)}{under}"
     rows = (await session.execute(_select(Projection).where(
         Projection.company_id == company_id, Projection.entity_type == "journal_entry",
-        Projection.entity_id.startswith(f"{_doc_je_prefix(doc_id)}{under}", autoescape=True)))).scalars().all()
+        Projection.entity_id.startswith(prefix, autoescape=True)))).scalars().all()
     return [row for row in rows if not posted or (row.state or {}).get("status") == "posted"]
 
 

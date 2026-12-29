@@ -452,3 +452,17 @@ def test_best_tier_wins_across_matching_groups():
     item = {"id": "i1", "name": "Chain", "sku": "C-7", "barcode": "7001", "status": "available"}
     assert _matched(dict(item), "C-7, 7001")[0]["q_exact"] == "barcode"
     assert _matched(dict(item), "7001, C-7")[0]["q_exact"] == "barcode"
+
+
+def test_fefo_ties_order_the_same_whatever_the_input_order():
+    """Red statement: under FEFO the list skipped the default order, so items sharing an
+    expiry date and a tier kept whatever order the query returned them in, and the same
+    search could list them differently twice. Ties now fall back to the default order."""
+    rows = [
+        {"id": f"i{n}", "name": f"Item {n}", "entity_id": f"item:{n}", "status": "draft",
+         "updated_at": f"2030-01-0{n}"}
+        for n in range(1, 6)
+    ]
+    expected = ["i5", "i4", "i3", "i2", "i1"]
+    assert _ordered([dict(r) for r in rows], inventory_method="fefo") == expected
+    assert _ordered([dict(r) for r in reversed(rows)], inventory_method="fefo") == expected

@@ -6,7 +6,7 @@
   "routes": ["/finance/company-details"],
   "permission": "manage_company_settings",
   "order": 5,
-  "checked": "3c9ade81d49373ac268248c1ee6ec30cba0ef4c64ad860f99e7bb3ee2369fdcd",
+  "checked": "485f079e14013f4c1066ff026adcfc71e412d172129be5d1a978f3190025883a",
   "steps": [
     {
       "text": "{title} holds your own company's contact record. {hint}",
@@ -15,10 +15,10 @@
       "capture": {"route": "/finance/company-details", "selector": "main", "actions": [], "evidence": ["{title}", "{hint}"]}
     },
     {
-      "text": "Fill in the name, {bill} and {ship}, email and phone; each change is saved as you go, and {files} keeps documents such as registration papers. Under {logo} you can upload your own logo, which shows beside the Celerp logo in the side menu.",
-      "labels": {"logo": "company.logo", "bill": "page.billing_addresses", "ship": "page.shipping_addresses", "files": "label.files"},
+      "text": "Fill in the name, {bill} and {ship}, email and phone; each change is saved as you go, and {files} keeps documents such as registration papers. {taxes} keeps the company's tax numbers, each from the date it applies. Under {logo} you can upload your own logo, which shows beside the Celerp logo in the side menu.",
+      "labels": {"logo": "company.logo", "bill": "page.billing_addresses", "ship": "page.shipping_addresses", "files": "label.files", "taxes": "contacts.tax_ids_title"},
       "image": "img/finance-company-details-2.webp",
-      "capture": {"route": "/finance/company-details", "selector": "main", "actions": [], "evidence": ["{bill}", "{ship}", "{files}"]}
+      "capture": {"route": "/finance/company-details", "selector": "main", "actions": [], "evidence": ["{bill}", "{ship}", "{taxes}"]}
     },
     {
       "text": "You can also ask the assistant to change the company's details. It shows each change as a card and makes it only when you confirm.",

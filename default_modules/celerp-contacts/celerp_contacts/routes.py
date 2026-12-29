@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -19,12 +20,17 @@ from starlette.responses import FileResponse
 from celerp.accounting_roles import CONSIGNOR_FIELD, Refused, catalog_refusal, refusal, refusal_detail
 from celerp.db import get_session
 from celerp.events.engine import emit_event, find_event_by_idempotency
+from celerp.localization.identity import checked_rows, document_day, identity_messages, printed_identity, refuse_stale
+from celerp.localization.pack_fields import pack_field_messages
+from celerp.localization.subdivision import check_subdivision
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
+from celerp.services.account_roles import current_settings
 from celerp.services.attachments import (
     attach_file, local_attachment_url_path, remove_attachment, storing, upload_body, uploaded_form,
 )
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user
+from celerp.connectors.shopify_compliance import EXPORT_PAGE as SHOPIFY_EXPORT_PAGE
 from celerp.services.csv_export import csv_stream
 from celerp.services.peer_import import peer_batch
 from celerp.services.company_lock import lock_company, lock_projections
@@ -104,6 +110,7 @@ class ContactAddressCreate(BaseModel):
     state: str | None = None
     postal_code: str | None = None
     country: str | None = None
+    subdivision: str | None = None
     attn: str | None = None
     is_default: bool = False
 
@@ -116,6 +123,7 @@ class ContactAddressUpdate(BaseModel):
     state: str | None = None
     postal_code: str | None = None
     country: str | None = None
+    subdivision: str | None = None  # "" clears it
     attn: str | None = None
     is_default: bool | None = None
 
@@ -181,10 +189,31 @@ async def list_contacts(
     return {"items": items, "total": await count_contacts(session, company_id, q, **filters)}
 
 
+@router.get("/contacts/shopify-privacy-export", dependencies=[require_permission("view_contacts"), require_permission("import_export_data"), require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": SHOPIFY_EXPORT_PAGE}, summary="Download what this company holds for a Shopify customer who asked the store for their data.")
+async def shopify_privacy_export(
+    company_id: str = Depends(get_current_company_id),
+    customer: list[str] = Query(default=[], description="A customer the Shopify data request names, by Shopify customer id or email; repeat for each."),
+    order: list[str] = Query(default=[], description="A Shopify order id the data request names; repeat for each."),
+) -> StreamingResponse:
+    """The download a customers/data_request notice links to: every field of each contact and
+    order held for the customers it names (shopify_compliance.customer_export)."""
+    from celerp.connectors.shopify_compliance import EXPORT_COLUMNS, customer_export
+    rows = await customer_export(company_id, customer, order)
+    return StreamingResponse(csv_stream(EXPORT_COLUMNS, rows), media_type="text/csv",
+                             headers={"Content-Disposition": "attachment; filename=shopify-data-request.csv"})
+
+
 @router.get("/contacts/{contact_id}", summary="Read one customer or vendor in full, with contact details, addresses, currency and tags.", dependencies=[require_permission("view_contacts")], openapi_extra={"x-celerp-agent": True})
 async def get_contact(contact_id: str, company_id: str = Depends(get_current_company_id), session: AsyncSession = Depends(get_session)) -> dict:
     row = await _get_contact(session, company_id, contact_id)
-    return row.state | {"id": row.entity_id}
+    out = row.state | {"id": row.entity_id}
+    if out.get("tax_ids") or out.get("attributes"):
+        settings = await current_settings(session, company_id)
+    if rows := out.get("tax_ids"):
+        out["tax_id_messages"] = identity_messages(rows, settings)
+    if attributes := out.get("attributes"):
+        out["field_messages"] = pack_field_messages("contact", attributes, settings)
+    return out
 
 
 @router.patch("/contacts/{contact_id}", summary="Change details of an existing customer or vendor, such as their email, phone, address or currency.", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key",
@@ -200,6 +229,17 @@ async def update_contact(contact_id: str, payload: ContactUpdate, company_id: st
             return {"event_id": replay.id}
     services.require_contact_fields({k: (c or {}).get("new") for k, c in payload.fields_changed.items()},
                                     row.state or {})
+    out: dict = {}
+    if {"attributes", "tax_ids"} & set(payload.fields_changed):
+        settings = await current_settings(session, company_id)
+    if (change := payload.fields_changed.get("attributes")) is not None:
+        refuse_stale((row.state or {}).get("attributes") or {}, change.get("old_fingerprint"), "pack_fields.err_changed")
+        out["field_messages"] = pack_field_messages("contact", change.get("new") or {}, settings)
+    if (change := payload.fields_changed.get("tax_ids")) is not None:
+        held = (row.state or {}).get("tax_ids") or []
+        refuse_stale(held, change.get("old_fingerprint"), "tax_id.err_stale")
+        change["new"] = checked_rows(change.get("new"), held, settings)
+        out["tax_id_messages"] = identity_messages(change["new"], settings)
     entry = await emit_event(
         session,
         company_id=company_id,
@@ -214,7 +254,7 @@ async def update_contact(contact_id: str, payload: ContactUpdate, company_id: st
         metadata_={},
     )
     await session.commit()
-    return {"event_id": entry.id}
+    return {"event_id": entry.id, **out}
 
 
 # ── Tags ──────────────────────────────────────────────────────────────────────
@@ -663,6 +703,7 @@ async def add_contact_address(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     row = await _locked_identity_contact(session, company_id, user, contact_id)
+    check_subdivision(payload.model_dump(), await current_settings(session, company_id))
     address_id = f"address:{uuid.uuid4()}"
     entry = await emit_event(
         session,
@@ -692,6 +733,8 @@ async def update_contact_address(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     row = await _locked_identity_contact(session, company_id, user, contact_id)
+    held = next((a for a in (row.state or {}).get("addresses") or [] if a.get("address_id") == address_id), {})
+    check_subdivision({**held, **payload.model_dump(exclude_none=True)}, await current_settings(session, company_id))
     entry = await emit_event(
         session,
         company_id=company_id,
@@ -789,9 +832,17 @@ async def export_contacts_csv(
         ql = q.lower()
         contacts = [c for c in contacts if ql in str(c.get("name", "")).lower() or ql in str(c.get("email", "")).lower()]
 
-    _COLS = ["entity_id", "name", "phone", "email", "billing_address", "tax_id", "credit_limit", "contact_type"]
+    # tax_id is the number in force today; tax_ids every dated row, as JSON the import reads back.
+    _COLS = ["entity_id", "name", "phone", "email", "billing_address", "tax_id", "tax_ids", "credit_limit", "contact_type"]
+    settings = await current_settings(session, company_id)
+    today = document_day(None, settings)
+
+    def _row(c: dict) -> dict:
+        rows = c.get("tax_ids") or []
+        return c | {"tax_id": printed_identity(rows, settings, today), "tax_ids": json.dumps(rows) if rows else ""}
+
     return StreamingResponse(
-        csv_stream(_COLS, contacts),
+        csv_stream(_COLS, (_row(c) for c in contacts)),
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=contacts.csv"},
     )

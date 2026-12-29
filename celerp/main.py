@@ -20,7 +20,7 @@ from celerp import __version__, runtime as _runtime
 _runtime.watch_supervisor_pipe()
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal
 from celerp.error_body import error_response, money_refusal
-from celerp.db import create_tables, engine, lifecycle_engine, mask_db_credentials, sqlstate
+from celerp.db import create_tables, engine, get_lifecycle_session_ctx, lifecycle_engine, mask_db_credentials, sqlstate
 from celerp.modules.boundary import LOCK_TIMEOUT, CompanyBusy
 from celerp.openapi_parameters import describe_parameters
 from celerp.services.account_roles import PostingRoleError
@@ -50,7 +50,7 @@ from celerp.held_back import (
 from celerp.middleware import DrainMiddleware, MaxBodySizeMiddleware, ModuleStartupMiddleware, OlderStockMiddleware, RecoveryMaintenanceMiddleware, SecurityHeadersMiddleware, SlidingTokenRefreshMiddleware, log_unhandled_exception, notify_refused
 from ui.i18n import I18nMiddleware
 
-from celerp.routers import auth, companies, company_backup, company_peers, ledger, migrations
+from celerp.routers import auth, companies, company_backup, company_peers, ledger, localization, migrations, tax_compliance, tax_returns
 from celerp.routers import health, notifications, system, events as events_router_mod
 from celerp.routers import stars as stars_router_mod
 from celerp.importers.sinks import register_sink
@@ -169,7 +169,7 @@ async def _try_sync_existing_entitlement() -> None:
 async def _verify_runtime_dependencies() -> None:
     """Validate later startup seams without starting external/background work."""
     from celerp.gateway.bootstrap import associate_partner_deployment
-    from celerp.gateway import ensure_running, has_active_share
+    from celerp.gateway import ensure_running, needs_connection
     from celerp.services import backup_scheduler
     from celerp.ai import jobs
     from celerp.ai.usage import reconcile_usage_loop
@@ -184,6 +184,7 @@ async def _verify_runtime_dependencies() -> None:
     from celerp.services.peer_access import expiry_warning_loop
     from celerp.services.migration_xero_attachments import fetch_loop as xero_attachment_loop
     from celerp.services.reorder import reorder_alert_loop
+    from celerp.compliance.scheduler import statutory_loop
     from celerp.services.update import update_loop
 
     # Keep imports live so packaging/signature regressions surface in verification.
@@ -199,12 +200,13 @@ async def _verify_runtime_dependencies() -> None:
         scheduler_loop_all,
         rerun_sweeper_loop,
         reorder_alert_loop,
+        statutory_loop,
         expiry_warning_loop,
         xero_attachment_loop,
         update_loop,
     )
     if settings.gateway_token and not settings.celerp_public_url:
-        await has_active_share()
+        await needs_connection()
     # This is local DB maintenance only; it is covered by the pre-update dump.
     await adopt_legacy_connector_configs()
 
@@ -467,7 +469,10 @@ async def _serve(_app: FastAPI, held):
     _loaded_modules = []
     _enabled: set[str] = set()
     if _MODULE_DIR:
+        from celerp.modules.importer import recover_candidates
         from celerp.modules.loader import load_all, register_api_routes
+        # A module swap a stop interrupted is put back before any module is read.
+        recover_candidates()
         from celerp.config import read_config as _read_config
         if not update_verify:
             # Registration's starter records are kept by the starter modules, which are
@@ -530,6 +535,13 @@ async def _serve(_app: FastAPI, held):
         yield
         return
 
+    # The running compliance modules' fixture outputs are checked at every start, and the
+    # modules an approved baseline names are read for the installer.
+    from celerp.compliance import gate as _gate, records as _records
+    _gate.STARTUP = _gate.startup_check()
+    async with get_lifecycle_session_ctx() as _session:
+        await _records.refresh_pins(_session)
+
     data_current = await _bring_data_current(_app, modules_ready=bool(_enabled))
 
     if _enabled:
@@ -576,6 +588,13 @@ async def _serve(_app: FastAPI, held):
         await reconcile_landings()
     except Exception:
         logging.getLogger(__name__).exception("Cleaning up after unfinished company restores failed (non-fatal)")
+    # A Shopify customer's erasure left unfinished (Contacts was off, or the process stopped)
+    # is finished. Non-fatal: the next start retries.
+    try:
+        from celerp.connectors.shopify_compliance import reapply_erasures
+        await reapply_erasures()
+    except Exception:
+        logging.getLogger(__name__).exception("Finishing Shopify customer erasures failed (non-fatal)")
 
     # In the background, and again every few minutes: a System Recovery restore Celerp
     # Connect has not confirmed is reported, and a company reset that stopped after Cloud
@@ -592,11 +611,11 @@ async def _serve(_app: FastAPI, held):
 
     # Bring up the relay tunnel per the lazy free-tier lifecycle (3.1). A token-holder
     # is past first activation and never re-enters it. Paid instances (public_url set)
-    # keep the tunnel always-on; a free instance opens it at boot only when it already
-    # has a live share to serve, and otherwise stays down until a share is created.
+    # keep the tunnel always-on; a free instance opens it at boot only when it needs it
+    # (needs_connection), and otherwise stays down until a share is created.
     if settings.gateway_token:
-        from celerp.gateway import ensure_running, has_active_share
-        if settings.celerp_public_url or await has_active_share():
+        from celerp.gateway import ensure_running, needs_connection
+        if settings.celerp_public_url or await needs_connection():
             ensure_running()
         # Authenticated activation is the canonical durable reconciliation path.
         # It is bounded, idempotent for established credentials, and runs in the
@@ -654,6 +673,7 @@ async def _serve(_app: FastAPI, held):
     from celerp.connectors.daily_scheduler import scheduler_loop_all
     from celerp.connectors.execution import rerun_sweeper_loop
     from celerp.services.reorder import reorder_alert_loop
+    from celerp.compliance.scheduler import statutory_loop
     # Outbound stock delivery, the daily connector reconciliation and the reorder
     # alerts all read the projections to change data or tell other systems, so
     # none starts while they are not current; the next start that brings them
@@ -671,6 +691,9 @@ async def _serve(_app: FastAPI, held):
             # per dip when items reach their reorder point (no-op for companies with
             # alerts disabled or no reorder points set).
             asyncio.create_task(reorder_alert_loop()),
+            # Statutory operations: sends each governed issue to the tax authority,
+            # queries an unanswered one and records the answer on its document.
+            asyncio.create_task(statutory_loop()),
         ]
         # Modules' own background loops (the background_loop slot), on the same rule.
         background += module_loops()
@@ -917,6 +940,9 @@ app.include_router(help_router_mod.router, tags=["help"])
 app.include_router(migrations.router)
 app.include_router(company_backup.router)
 app.include_router(company_peers.router)
+app.include_router(localization.router)
+app.include_router(tax_returns.router)
+app.include_router(tax_compliance.router)
 register_sink(CORE_SINK)
 
 # Backup router — always registered; individual endpoints gate on cloud connection.

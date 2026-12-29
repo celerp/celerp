@@ -11,7 +11,7 @@ import pytest
 
 from test_ui import (_authed, _list_page_stub, _mock_category_schemas, _mock_column_prefs,  # noqa: F401  (fixtures)
                      _mock_get_company, _mock_get_locations, _mock_get_modules, ui_client)
-from ui.routes.documents import _list_type_label
+from celerp.output.layout import list_type_label
 
 pytestmark = pytest.mark.asyncio
 
@@ -27,4 +27,4 @@ async def test_a_list_page_title_names_its_own_list_type(ui_client, list_type, r
         r = await ui_client.get(f"/lists/list:{ref}")
     assert r.status_code == 200, r.text
     title = re.search(r"<title>(.*?)</title>", r.text, re.S).group(1).strip()
-    assert title == f"{_list_type_label(list_type)} {ref} - Celerp"
+    assert title == f"{list_type_label(list_type)} {ref} - Celerp"

@@ -139,7 +139,7 @@ async def test_modules_ready_commit_guarded(monkeypatch, hook_fails):
     monkeypatch.setattr("celerp.connectors.outbound_queue.adopt_legacy_connector_configs", AsyncMock())
 
     # Keep the relay tunnel down (no public url, no live share).
-    monkeypatch.setattr("celerp.gateway.has_active_share", AsyncMock(return_value=False))
+    monkeypatch.setattr("celerp.gateway.needs_connection", AsyncMock(return_value=False))
     saved_token, saved_public = settings.gateway_token, settings.celerp_public_url
     settings.gateway_token = "test-token"
     settings.celerp_public_url = None
@@ -231,6 +231,7 @@ _HELD_WHILE_NOT_CURRENT = {
     "celerp.connectors.outbound_queue.outbound_queue_loop": "outbound_stock_sync",
     "celerp.connectors.daily_scheduler.scheduler_loop_all": "connector_sync",
     "celerp.services.reorder.reorder_alert_loop": "reorder_alerts",
+    "celerp.compliance.scheduler.statutory_loop": "statutory_operations",
 }
 _STARTED_WHEN_CURRENT = ["guard", "on_modules_ready", *_HELD_WHILE_NOT_CURRENT.values()]
 
@@ -277,7 +278,7 @@ async def _boot_in_order(monkeypatch, guard) -> tuple[list[str], AsyncMock, Magi
     monkeypatch.setattr("celerp.modules.slots.fire_lifecycle", _fire)
     monkeypatch.setattr("celerp.notifications.service.notify_every_company", notify, raising=False)
     monkeypatch.setattr("celerp.connectors.outbound_queue.adopt_legacy_connector_configs", AsyncMock())
-    monkeypatch.setattr("celerp.gateway.has_active_share", AsyncMock(return_value=False))
+    monkeypatch.setattr("celerp.gateway.needs_connection", AsyncMock(return_value=False))
     for target, name in _HELD_WHILE_NOT_CURRENT.items():
         def _ran(*a, _name=name, **k):
             order.append(_name)
@@ -309,6 +310,18 @@ async def test_projections_are_rebuilt_before_the_modules_settle_data(monkeypatc
     assert order == _STARTED_WHEN_CURRENT
     assert app.state.data_current is True
     notify.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_boot_stores_the_compliance_fixture_check_for_governed_issue(monkeypatch):
+    """Every start runs the compliance modules' fixture check and keeps its failures where
+    governed issue reads them."""
+    from celerp.compliance import gate
+
+    monkeypatch.setattr(gate, "STARTUP", [])
+    monkeypatch.setattr(gate, "startup_check", lambda: ["celerp_l10n_zz: differs"])
+    await _boot_in_order(monkeypatch, AsyncMock(return_value={"changed": False, "rebuilt": False, "current": True}))
+    assert gate.STARTUP == ["celerp_l10n_zz: differs"]
 
 
 @pytest.mark.asyncio
@@ -563,7 +576,7 @@ async def _boot_with(monkeypatch, *, sweep, reconcile) -> bool:
 
     monkeypatch.setattr(company_backup_files, "sweep_transient_files", sweep)
     monkeypatch.setattr(company_backup, "reconcile_landings", reconcile)
-    monkeypatch.setattr("celerp.gateway.has_active_share", AsyncMock(return_value=False))
+    monkeypatch.setattr("celerp.gateway.needs_connection", AsyncMock(return_value=False))
     skip_relay_check_in(monkeypatch.setattr)
     saved_token, saved_public = settings.gateway_token, settings.celerp_public_url
     settings.gateway_token = ""

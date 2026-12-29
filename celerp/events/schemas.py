@@ -716,10 +716,24 @@ class DocFinalized(BaseModel):
     notes: str | None = None
 
 
+class DocStatutory(BaseModel):
+    """A governed document's statutory record (doc.statutory): its legal facts as the tax
+    authority's answer leaves them (none clears them), the number a rejection voids and the
+    authority's message; ``issue`` is what the posting writes once the authority accepts."""
+    legal_facts: dict | None = None
+    issue: dict | None = None
+    void_number: str | None = None
+    message: str | None = None
+
+
 class DocVoided(BaseModel):
     reason: str | None = None
     pre_void_status: str | None = None
     pre_void_fulfillment: str | None = None
+    # The statutory operation a governed document's void went through (tax authority).
+    statutory_operation_id: str | None = None
+    # The day the reversal of a document of a locked period posts on (posting_dates.correction_day).
+    reversed_on: str | None = None
 
 
 class FundChanged(BaseModel):
@@ -812,6 +826,9 @@ class DocPaymentReceived(BaseModel):
     index: int | None = None
     paired_index: int | None = None
     books: PaymentBooks | None = None
+    # Tax the payer kept back and pays to the authority: each entry's code, amount, rate,
+    # base, report tags and certificate file. ``amount`` is the gross it settles.
+    withheld: list[dict] | None = None
 
 
 class PaymentBatchRecorded(BaseModel):
@@ -1302,6 +1319,10 @@ class JELine(BaseModel):
     # Which line of its entry this is (money.line_no), on every line of an entry where some line
     # stands elsewhere than its number: a line written as parts, or one not written.
     line_no: int | None = None
+    # On a line of a pending tax role, the cash-basis code it holds tax for (tax_regimes.cash_basis_key)
+    # and the account that tax is due on (cash_basis): its code's own account, or the side's tax account.
+    tax_code: str | None = None
+    tax_account: str | None = None
 
 
 class AccJournalEntryFx(BaseModel):
@@ -1577,6 +1598,118 @@ class SysOlderStockCorrected(BaseModel):
     journal: str
 
 
+class SysLocalizationApplied(BaseModel):
+    # One Update localization operation (localization/apply.py), or the undo of one
+    # (``undoes``): the settings fields it wrote, before and after, the request fingerprint its
+    # key is bound to, and the codes an undo kept because they were edited since.
+    operation_id: str
+    undoes: str | None
+    binding: str | None
+    before: dict
+    after: dict
+    kept: list[dict]
+
+
+# Tax returns (celerp/compliance/returns.py): every event carries ``date``, the business day it
+# was recorded, which the period lock is checked against.
+class TaxReturnPrepared(BaseModel):
+    type: str
+    period: str
+    start: str
+    end: str
+    digest: str
+    boxes: list[dict]
+    module: str | None
+    module_name: str | None
+    date: str
+
+
+# A submission (filed or amended). ``reconciled``: a recovered period's confirmation that the
+# authority's records match the ones shown ({fingerprint, generation, at}; the actor is the
+# event's). ``external``: one made with the authority elsewhere and recorded here
+# ({submitted_on, reference, acknowledgement, outcome, recorded_on, recorded_by, amends: the
+# ``submission`` id of the one it corrects}), dated the day it was submitted, its ``boxes`` as
+# submitted with the ``calculated`` ones beside them when they differ, and then no ``digest`` and
+# no ``marks``. ``submission``: the submission's immutable id, the key it was recorded under.
+class _Submitted(BaseModel):
+    boxes: list[dict]
+    digest: str | None
+    marks: list[str] | None  # the keys of the line marks calculated figures used
+    submission: str | None = None
+    operation_id: str | None  # the return operation that carries these figures to the authority
+    reconciled: dict | None = None
+    external: dict | None = None
+    calculated: list[dict] | None = None
+    date: str
+
+
+# A filing establishes the return it files by itself: its type, period and dates (absent only
+# from a filing recorded before filings carried them, whose return a prepare had established).
+class TaxReturnFiled(_Submitted):
+    type: str | None = None
+    period: str | None = None
+    start: str | None = None
+    end: str | None = None
+    module: str | None
+    module_name: str | None
+    module_version: str
+    rule_version: dict | None  # the module's rules in force at the period end
+
+
+class TaxReturnAmended(_Submitted):
+    reason: str | None = None  # None only for one recorded as made elsewhere
+
+
+class TaxReturnAnswered(BaseModel):
+    operation: str  # the return operation the tax authority answered
+    state: str
+    message: str
+    ids: dict
+    date: str
+
+
+# Information about a submission the return already holds, recorded again
+# (returns.record): ``submission``, the immutable id of the one it is about; ``facts``, the stated
+# facts that change (none for a request that only repeats what is held: its receipt).
+class TaxReturnRecordReconciled(BaseModel):
+    submission: str
+    facts: dict
+    recorded_on: str
+    recorded_by: str | None
+    date: str
+
+
+class TaxReturnRestored(BaseModel):
+    date: str
+
+
+class TaxReturnCarried(BaseModel):
+    source: str  # the source company's operation the backup left with no answer
+    operation: str  # the restored company's own operation carrying it
+    date: str
+
+
+class TaxReturnLineClassified(BaseModel):
+    doc_id: str
+    line: str  # the line's stable name (its line id, else its source; returns._rows), never its position
+    code_id: str
+    report_tags: list[str]
+    date: str
+
+
+class TaxReturnLineExcluded(BaseModel):
+    doc_id: str
+    line: str  # the line's stable name (its line id, else its source; returns._rows), never its position
+    reason: str
+    date: str
+
+
+class TaxReturnLineUnmarked(BaseModel):
+    doc_id: str
+    line: str  # the line's stable name (its line id, else its source; returns._rows), never its position
+    date: str
+
+
 # Subscription schemas - open/permissive since subscription data is user-defined
 class SubCreated(BaseModel):
     model_config = {"extra": "allow"}
@@ -1816,6 +1949,7 @@ EVENT_SCHEMA_MAP: dict[str, type[BaseModel]] = {
     "doc.finalized": DocFinalized,
     "doc.voided": DocVoided,
     "doc.fund_changed": FundChanged,
+    "doc.statutory": DocStatutory,
     "doc.reverted_to_draft": DocRevertedToDraft,
     "doc.unvoided": DocUnvoided,
     "doc.closed": DocClosed,
@@ -1917,6 +2051,17 @@ EVENT_SCHEMA_MAP: dict[str, type[BaseModel]] = {
     "sys.migration.applied": SysMigrationApplied,
     "sys.older_stock.placed": SysOlderStockPlaced,
     "sys.older_stock.corrected": SysOlderStockCorrected,
+    "sys.localization.applied": SysLocalizationApplied,
+    "tax_return.prepared": TaxReturnPrepared,
+    "tax_return.filed": TaxReturnFiled,
+    "tax_return.amended": TaxReturnAmended,
+    "tax_return.answered": TaxReturnAnswered,
+    "tax_return.record_reconciled": TaxReturnRecordReconciled,
+    "tax_return.restored": TaxReturnRestored,
+    "tax_return.carried": TaxReturnCarried,
+    "tax_return.line_classified": TaxReturnLineClassified,
+    "tax_return.line_excluded": TaxReturnLineExcluded,
+    "tax_return.line_unmarked": TaxReturnLineUnmarked,
     "sys.online_fee.noticed": SysOnlineFeeNoticed,
     "sys.online_fee.withdrawn": SysOnlineFeeWithdrawn,
     "sys.reconciled_mark.marked": SysReconciledMarkMarked,

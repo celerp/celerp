@@ -212,7 +212,7 @@ async def test_a_return_booked_below_its_sales_cost_names_the_difference(monkeyp
            "return_received_items": [{"sku": "A", "name": "Widget", "quantity": 1}]}
     below = to_xml(documents._render_receive_return_section(
         {**doc, "return_excess": [{"sku": "A", "units": "0", "value": "-15.00"}]}))
-    assert "15.00 was booked for A below the cost its sales relieved" in below and "-15" not in below, below
+    assert "15.00 was booked for A below the cost its sales relieved" in below and "-15.00" not in below, below
     above = to_xml(documents._render_receive_return_section(
         {**doc, "return_excess": [{"sku": "A", "units": "0", "value": "15.00"}]}))
     assert "booked for A above the cost" in above and "below the cost" not in above

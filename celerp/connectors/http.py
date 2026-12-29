@@ -70,8 +70,10 @@ class RateLimitedClient:
     async def get(self, url: str, **kwargs) -> httpx.Response:
         return await self._request("GET", url, **kwargs)
 
-    async def post(self, url: str, **kwargs) -> httpx.Response:
-        return await self._request("POST", url, **kwargs)
+    async def post(self, url: str, *, reads: bool = False, **kwargs) -> httpx.Response:
+        """A POST; ``reads`` marks one that only reads (a GraphQL query), which is retried
+        and allowed outside an execution as a GET is."""
+        return await self._request("POST", url, reads=reads, **kwargs)
 
     async def put(self, url: str, **kwargs) -> httpx.Response:
         return await self._request("PUT", url, **kwargs)
@@ -91,11 +93,12 @@ class RateLimitedClient:
     _RETRY_STATUS = (429, 503)
     _GET_RETRY_STATUS = (429, 502, 503, 504)
 
-    async def _request(self, method: str, url: str, **kwargs) -> httpx.Response:
-        retryable = method.upper() != "POST"
-        retry_status = self._GET_RETRY_STATUS if method.upper() == "GET" else self._RETRY_STATUS
+    async def _request(self, method: str, url: str, *, reads: bool = False, **kwargs) -> httpx.Response:
+        reads = reads or method.upper() == "GET"
+        retryable = reads or method.upper() != "POST"
+        retry_status = self._GET_RETRY_STATUS if reads else self._RETRY_STATUS
         for attempt in range(self._max_retries + 1):
-            before_remote_call(method, require_execution=self._require_execution)
+            before_remote_call(method, require_execution=self._require_execution, reads=reads)
             if self._before_request is not None:
                 await self._before_request(url)
             try:

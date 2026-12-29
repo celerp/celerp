@@ -17,6 +17,7 @@ import re
 import socket
 import threading
 import time
+from contextlib import contextmanager
 
 import httpx
 import pytest
@@ -266,21 +267,82 @@ def browser_context(playwright, ui_server, seeded_user):
     browser.close()
 
 
+class SharedSignIn:
+    """The suite's sign-in on the browser its tests share. Every test starts signed in and the
+    browser is put back to the suite's own cookies after it, whoever the test signed in as or
+    out. The cookies put back are always the suite's, never what the browser held when the test
+    began: a sign-in lost between two tests would otherwise be kept lost for every later one.
+
+    Such a loss is an error, not something to repair quietly, since the app may have caused it:
+    the test that finds it runs signed in and then reports it, naming the test before."""
+
+    def __init__(self, context, cookies: list[dict]) -> None:
+        self._context = context
+        self._cookies = cookies
+        self._last_test = "the start of the run"
+
+    @staticmethod
+    def _session(token: str) -> str:
+        from jose import JWTError, jwt
+        try:
+            claims = jwt.get_unverified_claims(token)
+        except JWTError:
+            return "an unreadable token"
+        return f"user {claims.get('sub')}, company {claims.get('company_id')}"
+
+    def _held(self) -> str:
+        names = {c["name"] for c in self._cookies}
+        held = [f"{c['name']} ({self._session(c['value'])}, expires {c['expires']:.0f})"
+                for c in self._context.cookies() if c["name"] in names]
+        return f"{', '.join(held) or 'no sign-in cookie'} at {time.time():.0f}"
+
+    def loss(self) -> str | None:
+        """What happened to the sign-in since the last test, or None while the browser holds
+        it. A cookie past its token's lifetime is not lost: the browser drops it, and the UI
+        renews the session from the refresh cookie."""
+        held = {c["name"]: c["value"] for c in self._context.cookies()}
+        now = time.time()  # after the read, so a cookie lapsing in between is not called lost
+        if all(c["name"] in held and self._session(held[c["name"]]) == self._session(c["value"])
+               for c in self._cookies if c["expires"] > now):
+            return None
+        return f"the shared browser lost its sign-in after {self._last_test}: it held {self._held()}"
+
+    def restore(self) -> None:
+        self._context.clear_cookies()
+        self._context.add_cookies(self._cookies)
+
+    @contextmanager
+    def kept(self, test: str):
+        """Runs *test* signed in, then puts the sign-in back and reports one lost before it."""
+        loss = self.loss()
+        if loss:
+            self.restore()
+        yield
+        # Shown by pytest only when the test failed: a loss that lands during a test fails it.
+        print(f"shared sign-in: the test before was {self._last_test}; this one ended with {self._held()}")
+        self.restore()
+        self._last_test = test
+        if loss:
+            pytest.fail(f"{loss}. It was put back before {test}.", pytrace=False)
+
+
+@pytest.fixture(scope="session")
+def shared_sign_in(browser_context, seeded_user):
+    sign_in = SharedSignIn(browser_context, session_cookies(seeded_user))
+    yield sign_in
+    loss = sign_in.loss()
+    if loss:
+        pytest.fail(loss, pytrace=False)
+
+
 @pytest.fixture(autouse=True)
 def _shared_session_kept(request):
-    """Every test that uses the shared browser leaves it signed in as it found it: its cookies
-    are put back after the test, whoever the test signed the browser in as. A test's own
-    restore could only write back the tokens the suite started with, and with no refresh
-    cookie beside it the session ends once that access token expires, a few minutes into a
-    run; every test after it then lands on the sign-in page."""
+    """Every test that uses the shared browser starts signed in and leaves it signed in."""
     if "browser_context" not in request.fixturenames:
         yield
         return
-    ctx = request.getfixturevalue("browser_context")
-    saved = ctx.cookies()
-    yield
-    ctx.clear_cookies()
-    ctx.add_cookies(saved)
+    with request.getfixturevalue("shared_sign_in").kept(request.node.nodeid):
+        yield
 
 
 @pytest.fixture

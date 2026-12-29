@@ -146,7 +146,7 @@ async def test_startup_connects_free_only_with_active_share():
 
     # No live share -> the free instance must not open the tunnel at boot.
     with _offline_lifespan(), patch.object(gw_module.GatewayClient, "run", fake_run), \
-            patch.object(gateway, "has_active_share", _no_share):
+            patch.object(gateway, "needs_connection", _no_share):
         settings.gateway_token = "test-gw-token"
         settings.gateway_instance_id = "test-inst-id"
         settings.celerp_public_url = ""
@@ -158,7 +158,7 @@ async def test_startup_connects_free_only_with_active_share():
 
     # A live share -> the tunnel comes up on demand at boot.
     with _offline_lifespan(), patch.object(gw_module.GatewayClient, "run", fake_run), \
-            patch.object(gateway, "has_active_share", _has_share):
+            patch.object(gateway, "needs_connection", _has_share):
         settings.gateway_token = "test-gw-token"
         settings.gateway_instance_id = "test-inst-id"
         settings.celerp_public_url = ""

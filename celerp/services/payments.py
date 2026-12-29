@@ -491,8 +491,12 @@ def receipt_of(key: str) -> str:
 
 
 def refundable(payment: dict, currency: str) -> Decimal:
-    """What is left of a payment entry to give back."""
-    return round_money(payment.get("amount") or 0, currency) - round_money(payment.get("refunded") or 0, currency)
+    """What is left of a payment entry to give back. The tax the payer withheld from it
+    (``withheld``: part of its ``amount`` that went to the tax authority) never came through
+    the bank, so it is never given back."""
+    withheld = money_total(round_money(w.get("amount") or 0, currency) for w in payment.get("withheld") or [])
+    return (round_money(payment.get("amount") or 0, currency) - withheld
+            - round_money(payment.get("refunded") or 0, currency))
 
 
 def stripe_refund_key(refund_id: str, cycle: int, transition: str) -> str:

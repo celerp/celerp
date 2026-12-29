@@ -1474,7 +1474,7 @@ async def test_boot_finishes_unfinished_recovery_before_schema_init(rec, tmp_pat
     rec.seed()
     blocker = await _break_schema_init(committed_engine)
     safety = _archive(tmp_path / "safety.celerp-backup", SOURCE_FILES)
-    backup_import._mark_recovery_started(safety, [])
+    backup_import._mark_recovery_started(safety, [], [])
     stub_restore = backup_import._run_restore_script
 
     async def _restore(dump, url):
@@ -1508,7 +1508,7 @@ async def test_boot_with_recovery_still_unfinished_starts_nothing_else(rec, tmp_
     from celerp.services import backup_import
     rec.seed()
     blocker = await _break_schema_init(committed_engine)
-    backup_import._mark_recovery_started(_archive(tmp_path / "safety.celerp-backup", SOURCE_FILES), [])
+    backup_import._mark_recovery_started(_archive(tmp_path / "safety.celerp-backup", SOURCE_FILES), [], [])
     rec.pg_error = RuntimeError("disk full")
     main_mod, verified = _boot_to_schema(monkeypatch, committed_engine)
 
@@ -1530,7 +1530,7 @@ async def test_migrate_leaves_a_database_under_unfinished_recovery_to_the_recove
     from celerp.services import backup_import
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", [])
+    backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", [], [])
     ran = []
     monkeypatch.setattr(cli, "_run_migrations", lambda url: ran.append(url))
     monkeypatch.setattr(cli, "_migration_lock", lambda url: contextlib.nullcontext())
@@ -1557,7 +1557,7 @@ def test_migrate_does_not_report_done_while_the_recovery_is_unfinished(tmp_path,
     from celerp.services import backup_import
 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
-    backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", [])
+    backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", [], [])
     monkeypatch.setattr(cli, "_run_migrations", lambda url: pytest.fail("migrated mid recovery"))
 
     result = CliRunner().invoke(cli.main, ["migrate", "--db-url", "postgresql://x/y"])
@@ -1815,7 +1815,7 @@ async def test_recovery_stopped_after_the_database_was_emptied_is_finished_at_ne
     await company(committed_engine, user, "Alpha Trading", "alpha")
     with released_migration_history(settings.database_url):
         safety = await backup_export.export_full()
-    backup_import._mark_recovery_started(safety, [])
+    backup_import._mark_recovery_started(safety, [], [])
     await _execute(committed_engine, "DROP TABLE companies CASCADE")
     await backup_import.finish_incomplete_recovery()
     assert backup_import.recovery_incomplete() is False
@@ -2217,7 +2217,7 @@ def test_a_utf8_backup_with_legacy_escapes_restores_into_sql_ascii(tmp_path, mon
     from test_migrations.conftest import throwaway_db, upgrade_to
     from test_migrations.test_s2t3u4v5w6x7_json_text_utf8 import RELEASED_HEAD
     from test_migrations.test_u4v5w6x7y8z9_json_text_all_encodings import (
-        NOTES, _arrow, _company, _migrate, _note_rows, _stored)
+        NOTES, _arrow, _company, _kept, _migrate, _note_rows, _noted, _stored)
 
     def libpq(url: str) -> str:
         return url.replace("+psycopg2", "")
@@ -2238,8 +2238,8 @@ def test_a_utf8_backup_with_legacy_escapes_restores_into_sql_ascii(tmp_path, mon
             asyncio.run(backup_import._reconcile_schema())
 
             restored = _stored(dst_url)
-            assert {k: json.loads(v) for k, v in restored.items()} == NOTES, encoding
-            assert (restored["lone"], restored["nul"]) == (source["lone"], source["nul"]), encoding
+            assert _noted(restored) == NOTES, encoding
+            assert _kept(source) and _kept(restored), encoding
             assert {k: _arrow(dst_url)[k] for k in ("lone", "nul")} == {k: arrow[k] for k in ("lone", "nul")}
             assert _arrow(dst_url)["thai"] == ("ok", NOTES["thai"]["title"]), encoding
 

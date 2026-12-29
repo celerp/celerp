@@ -22,6 +22,7 @@ const os = require("os");
 const { execFileSync } = childProcess;
 const net = require("net");
 const { parseHandoffUrl, handoffFromArgs, handoffRestorePath, handoffOpenScript } = require("./handoff-protocol");
+const { parseShopifyLinkUrl, shopifyLinkFromArgs, shopifyLinkPath, shopifyLinkOpenScript } = require("./shopify-link-protocol");
 const { setupRunning, UPDATED_ARG, INSTALL_FAILED_ARG } = require("./setup-guard");
 let EmbeddedPostgres; // loaded via dynamic import() - embedded-postgres is ESM-only
 
@@ -171,40 +172,56 @@ let apiProcess = null;
 let uiProcess = null;
 let apiPort = null;
 let uiPort = null;
-let pendingHandoffUrl = handoffFromArgs(process.argv);
-let handoffPageRequested = false;
+// An application link waiting for its page: a company copy link (celerp://handoff/...) or a
+// Shopify store link code (celerp://shopify-link/...). The later link replaces an earlier one.
+// `page(pathname)` names the page it opens on (null holds it through sign-in), `script(origin)`
+// fills that page; the link is dropped once the page shows it.
+function handoffLink(link) {
+  return link && { page: handoffRestorePath, script: (origin) => handoffOpenScript(origin, link) };
+}
+function shopifyLink(code) {
+  return code && { page: shopifyLinkPath, script: (origin) => shopifyLinkOpenScript(origin, code) };
+}
+let pendingLink = handoffLink(handoffFromArgs(process.argv)) || shopifyLink(shopifyLinkFromArgs(process.argv));
+let linkPageRequested = false;
 
-function acceptHandoffUrl(value) {
-  const parsed = parseHandoffUrl(value);
-  if (!parsed) return;
-  pendingHandoffUrl = parsed;
-  handoffPageRequested = false;
-  showPendingHandoff();
+function acceptLink(link) {
+  if (!link) return;
+  pendingLink = link;
+  linkPageRequested = false;
+  showPendingLink();
 }
 
-function showPendingHandoff() {
-  if (!pendingHandoffUrl || !mainWindow || !uiPort || mainWindow.isDestroyed()) return;
+function acceptLinkUrl(value) {
+  acceptLink(handoffLink(parseHandoffUrl(value)) || shopifyLink(parseShopifyLinkUrl(value)));
+}
+
+function acceptLinkArgs(argv) {
+  acceptLink(handoffLink(handoffFromArgs(argv)) || shopifyLink(shopifyLinkFromArgs(argv)));
+}
+
+function showPendingLink() {
+  if (!pendingLink || !mainWindow || !uiPort || mainWindow.isDestroyed()) return;
   const origin = "http://127.0.0.1:" + uiPort;
   let page;
   try { page = new URL(mainWindow.webContents.getURL()); } catch { return; }
   if (page.origin !== origin) return;
-  const target = handoffRestorePath(page.pathname);
+  const target = pendingLink.page(page.pathname);
   if (!target) {
     // Hold the link through login without sending its secret in a URL or log.
-    handoffPageRequested = false;
+    linkPageRequested = false;
     return;
   }
   if (page.pathname !== target) {
-    if (!handoffPageRequested) {
-      handoffPageRequested = true;
+    if (!linkPageRequested) {
+      linkPageRequested = true;
       mainWindow.loadURL(origin + target);
     }
     return;
   }
-  const link = pendingHandoffUrl;
-  const script = handoffOpenScript(origin, link);
-  mainWindow.webContents.executeJavaScript(script).then((shown) => {
-    if (shown && pendingHandoffUrl === link) pendingHandoffUrl = null;
+  const link = pendingLink;
+  mainWindow.webContents.executeJavaScript(link.script(origin)).then((shown) => {
+    if (shown && pendingLink === link) pendingLink = null;
   }).catch(() => {});
 }
 // UI ports used earlier in this session. A restart re-allocates uiPort; navigations
@@ -212,15 +229,18 @@ function showPendingHandoff() {
 const formerUiPorts = new Set();
 
 const { watchForRestart, classifyNavigation, restartUrl, fullRelaunch } = require("./restart");
-const { createShutdown } = require("./shutdown");
+const { createShutdown, stopOwnDatabase } = require("./shutdown");
 const { waitForApi, rebuildProgress, lineSplitter, outputTail } = require("./api-wait");
 // Stops the servers and then the database, once; every way the app exits waits for it.
-// A database that already exited (a failed start) counts as stopped: embedded-postgres stop()
-// would wait for an exit that has already happened.
-const databaseExited = () => pgInstance?.process && (pgInstance.process.exitCode !== null || pgInstance.process.signalCode !== null);
 const lifecycle = createShutdown({
   children: () => [apiProcess, uiProcess],
-  stopDatabase: () => (pgInstance && !databaseExited() ? pgInstance.stop() : undefined),
+  stopDatabase: () => stopOwnDatabase({
+    instance: pgInstance,
+    pgCtl: pgCtlPath,
+    dataDir: pgDataDir,
+    run: (bin, args) => new Promise((resolve, reject) => childProcess.execFile(
+      bin, args, { timeout: 15000, windowsHide: true }, (err) => (err ? reject(err) : resolve()))),
+  }),
 });
 const {
   dbModeDecision,
@@ -354,6 +374,13 @@ function windowsPgPaths() {
     privateRoot: windowsPrivateRoot,
   });
   return windowsPgPathsCache;
+}
+
+/** The bundled pg_ctl, beside the postgres program the app runs (startPostgres). */
+function pgCtlPath() {
+  const nativeDir = process.platform === "win32" && !IS_DEV ? windowsPgPaths().nativeDir
+    : rewriteAsarPath(path.join(__dirname, "node_modules", "@embedded-postgres", `${process.platform}-${process.arch}`, "native"));
+  return path.join(nativeDir, "bin", process.platform === "win32" ? "pg_ctl.exe" : "pg_ctl");
 }
 
 /** The bundled cluster's data folder. */
@@ -1308,7 +1335,8 @@ async function _doUninstallDeleteData() {
 /**
  * Show an error to the user. Strips verbose Alembic INFO/DEBUG noise so only
  * the actual failure is visible. Uses a scrollable BrowserWindow instead of
- * the native showErrorBox (which clips on macOS with no scroll).
+ * the native showErrorBox (which clips on macOS with no scroll). Resolves once
+ * the user has closed it, so a caller that quits next never closes it unseen.
  */
 function showError(title, rawMessage) {
   // Never render a blank / "undefined" dialog — fall back to pointing at the logs.
@@ -1325,7 +1353,7 @@ function showError(title, rawMessage) {
   // Short messages: native box is fine (no clipping risk).
   if (message.length < 400 && !message.includes("\n")) {
     dialog.showErrorBox(title, message);
-    return;
+    return Promise.resolve();
   }
 
   // Long messages: scrollable BrowserWindow.
@@ -1363,7 +1391,14 @@ function showError(title, rawMessage) {
 <pre>${escaped}</pre>
 <footer><button onclick="window.close()">Close</button></footer>
 </body></html>`;
+  const closed = new Promise((resolve) => errWin.once("closed", resolve));
   errWin.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+  return closed;
+}
+
+/** Shows an error (showError), then quits once the user has closed it. */
+function failAndQuit(title, err) {
+  return showError(title, err?.message ?? String(err)).then(() => app.quit());
 }
 
 function createWindow() {
@@ -1390,7 +1425,7 @@ function createWindow() {
   mainWindow.once("ready-to-show", () => mainWindow.show());
 
   mainWindow.webContents.on("did-finish-load", () => {
-    showPendingHandoff();
+    showPendingLink();
     drawRefusal();
   });
 
@@ -1535,7 +1570,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on("second-instance", (_event, argv) => {
-    acceptHandoffUrl(handoffFromArgs(argv));
+    acceptLinkArgs(argv);
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.show();
@@ -1547,7 +1582,7 @@ if (!gotLock) {
 // macOS passes application links through open-url, including before ready.
 app.on("open-url", (event, url) => {
   event.preventDefault();
-  acceptHandoffUrl(url);
+  acceptLinkUrl(url);
 });
 
 // ── App lifecycle ────────────────────────────────────────────────────────────
@@ -1743,8 +1778,7 @@ app.whenReady().then(async () => {
       isStopping: () => lifecycle.stopping,
       trackRestart: lifecycle.trackRestart,
       onCrash: (err) => {
-        showError("Celerp crashed", err?.message ?? String(err));
-        app.quit();
+        failAndQuit("Celerp crashed", err);
       },
       onRestart: () => {
         // After respawn, API and UI are on new ports. Reload the page the window
@@ -1766,8 +1800,7 @@ app.whenReady().then(async () => {
     // Record why startup failed so it is recoverable from the data dir after the
     // error dialog is dismissed.
     try { fs.appendFileSync(path.join(LOG_DIR, "startup-error.log"), `${new Date().toISOString()} ${err?.stack ?? err}\n`); } catch { /* ignore */ }
-    showError("Celerp failed to start", err?.message ?? String(err));
-    app.quit();
+    await failAndQuit("Celerp failed to start", err);
   }
 });
 

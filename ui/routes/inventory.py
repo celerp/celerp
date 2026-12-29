@@ -791,6 +791,7 @@ def _page_state(q) -> dict:
     return {
         "q": q.get("q", ""),
         "skus": q.get("skus", ""),  # comma-separated exact SKU filter
+        "tax_codes": q.get("tax_codes", ""),  # comma-separated tax code ids (items carrying any)
         "page": max(1, page),
         "status": q.get("status", ""),
         "category": q.get("category", ""),
@@ -826,7 +827,7 @@ def _number_param(raw: str) -> str:
 
 def _base_state(p: dict, include_page: bool = False) -> dict:
     state = {}
-    for k in ("q", "skus", "status", "category", "inventory_type", "location_id", *_RANGE_PARAMS, "source", "filter",
+    for k in ("q", "skus", "tax_codes", "status", "category", "inventory_type", "location_id", *_RANGE_PARAMS, "source", "filter",
               "on_memo_to", "consigned_from", "sort", "dir"):
         if p.get(k) and (k != "dir" or p.get("sort")):  # a direction means nothing without a sort
             state[k] = p[k]
@@ -1254,6 +1255,8 @@ async def _inventory_content(
         row_filters["q"] = p["q"]
     if p.get("skus"):
         row_filters["skus"] = p["skus"]
+    if p.get("tax_codes"):
+        row_filters["tax_codes"] = p["tax_codes"]
     if p["status"]:
         row_filters["status"] = p["status"]
     if p["category"]:
@@ -2005,9 +2008,13 @@ def setup_routes(app):
         # Inject category options into the schema's category field
         cat_names = sorted(cat_schemas.keys())
         loc_names = [loc.get("name", "") for loc in locations if loc.get("name")]
+        # A chapter 99 code reads under the country pack's service label (the HS code field
+        # is also the service code).
+        is_service = str(item.get("hs_code") or "").startswith("99")
         schema = [
             {**f, "type": "select", "options": cat_names} if f.get("key") == "category"
             else {**f, "type": "select", "options": loc_names, "editable": True} if f.get("key") == "location_name"
+            else {**f, "label": f["service_label"]} if f.get("key") == "hs_code" and is_service and f.get("service_label")
             else f
             for f in schema
         ]
@@ -5579,9 +5586,9 @@ def _inventory_status_cards(count_by_status: dict, active_status: str, vertical:
     available/reserved breakdown (which would all be 0 and is meaningless); Sold,
     Archived and Disposed read alike (INV-036).
     """
-    # Strip skus/q: clicking a status card is a catalog navigation action and should
+    # Strip skus/tax_codes/q: clicking a status card is a catalog navigation action and should
     # clear any transient item-specific filters (post-split/merge result views etc.)
-    base_state = {k: v for k, v in _base_state(p or {}).items() if k not in ("status", "skus", "q")}
+    base_state = {k: v for k, v in _base_state(p or {}).items() if k not in ("status", "skus", "tax_codes", "q")}
     base_url = "/inventory" + (f"?{urlencode(base_state)}" if base_state else "")
 
     # When viewing a specific hidden/archived status, the available/reserved card

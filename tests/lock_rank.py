@@ -57,7 +57,7 @@ RANKS: dict[str, int] = {
     # first lock a restore takes, before a bootstrap restore waits on bootstrap), bootstrap.
     "adv:migration": 0, "adv:version-admit": 1, "adv:version-fence": 2, "adv:restore-claim": 3,
     "adv:bootstrap": 4, "adv:migration-scan": 5, "adv:jti-cleanup": 6, "adv:migration-run": 9,
-    "row:alembic_version": 7, "row:system_runtime_state": 8,
+    "row:alembic_version": 7,
     # A restore's new company's attachment files (only ever tried).
     "adv:restore-landing": 12,
     # A company's gate for one module (registry.hold_module_gate: before the module state).
@@ -74,6 +74,9 @@ RANKS: dict[str, int] = {
     # the company; the sync's at session level on its one connection (takeover._sync_turn), before
     # the fence of each of its transactions. Taken holding nothing on its connection.
     "adv:billing-owner": 25,
+    # The installation's runtime state: a recovery takes it under the connector guard, and a
+    # contact import before anything of its company (shopify_compliance.customer_erased).
+    "row:system_runtime_state": 25.5,
     # Execution lease (fence, KEY SHARE) and its heartbeat. Every FOR UPDATE on either table runs
     # in a transaction that holds nothing else, and acquire/takeover use NOWAIT.
     "row:connector_execution_leases": 26, "row:connector_execution_heartbeats": 27,
@@ -120,6 +123,13 @@ RANKS: dict[str, int] = {
     "row:connector_media_tokens": 82,
     "row:marketplace_configs": 87, "row:work_centers": 88, "row:supporter_badges": 89, "row:ai_usage": 90,
     "row:ai_job_steps": 91, "row:subscription_email_attempts": 92,
+    # A compliance credential is written under its company's lock (celerp/routers/tax_compliance.py).
+    "row:compliance_credentials": 93,
+    # A compliance record is added under its company's lock (celerp/routers/tax_compliance.py).
+    "row:compliance_records": 94,
+    # A statutory operation's state is added under its company's lock, after the document
+    # events it records (celerp/compliance/operations.py).
+    "row:statutory_operations": 94.5,
     # Notices, written as their transaction's last statements (celerp/notifications/service.py
     # _defer): after every other lock and parent key, their own key with their row.
     "adv:notices": 95, "row:notifications": 96, "row:notification_reads": 97,
@@ -1424,7 +1434,7 @@ def _insert_waits_on_no_key(table: str) -> bool:
 # never makes an insert of one company wait on another's. tests/test_lock_rank_checker.py
 # proves each table's writers do.
 SECRET_KEYED = {"doc_share_tokens": "token", "company_peer_grants": "token_hash",
-                "connector_media_tokens": "token_hash"}
+                "connector_media_tokens": "token_hash", "compliance_credentials": "handle"}
 
 
 def _company_param(table: str, where, qualifier: str | None = None) -> tuple[int, ...] | None:

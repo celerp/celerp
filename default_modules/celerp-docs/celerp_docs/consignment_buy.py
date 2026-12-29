@@ -43,7 +43,7 @@ from celerp.services.company_lock import lock_projections
 from celerp.services.lot_origin import RETIRED
 from celerp.services.money import allocate_pro_rata, money_total, require_line_amount, round_basis, round_money, to_decimal, to_stored_float
 from celerp.services.peer_lines import granted_from_stored
-from celerp_docs.doc_money import DOC_TOTAL_FIELDS, UnratedTaxError, document_money, refuse_unset_line_tax
+from celerp_docs.doc_money import DOC_TOTAL_FIELDS, UnratedTaxError, document_money, refuse_negative_taxes, refuse_unset_line_tax
 from celerp_docs.record_copy import conversion_of
 
 _EPS = Decimal("1e-9")
@@ -408,6 +408,7 @@ async def buy_consignment(session, *, company_id, user_id, consignment_id: str, 
     # The bill is born issued, so it is finalized in its own right.
     data.update({"doc_type": "bill", "ref_id": ref, "source_consignment_id": consignment_id,
                  "status": "awaiting_payment", "finalized": True})
+    refuse_negative_taxes(data)  # what was sent back can leave the kept lines' tax below zero
     await emit_event(
         session, fund_grant=granted_from_stored(lines, data),
         company_id=company_id, entity_id=bill_id, entity_type="doc", event_type="doc.created",

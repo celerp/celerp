@@ -184,6 +184,20 @@ async def test_start_records_the_reviewed_version_and_products(store):
     assert record.reviewed == {"1": None, "2": "item:store-2"}
 
 
+async def test_start_records_the_store_stock_the_person_reviewed(store, monkeypatch):
+    """Start keeps, per item whose store count the preview showed becoming Celerp's, the
+    store figure the person reviewed: the stock push sets Celerp's count over that figure
+    only, never over one the store moved to since."""
+    import celerp_connectors.routes as routes
+
+    shown = _shown_preview()
+    shown.version = "reviewed-receipt"
+    monkeypatch.setattr(routes, "_read_preview", AsyncMock(return_value=shown))
+    r = await store.start(shown.version)
+    assert r.status_code == 200, r.text
+    assert (await store.record()).reviewed_stock == {"item:a": {"store": 4, "celerp": 3.0, "at": {}}}
+
+
 async def test_start_without_a_preview_version_is_refused_as_a_changed_preview(store):
     """The preview did not load, so Start carries no version: it is refused with the same
     message as a changed preview, which reloads the preview with its version."""
@@ -206,7 +220,7 @@ def _shown_preview():
     return FirstSyncPreview(
         directions=dict(DIRECTIONS), orders_from=at.date(),
         matches=[{**product, "entity_id": "item:a", "celerp_name": "Mug", "differences": {"name": ["Cup", "Mug"]},
-                  "celerp_stock": 3.0, "stock_change": {"store": 4, "celerp": 3.0}}],
+                  "celerp_stock": 3.0, "stock_change": {"store": 4, "celerp": 3.0, "at": {}}}],
         new=[{**product, "key": "2", "sku": "B-2"}],
         no_sku=[{**product, "key": "3", "sku": None}],
         problems=[{**product, "key": "4", "sku": "D-4", "reason": "linked twice"}],

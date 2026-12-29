@@ -52,6 +52,12 @@ class TestParse:
         mods = mc._parse(_doc({**GOOD, "description": "x" * 5000}))
         assert len(mods[0]["description"]) == 300
 
+    def test_release_notes_kept_and_capped(self):
+        """The Modules page shows a newer entry's release notes, so they survive cleaning,
+        capped like every other listing string."""
+        assert mc._parse(_doc({**GOOD, "release_notes": " New rates. "}))[0]["release_notes"] == "New rates."
+        assert len(mc._parse(_doc({**GOOD, "release_notes": "x" * 5000}))[0]["release_notes"]) == 2000
+
     @pytest.mark.parametrize("version", [1, 3, "2", None])
     def test_unsupported_schema_version_rejected(self, version):
         with pytest.raises(ValueError):
@@ -106,12 +112,17 @@ class TestLocalState:
         (_data_dir / "marketplace-catalog-v2.json").write_text("{broken")
         assert mc.read_cached() is None
 
+    @pytest.mark.parametrize("modules", [{"my-module": GOOD}, "my-module", None])
+    def test_read_cached_without_a_module_list_is_none(self, _data_dir, modules):
+        (_data_dir / "marketplace-catalog-v2.json").write_text(json.dumps({"fetched_at": 1, "modules": modules}))
+        assert mc.read_cached() is None
+
     def test_cache_entries_revalidated_on_read(self, _data_dir):
         (_data_dir / "marketplace-catalog-v2.json").write_text(json.dumps(
             {"fetched_at": 1, "modules": [GOOD, {**GOOD, "id": "x", "tier": "nope"}]}
         ))
-        cached = mc.read_cached()
-        assert [m["id"] for m in cached] == ["my-module"]
+        modules, fetched_at = mc.read_cached()
+        assert [m["id"] for m in modules] == ["my-module"] and fetched_at == 1
 
     def test_community_ack_round_trip(self):
         assert mc.community_acked() is False

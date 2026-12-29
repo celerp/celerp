@@ -32,7 +32,7 @@ from ui.i18n import t
 _FIELDS = frozenset({
     "doc_type", "ref_id", "status", "contact_id", "contact_name",
     "line_items", "currency", "conversion_rate", "issue_date", "due_date",
-    "payment_terms", "notes", "reference", "doc_taxes", "discount",
+    "payment_terms", "notes", "reference", "doc_taxes", "shipping_taxes", "discount",
     "shipping", "subtotal", "total", "tax", "terms_text", "customer_note",
     "purchase_kind", "discount_type", "payments", "amount_paid", "payment_events",
     "fulfilled_items", "stock_receipts", "accounts",
@@ -385,10 +385,9 @@ async def _add_taxes(session: AsyncSession, company: Company, incoming: dict, *,
     company does not have, at the sender's rate, with a notice; a tax of the same name
     is left as the receiving company keeps it."""
     from celerp.services.peer_journals import _notify
-    from celerp.tax_regimes import doc_side, side_taxes, tax_entries
+    from celerp.tax_regimes import TAX_LIST_PAGES, doc_side, doc_tax_lists, side_taxes, tax_entries, with_taxes
 
-    named = [tax for line in incoming.get("line_items") or [] for tax in tax_entries(line.get("taxes"))]
-    named += tax_entries(incoming.get("doc_taxes"))
+    named = [tax for taxes in doc_tax_lists(incoming) for tax in tax_entries(taxes)]
     if not named:
         return
     company = await locked_company(session, company.id)
@@ -409,12 +408,10 @@ async def _add_taxes(session: AsyncSession, company: Company, incoming: dict, *,
         added.append((name, float(tax["rate"])))
     if not added:
         return
-    settings["purchasing_taxes" if side == "purchase" else "taxes"] = taxes
-    company.settings = settings
-    page = "/settings/purchasing?tab=taxes" if side == "purchase" else "/settings/sales?tab=taxes"
+    company.settings = with_taxes(settings, side, taxes)
     for name, rate in added:
         await _notify(session, company.id, "notice.peer_tax_added", tax=name, rate=f"{rate:g}",
-                      record=record, company=sender, action_url=page)
+                      record=record, company=sender, action_url=TAX_LIST_PAGES[side])
 
 
 async def _choose_funds(session: AsyncSession, company_id: uuid.UUID, doc_id: str, posting: HeldPosting) -> None:

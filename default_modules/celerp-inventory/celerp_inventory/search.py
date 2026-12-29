@@ -226,8 +226,9 @@ def apply_item_order(
     FEFO (when the company's inventory_method is "fefo"): available items float to
     the top by expires_at ascending, no-expiry last. An explicit user column sort
     wins for every status other than the available set; for the available set FEFO
-    overrides it. With no user sort and no FEFO, the default order applies
-    (most-recently-updated first, then name asc, then entity_id asc).
+    overrides it. With no user sort the default order applies (most-recently-updated
+    first, then name asc, then entity_id asc); under FEFO it orders items that share
+    an expiry date, so a search lists them the same way every time.
 
     Search ranking: unless a user column sort is in effect, exact identifier hits
     (q_exact, set by apply_query_match) rank in IDENTIFIER_TIERS order. Without FEFO
@@ -238,8 +239,7 @@ def apply_item_order(
     is_fefo = inventory_method == "fefo"
     user_sort = bool(sort) and (not is_fefo or status not in (None, "available", ""))
     if not user_sort:
-        if not is_fefo:
-            default_order(result)
+        default_order(result)
         # Stable sorts: the FEFO sort below keeps this as its tie-break.
         result.sort(key=lambda item: identifier_tier(item.get("q_exact")))
     if is_fefo:
