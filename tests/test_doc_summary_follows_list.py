@@ -164,7 +164,8 @@ async def test_the_summary_counts_the_rows_the_list_shows_for_every_filter(owner
 # link carries them.
 _PAGE_KEYS = {"doc_type": "type", "date_from": "from", "date_to": "to"}
 _API_ONLY = {"exclude_status", "due_from", "due_to", "currency"}
-_TYPES = ("invoice", "quotation", "credit_note", "bill", "memo")
+# A quotation is a list: /docs?type=quotation opens the Quotations list (GEN-095), which has its own cards.
+_TYPES = ("invoice", "credit_note", "bill", "memo")
 
 
 def _row_ids(html: str) -> set[str]:
@@ -213,7 +214,7 @@ async def test_the_summary_refuses_the_sort_the_list_refuses(owner_ui, monkeypat
 
 
 # Every document list that has status cards: all types, then each type.
-_CARD_LISTS = ("", "invoice", "bill", "credit_note", "debit_note", "quotation", "memo", "receipt",
+_CARD_LISTS = ("", "invoice", "bill", "credit_note", "debit_note", "memo", "receipt",
                "purchase_order", "production_order", "consignment_in")
 # The documents of _documents a card of each label must list, and those it must not.
 _CARD_MEANING = {
