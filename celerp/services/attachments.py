@@ -33,6 +33,7 @@ import io
 import logging
 import mimetypes
 import os
+import re
 import shutil
 import time
 import uuid
@@ -631,6 +632,39 @@ async def copy_cloud_files(dest: Path) -> str | None:
         logger.warning("Files in cloud storage could not be copied for the backup", exc_info=True)
         raise CloudFilesUnreadable(t("error.backup_cloud_files_unreadable")) from exc
     return backend._public_url("attachments/")
+
+
+async def text_columns(session) -> list:
+    """(table, column, type) of every column that can hold the address of an attachment."""
+    import sqlalchemy as sa
+
+    return (await session.execute(sa.text(
+        "SELECT c.table_name, c.column_name, c.data_type FROM information_schema.columns c "
+        "JOIN information_schema.tables t USING (table_schema, table_name) "
+        "WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE' "
+        "AND c.is_generated = 'NEVER' "
+        "AND c.data_type IN ('json', 'jsonb', 'text', 'character varying')"))).all()
+
+
+async def cloud_files_left_out(copied: str | None) -> bool:
+    """Whether a record leads to an attachment of a company in this database that is neither on
+    this computer nor among the files copied for a backup. *copied* is what ``copy_cloud_files``
+    returned: the records are asked, as files stay in cloud storage when new ones are kept elsewhere."""
+    import sqlalchemy as sa
+
+    from celerp.db import get_session_ctx
+
+    here = [LOCAL_URL_PREFIX, *([copied] if copied else [])]
+    reached = "".join(f"(?<!{re.escape(start.removesuffix('/attachments/'))})" for start in here)
+    address = f"{reached}/attachments/({'|'.join(sorted(await _companies_here()))})/"
+    async with get_session_ctx() as session:
+        quote = session.get_bind().dialect.identifier_preparer.quote
+        for table, column, _kind in await text_columns(session):
+            if await session.scalar(
+                    sa.text(f"SELECT EXISTS (SELECT 1 FROM {quote(table)} "
+                            f"WHERE CAST({quote(column)} AS text) ~ :address)"), {"address": address}):
+                return True
+    return False
 
 
 async def delete_company_files(company_id: str) -> None:

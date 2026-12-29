@@ -12,6 +12,7 @@ const { loadAppMain } = require("./app-main-loader.lib");
 
 const NO_SPACE = "could not write to file: No space left on device\n";
 const FULL = /^The disk is full, so Celerp cannot run\. Free some space on the drive that holds (.*), then start Celerp again/;
+const FULL_SOMEWHERE = /^The disk is full, so Celerp cannot run\. Free some space, then start Celerp again/;
 
 let root;
 beforeEach(() => {
@@ -50,11 +51,11 @@ test("first setup on Linux and macOS: the reason comes from what initdb printed"
   expect(await folderNamed(load({ platform: "linux" }).startPostgres(Embedded, 1))).toBe(dataDir);
 });
 
-test("first setup on Linux and macOS: a full temporary folder is the one named", async () => {
+test("first setup on Linux and macOS: a file that could not be written names no drive", async () => {
   const Embedded = embedded({ initialise: async () => {
     throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
   } });
-  expect(await folderNamed(load({ platform: "linux" }).startPostgres(Embedded, 1))).toBe(os.tmpdir());
+  await expect(load({ platform: "linux" }).startPostgres(Embedded, 1)).rejects.toThrow(FULL_SOMEWHERE);
 });
 
 test("first setup on Linux and macOS: any other failure keeps its own error", async () => {
@@ -103,10 +104,14 @@ describe("the other steps", () => {
 
   test.each([
     ["module files", "ENOSPC: no space left on device, copyfile 'a' -> 'b'"],
-    ["migration", "Command failed: python\npsycopg2.errors.DiskFull: could not extend file: No space left on device"],
     ["the API", "API process exited (code 1). Full log: api.log\nOSError: [Errno 28] No space left on device"],
-  ])("%s", async (_step, message) => {
-    expect(await shown(message)).toMatch(FULL);
+  ])("%s: the drive is not known, so none is named", async (_step, message) => {
+    expect(await shown(message)).toMatch(FULL_SOMEWHERE);
+  });
+
+  test("migration: the database ran out of space, so its folder is named", async () => {
+    const message = "Command failed: python\npsycopg2.errors.DiskFull: could not extend file: No space left on device";
+    expect((await shown(message)).match(FULL)?.[1]).toBe(path.join(root, "celerp-data", "postgres"));
   });
 
   test("a full disk on another database server is not called this computer's", async () => {

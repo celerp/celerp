@@ -3351,7 +3351,7 @@
   "subscriptions_import.upsert_label": "ชื่อ + วันที่เริ่มต้น",
   "subscriptions_import.to_check": "การสมัครสมาชิกที่ต้องตรวจสอบ ({n})",
   "subscriptions_import.not_imported": "ไม่ได้นำเข้า ({n})",
-  "subscriptions_import.repeated": "{name}, {start_date}: มีการสมัครสมาชิกที่ใช้ชื่อและวันที่เริ่มต้นนี้อยู่แล้วใน Celerp หรือในไฟล์นี้ จึงไม่นำเข้าแถวนี้ หากต้องการนำเข้าด้วย โปรดตั้งชื่ออื่นให้แถวนี้ในไฟล์",
+  "subscriptions_import.repeated": "แถว {row}, {subscription}: ตรงกับการสมัครสมาชิกที่มีอยู่แล้วใน Celerp หรือในแถวก่อนหน้าของไฟล์นี้ จึงไม่นำเข้าแถวนี้ หากต้องการแก้ไขการสมัครสมาชิกนั้น โปรดเปิดใน Celerp หากแถวนี้เป็นข้อตกลงแยกต่างหาก โปรดสร้างใน Celerp",
   "subscriptions_import.contact_unmatched": "{name}: Celerp จับคู่ {contact} กับผู้ติดต่อเพียงรายเดียวไม่ได้ จึงนำเข้าโดยไม่เชื่อมโยงผู้ติดต่อ เปิดการสมัครสมาชิกเพื่อเลือกผู้ติดต่อ",
   "subscriptions_import.left_out_direction": "{name}: ยังไม่ได้เลือกประเภท ขายหรือซื้อ",
   "subscriptions_import.left_out_frequency": "{name}: ยังไม่ได้เลือกความถี่ในการเรียกเก็บเงิน",

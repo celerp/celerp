@@ -48,6 +48,16 @@ async def test_download_lists_the_missing_file_then_makes_the_copy_without_it(ui
     assert m["missing_attachments"] == [{"url": gone, "name": "back.png", "record": "Blue ring"}]
 
 
+async def test_a_file_left_in_cloud_storage_is_listed(real_engine, real_client, tmp_path):
+    """New files are kept on this computer again: one still in cloud storage is named, not passed over."""
+    _, cid, tok, _ = await _with_files(real_engine, tmp_path)
+    await _bk_set_data(real_engine, cid, {"name": "Blue ring", "attachments": [
+        {"url": f"https://s3.example.test/files/attachments/{cid}/scan.png", "mime": "image/png", "filename": "front.png"}]})
+    r = await real_client.get("/company-backups/download", headers=auth(tok))
+    assert (r.status_code, r.json()["code"]) == (409, "files_missing")
+    assert [f["record"] for f in r.json()["missing_files"]] == ["Blue ring"]
+
+
 async def test_a_file_of_a_type_celerp_does_not_store_is_left_out_and_listed(real_engine, real_client, tmp_path):
     _, cid, tok, _ = await _with_files(real_engine, tmp_path)
     odd = _bk_local_file(tmp_path, cid, "notes.xyz", b"notes")

@@ -1066,8 +1066,9 @@ async def test_a_backup_without_its_s3_attachments_is_downloaded_and_says_so(
 
 
 @pytest.mark.parametrize("in_s3", [True, False])
+@pytest.mark.parametrize("said", [{}, {"cloud_attachments_url": None}, {"cloud_attachments_missing": False}])
 async def test_a_backup_of_an_earlier_version_says_when_its_s3_attachments_are_missing(
-        tmp_path, monkeypatch, code_config, real_engine, in_s3):
+        tmp_path, monkeypatch, code_config, real_engine, in_s3, said):
     """An earlier version left the attachments in S3 storage out of its backups without a word.
     The restore completes and says so, when the restored records lead to such files."""
     from sqlalchemy import text
@@ -1083,7 +1084,7 @@ async def test_a_backup_of_an_earlier_version_says_when_its_s3_attachments_are_m
     monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
 
     def _build_as_before(dump, roots, meta, _build=backup_export._build_archive):
-        return _build(dump, roots, {k: v for k, v in meta.items() if not k.startswith("cloud_attachments")})
+        return _build(dump, roots, {k: v for k, v in meta.items() if not k.startswith("cloud_attachments")} | said)
 
     monkeypatch.setattr(backup_export, "_build_archive", _build_as_before)
     source = await backup_export.export_full()
@@ -1094,6 +1095,41 @@ async def test_a_backup_of_an_earlier_version_says_when_its_s3_attachments_are_m
     assert result.ok is True, result.error
     assert result.warnings == ([t("backup.s3_attachments_missing", "en")] if in_s3 else [])
     assert await attachments.read_company_file(cid, (await _restored_settings(real_engine))["older"], 100) == b"OLDER-BYTES"
+
+
+@pytest.mark.parametrize("now_in, referenced", [("local", True), ("local", False), ("another_s3", True)])
+async def test_a_backup_made_after_the_storage_changed_says_which_attachments_it_lacks(
+        real_client, tmp_path, monkeypatch, code_config, real_engine, now_in, referenced):
+    """Attachments stay in S3 storage when new ones are kept elsewhere. The backup made then
+    says so in its name and contents, when records lead to such files, and so does its restore."""
+    from sqlalchemy import text
+
+    from celerp.services import attachments, backup_import
+    from test_services.test_backup_repo import _Bucket
+    _set_enabled(["celerp-inventory"])
+    rec = _Recovery(tmp_path, monkeypatch, real_database=True)
+    cid, settings, _ = await _s3_company(rec, monkeypatch, real_engine)
+    settings["logo"] = f"https://earlier.example.test/files/attachments/{cid}/scan.pdf"
+    if not referenced:
+        del settings["logo"]
+    async with real_engine.begin() as conn:
+        await conn.execute(text("UPDATE companies SET settings = CAST(:s AS json)"), {"s": json.dumps(settings)})
+        user = (await conn.execute(text("SELECT id FROM users"))).scalar_one()
+    if now_in == "local":
+        monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
+    else:
+        _Bucket(monkeypatch, {f"attachments/{cid}/new.pdf": b"NEW"})
+
+    r = await real_client.get("/backup/export", headers=auth(await token(real_engine, user, cid)))
+    assert r.status_code == 200, r.text
+    assert ("-without-s3-attachments" in r.headers["content-disposition"]) is referenced
+    source = tmp_path / "downloaded.celerp-backup"
+    source.write_bytes(r.content)
+    assert backup_import.validate_archive(source).cloud_attachments_missing is referenced
+    monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
+    result = await backup_import.run_recovery(source)
+    assert result.ok is True, result.error
+    assert result.warnings == ([t("backup.s3_attachments_missing", "en")] if referenced else [])
 
 
 async def _recovery_of_a_real_dump(tmp_path, monkeypatch, real_engine, history: str | None):

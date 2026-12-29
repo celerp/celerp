@@ -4801,6 +4801,7 @@ def _system_recovery_content(lang: str = "en", backup_data: dict | None = None) 
             status_rows.append(Tr(Td(t("settings.last_db_backup"), cls="detail-label"), Td(
                 Span(t("connectors.status_ok"), cls="badge badge--active"),
                 Span(t("settings.db_backup_size_uploaded", mb=f"{(_db.get('size_bytes') or 0) / 1024**2:.1f}"), cls="settings-hint"),
+                *(P(w, cls="settings-hint") for w in _db.get("warnings") or []),
             )))
         else:
             status_rows.append(Tr(Td(t("settings.last_db_backup"), cls="detail-label"), Td(

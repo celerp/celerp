@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import uuid
+from itertools import zip_longest
 from urllib.parse import quote, urlencode, urlsplit
 
 logger = logging.getLogger(__name__)
@@ -469,11 +470,25 @@ function transformPreviewInit(formId) {
 
 
 
-def _opt_float_field(form, key: str):
-    """An optional figure typed in a form, read as typed (api.typed_amount): None when blank;
-    text that is no number raises ValueError, so the caller refuses it rather than dropping it."""
-    raw = str(form.get(key, "") or "").strip()
+def _opt_float(raw) -> float | None:
+    """An optional figure read as typed (api.typed_amount): None when blank; text that is no
+    number raises ValueError, so the caller refuses it rather than dropping it."""
+    raw = str(raw or "").strip()
     return api.typed_amount(raw) if raw else None
+
+
+def _opt_float_field(form, key: str) -> float | None:
+    """The optional figure typed in one field of a form (_opt_float)."""
+    return _opt_float(form.get(key))
+
+
+def _split_child(quantity: float, weight: float | None, pieces: float | None, sku: str = "") -> dict:
+    """One child of a split as every split form sends it: the weight and the piece count that were
+    typed, whatever the item is sold by, for the server to judge. Without a SKU it keeps the
+    parent's (the same product)."""
+    return {"quantity": quantity, **({"sku": sku} if sku else {}),
+            **({"weight": weight} if weight is not None else {}),
+            **({"attributes": {"pieces": pieces}} if pieces is not None else {})}
 
 
 def _split_table_form(preview: dict, *, action: str, target: str, form_id: str,
@@ -3857,15 +3872,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             if parent_pieces_val is not None and child_pieces >= parent_pieces_val:
                 return Div(P(t("inventory.child_pieces_too_high", child=int(child_pieces), parent=int(parent_pieces_val)), cls="flash flash--warning"), id="bulk-action-result")
 
-        child: dict = {"quantity": child_qty}
-        if child_sku_input:
-            child["sku"] = child_sku_input
-        if child_weight is not None:
-            child["weight"] = child_weight
-        if child_pieces is not None:
-            child["attributes"] = {"pieces": child_pieces}
-
-        split_payload: dict = {"children": [child]}
+        split_payload: dict = {"children": [_split_child(child_qty, child_weight, child_pieces, child_sku_input)]}
         if mother_qty_override is not None:
             split_payload["mother_qty"] = mother_qty_override
 
@@ -4703,50 +4710,29 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         if not token:
             return Response("", status_code=401, headers={"HX-Redirect": "/login"})
         form = await request.form()
-        qty_raws = [v.strip() for v in form.getlist("child_qty") if v.strip()]
-        if not qty_raws:
-            return Span(t("inv.invalid_split_quantity"), cls="flash flash--error", id="item-action-error")
-        children_qtys: list[float] = []
-        for raw in qty_raws:
-            try:
-                q = api.typed_amount(raw)
-            except (ValueError, TypeError) as refused:
-                return Span(api.typed_refusal(refused, t("inv.invalid_split_quantity")), cls="flash flash--error", id="item-action-error")
-            if q <= 0:
-                return Span(t("inv.split_quantity_must_be_greater_than_0"), cls="flash flash--error", id="item-action-error")
-            children_qtys.append(q)
+        bad_qty, bad_number = t("inv.invalid_split_quantity"), t("inventory.invalid_numeric_input")
+        children: list[dict] = []
+        try:
+            for raw_qty, raw_weight, raw_pieces in zip_longest(
+                    *(form.getlist(field) for field in ("child_qty", "child_weight", "child_pieces")), fillvalue=""):
+                bad = bad_number
+                weight, pieces = _opt_float(raw_weight), _opt_float(raw_pieces)
+                if not raw_qty.strip() and not weight and not pieces:
+                    continue  # a row left empty
+                bad = bad_qty
+                qty = api.typed_amount(raw_qty.strip())
+                if qty <= 0:
+                    return Span(t("inv.split_quantity_must_be_greater_than_0"), cls="flash flash--error", id="item-action-error")
+                children.append(_split_child(qty, weight, pieces))
+        except ValueError as refused:
+            return Span(api.typed_refusal(refused, bad), cls="flash flash--error", id="item-action-error")
+        if not children:
+            return Span(bad_qty, cls="flash flash--error", id="item-action-error")
         try:
             item = await api.get_item(token, entity_id)
         except APIError as e:
             return Span(str(e.detail), cls="flash flash--error", id="item-action-error")
         orig_sku = str(item.get("sku", "") or "")
-        sell_by = str(item.get("sell_by") or "piece")
-        from celerp.services.units import DEFAULT_UNITS
-        _default_umap = {u["name"]: u for u in DEFAULT_UNITS}
-        # Optional complement fields (one value per row; may be empty)
-        comp_weights  = form.getlist("child_weight")
-        comp_pieces_l = form.getlist("child_pieces")
-        # Split children keep the parent SKU (same product; a distinct lot by barcode /
-        # entity_id) — omit the SKU and let split_item resolve it to the parent's.
-        children: list[dict] = []
-        for idx, qty in enumerate(children_qtys):
-            child: dict = {"quantity": qty}
-            # Attach complement if provided for this row
-            if is_pieces_unit(sell_by, _default_umap) and idx < len(comp_weights):
-                raw_w = (comp_weights[idx] or "").strip()
-                if raw_w:
-                    try:
-                        _apply_complement(child, sell_by, api.typed_amount(raw_w), _default_umap)
-                    except ValueError as refused:
-                        return Span(api.typed_refusal(refused, t("inventory.invalid_numeric_input")), cls="flash flash--error", id="item-action-error")
-            elif is_weight_unit(sell_by, _default_umap) and idx < len(comp_pieces_l):
-                raw_p = (comp_pieces_l[idx] or "").strip()
-                if raw_p:
-                    try:
-                        _apply_complement(child, sell_by, api.typed_amount(raw_p), _default_umap)
-                    except ValueError as refused:
-                        return Span(api.typed_refusal(refused, t("inventory.invalid_numeric_input")), cls="flash flash--error", id="item-action-error")
-            children.append(child)
         # mother_qty: present when the user counted the mother parcel.
         # Forward so the server uses the explicit value rather than deriving parent - children.
         split_payload: dict = {"children": children}
@@ -4771,18 +4757,6 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
         notice = refusal_text(result.get("notices") or [])
         return Response("", status_code=204, headers={
             "HX-Redirect": url, **(toast_header(notice, "warning", persist=True) if notice else {})})
-
-    def _apply_complement(child: dict, sell_by: str, complement: float, unit_map: dict) -> None:
-        """Attach the complement field to a split child dict based on the item's sell_by unit.
-
-        weight-unit items carry pieces as the complement, sent as typed in the child's attributes
-        as the bulk split sends them, so the server's one pieces reader refuses a count that is
-        not whole; piece-unit items carry weight. Mutates child in place.
-        """
-        if is_weight_unit(sell_by, unit_map):
-            child["attributes"] = {"pieces": complement}
-        elif is_pieces_unit(sell_by, unit_map):
-            child["weight"] = complement
 
     @app.post("/api/items/{entity_id}/batch-split")
     async def item_batch_split(request: Request, entity_id: str):
@@ -4823,15 +4797,10 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                 complement = api.typed_amount(raw_comp)
             except ValueError as refused:
                 return Span(api.typed_refusal(refused, t("inventory.invalid_numeric_input")), cls="flash flash--error", id="item-action-error")
-        children: list[dict] = []
-        sell_by = item.get("sell_by") or "piece"
         from celerp.services.units import DEFAULT_UNITS
-        _default_umap = {u["name"]: u for u in DEFAULT_UNITS}
-        for _ in range(batch_count):
-            child: dict = {"quantity": batch_qty}   # keeps the parent SKU (split_item default)
-            if complement is not None:
-                _apply_complement(child, sell_by, complement, _default_umap)
-            children.append(child)
+        by_weight = is_weight_unit(item.get("sell_by") or "piece", {u["name"]: u for u in DEFAULT_UNITS})
+        weight, pieces = (None, complement) if by_weight else (complement, None)
+        children = [_split_child(batch_qty, weight, pieces) for _ in range(batch_count)]
         try:
             result = await api.split_item(token, entity_id, {"children": children})
         except APIError as e:

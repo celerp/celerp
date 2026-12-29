@@ -139,7 +139,7 @@ async def run_snapshot(label: str | None = None) -> BackupResult:
 
     try:
         from celerp.services import backup_export
-        from celerp.services.attachments import copy_cloud_files
+        from celerp.services.attachments import cloud_files_left_out, copy_cloud_files
         from celerp.services.backup_state import writes_paused
 
         key = _parse_key(settings.backup_encryption_key)
@@ -157,7 +157,7 @@ async def run_snapshot(label: str | None = None) -> BackupResult:
             # Attachments kept in cloud storage are copied while people work, then the few
             # added meanwhile once writes are paused.
             cloud_files = Path(work) / "attachments"
-            await copy_cloud_files(cloud_files)
+            left_out = await cloud_files_left_out(await copy_cloud_files(cloud_files))
             # Pause writes for the clean point; blocking work runs off the event loop so
             # reads stay served throughout.
             with writes_paused():
@@ -173,7 +173,8 @@ async def run_snapshot(label: str | None = None) -> BackupResult:
                     files.append({"path": arcname, "hash": fhash, "size": size})
                     by_hash.setdefault(fhash, path)
 
-                meta = {**await backup_export.archive_meta(), "cloud_attachments_url": cloud_url}
+                meta = {**await backup_export.archive_meta(), "cloud_attachments_url": cloud_url,
+                        "cloud_attachments_missing": left_out}
                 manifest = {"meta": meta, "db_dump": db_hash, "files": files}
                 manifest_path = Path(work) / "manifest.json"
                 manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
@@ -199,7 +200,8 @@ async def run_snapshot(label: str | None = None) -> BackupResult:
                 r.raise_for_status()
 
         log.info("Snapshot committed: %d blobs referenced, %d bytes uploaded", len(by_hash), uploaded)
-        return BackupResult(ok=True, size_bytes=uploaded)
+        return BackupResult(ok=True, size_bytes=uploaded,
+                            warnings=[t("backup.s3_attachments_missing")] if left_out else [])
     except Exception as exc:  # never raise — surfaced in result
         return BackupResult(ok=False, size_bytes=0, error=str(exc))
 
@@ -225,6 +227,7 @@ async def list_snapshots() -> dict:
 
 async def reassemble_snapshot(snapshot_id: str) -> Path:
     """Download a snapshot and rebuild it as a ``.celerp-backup`` temp file."""
+    from celerp.services.backup_export import archive_suffix
     key = _parse_key(settings.backup_encryption_key)
     async with _relay() as client:
         r = await client.get("/repo/snapshots")
@@ -257,7 +260,8 @@ async def reassemble_snapshot(snapshot_id: str) -> Path:
             Path(tmp.name).unlink(missing_ok=True)
             raise
 
-    return Path(tmp.name)
+    made = Path(tmp.name)
+    return made.rename(made.with_name(made.stem + archive_suffix(manifest["meta"])))
 
 
 async def restore_snapshot(snapshot_id: str) -> BackupResult:

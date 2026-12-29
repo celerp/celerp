@@ -3352,7 +3352,7 @@
   "subscriptions_import.upsert_label": "Name + Startdatum",
   "subscriptions_import.to_check": "Zu prüfende Abonnements ({n})",
   "subscriptions_import.not_imported": "Nicht importiert ({n})",
-  "subscriptions_import.repeated": "{name}, {start_date}: Ein Abonnement mit diesem Namen und Startdatum ist bereits in Celerp oder in dieser Datei vorhanden, daher wird diese Zeile ausgelassen. Um sie ebenfalls zu importieren, geben Sie ihr in der Datei einen anderen Namen.",
+  "subscriptions_import.repeated": "Zeile {row}, {subscription}: Diese Zeile entspricht einem Abonnement, das bereits in Celerp oder weiter oben in dieser Datei vorhanden ist, und wird daher ausgelassen. Um dieses Abonnement zu ändern, öffnen Sie es in Celerp. Wenn diese Zeile eine eigene Vereinbarung ist, legen Sie sie in Celerp an.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp konnte {contact} nicht genau einem Kontakt zuordnen, daher wird es ohne verknüpften Kontakt importiert. Öffnen Sie das Abonnement, um einen auszuwählen.",
   "subscriptions_import.left_out_direction": "{name}: Es wurde keine Richtung gewählt, Verkauf oder Einkauf",
   "subscriptions_import.left_out_frequency": "{name}: Es wurde kein Abrechnungsintervall gewählt",

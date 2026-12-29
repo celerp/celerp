@@ -189,13 +189,13 @@ async def trigger_backup():
     """Run a cloud snapshot (database + files). Returns flash + HX-Trigger to refresh list."""
     from celerp.services import backup_repo, backup_scheduler
     result: BackupResult = await backup_repo.run_snapshot(label="manual")
-    backup_scheduler.record_db_result(result.ok, result.error, result.size_bytes or 0)
+    backup_scheduler.record_db_result(result.ok, result.error, result.size_bytes or 0, result.warnings)
 
     if not result.ok:
         raise HTTPException(status_code=422, detail=t("error.backup_failed_detail", detail=result.error)
                             if result.error else t("error.backup_failed_unknown"))
 
-    resp = _flash(f"Backup complete ({_fmt_size(result.size_bytes)} uploaded)")
+    resp = _flash(" ".join([f"Backup complete ({_fmt_size(result.size_bytes)} uploaded)", *result.warnings]))
     resp.headers["HX-Trigger"] = "backupDone"
     return resp
 
@@ -266,7 +266,6 @@ async def export_local(cloud_files: bool = True) -> FileResponse:
     from celerp.services.attachments import CloudFilesUnreadable, files_in_cloud
     from celerp.services.backup import BackupFailed
     from celerp.services.backup_export import export_full
-    without = not cloud_files and files_in_cloud()
     try:
         path = await export_full(cloud_files=cloud_files)
     except (CloudFilesUnreadable, BackupFailed) as exc:
@@ -275,13 +274,16 @@ async def export_local(cloud_files: bool = True) -> FileResponse:
         if cloud_files and files_in_cloud() and key in ("error.backup_cloud_files_unreadable", "error.backup_disk_full"):
             raise refused(422, key, href="/backup/export?cloud_files=false", action="backup.download_without_s3")
         raise HTTPException(status_code=422, detail=reason)
-    return _archive_download(path, f"{datetime.now():%Y-%m-%d-%H%M}" + ("-without-s3-attachments" if without else ""))
+    return _archive_download(path, f"{datetime.now():%Y-%m-%d-%H%M}")
 
 
 def _archive_download(path: Path, label: str) -> FileResponse:
-    """Serve a temp backup archive under a backup's name (never the temp file's) and
-    remove it once sent, so multi-GB exports don't pile up in the temp dir."""
-    return FileResponse(path=str(path), filename=f"celerp-backup-{label}.celerp-backup",
+    """Serve a temp backup archive under a backup's name (never the temp file's), which says
+    when attachments are left out, and remove it once sent, so multi-GB exports don't pile up
+    in the temp dir."""
+    from celerp.services.backup_export import WITHOUT_S3
+    without = WITHOUT_S3 if WITHOUT_S3 in path.name else ""
+    return FileResponse(path=str(path), filename=f"celerp-backup-{label}{without}.celerp-backup",
                         media_type="application/gzip",
                         background=BackgroundTask(path.unlink, missing_ok=True))
 

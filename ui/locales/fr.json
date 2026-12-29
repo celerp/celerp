@@ -3352,7 +3352,7 @@
   "subscriptions_import.upsert_label": "nom + date de début",
   "subscriptions_import.to_check": "Abonnements à vérifier ({n})",
   "subscriptions_import.not_imported": "Non importés ({n})",
-  "subscriptions_import.repeated": "{name}, {start_date} : un abonnement portant ce nom et cette date de début est déjà dans Celerp ou dans ce fichier, cette ligne est donc laissée de côté. Pour l'importer aussi, donnez-lui un autre nom dans le fichier.",
+  "subscriptions_import.repeated": "Ligne {row}, {subscription} : elle correspond à un abonnement déjà présent dans Celerp ou plus haut dans ce fichier, cette ligne est donc laissée de côté. Pour modifier cet abonnement, ouvrez-le dans Celerp. Si cette ligne est un accord distinct, créez-le dans Celerp.",
   "subscriptions_import.contact_unmatched": "{name} : Celerp n'a pas pu associer {contact} à un seul contact, l'abonnement est donc importé sans contact lié. Ouvrez l'abonnement pour en choisir un.",
   "subscriptions_import.left_out_direction": "{name} : aucun sens n'a été choisi, vente ou achat",
   "subscriptions_import.left_out_frequency": "{name} : aucune fréquence de facturation n'a été choisie",

@@ -27,21 +27,21 @@ class _Install:
     def __init__(self, tmp_path, db: str) -> None:
         self.tmp, self.api_port, self.ui_port = tmp_path, _free_port(), _free_port()
         self.config = tmp_path / "config" / "config.toml"
-        self.log = tmp_path / "servers.log"
+        self.log, self.cwd = tmp_path / "servers.log", REPO
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ("ENABLED_MODULES", "MODULE_DIR", "DATABASE_URL", "API_URL", "CELERP_API_URL")}
         self.env |= {"CELERP_CONFIG": str(self.config), "DATA_DIR": str(tmp_path / "data")}
         self.init = ["init", "--db-url", db, "--api-port", str(self.api_port), "--ui-port", str(self.ui_port)]
 
     def run(self, *args: str) -> None:
-        done = subprocess.run([*_CLI, *args], cwd=REPO, env=self.env, capture_output=True, text=True, timeout=120)
+        done = subprocess.run([*_CLI, *args], cwd=self.cwd, env=self.env, capture_output=True, text=True, timeout=120)
         assert done.returncode == 0, (done.stdout + done.stderr)[-3000:]
 
     @contextmanager
     def running(self, *args: str):
         """The servers ``celerp <args>`` starts, once both answer."""
         with open(self.log, "w") as out:
-            proc = subprocess.Popen([*_CLI, *args], cwd=REPO, env=self.env, stdout=out, stderr=subprocess.STDOUT)
+            proc = subprocess.Popen([*_CLI, *args], cwd=self.cwd, env=self.env, stdout=out, stderr=subprocess.STDOUT)
         try:
             for url in (f"http://127.0.0.1:{self.api_port}/health", f"http://127.0.0.1:{self.ui_port}/login"):
                 self._wait(proc, url)

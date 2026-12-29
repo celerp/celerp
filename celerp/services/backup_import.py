@@ -69,9 +69,9 @@ class ImportMeta:
     # The start of the URLs recorded for attachments that were kept in cloud storage and
     # are among the backup's files; None when there were none.
     cloud_attachments_url: str | None = None
-    # Attachments were kept in cloud storage and are not among the backup's files. None when the
-    # version that made it did not say: its records tell once they are restored.
-    cloud_attachments_missing: bool | None = False
+    # Records lead to attachments in cloud storage that are not among the backup's files. A
+    # backup that does not say so is checked again once its records are restored.
+    cloud_attachments_missing: bool = False
 
 
 def _pg_major(version_text: str | None) -> int | None:
@@ -145,9 +145,7 @@ def validate_archive(path: Path) -> ImportMeta:
         created_at=meta_data.get("created_at", "unknown"),
         enabled_modules=modules,
         cloud_attachments_url=meta_data.get("cloud_attachments_url"),
-        cloud_attachments_missing=(bool(meta_data.get("cloud_attachments_missing"))
-                                   if meta_data.keys() & {"cloud_attachments_url", "cloud_attachments_missing"}
-                                   else None),
+        cloud_attachments_missing=bool(meta_data.get("cloud_attachments_missing")),
     )
 
     # PostgreSQL forward-compatibility: pg_restore cannot read a backup made by a NEWER
@@ -995,31 +993,6 @@ def _keep_for_retry(prepared: PreparedRecovery) -> Path:
     return kept
 
 
-async def _text_columns(session) -> list:
-    """(table, column, type) of every column that can hold the address of an attachment."""
-    import sqlalchemy as sa
-
-    return (await session.execute(sa.text(
-        "SELECT c.table_name, c.column_name, c.data_type FROM information_schema.columns c "
-        "JOIN information_schema.tables t USING (table_schema, table_name) "
-        "WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE' "
-        "AND c.is_generated = 'NEVER' "
-        "AND c.data_type IN ('json', 'jsonb', 'text', 'character varying')"))).all()
-
-
-async def _names_cloud_attachments(session, company_ids) -> bool:
-    """Whether a restored record leads to an attachment of these companies outside this computer."""
-    import sqlalchemy as sa
-
-    quote = session.get_bind().dialect.identifier_preparer.quote
-    address = f"(?<!/static)/attachments/({'|'.join(map(str, company_ids))})/"
-    for table, column, _kind in await _text_columns(session):
-        if await session.scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {quote(table)} "
-                                        f"WHERE CAST({quote(column)} AS text) ~ :address)"), {"address": address}):
-            return True
-    return False
-
-
 async def _use_restored_attachments(session, cloud_url: str) -> None:
     """Point every record of an attachment that was kept in cloud storage at the file the
     backup restores into the local folder: the storage may be gone, or belong to another
@@ -1027,10 +1000,10 @@ async def _use_restored_attachments(session, cloud_url: str) -> None:
     repeats the whole recovery."""
     import sqlalchemy as sa
 
-    from celerp.services.attachments import LOCAL_URL_PREFIX
+    from celerp.services.attachments import LOCAL_URL_PREFIX, text_columns
 
     quote = session.get_bind().dialect.identifier_preparer.quote
-    for table, column, kind in await _text_columns(session):
+    for table, column, kind in await text_columns(session):
         name = quote(column)
         holding = f"WHERE strpos(CAST({name} AS text), :cloud) > 0"
         if not await session.scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {quote(table)} {holding})"),
@@ -1061,6 +1034,7 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     from celerp.modules.registry import load_set
     from celerp.compliance import scheduler
     from celerp.services import payments, session_tracker
+    from celerp.services.attachments import cloud_files_left_out
     from celerp.connectors.shopify_compliance import ERASED_CUSTOMERS, record_erased
     from celerp.services.company_backup import written_from_copy
     from celerp.services.company_lock import lock_company, locked_company
@@ -1074,8 +1048,9 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
         if prepared.meta.cloud_attachments_url:
             await _use_restored_attachments(session, prepared.meta.cloud_attachments_url)
         companies = (await session.scalars(sa.select(Company.id))).all()
-        if prepared.meta.cloud_attachments_missing is None:
-            prepared.meta.cloud_attachments_missing = await _names_cloud_attachments(session, companies)
+        # Released versions made backups without these files that do not say so.
+        if not prepared.meta.cloud_attachments_missing:
+            prepared.meta.cloud_attachments_missing = await cloud_files_left_out(prepared.meta.cloud_attachments_url)
         # The restored companies take online payments again, closings from before the
         # restore can no longer finish, companies it did not bring back stay closed, and
         # every payment it ever recorded is delivered again.
