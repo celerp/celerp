@@ -524,9 +524,9 @@ async function startPostgres(dbPort) {
         ? initialisePostgresWindows(dbPassword)
         : pgInstance.initialise());
     } catch (e) {
-      // The one file initialise() writes itself, the password for initdb, goes to the
-      // temporary folder; initdb's own errors come without a code.
-      const folder = process.platform !== "win32" && e?.code ? os.tmpdir() : dataDir;
+      // An error with a code comes from a file initialise() writes itself, and does not say
+      // which; initdb's own errors come without one. On Windows every file is beside dataDir.
+      const folder = process.platform !== "win32" && e?.code ? undefined : dataDir;
       const known = startFailure({ output: `${pgOutput.text()}\n${e?.message ?? e}`, folder });
       throw known ? new Error(known) : e;
     }
@@ -1516,7 +1516,7 @@ function startErrorText(err) {
   const fromDatabase = /DiskFull/.test(error);
   // A database on another server reports the disk of that server, not one here.
   if (fromDatabase && !pgInstance) return error;
-  return startFailure({ output: error, folder: fromDatabase ? pgDataDir() : DATA_DIR }) ?? error;
+  return startFailure({ output: error, folder: fromDatabase ? pgDataDir() : undefined }) ?? error;
 }
 
 /**

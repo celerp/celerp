@@ -53,6 +53,12 @@ describe("startFailure", () => {
       "then start Celerp again and it will carry on from there. None of your data was removed.");
   });
 
+  test("a full disk whose folder is not known is reported without naming a drive", () => {
+    expect(startFailure({ output: "OSError: [Errno 28] No space left on device" })).toBe(
+      "The disk is full, so Celerp cannot run. Free some space, " +
+      "then start Celerp again and it will carry on from there. None of your data was removed.");
+  });
+
   test("a system out of semaphores or shared memory is not called a full disk", () => {
     expect(startFailure({ exitCode: 1, output: "FATAL:  could not create semaphores: No space left on device" })).toBeNull();
     expect(startFailure({ exitCode: 1, output: "FATAL:  could not create shared memory segment: No space left on device" })).toBeNull();

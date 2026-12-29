@@ -34,12 +34,13 @@ const NOT_THE_DISK = /semaphore|shared memory/i;
 
 /**
  * The user-facing message for a start failure, or null when it is not one we
- * recognise. `output` is what the failed step printed or its error, `folder` the one
- * it was writing to.
+ * recognise. `output` is what the failed step printed or its error. `folder` is given
+ * only when that step is known to write there: a wrong one sends the user to free space
+ * on a drive that is not full.
  */
 function startFailure({ exitCode, output = "", folder }) {
   if (output.split("\n").some((line) => DISK_FULL.test(line) && !NOT_THE_DISK.test(line))) {
-    return `The disk is full, so Celerp cannot run. Free some space on the drive that holds ${folder}, ` +
+    return `The disk is full, so Celerp cannot run. Free some space${folder ? ` on the drive that holds ${folder}` : ""}, ` +
       "then start Celerp again and it will carry on from there. None of your data was removed.";
   }
   if (DLL_NOT_FOUND_CODES.has(exitCode)) return MISSING_COMPONENT;
