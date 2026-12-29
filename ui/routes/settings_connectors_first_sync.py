@@ -79,12 +79,13 @@ def _stock(row: dict, lang: str) -> str:
     """A match's store stock, and the count the first sync gives it when that differs; both
     counts for a product that sends nothing until a person turns it on."""
     change = row.get("stock_change")
-    if change and not row.get("sends_stock"):
-        return t("connectors.preview_difference", lang, field=t("connectors.preview_stock", lang),
-                 celerp=fmt_qty(change["celerp"]), remote=fmt_qty(change["store"]))
-    if change:
-        return f"{fmt_qty(change['store'])} \u2192 {fmt_qty(change['celerp'])}"
-    return "--" if row.get("stock") is None else fmt_qty(row["stock"])
+    if not change:
+        return "--" if row.get("stock") is None else fmt_qty(row["stock"])
+    store, ours = fmt_qty(change["store"]), fmt_qty(change["celerp"])
+    if row.get("sends_stock"):
+        return f"{store} \u2192 {ours}"
+    return t("connectors.preview_difference", lang, field=t("connectors.preview_stock", lang),
+             celerp=ours, remote=store)
 
 
 def _section(platform: str, preview: dict, show: str, lang: str) -> FT:

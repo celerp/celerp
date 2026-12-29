@@ -32,6 +32,9 @@ from celerp.connectors.webhooks import WebhookEvent, topic_to_entity, handle_web
 import celerp.connectors as connector_registry
 from connector_test_support import connector_session  # noqa: F401
 
+# A sync reads its connection's directions from the database, so every test here needs its tables.
+pytestmark = pytest.mark.usefixtures("_db_engine")
+
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────

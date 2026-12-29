@@ -16,6 +16,9 @@ from connector_test_support import shopify_from_rest, shopify_graphql_url, shopi
 from celerp.connectors.shopify import ShopifyConnector
 from celerp.connectors.base import SyncEntity
 
+# A sync reads its connection's directions from the database, so every test here needs its tables.
+pytestmark = pytest.mark.usefixtures("_db_engine")
+
 
 @pytest.fixture
 def shopify():

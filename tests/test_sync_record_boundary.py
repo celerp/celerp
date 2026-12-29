@@ -27,6 +27,9 @@ from connector_test_support import connector_session, item_state, seed_company, 
 from test_shopify_graphql_connector import (
     GQL_CUSTOMERS, GQL_ORDERS, GQL_PRODUCTS_PAGE_1, GQL_PRODUCTS_PAGE_2, GRAPHQL, _conn)
 
+# A sync reads its connection's directions from the database, so every test here needs its tables.
+pytestmark = pytest.mark.usefixtures("_db_engine")
+
 WOO = "https://store.example.com/wp-json/wc/v3"
 QBO = "https://quickbooks.api.intuit.com/v3/company/1234567890/query"
 
