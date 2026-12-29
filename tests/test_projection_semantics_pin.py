@@ -275,7 +275,7 @@ PINNED = {
     "celerp/services/cloud_entitlement.py": "f7a4486eb1602e34",
     "celerp/services/cogs_backfill.py": "96e3f26908118095",
     "celerp/services/collection.py": "05453541edd6b632",
-    "celerp/services/company_backup.py": "4c18311ce9f959b0",
+    "celerp/services/company_backup.py": "38ce7787541e95bf",
     "celerp/services/company_backup_files.py": "66c24d8c8dd0216f",
     "celerp/services/company_files.py": "664f34f11e75a651",
     "celerp/services/company_handoff_crypto.py": "25c77c00b3a512ac",
