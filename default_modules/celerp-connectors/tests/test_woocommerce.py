@@ -43,6 +43,12 @@ def mock_upsert_order():
         yield m
 
 
+@pytest.fixture
+def no_repeated_sku():
+    with patch("celerp.connectors.upsert.repeated_sku_entries", new_callable=AsyncMock, return_value=[]) as m:
+        yield m
+
+
 # -- Auth helpers --
 
 def test_auth_parses_key_secret(ctx):
@@ -533,7 +539,7 @@ async def test_sync_orders_incremental(woo, ctx, mock_upsert_order):
 
 @pytest.mark.usefixtures("inside_execution")
 @pytest.mark.asyncio
-async def test_sync_inventory_out_uses_variation_endpoint(woo, ctx):
+async def test_sync_inventory_out_uses_variation_endpoint(woo, ctx, no_repeated_sku):
     item = {
         "sku": "V-1", "quantity": 7,
         "woocommerce_product_id": "20", "woocommerce_variation_id": "201",
@@ -550,7 +556,7 @@ async def test_sync_inventory_out_uses_variation_endpoint(woo, ctx):
 
 
 @pytest.mark.asyncio
-async def test_sync_inventory_out_refuses_fractional_without_write(woo, ctx):
+async def test_sync_inventory_out_refuses_fractional_without_write(woo, ctx, no_repeated_sku):
     item = {
         "sku": "F-1", "quantity": 1.5, "woocommerce_product_id": "10",
         "external_link": {"product_id": "10", "manage_stock": True},
@@ -565,7 +571,7 @@ async def test_sync_inventory_out_refuses_fractional_without_write(woo, ctx):
 
 
 @pytest.mark.asyncio
-async def test_sync_inventory_out_refuses_parent_managed_variation(woo, ctx):
+async def test_sync_inventory_out_refuses_parent_managed_variation(woo, ctx, no_repeated_sku):
     item = {
         "sku": "V-1", "quantity": 3,
         "woocommerce_product_id": "20", "woocommerce_variation_id": "201",
