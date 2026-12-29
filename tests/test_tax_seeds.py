@@ -13,9 +13,9 @@ import pytest
 
 from celerp import tax_regimes
 from celerp.localization import packs
-from celerp.localization.taxcodes import TaxCode, rate_on
+from celerp.localization.taxcodes import TaxCode, rate_on, version_on
 from celerp.tax_regimes import default_line_taxes, get_regime
-from test_helpers import line_snapshot, with_versions
+from test_helpers import NO_DEFAULT_TAX, assert_default_tax, line_snapshot, with_versions
 
 _DAY = dt.date(2026, 10, 1)  # the day a document charges its taxes on
 
@@ -36,12 +36,10 @@ def _signed_rate(row: dict) -> float:
 
 @pytest.mark.real_packs
 def test_every_regime_has_exactly_one_default():
-    """A catalog with a standard rate has exactly one default, that standard code; a country with
-    no general consumption tax has none, so a new line carries no tax until the user sets one."""
+    """One default, the standard code, in every country but those NO_DEFAULT_TAX names."""
+    assert NO_DEFAULT_TAX.keys() <= packs().keys()
     for country, regime in packs().items():
-        defaults = [t["category"] for t in regime["taxes"] if t.get("is_default")]
-        standard = any(t["category"] == "standard" for t in regime["taxes"])
-        assert defaults == (["standard"] if standard else []), (country, defaults)
+        assert_default_tax(country, regime["taxes"])
 
 
 # The rows each country's catalog must carry: (rate, tax_type, is_default); a withheld rate is negative.
@@ -163,8 +161,9 @@ def test_vietnam_reduced_rate_is_not_default():
 def test_indonesia_ppn_rows():
     rows = _rows("ID")
     assert "11/12" in rows["PPN 11%"]["description"] and rows["PPN 11%"]["is_default"]
-    assert rows["PPN 11%"]["versions"][0]["rate"] == 12.0
-    assert rows["PPN 11%"]["versions"][0]["base_fraction"] == pytest.approx(11 / 12)
+    ppn = TaxCode.model_validate(rows["PPN 11%"])
+    assert rate_on(ppn, _DAY) == 12.0
+    assert ppn.versions[version_on(ppn, _DAY)].base_fraction == pytest.approx(11 / 12)
     assert _rate(rows["PPN 12%"]) == 12.0 and not rows["PPN 12%"]["is_default"]
     assert rows["PPN 12%"]["tax_type"] == "both"
 

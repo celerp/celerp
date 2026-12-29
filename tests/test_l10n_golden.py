@@ -21,7 +21,7 @@ at the version PIN_VERSIONS names) seed what core did. A later pack version whos
 purpose comes with its own expectation, tests/golden/l10n_seed_<code>_<version>.json (the leaves
 of that one code, as the write mode gives them), added by the change that moves the lock to it.
 Each country is compared with the file for the version its lock entry names; a version with
-neither fails. A code Celerp has no rates for is refused at setup and starts as no country does.
+neither fails, with or without the packs. A code Celerp has no rates for is refused at setup and starts as no country does.
 The pin also holds the setup country list of its release; the list now grows with the lock, so
 it is checked on its own: every country the pin offered is still offered under the same name.
 
@@ -48,6 +48,7 @@ import pytest
 GOLDEN_DIR = Path(__file__).resolve().parent / "golden"
 GOLDEN = GOLDEN_DIR / "l10n_seed_pin.json"
 CHART = GOLDEN_DIR / "l10n_default_chart.json"
+LOCK = Path(__file__).resolve().parents[1] / "celerp" / "localization" / "packs.lock.json"
 CHART_PREFIX = "chart["
 SETUP_PREFIX = "setup_options["
 # The pack version each country's lock entry named when the pin was written.
@@ -202,6 +203,15 @@ async def test_chart_rows_unchanged(client):
         Path(target).write_text(json.dumps(chart, indent=1, sort_keys=True) + "\n", encoding="utf-8")
         return
     assert chart == json.loads(CHART.read_text(encoding="utf-8"))
+
+
+def test_every_locked_pack_version_has_its_expectation():
+    """The lock never moves a country to a pack version without the seeds expected of it. This
+    needs no packs, so it fails on the change that moves the lock."""
+    lock = json.loads(LOCK.read_text(encoding="utf-8"))
+    assert set(CODES) <= set(lock)
+    for code in CODES:
+        assert _pack_leaves(code, lock, GOLDEN_DIR)
 
 
 def _golden_dir(tmp_path: Path) -> Path:
