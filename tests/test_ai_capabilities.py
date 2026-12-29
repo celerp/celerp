@@ -939,6 +939,7 @@ def test_every_route_is_a_tool_or_excluded():
     assert problems == []
 
 
+@pytest.mark.timeout(240)  # the first to ask for the screens loads the whole app in a second process: about 20 s
 def test_every_write_tool_is_classified():
     """A confirm-first change declares exactly one retry marker: idempotent (its key
     reaches a lookup, so a retry answers the first result) or a check screen (the
@@ -1359,6 +1360,7 @@ def test_staff_password_tools_owner_only():
     assert extra.get("x-celerp-agent-excluded") == "secret"
 
 
+@pytest.mark.timeout(240)  # the first to ask for the screens loads the whole app in a second process: about 20 s
 def test_every_write_tool_has_a_way_back():
     """Everything the assistant changes can be undone. Every write tool names its way
     back: a reverse that is itself a tool, a screen the card links to, or a reason a
@@ -1404,6 +1406,7 @@ def test_every_way_back_row_names_a_route_the_app_has():
     assert sorted(route for route in reverse.WAY_BACK if route not in walked) == []
 
 
+@pytest.mark.timeout(240)  # the first to ask for the screens loads the whole app in a second process: about 20 s
 def test_every_download_tool_names_a_ui_route():
     """A file is never sent through the chat. A download tool answers a link to the
     signed-in screen that serves the file, so that link must be a live UI route."""
