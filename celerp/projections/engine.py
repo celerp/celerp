@@ -3,13 +3,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy import delete, func, insert, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from celerp.accounting_roles import KeyedRefusal, catalog_refusal
@@ -19,6 +20,8 @@ from celerp.inventory_codes import (
     is_barcode_unique_violation,
     is_rfid_epc_unique_violation,
 )
+from celerp.db import among
+from celerp.json_text import dump_json
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection, strip_numbers
 
@@ -294,7 +297,7 @@ class ProjectionEngine:
             raise _not_found(entry.entity_type)
 
     @staticmethod
-    def _changes_missing_item(entry: LedgerEntry, projection: Projection | None) -> bool:
+    def _changes_missing_item(entry: LedgerEntry, projection: Projection | dict | None) -> bool:
         """A change, not a birth, to an item with no projection: writing it would make
         an item out of the change alone."""
         return projection is None and entry.entity_type == "item" and entry.event_type not in ITEM_BIRTHS
@@ -394,19 +397,50 @@ class ProjectionEngine:
         while entries := (await session.execute(
                 select(LedgerEntry).where(in_scope, LedgerEntry.id > after)
                 .order_by(LedgerEntry.id).limit(REPLAY_BATCH))).scalars().all():
-            for entry in entries:
-                projection = await ProjectionEngine._locked_projection(session, entry)
-                # A change to an item with no birth before it is skipped, as a live write refuses
-                # it live: replaying it would bring back a removed item as a ghost.
-                if not ProjectionEngine._changes_missing_item(entry, projection):
-                    await ProjectionEngine._write(session, entry, projection)
-                if (entry.company_id, entry.entity_id) in held:
-                    last[entry.company_id, entry.entity_id] = entry.id
+            for company in sorted({e.company_id for e in entries}, key=str):
+                await ProjectionEngine._replay_batch(session, company, [e for e in entries if e.company_id == company])
+            last.update({key: e.id for e in entries if (key := (e.company_id, e.entity_id)) in held})
             after = entries[-1].id
             done += len(entries)
             log.info("Rebuilding records: %d of %d ledger entries", done, total)
         if last:
             await ProjectionEngine._keep_booked(session, held, last)
+
+    @staticmethod
+    async def _replay_batch(session, company_id, entries: list) -> None:
+        """Replay ``entries``, ``company_id``'s in ledger order, onto the records they are of:
+        each record is read once and written once, whatever the number of its entries. Between
+        two entries a state passes through the text it is stored as, so the next entry is given
+        what it would read. Entries whose records the database refuses are replayed one after
+        another instead, so a conflict is met, and named, at the entry it is in."""
+        these = (Projection.company_id == company_id,
+                 among(Projection.entity_id, {e.entity_id for e in entries}))
+        records = {r.entity_id: dict(r._mapping)
+                   for r in await session.execute(select(*Projection.__table__.columns).where(*these))}
+        for entry in entries:
+            record = records.get(entry.entity_id)
+            # A change to an item with no birth before it is skipped, as a live write refuses
+            # it live: replaying it would bring back a removed item as a ghost.
+            if ProjectionEngine._changes_missing_item(entry, record):
+                continue
+            fields = ProjectionEngine._next_fields(record["state"] if record else {}, entry, 0)
+            if record is None:
+                record = records[entry.entity_id] = {
+                    "company_id": company_id, "entity_id": entry.entity_id, "entity_type": entry.entity_type,
+                    "created_at": entry.ts or fields["updated_at"], "is_available": None}
+            record.update(fields, state=json.loads(dump_json(fields["state"])))
+        if not records:
+            return
+        try:
+            async with session.begin_nested():
+                # Taken out first, so a code one record gave up and another took is never held twice.
+                await session.execute(delete(Projection).where(*these))
+                await session.execute(insert(Projection), list(records.values()))
+        except IntegrityError:
+            for entry in entries:
+                projection = await ProjectionEngine._locked_projection(session, entry)
+                if not ProjectionEngine._changes_missing_item(entry, projection):
+                    await ProjectionEngine._write(session, entry, projection)
 
     @staticmethod
     async def _keep_booked(session, held: dict, last: dict) -> None:
