@@ -77,6 +77,8 @@ test("tells the user it is still starting once, after 30 seconds", async () => {
 test("reads the rebuild progress the API logs", () => {
   expect(rebuildProgress("INFO:celerp.projections.engine:Rebuilding records: 40000 of 250000 ledger entries"))
     .toEqual({ done: 40000, total: 250000 });
+  expect(rebuildProgress("INFO:celerp.projections.engine:Rebuilding records: 100 of 14364 documents"))
+    .toEqual({ done: 100, total: 14364 });
   expect(rebuildProgress("INFO:celerp.modules.loader:Module 'x': API routes registered")).toBeNull();
 });
 

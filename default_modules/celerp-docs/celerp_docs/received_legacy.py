@@ -90,6 +90,7 @@ def depended_on(rows: Iterable[tuple], candidates: set[str]) -> set[str]:
 
 async def move_legacy_imports(session: AsyncSession) -> dict:
     """Move untouched earlier imports into Received. Caller owns the transaction."""
+    from celerp.db import among
     from celerp.migrations._data_reconcile import get_meta, set_meta
     from celerp.models.connector_config import OutboundQueue
     from celerp.models.ledger import LedgerEntry
@@ -109,21 +110,20 @@ async def move_legacy_imports(session: AsyncSession) -> dict:
     by_company: dict = {}
     for entry in imported:
         by_company.setdefault(entry.company_id, []).append(entry)
-    import_ids = {entry.id for entry in imported}
     kept: set[tuple] = set()
     for company_id, entries in by_company.items():
         candidates = {e.entity_id for e in entries}
         rows = await session.stream(
             select(LedgerEntry.entity_id, LedgerEntry.idempotency_key, LedgerEntry.data, LedgerEntry.metadata_)
-            .where(LedgerEntry.company_id == company_id, LedgerEntry.id.not_in(import_ids))
+            .where(LedgerEntry.company_id == company_id, LedgerEntry.event_type != "doc.shared_import")
         )
         async for part in rows.partitions(1000):
             kept.update((company_id, doc) for doc in depended_on(part, candidates))
         referenced = (await session.execute(
             select(DocShareToken.entity_id).where(
-                DocShareToken.company_id == company_id, DocShareToken.entity_id.in_(candidates),
+                DocShareToken.company_id == company_id, among(DocShareToken.entity_id, candidates),
             ).union(select(OutboundQueue.entity_id).where(
-                OutboundQueue.company_id == str(company_id), OutboundQueue.entity_id.in_(candidates),
+                OutboundQueue.company_id == str(company_id), among(OutboundQueue.entity_id, candidates),
             ))
         )).scalars().all()
         kept.update((company_id, doc) for doc in referenced)

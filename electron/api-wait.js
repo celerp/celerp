@@ -13,9 +13,9 @@
 
 "use strict";
 
-// The line celerp/projections/engine.py logs during a rebuild (the Python side is
-// authoritative for its wording).
-const PROGRESS = /Rebuilding records: (\d+) of (\d+) ledger entries/;
+// The line celerp/projections/engine.py logs during a rebuild and the long steps after it
+// (the Python side is authoritative for its wording).
+const PROGRESS = /Rebuilding records: (\d+) of (\d+) /;
 
 /**
  * The rebuild progress in one line of API output, or null when it has none. An empty

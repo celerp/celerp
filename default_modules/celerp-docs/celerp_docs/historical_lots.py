@@ -27,6 +27,7 @@ async def link_historical_lots(session: AsyncSession, company_id, lots: list[str
     """Link the company's migrated delivery lots (``lots``, or all of them) that have no
     product to the product their line's item records, and tell the company of those whose
     item records none. Idempotent. Caller commits. Returns {"linked": n, "unlinked": n}."""
+    from celerp.db import among
     from celerp.events.engine import emit_event
     from celerp.models.ledger import LedgerEntry
     from celerp.models.projections import Projection
@@ -36,7 +37,7 @@ async def link_historical_lots(session: AsyncSession, company_id, lots: list[str
     def migrated(event_type: str, ids=None):
         query = select(LedgerEntry).where(LedgerEntry.company_id == company_id, LedgerEntry.source == "migration",
                                           LedgerEntry.event_type == event_type)
-        return query if ids is None else query.where(LedgerEntry.entity_id.in_(ids))
+        return query if ids is None else query.where(among(LedgerEntry.entity_id, ids))
 
     # lot -> the invoice it was delivered on, then -> the line's item it was taken from
     sold_on = {e.entity_id: (e.data or {}).get("source_doc_id")
@@ -48,7 +49,7 @@ async def link_historical_lots(session: AsyncSession, company_id, lots: list[str
         return {"linked": 0, "unlinked": 0}
     rows = {r.entity_id: r.state or {} for r in (await session.execute(select(Projection).where(
         Projection.company_id == company_id,
-        Projection.entity_id.in_(list(made) + list(set(made.values())) + list(set(sold_on.values()))),
+        among(Projection.entity_id, {*made, *made.values(), *sold_on.values()}),
     ))).scalars()}
     linked, unlinked = 0, {}
     for lot, item in sorted(made.items()):

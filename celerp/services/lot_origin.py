@@ -71,7 +71,7 @@ from celerp.accounting_roles import (
 from celerp.db import among
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.projections.engine import Transition
+from celerp.projections.engine import Transition, reported
 from celerp.services.account_roles import (
     PostingRoleError,
     continue_role,
@@ -280,7 +280,7 @@ async def evidence_entries(session: AsyncSession, company_id, settings: dict,
         return entries
     paid = set((await session.execute(select(LedgerEntry.entity_id).where(
         LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
-        LedgerEntry.entity_id.in_(ids),
+        among(LedgerEntry.entity_id, ids),
         LedgerEntry.metadata_["trigger"].as_string().startswith(PAYMENT_TRIGGER)))).scalars())
     return [(je, e) for je, e in entries if je not in paid]
 
@@ -826,7 +826,7 @@ async def _place(session: AsyncSession, company_id) -> bool:
         raise _Locked
     ids = [r.entity_id for r in pending]
     pid = _placement_id(company_id, ids)
-    for item_id in ids:
+    for item_id in reported(ids, "items"):
         await _record(session, company_id, item_id, target, PLACED_BY, None, {"placement": pid})
     journal = []
     if moved:
@@ -1225,7 +1225,7 @@ async def _normalize(session: AsyncSession, company_id, user_id) -> bool:
             memo="Opening inventory moved into purchased inventory, where older releases booked its sales",
             entries=[_line(debit[0], debit[1], debit=amount), _line(credit[0], credit[1], credit=amount)],
             metadata_={"trigger": "inventory_origin.normalized"}, ts=day)
-    for row in sorted(pending, key=lambda r: r.entity_id):
+    for row in reported(sorted(pending, key=lambda r: r.entity_id), "items"):
         await _record(session, company_id, row.entity_id, p, "normalized", None)
     await _mark(session, company_id)
     if moved:
@@ -1287,7 +1287,7 @@ async def _open(session: AsyncSession, company_id, user_id) -> bool:
     if any(e.get("account") in inventory and stock_line(settings, e) for _, e in entries):
         await _normalize(session, company_id, user_id)
         return True
-    for row in sorted(pending, key=lambda r: r.entity_id):
+    for row in reported(sorted(pending, key=lambda r: r.entity_id), "items"):
         await _record(session, company_id, row.entity_id, codes[opening], "accounting turned on", None)
     await book_opening_inventory(session, company_id=company_id, user_id=user_id, in_production=Decimal("0"))
     await _mark(session, company_id)

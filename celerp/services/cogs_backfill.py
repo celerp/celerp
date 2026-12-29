@@ -36,6 +36,7 @@ from celerp.migrations._data_reconcile import get_meta, set_meta
 from celerp.models.company import Company
 from celerp.models.projections import Projection
 from celerp.notifications import service as notification_service
+from celerp.projections.engine import reported
 from celerp.services.company_lock import lock_company
 from celerp.services.money import money_display, money_total, to_decimal, to_float
 from celerp.services.account_roles import LotOriginError, line_has_role, line_roles
@@ -248,7 +249,7 @@ async def run_cogs_backfill(session) -> dict:
     })
 
     per_company: dict = {}
-    for doc in docs:
+    for doc in reported(docs, "documents"):
         state = doc.state or {}
         if state.get("doc_type") != "invoice":
             continue
