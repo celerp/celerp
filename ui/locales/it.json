@@ -4696,6 +4696,7 @@
   "documents.err_refund_currency": "Il rimborso è in {refund_currency} ma il documento è in {currency}. Inserisci il rimborso in {currency}.",
   "documents.err_payment_not_found": "Celerp non ha trovato quel pagamento in questo documento. Seleziona Riprova.",
   "documents.err_payment_already_void": "Questo pagamento è già annullato. Seleziona Riprova per vedere il risultato.",
+  "documents.err_payment_entry_unknown": "Celerp non riesce a stabilire quale registrazione contabile appartiene a questo pagamento, quindi il pagamento non è stato eliminato. Annullalo invece.",
   "documents.err_payment_not_active": "Questo pagamento è già annullato o rimborsato, quindi non può essere eliminato.",
   "documents.err_payment_partly_refunded": "Parte di questo pagamento è stata rimborsata, quindi non può essere eliminato. Annullalo invece.",
   "documents.err_only_credit_note_apply": "Solo una nota di credito può essere applicata a una fattura.",

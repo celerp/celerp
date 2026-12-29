@@ -4696,6 +4696,7 @@
   "documents.err_refund_currency": "Die Erstattung ist in {refund_currency}, das Dokument aber in {currency}. Geben Sie die Erstattung in {currency} ein.",
   "documents.err_payment_not_found": "Celerp konnte diese Zahlung in diesem Dokument nicht finden. Wählen Sie „Erneut versuchen“.",
   "documents.err_payment_already_void": "Diese Zahlung ist bereits storniert. Wählen Sie „Erneut versuchen“, um das Ergebnis zu sehen.",
+  "documents.err_payment_entry_unknown": "Celerp kann nicht erkennen, welche Journalbuchung zu dieser Zahlung gehört, daher wurde die Zahlung nicht gelöscht. Stornieren Sie sie stattdessen.",
   "documents.err_payment_not_active": "Diese Zahlung ist bereits storniert oder erstattet und kann nicht gelöscht werden.",
   "documents.err_payment_partly_refunded": "Ein Teil dieser Zahlung wurde erstattet, daher kann sie nicht gelöscht werden. Stornieren Sie sie stattdessen.",
   "documents.err_only_credit_note_apply": "Nur eine Gutschrift kann mit einer Rechnung verrechnet werden.",

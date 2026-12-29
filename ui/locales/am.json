@@ -4696,6 +4696,7 @@
   "documents.err_refund_currency": "ተመላሹ በ{refund_currency} ነው፣ ሰነዱ ግን በ{currency} ነው። ተመላሹን በ{currency} ያስገቡ።",
   "documents.err_payment_not_found": "Celerp ያንን ክፍያ በዚህ ሰነድ ላይ ማግኘት አልቻለም። እንደገና ሞክር ይምረጡ።",
   "documents.err_payment_already_void": "ይህ ክፍያ አስቀድሞ ተሰርዟል። ለማየት እንደገና ሞክር ይምረጡ።",
+  "documents.err_payment_entry_unknown": "Celerp የትኛው የመዝገብ ግቤት የዚህ ክፍያ እንደሆነ መለየት አልቻለም፣ ስለዚህ ክፍያው አልተሰረዘም። በምትኩ ክፍያውን ዋጋ አልባ ያድርጉት።",
   "documents.err_payment_not_active": "ይህ ክፍያ አስቀድሞ ተሰርዟል ወይም ተመልሷል፣ ስለዚህ ሊሰረዝ አይችልም።",
   "documents.err_payment_partly_refunded": "የዚህ ክፍያ ከፊሉ ተመልሷል፣ ስለዚህ ሊሰረዝ አይችልም። በምትኩ ይሰርዙት።",
   "documents.err_only_credit_note_apply": "በደረሰኝ ላይ ሊተገበር የሚችለው የክሬዲት ማስታወሻ ብቻ ነው።",

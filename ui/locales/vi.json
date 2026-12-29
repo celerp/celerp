@@ -4696,6 +4696,7 @@
   "documents.err_refund_currency": "Khoản hoàn bằng {refund_currency} nhưng chứng từ bằng {currency}. Hãy nhập khoản hoàn bằng {currency}.",
   "documents.err_payment_not_found": "Celerp không tìm thấy khoản thanh toán đó trên chứng từ này. Hãy chọn Thử lại.",
   "documents.err_payment_already_void": "Khoản thanh toán này đã bị hủy. Hãy chọn Thử lại để xem.",
+  "documents.err_payment_entry_unknown": "Celerp không xác định được bút toán nào thuộc về khoản thanh toán này nên khoản thanh toán chưa bị xóa. Thay vào đó, hãy hủy hiệu lực khoản thanh toán.",
   "documents.err_payment_not_active": "Khoản thanh toán này đã bị hủy hoặc đã hoàn tiền nên không thể xóa.",
   "documents.err_payment_partly_refunded": "Một phần khoản thanh toán này đã được hoàn nên không thể xóa. Hãy hủy nó thay vào đó.",
   "documents.err_only_credit_note_apply": "Chỉ phiếu ghi có mới có thể được cấn trừ vào hóa đơn.",

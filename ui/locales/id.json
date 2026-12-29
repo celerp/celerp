@@ -4696,6 +4696,7 @@
   "documents.err_refund_currency": "Pengembalian dana dalam {refund_currency} tetapi dokumen dalam {currency}. Masukkan pengembalian dalam {currency}.",
   "documents.err_payment_not_found": "Celerp tidak dapat menemukan pembayaran itu di dokumen ini. Pilih Coba lagi.",
   "documents.err_payment_already_void": "Pembayaran ini sudah dibatalkan. Pilih Coba lagi untuk melihatnya.",
+  "documents.err_payment_entry_unknown": "Celerp tidak dapat menentukan entri jurnal mana yang terkait dengan pembayaran ini, sehingga pembayaran tidak dihapus. Batalkan pembayaran ini sebagai gantinya.",
   "documents.err_payment_not_active": "Pembayaran ini sudah dibatalkan atau dikembalikan, jadi tidak bisa dihapus.",
   "documents.err_payment_partly_refunded": "Sebagian pembayaran ini sudah dikembalikan, jadi tidak bisa dihapus. Batalkan saja.",
   "documents.err_only_credit_note_apply": "Hanya nota kredit yang dapat diterapkan ke faktur.",

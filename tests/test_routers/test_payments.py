@@ -1252,3 +1252,159 @@ async def test_a_payment_moved_up_by_an_older_deletion_is_given_back_on_the_book
     given_back = [line for line in ledger["lines"] if line["date"] in ("2026-01-20", "2026-01-21")]
     assert sorted((line["date"], line["credit"]) for line in given_back) == [
         ("2026-01-20", "100.00"), ("2026-01-21", "100.00")]
+
+
+async def _entry_statuses(session, inv: str) -> dict[str, str]:
+    """The number each payment entry of *inv* was posted under -> its status."""
+    from celerp.models.projections import Projection
+    from sqlalchemy import select as _sel
+    rows = (await session.execute(_sel(Projection).where(
+        Projection.entity_id.startswith(f"je:auto:{inv}:pay:", autoescape=True))
+        .execution_options(populate_existing=True))).scalars().all()
+    return {row.entity_id.rsplit(":", 1)[1]: row.state["status"] for row in rows}
+
+
+async def _pay_on(client, token, inv: str, day: str, amount: float) -> None:
+    r = await client.post(f"/docs/{inv}/payment", headers=_h(token),
+                          json={"payment_date": day, "amount": amount, "bank_account": "1111"})
+    assert r.status_code == 200, r.text
+
+
+async def _jpy_books_usd_invoice(client) -> tuple[str, str]:
+    """An issued USD 202 invoice at 150.50 in JPY books: it raises 30,401 and each half of
+    it converts to 15,201, so the second half paid clears the 15,200 left."""
+    token = await _register(client)
+    r = await client.patch("/companies/me/books", headers=_h(token), json={"currency": "JPY"})
+    assert r.status_code == 200, r.text
+    r = await client.post("/docs", headers=_h(token), json={
+        "doc_type": "invoice", "currency": "USD", "conversion_rate": 150.5, "issue_date": "2026-01-02",
+        "line_items": [{"name": "Work", "quantity": 1, "unit_price": 202.0, "line_total": 202.0}],
+        "subtotal": 202.0, "tax": 0.0, "total": 202.0})
+    assert r.status_code == 200, r.text
+    inv = r.json()["id"]
+    r = await client.post(f"/docs/{inv}/finalize", headers=_h(token))
+    assert r.status_code == 200, r.text
+    return token, inv
+
+
+async def _bank_total(client, token) -> float:
+    lines = (await client.get("/accounting/ledger/1111", headers=_h(token))).json()["lines"]
+    return sum(float(line["debit"]) - float(line["credit"]) for line in lines)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("index,left", [(0, 15200), (1, 15201)])
+async def test_deleting_an_instalment_voids_the_entry_that_took_the_rounding(client, session, index, left):
+    """The last instalment of a foreign invoice posts what is left of the balance, not its own
+    converted amount. Deleting either instalment voids its own entry, and paying it again
+    closes the invoice on the books once more."""
+    token, inv = await _jpy_books_usd_invoice(client)
+    await _pay_on(client, token, inv, "2026-01-10", 101.0)
+    await _pay_on(client, token, inv, "2026-01-20", 101.0)
+    assert await _bank_total(client, token) == 30401
+
+    r = await client.delete(f"/docs/{inv}/payments/{index}", headers=_h(token))
+    assert r.status_code == 200, r.text
+    assert await _entry_statuses(session, inv) == {str(index): "void", str(1 - index): "posted"}
+    assert await _bank_total(client, token) == left
+
+    await _pay_on(client, token, inv, "2026-01-25", 101.0)
+    assert await _bank_total(client, token) == 30401
+    doc = (await client.get(f"/docs/{inv}", headers=_h(token))).json()
+    assert doc["amount_outstanding"] == 0
+
+
+@pytest.mark.asyncio
+async def test_deleting_one_of_two_equal_payments_of_a_day_voids_its_own_entry(client, session):
+    token = await _register(client)
+    inv = await _create_and_finalize_invoice(client, token, 200.0)
+    for _ in range(2):
+        await _pay_on(client, token, inv, "2026-01-10", 100.0)
+    r = await client.delete(f"/docs/{inv}/payments/1", headers=_h(token))
+    assert r.status_code == 200, r.text
+    assert await _entry_statuses(session, inv) == {"0": "posted", "1": "void"}
+
+
+@pytest.mark.asyncio
+async def test_deleting_a_payment_an_older_deletion_renumbered_voids_its_own_entry(client, session):
+    """A payment moved up a place still names the entry it was recorded under, not the one
+    now under its place nor an equal payment's of the same day."""
+    token = await _register(client)
+    inv = await _create_and_finalize_invoice(client, token, 500.0)
+    await _pay_on(client, token, inv, "2026-01-10", 100.0)
+    await _pay_on(client, token, inv, "2026-01-11", 100.0)
+    await _deleted_before_upgrade(session, inv, 0)
+    await _pay_on(client, token, inv, "2026-01-11", 100.0)
+    doc = (await client.get(f"/docs/{inv}", headers=_h(token))).json()
+    assert [p["index"] for p in doc["payments"]] == [0, 2]
+
+    r = await client.delete(f"/docs/{inv}/payments/0", headers=_h(token))
+    assert r.status_code == 200, r.text
+    assert await _entry_statuses(session, inv) == {"0": "posted", "1": "void", "2": "posted"}
+    r = await client.delete(f"/docs/{inv}/payments/2", headers=_h(token))
+    assert r.status_code == 200, r.text
+    assert await _entry_statuses(session, inv) == {"0": "posted", "1": "void", "2": "void"}
+
+
+async def _entries_numbered_as_the_oldest(session, inv: str, numbers: dict[int, int]) -> None:
+    """Give the payment entries of *inv* the numbers the oldest releases posted under: the
+    total paid so far in cents, not the payment's place."""
+    from celerp.models.projections import Projection
+    from sqlalchemy import update as _upd
+    for index, cents in numbers.items():
+        await session.execute(_upd(Projection).where(Projection.entity_id == f"je:auto:{inv}:pay:{index}")
+                              .values(entity_id=f"je:auto:{inv}:pay:{cents}"))
+    session.expire_all()
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_oldest_payment_finds_its_entry_by_day_and_amount(client, session):
+    token = await _register(client)
+    inv = await _create_and_finalize_invoice(client, token, 300.0)
+    await _pay_on(client, token, inv, "2026-01-10", 50.0)
+    await _pay_on(client, token, inv, "2026-01-11", 100.0)
+    await _entries_numbered_as_the_oldest(session, inv, {0: 5000, 1: 15000})
+    r = await client.delete(f"/docs/{inv}/payments/1", headers=_h(token))
+    assert r.status_code == 200, r.text
+    assert await _entry_statuses(session, inv) == {"5000": "posted", "15000": "void"}
+
+
+@pytest.mark.asyncio
+async def test_a_payment_with_two_possible_entries_is_kept_and_can_be_voided(client, session):
+    """Two of the oldest payments, of one day and amount, can't be told apart: deleting one
+    changes nothing and names the way out, and voiding it gives the money back."""
+    from ui.i18n import refusal_text, t
+    token = await _register(client)
+    inv = await _create_and_finalize_invoice(client, token, 300.0)
+    for _ in range(2):
+        await _pay_on(client, token, inv, "2026-01-11", 100.0)
+    await _entries_numbered_as_the_oldest(session, inv, {0: 10000, 1: 20000})
+    before = (await client.get(f"/docs/{inv}", headers=_h(token))).json()
+
+    r = await client.delete(f"/docs/{inv}/payments/0", headers=_h(token))
+    assert r.status_code == 409, r.text
+    assert refusal_text(r.json()["detail"]) == t("documents.err_payment_entry_unknown")
+    assert (await client.get(f"/docs/{inv}", headers=_h(token))).json()["payments"] == before["payments"]
+    assert await _entry_statuses(session, inv) == {"10000": "posted", "20000": "posted"}
+
+    assert await _bank_total(client, token) == 200
+    r = await client.post(f"/docs/{inv}/void-payment", headers=_h(token),
+                          json={"payment_index": 0, "refund_date": "2026-01-20"})
+    assert r.status_code == 200, r.text
+    assert await _bank_total(client, token) == 100
+
+
+@pytest.mark.asyncio
+async def test_a_payment_that_posted_no_entry_can_still_be_deleted(client, session):
+    """A payment with no entry of its own leaves the other payment's entry alone."""
+    from celerp.models.projections import Projection
+    from sqlalchemy import delete as _del
+    token = await _register(client)
+    inv = await _create_and_finalize_invoice(client, token, 200.0)
+    for _ in range(2):
+        await _pay_on(client, token, inv, "2026-01-10", 100.0)
+    await session.execute(_del(Projection).where(Projection.entity_id == f"je:auto:{inv}:pay:1"))
+    await session.flush()
+    r = await client.delete(f"/docs/{inv}/payments/1", headers=_h(token))
+    assert r.status_code == 200, r.text
+    assert await _entry_statuses(session, inv) == {"0": "posted"}

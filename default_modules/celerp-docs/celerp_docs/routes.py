@@ -5700,6 +5700,72 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     return {"event_id": entry.id}
 
 
+async def _recorded_payment_indexes(session: AsyncSession, company_id, row: Projection) -> list[int | None]:
+    """The index each of the document's payments, in list order, was recorded under, which is
+    the one its entry was posted under. It is the payment's index, except on a document whose
+    payments an older deletion renumbered (one without the tombstone flag): there it is read
+    back from the payment events, None for every payment when they do not add up to the list."""
+    from celerp.models.ledger import LedgerEntry
+
+    payments = row.state.get("payments") or []
+    events = (await session.execute(
+        _sa.select(LedgerEntry.event_type, LedgerEntry.data).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == row.entity_id,
+            LedgerEntry.event_type.in_(("doc.payment.received", "doc.payment.deleted")),
+        ).order_by(LedgerEntry.id))).all()
+    recorded: list[int | None] = []
+    renumbered = False
+    for event_type, data in events:
+        if event_type == "doc.payment.received":
+            recorded.append(data.get("index", len(recorded)))
+        elif not data.get("tombstone"):
+            renumbered = True
+            del recorded[data["payment_index"]:data["payment_index"] + 1]
+    if not renumbered:
+        return [p.get("index") for p in payments]
+    return recorded if len(recorded) == len(payments) else [None] * len(payments)
+
+
+async def _payment_entry(session: AsyncSession, company_id, row: Projection, payment: dict) -> Projection | None:
+    """The posted entry of the active *payment* on the document *row*, or None when it has
+    none. The index a payment was recorded under names its entry, whatever amount that entry
+    posted (the last instalment of a foreign document takes the rounding left, withheld tax
+    and a rate of its own split it). Entries of the oldest payments carry another number: one
+    of those is looked for among the entries no payment names, by its day and amount; 409
+    (``documents.err_payment_entry_unknown``), with nothing changed, when they do not single
+    one out, since removing the payment would leave its entry on the books or take another
+    payment's off."""
+    from celerp.services import auto_je
+
+    entries = {e.entity_id: e for e in (await session.execute(_sa.select(Projection).where(
+        Projection.company_id == company_id,
+        Projection.entity_id.startswith(f"{PREFIX}{row.entity_id}:pay:", autoescape=True)))).scalars()}
+    named = {p.get("index"): entries.pop(f"{PREFIX}{row.entity_id}:pay:{number}", None) for p, number in
+             zip(row.state.get("payments") or [], await _recorded_payment_indexes(session, company_id, row))}
+    own = named.get(payment.get("index"))
+    if own is not None:
+        return own if own.state.get("status") == "posted" else None
+    unnamed = [e for e in entries.values() if e.state.get("status") == "posted"]
+    if not unnamed:
+        return None
+
+    day = str(payment.get("payment_date") or "")[:10]
+    rate = to_decimal((payment.get("books") or {}).get("settlement_rate") or payment.get("conversion_rate")
+                      or row.state.get("conversion_rate") or 1)
+    base = await auto_je.company_currency(session, company_id)
+    amount = round_money(to_decimal(payment.get("amount")) * rate, base)
+
+    def looks_like_it(state: dict) -> bool:
+        return (not day or str(state.get("ts") or "")[:10] == day) and any(
+            abs(round_money(line.get(side), base) - amount) < Decimal("0.02")
+            for line in state.get("entries", []) for side in ("debit", "credit"))
+
+    found = [e for e in unnamed if looks_like_it(e.state)]
+    if len(found) != 1:
+        raise HTTPException(status_code=409, detail=t("documents.err_payment_entry_unknown"))
+    return found[0]
+
+
 async def remove_doc_payment(session: AsyncSession, company_id, entity_id: str, row: Projection, payment: dict, *,
                              actor_id, reason: str | None, key: str, digest: str | None, source: str):
     """Tombstone the active *payment* on the document *row* (locked by the caller) and void
@@ -5710,45 +5776,10 @@ async def remove_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     from celerp.services import auto_je
     payment_index = payment.get("index")
 
-    # Determine the JE for this payment. The exact-index id covers every
-    # payment recorded since indices became stable, but on docs compacted by
-    # pre-tombstone deletions the stored index was rewritten, so the resolved
-    # entry must also LOOK like this payment (same date, an entry line of the
-    # same magnitude); otherwise the void could hit a different payment's
-    # entry. If no unambiguous owner is found, nothing is voided - leaving a
-    # posted entry beats voiding the wrong one.
-    _p_date = str(payment.get("payment_date") or "")[:10]
-    _p_rate = to_decimal((payment.get("books") or {}).get("settlement_rate") or payment.get("conversion_rate")
-                         or row.state.get("conversion_rate") or 1)
-    _p_books = await auto_je.company_currency(session, company_id)
-    _p_base = round_money(to_decimal(payment.get("amount")) * _p_rate, _p_books)
-
-    def _owns(state: dict) -> bool:
-        if state.get("status") != "posted":
-            return False
-        if _p_date and str(state.get("ts") or "")[:10] != _p_date:
-            return False
-        magnitudes = [round_money(e.get("debit"), _p_books) for e in state.get("entries", [])] \
-            + [round_money(e.get("credit"), _p_books) for e in state.get("entries", [])]
-        return any(abs(m - _p_base) < Decimal("0.02") for m in magnitudes)
-
     # A payment an imported snapshot carried has no payment entry of its own: what
     # it settled is reversed against retained earnings below.
     imported_books = await imported_payment_books(session, company_id, entity_id, row, payment)
-    je_id = f"{PREFIX}{entity_id}:pay:{payment_index}"
-    je_row = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
-    if imported_books is not None:
-        je_row = None
-    elif je_row is None or not _owns(je_row.state):
-        _pay_rows = (await session.execute(
-            _sa.select(Projection).where(
-                Projection.company_id == company_id,
-                Projection.entity_id.startswith(f"{PREFIX}{entity_id}:pay:", autoescape=True),
-            )
-        )).scalars().all()
-        _owners = [c for c in _pay_rows if _owns(c.state)]
-        je_row = _owners[0] if len(_owners) == 1 else None
-        je_id = je_row.entity_id if je_row is not None else je_id
+    je_row = None if imported_books is not None else await _payment_entry(session, company_id, row, payment)
 
     # Emit doc.payment.deleted first - projection tombstones the row in place.
     # Every refusal the event carries lands before anything else is changed.
@@ -5768,10 +5799,10 @@ async def remove_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     # Void the original payment JE so it disappears from the bank ledger
     # and reports. The void carries the entry's own date, so an entry inside a
     # locked period refuses the whole deletion.
-    if je_row is not None and je_row.state.get("status") == "posted":
+    if je_row is not None:
         from celerp.services.je_keys import je_void_data as _je_void  # noqa: PLC0415
         await emit_event(
-            session, company_id=company_id, entity_id=je_id, entity_type=JOURNAL,
+            session, company_id=company_id, entity_id=je_row.entity_id, entity_type=JOURNAL,
             event_type="acc.journal_entry.voided",
             data=_je_void(f"Deleted: payment {payment_index} on {entity_id}. {reason or ''}".strip(),
                           je_row.state),
@@ -5779,7 +5810,7 @@ async def remove_doc_payment(session: AsyncSession, company_id, entity_id: str, 
             # Keyed on the resolved JE id: the old doc-scoped positional shape
             # could collide with a compaction-era deletion's key and silently
             # swallow this void.
-            idempotency_key=f"{je_id}:void:del:{payment_index}",
+            idempotency_key=f"{je_row.entity_id}:void:del:{payment_index}",
             metadata_={"trigger": "doc.payment.deleted", "doc_id": entity_id},
         )
     if imported_books is not None:

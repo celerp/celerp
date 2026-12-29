@@ -4696,6 +4696,7 @@
   "documents.err_refund_currency": "返金は {refund_currency} ですが、書類は {currency} です。返金を {currency} で入力してください。",
   "documents.err_payment_not_found": "Celerp でこの書類のその支払いが見つかりませんでした。「再試行」を選んでください。",
   "documents.err_payment_already_void": "この支払いはすでに無効になっています。「再試行」を選ぶと確認できます。",
+  "documents.err_payment_entry_unknown": "この支払いに対応する仕訳を特定できないため、支払いは削除されませんでした。代わりに支払いを無効にしてください。",
   "documents.err_payment_not_active": "この支払いはすでに無効または返金済みのため、削除できません。",
   "documents.err_payment_partly_refunded": "この支払いは一部が返金済みのため削除できません。代わりに無効にしてください。",
   "documents.err_only_credit_note_apply": "請求書に充当できるのはクレジットメモのみです。",

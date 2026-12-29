@@ -4696,6 +4696,7 @@
   "documents.err_refund_currency": "O reembolso está em {refund_currency}, mas o documento está em {currency}. Informe o reembolso em {currency}.",
   "documents.err_payment_not_found": "O Celerp não encontrou esse pagamento neste documento. Selecione Tentar novamente.",
   "documents.err_payment_already_void": "Este pagamento já está anulado. Selecione Tentar novamente para ver o resultado.",
+  "documents.err_payment_entry_unknown": "O Celerp não consegue determinar qual lançamento contábil pertence a este pagamento, por isso o pagamento não foi excluído. Em vez disso, anule-o.",
   "documents.err_payment_not_active": "Este pagamento já está anulado ou reembolsado, então não pode ser excluído.",
   "documents.err_payment_partly_refunded": "Parte deste pagamento foi reembolsada, então ele não pode ser excluído. Anule-o em vez disso.",
   "documents.err_only_credit_note_apply": "Somente uma nota de crédito pode ser aplicada a uma fatura.",
