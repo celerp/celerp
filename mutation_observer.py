@@ -112,6 +112,7 @@ _DDL = ("Create", "Alter", "Drop", "Rename", "Comment", "Grant", "Index", "View"
 _ROW_LOCK = {1: "row share key", 2: "row share", 3: "row update key", 4: "row update"}
 # Tables that hold no company's data, each with the infrastructure that writes it.
 INFRASTRUCTURE: dict[str, str] = {
+    "instance_meta": "the install's own markers, and what the running program loaded, kept across a System Recovery: modules/outcome.py",
     "system_runtime_state": "the install's runtime state (drain flag, star prompt): services/runtime_state.py",
     "users": "user accounts: services/provisioning.py, routers/companies.py create_user, services/session_tracker.py",
     "user_auth_state": "a user's session nonce, under its own row lock: services/session_tracker.py",

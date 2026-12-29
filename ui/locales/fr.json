@@ -1707,7 +1707,6 @@
   "ai.new_conversation": "Nouvelle conversation",
   "ai.toggle_sidebar": "Afficher/masquer la barre latérale",
   "ai.top_up_credits": "Recharger des crédits",
-  "bak.restore_type_confirm": "Cette opération remplacera votre base de données actuelle. Tapez RESTORE pour confirmer.",
   "error.back_to_dashboard": "Retour au tableau de bord",
   "error.go_to_settings": "Aller dans les paramètres",
   "error.installation_owner_only": "Seul le propriétaire de l'installation peut effectuer cette action.",

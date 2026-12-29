@@ -1220,6 +1220,66 @@ async def test_failed_recovery_puts_installation_back(rec, tmp_path, monkeypatch
     assert not (rec.data / "restore-notice.json").exists()
 
 
+# ── What the running program has loaded ──────────────────────────────────────
+
+async def _put_outcome(record: dict) -> None:
+    from celerp.db import get_session_ctx
+    from celerp.migrations._data_reconcile import set_meta
+    async with get_session_ctx() as session:
+        await (await session.connection()).run_sync(set_meta, "module_outcome", json.dumps(record))
+        await session.commit()
+
+
+@pytest.mark.parametrize("modules", [["celerp-inventory"], ["celerp-labels"]], ids=["same_set", "other_set"])
+@pytest.mark.parametrize("opened", [False, True], ids=["no_page_opened", "page_opened"])
+@pytest.mark.parametrize("failing", [None, "pg_restore", "schema", "root_swap"])
+async def test_recovery_keeps_what_the_running_program_reported(
+        rec, tmp_path, monkeypatch, real_engine, modules, opened, failing):
+    """The interface reported before the restore, and the backup holds the report of another
+    start: module pages answer after the restore, whether it succeeds or is put back."""
+    from celerp.modules import loader, outcome
+    from celerp.services import backup_import
+    monkeypatch.setattr(loader, "_loaded", [])
+    ours = {"boot": outcome.BOOT_TOKEN, "running": [], "failed": {"acme-broken": "it broke"}, "ui_reported": True}
+    await _put_outcome(ours)
+    monkeypatch.setattr(outcome, "_kept", None)
+    monkeypatch.setattr(outcome, "_awaiting_ui", True)
+    if opened:
+        assert await outcome.confirm_ui_report(None, real_engine) is True
+    restore = backup_import._run_restore_script
+
+    async def _restore(script, url):
+        await restore(script, url)
+        await _put_outcome({"boot": "another start", "running": ["celerp-labels"], "failed": {}, "ui_reported": True})
+
+    monkeypatch.setattr(backup_import, "_run_restore_script", _restore)
+    if failing:
+        _inject(monkeypatch, failing)
+
+    result = await backup_import.run_recovery(_archive(tmp_path / "src.celerp-backup", modules=modules))
+
+    assert result.ok is (failing is None), result.error
+    assert bool(result.restart_scheduled) is (failing is None and modules != ["celerp-inventory"])
+    async with real_engine.connect() as conn:
+        assert await conn.run_sync(outcome.read) == ours
+    assert await outcome.confirm_ui_report(None, real_engine) is True
+
+
+async def test_recovery_at_start_leaves_the_report_to_the_start(rec, tmp_path, monkeypatch, real_engine):
+    """A recovery finished before this start has reported anything invents no report."""
+    from celerp.modules import outcome
+    from celerp.services import backup_import
+    monkeypatch.setattr(outcome, "_kept", None)
+    earlier = {"boot": "another start", "running": [], "failed": {}, "ui_reported": True}
+    await _put_outcome(earlier)
+
+    result = await backup_import.run_recovery(_archive(tmp_path / "src.celerp-backup"))
+
+    assert result.ok is True, result.error
+    async with real_engine.connect() as conn:
+        assert await conn.run_sync(outcome.read) == earlier
+
+
 RELAY = "https://relay.test"
 
 

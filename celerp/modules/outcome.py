@@ -24,6 +24,10 @@ reported. Until that report is in, the API process serves no module route; on th
 first module request after it, the API stops each module the record no longer
 lists as running - its routes, slots and the rest, as for a failure at its own
 startup - records the result again, and only then serves.
+
+A System Recovery replaces the table with the backup's, which holds the record of
+the start the backup was made in. The record of the running program is carried
+across it (:func:`kept_through_replacement`).
 """
 from __future__ import annotations
 
@@ -33,6 +37,7 @@ import logging
 import time
 import urllib.request
 import uuid
+from contextlib import asynccontextmanager
 
 from celerp.json_text import SYNC_TEXT
 
@@ -52,6 +57,8 @@ NOT_REPORTED = ("Not running: this module didn't start and gave no reason. Resta
 # API process has recorded its modules, cleared once the report is applied.
 _awaiting_ui = False
 _confirm_lock: asyncio.Lock | None = None
+# API side: this process's record as last read before a database replacement.
+_kept: dict | None = None
 
 
 def _record(*, ui_reported: bool) -> dict:
@@ -166,6 +173,32 @@ async def confirm_ui_report(app, engine) -> bool:
                 if await conn.run_sync(apply_reported_stops, app):
                     _awaiting_ui = False
     return not _awaiting_ui
+
+
+@asynccontextmanager
+async def kept_through_replacement():
+    """API side, around replacing the database: the record of this process, with
+    the UI process's report when it is in, stands in the new database too. When the
+    replacement fails and the database is replaced again to put it back, the record
+    read the first time is still the one written. Before this process has recorded
+    its modules there is nothing to keep, and its start records them afterwards."""
+    from celerp.db import get_session_ctx
+    from celerp.migrations._data_reconcile import set_meta
+
+    global _kept
+    try:
+        async with get_session_ctx() as session:
+            record = await (await session.connection()).run_sync(read)
+        if record and record.get("boot") == BOOT_TOKEN:
+            _kept = record
+    except Exception:
+        # A database that cannot be read is no reason to keep it from being replaced.
+        log.exception("Reading the module outcome record before the replacement failed")
+    yield
+    if _kept:
+        async with get_session_ctx() as session:
+            await (await session.connection()).run_sync(set_meta, _KEY, json.dumps(_kept))
+            await session.commit()
 
 
 def _health_token(api_url: str) -> str | None:

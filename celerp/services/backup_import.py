@@ -1057,6 +1057,7 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     from celerp.config import settings
     from celerp.db import get_session_ctx
     from celerp.models.company import Company
+    from celerp.modules.outcome import kept_through_replacement
     from celerp.modules.registry import load_set
     from celerp.compliance import scheduler
     from celerp.services import payments, session_tracker
@@ -1064,9 +1065,10 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     from celerp.services.company_backup import written_from_copy
     from celerp.services.company_lock import lock_company, locked_company
 
-    await _dispose_engine()
-    await _run_restore_script(prepared.script, settings.database_url)
-    await _reconcile_schema()
+    async with kept_through_replacement():
+        await _dispose_engine()
+        await _run_restore_script(prepared.script, settings.database_url)
+        await _reconcile_schema()
     async with get_session_ctx() as session:
         await _clear_restored_connector_state(session)
         if prepared.meta.cloud_attachments_url:

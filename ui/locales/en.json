@@ -305,7 +305,6 @@
   "auth.not_authenticated": "Not authenticated",
   "auth.open_your_terminal_and_run": "Open your terminal and run:",
   "auth.youll_be_prompted_to_enter_a_new_password": "You'll be prompted to enter a new password.",
-  "bak.restore_type_confirm": "This will replace your current database. Type RESTORE to confirm.",
   "btn._add": "+ Add",
   "btn._add_billing": "+ Add billing",
   "btn._add_field": "+ Add field",
