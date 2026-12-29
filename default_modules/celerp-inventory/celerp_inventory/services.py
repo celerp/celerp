@@ -1419,6 +1419,10 @@ async def external_stock_read_at(session: AsyncSession, row: Projection, platfor
     return stated[0][1] if stated else None
 
 
+# What a link records of the moment its item's count started from, one of the two (_count_moment).
+_COUNT_MOMENT_KEYS = ("own_count_at", "stock_read_at")
+
+
 async def _count_moment(
     session: AsyncSession, row: Projection, platform: str, product_id: str, variation_id: str | None
 ) -> dict:
@@ -1768,7 +1772,7 @@ async def upsert_external_product(
                     "entity_id": entity_id, "remote": remote, "restore": restore or None, "applied": applied or None})
         if not selected_by_identity and any(counted.values()):
             # One moment per link: the one the link being replaced held goes.
-            previous_link = {k: v for k, v in previous_link.items() if k not in ("own_count_at", "stock_read_at")}
+            previous_link = {k: v for k, v in previous_link.items() if k not in _COUNT_MOMENT_KEYS}
         links[platform] = {
             **previous_link,
             **incoming_link,
@@ -1904,7 +1908,7 @@ async def set_external_link(
         normalized[variant] = str(normalized[variant])
     identity = external_identity_key(platform, normalized)
     if current and external_identity_key(platform, current) == identity:
-        moment = {key: current[key] for key in ("own_count_at", "stock_read_at") if current.get(key)}
+        moment = {key: current[key] for key in _COUNT_MOMENT_KEYS if current.get(key)}
     else:
         moment = await _count_moment(session, row, platform, *identity)
     normalized = {**moment, **normalized}

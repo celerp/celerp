@@ -123,6 +123,33 @@ def _same_contact(a: dict, b: dict) -> bool:
     return _plain(a.get("contact_name")) == _plain(b.get("contact_name"))
 
 
+async def _made_as(token: str, agreement: dict) -> dict | None:
+    """The subscription as its first event made it, before anyone changed it; None when its history
+    cannot tell."""
+    try:
+        page = await api.list_ledger(token, {"entity_id": agreement["id"], "after": 0, "limit": 1})
+    except APIError as e:
+        api.raise_if_signed_out(e)
+        return None
+    return page["items"][0]["data"] if page["items"] else None
+
+
+def _is_row(agreement: dict, record: dict, written: str) -> bool:
+    """Whether ``agreement`` is the subscription of a row naming its contact as ``written``: by its
+    contact now, or by the one it was made with, which a person may have changed since. One whose
+    history was read and cannot tell counts as the row's, so no customer is billed twice."""
+    if _same_contact(agreement, record):
+        return True
+    if "made_as" not in agreement:
+        return False
+    made = agreement["made_as"]
+    return made is None or _same_contact(made, record) or _plain(made.get("contact_name")) == _plain(written)
+
+
+def _named_alike(subscription: dict) -> tuple[str, str]:
+    return str(subscription.get("name") or "").lower(), str(subscription.get("start_date") or "")
+
+
 def _repeated(record: dict) -> str:
     return t("subscriptions_import.repeated", name=record["name"], start_date=record["start_date"])
 
@@ -169,7 +196,7 @@ def _subscription_records(rows: list[dict], contacts: list[dict], agreements: li
     notes: list[str] = []
     taken: dict[tuple[str, str], list[dict]] = {}
     for a in agreements:
-        taken.setdefault((str(a.get("name") or "").lower(), str(a.get("start_date") or "")), []).append(a)
+        taken.setdefault(_named_alike(a), []).append(a)
     imported = set(taken)
     told_apart: list[tuple[str, str]] = []
     for r in rows:
@@ -208,8 +235,8 @@ def _subscription_records(rows: list[dict], contacts: list[dict], agreements: li
             "line_items": [],
             "idempotency_key": f"csv:sub:{name}:{start_date}".lower(),
         }
-        alike = taken.setdefault((name.lower(), start_date), [])
-        if any(a.get("doc_type") == doc_type and _same_contact(a, record) for a in alike):
+        alike = taken.setdefault(_named_alike(record), [])
+        if any(a.get("doc_type") == doc_type and _is_row(a, record, written) for a in alike):
             repeated.append(_repeated(record))
             continue
         alike.append(record)
@@ -223,7 +250,7 @@ def _subscription_records(rows: list[dict], contacts: list[dict], agreements: li
         key = record["idempotency_key"]
         first[key] = min(first.get(key, own), own)
     for record, own in zip(records, told_apart):
-        if own != first[record["idempotency_key"]] or (record["name"].lower(), record["start_date"]) in imported:
+        if own != first[record["idempotency_key"]] or _named_alike(record) in imported:
             record["idempotency_key"] += ":" + ":".join(own)
     return records, refused, repeated, notes
 
@@ -232,9 +259,16 @@ async def _read_rows(token: str, rows: list[dict], form):
     """The records, what is left out, what is repeated, the notes and the two readings of one file."""
     directions = _answers(rows, form, "doc_type", _DIRECTIONS, assumed="subscription_invoice")
     frequencies = _answers(rows, form, "frequency", _FREQUENCY_WORDS)
-    return (*_subscription_records(rows, await _contacts(token, rows), await _agreements(token),
-                                   directions[0], frequencies[0]),
-            directions, frequencies)
+    contacts, agreements = await _contacts(token, rows), await _agreements(token)
+    read = _subscription_records(rows, contacts, agreements, directions[0], frequencies[0])
+    # A row about to come in beside a subscription of its name and start date may be that very one,
+    # its contact changed since: only what the subscription was made with tells.
+    new = {(_named_alike(record), record["doc_type"]) for record in read[0]}
+    if alike := [a for a in agreements if (_named_alike(a), a.get("doc_type")) in new]:
+        for a in alike:
+            a["made_as"] = await _made_as(token, a)
+        read = _subscription_records(rows, contacts, agreements, directions[0], frequencies[0])
+    return (*read, directions, frequencies)
 
 
 async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:

@@ -31,6 +31,8 @@ HEAD = "name,doc_type,frequency,start_date,contact_id\n"
 @pytest.fixture
 def books(client, auth, monkeypatch, tmp_path):
     monkeypatch.setattr("celerp.config.settings.data_dir", tmp_path)
+    # The result is read here, so a slow machine waits for it instead of getting the progress page.
+    monkeypatch.setattr("ui.routes.import_progress.SHOW_AFTER", 60)
 
     async def create(token, payload):
         r = await client.post("/docs", headers=auth["headers"], json=payload)
@@ -49,8 +51,21 @@ def books(client, auth, monkeypatch, tmp_path):
         assert r.status_code == 200, r.text
         return r.json()
 
+    async def ledger(token, params=None):
+        r = await client.get("/ledger", headers=auth["headers"], params={**(params or {}), "history": "true"})
+        assert r.status_code == 200, r.text
+        return r.json()
+
     class Books:
         list_contacts = staticmethod(contacts)
+        list_ledger = staticmethod(ledger)
+
+        async def choose(self, sub, contact_id, name):
+            """The person chooses another contact on a subscription in Celerp."""
+            r = await client.patch(f"/docs/{sub['id']}", headers=auth["headers"], json={"fields_changed": {
+                "contact_id": {"old": sub.get("contact_id"), "new": contact_id},
+                "contact_name": {"old": sub.get("contact_name"), "new": name}}})
+            assert r.status_code == 200, r.text
 
         async def contact(self, **data):
             r = await client.post("/crm/contacts", headers=auth["headers"], json=data)
@@ -60,7 +75,7 @@ def books(client, auth, monkeypatch, tmp_path):
         async def step(self, step, text, **form):
             ref = import_stage.write_stage(_COMPANY_A, text)
             with _patched_api(_COMPANY_A, create_doc=create, list_contacts=self.list_contacts,
-                              list_subscriptions=agreements):
+                              list_subscriptions=agreements, list_ledger=self.list_ledger):
                 r = await _post(f"/subscriptions/import/{step}", data={"csv_ref": ref, **form})
             assert r.status_code == 200, r.text
             return r.text
@@ -181,6 +196,58 @@ async def test_the_same_plan_for_another_customer_comes_in_from_a_second_file(bo
     page = await books.step("confirm", HEAD + "".join(row.format(n) for n in ("Cy", "Bob", "Ann")))
     assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (0, 3)
     assert [s["contact_name"] for s in await books.subs()] == ["Ann", "Bob", "Cy"]
+
+
+@pytest.mark.parametrize("written,known_before,known_after", [
+    ("Acme", False, False), ("Acme", True, True), ("Acme", False, True), ("billing@acme.test", False, True),
+])
+async def test_a_file_imported_again_after_its_contact_was_changed_adds_nothing(
+        books, written, known_before, known_after):
+    """The subscription a row made is that row, whatever its contact is now."""
+    other = await books.contact(name="Acme Holdings Ltd")
+    if known_before:
+        await books.contact(name="Acme", email="billing@acme.test")
+    row = "Support plan,sales,monthly,2026-01-01,{}\n"
+    text = HEAD + row.format(written)
+    assert _count(await books.step("confirm", text), "msg.created") == 1
+    if known_after and not known_before:
+        await books.contact(name="Acme", email="billing@acme.test")
+    await books.choose((await books.subs())[0], other, "Acme Holdings Ltd")
+    named = escape(t("subscriptions_import.repeated", name="Support plan", start_date="2026-01-01"), quote=False)
+    assert named in await books.step("revalidate", text)
+    page = await books.step("confirm", text)
+    assert named in page and (_count(page, "msg.created"), _count(page, "msg.skipped")) == (0, 1)
+    assert [s["contact_name"] for s in await books.subs()] == ["Acme Holdings Ltd"]
+    # Another customer written in the file is still another subscription.
+    page = await books.step("confirm", text + row.format("Zed"))
+    assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (1, 1)
+    assert [s["contact_name"] for s in await books.subs()] == ["Acme Holdings Ltd", "Zed"]
+
+
+async def test_two_customers_whose_contacts_were_both_changed_stay_two(books):
+    ids = {name: await books.contact(name=name) for name in ("Ann", "Bob", "Cy", "Dee")}
+    row = "Support plan,sales,monthly,2026-01-01,{}\n"
+    text = HEAD + row.format("Ann") + row.format("Bob")
+    assert _count(await books.step("confirm", text), "msg.created") == 2
+    for sub, name in zip(await books.subs(), ("Cy", "Dee")):
+        await books.choose(sub, ids[name], name)
+    assert _count(await books.step("confirm", text), "msg.skipped") == 2
+    assert [s["contact_name"] for s in await books.subs()] == ["Cy", "Dee"]
+
+
+async def test_a_row_that_cannot_be_told_from_a_changed_one_is_named_and_not_billed_twice(books):
+    """When the history cannot be read, a changed contact and another customer look alike."""
+    async def unread(token, params=None):
+        raise api.APIError(500, "unavailable")
+    for name in ("Ann", "Bob"):
+        await books.contact(name=name)
+    row = "Support plan,sales,monthly,2026-01-01,{}\n"
+    await books.step("confirm", HEAD + row.format("Ann"))
+    books.list_ledger = unread
+    page = await books.step("confirm", HEAD + row.format("Bob"))
+    named = escape(t("subscriptions_import.repeated", name="Support plan", start_date="2026-01-01"), quote=False)
+    assert named in page and _count(page, "msg.skipped") == 1
+    assert [s["contact_name"] for s in await books.subs()] == ["Ann"]
 
 
 async def test_a_repeated_subscription_is_named_with_what_brings_it_in(books):
