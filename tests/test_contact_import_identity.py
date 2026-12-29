@@ -284,7 +284,8 @@ async def test_a_store_customer_breaking_the_contact_rules_is_refused_before_any
 
     monkeypatch.setattr(engine, "connector_upsert", never)
     with pytest.raises(ValueError):
-        await services.upsert_contact_from_shopify(str(uuid.uuid4()), {"id": 7, "first_name": "Ann", "email": "nope"})
+        await services.upsert_contact_from_shopify(
+            str(uuid.uuid4()), {"id": 7, "first_name": "Ann", "email": "nope"}, store="test-store.myshopify.com")
 
 
 async def test_a_shop_customer_merged_into_another_contact_updates_the_contact_kept(real_client, real_engine):
@@ -300,13 +301,13 @@ async def test_a_shop_customer_merged_into_another_contact_updates_the_contact_k
         company_id = str((await session.execute(select(Projection.company_id).where(
             Projection.entity_id == me["id"]))).scalar_one())
     customer = {"id": 41, "first_name": "Ann", "email": "ann-41@t.test"}
-    assert await upsert_contact_from_shopify(company_id, customer) == "created"
+    assert await upsert_contact_from_shopify(company_id, customer, store="test-store.myshopify.com") == "created"
     assert (await _batch(client, h, _row({"name": "Kept Ann"})))["created"] == 1
     ids = {c["name"]: c["id"] for c in await _contacts(None, client, h)}
     r = await client.post("/crm/contacts/merge", headers=h,
                           json={"target_contact_id": ids["Kept Ann"], "source_contact_ids": [ids["Ann"]]})
     assert r.status_code == 200, r.text
 
-    assert await upsert_contact_from_shopify(company_id, {**customer, "phone": "+66812345678"}) == "updated"
+    assert await upsert_contact_from_shopify(company_id, {**customer, "phone": "+66812345678"}, store="test-store.myshopify.com") == "updated"
     contact = (await client.get(f"/crm/contacts/{ids['Kept Ann']}", headers=h)).json()
     assert contact["phone"] == "+66812345678", contact

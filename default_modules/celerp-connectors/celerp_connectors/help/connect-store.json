@@ -6,7 +6,7 @@
   "routes": ["/settings/cloud", "/settings/connectors/{platform}", "/settings/connectors/{platform}/first-sync"],
   "permission": "manage_integrations",
   "order": 1,
-  "checked": "da2d452e9bf8d1be1320ca8e4bc64e1ec1a84c02c61899afc3192630d6e814a2",
+  "checked": "c77e3fdf4e218b4ef0eb2934859420bce8638026b0f65ec5167a71f8647415ae",
   "steps": [
     {
       "text": "Open {access} from Settings. Celerp Connect adds {website} to bring in orders, products and customers from Shopify and WooCommerce on a schedule.",

@@ -1382,6 +1382,29 @@ async def resolve_external_product(
     return None
 
 
+async def external_stock_read_at(session: AsyncSession, row: Projection, platform: str) -> datetime | None:
+    """When the store's stock figure that ``row``'s link to its ``platform`` product started from
+    was read. A link made before that moment was recorded on it (``stock_read_at``) takes the
+    time of the first ledger event that states the link: the store's figure was read then."""
+    from celerp.connectors.product_links import external_link_for_state
+
+    link = external_link_for_state(row.state or {}, platform)
+    if link.get("stock_read_at"):
+        return datetime.fromisoformat(link["stock_read_at"])
+    product_id, variation_id = external_identity_key(platform, link)
+    events = await session.execute(
+        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.ts)
+        .where(LedgerEntry.company_id == row.company_id, LedgerEntry.entity_id == row.entity_id,
+               LedgerEntry.event_type.in_(("item.created", "item.updated")))
+        .order_by(LedgerEntry.id))
+    for event_type, data, ts in events:
+        stated = data if event_type == "item.created" else {
+            key: change.get("new") for key, change in (data.get("fields_changed") or {}).items()}
+        if _same_external_identity(platform, external_link_for_state(stated, platform), product_id, variation_id):
+            return ts
+    return None
+
+
 def _connector_event_idem(prefix: str, payload: dict) -> str:
     content = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
     return f"{prefix}:{hashlib.sha1(content.encode()).hexdigest()[:16]}"
@@ -1424,6 +1447,7 @@ async def upsert_external_product(
     sale_price: float | None = None,
     quantity: float | None = None,
     seed_quantity: bool = False,
+    read_at: str | None = None,
     link_fields: dict | None = None,
     inventory_type: str | None = None,
     sell_by: str | None = None,
@@ -1444,10 +1468,12 @@ async def upsert_external_product(
     books a created item's opening stock (a first sync's import batch).
     ``expected_entity`` is the item a reviewed preview showed the product resolving to
     (None: created); when the product now resolves otherwise nothing is written
-    ("unreviewed")."""
+    ("unreviewed"). ``read_at`` is when the store's figures this call carries were read: a
+    link this call makes records it (``stock_read_at``), the moment from which the store's
+    orders draw the item's stock, since the store's figure counts every order placed before."""
     from celerp.connectors.product_links import external_link_for_state, link_takes_store_changes, variant_key
     from celerp.db import SessionLocal as AsyncSessionLocal
-    from celerp.services.field_fingerprints import LINK_KEY, fingerprint
+    from celerp.services.field_fingerprints import HELD_KEY, LINK_KEY, fingerprint
 
     price_keys_in({"sale_price": sale_price})  # the one gate every item writer passes
     cid = uuid.UUID(str(company_id))
@@ -1511,6 +1537,8 @@ async def upsert_external_product(
         }
         if variation_id:
             incoming_link[variant_key(platform)] = variation_id
+        if read_at is not None and not selected_by_identity:
+            incoming_link["stock_read_at"] = read_at
         remote_fields: dict = {"sku": sku, "name": name}
         if description is not None:
             remote_fields["description"] = description
@@ -1674,6 +1702,11 @@ async def upsert_external_product(
                     conflict.append(("sell_by", state.get("sell_by"), sell_by))
                 store_unit = {}
             desired.update(store_unit)
+        # A field held in a conflict is not sent while it waits on a person (goes_out).
+        if conflict:
+            links[platform][HELD_KEY] = sorted({key for key, _, _ in conflict})
+        else:
+            links[platform].pop(HELD_KEY, None)
         if conflict and record is not None:
             record.conflicts.append({"entity_id": entity_id, "fields": {
                 key: {"celerp": mine, "remote": remote} for key, mine, remote in conflict}})

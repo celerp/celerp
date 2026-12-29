@@ -21,6 +21,7 @@ import json
 
 from celerp.accounting_roles import catalog_refusal, refusal_detail
 from celerp.connectors.http import RateLimitedClient, raise_for_store_status
+from celerp.connectors.product_links import INVENTORY
 from celerp.services.outbound_url import validate_public_base_url
 from celerp.connectors.execution import stored_line
 from celerp.connectors.images import _CERT_TAGS, pull_store_files, retry_unpulled_files
@@ -926,9 +927,9 @@ class WooCommerceConnector(ConnectorBase):
         Images go in a request of their own after the fields, by the store's own id
         when it holds them and by a short-lived public link otherwise, so an image the
         store refuses never holds back the fields; it waits on a person with the
-        store's reason."""
-        from celerp.connectors.images import product_image_files, store_images
-        from celerp.services.field_fingerprints import LINK_KEY, changed_since, fingerprint
+        store's reason (_push_images keeps the store's own images)."""
+        from celerp.connectors.images import product_image_files
+        from celerp.services.field_fingerprints import LINK_KEY, changed_since, fingerprint, goes_out
 
         result = SyncResult(entity=SyncEntity.PRODUCTS, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
@@ -959,12 +960,13 @@ class WooCommerceConnector(ConnectorBase):
                     "sale_price": item.get("sale_price"),
                     "name": None if variation_id else (item.get("name") or None),
                 }
-                send = {k: v for k, v in fields.items() if v is not None and changed_since(link, k, v)}
+                send = {k: v for k, v in fields.items() if v is not None and goes_out(link, k, v)}
                 if "sku" in send and agreed.get("sku") is None and _made_up_sku(item):
                     del send["sku"]
-                image_ids = [f["id"] for f in product_image_files(item.get("files") or [])]
-                # An item with no images of its own never clears the store's.
-                images_changed = bool(image_ids) and changed_since(link, "images", image_ids)
+                item_files = item.get("files") or []
+                image_ids = [f["id"] for f in product_image_files(item_files)]
+                # An item with no images, and none Celerp sent, leaves the store's as they are.
+                images_changed = bool(image_ids or link.get("media_ids")) and changed_since(link, "images", image_ids)
                 if not send and not images_changed:
                     result.skipped += 1
                     continue
@@ -982,28 +984,11 @@ class WooCommerceConnector(ConnectorBase):
                         continue
                     agreed.update({k: fingerprint(v) for k, v in send.items()})
                 if images_changed:
-                    images, unsent = await store_images(ctx, self.name, self.display_name,
-                                                        item.get("files") or [], link)
-                    if unsent:
-                        attention.append({"id": key, "label": label, "kind": "image", "reason": unsent})
-                    else:
-                        try:
-                            resp = await client.put(url, auth=auth, json=(
-                                {"image": images[0] if images else {}} if variation_id
-                                else {"images": images}))
-                            _raise_for_status(resp)
-                        except Exception as exc:
-                            attention.append({"id": key, "label": label, "kind": "image",
-                                              "reason": t("connectors.attention_image_refused",
-                                                          service=self.display_name, detail=exc)})
-                        else:
-                            body = resp.json()
-                            returned = [body["image"]] if variation_id and body.get("image") else body.get("images") or []
-                            updates["media_ids"] = {
-                                **(link.get("media_ids") or {}),
-                                **{fid: str(img["id"]) for fid, img in zip(image_ids, returned) if img.get("id")},
-                            }
-                            agreed["images"] = fingerprint(image_ids)
+                    images = await self._push_images(ctx, client, url, auth, item, item_files, link, key,
+                                                     label, attention)
+                    if images is not None:
+                        updates.update(images)
+                        agreed["images"] = fingerprint(image_ids)
                 if not send and not updates:
                     continue
                 try:
@@ -1016,6 +1001,83 @@ class WooCommerceConnector(ConnectorBase):
         result.errors = errors or None
         result.attention = attention
         return result
+
+    @needs_modules(INVENTORY)
+    async def _push_images(self, ctx: ConnectorContext, client: RateLimitedClient, url: str, auth, item: dict,
+                           item_files: list, link: dict, key: str, label, attention: list[dict]) -> dict | None:
+        """Bring the store's images for the item in line with the item's, keeping every image
+        of the store's own, and return the link updates that record it; None when the store
+        has not taken them yet (asked again next run).
+
+        WooCommerce takes a product's ``images`` as its whole gallery, so the gallery is read
+        first and sent back whole: the item's images first (the hero leads), then the store's
+        other images in their order, less an image Celerp sent that a person removed from the
+        item. A new image goes by a short-lived link under its Celerp name
+        (images.store_image_name), so the store's reply, in any order, or the gallery read on
+        the next run when the reply was lost, names the image the store made from it. A
+        variation holds one image of its own, the item's hero. A refusal waits on a person
+        with the store's reason; a reply lost to the network or the store's gateway is not
+        a refusal and the next run settles it."""
+        from celerp.connectors.images import product_image_files, store_image_name, store_images
+
+        files = product_image_files(item_files)
+        local = {f["id"] for f in files}
+        variation = bool(item.get("woocommerce_variation_id"))
+        try:
+            resp = await client.get(url, auth=auth)
+            if resp.status_code >= 500:
+                log.warning("woocommerce.images read failed company=%s product=%s status=%s",
+                            ctx.company_id, key, resp.status_code)
+                return None
+            _raise_for_status(resp)
+            body = resp.json()
+            current = [body["image"]] if variation and body.get("image") else (
+                [] if variation else body.get("images") or [])
+            found = {img.get("name"): str(img["id"]) for img in current if img.get("id")}
+            media_ids = {fid: mid for fid, mid in (link.get("media_ids") or {}).items() if fid in local}
+            removed = {str(mid) for fid, mid in (link.get("media_ids") or {}).items() if fid not in local}
+            media_ids.update({f["id"]: found[store_image_name(f["id"])] for f in files
+                              if f["id"] not in media_ids and store_image_name(f["id"]) in found})
+            images, unsent = await store_images(ctx, self.name, self.display_name, item_files,
+                                                {**link, "media_ids": media_ids})
+            if unsent:
+                attention.append({"id": key, "label": label, "kind": "image", "reason": unsent})
+                return None
+            named = [image if "id" in image else {**image, "name": store_image_name(f["id"])}
+                     for f, image in zip(files, images)]
+            if variation:
+                mine = named[:1]
+                if not mine and current and {str(i["id"]) for i in current} <= removed:
+                    mine = [{}]  # cleared only when its image is the one Celerp sent
+                send = {"image": mine[0]} if mine else {}
+                unchanged = not mine or [str(i.get("id")) for i in mine if i] == [str(i["id"]) for i in current]
+            else:
+                kept = {str(image["id"]) for image in named if "id" in image}
+                gallery = named + [{"id": img["id"]} for img in current
+                                   if str(img["id"]) not in kept and str(img["id"]) not in removed]
+                send = {"images": gallery}
+                unchanged = [str(i.get("id")) for i in gallery] == [str(i["id"]) for i in current]
+            if not unchanged:
+                resp = await client.put(url, auth=auth, json=send)
+                if resp.status_code >= 500:
+                    log.warning("woocommerce.images reply lost company=%s product=%s status=%s",
+                                ctx.company_id, key, resp.status_code)
+                    return None
+                _raise_for_status(resp)
+                body = resp.json()
+                current = [body["image"]] if variation and body.get("image") else body.get("images") or []
+                found = {img.get("name"): str(img["id"]) for img in current if img.get("id")}
+                media_ids.update({f["id"]: found[store_image_name(f["id"])] for f, image in zip(files, named)
+                                  if "id" not in image and store_image_name(f["id"]) in found})
+        except httpx.TransportError:
+            log.warning("woocommerce.images reply lost company=%s product=%s", ctx.company_id, key, exc_info=True)
+            return None
+        except Exception as exc:
+            attention.append({"id": key, "label": label, "kind": "image",
+                              "reason": t("connectors.attention_image_refused", service=self.display_name,
+                                          detail=exc)})
+            return None
+        return {"media_ids": media_ids} if media_ids != (link.get("media_ids") or {}) else {}
 
     async def _sync_inventory_items_out(
         self, ctx: ConnectorContext, items: list[dict], *, max_retries: int = 3

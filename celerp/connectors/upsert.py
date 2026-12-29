@@ -8,6 +8,8 @@ light and to respect default-module load order.
 """
 from __future__ import annotations
 
+from celerp.modules.boundary import needs_modules
+
 
 async def import_store_product(
     ctx, connector, *, key: str, label: str, result, pending: dict, first_sync=None,
@@ -130,6 +132,11 @@ async def upsert_item(company_id: str, item, first_sync=None) -> str:
 async def upsert_order_from_shopify(company_id: str, order: dict, first_sync=None) -> str:
     from celerp_docs import doc_service as docs_svc
     return await docs_svc.upsert_order_from_shopify(company_id, order, operation=_operation(first_sync))
+
+
+async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
+    from celerp_docs import doc_service as docs_svc
+    return await docs_svc.draw_shopify_order_stock(company_id, order_id)
 
 
 async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, first_sync=None) -> str:
@@ -261,9 +268,26 @@ async def hold_missing_woocommerce_order(company_id: str, order_id: str) -> dict
     return await docs_svc.hold_missing_woocommerce_order(company_id, order_id)
 
 
-async def upsert_contact_from_shopify(company_id: str, customer: dict) -> str:
+async def upsert_contact_from_shopify(company_id: str, customer: dict, *, store: str) -> str:
     from celerp_contacts import services as contacts_svc
-    return await contacts_svc.upsert_contact_from_shopify(company_id, customer)
+    return await contacts_svc.upsert_contact_from_shopify(company_id, customer, store=store)
+
+
+# A Shopify privacy request reaches the contacts only while Contacts runs; refused before,
+# so the delivery is not acknowledged and comes again.
+_on_contacts = needs_modules("celerp-contacts", company=lambda company_id, customer_id: company_id)
+
+
+@_on_contacts
+async def shopify_customer_contacts(company_id: str, customer_id) -> dict:
+    from celerp_contacts import services as contacts_svc
+    return await contacts_svc.shopify_customer_contacts(company_id, customer_id)
+
+
+@_on_contacts
+async def redact_shopify_customer(company_id: str, customer_id) -> None:
+    from celerp_contacts import services as contacts_svc
+    await contacts_svc.redact_shopify_customer(company_id, customer_id)
 
 
 async def upsert_contact_from_quickbooks(company_id: str, customer: dict) -> str:
@@ -310,6 +334,17 @@ async def record_link_push(ctx, platform: str, item: dict, link: dict, updates: 
             expected_identity=external_identity_key(platform, link),
         )
         await session.commit()
+
+
+async def first_sync_reviewed_stock(company_id: str, platform: str) -> dict:
+    """The store stock figure per item the person reviewed on the connection's first sync,
+    with where it was read (ConnectorFirstSync.reviewed_stock); empty when none was reviewed."""
+    from celerp.db import SessionLocal as AsyncSessionLocal
+    from celerp.models.connector_first_sync import ConnectorFirstSync
+
+    async with AsyncSessionLocal() as session:
+        row = await session.get(ConnectorFirstSync, (str(company_id), platform))
+        return dict(row.reviewed_stock or {}) if row is not None else {}
 
 
 async def list_unsynced_invoices(company_id: str, platform: str) -> list:

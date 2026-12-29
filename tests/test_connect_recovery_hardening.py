@@ -177,7 +177,7 @@ async def test_share_lookup_failure_cannot_abort_authoritative_downgrade(monkeyp
     with (
         patch("celerp.config.record_cloud_activation", return_value=True),
         patch("celerp.gateway.client.get_client", return_value=live),
-        patch("celerp.gateway.has_active_share",
+        patch("celerp.gateway.needs_connection",
               new=AsyncMock(side_effect=RuntimeError("db unavailable"))),
         patch("celerp.gateway.state.get_subscription_state",
               return_value=("cloud", "active")),

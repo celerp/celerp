@@ -40,9 +40,17 @@ def _safe_connector_name(value: str) -> str:
     return name
 
 
+def _not_asked(connector_name: str, exc: Exception) -> ConnectorRemoteCleanupError:
+    """Why the relay was not asked: this installation cannot sign in to it
+    (relay_auth_headers), or it did not answer."""
+    if isinstance(exc, RuntimeError):
+        return ConnectorRemoteCleanupError(t("error.relay_signed_out"))
+    return _unconfirmed(connector_name)
+
+
 async def connection_revision(connector_name: str) -> str | None:
     """The relay's current revision of the connection, or None when there is none."""
-    from celerp.gateway.state import relay_http_url, relay_session_headers
+    from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     try:
         async with httpx.AsyncClient(
@@ -50,10 +58,10 @@ async def connection_revision(connector_name: str) -> str | None:
         ) as client:
             response = await client.get(
                 f"{relay_http_url()}/tokens/{connector_name}/revision",
-                headers=relay_session_headers(),
+                headers=await relay_auth_headers(client),
             )
     except Exception as exc:
-        raise _unconfirmed(connector_name) from exc
+        raise _not_asked(connector_name, exc) from exc
     if response.status_code == 404:
         return None
     if response.status_code != 200:
@@ -69,7 +77,7 @@ async def connection_revision(connector_name: str) -> str | None:
 
 
 async def _woocommerce_credential() -> tuple[str, str | None] | None:
-    from celerp.gateway.state import relay_http_url, relay_session_headers
+    from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     try:
         async with httpx.AsyncClient(
@@ -77,7 +85,7 @@ async def _woocommerce_credential() -> tuple[str, str | None] | None:
         ) as client:
             response = await client.get(
                 f"{relay_http_url()}/tokens/woocommerce/access-token",
-                headers=relay_session_headers(),
+                headers=await relay_auth_headers(client),
             )
     except Exception:
         log.warning(
@@ -151,12 +159,14 @@ async def revoke_connector_remote_state(
     webhooks are removed first, while the credential still exists; `force`
     continues when that removal cannot be confirmed. Given the *revision* an
     earlier attempt read, a retry disconnects exactly that connection: done when
-    it is gone, refused when it has changed."""
-    from celerp.gateway.state import relay_http_url, relay_session_headers
+    it is gone, refused when it has changed. With no Shopify store linked, the relay
+    is still asked: that ends the link code this installation was given, and unlinks
+    a store that used it just now."""
+    from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     connector_name = _safe_connector_name(connector_name)
     current = await connection_revision(connector_name)
-    if current is None:
+    if current is None and (connector_name != "shopify" or revision is not None):
         return
     if revision is not None and current != revision:
         raise _changed()
@@ -169,20 +179,17 @@ async def revoke_connector_remote_state(
         if await connection_revision(connector_name) != revision:
             raise _changed()
 
-    headers = {
-        **relay_session_headers(),
-        "X-Celerp-Connector-Revision": revision,
-    }
     try:
         async with httpx.AsyncClient(
             timeout=10.0, follow_redirects=False
         ) as client:
             response = await client.delete(
                 f"{relay_http_url()}/tokens/{connector_name}",
-                headers=headers,
+                headers={**await relay_auth_headers(client),
+                         **({"X-Celerp-Connector-Revision": revision} if revision else {})},
             )
     except Exception as exc:
-        raise _unconfirmed(connector_name) from exc
+        raise _not_asked(connector_name, exc) from exc
 
     if response.status_code == 409:
         raise _changed()

@@ -342,13 +342,14 @@ def _relay_answers(monkeypatch, mock, response) -> None:
 
 
 @pytest.mark.parametrize("answer, retryable", [
-    (503, True), (500, True), (429, True), ("network", True), ("not json", True),
-    (404, False), (401, False), (400, False),
+    (503, True), (500, True), (429, True), ("network", True), ("not json", True), (401, True),
+    (404, False), (400, False),
 ])
 async def test_the_relay_context_fetch_tells_an_unreachable_relay_from_a_missing_connection(
         monkeypatch, answer, retryable):
-    """An unreachable or failing relay raises RelayUnavailable (the work is retried); an
-    answer that the connection is gone or needs authorizing again is None (final)."""
+    """An unreachable or failing relay, or one that refuses the install's relay session
+    (RelaySignedOut), raises RelayUnavailable (the work is retried); an answer that the
+    connection is gone or needs authorizing again is None (final)."""
     import httpx
     import respx
 

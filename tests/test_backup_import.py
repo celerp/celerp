@@ -94,7 +94,7 @@ async def test_current_connector_state_is_revoked_before_restore(
     )
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     connectors = await _isolate_database_side_effects["_current_connectors"]()
-    backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", connectors)
+    backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", connectors, [])
     await _isolate_database_side_effects["_reconcile_connectors"]()
 
     revoke.assert_awaited_once_with(
@@ -818,7 +818,7 @@ def test_recovery_marker_is_written_where_a_directory_cannot_be_opened(monkeypat
         return real_open(path, flags, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", _open_like_windows)
-    backup_import._mark_recovery_started(tmp_path / "target.celerp-backup", [])
+    backup_import._mark_recovery_started(tmp_path / "target.celerp-backup", [], [])
     assert backup_import.recovery_incomplete() is True
     backup_import._mark_recovery_finished()
     assert backup_import.recovery_incomplete() is False
@@ -848,7 +848,7 @@ def test_recovery_marker_fails_when_its_directory_cannot_be_synced(monkeypatch, 
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     _fail_directory_fsync(monkeypatch)
     with pytest.raises(OSError):
-        backup_import._mark_recovery_started(tmp_path / "target.celerp-backup", [])
+        backup_import._mark_recovery_started(tmp_path / "target.celerp-backup", [], [])
 
 
 @pytest.mark.skipif(os.name != "posix", reason="directories are synced only on POSIX")

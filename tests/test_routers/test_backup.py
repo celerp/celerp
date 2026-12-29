@@ -241,6 +241,32 @@ async def test_list_relay_error(auth_client, monkeypatch):
     assert r.status_code == 502
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sign_in, listing, answered, says_outage", [
+    (401, 200, 401, False), (403, 200, 401, False), (429, 200, 502, True), (503, 200, 502, True),
+    (200, 401, 401, False), (200, 402, 402, False), (200, 403, 403, False),
+    (200, 429, 502, True), (200, 503, 502, True)])
+async def test_list_tells_a_refusal_from_an_outage(
+        auth_client, monkeypatch, sign_in, listing, answered, says_outage):
+    """A person who is signed out or has no plan is never told the online service is down."""
+    import httpx as _httpx
+    import respx
+
+    monkeypatch.setattr(settings, "gateway_http_url", "https://relay.test.com")
+    monkeypatch.setattr(settings, "backup_encryption_key", base64.b64encode(b"k" * 32).decode())
+    monkeypatch.setattr(settings, "cloud_disconnected", False)
+    monkeypatch.setattr("celerp.services.cloud_entitlement.stored_api_key", AsyncMock(return_value="api-key"))
+    with respx.mock(assert_all_called=False) as relay:
+        relay.post("https://relay.test.com/auth/token").mock(
+            return_value=_httpx.Response(sign_in, json={"access_token": "relay-jwt"}))
+        relay.get("https://relay.test.com/repo/snapshots").mock(
+            return_value=_httpx.Response(listing, json={"items": []}))
+        r = await auth_client.get("/backup/list")
+
+    assert r.status_code == answered
+    assert ("isn't answering" in r.text) is says_outage
+
+
 # ── POST /backup/restore ──────────────────────────────────────────────────────
 
 @pytest.mark.asyncio

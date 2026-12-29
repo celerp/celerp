@@ -4738,13 +4738,10 @@ async def get_connectors_catalog(token: str) -> tuple[list[dict], str, bool]:
     return data.get("connectors", []), data.get("error", ""), bool(data.get("needs_plan"))
 
 
-async def get_connector_authorize_url(token: str, platform: str, shop: str = "") -> dict:
+async def get_connector_authorize_url(token: str, platform: str) -> dict:
     """POST /settings/connectors/{platform}/authorize-url - claims the connector, returns {authorize_url} or {error}."""
-    params = {}
-    if shop:
-        params["shop"] = shop
     async with _api_client(token) as c:
-        return _raise(await c.post(f"/settings/connectors/{platform}/authorize-url", params=params)).json()
+        return _raise(await c.post(f"/settings/connectors/{platform}/authorize-url")).json()
 
 
 async def store_connector_credentials(
@@ -4802,6 +4799,44 @@ async def delete_connector_credentials(token: str, platform: str, *, force: bool
     params = {"force": "true"} if force else None
     async with _api_client(token) as c:
         return _raise(await c.delete(f"/connectors/{platform}/credentials", params=params)).json()
+
+
+async def shopify_link(token: str) -> dict:
+    """GET /connectors/shopify/link - the linked Shopify store and its scopes."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/connectors/shopify/link")).json()
+
+
+async def shopify_link_code(token: str, shop: str) -> dict:
+    """POST /connectors/shopify/link/codes - a link code and the store's connect screen."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/connectors/shopify/link/codes",
+                                   json={"shop": shop})).json()
+
+
+async def shopify_link_redeem(token: str, code: str) -> dict:
+    """POST /connectors/shopify/link/redeem - link the store whose Shopify app showed the code."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/connectors/shopify/link/redeem",
+                                   json={"code": code})).json()
+
+
+async def shopify_link_follow(token: str) -> dict:
+    """POST /connectors/shopify/link/follow - start over with another store linked in Shopify."""
+    async with _api_client(token) as c:
+        return _raise(await c.post("/connectors/shopify/link/follow")).json()
+
+
+async def shopify_privacy_export(token: str, params: list[tuple[str, str]]) -> bytes:
+    """GET /crm/contacts/shopify-privacy-export - what the company holds for a Shopify customer, as CSV."""
+    async with _api_client(token) as c:
+        return _raise(await c.get("/crm/contacts/shopify-privacy-export", params=params)).content
+
+
+async def shopify_unlink(token: str) -> dict:
+    """DELETE /connectors/shopify/link - unlink the store."""
+    async with _api_client(token) as c:
+        return _raise(await c.delete("/connectors/shopify/link")).json()
 
 
 async def reset_unassigned_connector(token: str, platform: str, *, force: bool = False) -> dict:

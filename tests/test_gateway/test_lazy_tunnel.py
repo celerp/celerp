@@ -57,7 +57,7 @@ async def test_gateway_idles_out_when_no_active_share(free_settings, monkeypatch
     async def _no_active_share() -> bool:
         return False
 
-    monkeypatch.setattr(gateway, "has_active_share", _no_active_share)
+    monkeypatch.setattr(gateway, "needs_connection", _no_active_share)
     # Fire the reaper's timeout almost immediately instead of waiting 15 minutes.
     monkeypatch.setattr(client_mod, "_REAP_INTERVAL", 0.02)
 
@@ -87,7 +87,7 @@ async def test_gateway_stays_up_across_reshare_within_grace(free_settings, monke
     async def _active_share() -> bool:
         return share_live
 
-    monkeypatch.setattr(gateway, "has_active_share", _active_share)
+    monkeypatch.setattr(gateway, "needs_connection", _active_share)
     monkeypatch.setattr(client_mod, "_REAP_INTERVAL", 0.02)
 
     client = _make_client()

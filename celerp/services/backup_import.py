@@ -635,6 +635,15 @@ def _write_restore_notice(warnings: list[str], safety_archive: str | None,
         log.warning("Could not write restore notice: %s", exc)
 
 
+async def _current_erasures() -> list[str]:
+    """The Shopify customers erased on this installation, as the recovery marker carries them
+    into the replacement."""
+    from celerp.connectors.shopify_compliance import erased_customers
+    from celerp.db import get_session_ctx
+    async with get_session_ctx() as session:
+        return await erased_customers(session)
+
+
 async def _current_connectors() -> list[dict]:
     """Every connector of the installation, as the recovery marker records it to revoke."""
     import sqlalchemy as sa
@@ -761,15 +770,18 @@ def recovery_incomplete() -> bool:
     return _marker_path().exists()
 
 
-def _mark_recovery_started(target: Path, connectors: list[dict]) -> None:
+def _mark_recovery_started(target: Path, connectors: list[dict], erased: list[str]) -> None:
     """Durably record that the installation is being replaced, what *target* archive
-    brings it back to a whole state if the replacement does not finish, and the
-    *connectors* whose remote state must be revoked before it is replaced. The marker
+    brings it back to a whole state if the replacement does not finish, the
+    *connectors* whose remote state must be revoked before it is replaced, and the
+    *erased* Shopify customers, erased again in the replacement. The marker
     records this copy's version: an older copy never finishes a newer copy's recovery.
     The outcome of an earlier recovery, success or failure, is dropped: what the owner
     reads after signing in is this recovery's."""
+    from celerp.connectors.shopify_compliance import ERASED_CUSTOMERS
     from celerp.migrations.compatibility import running_version
-    _write_marker({"target": str(target), "connectors": connectors, "celerp_version": running_version()})
+    _write_marker({"target": str(target), "connectors": connectors, ERASED_CUSTOMERS: erased,
+                   "celerp_version": running_version()})
     _failure_path().unlink(missing_ok=True)
     _restore_notice_path().unlink(missing_ok=True)
 
@@ -884,6 +896,7 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
     from celerp.modules.registry import load_set
     from celerp.compliance import scheduler
     from celerp.services import payments, session_tracker
+    from celerp.connectors.shopify_compliance import ERASED_CUSTOMERS, record_erased
     from celerp.services.company_backup import written_from_copy
     from celerp.services.company_lock import lock_company, locked_company
 
@@ -906,6 +919,9 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
         # may later numbers of its governed series (each waits for a person to confirm it) and
         # filings or amendments of any return period that has ended (confirmed against the
         # authority's records at the next filing or amendment of the period, or recorded).
+        # A Shopify customer erased after the backup was made is erased in it again, once the
+        # recovery locks are released; registered first, the runtime state's lock order.
+        await record_erased(session, json.loads(_marker_path().read_text()).get(ERASED_CUSTOMERS, []))
         ids = (await session.scalars(sa.select(Company.id))).all()
         await lock_company(session, *ids)
         for company_id in ids:
@@ -990,7 +1006,7 @@ async def commit_recovery(prepared: PreparedRecovery, safety_archive: Path | Non
         # Marked before the first remote revoke: a revoke cannot be undone, so from here a
         # failure is a started recovery, finished or put back like any other.
         _mark_recovery_started(safety_archive or await asyncio.to_thread(_keep_for_retry, prepared),
-                               await _current_connectors())
+                               await _current_connectors(), await _current_erasures())
         try:
             await _reconcile_connectors()
             modules, restart_scheduled = await _replace_installation(prepared)
@@ -1046,14 +1062,22 @@ async def _recovery_locks():
 async def _recovery_locks_on_a_replaceable_database(prepared: PreparedRecovery):
     """The recovery locks, then ValueError, before anything is changed, for a database the
     restore would not replace exactly (``backup.check_restore_target``) or a staged dump it
-    can no longer restore (``backup.check_backup_dump``)."""
+    can no longer restore (``backup.check_backup_dump``). Once the locks are released, the
+    Shopify customers erased before or since the backup are erased again (reapply_erasures;
+    while the locks are held every change is paused); what is left is finished at the next
+    start."""
     import asyncio
     from celerp.config import settings
+    from celerp.connectors.shopify_compliance import reapply_erasures
     from celerp.services.backup import check_backup_dump, check_restore_target
     async with _recovery_locks():
         await asyncio.to_thread(check_restore_target, settings.database_url)
         await asyncio.to_thread(check_backup_dump, prepared.root / _STAGED_DUMP, settings.database_url)
         yield
+    try:
+        await reapply_erasures()
+    except Exception:
+        log.warning("Erasing Shopify customers after System Recovery failed", exc_info=True)
 
 
 def _restore_tools_missing():

@@ -169,7 +169,7 @@ async def _try_sync_existing_entitlement() -> None:
 async def _verify_runtime_dependencies() -> None:
     """Validate later startup seams without starting external/background work."""
     from celerp.gateway.bootstrap import associate_partner_deployment
-    from celerp.gateway import ensure_running, has_active_share
+    from celerp.gateway import ensure_running, needs_connection
     from celerp.services import backup_scheduler
     from celerp.ai import jobs
     from celerp.ai.usage import reconcile_usage_loop
@@ -206,7 +206,7 @@ async def _verify_runtime_dependencies() -> None:
         update_loop,
     )
     if settings.gateway_token and not settings.celerp_public_url:
-        await has_active_share()
+        await needs_connection()
     # This is local DB maintenance only; it is covered by the pre-update dump.
     await adopt_legacy_connector_configs()
 
@@ -588,6 +588,13 @@ async def _serve(_app: FastAPI, held):
         await reconcile_landings()
     except Exception:
         logging.getLogger(__name__).exception("Cleaning up after unfinished company restores failed (non-fatal)")
+    # A Shopify customer's erasure left unfinished (Contacts was off, or the process stopped)
+    # is finished. Non-fatal: the next start retries.
+    try:
+        from celerp.connectors.shopify_compliance import reapply_erasures
+        await reapply_erasures()
+    except Exception:
+        logging.getLogger(__name__).exception("Finishing Shopify customer erasures failed (non-fatal)")
 
     # In the background, and again every few minutes: a System Recovery restore Celerp
     # Connect has not confirmed is reported, and a company reset that stopped after Cloud
@@ -604,11 +611,11 @@ async def _serve(_app: FastAPI, held):
 
     # Bring up the relay tunnel per the lazy free-tier lifecycle (3.1). A token-holder
     # is past first activation and never re-enters it. Paid instances (public_url set)
-    # keep the tunnel always-on; a free instance opens it at boot only when it already
-    # has a live share to serve, and otherwise stays down until a share is created.
+    # keep the tunnel always-on; a free instance opens it at boot only when it needs it
+    # (needs_connection), and otherwise stays down until a share is created.
     if settings.gateway_token:
-        from celerp.gateway import ensure_running, has_active_share
-        if settings.celerp_public_url or await has_active_share():
+        from celerp.gateway import ensure_running, needs_connection
+        if settings.celerp_public_url or await needs_connection():
             ensure_running()
         # Authenticated activation is the canonical durable reconciliation path.
         # It is bounded, idempotent for established credentials, and runs in the

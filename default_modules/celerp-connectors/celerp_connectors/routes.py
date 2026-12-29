@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.accounting_roles import Refused, refusal, refusal_detail
 from celerp.connectors.base import SyncEntity, ACCOUNT
 from celerp.connectors.ownership import PRODUCT_CHANNEL_MODULES, PRODUCT_CHANNEL_PLATFORMS
+from celerp.connectors.shopify import SETTINGS_PAGE
 from celerp.db import get_session
 from celerp.modules.boundary import company_settings, needs_modules_for, require_on
 from celerp.services.auth import (
@@ -37,8 +38,13 @@ log = logging.getLogger(__name__)
 
 
 async def _require_session(request: Request) -> None:
-    """Refuse connector routes while this installation has no active Connect session."""
+    """Refuse connector routes while this installation has no active Connect session. A
+    Shopify connection is billed through Shopify, not Connect: its routes pass, and the
+    relay, asked with this installation's own sign-in, decides whether it syncs."""
+    from celerp.connectors.shopify import ShopifyConnector
     from celerp.session_gate import require_session_token
+    if request.path_params.get("connector_name") == ShopifyConnector.name:
+        return
     await require_session_token(request)
 
 
@@ -111,17 +117,23 @@ class SyncResponse(BaseModel):
 
 
 async def _relay_answer(call):
-    """What a relay read answers, its refusals as the answer a person sees."""
-    from celerp.connectors.relay_token import ConnectorUpgradeRequired, ConnectRequired, RelayUnavailable
+    """What a relay read answers, its refusals as the answer a person sees; with no usable
+    relay session nothing is connected for this install."""
+    from celerp.connectors.relay_token import (
+        ConnectorUpgradeRequired, ConnectRequired, RelaySignedOut, RelayUnavailable, StoreSyncRefused)
 
     try:
         return await call
+    except RelaySignedOut:
+        return None
     except RelayUnavailable as exc:
         raise HTTPException(status_code=502, detail=t("error.relay_unreachable")) from exc
     except ConnectorUpgradeRequired as exc:
         raise HTTPException(status_code=426, detail=exc.detail) from exc
     except ConnectRequired as exc:
         raise HTTPException(status_code=402, detail=exc.detail) from exc
+    except StoreSyncRefused as exc:
+        raise HTTPException(status_code=403, detail=exc.detail) from exc
 
 
 async def _connector_context(company_id: str, connector_name: str, **kwargs):
@@ -815,6 +827,208 @@ async def _revoke_remote(
     return None
 
 
+# The Shopify store link lives on Celerp Connect (one store to one installation); these
+# routes pass its answers through. They sign in through relay_auth_headers, which falls
+# back to the installation's own credential, so a store on a Shopify-billed plan links (and
+# unlinks) a free Celerp. The
+# company that starts a link (asks for a code or pastes one) owns the Shopify connection
+# here before any code is spent; no other company reads, starts or ends the link.
+_SHOPIFY_CHECK = {"x-celerp-agent-check": SETTINGS_PAGE}
+
+
+class _LinkAnswerLost(HTTPException):
+    """Celerp Connect may have done what a link call asked: its answer never came, or could
+    not be read."""
+
+
+async def _shopify_link_call(method: str, path: str, **kwargs) -> dict:
+    """One call of the Shopify store link on Celerp Connect: its answer, or its refusal
+    (bad or used code, store linked elsewhere) as it came."""
+    from celerp.accounting_roles import refused
+    from celerp.gateway.state import RelayCredentialError, relay_auth_headers, relay_http_url, relay_timeout
+
+    try:
+        async with httpx.AsyncClient(timeout=relay_timeout(15.0), follow_redirects=False) as client:
+            r = await client.request(method, f"{relay_http_url()}{path}",
+                                     headers=await relay_auth_headers(client), **kwargs)
+        body = r.json()
+    except httpx.ConnectError as exc:
+        raise HTTPException(status_code=502, detail=t("error.relay_unreachable")) from exc
+    except httpx.HTTPError as exc:
+        raise _LinkAnswerLost(status_code=502, detail=t("error.relay_unreachable")) from exc
+    except RelayCredentialError as exc:
+        raise refused(401, "error.relay_signed_out") from exc
+    except ValueError:
+        raise _LinkAnswerLost(status_code=502, detail=t("error.relay_bad_reply")) from None
+    except RuntimeError as exc:  # no credential: this installation never signed in
+        raise refused(401, "error.connect_account_first") from exc
+    if r.is_success and isinstance(body, dict):
+        return body
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if r.status_code == 422 and isinstance(detail, list) and any("shop" in e.get("loc", ()) for e in detail):
+        # The one address Celerp Connect takes is the store's myshopify.com one.
+        raise refused(422, "connectors.shopify_address_needed")
+    fields = detail if isinstance(detail, dict) else {"message": detail}
+    words = fields.get("message")
+    if r.status_code in (400, 409, 422, 429) and isinstance(words, str) and words:
+        # A workspace linked to another store is told in Celerp's own words which store and
+        # where to free it; any other refusal is Celerp Connect's words, quoted, beside its reason.
+        from celerp.accounting_roles import catalog_refusal
+        refused = (catalog_refusal("connectors.shopify_workspace_linked_elsewhere", store=fields["store"])
+                   if fields.get("reason") == "workspace_linked_elsewhere" and fields.get("store")
+                   else catalog_refusal("error.cloud_said", reason=words))
+        raise HTTPException(status_code=r.status_code, detail={
+            **{k: v for k, v in fields.items() if k != "message"}, **refused})
+    lost = r.is_success or r.status_code >= 500
+    raise (_LinkAnswerLost if lost else HTTPException)(status_code=502, detail=t("error.relay_bad_reply"))
+
+
+async def _claim_shopify_then(session: AsyncSession, company_id: str, method: str, path: str, **kwargs) -> dict:
+    """The company claims the Shopify connection here (first sync waiting for review, old
+    product links history), then the link call. A refused call connects nothing and a claim
+    refused spends no code; a call whose answer was lost keeps the claim, since the store
+    may be linked now and no other company here may take it."""
+    from celerp import connectors
+    from celerp.connectors.base import SyncFrequency
+    from celerp.connectors.ownership import (
+        ConnectorOwnershipError, claim_connector_ownership, follow_linked_store)
+    from celerp.connectors.shopify_compliance import SHOPIFY
+
+    try:
+        _config, created = await claim_connector_ownership(
+            session, company_id, SHOPIFY, default_sync_frequency=SyncFrequency.REALTIME.value,
+            report_created=True)
+        if created:
+            from celerp.connectors.product_links import detach_product_links
+            await detach_product_links(session, company_id, SHOPIFY)
+    except ConnectorOwnershipError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=409, detail=refusal_detail(exc)) from exc
+    try:
+        answer = await _shopify_link_call(method, path, **kwargs)
+    except _LinkAnswerLost:
+        await session.commit()
+        raise
+    except BaseException:
+        await session.rollback()
+        raise
+    await session.commit()
+    await follow_linked_store(session, company_id, connectors.get(SHOPIFY), answer.get("shop"))
+    return answer
+
+
+async def _refuse_unless_shopify_is_ours(session: AsyncSession, company_id: str) -> str:
+    """This company's standing on the Shopify connection here (owned or none), refused
+    (409) when another company owns it or ownership is unclear."""
+    from celerp.connectors.ownership import (
+        OWNERSHIP_NONE, OWNERSHIP_OWNED, connector_ownership_state)
+    from celerp.connectors.registry import service_name
+    from celerp.connectors.shopify_compliance import SHOPIFY
+
+    state = await connector_ownership_state(session, company_id, SHOPIFY)
+    if state not in (OWNERSHIP_OWNED, OWNERSHIP_NONE):
+        raise HTTPException(status_code=409, detail=t("error.connector_other_company", service=service_name(SHOPIFY)))
+    return state
+
+
+class ShopifyCodeRequest(BaseModel):
+    """A code for the store at *shop*."""
+    shop: str = Field(max_length=255)
+
+
+class ShopifyRedeemRequest(BaseModel):
+    """A code the Shopify app showed."""
+    code: str = Field(max_length=32)
+
+
+@open_router.get("/shopify/link", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Show the Shopify store linked to this installation, and its granted access.")
+async def shopify_link(
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    return await _shopify_link_view(session, company_id)
+
+
+async def _shopify_link_view(session: AsyncSession, company_id: str) -> dict:
+    """The link as Celerp Connect has it, and whether it names another store than the one
+    the company's connection has synced with (``other_store``)."""
+    from celerp import connectors
+    from celerp.connectors.ownership import linked_store_replaced
+    from celerp.connectors.shopify_compliance import SHOPIFY
+
+    await _refuse_unless_shopify_is_ours(session, company_id)
+    view = await _shopify_link_call("GET", "/shopify/link")
+    return {**view, "other_store": await linked_store_replaced(
+        session, company_id, connectors.get(SHOPIFY), view.get("shop"))}
+
+
+@open_router.post("/shopify/link/follow", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Start the Shopify connection over with the store linked now, when it is another store: its first sync waits for review.")
+async def shopify_link_follow(
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """The link, after the connection followed it. ``other_store`` stays true while a sync
+    runs or the old product links cannot become history yet."""
+    from celerp import connectors
+    from celerp.connectors.ownership import follow_linked_store, linked_store_replaced
+    from celerp.connectors.shopify_compliance import SHOPIFY
+
+    view = await _shopify_link_view(session, company_id)
+    if not view["other_store"]:
+        return view
+    connector = connectors.get(SHOPIFY)
+    await follow_linked_store(session, company_id, connector, view["shop"])
+    return {**view, "other_store": await linked_store_replaced(session, company_id, connector, view["shop"])}
+
+
+@open_router.post("/shopify/link/codes", openapi_extra=agent_excluded("secret"))
+async def shopify_link_code(
+    body: ShopifyCodeRequest,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """A one-use code for the store, and the app's connect screen in its Shopify Admin. The
+    company owns the Shopify connection here from now, so a code redeemed in Shopify leaves
+    it connected with its first sync waiting for review."""
+    return await _claim_shopify_then(session, company_id, "POST", "/shopify/link/codes", json=body.model_dump())
+
+
+@open_router.post("/shopify/link/redeem", openapi_extra=agent_excluded("secret"))
+async def shopify_link_redeem(
+    body: ShopifyRedeemRequest,
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Link the store whose Shopify app showed the code, and connect it to this company
+    as an OAuth connect does: the company owns the Shopify connection here, its first
+    sync waits for review, and old product links become history. A refused code
+    connects nothing."""
+    return await _claim_shopify_then(session, company_id, "POST", "/shopify/link/redeem", json=body.model_dump())
+
+
+@open_router.delete("/shopify/link", openapi_extra={"x-celerp-agent": True, **_SHOPIFY_CHECK}, summary="Unlink the Shopify store from this installation.")
+async def shopify_unlink(
+    company_id: Annotated[str, Depends(get_current_company_id)],
+    _: None = require_permission("manage_integrations"),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Unlink the store. The owning company's Shopify connection is disconnected as
+    Disconnect does; a link no company here owns is only unlinked."""
+    from celerp.connectors.ownership import OWNERSHIP_OWNED, lock_connector_key
+    from celerp.connectors.shopify_compliance import SHOPIFY
+
+    await lock_connector_key(session, SHOPIFY, exclusive=True)
+    if await _refuse_unless_shopify_is_ours(session, company_id) == OWNERSHIP_OWNED:
+        return await revoke_credentials(SHOPIFY, company_id, session=session)
+    answer = await _shopify_link_call("DELETE", "/tokens/shopify")
+    await session.commit()
+    return answer
+
+
 @router.delete("/{connector_name}/unassigned", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/connectors/{platform}"}, summary="Disconnect a store or app that was connected before each company had its own connections.")
 async def reset_unassigned_connector(
     connector_name: str,
@@ -1364,7 +1578,8 @@ async def start_first_sync(
 
     from celerp import connectors
     from celerp.connectors.base import DirectionError, entity_allowed, validate_directions
-    from celerp.connectors.ownership import ConnectorOwnershipError, lock_connector_operation
+    from celerp.connectors.ownership import (
+        ConnectorOwnershipError, bind_reviewed_store, lock_connector_operation)
     from celerp.connectors.webhook_reconcile import mark_webhooks_dirty
     from celerp.models.import_batch import ImportBatch
 
@@ -1400,6 +1615,7 @@ async def start_first_sync(
         raise HTTPException(status_code=409, detail=t("connectors.err_preview_changed", service=connector.display_name))
 
     now = datetime.now(timezone.utc)
+    await bind_reviewed_store(session, company_id, connector, preview.store)
     config.entity_directions = directions
     config.orders_from = preview.orders_from  # the day the person reviewed, never a second default
     batch_id = None
@@ -1417,6 +1633,7 @@ async def start_first_sync(
     first_sync.match = payload.match
     first_sync.preview_version = preview.version
     first_sync.reviewed = preview.reviewed
+    first_sync.reviewed_stock = preview.reviewed_stock
     first_sync.watermark = now
     first_sync.started_by = str(user.id)
     first_sync.started_at = now
@@ -1426,9 +1643,31 @@ async def start_first_sync(
     first_sync.error = None
     if config.webhook_secret:
         await mark_webhooks_dirty(session, config)
+    if connector_name == "shopify":
+        # A Shopify item sends its stock only once its sync is on: the person just approved these.
+        from celerp.services.company_lock import lock_projections
+
+        for item in (await lock_projections(session, company_id, list(preview.reviewed_stock))).values():
+            await _set_shopify_sync(session, company_id, item, True, user.id)
     await session.commit()
     _spawn_first_sync(company_id, connector_name)
     return {"ok": True}
+
+
+async def _set_shopify_sync(session: AsyncSession, company_id, item, on: bool, actor_id) -> bool:
+    """Turn an item's outbound Shopify sync on or off; False when it already is. The caller
+    holds the Shopify fence (emit_event)."""
+    import uuid
+
+    from celerp.events.engine import emit_event
+
+    if bool(item.is_sync_to_shopify) == on:
+        return False
+    await emit_event(session, company_id=company_id, entity_id=item.entity_id, entity_type="item",
+                     event_type="shop.sync.enabled" if on else "shop.sync.disabled", data={},
+                     actor_id=actor_id, location_id=None, source="connector_ui",
+                     idempotency_key=str(uuid.uuid4()), metadata_={})
+    return True
 
 
 def _spawn_first_sync(company_id, connector_name: str) -> None:
@@ -1560,13 +1799,13 @@ async def resolve_product_conflict(
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """A person chose between the two values of a product field changed in both
-    systems. Either way the link now agrees on the store's value, so a later pull
-    leaves the field alone; keeping Celerp's value sends it out at the next sync when
+    systems. Either way the link now agrees on the store's value and no longer holds the
+    field, so a later pull leaves it alone; keeping Celerp's value sends it out at the next sync when
     products go out. Taking the store's is an ordinary item edit, undone by editing
     the item back."""
     from celerp.connectors.sync_runner import remove_attention_entry
     from celerp.events.engine import emit_event
-    from celerp.services.field_fingerprints import LINK_KEY, fingerprint
+    from celerp.services.field_fingerprints import HELD_KEY, LINK_KEY, fingerprint
     require_on(await company_settings(company_id), "celerp-inventory")
     from celerp_inventory.services import (
         lock_external_identity_namespace,
@@ -1605,7 +1844,8 @@ async def resolve_product_conflict(
         agreed = {**(link.get(LINK_KEY) or {}),
                   **{key: fingerprint(both["remote"]) for key, both in fields.items()}}
         await set_external_link_state(
-            session, company_id, entity_id, connector_name, link_updates={LINK_KEY: agreed},
+            session, company_id, entity_id, connector_name, link_updates={
+                LINK_KEY: agreed, HELD_KEY: [key for key in link.get(HELD_KEY) or () if key not in fields]},
             actor_id=user.id, source="connector_ui",
         )
         await session.commit()
@@ -1653,7 +1893,6 @@ async def set_item_sync(
     store_change = connector_name == "woocommerce" and payload.action in ("publish", "unpublish")
     async with _products_work(session, company_id, connector_name,
                               "item_publish" if store_change else "item_flags") as ex:
-        from celerp.events.engine import emit_event
         from celerp.connectors.product_links import external_link_for_state
         from celerp_inventory.services import resolve_catalog_anchor_for_item, set_external_link_state
         from celerp.accounting_roles import catalog_refusal
@@ -1685,12 +1924,7 @@ async def set_item_sync(
                     errors.append(row_refusal(state.get("sku") or anchor_id,
                                               catalog_refusal("connectors.err_item_not_linked_shopify")))
                     continue
-                if bool(anchor.is_sync_to_shopify) == desired: continue
-                await emit_event(session, company_id=company_id, entity_id=anchor_id, entity_type="item",
-                    event_type="shop.sync.enabled" if desired else "shop.sync.disabled", data={},
-                    actor_id=user.id, location_id=None, source="connector_ui",
-                    idempotency_key=str(__import__("uuid").uuid4()), metadata_={})
-                updated += 1
+                updated += await _set_shopify_sync(session, company_id, anchor, desired, user.id)
             await session.commit()
         elif action in ("stop", "resume"):
             for anchor_id, anchor in anchors.items():

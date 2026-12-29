@@ -67,6 +67,8 @@ def test_other_company_names_the_connector():
 @pytest.mark.asyncio
 async def test_unconfirmed_disconnect_names_the_connector(monkeypatch):
     from celerp.connectors import remote_state
+    from celerp.config import settings
+    monkeypatch.setattr(settings, "gateway_token", "instance-key")
     monkeypatch.setattr("celerp.gateway.state.relay_http_url", lambda: "http://127.0.0.1:9")
     with pytest.raises(remote_state.ConnectorRemoteCleanupError) as exc:
         await remote_state.revoke_connector_remote_state("c1", "woocommerce")

@@ -88,6 +88,7 @@ REFUSALS = {
     "products_need_attention": "park",
     "store_changed": "park",
     "account_shared": "park",
+    "store_sync_refused": "park",
     "first_sync_not_finished": "retry",
     "not_connected": "retry",
     "relay_unavailable": "retry",
@@ -95,8 +96,9 @@ REFUSALS = {
 }
 # The refusals a sync records on each entity's sync history, so the person sees why: the
 # store is not the one the records came from, or it could not be asked; card payments for
-# another company go to the account (relay_token.AccountShared).
-SHOWN_REFUSALS = ("store_changed", "store_unchecked", "account_shared")
+# another company go to the account (relay_token.AccountShared); the relay holds the
+# connection but refuses its sync (relay_token.StoreSyncRefused).
+SHOWN_REFUSALS = ("store_changed", "store_unchecked", "account_shared", "store_sync_refused")
 # The words for each refusal above, with what to do (a test holds every reason in REFUSALS
 # to one here): a refusal raised with no keyed detail of its own is stored as this.
 REFUSAL_KEYS = {
@@ -110,6 +112,7 @@ REFUSAL_KEYS = {
     "relay_unavailable": "connectors.fail_relay_unavailable",
     "store_changed": "connectors.fail_store_changed",
     "store_unchecked": "connectors.fail_store_unchecked",
+    "store_sync_refused": "connectors.fail_store_sync_refused",
 }
 # Work a person starts that reaches the store: once it has proved the store, the connection's
 # deferred work waiting for a retry time or parked is due (resume_reruns).
@@ -477,13 +480,14 @@ def _on_checkin(_dbapi_connection, record) -> None:
         ex.pool_connections -= 1
 
 
-def before_remote_call(method: str, *, require_execution: bool = False) -> None:
+def before_remote_call(method: str, *, require_execution: bool = False, reads: bool = False) -> None:
     """Called by the connector HTTP client before every store request. A store client
     (``require_execution``) changes nothing outside an execution, except the store
-    teardown of a disconnect, which runs while no execution can start."""
+    teardown of a disconnect, which runs while no execution can start. A GET reads, and
+    so does a request its sender marks ``reads`` (a GraphQL query sent as POST)."""
     ex = current()
     if ex is None:
-        if require_execution and method.upper() != "GET" and not _TEARDOWN.get():
+        if require_execution and method.upper() != "GET" and not reads and not _TEARDOWN.get():
             raise RemoteCallOutsideExecution(f"{method} to the store outside a connector execution")
         return
     if ex.purpose in LOCAL_PURPOSES:
@@ -1075,24 +1079,37 @@ async def forget_first_sync(session, company_ids, connector: str) -> None:
     acquire, takeover or release (1.4), so no fence ever meets a delete, and a later
     connection's execution takes them over. One statement per owner, in id order, so each
     names one company (a legacy record names the instance id alone)."""
+    from celerp.models.connector_first_sync import ConnectorFirstSync
+
     for company_id in sorted(set(map(str, company_ids))):
-        await session.execute(sa.text(
-            "DELETE FROM connector_first_syncs WHERE connector = :k AND company_id = :c"
-        ), {"k": connector, "c": company_id})
+        await session.execute(sa.delete(ConnectorFirstSync).where(
+            ConnectorFirstSync.connector == connector, ConnectorFirstSync.company_id == company_id))
 
 
-async def _credentials(ex: Execution):
-    """The store context, fetched with no transaction open."""
+async def store_context(company_id, connector: str):
+    """The store context the relay holds now, fetched with no transaction open: at
+    admission (_credentials) and when a running execution asks for its token again, so
+    both meet the relay's answers as the same refusals. None when the relay holds no
+    connection; not_connected when this install holds no usable relay session."""
     from celerp.connectors import relay_token
 
     try:
         with _internal():
-            ctx = await relay_token.fetch_context(ex.company_id, ex.connector)
+            return await relay_token.fetch_context(company_id, connector)
+    except relay_token.RelaySignedOut as exc:
+        raise ExecutionRefused("not_connected") from exc
     except relay_token.RelayUnavailable as exc:
         raise ExecutionRefused("relay_unavailable") from exc
     except relay_token.AccountShared as exc:
         raise ExecutionRefused("account_shared", refusal_detail(exc)) from exc
-    if ctx is None:  # no relay session, or the relay holds no connection: nothing can reach the store
+    except relay_token.StoreSyncRefused as exc:
+        raise ExecutionRefused("store_sync_refused", refusal_detail(exc)) from exc
+
+
+async def _credentials(ex: Execution):
+    """The store context an execution is admitted with (store_context)."""
+    ctx = await store_context(ex.company_id, ex.connector)
+    if ctx is None:  # the relay holds no connection: nothing can reach the store
         raise ExecutionRefused("not_connected")
     return ctx
 
@@ -1125,8 +1142,12 @@ async def connector_execution(
 
     ``admission_wait`` bounds the wait for a free slot (None waits; 0 only tries);
     AdmissionBusy when none frees. ExecutionBusy when a resource is held,
-    ExecutionRefused when `eligible` refuses, LeaseLost when the lease ends early."""
+    ExecutionRefused when `eligible` refuses, LeaseLost when the lease ends early. A
+    connection that finds another store linked refuses this work and, once its lease is
+    released, starts over with that store (ownership.follow_linked_store)."""
     from celerp import connectors
+    from celerp.connectors.ownership import ConnectorStoreReplacedError, follow_linked_store
+    from celerp.db import get_session_ctx
 
     if isinstance(connector, str):
         connector = connectors.get(connector)
@@ -1175,6 +1196,10 @@ async def connector_execution(
                 await _release_all(ex)
             except Exception as exc:  # the lease expires on its own after TTL
                 log.warning("releasing the %s lease failed: %s", connector_name, exc)
+    except ConnectorStoreReplacedError as exc:
+        async with get_session_ctx() as session:
+            await follow_linked_store(session, company_id, connector, ex.ctx.store_handle)
+        raise ExecutionRefused("first_sync_not_started") from exc
     finally:
         slots.release()
 

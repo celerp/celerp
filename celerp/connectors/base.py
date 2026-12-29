@@ -227,6 +227,9 @@ class RemoteProduct:
     price: float | None
     modified: datetime | None   # when the platform last changed it
     stock: float | None = None  # the platform's stock count; None when it does not count it
+    # Where the platform holds that count, when it holds it in more than one place
+    # (Shopify: the inventory item at its one location); empty otherwise.
+    stock_at: dict = field(default_factory=dict)
     extra: dict = field(default_factory=dict)  # platform fields only its sync reads
 
 
@@ -496,6 +499,9 @@ class ConnectorBase(ABC):
     entity_flows: dict[str, EntityFlow]
     category: ConnectorCategory
     conflict_strategy: dict[str, str]
+    # Connected by a link code (the store's app and Celerp each show one), never by an
+    # OAuth authorization from here.
+    connects_by_link: bool = False
     # Syncs that send records referring to records another sync sends (a journal names
     # its contacts): each runs only once the syncs it needs have completed.
     outbound_dependencies: dict[str, frozenset[str]] = {}

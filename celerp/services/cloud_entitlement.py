@@ -210,13 +210,13 @@ async def apply_activation_state(
     settings.celerp_public_url = effective_public_url or ""
     settings.cloud_disconnected = False
 
-    from celerp.gateway import ensure_running, has_active_share
+    from celerp.gateway import ensure_running, needs_connection
     should_serve = bool(settings.celerp_public_url)
     if not should_serve:
         try:
-            should_serve = await has_active_share()
+            should_serve = await needs_connection()
         except Exception:
-            log.debug("Active-share lookup failed during entitlement convergence", exc_info=True)
+            log.debug("Connection-need lookup failed during entitlement convergence", exc_info=True)
             should_serve = False
 
     existing = gateway_client.get_client()

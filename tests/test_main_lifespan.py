@@ -139,7 +139,7 @@ async def test_modules_ready_commit_guarded(monkeypatch, hook_fails):
     monkeypatch.setattr("celerp.connectors.outbound_queue.adopt_legacy_connector_configs", AsyncMock())
 
     # Keep the relay tunnel down (no public url, no live share).
-    monkeypatch.setattr("celerp.gateway.has_active_share", AsyncMock(return_value=False))
+    monkeypatch.setattr("celerp.gateway.needs_connection", AsyncMock(return_value=False))
     saved_token, saved_public = settings.gateway_token, settings.celerp_public_url
     settings.gateway_token = "test-token"
     settings.celerp_public_url = None
@@ -278,7 +278,7 @@ async def _boot_in_order(monkeypatch, guard) -> tuple[list[str], AsyncMock, Magi
     monkeypatch.setattr("celerp.modules.slots.fire_lifecycle", _fire)
     monkeypatch.setattr("celerp.notifications.service.notify_every_company", notify, raising=False)
     monkeypatch.setattr("celerp.connectors.outbound_queue.adopt_legacy_connector_configs", AsyncMock())
-    monkeypatch.setattr("celerp.gateway.has_active_share", AsyncMock(return_value=False))
+    monkeypatch.setattr("celerp.gateway.needs_connection", AsyncMock(return_value=False))
     for target, name in _HELD_WHILE_NOT_CURRENT.items():
         def _ran(*a, _name=name, **k):
             order.append(_name)
@@ -576,7 +576,7 @@ async def _boot_with(monkeypatch, *, sweep, reconcile) -> bool:
 
     monkeypatch.setattr(company_backup_files, "sweep_transient_files", sweep)
     monkeypatch.setattr(company_backup, "reconcile_landings", reconcile)
-    monkeypatch.setattr("celerp.gateway.has_active_share", AsyncMock(return_value=False))
+    monkeypatch.setattr("celerp.gateway.needs_connection", AsyncMock(return_value=False))
     skip_relay_check_in(monkeypatch.setattr)
     saved_token, saved_public = settings.gateway_token, settings.celerp_public_url
     settings.gateway_token = ""

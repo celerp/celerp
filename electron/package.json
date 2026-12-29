@@ -47,6 +47,7 @@
       "app-main.js",
       "api-wait.js",
       "handoff-protocol.js",
+      "shopify-link-protocol.js",
       "restart.js",
       "shutdown.js",
       "db-mode.js",

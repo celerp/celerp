@@ -13,6 +13,7 @@ import pytest
 import respx
 
 from celerp.connectors.images import (
+    _already_held,
     _is_image_mime,
     download_and_emit_file,
     pull_store_files,
@@ -20,6 +21,30 @@ from celerp.connectors.images import (
 
 
 # ── pure helpers ─────────────────────────────────────────────────────────────
+
+_CDN = "https://cdn.shopify.com/s/files/1/0001/products/front.jpg"
+# What an earlier desktop holds after pulling the image: the store's older image id
+# (synthetic) beside the same address the store serves now.
+_HELD = [{"id": "file-1", "mime": "image/jpeg", "remote": {"shopify": {"id": "1001", "src": _CDN, "store": "demo"}}}]
+
+
+def test_an_image_already_held_matches_by_its_address_when_the_store_now_names_it_otherwise():
+    """A store that names an image by a different id than the one an earlier pull
+    stored still serves it at the same address: the item already holds it, so it is
+    not pulled a second time. A different address with a different id is a new image,
+    and the same address from another store is that store's own."""
+    from celerp.connectors.shopify import ShopifyConnector, _product_record
+    node = {"id": "gid://shopify/Product/77", "legacyResourceId": "77", "title": "Mug", "updatedAt": None,
+            "media": {"nodes": [{"id": "gid://shopify/MediaImage/5001", "image": {"url": _CDN, "altText": None}}],
+                      "pageInfo": {"hasNextPage": False, "endCursor": None}},
+            "variants": {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}}
+    [pulled] = ShopifyConnector._product_files(_product_record(node))
+    remote = {"id": str(pulled["remote_id"]), "src": pulled["url"], "store": "demo"}
+    assert remote["id"] == "5001"
+    assert _already_held(_HELD, "shopify", remote, {})
+    assert not _already_held(_HELD, "shopify", {"id": "5002", "src": _CDN + "?other", "store": "demo"}, {})
+    assert not _already_held(_HELD, "shopify", {**remote, "store": "another"}, {})
+    assert _already_held(_HELD, "shopify", {"id": "1001", "src": _CDN + "?v=2", "store": "demo"}, {})
 
 def test_is_image_mime():
     assert _is_image_mime("image/png")
@@ -63,6 +88,25 @@ async def test_download_emit_already_stored_is_present():
     sess = _sess(_proj([{"url": "/static/x.jpg", "remote": {"woocommerce": {
         "id": "5", "src": "https://x.test/old.jpg", "store": "https://x.test"}}}]))
     assert await download_and_emit_file(sess, *_ARGS, **_FROM) == "present"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform,store", [("shopify", "demo.myshopify.com"), ("woocommerce", "https://x.test")])
+async def test_pushed_image_is_not_pulled_back(platform, store):
+    """An image added in Celerp and sent to the store is held there under the id the store
+    gave it, which the item's link records: a product pull meeting that id attaches no copy.
+    An image the store added of its own is still pulled."""
+    projection = _proj([{"id": "f9", "url": "/static/f9.png", "mime": "image/png"}])
+    projection.state["external_links"] = {platform: {"product_id": "605", "media_ids": {"f9": "777"}}}
+    args = ("co", "item:1", "https://x.test/copy.jpg", "copy.jpg", "product_images", False)
+    with respx.mock:
+        fetched = respx.get("https://x.test/copy.jpg").mock(return_value=httpx.Response(404))
+        assert await download_and_emit_file(_sess(projection), *args, platform=platform, store=store,
+                                            remote_id=777) == "present"
+        assert not fetched.called
+        assert await download_and_emit_file(_sess(projection), *args, platform=platform, store=store,
+                                            remote_id=778) == "failed"
+        assert fetched.called
 
 
 @pytest.mark.asyncio
@@ -127,7 +171,9 @@ async def test_download_emit_guesses_mime_when_header_missing():
 
 # ── inbound pulls dedupe by the store's image id ─────────────────────────────
 
-from connector_test_support import add_item, connector_session, item_state, seed_company  # noqa: E402,F401
+from connector_test_support import (  # noqa: E402,F401
+    add_item, connector_session, item_state, seed_company, shopify_from_rest,
+)
 
 
 @pytest.mark.asyncio
@@ -195,8 +241,10 @@ async def test_outbound_never_sends_relative_image_src(connector_session, monkey
     ctx = ConnectorContext(company_id=str(cid), access_token="ck:cs", store_handle="https://store.example.com")
 
     with respx.mock:
+        respx.get("https://store.example.com/wp-json/wc/v3/products/605").mock(
+            return_value=httpx.Response(200, json={"id": 605, "images": []}))
         put = respx.put("https://store.example.com/wp-json/wc/v3/products/605").mock(
-            return_value=httpx.Response(200, json={"id": 605, "images": [{"id": 777}]}))
+            return_value=httpx.Response(200, json={"id": 605, "images": [{"id": 777, "name": "celerp-image-f9"}]}))
         with patch("celerp.services.relay_share.mint_media_url", new=AsyncMock(return_value=None)):
             unshared = await WooCommerceConnector().sync_products_out(ctx)
         assert not put.called
@@ -206,7 +254,7 @@ async def test_outbound_never_sends_relative_image_src(connector_session, monkey
                    new=AsyncMock(return_value="https://share.example.com/m/tok/f9.png")):
             await WooCommerceConnector().sync_products_out(ctx)
         sent = json.loads(put.calls.last.request.content)
-        assert sent == {"images": [{"src": "https://share.example.com/m/tok/f9.png"}]}
+        assert sent == {"images": [{"src": "https://share.example.com/m/tok/f9.png", "name": "celerp-image-f9"}]}
         link = external_link_for_state(await item_state(session, cid, "item:m"), "woocommerce")
         assert link["media_ids"] == {"f9": "777"}
     for call in put.calls:
@@ -268,7 +316,7 @@ async def test_an_image_above_the_relays_limit_is_never_linked_and_says_why(medi
 
 _PICTURED = {"woocommerce": ("https://store.example.com", "https://store.example.com/wp-json/wc/v3/products"),
              "shopify": ("pictured.myshopify.com",
-                         "https://pictured.myshopify.com/admin/api/2024-01/products.json")}
+                         "https://pictured.myshopify.com/admin/api/2026-10/graphql.json")}
 
 
 # item:img linked to the store's product 7, as an earlier import left it.
@@ -319,7 +367,10 @@ async def _sync(platform: str, cid, *, images: list[dict] | None, broken=(), sto
     with respx.mock, patch("celerp.services.attachments.store_upload", new=store), patch(
         "celerp_inventory.services.upsert_external_product", new=AsyncMock(return_value=("updated", "item:img")),
     ), patch.object(type(connector), "_reconcile_missing_product_links", new=AsyncMock(return_value=0), create=True):
-        respx.get(products_url).mock(return_value=_store_products(platform, images))
+        if platform == "shopify":
+            respx.post(products_url).mock(side_effect=shopify_from_rest(_store_products(platform, images)))
+        else:
+            respx.get(products_url).mock(return_value=_store_products(platform, images))
         respx.get(url__regex=r"https://cdn\.example\.com/.*").mock(side_effect=cdn)
         return await connector.sync_products(ctx, attention=attention)
 

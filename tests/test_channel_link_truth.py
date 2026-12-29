@@ -130,12 +130,18 @@ EXTERNAL_LINK_CALLERS: dict[tuple[str, str], tuple[str, str]] = {
         ("PURE", "decides whether a link is left to detach"),
     ("celerp/connectors/product_links.py", "takes_store_product"):
         ("SYNC", "decides inside the owned connector's products sync whether a store product's files are pulled"),
+    ("celerp/connectors/images.py", "download_and_emit_file"):
+        ("SYNC", "recognises, inside the owned connector's products sync, an image Celerp sent to the store"),
     ("celerp/connectors/outbound_queue.py", "enqueue_item_change"):
         ("SYNC", "queues Woo pushes only while an outbound WooCommerce config is held by the company"),
     ("default_modules/celerp-connectors/celerp_connectors/routes.py", "set_item_sync"):
         ("SYNC", "requires the connector to be owned before changing a link"),
     ("default_modules/celerp-docs/celerp_docs/doc_service.py", "_set_woocommerce_order_stock_paused"): ("SYNC", _SYNC),
     ("default_modules/celerp-docs/celerp_docs/doc_service.py", "upsert_order_from_woocommerce"): ("SYNC", _SYNC),
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "draw_shopify_order_stock"):
+        ("SYNC", "moves the link's agreed stock figure by an owned connector's order draw"),
+    (f"{INVENTORY}/services.py", "external_stock_read_at"):
+        ("SYNC", "reads when the link read the store's figures, inside the owned connector's order sync"),
     (f"{INVENTORY}/routes.py", "_plan_merge"): ("ACTIVE", "refuses a merge for a live channel link"),
     (f"{INVENTORY}/routes.py", "query_items"): ("ACTIVE", "Catalog channel state and the source filter"),
     (f"{INVENTORY}/services.py", "build_channel_states"): ("ACTIVE", "Catalog linked/historical state"),
