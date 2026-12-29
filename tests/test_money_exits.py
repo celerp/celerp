@@ -19,8 +19,10 @@ keeps every currency's minor units."""
 from __future__ import annotations
 
 import ast
+import io
 import re
 import subprocess
+import tarfile
 from collections import Counter
 from decimal import Decimal
 from functools import lru_cache, reduce
@@ -864,11 +866,12 @@ def test_baseline_holds_only_lines_main_already_had():
     base = _git("merge-base", "HEAD", "origin/main")
     assert base.returncode == 0, base.stderr
     sha = base.stdout.strip()
-    at_base = {}
-    for path in {path for path, _, _ in _BASELINE}:
-        shown = _git("show", f"{sha}:{path}")
-        assert shown.returncode == 0, f"{path} could not be read at {sha[:12]}: {shown.stderr}"
-        at_base[path] = {ln.strip() for ln in shown.stdout.splitlines()}
+    paths = sorted({path for path, _, _ in _BASELINE})
+    # One git process for all of them: each start can take seconds on a slow disk.
+    kept = subprocess.run(["git", "-C", str(REPO), "archive", sha, *paths], capture_output=True)
+    assert kept.returncode == 0, f"the files could not be read at {sha[:12]}: {kept.stderr.decode()}"
+    with tarfile.open(fileobj=io.BytesIO(kept.stdout)) as tar:
+        at_base = {path: {ln.strip() for ln in tar.extractfile(path).read().decode().splitlines()} for path in paths}
     missing = [f"{path} {rule}: {text}" for path, rule, text in sorted(set(_BASELINE)) if text not in at_base[path]]
     assert not missing, f"lines not on main at {sha[:12]}: fix them, do not freeze them:\n" + "\n".join(missing)
 
