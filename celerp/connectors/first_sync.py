@@ -44,7 +44,7 @@ class FirstSyncPreview:
     posting_orders: int = 0
     order_effect: str = ""
     start_notice: str = ""  # why the first day is later than the day picked, when it is
-    stock_changes: int = 0  # matches whose store stock becomes Celerp's
+    stock_changes: int = 0  # matches whose store stock the first sync sets to Celerp's
     # What the directions read, walked over entity_flows: the lists above the first sync
     # fills (in that order), each record that is on whose imports no list counts before
     # they run, and each record that is on but only sends to the platform. All three
@@ -65,9 +65,10 @@ class FirstSyncPreview:
 
     @property
     def reviewed_stock(self) -> dict[str, float]:
-        """Each linked item whose store count the person saw becoming Celerp's: the store
-        figure they reviewed and where the store held it (the row's stock_change). The stock
-        push sets Celerp's count over that figure only, and only where it was read."""
+        """Each linked item whose store count the person saw beside Celerp's different one: the
+        store figure they reviewed and where the store held it (the row's stock_change). Once
+        the item sends its stock, the push sets Celerp's count over that figure only, and only
+        where it was read."""
         return {r["entity_id"]: r["stock_change"] for r in self.matches if r.get("stock_change")}
 
 
@@ -294,7 +295,8 @@ async def _preview_products(
                 sends = found.is_sync_to_shopify or bool(await shop_sync_unset(session, cid, [found]))
             else:
                 sends = external_link_for_state(state, connector.name).get("sync_enabled") is not False
-            # The stock push sets the store's count to Celerp's sellable quantity.
+            # The stock push sets the store's count to Celerp's sellable quantity, for an item
+            # that waits for a person once they turn it on.
             stock_change = ({"store": remote.stock, "celerp": celerp_stock, "at": remote.stock_at}
                             if stock_goes_out and sends and None not in (remote.stock, celerp_stock)
                             and remote.stock != celerp_stock
@@ -303,8 +305,8 @@ async def _preview_products(
             # which this preview does not show, would go out waits for a person (sync_inventory_out).
             unseen = (connector.name == "shopify" and products_go_out and not found.is_sync_to_shopify
                       and (state.get("description") or product_image_files(state.get("files") or [])))
-            sends = stock_goes_out and sends and (stock_change is not None or not unseen)
-            preview.stock_changes += stock_change is not None
+            sends = stock_goes_out and sends and not unseen
+            preview.stock_changes += sends and stock_change is not None
             preview.matches.append({**row, "entity_id": found.entity_id,
                                     "celerp_name": state.get("name"),
                                     "differences": _differences(state, remote),

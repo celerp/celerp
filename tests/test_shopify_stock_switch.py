@@ -67,13 +67,13 @@ async def shop(store_owner, real_engine, monkeypatch):
         async with maker(real_engine)() as s:
             return (await s.get(Projection, (uuid.UUID(cid), entity_id))).is_sync_to_shopify
 
-    async def start(directions=DIRECTIONS):
+    async def start(directions=DIRECTIONS, match="keep"):
         """The first sync from its preview, which is returned."""
         seen = await store_owner.api.get("/connectors/shopify/first-sync/preview", headers=headers)
         assert seen.status_code == 200, seen.text
         before = set(background._BG_TASKS)
         r = await store_owner.api.post("/connectors/shopify/first-sync", headers=headers, json={
-            "directions": directions, "match": "keep", "preview_version": seen.json()["version"]})
+            "directions": directions, "match": match, "preview_version": seen.json()["version"]})
         assert r.status_code == 200, r.text
         await asyncio.wait_for(_settled(set(background._BG_TASKS) - before), 30)
         return seen.json()
@@ -128,22 +128,35 @@ async def test_first_sync_items_send_their_later_stock(shop):
     {"description": "Celerp's own words"},
     {"files": [{"id": "f1", "mime": "image/png", "is_hero": True, "filename": "a.png"}]},
 ], ids=["description", "image"])
-async def test_an_item_whose_unseen_content_would_go_out_is_listed_instead(shop, unseen):
+@pytest.mark.parametrize("quantity", [3, 8], ids=["same-count", "count-differs"])
+@pytest.mark.parametrize("match", ["keep", "take"])
+async def test_an_item_whose_unseen_content_would_go_out_is_listed_instead(shop, unseen, quantity, match):
     """Products go out too: the switch would send a description or image the preview never
-    showed, so the item is listed, once per run however often it runs, until switched on."""
+    showed, so the item is listed, once per run however often it runs, until switched on.
+    A differing count stays as it was until then, and is not announced as a change."""
     await connected(shop.cid, "shopify", BOTH_WAYS, first_sync="pending")
-    await shop.add("item:small", "LS-S", quantity=3, **unseen)
-    preview = await shop.start(BOTH_WAYS)
+    await shop.add("item:small", "LS-S", quantity=quantity, **unseen)
+    preview = await shop.start(BOTH_WAYS, match)
     assert [r["sends_stock"] for r in preview["matches"]] == [False]
+    assert preview["stock_changes"] == 0
     assert await shop.switch("item:small") is None
     assert await shop.listed() == ["item:small"]
     for _ in range(2):
         await shop.sync()
         assert await shop.listed() == ["item:small"]
-    assert shop.product_writes() == []
+    assert (shop.product_writes(), shop.count("small")) == ([], 3)
     await shop.press("item:small", "resume")
     await shop.sync()
-    assert await shop.listed() == []
+    assert (await shop.listed(), shop.count("small")) == ([], quantity)
+
+
+@pytest.mark.parametrize("match", ["keep", "take"])
+async def test_an_item_with_nothing_unseen_is_turned_on_by_start(shop, match):
+    await connected(shop.cid, "shopify", BOTH_WAYS, first_sync="pending")
+    await shop.add("item:small", "LS-S", quantity=8)
+    preview = await shop.start(BOTH_WAYS, match)
+    assert (preview["stock_changes"], preview["matches"][0]["sends_stock"]) == (1, True)
+    assert (await shop.switch("item:small"), shop.count("small")) == (True, 8)
 
 
 async def test_an_item_a_person_switched_off_stays_off(shop):

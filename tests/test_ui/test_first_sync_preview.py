@@ -19,7 +19,7 @@ PREVIEW = {
     "matches": [{"key": "1", "sku": "MATCH-1", "name": "Store shirt", "celerp_name": "Celerp shirt",
                  "modified": "2026-09-02T10:00:00+00:00", "entity_id": "item:m",
                  "differences": {"sale_price": [25.0, 30.0]},
-                 "stock": 7.0, "celerp_stock": 3.0, "stock_change": {"store": 7.0, "celerp": 3.0}}],
+                 "stock": 7.0, "celerp_stock": 3.0, "stock_change": {"store": 7.0, "celerp": 3.0}, "sends_stock": True}],
     "stock_changes": 1,
     "new": [{"key": "2", "sku": "NEW-1", "name": None, "price": 8.0, "modified": None}],
     "no_sku": [{"key": "3", "sku": None, "name": "Untitled", "modified": None}],
@@ -87,6 +87,15 @@ async def test_matches_show_the_store_stock_and_what_the_stock_push_sets():
     assert t("connectors.preview_stock") in html
     assert "7 \u2192 3" in html
     assert t("connectors.preview_stock_changes", n=1, service="WooCommerce") in html
+
+
+@pytest.mark.asyncio
+async def test_a_match_that_waits_for_a_person_shows_both_counts_and_no_change():
+    waiting = {**PREVIEW["matches"][0], "sends_stock": False}
+    r = await _client_get("/settings/connectors/woocommerce/first-sync?show=matches", preview=AsyncMock(
+        return_value={**PREVIEW, "matches": [waiting], "stock_changes": 0}))
+    assert "7 \u2192 3" not in r.text
+    assert t("connectors.preview_difference", field=t("connectors.preview_stock"), celerp="3", remote="7") in r.text
 
 
 STRIPE = {"subscriptions": "inbound", "invoices": "inbound", "payouts": "inbound"}
