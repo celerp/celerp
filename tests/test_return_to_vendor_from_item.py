@@ -80,3 +80,22 @@ async def test_unvoid_does_not_say_shipped_for_goods_the_void_put_back(client, s
     state = await _state(session, auth, inv)
     assert state["status"] == "final"
     assert state.get("fulfillment_status") in (None, "unfulfilled")
+
+
+@pytest.mark.parametrize("method,path,body,counts", [
+    ("POST", "/adjust", {"returned_qty": 1, "reason": "Damaged"}, False),
+    ("POST", "/adjust", {"returned_qty": 1}, False),
+    ("POST", "/adjust", {"new_qty": 8, "reason": "Recount"}, True),
+    ("PATCH", "", {"fields_changed": {"quantity": {"old": 10, "new": 8}}}, True),
+    ("PATCH", "", {"fields_changed": {"name": {"old": "Lot", "new": "Tray"}}}, False),
+], ids=["return", "return_without_reason", "adjusted", "quantity_field", "another_field"])
+async def test_only_a_set_quantity_says_what_lies_on_the_shelf(client, session, auth, method, path, body, counts):
+    """Which shop orders draw an item turns on when a person last counted it."""
+    from celerp.models.projections import Projection
+    from celerp_inventory.services import _last_person_count
+
+    lot = await _loose(client, auth, 10)
+    r = await client.request(method, f"/items/{lot}{path}", headers=auth["headers"], json=body)
+    assert r.status_code == 200, r.text
+    row = await session.get(Projection, {"company_id": auth["company_id"], "entity_id": lot})
+    assert (await _last_person_count(session, row) is not None) == counts

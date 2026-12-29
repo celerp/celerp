@@ -1446,6 +1446,48 @@ async def _count_moment(
     return {"own_count_at" if moved else "stock_read_at": read} if read else {}
 
 
+async def _last_person_count(session: AsyncSession, row: Projection) -> datetime | None:
+    """When a person last stated what lies on the shelf of ``row``: a quantity they set on the item,
+    or a stock audit not undone since. Every other writer of a quantity (a split, a production run,
+    a receipt, a return, a store, a migration) names itself in its source or metadata and only moves
+    the figure; so does a new sell unit, which restates it."""
+    events = await session.execute(
+        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.source, LedgerEntry.metadata_, LedgerEntry.ts)
+        .where(LedgerEntry.company_id == row.company_id, LedgerEntry.entity_id == row.entity_id,
+               LedgerEntry.event_type.in_(("item.quantity.adjusted", "item.updated")),
+               LedgerEntry.source.in_(("api", "audit")))
+        .order_by(LedgerEntry.id))
+    counts: list[tuple[str | None, datetime]] = []
+    for event_type, data, source, metadata, ts in events:
+        if source == "audit":
+            audit = data.get("source_list_id")
+            if data.get("reason") == "audit_undo":
+                counts = [count for count in counts if count[0] != audit]
+            else:
+                counts.append((audit, ts))
+        elif not metadata:
+            changed = data.get("fields_changed") or {}
+            if event_type == "item.quantity.adjusted" or ("quantity" in changed and "sell_by" not in changed):
+                counts.append((None, ts))
+    return counts[-1][1] if counts else None
+
+
+async def count_started_at(session: AsyncSession, row: Projection, platform: str) -> tuple[datetime | None, bool]:
+    """When the count ``row``'s stock goes on from was taken, and whether it is Celerp's own: the
+    moment its ``platform`` link records (_count_moment), or a person's later count. Read at each
+    draw, since a count can be made, and an audit undone, long after the link."""
+    from celerp.connectors.product_links import external_link_for_state
+
+    link = external_link_for_state(row.state or {}, platform)
+    moment = await _count_moment(session, row, platform, *external_identity_key(platform, link))
+    own = "own_count_at" in moment
+    started = datetime.fromisoformat(next(iter(moment.values()))) if moment else None
+    counted = await _last_person_count(session, row)
+    if counted and (started is None or counted > started):
+        return counted, True
+    return started, own
+
+
 def _connector_event_idem(prefix: str, payload: dict) -> str:
     content = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
     return f"{prefix}:{hashlib.sha1(content.encode()).hexdigest()[:16]}"
@@ -1724,6 +1766,9 @@ async def upsert_external_product(
                     remote[variant_key(platform)] = variation_id
                 await record.attribute(session, linked={
                     "entity_id": entity_id, "remote": remote, "restore": restore or None, "applied": applied or None})
+        if not selected_by_identity and any(counted.values()):
+            # One moment per link: the one the link being replaced held goes.
+            previous_link = {k: v for k, v in previous_link.items() if k not in ("own_count_at", "stock_read_at")}
         links[platform] = {
             **previous_link,
             **incoming_link,
@@ -4826,6 +4871,7 @@ async def adjust_item_quantity(
     *,
     source: str,
     idempotency_key: str,
+    metadata: dict | None = None,
 ):
     """Set an item's quantity on hand, checked against its selling unit's decimals and
     against what finalized invoices hold of it, read under the lock. Units that leave take
@@ -4854,7 +4900,7 @@ async def adjust_item_quantity(
         location_id=None,
         source=source,
         idempotency_key=idempotency_key,
-        metadata_={},
+        metadata_=metadata or {},
     )
 
 

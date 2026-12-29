@@ -5244,6 +5244,8 @@ async def adjust_item(entity_id: str, payload: AdjustBody, company_id=Depends(ge
     entry = await adjust_item_quantity(
         session, company_id, user.id, entity_id, data,
         source="api", idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
+        # A return takes goods off the figure; it says nothing of what lies on the shelf.
+        metadata={"reason": "supplier_return"} if payload.returned_qty is not None else None,
     )
     await session.commit()
     return {"event_id": entry.id}

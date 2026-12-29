@@ -146,6 +146,8 @@ EXTERNAL_LINK_CALLERS: dict[tuple[str, str], tuple[str, str]] = {
         ("SYNC", "reads when the link read the store's figures, inside the owned connector's order sync"),
     (f"{INVENTORY}/services.py", "_stated_links"):
         ("SYNC", "reads the ledger's record of a link, inside the owned connector's order sync or as a link is made"),
+    (f"{INVENTORY}/services.py", "count_started_at"):
+        ("SYNC", "reads the moment the link records, inside the owned connector's order sync"),
     (f"{INVENTORY}/services.py", "_count_moment"):
         ("SYNC", "carries the moment an item's count started from onto the link being made"),
     (f"{INVENTORY}/routes.py", "_plan_merge"): ("ACTIVE", "refuses a merge for a live channel link"),

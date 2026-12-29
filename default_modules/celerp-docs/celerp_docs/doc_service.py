@@ -229,23 +229,19 @@ _SHOPIFY_RESTOCKS = frozenset({"return", "cancel", "legacy_restock"})
 async def _left_before_count(session, linked, platform: str, quantity: float, taken, shipped: list[tuple]) -> bool:
     """Whether the ``quantity`` an order line sells was out of the count ``linked``'s stock started
     from, and so is not drawn from it; a line only partly out of it is drawn whole. Celerp's own
-    count is what lay on the shelf when the item was linked (``own_count_at``): the goods
+    count is what lay on the shelf when it started (count_started_at): the goods
     ``shipped`` ([(when, how many)]) by then are out of it. The store's figure leaves out every
     order the store had taken when it was read (``taken``, None when not stated); a product
     whose stock the store does not manage has no such figure."""
-    from datetime import datetime
-
     from celerp.connectors.product_links import external_link_for_state
-    from celerp_inventory.services import external_stock_read_at
+    from celerp_inventory.services import count_started_at
 
-    link = external_link_for_state(linked.state or {}, platform)
-    if link.get("own_count_at"):
-        linked_at = datetime.fromisoformat(link["own_count_at"])
-        return sum(count for when, count in shipped if when and when <= linked_at) >= quantity
-    if link.get("manage_stock") in (False, "parent"):
+    started, own = await count_started_at(session, linked, platform)
+    if own:
+        return sum(count for when, count in shipped if when and when <= started) >= quantity
+    if external_link_for_state(linked.state or {}, platform).get("manage_stock") in (False, "parent"):
         return False
-    read_at = await external_stock_read_at(session, linked, platform)
-    return read_at is None or taken is None or taken <= read_at
+    return started is None or taken is None or taken <= started
 
 
 def _shopify_shipped(order: dict, line_id: str, quantity: float) -> list[tuple]:
