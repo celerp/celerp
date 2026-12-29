@@ -2610,17 +2610,6 @@ def _outbound_totals(
     return family_keys, sellable_by_family, roots_by_sku
 
 
-async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float | None]:
-    """Each item's sellable quantity as the stock push sends it: its catalog family's total,
-    None when Celerp was never given one, which is not sent. A deleted item is not among them."""
-    rows = list((await session.execute(select(Projection).where(
-        Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item",
-    ))).scalars().all())
-    family_keys, sellable_by_family, _ = _outbound_totals(rows)
-    return {r.entity_id: sellable_by_family.get(family_keys.get(r.entity_id))
-            for r in rows if not is_deleted(r.state or {})}
-
-
 def _stock_undivided(row: Projection, sellable_by_family: dict, roots_by_sku: dict[str, int]) -> bool:
     """Whether stock under the item's SKU could be its own or that of another item with the
     same SKU, so its sellable quantity is not known."""
@@ -2628,18 +2617,31 @@ def _stock_undivided(row: Projection, sellable_by_family: dict, roots_by_sku: di
     return roots_by_sku.get(sku, 0) > 1 and bool(sellable_by_family.get(("sku", sku)))
 
 
+def _sent_quantities(rows: list[Projection], wanted: Iterable[Projection]) -> dict[str, float | None]:
+    """The quantity a store is sent for each of ``wanted``: its catalog family's sellable total among
+    all the company's ``rows``, None, which is not sent, while it is not known (never given to
+    Celerp, or _stock_undivided)."""
+    family_keys, sellable_by_family, roots_by_sku = _outbound_totals(rows)
+    return {r.entity_id: None if _stock_undivided(r, sellable_by_family, roots_by_sku)
+            else sellable_by_family.get(family_keys.get(r.entity_id)) for r in wanted}
+
+
+async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float | None]:
+    """Each item's sellable quantity as the stock push sends it (_sent_quantities). A deleted item
+    is not among them."""
+    rows = list((await session.execute(select(Projection).where(
+        Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item",
+    ))).scalars().all())
+    return _sent_quantities(rows, [r for r in rows if not is_deleted(r.state or {})])
+
+
 def _outbound_rows(
     rows: list[Projection], anchors: list[Projection], platform: str
 ) -> list[dict]:
     """One row per anchor. The link names the store product, so an item is sent whatever other
-    item repeats its SKU; its quantity is None, which is not sent, while it is not known
-    (_stock_undivided)."""
-    family_keys, sellable_by_family, roots_by_sku = _outbound_totals(rows)
-    return [
-        _outbound_row(r, platform, None if _stock_undivided(r, sellable_by_family, roots_by_sku)
-                      else sellable_by_family.get(family_keys.get(r.entity_id)))
-        for r in anchors
-    ]
+    item repeats its SKU, without a quantity while that is not known (_sent_quantities)."""
+    quantities = _sent_quantities(rows, anchors)
+    return [_outbound_row(r, platform, quantities[r.entity_id]) for r in anchors]
 
 
 def _outbound_anchors(
