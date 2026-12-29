@@ -1706,7 +1706,6 @@
   "ai.new_conversation": "Cuộc trò chuyện mới",
   "ai.toggle_sidebar": "Bật/tắt thanh bên",
   "ai.top_up_credits": "Nạp thêm tín dụng",
-  "bak.restore_type_confirm": "Thao tác này sẽ thay thế cơ sở dữ liệu hiện tại của bạn. Nhập RESTORE để xác nhận.",
   "error.back_to_dashboard": "Quay lại Bảng điều khiển",
   "error.go_to_settings": "Đi đến Cài đặt",
   "error.installation_owner_only": "Chỉ chủ sở hữu bản cài đặt mới có thể thực hiện thao tác này.",

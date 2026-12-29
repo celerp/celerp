@@ -1707,7 +1707,6 @@
   "ai.new_conversation": "Neue Unterhaltung",
   "ai.toggle_sidebar": "Seitenleiste ein-/ausblenden",
   "ai.top_up_credits": "Guthaben aufladen",
-  "bak.restore_type_confirm": "Dadurch wird Ihre aktuelle Datenbank ersetzt. Geben Sie „RESTORE“ ein, um zu bestätigen.",
   "error.back_to_dashboard": "Zurück zum Dashboard",
   "error.go_to_settings": "Zu den Einstellungen",
   "error.installation_owner_only": "Nur der Eigentümer der Installation kann dies tun.",

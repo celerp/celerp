@@ -1706,7 +1706,6 @@
   "ai.new_conversation": "محادثة جديدة",
   "ai.toggle_sidebar": "تبديل الشريط الجانبي",
   "ai.top_up_credits": "شحن الرصيد",
-  "bak.restore_type_confirm": "سيؤدي هذا إلى استبدال قاعدة البيانات الحالية. اكتب RESTORE للتأكيد.",
   "error.back_to_dashboard": "العودة إلى لوحة التحكم",
   "error.go_to_settings": "الانتقال إلى الإعدادات",
   "error.installation_owner_only": "يمكن لمالك التثبيت فقط القيام بذلك.",
