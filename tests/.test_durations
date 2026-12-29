@@ -44240,8 +44240,6 @@
     "tests/test_shopify_order_reread_keeps_work.py::test_an_invoice_a_person_worked_on_is_not_rewritten[shipped-restocked_part]": 1.0789100939873606,
     "tests/test_shopify_order_reread_keeps_work.py::test_an_invoice_a_person_worked_on_is_not_rewritten[shipped-restocked_whole]": 1.0874484359519556,
     "tests/test_shopify_order_reread_keeps_work.py::test_an_invoice_a_person_worked_on_is_not_rewritten[shipped-unchanged]": 0.8000747751211748,
-    "default_modules/celerp-connectors/tests/test_shopify_product_push.py::test_a_title_the_store_took_is_remembered_when_the_price_after_it_fails[Celerp stops at the price]": 0.36551002389751375,
-    "default_modules/celerp-connectors/tests/test_shopify_product_push.py::test_a_title_the_store_took_is_remembered_when_the_price_after_it_fails[price refused]": 0.143912311992608,
     "default_modules/celerp-connectors/tests/test_shopify_product_push.py::test_an_image_added_before_a_stop_is_never_added_again": 0.21777444810140878,
     "tests/test_shopify_compliance_delivery.py::test_a_shop_erasure_of_a_customer_imported_before_stores_were_recorded[None-True]": 0.24689350998960435,
     "tests/test_shopify_compliance_delivery.py::test_a_shop_erasure_of_a_customer_imported_before_stores_were_recorded[other-store.myshopify.com-False]": 0.21686528099235147,
