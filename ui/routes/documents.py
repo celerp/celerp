@@ -8584,7 +8584,11 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
     def fact(label: str, value, key: bool = False, mirror: str | None = None, **value_attrs) -> FT:
         """``mirror`` names the figure the fact repeats: a totals panel figure (doc-total,
         doc-outstanding), or line-count for the lines the page shows plus ``data_off_page``. The page
-        redraws it with the panel and the lines (_celerpMirrorStrip)."""
+        redraws it with the panel and the lines (_celerpMirrorStrip). A money figure (a mirrored
+        total, the currency) is also redrawn alone with the page's other money figures after a
+        write that changes them; the click-to-edit facts beside it are never replaced."""
+        if mirror in ("doc-total", "doc-outstanding"):
+            value_attrs = {**value_attrs, "id": f"strip-{mirror}", **DOC_MONEY_ATTRS}
         shown = value if (value not in (None, "") and not (isinstance(value, str) and not value.strip())) else Span(not_set, cls="text-muted")
         # Some labels are shared with forms, where they end with a colon; in the strip none does.
         return Div(Div(label.rstrip().rstrip(":：").rstrip(), cls="meta-label"),
@@ -8610,7 +8614,7 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
     if doc_type == "quotation" or (doc_type == "list" and doc.get("list_type") == "quotation"):
         facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue),
                  fact(t("doc.valid_until"), edit("valid_until", doc.get("valid_until"))),
-                 fact(t("doc.currency"), currency), fact(t("doc.price_list"), price_list_name),
+                 fact(t("doc.currency"), currency, id="strip-currency", **DOC_MONEY_ATTRS), fact(t("doc.price_list"), price_list_name),
                  fact(t("th.total"), total, key=True, mirror="doc-total")]
     elif doc_type in ("invoice", "bill"):
         facts = [fact(ref_label, ref), fact(t("doc.issue_date"), issue), fact(t("doc.due_date"), due),
@@ -8629,7 +8633,7 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
                  fact(t("th.total"), total, mirror="doc-total"), fact(t("doc.unapplied"), money(outstanding), key=True, mirror="doc-outstanding")]
     elif doc_type == "purchase_order":
         facts = [fact(t("label.reference"), ref), fact(t("doc.order_date"), issue),
-                 fact(t("doc.expected_date"), due), fact(t("doc.currency"), currency),
+                 fact(t("doc.expected_date"), due), fact(t("doc.currency"), currency, id="strip-currency", **DOC_MONEY_ATTRS),
                  fact(t("th.total"), total, key=True, mirror="doc-total")]
     elif doc_type == "list" and doc.get("list_type") in STOCK_LIST_TYPES:
         # A transfer, count or write-off (INV-034): no money and no party, but where the goods are,
@@ -8647,8 +8651,7 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
                  fact(t("th.items"), str(lines), key=True, mirror="line-count", data_off_page=str(lines - shown))]
     else:
         return ""
-    # Redrawn whole with the page's other money figures: its Total, Balance due and Currency.
-    return Div(*facts, id="doc-summary-strip", cls="doc-summary-strip", **even_rows(len(facts)), **DOC_MONEY_ATTRS)
+    return Div(*facts, cls="doc-summary-strip", **even_rows(len(facts)))
 
 
 async def _void_event(token: str, doc_id: str) -> dict | None:
@@ -9015,7 +9018,7 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
             # One group, so the header keeps both beside the primary's place, never in More.
             action_btns_left.append(Div(
                 Form(Input(type="text", name="authority_reference", maxlength="200",
-                           placeholder=t("documents.authority_reference"), cls="form-input"),
+                           placeholder=t("documents.authority_reference"), cls="form-input form-input--width-lg"),
                      Button(t("documents.record_reported"), type="submit", cls="btn btn--primary"),
                      **_on_lines(f"/docs/{entity_id}/action/finalize?provenance=reported", form=True),
                      cls="inline-form-row"),
@@ -12563,8 +12566,9 @@ async function celerpCsvImport(input, entityId) {
     _can_discount = is_draft and doc_type in _HEADER_DISCOUNT_DOC_TYPES and not pol["no_money"]
 
     total_panel = Div(
-        # A list is no document: the choices that save to a document's routes show as text on one.
-        _prices_include_tax_row(doc, can_edit_lines and not is_list) if not pol["no_money"] else "",
+        # A list is no document: it always adds tax on top (list_money), so it has no such choice,
+        # and its shipping tax, which would save to a document's routes, shows as text.
+        _prices_include_tax_row(doc, can_edit_lines) if not pol["no_money"] and not is_list else "",
         Div(Span(t("doc.subtotal"), cls="total-label"),
             Span(fmt_money(gross_subtotal, currency), id="doc-gross-subtotal", cls="total-value"), cls="total-row") if line_discount > 0.005 else "",
         Div(Span(t("doc.discount"), cls="total-label"),
@@ -12795,7 +12799,8 @@ async function celerpCsvImport(input, entityId) {
             Div(Div(t("doc.company"), cls="form-label"), _cell("company_name", doc.get("company_name") or "--"), cls="form-group"),
             Div(
                 Div(t("doc.address"), cls="form-label"),
-                _cell("company_address", unwrap_address(doc.get("company_address")) or "--") if is_void else
+                # The location picker saves to a document's routes; a list keeps the plain cell.
+                _cell("company_address", unwrap_address(doc.get("company_address")) or "--") if is_void or is_list else
                 _company_address_picker(entity_id, doc.get("company_address") or "", company_locations or []),
                 cls="form-group",
             ),
