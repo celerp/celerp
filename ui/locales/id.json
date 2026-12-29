@@ -10524,5 +10524,7 @@
   "connectors.figure_line": "jumlah, harga, atau nilai pada baris \"{line}\"",
   "connectors.attention_reread_refused": "{service} tidak menerima permintaan Celerp untuk membaca ulang catatan ini. Buka di {service} lalu simpan, dan sinkronisasi berikutnya akan membacanya sebagai catatan yang berubah.",
   "connectors.preview_stock_sends": "Setelah sinkronisasi pertama, {n} produk ini mengirim stoknya ke {service} setiap kali berubah di Celerp, dikurangi pesanan yang diimpor dan masih harus dikirim.",
-  "connectors.shopify_stock_sync_unset": "Sinkronisasi {service} untuk item ini nonaktif, sehingga Celerp tidak mengirim stoknya ke sana. Di Inventaris, pilih item lalu pilih \"Kirim ke Shopify\", atau \"Hentikan pengiriman ke Shopify\" agar tetap nonaktif."
+  "connectors.shopify_stock_sync_unset": "Sinkronisasi {service} untuk item ini nonaktif, sehingga Celerp tidak mengirim stoknya ke sana. Di Inventaris, pilih item lalu pilih \"Kirim ke Shopify\", atau \"Hentikan pengiriman ke Shopify\" agar tetap nonaktif.",
+  "connectors.stock_sku_repeated": "Barang ini tidak ditautkan ke {service} dan memiliki SKU yang sama, {sku}, dengan barang yang sudah ditautkan, sehingga stoknya tidak dikirim ke sana. Beri salah satunya SKU lain, atau hapus yang ditambahkan karena keliru.",
+  "connectors.stock_sku_undivided": "Stoknya tidak dikirim ke {service}: ada barang lain dengan SKU yang sama, {sku}, dan Celerp tidak dapat memastikan sebagian stok itu milik barang yang mana. Beri salah satunya SKU lain, atau hapus yang ditambahkan karena keliru."
 }

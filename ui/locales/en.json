@@ -10524,5 +10524,7 @@
   "connectors.figure_line": "the quantity, price or amount of the line \"{line}\"",
   "connectors.attention_reread_refused": "{service} did not accept Celerp's request to read this record again. Open it in {service} and save it, and the next sync reads it as a changed record.",
   "connectors.preview_stock_sends": "After the first sync, {n} of these products send their stock to {service} whenever it changes in Celerp, less any imported orders that still have to ship.",
-  "connectors.shopify_stock_sync_unset": "Its {service} sync is off, so Celerp does not send its stock there. In Inventory, select the item and choose \"Push to Shopify\", or \"Stop pushing to Shopify\" to leave it off."
+  "connectors.shopify_stock_sync_unset": "Its {service} sync is off, so Celerp does not send its stock there. In Inventory, select the item and choose \"Push to Shopify\", or \"Stop pushing to Shopify\" to leave it off.",
+  "connectors.stock_sku_repeated": "This item is not linked to {service} and has the same SKU, {sku}, as one that is, so its stock is not sent there. Give one of them another SKU, or delete the one added by mistake.",
+  "connectors.stock_sku_undivided": "Its stock is not sent to {service}: another item has the same SKU, {sku}, and Celerp cannot tell which of the two some of the stock belongs to. Give one of them another SKU, or delete the one added by mistake."
 }

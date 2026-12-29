@@ -2517,15 +2517,9 @@ def _outbound_link(
     return link
 
 
-def _outbound_row(
-    anchor: Projection, platform: str, quantity: float | None, sku_anchor_count: int
-) -> dict:
+def _outbound_row(anchor: Projection, platform: str, quantity: float | None) -> dict:
     from celerp.connectors.product_links import external_link_for_state
     st = anchor.state or {}
-    if normalize_sku(st.get("sku")) and sku_anchor_count > 1:
-        raise ValueError(
-            f"SKU {st.get('sku')!r} matches multiple catalog product anchors"
-        )
     return {
         "entity_id": anchor.entity_id,
         "sku": st.get("sku"),
@@ -2545,9 +2539,11 @@ def _outbound_totals(
     rows: list[Projection],
 ) -> tuple[dict[str, tuple[str, str]], dict[tuple[str, str], float], dict[str, int]]:
     """Family keys, sellable quantity per family (none for a family whose stock Celerp was
-    never given) and product anchors per SKU."""
+    never given) and product anchors per SKU. A deleted item that no store product is linked to
+    shares its SKU with nothing."""
     from celerp_inventory.projections import is_item_available
 
+    rows = [r for r in rows if not is_deleted(r.state or {}) or (r.state or {}).get("external_links")]
     roots_by_sku: dict[str, int] = {}
     family_keys = _family_keys(rows)
     sellable_by_family: dict[tuple[str, str], float] = {}
@@ -2576,18 +2572,65 @@ async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, fl
             for r in rows if not is_deleted(r.state or {})}
 
 
+def _stock_undivided(row: Projection, sellable_by_family: dict, roots_by_sku: dict[str, int]) -> bool:
+    """Whether stock under the item's SKU could be its own or that of another item with the
+    same SKU, so its sellable quantity is not known."""
+    sku = normalize_sku((row.state or {}).get("sku"))
+    return roots_by_sku.get(sku, 0) > 1 and bool(sellable_by_family.get(("sku", sku)))
+
+
 def _outbound_rows(
     rows: list[Projection], anchors: list[Projection], platform: str
 ) -> list[dict]:
+    """One row per anchor. The link names the store product, so an item is sent whatever other
+    item repeats its SKU; its quantity is None, which is not sent, while it is not known
+    (_stock_undivided)."""
     family_keys, sellable_by_family, roots_by_sku = _outbound_totals(rows)
     return [
-        _outbound_row(
-            r, platform,
-            sellable_by_family.get(family_keys.get(r.entity_id)),
-            roots_by_sku.get(normalize_sku((r.state or {}).get("sku")), 0),
-        )
+        _outbound_row(r, platform, None if _stock_undivided(r, sellable_by_family, roots_by_sku)
+                      else sellable_by_family.get(family_keys.get(r.entity_id)))
         for r in anchors
     ]
+
+
+def _outbound_anchors(
+    rows: Iterable[Projection], platform: str, *, require_sync_flag: bool, inventory_only: bool
+) -> list[Projection]:
+    """The one item that stands for each store product taking part in outbound sync."""
+    grouped: dict[tuple[str, str | None], list[Projection]] = {}
+    for r in rows:
+        link = _outbound_link(r, platform, require_sync_flag=require_sync_flag, inventory_only=inventory_only)
+        if link is not None:
+            grouped.setdefault(external_identity_key(platform, link), []).append(r)
+    return [_choose_outbound_anchor(candidates, platform) for candidates in grouped.values()]
+
+
+async def items_repeating_sku(company_id: str, platform: str) -> list[dict]:
+    """The items whose stock does not go to ``platform`` because one that sends its stock there
+    has the same SKU: the other items under that SKU without a store product of their own, and
+    the sending item itself (``linked``) while its quantity is not known (_stock_undivided)."""
+    from celerp.connectors.product_links import external_link_for_state
+    from celerp.db import SessionLocal as AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session:
+        rows = list((await session.scalars(select(Projection).where(
+            Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item"))).all())
+    anchors = {r.entity_id: r for r in _outbound_anchors(
+        rows, platform, require_sync_flag=(platform == "shopify"), inventory_only=True)}
+    _, sellable_by_family, roots_by_sku = _outbound_totals(rows)
+    skus = {normalize_sku((r.state or {}).get("sku")) for r in anchors.values()} - {""}
+    found = []
+    for r in rows:
+        st = r.state or {}
+        if r.entity_id in anchors:
+            if not _stock_undivided(r, sellable_by_family, roots_by_sku):
+                continue
+        elif is_deleted(st) or not (_is_product_anchor_state(st) and normalize_sku(st.get("sku")) in skus) or (
+                external_link_for_state(st, platform) or {}).get("product_id"):
+            continue
+        found.append({"entity_id": r.entity_id, "sku": st.get("sku"), "name": st.get("name"),
+                      "linked": r.entity_id in anchors})
+    return found
 
 
 async def _items_with_external_id(
@@ -2609,18 +2652,8 @@ async def _items_with_external_id(
             )
         )).scalars().all()
 
-    grouped: dict[tuple[str, str | None], list[Projection]] = {}
-    for r in rows:
-        link = _outbound_link(
-            r, platform,
-            require_sync_flag=require_sync_flag, inventory_only=inventory_only,
-        )
-        if link is not None:
-            grouped.setdefault(external_identity_key(platform, link), []).append(r)
-    anchors = [
-        _choose_outbound_anchor(candidates, platform)
-        for candidates in grouped.values()
-    ]
+    anchors = _outbound_anchors(
+        rows, platform, require_sync_flag=require_sync_flag, inventory_only=inventory_only)
     return _outbound_rows(list(rows), anchors, platform)
 
 

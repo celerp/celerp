@@ -1231,18 +1231,22 @@ class WooCommerceConnector(ConnectorBase):
 
     @needs_modules("celerp-inventory")
     async def sync_inventory_out(self, ctx: ConnectorContext) -> SyncResult:
-        """Push aggregate Celerp sellable stock to every enabled WooCommerce link."""
+        """Push aggregate Celerp sellable stock to every enabled WooCommerce link. An item whose
+        stock stays here because another one has its SKU is named in the attention list."""
         try:
             items = await _upsert.list_items_with_external_id(
                 ctx.company_id, platform="woocommerce"
             )
+            repeated = await _upsert.repeated_sku_entries(ctx.company_id, "woocommerce", self.display_name)
         except Exception as exc:
             result = SyncResult(
                 entity=SyncEntity.INVENTORY, direction=SyncDirection.OUTBOUND
             )
             result.errors = [stored_line(exc, self.name, "Failed to load inventory")]
             return result
-        return await self._sync_inventory_items_out(ctx, items)
+        result = await self._sync_inventory_items_out(ctx, items)
+        result.attention = repeated
+        return result
 
     @needs_modules("celerp-inventory")
     async def sync_inventory_identity_out(

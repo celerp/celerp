@@ -10524,5 +10524,7 @@
   "connectors.figure_line": "የመስመሩ \"{line}\" ብዛት፣ ዋጋ ወይም መጠን",
   "connectors.attention_reread_refused": "{service} ይህን መዝገብ እንደገና ለማንበብ Celerp ያቀረበውን ጥያቄ አልተቀበለም። በ{service} ውስጥ ይክፈቱት እና ያስቀምጡት፣ ቀጣዩ ማመሳሰል እንደተለወጠ መዝገብ ያነበዋል።",
   "connectors.preview_stock_sends": "ከመጀመሪያው ማመሳሰል በኋላ፣ ከእነዚህ ምርቶች {n}ቱ ክምችታቸው በCelerp ውስጥ በተለወጠ ቁጥር ወደ {service} ይልካሉ፣ ገና ያልተላኩ የገቡ ትዕዛዞች ተቀንሰው።",
-  "connectors.shopify_stock_sync_unset": "የዚህ እቃ የ{service} ማመሳሰል ጠፍቷል፣ ስለዚህ Celerp ክምችቱን ወደዚያ አይልክም። በክምችት ውስጥ እቃውን ይምረጡና \"ወደ Shopify ላክ\" ይምረጡ፣ ወይም እንደጠፋ ለመተው \"ወደ Shopify መላክን አቁም\" ይምረጡ።"
+  "connectors.shopify_stock_sync_unset": "የዚህ እቃ የ{service} ማመሳሰል ጠፍቷል፣ ስለዚህ Celerp ክምችቱን ወደዚያ አይልክም። በክምችት ውስጥ እቃውን ይምረጡና \"ወደ Shopify ላክ\" ይምረጡ፣ ወይም እንደጠፋ ለመተው \"ወደ Shopify መላክን አቁም\" ይምረጡ።",
+  "connectors.stock_sku_repeated": "ይህ እቃ ከ{service} ጋር አልተገናኘም፣ ከተገናኘ ሌላ እቃ ጋርም ተመሳሳይ SKU {sku} አለው፤ ስለዚህ ክምችቱ ወደዚያ አይላክም። ለአንዳቸው ሌላ SKU ይስጡ፣ ወይም በስህተት የታከለውን ይሰርዙ።",
+  "connectors.stock_sku_undivided": "የዚህ እቃ ክምችት ወደ {service} አይላክም፦ ሌላ እቃ ተመሳሳይ SKU {sku} አለው፣ Celerpም የክምችቱ ከፊል የየትኛው እንደሆነ መለየት አይችልም። ለአንዳቸው ሌላ SKU ይስጡ፣ ወይም በስህተት የታከለውን ይሰርዙ።"
 }

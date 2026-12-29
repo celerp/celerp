@@ -10524,5 +10524,7 @@
   "connectors.figure_line": "số lượng, đơn giá hoặc thành tiền của dòng \"{line}\"",
   "connectors.attention_reread_refused": "{service} không chấp nhận yêu cầu đọc lại bản ghi này của Celerp. Hãy mở bản ghi trong {service} rồi lưu lại, lần đồng bộ tiếp theo sẽ đọc nó như một bản ghi đã thay đổi.",
   "connectors.preview_stock_sends": "Sau lần đồng bộ đầu tiên, {n} sản phẩm này gửi tồn kho đến {service} mỗi khi tồn kho thay đổi trong Celerp, trừ đi các đơn hàng được nhập vào còn chưa giao.",
-  "connectors.shopify_stock_sync_unset": "Đồng bộ {service} của mặt hàng này đang tắt nên Celerp không gửi tồn kho của nó. Trong Hàng tồn kho, chọn mặt hàng rồi chọn \"Đẩy lên Shopify\", hoặc \"Ngừng đẩy lên Shopify\" để giữ trạng thái tắt."
+  "connectors.shopify_stock_sync_unset": "Đồng bộ {service} của mặt hàng này đang tắt nên Celerp không gửi tồn kho của nó. Trong Hàng tồn kho, chọn mặt hàng rồi chọn \"Đẩy lên Shopify\", hoặc \"Ngừng đẩy lên Shopify\" để giữ trạng thái tắt.",
+  "connectors.stock_sku_repeated": "Mặt hàng này chưa được liên kết với {service} và có cùng SKU, {sku}, với một mặt hàng đã liên kết, nên tồn kho của nó không được gửi đến đó. Hãy đặt SKU khác cho một trong hai, hoặc xóa mặt hàng được thêm nhầm.",
+  "connectors.stock_sku_undivided": "Tồn kho của mặt hàng này không được gửi đến {service}: một mặt hàng khác có cùng SKU, {sku}, và Celerp không thể xác định một phần tồn kho thuộc về mặt hàng nào. Hãy đặt SKU khác cho một trong hai, hoặc xóa mặt hàng được thêm nhầm."
 }

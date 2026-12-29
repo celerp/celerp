@@ -158,6 +158,7 @@ EXTERNAL_LINK_CALLERS: dict[tuple[str, str], tuple[str, str]] = {
     (f"{INVENTORY}/services.py", "_select_external_anchor"): ("SYNC", _SYNC),
     (f"{INVENTORY}/services.py", "detach_external_link"): ("PURE", "decides whether a link is left to detach"),
     (f"{INVENTORY}/services.py", "list_item_for_external_identity"): ("SYNC", _SYNC),
+    (f"{INVENTORY}/services.py", "items_repeating_sku"): ("SYNC", _SYNC),
     (f"{INVENTORY}/services.py", "resolve_external_product"): ("SYNC", _SYNC),
     (f"{INVENTORY}/services.py", "set_external_link"): ("SYNC", _SYNC),
     (f"{INVENTORY}/services.py", "set_external_link_state"): ("SYNC", _SYNC),

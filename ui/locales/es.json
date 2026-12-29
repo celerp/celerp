@@ -10524,5 +10524,7 @@
   "connectors.figure_line": "la cantidad, el precio o el importe de la línea \"{line}\"",
   "connectors.attention_reread_refused": "{service} no aceptó la solicitud de Celerp para volver a leer este registro. Ábralo en {service} y guárdelo; la próxima sincronización lo leerá como un registro modificado.",
   "connectors.preview_stock_sends": "Después de la primera sincronización, {n} de estos productos envían sus existencias a {service} cada vez que cambian en Celerp, menos los pedidos importados que aún están por enviar.",
-  "connectors.shopify_stock_sync_unset": "Su sincronización con {service} está desactivada, por lo que Celerp no envía sus existencias. En Inventario, seleccione el artículo y elija «Enviar a Shopify», o «Dejar de enviar a Shopify» para dejarla desactivada."
+  "connectors.shopify_stock_sync_unset": "Su sincronización con {service} está desactivada, por lo que Celerp no envía sus existencias. En Inventario, seleccione el artículo y elija «Enviar a Shopify», o «Dejar de enviar a Shopify» para dejarla desactivada.",
+  "connectors.stock_sku_repeated": "Este artículo no está vinculado a {service} y tiene el mismo SKU, {sku}, que otro que sí lo está, por lo que sus existencias no se envían allí. Asigne otro SKU a uno de los dos o elimine el que se añadió por error.",
+  "connectors.stock_sku_undivided": "Sus existencias no se envían a {service}: otro artículo tiene el mismo SKU, {sku}, y Celerp no puede saber a cuál de los dos pertenece una parte de las existencias. Asigne otro SKU a uno de los dos o elimine el que se añadió por error."
 }

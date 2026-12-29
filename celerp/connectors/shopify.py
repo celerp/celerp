@@ -515,7 +515,8 @@ class ShopifyConnector(ConnectorBase):
         exactly one location; any other item is skipped and named in the attention list
         with its reason. Whether a quantity is sent is decided per variant by _stock_step:
         never over a store movement Celerp has not counted. A linked item whose sync no person
-        has turned on or off sends nothing and is named in the list with how to decide."""
+        has turned on or off sends nothing and is named in the list with how to decide, and so
+        is an item whose stock stays here because another one has its SKU."""
         result = SyncResult(entity=SyncEntity.INVENTORY, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
         attention: list[dict] = []
@@ -524,6 +525,7 @@ class ShopifyConnector(ConnectorBase):
             items = await _upsert.list_items_with_external_id(ctx.company_id, platform="shopify")
             reviewed = await _upsert.first_sync_reviewed_stock(ctx.company_id, "shopify")
             undecided = await _upsert.items_awaiting_shop_sync(ctx.company_id)
+            repeated = await _upsert.repeated_sku_entries(ctx.company_id, "shopify", self.display_name)
         except Exception as exc:
             result.errors = [stored_line(exc, self.name, "Failed to load inventory")]
             result.attention = attention
@@ -531,9 +533,10 @@ class ShopifyConnector(ConnectorBase):
 
         def skip(item: dict, reason: str, **figures) -> None:
             result.skipped += 1
-            attention.append({"id": str(item.get("entity_id") or ""), "label": item.get("name") or item.get("sku") or "",
-                              "kind": "stock", "reason": t(reason, service=self.display_name, **figures)})
+            attention.append(_upsert.stock_entry(item, t(reason, service=self.display_name, **figures)))
 
+        attention += repeated
+        result.skipped += len(repeated)
         for item in undecided:
             skip(item, "connectors.shopify_stock_sync_unset")
         linked: list[dict] = []

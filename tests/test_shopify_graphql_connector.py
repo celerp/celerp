@@ -388,7 +388,7 @@ def _stock_row(n: int, quantity: float, *, variant: int | None = None, sku: str 
     item = SimpleNamespace(entity_id=f"item:{n}", state={
         "sku": sku or f"A{n}", "name": f"Mug {n}", "quantity": quantity,
         "external_links": {"shopify": copy.deepcopy(link)}})
-    return _outbound_row(item, "shopify", float(quantity), 1)
+    return _outbound_row(item, "shopify", float(quantity))
 
 
 def _variant(n: int, *, tracked=True, locations=(999,), available=7) -> dict:
@@ -438,6 +438,7 @@ async def _push_stock(ctx, book, calls, *, reviewed=None, answer=None, **store):
     with patch("celerp.connectors.upsert.list_items_with_external_id", new=AsyncMock(return_value=book.rows())), \
             patch("celerp.connectors.upsert.record_link_push", new=book.record), \
             patch("celerp.connectors.upsert.items_awaiting_shop_sync", new=AsyncMock(return_value=[])), \
+            patch("celerp.connectors.upsert.repeated_sku_entries", new=AsyncMock(return_value=[])), \
             patch("celerp.connectors.upsert.first_sync_reviewed_stock", create=True,
                   new=AsyncMock(return_value=reviewed or {})):
         with respx.mock(assert_all_called=False) as mock:

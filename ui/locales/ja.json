@@ -10524,5 +10524,7 @@
   "connectors.figure_line": "明細「{line}」の数量、単価、または金額",
   "connectors.attention_reread_refused": "{service} は、このレコードを再度読み取る Celerp のリクエストを受け付けませんでした。{service} でレコードを開いて保存すると、次回の同期で変更されたレコードとして読み取られます。",
   "connectors.preview_stock_sends": "最初の同期の後、これらの商品のうち {n} 件は、Celerp で在庫が変わるたびに、取り込んだ注文のうち未発送の分を差し引いた在庫を {service} に送信します。",
-  "connectors.shopify_stock_sync_unset": "この商品の{service}との同期はオフのため、Celerp は在庫を送信しません。在庫画面で商品を選択し、「Shopify に送信」を選んでください。オフのままにする場合は「Shopify への送信を停止」を選んでください。"
+  "connectors.shopify_stock_sync_unset": "この商品の{service}との同期はオフのため、Celerp は在庫を送信しません。在庫画面で商品を選択し、「Shopify に送信」を選んでください。オフのままにする場合は「Shopify への送信を停止」を選んでください。",
+  "connectors.stock_sku_repeated": "この品目は{service}に連携されておらず、連携済みの品目と同じSKU（{sku}）が付いているため、在庫は送信されません。どちらかのSKUを変更するか、誤って追加した方を削除してください。",
+  "connectors.stock_sku_undivided": "この品目の在庫は{service}に送信されません。同じSKU（{sku}）の品目がほかにあり、在庫の一部がどちらのものかCelerpでは判断できません。どちらかのSKUを変更するか、誤って追加した方を削除してください。"
 }

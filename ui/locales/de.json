@@ -10524,5 +10524,7 @@
   "connectors.figure_line": "Menge, Preis oder Betrag der Position \"{line}\"",
   "connectors.attention_reread_refused": "{service} hat die Anfrage von Celerp, diesen Datensatz erneut zu lesen, nicht angenommen. Öffnen Sie ihn in {service} und speichern Sie ihn. Die nächste Synchronisierung liest ihn dann als geänderten Datensatz.",
   "connectors.preview_stock_sends": "Nach der ersten Synchronisierung übertragen {n} dieser Produkte ihren Bestand bei jeder Änderung in Celerp an {service}, abzüglich der importierten Bestellungen, die noch zu versenden sind.",
-  "connectors.shopify_stock_sync_unset": "Die Synchronisierung mit {service} ist für diesen Artikel aus, daher überträgt Celerp seinen Bestand nicht dorthin. Wählen Sie den Artikel unter „Lager“ aus und dann „An Shopify übertragen“ oder „Übertragung an Shopify stoppen“, damit sie aus bleibt."
+  "connectors.shopify_stock_sync_unset": "Die Synchronisierung mit {service} ist für diesen Artikel aus, daher überträgt Celerp seinen Bestand nicht dorthin. Wählen Sie den Artikel unter „Lager“ aus und dann „An Shopify übertragen“ oder „Übertragung an Shopify stoppen“, damit sie aus bleibt.",
+  "connectors.stock_sku_repeated": "Dieser Artikel ist nicht mit {service} verknüpft und hat dieselbe SKU, {sku}, wie ein verknüpfter Artikel. Deshalb wird sein Bestand nicht dorthin gesendet. Geben Sie einem der beiden eine andere SKU oder löschen Sie den versehentlich angelegten.",
+  "connectors.stock_sku_undivided": "Sein Bestand wird nicht an {service} gesendet: Ein anderer Artikel hat dieselbe SKU, {sku}, und Celerp kann nicht erkennen, zu welchem der beiden ein Teil des Bestands gehört. Geben Sie einem der beiden eine andere SKU oder löschen Sie den versehentlich angelegten."
 }

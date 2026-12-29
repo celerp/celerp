@@ -611,6 +611,24 @@ async def items_awaiting_shop_sync(company_id: str) -> list:
     return await items_svc.items_awaiting_shop_sync(company_id)
 
 
+def stock_entry(item: dict, reason: str) -> dict:
+    """The attention entry of an item whose stock was not sent."""
+    return {"id": str(item.get("entity_id") or ""), "label": item.get("name") or item.get("sku") or "",
+            "kind": "stock", "reason": reason}
+
+
+async def repeated_sku_entries(company_id: str, platform: str, service: str) -> list[dict]:
+    """The attention entries of the items whose stock stays here because of a repeated SKU
+    (items_repeating_sku), each with how to mend it. Built anew by every stock push, so an
+    entry goes once the SKUs differ."""
+    from celerp_inventory import services as items_svc
+    from ui.i18n import t
+
+    return [stock_entry(item, t("connectors.stock_sku_undivided" if item["linked"] else "connectors.stock_sku_repeated",
+                                service=service, sku=item["sku"]))
+            for item in await items_svc.items_repeating_sku(company_id, platform)]
+
+
 async def list_item_for_external_identity(
     company_id: str, platform: str, product_id: str, variation_id: str | None
 ) -> list:
