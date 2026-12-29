@@ -786,6 +786,8 @@ function serverEnv(dbUrl, cfg) {
     // server picks the desktop's update texts and Settings cards by it.
     CELERP_INSTALL_CHANNEL: "electron",
     CELERP_API_PORT: String(apiPort),
+    // Where both reach the API: the UI for every page, the API for a module's own api_request.
+    API_URL: `http://127.0.0.1:${apiPort}`,
     CELERP_UI_PORT: String(uiPort),
     CELERP_PG_BIN_DIR: pgBinDir(),
     ...resolveStorageEnv(cfg),
@@ -888,7 +890,7 @@ function serverArgs(asgiApp, port) {
 function startUi(dbUrl, cfg) {
   return new Promise((resolve, reject) => {
     // uiPort is pre-allocated by the caller; no need to allocate here.
-    const env = { ...serverEnv(dbUrl, cfg), API_URL: `http://127.0.0.1:${apiPort}` };
+    const env = serverEnv(dbUrl, cfg);
     uiProcess = spawn(...serverCommand("ui.app:app", uiPort), { cwd: APP_DIR, env, stdio: "pipe" });
     const uiLog = openProcessLog("ui.log");
     const logFile = path.join(LOG_DIR, "ui.log");

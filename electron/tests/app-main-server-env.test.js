@@ -66,6 +66,31 @@ test("both servers are told they run in the desktop app",
     expect(envs.ui.CELERP_INSTALL_CHANNEL).toBe("electron");
   });
 
+test("both servers are given the address the API listens on",
+  async function test_both_servers_get_the_address_of_the_api() {
+    const started = {};
+    const childProcess = {
+      execFileSync: () => "",
+      spawn: (bin, args, opts) => {
+        started[args.includes("ui.app:app") ? "ui" : "api"] = { args, env: opts.env };
+        const server = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+        setImmediate(() => server.emit("error", new Error("test boundary")));
+        return server;
+      },
+    };
+    const { startServer } = loadAppMain({
+      app: { getPath: () => fs.mkdtempSync(path.join(os.tmpdir(), "celerp-env-")) },
+      extraFakes: { child_process: childProcess },
+    });
+
+    await expect(startServer("api", "postgresql://db", {})).rejects.toThrow("test boundary");
+    await expect(startServer("ui", "postgresql://db", {})).rejects.toThrow("test boundary");
+
+    const port = started.api.args[started.api.args.indexOf("--port") + 1];
+    expect(started.api.env.API_URL).toBe(`http://127.0.0.1:${port}`);
+    expect(started.ui.env.API_URL).toBe(started.api.env.API_URL);
+  });
+
 // A server process that starts and keeps running, printing nothing.
 function runningServer() {
   return Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), exitCode: null });
