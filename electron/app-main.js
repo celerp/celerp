@@ -103,6 +103,8 @@ const MODULE_DIR = path.join(DATA_DIR, "modules");
 const CONFIG_PATH = path.join(DATA_DIR, "celerp-config.json");
 const PYTHON_CONFIG_PATH = path.join(DATA_DIR, "config.toml");
 const PG_PASSWORD_PATH = path.join(DATA_DIR, "pg-password");
+// The SQLSTATE of Postgres's "password authentication failed".
+const WRONG_PASSWORD = "28P01";
 
 /** Read the persisted per-install bundled-Postgres password, or null if absent. */
 function _readStoredDbPassword() {
@@ -114,6 +116,12 @@ function _readStoredDbPassword() {
   }
 }
 
+/** Persist the per-install bundled-Postgres password. */
+function _storeDbPassword(pw) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(PG_PASSWORD_PATH, pw, { mode: 0o600 });
+}
+
 /**
  * Effective password for the bundled Postgres cluster (loopback-only).
  * - Stored per-install secret if present (new installs).
@@ -123,6 +131,8 @@ function _readStoredDbPassword() {
  * - Existing clusters initialised before per-install passwords (PG_VERSION present,
  *   no stored file): keep the legacy "celerp" and are never migrated (zero risk;
  *   loopback-only either way).
+ * - A cluster that refuses it (its password file was lost or replaced) gets a new one
+ *   when it starts (resetBundledDbPassword).
  */
 function getBundledDbPassword() {
   const stored = _readStoredDbPassword();
@@ -130,8 +140,7 @@ function getBundledDbPassword() {
   const firstBoot = !fs.existsSync(path.join(pgDataDir(), "PG_VERSION"));
   if (firstBoot) {
     const pw = require("crypto").randomBytes(24).toString("hex");
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(PG_PASSWORD_PATH, pw, { mode: 0o600 });
+    _storeDbPassword(pw);
     return pw;
   }
   return "celerp";
@@ -232,17 +241,15 @@ const formerUiPorts = new Set();
 const { watchForRestart, classifyNavigation, restartUrl, fullRelaunch } = require("./restart");
 const { createShutdown, stopOwnDatabase } = require("./shutdown");
 const { waitForServer, rebuildProgress, lineSplitter, outputTail } = require("./api-wait");
-// Stops the servers and then the database, once; every way the app exits waits for it.
-const lifecycle = createShutdown({
-  children: () => [apiProcess, uiProcess],
-  stopDatabase: () => stopOwnDatabase({
-    instance: pgInstance,
-    pgCtl: pgCtlPath,
-    dataDir: pgDataDir,
-    run: (bin, args) => new Promise((resolve, reject) => childProcess.execFile(
-      bin, args, { timeout: 15000, windowsHide: true }, (err) => (err ? reject(err) : resolve()))),
-  }),
+const stopDatabase = () => stopOwnDatabase({
+  instance: pgInstance,
+  pgCtl: pgCtlPath,
+  dataDir: pgDataDir,
+  run: (bin, args) => new Promise((resolve, reject) => childProcess.execFile(
+    bin, args, { timeout: 15000, windowsHide: true }, (err) => (err ? reject(err) : resolve()))),
 });
+// Stops the servers and then the database, once; every way the app exits waits for it.
+const lifecycle = createShutdown({ children: () => [apiProcess, uiProcess], stopDatabase });
 const {
   dbModeDecision,
   applyDbModePersist,
@@ -483,7 +490,27 @@ function serverCommand(asgiApp, port) {
   return [command, [...prefix, ...serverArgs(asgiApp, port)]];
 }
 
-async function startPostgres(dbPort) {
+/**
+ * Give the bundled cluster, which is stopped, a new password and keep it for the next
+ * starts. Its files are the user's own, so Postgres's single-user mode opens it without
+ * the lost password; it listens on no port, and the books are left as they are. The
+ * password goes in on stdin, where no other program sees it, and is kept only once the
+ * cluster has it: a reset cut short is done again by the next start.
+ */
+function resetBundledDbPassword(dataDir) {
+  const password = require("crypto").randomBytes(24).toString("hex");
+  const postgres = path.join(path.dirname(pgCtlPath()), process.platform === "win32" ? "postgres.exe" : "postgres");
+  const [command, ...args] = [...restrictedLauncher(), postgres, "--single", "-D", dataDir, "postgres"];
+  const r = childProcess.spawnSync(command, args, { input: `ALTER ROLE celerp PASSWORD '${password}';\n`,
+    encoding: "utf8", windowsHide: true, timeout: 5 * 60 * 1000 });
+  if (r.status !== 0) {
+    const output = r.stderr || r.error?.message || `exit code ${r.status}`;
+    throw new Error(startFailure({ exitCode: r.status, output, folder: dataDir }) ?? clusterStartFailure(dataDir, output));
+  }
+  _storeDbPassword(password);
+}
+
+async function startPostgres(dbPort, { passwordReset = false } = {}) {
   const dataDir = pgDataDir();
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -545,7 +572,17 @@ async function startPostgres(dbPort) {
 
   // Create database if it doesn't exist yet
   const client = pgInstance.getPgClient();
-  await client.connect();
+  try {
+    await client.connect();
+  } catch (e) {
+    if (e.code !== WRONG_PASSWORD) throw e;
+    if (passwordReset) throw new Error(clusterStartFailure(dataDir, e.message));
+    // On Windows the cluster can be outside DATA_DIR (windowsPgPaths), so it outlives the
+    // password when that folder is removed or replaced. It may be the user's only books.
+    await stopDatabase();
+    resetBundledDbPassword(dataDir);
+    return startPostgres(dbPort, { passwordReset: true });
+  }
   try {
     await client.query("CREATE DATABASE celerp;");
   } catch (e) {
@@ -1857,6 +1894,7 @@ app.whenReady().then(async () => {
       startPostgres: dbConfig.useBundledPg && (async () => {
         setLoadingStatus("Starting database…");
         await startPostgres(dbPort);
+        dbConfig.url = resolveDatabaseConfig(dbPort, cfg).url; // the start may have set a new password
       }),
       // An older copy (an old installer or download run again) must not open data a
       // newer Celerp has used: its migrations and module seeding would rewind it.
