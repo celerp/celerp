@@ -13,6 +13,8 @@ import ast
 import os
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
@@ -174,6 +176,7 @@ def test_a_read_safe_function_writing_company_data_is_found(tmp_path, monkeypatc
         "reprice:22 write update -> items", "keep:26 add -> items"]
 
 
+@pytest.mark.timeout(240)  # reads every source file of the app: about 30 s of processor time
 def test_every_read_safe_function_writes_only_infrastructure_tables():
     graph = mutation_census.static_calls.Graph()
     assert set(mutation_census.READ_SAFE) <= set(graph.functions)
