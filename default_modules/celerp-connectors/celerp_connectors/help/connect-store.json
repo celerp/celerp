@@ -6,11 +6,11 @@
   "routes": ["/settings/cloud", "/settings/connectors/{platform}", "/settings/connectors/{platform}/first-sync"],
   "permission": "manage_integrations",
   "order": 1,
-  "checked": "331648ff42c2a74d4320a614d86580a92815c2d54eaf66297e0cb474016d7b69",
+  "checked": "9e5c34a2363c532acf2fa17d7fd3c2cc94b9a7d8c208211fb6019a4171b79218",
   "steps": [
     {
-      "text": "Open {access} from Settings. Celerp Connect adds {website} to bring in orders, products and customers from Shopify and WooCommerce on a schedule.",
-      "labels": {"access": "settings_cloud.web_access", "website": "cloud.feature_website_title"},
+      "text": "Open {access} from Settings. Celerp Connect adds {website} to bring in orders, products and customers from Shopify and WooCommerce on a schedule. Shopify connects through the Low Stock Reorder app: choose {shopify} on the {website} tab, or enter a link code the app shows. Its sync needs the Inventory Sync plan in that app, or Connect + AI.",
+      "labels": {"access": "settings_cloud.web_access", "website": "cloud.feature_website_title", "shopify": "connectors.shopify_connect"},
       "image": "img/connect-store-1.webp",
       "capture": {"route": "/settings/cloud", "selector": "main .cloud-feature-card:has-text('Website Sync')", "actions": [], "evidence": ["{website}"]}
     },
