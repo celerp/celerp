@@ -9,6 +9,8 @@ note finalized past the sale's checks.
 """
 from __future__ import annotations
 
+import re
+
 from fasthtml.common import to_xml
 
 
@@ -30,4 +32,5 @@ def test_draft_line_carries_its_asset_and_source_line():
 
 def test_plain_line_carries_nothing():
     html = _page({"line_id": "l1", "description": "Service", "quantity": 1, "unit_price": 900})
-    assert 'data-carry="' not in html
+    # No carried input on the line; the page's script names the attribute in a selector.
+    assert not re.search(r'<input[^>]*data-carry="', html)
