@@ -27,6 +27,6 @@ def test_untyped_quotation_audit_and_delivery_buttons_in_any_language(list_type,
 
 @pytest.mark.parametrize("list_type,expected", [("", lambda: t("page.lists")), ("quotation", lambda: t("page.lists")),
                                                 ("audit", lambda: t("nav.audits")),
-                                                ("transfer", lambda: list_type_label("transfer"))])
+                                                ("transfer", lambda: t("nav.transfers"))])
 def test_the_lists_page_heading_names_the_type_it_is_filtered_to(list_type, expected):
     assert _lists_page_heading(list_type) == expected()
