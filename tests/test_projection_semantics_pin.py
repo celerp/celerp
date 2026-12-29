@@ -49,7 +49,7 @@ PINNED = {
     "celerp/ai/usage.py": "e2c72bb1a430d0f7",
     "celerp/alembic_config.py": "6865e9f390bb934a",
     "celerp/capacity.py": "b795ad50e1769f7f",
-    "celerp/cli.py": "831d797c64330fd3",
+    "celerp/cli.py": "191f8a5c93285f7a",
     "celerp/compat.py": "a64e620c0874f61a",
     "celerp/compliance/__init__.py": "2affe36a7e47d5f8",
     "celerp/compliance/answers.py": "db5a4b0ccaa3ad78",

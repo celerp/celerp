@@ -45173,5 +45173,7 @@
     "tests/test_shopify_stock_switch.py::test_nothing_is_switched_on_or_listed_while_stock_does_not_go_out": 0.4241056938190013,
     "tests/test_l10n_golden.py::test_a_pinned_pack_version_is_compared_with_the_pin": 0.0026854599127545953,
     "tests/test_l10n_golden.py::test_another_countrys_pinned_version_is_not_the_pin": 0.0026854599127545953,
-    "tests/test_l10n_golden.py::test_every_locked_pack_version_has_its_expectation": 0.030244367895647883
+    "tests/test_l10n_golden.py::test_every_locked_pack_version_has_its_expectation": 0.030244367895647883,
+    "tests/test_cli.py::test_wait_ready_prints_the_link_after_a_slow_start": 1.9541201789397746,
+    "tests/test_cli.py::test_wait_ready_stops_at_a_given_limit": 0.6209701399784535
 }
