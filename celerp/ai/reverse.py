@@ -157,6 +157,9 @@ WAY_BACK: dict[tuple[str, str], str] = {
     ('POST', '/companies/me/locations/import/batch'): 'reason:import',
     ('DELETE', '/companies/me/locations/{location_id}'): 'tool:POST /companies/me/locations',
     ('PATCH', '/companies/me/locations/{location_id}'): 'tool:PATCH /companies/me/locations/{location_id}',
+    # A logo set by mistake is removed; a removed logo is put back by setting its picture again.
+    ('DELETE', '/companies/me/logo'): 'tool:POST /companies/me/logo',
+    ('POST', '/companies/me/logo'): 'tool:DELETE /companies/me/logo',
     ('POST', '/companies/me/modules/buy'): 'reason:counter_document',
     ('POST', '/companies/me/modules/import'): 'tool:POST /companies/me/modules/{module_name}/delete',
     ('POST', '/companies/me/modules/import-path'): 'tool:POST /companies/me/modules/{module_name}/delete',
