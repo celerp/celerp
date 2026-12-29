@@ -2176,7 +2176,7 @@ async def restore_company(path: Path, *, mode: str, user_id=None, current_compan
             if await upgrade_restored(session, new_id, m.get("projection_semantics", 0)):
                 await session.refresh(company)
             if differing:
-                company = await locked_company(session, new_id)
+                [company] = await take_company_locks(session, lambda: locked_company(session, new_id))
                 company.settings = {**company.settings, "restored_backup": {
                     **company.settings["restored_backup"],
                     "differing_records": differing[:FILES_SHOWN], "differing_count": len(differing)}}
