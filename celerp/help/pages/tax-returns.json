@@ -6,7 +6,7 @@
   "routes": ["/reports/tax-returns", "/reports/tax-returns/{rtype}/{period}", "/reports/tax-returns/{rtype}/{period}/export"],
   "permission": "manage_accounting",
   "order": 12,
-  "checked": "f3bf6045a4422c87d5d349744f4c37cdc324cc9cb0fb3c729a397364beb94261",
+  "checked": "9ca40afbd7f3a01e5b8d0bc42453d380dc43bdd2f2465fa9c07923a9cffd457c",
   "steps": [
     {
       "text": "Open {reports} and choose {title}. {summary}",
