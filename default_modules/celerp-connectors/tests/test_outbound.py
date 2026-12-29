@@ -163,6 +163,12 @@ def ctx_quickbooks():
     )
 
 
+def _quickbooks_query(request):
+    """QuickBooks' answer to a query: the Services item, and nothing for any other entity."""
+    found = {"Item": [{"Id": "7"}]} if " FROM Item " in request.url.params["query"] else {}
+    return httpx.Response(200, json={"QueryResponse": found})
+
+
 @pytest.mark.usefixtures("inside_execution")
 @pytest.mark.asyncio
 async def test_quickbooks_sync_invoices_out_success(qb, ctx_quickbooks):
@@ -175,7 +181,7 @@ async def test_quickbooks_sync_invoices_out_success(qb, ctx_quickbooks):
          patch("celerp.connectors.upsert.mark_doc_pushed", new=AsyncMock()):
         with respx.mock:
             respx.get("https://quickbooks.api.intuit.com/v3/company/1234567890/query").mock(
-                return_value=httpx.Response(200, json={"QueryResponse": {"Item": [{"Id": "7"}]}})
+                side_effect=_quickbooks_query
             )
             respx.post("https://quickbooks.api.intuit.com/v3/company/1234567890/invoice").mock(
                 return_value=httpx.Response(200, json={"Invoice": {"Id": "qb-inv-1"}})
@@ -208,7 +214,7 @@ async def test_quickbooks_sync_invoices_out_error_accumulation(qb, ctx_quickbook
          patch("celerp.connectors.upsert.mark_doc_pushed", new=AsyncMock()):
         with respx.mock:
             respx.get("https://quickbooks.api.intuit.com/v3/company/1234567890/query").mock(
-                return_value=httpx.Response(200, json={"QueryResponse": {"Item": [{"Id": "7"}]}})
+                side_effect=_quickbooks_query
             )
             respx.post("https://quickbooks.api.intuit.com/v3/company/1234567890/invoice").mock(
                 side_effect=side_effect

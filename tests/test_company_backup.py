@@ -2711,13 +2711,15 @@ async def test_export_streams_rows_in_batches(real_engine, real_client, tmp_path
 
 
 async def test_import_inserts_rows_in_batches(real_engine, real_client, tmp_path, monkeypatch):
-    """No single restore insert writes more than BATCH_ROWS rows of a table."""
+    """No single insert of a restore writes more rows of a table than its batch holds: the
+    copy's rows by BATCH_ROWS, the replay that checks them by REPLAY_BATCH."""
     cb = _bk_cb()
     _bk_local(monkeypatch, tmp_path)
     _, cid, tok = await _bk_setup(real_engine)
     await _bk_extra_ledger(real_engine, cid, 5, "batch")
     data = await download(real_client, tok)
     monkeypatch.setattr(cb, "BATCH_ROWS", 2)
+    monkeypatch.setattr("celerp.projections.engine.REPLAY_BATCH", 2)
     with _BkSqlSpy("ledger") as ledger_spy, _BkSqlSpy("projections") as projection_spy:
         new = await _bk_restore_new(real_client, tok, data)
     for spy in (ledger_spy, projection_spy):

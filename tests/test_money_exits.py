@@ -864,8 +864,11 @@ def test_baseline_holds_only_lines_main_already_had():
     base = _git("merge-base", "HEAD", "origin/main")
     assert base.returncode == 0, base.stderr
     sha = base.stdout.strip()
-    at_base = {path: {ln.strip() for ln in _git("show", f"{sha}:{path}").stdout.splitlines()}
-               for path in {path for path, _, _ in _BASELINE}}
+    at_base = {}
+    for path in {path for path, _, _ in _BASELINE}:
+        shown = _git("show", f"{sha}:{path}")
+        assert shown.returncode == 0, f"{path} could not be read at {sha[:12]}: {shown.stderr}"
+        at_base[path] = {ln.strip() for ln in shown.stdout.splitlines()}
     missing = [f"{path} {rule}: {text}" for path, rule, text in sorted(set(_BASELINE)) if text not in at_base[path]]
     assert not missing, f"lines not on main at {sha[:12]}: fix them, do not freeze them:\n" + "\n".join(missing)
 
