@@ -844,6 +844,42 @@ def _account_total(projections: dict, account: str) -> Decimal:
                 for e in s["entries"] if e.get("account") == account), Decimal(0))
 
 
+async def test_unmatch_last_fx_installment_voids_rounded_entry(client, session):
+    """In JPY books the second half of a USD 202 invoice posts the 15,200 left, not the 15,201
+    it converts to. Undoing its line takes that entry off the books and leaves the first half;
+    the line then pays the invoice again."""
+    co = await B.company(client)
+    r = await client.patch("/companies/me/books", headers=co["h"], json={"currency": "JPY"})
+    assert r.status_code == 200, r.text
+    bk = await B.bank(client, co["h"], currency="USD", rate=150.5)
+    inv = await _invoice(client, co["h"], 202.0, currency="USD", rate=150.5)
+    await _one_month(client, co, bk, [("2026-01-05", "ACME FIRST", "101.00"), ("2026-01-20", "ACME SECOND", "101.00")])
+    lines = sorted(B.all_lines(await B.groups(client, co, bk["id"])), key=lambda line: str(line["line_date"]))
+
+    async def pay(line):
+        r = await B.resolve(client, co, bk["id"], decisions=[{
+            "line_ids": [line["id"]], "kind": "pay_doc", "docs": [{"doc_id": inv, "amount": 101.0}]}])
+        assert r.json()["results"][0]["ok"], r.text
+
+    bank_code = bk["chart_account_code"]
+    for line in lines:
+        await pay(line)
+    assert _account_total(await _projections(session, co), bank_code) == Decimal("30401")
+
+    r = await client.post(f"{B.API}/bank/{bk['id']}/unmatch", json={"line_ids": [lines[1]["id"]],
+                                                                    "idempotency_key": B.key()}, headers=co["h"])
+    assert r.status_code == 200, r.text
+    after = await _projections(session, co)
+    assert after[f"je:auto:{inv}:pay:0"]["status"] == "posted"
+    assert after[f"je:auto:{inv}:pay:1"]["status"] == "void"
+    assert _account_total(after, bank_code) == Decimal("15201")
+    assert await _open_balance(client, co["h"], inv) == Decimal("101")
+
+    await pay(lines[1])
+    assert _account_total(await _projections(session, co), bank_code) == Decimal("30401")
+    assert await _open_balance(client, co["h"], inv) == Decimal("0")
+
+
 async def test_undo_of_a_document_payment_line_restores_everything(client, session):
     """A line that paid an invoice (with a fee taken out) is undone: the payment is deleted
     with its index, its entry and the fee entry are voided together, and the invoice, the
