@@ -10,6 +10,7 @@ name and date both come in, once, in whatever order the file lists them.
 """
 from __future__ import annotations
 
+import asyncio
 import re
 from html import escape
 from unittest.mock import AsyncMock
@@ -72,6 +73,12 @@ def books(client, auth, monkeypatch, tmp_path):
             assert r.status_code == 200, r.text
             return r.json()["id"]
 
+        async def edit(self, contact_id, **new):
+            """The person corrects a contact in the directory."""
+            r = await client.patch(f"/crm/contacts/{contact_id}", headers=auth["headers"], json={
+                "fields_changed": {field: {"new": value} for field, value in new.items()}})
+            assert r.status_code == 200, r.text
+
         async def step(self, step, text, **form):
             ref = import_stage.write_stage(_COMPANY_A, text)
             with _patched_api(_COMPANY_A, create_doc=create, list_contacts=self.list_contacts,
@@ -93,6 +100,11 @@ def books(client, auth, monkeypatch, tmp_path):
 def _count(page: str, key: str) -> int:
     found = re.search(r'import-card-value">(\d+)</div>\s*<div class="import-card-label">' + re.escape(t(key)), page)
     return int(found.group(1))
+
+
+def _left_out(row: int, contact: str, direction: str = "sales") -> str:
+    return escape(t("subscriptions_import.repeated", row=row, subscription=", ".join(
+        ("Support plan", "2026-01-01", t(f"subscriptions.type_{direction}"), contact))), quote=False)
 
 
 async def test_a_contact_is_found_by_its_name_or_email(books):
@@ -213,7 +225,7 @@ async def test_a_file_imported_again_after_its_contact_was_changed_adds_nothing(
     if known_after and not known_before:
         await books.contact(name="Acme", email="billing@acme.test")
     await books.choose((await books.subs())[0], other, "Acme Holdings Ltd")
-    named = escape(t("subscriptions_import.repeated", name="Support plan", start_date="2026-01-01"), quote=False)
+    named = _left_out(1, written)
     assert named in await books.step("revalidate", text)
     page = await books.step("confirm", text)
     assert named in page and (_count(page, "msg.created"), _count(page, "msg.skipped")) == (0, 1)
@@ -222,6 +234,40 @@ async def test_a_file_imported_again_after_its_contact_was_changed_adds_nothing(
     page = await books.step("confirm", text + row.format("Zed"))
     assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (1, 1)
     assert [s["contact_name"] for s in await books.subs()] == ["Acme Holdings Ltd", "Zed"]
+
+
+@pytest.mark.parametrize("field,old,new", [
+    ("email", "ann@example.test", "accounts@example.test"),
+    ("company_name", "Ann Trading", "Ann Trading Ltd"),
+    ("name", "Ann", "Ann Example"),
+])
+@pytest.mark.parametrize("taken_over", [False, True])
+async def test_a_file_imported_again_after_the_directory_was_corrected_adds_nothing(books, field, old, new, taken_over):
+    """What the file calls a contact is what the directory called it when the row came in, also
+    when another contact is called that now."""
+    ann = await books.contact(name="Ann", email="ann@example.test", company_name="Ann Trading")
+    row = "Support plan,sales,monthly,2026-01-01,{}\n"
+    assert _count(await books.step("confirm", HEAD + row.format(old)), "msg.created") == 1
+    await books.edit(ann, **{field: new})
+    if taken_over:
+        await books.contact(**{"name": "Bob", field: old})
+    page = await books.step("confirm", HEAD + row.format(old.upper()))
+    assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (0, 1)
+    assert t("subscriptions_import.not_imported", n=1) in page
+    # Another customer of the plan still comes in.
+    page = await books.step("confirm", HEAD + row.format(old) + row.format("zed@example.test"))
+    assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (1, 1)
+    assert len(await books.subs()) == 2
+
+
+async def test_a_row_without_a_contact_is_not_taken_for_a_customer_without_an_email(books):
+    await books.contact(name="Ann")
+    row = "Support plan,sales,monthly,2026-01-01,{}\n"
+    await books.step("confirm", HEAD + row.format("Ann"))
+    page = await books.step("confirm", HEAD + row.format(""))
+    assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (1, 0)
+    page = await books.step("confirm", HEAD + row.format("") + row.format("Ann"))
+    assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (0, 2)
 
 
 async def test_two_customers_whose_contacts_were_both_changed_stay_two(books):
@@ -245,23 +291,56 @@ async def test_a_row_that_cannot_be_told_from_a_changed_one_is_named_and_not_bil
     await books.step("confirm", HEAD + row.format("Ann"))
     books.list_ledger = unread
     page = await books.step("confirm", HEAD + row.format("Bob"))
-    named = escape(t("subscriptions_import.repeated", name="Support plan", start_date="2026-01-01"), quote=False)
+    named = _left_out(1, "Bob")
     assert named in page and _count(page, "msg.skipped") == 1
     assert [s["contact_name"] for s in await books.subs()] == ["Ann"]
 
 
-async def test_a_repeated_subscription_is_named_with_what_brings_it_in(books):
+async def test_each_repeated_row_is_named_by_its_number_customer_and_direction(books):
+    row = "Support plan,{},monthly,2026-01-01,{}\n"
+    text = HEAD + row.format("sales", "Ann") + row.format("sales", "Bob") + row.format("purchasing", "Bob")
+    assert _count(await books.step("confirm", text), "msg.created") == 3
+    said = [_left_out(1, "Ann"), _left_out(2, "Bob"), _left_out(3, "Bob", "purchasing")]
+    for step, title in (("revalidate", "docs_import.left_out"), ("confirm", "subscriptions_import.not_imported")):
+        page = await books.step(step, text)
+        assert all(s in page for s in said) and t(title, n=3) in page, step
+
+
+async def test_the_histories_of_one_plan_are_read_together(books):
+    """Every customer of a plan is still told apart, and no more reads run at once than the app
+    has connections to spare for them."""
+    from ui.routes.subscriptions_import import _HISTORIES_AT_ONCE
+    names = [f"Customer {n}" for n in range(_HISTORIES_AT_ONCE * 2 + 1)]
+    row = "Support plan,sales,monthly,2026-01-01,{}\n"
+    await books.step("confirm", HEAD + "".join(map(row.format, names)))
+    read, running, most = books.list_ledger, 0, 0
+
+    async def watched(token, params=None):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.01)
+        running -= 1
+        return await read(token, params)
+
+    books.list_ledger = watched
+    page = await books.step("confirm", HEAD + "".join(map(row.format, [*names, "Zed"])))
+    assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (1, len(names))
+    assert most == _HISTORIES_AT_ONCE
+
+
+async def test_a_repeated_subscription_is_named_and_comes_in_under_another_name(books):
     """Repeated in the file, or a corrected row of one already in: named on the review and the
     result, counted as skipped, and in once under another name."""
     await books.contact(name="Ann")
     row = "{},sales,{},2026-01-01,Ann\n"
-    named = escape(t("subscriptions_import.repeated", name="Support plan", start_date="2026-01-01"), quote=False)
+    named = _left_out(2, "Ann")
     text = HEAD + row.format("Support plan", "monthly") + row.format("Support plan", "annually")
     assert named in await books.step("revalidate", text)
     page = await books.step("confirm", text)
     assert named in page and (_count(page, "msg.created"), _count(page, "msg.skipped")) == (1, 1)
     page = await books.step("confirm", HEAD + row.format("Support plan", "quarterly"))
-    assert named in page and "Try again" not in page and _count(page, "msg.skipped") == 1
+    assert _left_out(1, "Ann") in page and "Try again" not in page and _count(page, "msg.skipped") == 1
     page = await books.step("confirm", HEAD + row.format("Support plan yearly", "annually"))
     assert _count(page, "msg.created") == 1
     assert [(s["name"], s["frequency"]) for s in await books.subs()] == [
@@ -275,7 +354,7 @@ async def test_a_corrected_row_is_named_when_the_subscriptions_cannot_be_read(bo
     await books.step("confirm", HEAD + row.format("monthly"))
     monkeypatch.setattr("ui.routes.subscriptions_import._agreements", unread)
     page = await books.step("confirm", HEAD + row.format("annually"))
-    assert _count(page, "msg.skipped") == 1 and "Try again" not in page
+    assert _count(page, "msg.skipped") == 1 and "Try again" not in page and _left_out(1, "Ann") in page
     assert t("subscriptions_import.not_imported", n=1) in page
     assert [s["frequency"] for s in await books.subs()] == ["monthly"]
 

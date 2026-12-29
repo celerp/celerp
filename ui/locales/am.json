@@ -3596,7 +3596,7 @@
   "subscriptions_import.upsert_label": "ስም + የመጀመሪያ ቀን",
   "subscriptions_import.to_check": "መፈተሽ ያለባቸው የደንበኝነት ምዝገባዎች ({n})",
   "subscriptions_import.not_imported": "ያልገቡ ({n})",
-  "subscriptions_import.repeated": "{name}፣ {start_date}፦ ይህ ስም እና የመጀመሪያ ቀን ያለው የደንበኝነት ምዝገባ በ Celerp ወይም በዚህ ፋይል ውስጥ አስቀድሞ አለ፣ ስለዚህ ይህ ረድፍ ተትቷል። እሱንም ለማስገባት በፋይሉ ውስጥ ሌላ ስም ይስጡት።",
+  "subscriptions_import.repeated": "ረድፍ {row}፣ {subscription}፦ ይህ በ Celerp ውስጥ ወይም በዚህ ፋይል ቀደም ባለ ረድፍ ውስጥ ካለ የደንበኝነት ምዝገባ ጋር ይዛመዳል፣ ስለዚህ ይህ ረድፍ ተትቷል። ያንን የደንበኝነት ምዝገባ ለመቀየር በ Celerp ውስጥ ይክፈቱት። ይህ ረድፍ የተለየ ስምምነት ከሆነ በ Celerp ውስጥ ይፍጠሩት።",
   "subscriptions_import.contact_unmatched": "{name}: Celerp {contact}ን ከአንድ እውቂያ ጋር ብቻ ማዛመድ አልቻለም፣ ስለዚህ ያለተያያዘ እውቂያ ይገባል። እውቂያ ለመምረጥ ምዝገባውን ይክፈቱ።",
   "subscriptions_import.left_out_direction": "{name}: ሽያጭ ወይም ግዢ መሆኑ አልተመረጠም",
   "subscriptions_import.left_out_frequency": "{name}: የክፍያ መጠየቂያ ድግግሞሽ አልተመረጠም",

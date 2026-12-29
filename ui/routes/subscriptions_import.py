@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 from collections import Counter
@@ -82,6 +83,8 @@ _FREQUENCY_WORDS = {
 _CONTACT_PAGE = 500
 # What a file can name a contact by, the surest first.
 _CONTACT_KEYS = ("id", "email", "name", "company_name")
+# Histories read at once: few enough that none waits too long for a connection to the API.
+_HISTORIES_AT_ONCE = 4
 
 
 def _plain(value) -> str:
@@ -123,11 +126,12 @@ def _same_contact(a: dict, b: dict) -> bool:
     return _plain(a.get("contact_name")) == _plain(b.get("contact_name"))
 
 
-async def _made_as(token: str, agreement: dict) -> dict | None:
+async def _made_as(token: str, agreement: dict, turn: asyncio.Semaphore) -> dict | None:
     """The subscription as its first event made it, before anyone changed it; None when its history
     cannot tell."""
     try:
-        page = await api.list_ledger(token, {"entity_id": agreement["id"], "after": 0, "limit": 1})
+        async with turn:
+            page = await api.list_ledger(token, {"entity_id": agreement["id"], "after": 0, "limit": 1})
     except APIError as e:
         api.raise_if_signed_out(e)
         return None
@@ -136,22 +140,26 @@ async def _made_as(token: str, agreement: dict) -> dict | None:
 
 def _is_row(agreement: dict, record: dict, written: str) -> bool:
     """Whether ``agreement`` is the subscription of a row naming its contact as ``written``: by its
-    contact now, or by the one it was made with, which a person may have changed since. One whose
-    history was read and cannot tell counts as the row's, so no customer is billed twice."""
+    contact now, or by any key of the one it was made with: a person may have chosen another since,
+    or corrected it in the directory. One whose history was read and cannot tell counts as the
+    row's, so no customer is billed twice."""
     if _same_contact(agreement, record):
         return True
     if "made_as" not in agreement:
         return False
     made = agreement["made_as"]
-    return made is None or _same_contact(made, record) or _plain(made.get("contact_name")) == _plain(written)
+    return made is None or _same_contact(made, record) or bool(_plain(written)) and _plain(written) in {
+        _plain(made.get(f"contact_{key}")) for key in _CONTACT_KEYS}
 
 
 def _named_alike(subscription: dict) -> tuple[str, str]:
     return str(subscription.get("name") or "").lower(), str(subscription.get("start_date") or "")
 
 
-def _repeated(record: dict) -> str:
-    return t("subscriptions_import.repeated", name=record["name"], start_date=record["start_date"])
+def _repeated(row: int, record: dict, written: str) -> str:
+    direction = "subscriptions.type_purchasing" if record["doc_type"] == "subscription_po" else "subscriptions.type_sales"
+    return t("subscriptions_import.repeated", row=row, subscription=", ".join(
+        filter(None, (record["name"], record["start_date"], t(direction), written))))
 
 
 def _contact_finder(contacts: list[dict]):
@@ -185,12 +193,14 @@ def _answers(rows: list[dict], form, field: str, known: dict[str, str], assumed:
 
 
 def _subscription_records(rows: list[dict], contacts: list[dict], agreements: list[dict], directions: dict,
-                          frequencies: dict) -> tuple[list[dict], list[str], list[str], list[str]]:
-    """The subscriptions in the spreadsheet as the import sends them, why each one left out is, the
-    rows that repeat a subscription in the file or in ``agreements``, and the notes on those whose
-    contact is not linked."""
+                          frequencies: dict) -> tuple[list[tuple[dict, str]], list[str], list[str], list[str]]:
+    """The subscriptions in the spreadsheet as the import sends them, each with what is said when
+    Celerp answers that it has it already; why each one left out is; the rows that repeat a
+    subscription in the file or in ``agreements``; and the notes on those whose contact is not
+    linked."""
     find = _contact_finder(contacts)
     records: list[dict] = []
+    if_there: list[str] = []
     refused: list[str] = []
     repeated: list[str] = []
     notes: list[str] = []
@@ -199,7 +209,7 @@ def _subscription_records(rows: list[dict], contacts: list[dict], agreements: li
         taken.setdefault(_named_alike(a), []).append(a)
     imported = set(taken)
     told_apart: list[tuple[str, str]] = []
-    for r in rows:
+    for number, r in enumerate(rows, 1):
         name = str(r.get("name") or "").strip()
         start_date = str(r.get("start_date") or "").strip()
         if not name or not start_date:
@@ -237,9 +247,10 @@ def _subscription_records(rows: list[dict], contacts: list[dict], agreements: li
         }
         alike = taken.setdefault(_named_alike(record), [])
         if any(a.get("doc_type") == doc_type and _is_row(a, record, written) for a in alike):
-            repeated.append(_repeated(record))
+            repeated.append(_repeated(number, record, written))
             continue
         alike.append(record)
+        if_there.append(_repeated(number, record, written))
         told_apart.append((doc_type, _plain(written)))
         records.append(record)
     # Subscriptions of one name and start date are told apart by direction and contact. The first
@@ -252,7 +263,7 @@ def _subscription_records(rows: list[dict], contacts: list[dict], agreements: li
     for record, own in zip(records, told_apart):
         if own != first[record["idempotency_key"]] or _named_alike(record) in imported:
             record["idempotency_key"] += ":" + ":".join(own)
-    return records, refused, repeated, notes
+    return list(zip(records, if_there)), refused, repeated, notes
 
 
 async def _read_rows(token: str, rows: list[dict], form):
@@ -263,10 +274,11 @@ async def _read_rows(token: str, rows: list[dict], form):
     read = _subscription_records(rows, contacts, agreements, directions[0], frequencies[0])
     # A row about to come in beside a subscription of its name and start date may be that very one,
     # its contact changed since: only what the subscription was made with tells.
-    new = {(_named_alike(record), record["doc_type"]) for record in read[0]}
+    new = {(_named_alike(record), record["doc_type"]) for record, _ in read[0]}
     if alike := [a for a in agreements if (_named_alike(a), a.get("doc_type")) in new]:
-        for a in alike:
-            a["made_as"] = await _made_as(token, a)
+        turn = asyncio.Semaphore(_HISTORIES_AT_ONCE)
+        for a, made in zip(alike, await asyncio.gather(*(_made_as(token, a, turn) for a in alike))):
+            a["made_as"] = made
         read = _subscription_records(rows, contacts, agreements, directions[0], frequencies[0])
     return (*read, directions, frequencies)
 
@@ -353,7 +365,7 @@ def setup_routes(app):
         created, skipped = 0, len(rows) - len(records) - len(errors)
         uncertain = ""
 
-        for i, record in enumerate(records):
+        for i, (record, if_there) in enumerate(records):
             report("saving", i, len(records))
             if stopping():
                 errors.append(uncertain := api.import_stopped(i, len(records)))
@@ -362,7 +374,7 @@ def setup_routes(app):
                 # Only the answer to a record already imported carries its version.
                 if "version" in await api.create_doc(token, record):
                     skipped += 1
-                    repeated.append(_repeated(record))
+                    repeated.append(if_there)
                 else:
                     created += 1
             except APIError as e:
@@ -377,7 +389,7 @@ def setup_routes(app):
                     break
                 if isinstance(e.data, dict) and e.data.get("message_key") == "documents.err_already_submitted":
                     skipped += 1
-                    repeated.append(_repeated(record))
+                    repeated.append(if_there)
                     continue
                 errors.append(f"{record['name']}: {api.error_message(e)}")
 
