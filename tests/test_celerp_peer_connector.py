@@ -359,7 +359,7 @@ async def test_stock_audit_does_not_require_contact_or_product_name(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_accountant_downstream_stops_when_required_outbound_entity_failed(monkeypatch):
+async def test_accountant_downstream_stops_when_required_outbound_entity_failed(session, monkeypatch):
     from contextlib import asynccontextmanager
     from celerp.connectors import execution, sync_runner
     from celerp.connectors.base import SyncEntity, SyncResult
