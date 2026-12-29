@@ -2534,12 +2534,14 @@ async def shop_sync_unset(session: AsyncSession, company_id, rows: Iterable[Proj
 
 async def items_awaiting_shop_sync(company_id: str) -> list[dict]:
     """The items linked to Shopify whose sync waits on a person's decision
-    (shop_sync_unset). A store product that a decided item already carries is not among them."""
+    (shop_sync_unset). A store product that a decided item already carries is not among them.
+    Deleted items neither wait nor decide."""
     from celerp.db import SessionLocal as AsyncSessionLocal
 
     async with AsyncSessionLocal() as session:
-        rows = (await session.scalars(select(Projection).where(
-            Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item"))).all()
+        rows = [r for r in await session.scalars(select(Projection).where(
+            Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item"))
+            if not is_deleted(r.state or {})]
         unset = await shop_sync_unset(session, company_id, rows)
     links = {r.entity_id: external_identity_key("shopify", link) for r in rows
              if (link := _outbound_link(r, "shopify", require_sync_flag=False, inventory_only=True))}

@@ -200,6 +200,33 @@ async def test_an_item_a_later_sync_matches_is_listed_until_a_person_decides(sho
         assert await shop.listed() == []
 
 
+@pytest.mark.parametrize("restored", [False, True], ids=["never-set", "restored"])
+async def test_a_deleted_item_is_not_listed(shop, restored):
+    """There is nothing left to decide for it."""
+    await connected(shop.cid, "shopify", DIRECTIONS)
+    await shop.add("item:small", "LS-S", quantity=3)
+    if restored:
+        await shop.emit("item:small", "shop.sync.disabled", source="restore")
+    await shop.sync()
+    assert await shop.listed() == ["item:small"]
+    await shop.emit("item:small", "item.status.set", {"new_status": "deleted"}, source="test")
+    await shop.sync()
+    assert "item:small" not in await shop.listed()
+
+
+async def test_a_deleted_item_decides_nothing_for_another(shop):
+    """An item deleted while its sync was on leaves the item that now carries its product waiting."""
+    from celerp_inventory.services import items_awaiting_shop_sync
+
+    link = {"external_links": {"shopify": {"product_id": "101", "variant_id": "1011"}}}
+    await shop.add("item:old", "LS-S", quantity=3, **link)
+    await shop.emit("item:old", "shop.sync.enabled")
+    await shop.add("item:new", "LS-S-2", quantity=3, **link)
+    assert await items_awaiting_shop_sync(shop.cid) == [], "one decided item answers for the product"
+    await shop.emit("item:old", "item.status.set", {"new_status": "deleted"}, source="test")
+    assert [i["entity_id"] for i in await items_awaiting_shop_sync(shop.cid)] == ["item:new"]
+
+
 async def test_nothing_is_switched_on_or_listed_while_stock_does_not_go_out(shop):
     await connected(shop.cid, "shopify", {**DIRECTIONS, "stock": "off"})
     await shop.add("item:small", "LS-S", quantity=3)

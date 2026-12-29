@@ -397,6 +397,38 @@ async def test_the_invoice_ships_and_takes_back_what_the_line_held(db, clock):  
     assert (await out(), await _held(db, shop.cid), await _sellable(db, shop.cid, shop.item)) == (0, 3, 5)
 
 
+@pytest.mark.parametrize("undo", ["void", "draft"])
+async def test_an_order_voided_and_restored_or_put_back_to_draft_holds_what_its_line_held(db, clock, undo):  # noqa: F811
+    """A void order holds nothing until it is restored; a draft keeps its hold, as any draft does."""
+    from celerp_docs import routes
+    from celerp_docs.doc_service import _owner_actor
+
+    shop = await _counted_shop(db, clock, undo, 8)
+    order = _sent(-6, [(-4, 2)], financial_status="pending")
+    assert await _import_shopify(shop.cid, order) == []
+    row = await routes._get_doc(db, shop.cid, DOC, for_update=True)
+    row.state = {**row.state, "status": "awaiting_payment"}
+    await db.commit()
+    by = {"company_id": str(shop.cid), "user": await _owner_actor(db, shop.cid, "Shopify"), "session": db}
+
+    async def now() -> tuple[str, float, float]:
+        return ((await _invoice(shop))["status"], await _held(db, shop.cid),
+                await _sellable(db, shop.cid, shop.item))
+
+    assert await now() == ("awaiting_payment", 3, 5)
+    if undo == "draft":
+        await routes.revert_doc_to_draft(DOC, routes.DocRevertBody(), _=None, **by)
+        assert await now() == ("draft", 3, 5)
+    else:
+        await routes.void_document(DOC, routes.DocVoidBody(), **by)
+        assert await now() == ("void", 0, 8)
+        await _import_shopify(shop.cid, order)
+        assert await now() == ("void", 0, 8)
+        await routes.unvoid_doc(DOC, routes.DocUnvoidBody(), _=None, **by)
+    await _import_shopify(shop.cid, order)
+    assert (await now())[1:] == (3, 5)
+
+
 async def test_a_line_that_grew_draws_only_what_the_count_still_held(db, clock):  # noqa: F811
     """A line of two that had all left is not drawn; edited to five, its other three are."""
     shop = await _counted_shop(db, clock, "grown", 8)
