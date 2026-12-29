@@ -866,6 +866,7 @@ def _reset_loaded_modules(request):
     _loaded.clear()
     _module_routes.clear()
     _outcome._awaiting_ui = False  # a lifespan that loaded modules waits for a UI
+    _outcome._kept = None  # a recovery keeps this process's record for the next one
     _slots_mod._slots.clear()
     _slots_mod._slots.update({k: list(v) for k, v in _slot_snapshot.items()})
 
