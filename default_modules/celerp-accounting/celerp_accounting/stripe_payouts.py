@@ -10,7 +10,7 @@ import uuid
 from datetime import date
 from celerp.services.money import CURRENCY
 from celerp.services.payments import CREATED_FIELD, ONLINE_DEPOSIT_ACCOUNT_KEY, STRIPE
-from celerp.services.recognition import MANUAL_PREFIX, PREFIX
+from celerp.services.recognition import MANUAL_PREFIX
 
 _TAKEN = ("pending", "in_transit", "paid")
 _FAILED = "failed"
@@ -144,6 +144,7 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
     from celerp.events.engine import find_event_by_idempotency
     from celerp.models.ledger import PAYMENT_REFERENCE, LedgerEntry, ledger_field
     from celerp.models.projections import Projection
+    from celerp.services.auto_je import payment_entry_ids
     from celerp.services.je_keys import je_idempotency_key
     from celerp.services.payments import records_receipt, refund_postings
     from celerp_accounting.routes import posted_transfer
@@ -161,10 +162,11 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
                 LedgerEntry.company_id == cid, LedgerEntry.event_type == "doc.payment.received",
                 ledger_field(PAYMENT_REFERENCE) == reference).order_by(LedgerEntry.entity_id))).scalars():
             row = await session.get(Projection, {"company_id": cid, "entity_id": doc_id})
-            entries += [f"{PREFIX}{doc_id}:pay:{p['index']}"
+            ids = await payment_entry_ids(session, cid, row) if row else {}
+            entries += [ids[p["index"]]
                         for p in ((row.state or {}) if row else {}).get("payments", [])
                         if records_receipt(p, reference) and p.get("status") == "active"]
-        return entries or None
+        return None if None in entries else entries or None
     if not source:
         return None
     if kind in _PAYOUTS:

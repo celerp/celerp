@@ -1897,10 +1897,10 @@ async def _credit_note_payment_receivable(session, company_id, doc_id: str, paym
     note, as its posted entry shows (None when it has no posted entry), and that entry."""
     index = payment.get("index")
     if payment.get("method") == "refund":
-        je_id = f"je:auto:{doc_id}:pay:{index}"
+        je_id = await posted_payment_entry_id(session, company_id, doc_id, index)
     else:
         je_id = f"je:auto:{payment.get('target_doc_id')}:cnapply:{doc_id}:{index}"
-    row = await session.get(Projection, {"company_id": company_id, "entity_id": je_id})
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": je_id}) if je_id else None
     if row is None or (row.state or {}).get("status") != "posted":
         return None, je_id
     lines = [e for e in (row.state or {}).get("entries") or [] if e.get("account") == ar and to_decimal(e.get("debit"))]
@@ -2361,14 +2361,14 @@ async def doc_fund_open(session, company_id, doc_id: str, doc_type: str) -> dict
             (await _open_by_fund(session, company_id, doc_id, _control_role(doc_type), settings)).items() if amount > 0}
 
 
-async def _split_as_posted(session, company_id, entries: list[dict], follows: str, codes: set[str], base: str,
+async def _split_as_posted(session, company_id, entries: list[dict], follows: str | None, codes: set[str], base: str,
                            sources: str | None = None) -> list[dict]:
     """With funds in use, ``entries`` split as the posted entry ``follows`` split its lines on
     ``codes`` (attribution rules P and V), each line naming ``sources`` (else ``follows``) as
     the entry it follows."""
     if not funds_enabled(await current_settings(session, company_id)):
         return entries
-    row = await session.get(Projection, {"company_id": company_id, "entity_id": follows})
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": follows}) if follows else None
     posted = ((row.state or {}).get("entries") or []) if row is not None else []
     return copy_fund_split(entries, posted_fund_shares(posted, codes), base, sources or follows)
 
@@ -2565,7 +2565,7 @@ async def create_for_online_fees(
         idem_create=create_key, idem_posted=online_fees_key(tx, "p"),
         memo=f"Online payment processing fees for {doc_id}",
         ts=day, currency=base,
-        entries=await _split_as_posted(session, company_id, entries, f"je:auto:{doc_id}:pay:{payment.get('index')}",
+        entries=await _split_as_posted(session, company_id, entries, await posted_payment_entry_id(session, company_id, doc_id, payment["index"]),
                                        {bank}, base),
         metadata_={"trigger": "doc.online_fees", "doc_id": doc_id,
                    "reference": reference, "fee_hash": digest,
@@ -2644,7 +2644,7 @@ async def post_dispute_adjustment(
         idem_create=create_key, idem_posted=je_idempotency_key("dispute", suffix, "p"),
         memo=f"Card payment dispute {dispute_id} on {doc_id}: {step.replace('_', ' ')}",
         ts=day, currency=base,
-        entries=await _split_as_posted(session, company_id, entries, f"je:auto:{doc_id}:pay:{payment['index']}",
+        entries=await _split_as_posted(session, company_id, entries, await posted_payment_entry_id(session, company_id, doc_id, payment["index"]),
                                        {bank}, base),
         metadata_={"trigger": "doc.payment_dispute", "doc_id": doc_id, "reference": payment.get("reference"),
                    "dispute_id": dispute_id, "step": step, "amount_minor": amount_minor,
@@ -2659,6 +2659,45 @@ def _reversal_template(entry: dict) -> dict:
     if entry.get("account_roles") is not None:
         out["account_roles"] = list(entry["account_roles"])
     return out
+
+
+async def payment_entry_ids(session, company_id, doc: Projection) -> dict[int, str | None]:
+    """By the index of each payment of the document row ``doc``, the id of the entry it posted:
+    entries keep the number their payment was recorded under. That is the payment's index,
+    except on a document whose payments an older deletion renumbered (one without the tombstone
+    flag): there it is read back from the payment events. None for a payment recorded under a
+    number an earlier one holds, whose entry that is, and for every payment when the events do
+    not add up to the list."""
+    from celerp.models.ledger import LedgerEntry
+
+    indexes = [p.get("index") for p in (doc.state or {}).get("payments") or []]
+    events = (await session.execute(
+        _select(LedgerEntry.event_type, LedgerEntry.data).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == doc.entity_id,
+            LedgerEntry.event_type.in_(("doc.payment.received", "doc.payment.deleted")),
+        ).order_by(LedgerEntry.id))).all()
+    recorded: list[int | None] = []
+    renumbered = False
+    for event_type, data in events:
+        if event_type == "doc.payment.received":
+            recorded.append(data.get("index", len(recorded)))
+        elif not data.get("tombstone"):
+            renumbered = True
+            del recorded[data["payment_index"]:data["payment_index"] + 1]
+    if not renumbered:
+        recorded = indexes
+    elif len(recorded) != len(indexes):
+        recorded = [None] * len(indexes)
+    return {index: None if number is None or number in recorded[:place]
+            else f"{_doc_je_prefix(doc.entity_id)}pay:{number}"
+            for place, (index, number) in enumerate(zip(indexes, recorded))}
+
+
+async def posted_payment_entry_id(session, company_id, doc_id: str, payment_index: int) -> str | None:
+    """The id of the entry the document's payment ``payment_index`` posted (payment_entry_ids)."""
+    doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+    ids = await payment_entry_ids(session, company_id, doc) if doc is not None else {}
+    return ids.get(payment_index, f"{_doc_je_prefix(doc_id)}pay:{payment_index}")
 
 
 async def payment_return_entries(session, company_id, *, doc_id: str, payment_index: int, doc_type: str,
@@ -2683,8 +2722,8 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
     outflow = doc_type in _PURCHASE_TYPES or doc_type == "credit_note"
     bank_fx = await payment_bank_fx(session, company_id, doc_id, base_currency, amount, settlement_rate)
 
-    paid_id = f"je:auto:{doc_id}:pay:{payment_index}"
-    original = await session.get(Projection, {"company_id": company_id, "entity_id": paid_id})
+    paid_id = await posted_payment_entry_id(session, company_id, doc_id, payment_index)
+    original = await session.get(Projection, {"company_id": company_id, "entity_id": paid_id}) if paid_id else None
     posted = (original.state or {}).get("entries") or [] if original is not None else []
     kept = [e for e in posted if set(e.get("account_roles") or ()) & WITHHELD_PAYMENT_ROLES]
     posted = [e for e in posted if e not in kept]
@@ -4960,8 +4999,8 @@ async def payment_void_days(session, company_id, doc_id: str, payment_index: int
 async def payment_withheld_booked(session, company_id, doc_id: str, payment_index: int, settings: dict) -> _Dec:
     """The tax withheld on the document's payment ``payment_index`` as its entry booked it
     (withheld_payment_line), voided since or not; 0 for a payment that posted none."""
-    row = await session.get(Projection, {"company_id": company_id,
-                                         "entity_id": f"{_doc_je_prefix(doc_id)}pay:{payment_index}"})
+    entry_id = await posted_payment_entry_id(session, company_id, doc_id, payment_index)
+    row = await session.get(Projection, {"company_id": company_id, "entity_id": entry_id}) if entry_id else None
     return abs(money_total(money_net(e.get("debit"), e.get("credit")) for e in entry_lines([row] if row else [])
                            if {R.TAX_WITHHELD_CREDIT, R.TAX_WITHHELD_PAYABLE} & set(line_roles(settings, e))))
 

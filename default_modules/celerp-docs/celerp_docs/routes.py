@@ -5267,7 +5267,8 @@ async def _books_from_entry(session, company_id, entity_id: str, row: Projection
 
     company = await session.get(Company, company_id)
     base = books_currency((company.settings or {}) if company else {})
-    entry = await session.get(Projection, (company_id, f"je:auto:{entity_id}:pay:{payment.get('index')}"))
+    entry_id = (await auto_je.payment_entry_ids(session, company_id, row)).get(payment.get("index"))
+    entry = await session.get(Projection, (company_id, entry_id)) if entry_id else None
 
     def lines(entries) -> list[tuple]:
         return sorted((e["account"], round_money(e.get("debit") or 0, base), round_money(e.get("credit") or 0, base))
@@ -5700,32 +5701,6 @@ async def delete_doc_payment(session: AsyncSession, company_id, entity_id: str, 
     return {"event_id": entry.id}
 
 
-async def _recorded_payment_indexes(session: AsyncSession, company_id, row: Projection) -> list[int | None]:
-    """The index each of the document's payments, in list order, was recorded under, which is
-    the one its entry was posted under. It is the payment's index, except on a document whose
-    payments an older deletion renumbered (one without the tombstone flag): there it is read
-    back from the payment events, None for every payment when they do not add up to the list."""
-    from celerp.models.ledger import LedgerEntry
-
-    payments = row.state.get("payments") or []
-    events = (await session.execute(
-        _sa.select(LedgerEntry.event_type, LedgerEntry.data).where(
-            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == row.entity_id,
-            LedgerEntry.event_type.in_(("doc.payment.received", "doc.payment.deleted")),
-        ).order_by(LedgerEntry.id))).all()
-    recorded: list[int | None] = []
-    renumbered = False
-    for event_type, data in events:
-        if event_type == "doc.payment.received":
-            recorded.append(data.get("index", len(recorded)))
-        elif not data.get("tombstone"):
-            renumbered = True
-            del recorded[data["payment_index"]:data["payment_index"] + 1]
-    if not renumbered:
-        return [p.get("index") for p in payments]
-    return recorded if len(recorded) == len(payments) else [None] * len(payments)
-
-
 async def _payment_entry(session: AsyncSession, company_id, row: Projection, payment: dict) -> Projection | None:
     """The posted entry of the active *payment* on the document *row*, or None when it has
     none. The index a payment was recorded under names its entry, whatever amount that entry
@@ -5740,8 +5715,8 @@ async def _payment_entry(session: AsyncSession, company_id, row: Projection, pay
     entries = {e.entity_id: e for e in (await session.execute(_sa.select(Projection).where(
         Projection.company_id == company_id,
         Projection.entity_id.startswith(f"{PREFIX}{row.entity_id}:pay:", autoescape=True)))).scalars()}
-    named = {p.get("index"): entries.pop(f"{PREFIX}{row.entity_id}:pay:{number}", None) for p, number in
-             zip(row.state.get("payments") or [], await _recorded_payment_indexes(session, company_id, row))}
+    named = {index: entries.pop(entry_id, None) for index, entry_id in
+             (await auto_je.payment_entry_ids(session, company_id, row)).items()}
     own = named.get(payment.get("index"))
     if own is not None:
         return own if own.state.get("status") == "posted" else None

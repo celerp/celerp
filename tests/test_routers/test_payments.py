@@ -1229,12 +1229,10 @@ async def test_a_payment_moved_up_by_an_older_deletion_is_given_back_on_the_book
     refunded: giving it back posts its own entry, never taken for the earlier one's."""
     token = await _register(client)
     inv = await _create_and_finalize_invoice(client, token, 300.0)
-    for d in ("2026-01-10", "2026-01-11", "2026-01-12"):
-        r = await client.post(f"/docs/{inv}/payment", headers=_h(token),
-                              json={"payment_date": d, "amount": 100.0, "bank_account": "1111"})
-        assert r.status_code == 200, r.text
+    for d, amount in (("2026-01-10", 100.0), ("2026-01-11", 40.0), ("2026-01-12", 70.0)):
+        await _pay_on(client, token, inv, d, amount)
     give_back = {"void": ("void-payment", {"refund_date": "2026-01-20"}),
-                 "refund": ("refund", {"amount": 100.0, "payment_date": "2026-01-20"})}
+                 "refund": ("refund", {"amount": 40.0, "payment_date": "2026-01-20"})}
     path, body = give_back[action]
     r = await client.post(f"/docs/{inv}/{path}", headers=_h(token), json={"payment_index": 1, **body})
     assert r.status_code == 200, r.text
@@ -1245,13 +1243,145 @@ async def test_a_payment_moved_up_by_an_older_deletion_is_given_back_on_the_book
     path, body = give_back[action]
     r = await client.post(f"/docs/{inv}/{path}", headers=_h(token),
                           json={"payment_index": 1, **body, **({"refund_date": "2026-01-21"} if action == "void"
-                                                                else {"payment_date": "2026-01-21"})})
+                                                                else {"amount": 70.0, "payment_date": "2026-01-21"})})
     assert r.status_code == 200, r.text
 
     ledger = (await client.get("/accounting/ledger/1111", headers=_h(token))).json()
     given_back = [line for line in ledger["lines"] if line["date"] in ("2026-01-20", "2026-01-21")]
     assert sorted((line["date"], line["credit"]) for line in given_back) == [
-        ("2026-01-20", "100.00"), ("2026-01-21", "100.00")]
+        ("2026-01-20", "40.00"), ("2026-01-21", "70.00")]
+
+
+async def _account_total(client, token, code: str) -> float:
+    lines = (await client.get(f"/accounting/ledger/{code}", headers=_h(token))).json()["lines"]
+    return round(sum(float(line["debit"]) - float(line["credit"]) for line in lines), 2)
+
+
+async def _entry_voided_before_upgrade(session, inv: str, number: int) -> None:
+    """Void the entry of a payment as the deletion of an older release did."""
+    from celerp.events.engine import emit_event
+    from celerp.models.projections import Projection
+    from celerp.services.je_keys import je_void_data
+    from sqlalchemy import select as _sel
+    row = (await session.execute(_sel(Projection).where(
+        Projection.entity_id == f"je:auto:{inv}:pay:{number}"))).scalar_one()
+    await emit_event(session, company_id=row.company_id, entity_id=row.entity_id, entity_type="journal_entry",
+                     event_type="acc.journal_entry.voided", data=je_void_data("Deleted", row.state), actor_id=None,
+                     location_id=None, source="auto_je", idempotency_key=f"legacy-void:{inv}:{number}", metadata_={})
+    await session.flush()
+
+
+async def _undo_refund(session, inv: str, index: int) -> None:
+    """Take back the first refund of payment *index*, as a refund the bank failed is."""
+    from celerp.models.ledger import LedgerEntry
+    from celerp.models.projections import Projection
+    from celerp_docs.routes import posted_books, reverse_payment_refund
+    from sqlalchemy import select as _sel
+    row = (await session.execute(_sel(Projection).where(Projection.entity_id == inv)
+                                 .execution_options(populate_existing=True))).scalar_one()
+    refund = (await session.execute(_sel(LedgerEntry.data).where(
+        LedgerEntry.entity_id == inv, LedgerEntry.event_type == "doc.payment.refunded"))).scalars().first()
+    payment = next(p for p in row.state["payments"] if p["index"] == index)
+    await reverse_payment_refund(session, row.company_id, inv, row, payment, refund, reversal_date="2026-01-22",
+                                 books=await posted_books(session, row.company_id, inv, row, payment),
+                                 actor_id=None, source="test", idempotency_key=f"undo:{inv}:{index}")
+    await session.commit()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deletion", ["older", "current", "none"])
+@pytest.mark.parametrize("action", ["void", "refund", "part", "refund_undone", "delete"])
+@pytest.mark.parametrize("amounts", [(100.0, 40.0), (40.0, 100.0), (100.0, 40.0, 70.01)])
+async def test_giving_a_payment_back_moves_what_that_payment_posted(client, session, amounts, action, deletion):
+    """The first of several unequal payments is deleted, by an older release (the later ones move
+    up a place) or by this one, or stays. Giving back the last one moves its own amount, to the
+    cent, off the bank and back onto the receivable; the others stay as they were."""
+    token = await _register(client)
+    inv = await _create_and_finalize_invoice(client, token, 300.0)
+    for day, amount in enumerate(amounts, 10):
+        await _pay_on(client, token, inv, f"2026-01-{day}", amount)
+    held = sum(amounts)
+    if deletion == "older":
+        await _deleted_before_upgrade(session, inv, 0)
+        await _entry_voided_before_upgrade(session, inv, 0)
+    elif deletion == "current":
+        r = await client.delete(f"/docs/{inv}/payments/0", headers=_h(token))
+        assert r.status_code == 200, r.text
+    if deletion != "none":
+        held -= amounts[0]
+    index = len(amounts) - (2 if deletion == "older" else 1)
+    assert await _account_total(client, token, "1111") == round(held, 2)
+
+    last = amounts[-1]
+    if action == "delete":
+        r = await client.delete(f"/docs/{inv}/payments/{index}", headers=_h(token))
+    elif action == "void":
+        r = await client.post(f"/docs/{inv}/void-payment", headers=_h(token),
+                              json={"payment_index": index, "refund_date": "2026-01-20"})
+    else:
+        r = await client.post(f"/docs/{inv}/refund", headers=_h(token), json={
+            "payment_index": index, "payment_date": "2026-01-20", "amount": 10.0 if action == "part" else last})
+    assert r.status_code == 200, r.text
+    if action == "refund_undone":
+        assert await _account_total(client, token, "1111") == round(held - last, 2)
+        await _undo_refund(session, inv, index)
+    left = round(held - {"part": 10.0, "refund_undone": 0.0}.get(action, last), 2)
+    assert await _account_total(client, token, "1111") == left
+    assert await _account_total(client, token, "1120") == round(300.0 - left, 2)
+
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.models.projections import Projection
+    from celerp.services.company_lock import lock_company
+    from sqlalchemy import select as _sel
+    company_id = (await session.execute(_sel(Projection.company_id).where(Projection.entity_id == inv))).scalar_one()
+    await lock_company(session, company_id)
+    await ProjectionEngine.rebuild(session, company_id)
+    await session.commit()
+    assert await _account_total(client, token, "1111") == left
+    assert await _account_total(client, token, "1120") == round(300.0 - left, 2)
+
+
+@pytest.mark.asyncio
+async def test_a_bank_line_undoes_the_payment_its_entry_was_posted_for(client, session):
+    """Undoing a bank line deletes the payment that posted the line's entry, also when an older
+    deletion moved that payment up a place."""
+    from celerp.models.projections import Projection
+    from celerp_accounting.statement_lines import _doc_payment
+    from sqlalchemy import select as _sel
+    token = await _register(client)
+    inv = await _create_and_finalize_invoice(client, token, 300.0)
+    for day, amount in ((10, 100.0), (11, 40.0), (12, 70.0)):
+        await _pay_on(client, token, inv, f"2026-01-{day}", amount)
+    await _deleted_before_upgrade(session, inv, 0)
+    rows = (await session.execute(_sel(Projection).where(
+        Projection.entity_id.startswith(f"je:auto:{inv}:pay:", autoescape=True))
+        .order_by(Projection.entity_id))).scalars().all()
+    assert [await _doc_payment(session, row.company_id, row.entity_id, row.state) for row in rows] == [
+        None, (inv, 0), (inv, 1)]
+
+
+@pytest.mark.asyncio
+async def test_a_payment_an_older_release_recorded_under_a_used_number_gives_back_its_own_amount(client, session):
+    """After its deletion an older release gave the next payment a number already used, so that
+    payment names no entry of its own: giving it back moves its own amount."""
+    from celerp.models.ledger import LedgerEntry
+    from sqlalchemy import select as _sel
+    token = await _register(client)
+    inv = await _create_and_finalize_invoice(client, token, 300.0)
+    await _pay_on(client, token, inv, "2026-01-10", 100.0)
+    await _pay_on(client, token, inv, "2026-01-11", 40.0)
+    await _deleted_before_upgrade(session, inv, 0)
+    await _pay_on(client, token, inv, "2026-01-12", 70.0)
+    last = (await session.execute(_sel(LedgerEntry).where(
+        LedgerEntry.entity_id == inv, LedgerEntry.event_type == "doc.payment.received")
+        .order_by(LedgerEntry.id.desc()))).scalars().first()
+    last.data = {**last.data, "index": 1}
+    await session.flush()
+    before = await _account_total(client, token, "1111")
+    r = await client.post(f"/docs/{inv}/void-payment", headers=_h(token),
+                          json={"payment_index": 2, "refund_date": "2026-01-20"})
+    assert r.status_code == 200, r.text
+    assert await _account_total(client, token, "1111") == before - 70.0
 
 
 async def _entry_statuses(session, inv: str) -> dict[str, str]:
