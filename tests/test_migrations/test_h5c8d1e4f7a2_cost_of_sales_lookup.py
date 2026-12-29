@@ -13,7 +13,7 @@ from celerp.json_text import SYNC_TEXT
 
 from .conftest import throwaway_db, upgrade_to
 
-BELOW, REVISION = "v3q7c9s1o2p4", "h5c8d1e4f7a2"
+BELOW, REVISION = "w4s8d2t6p3q5", "h5c8d1e4f7a2"
 INDEXES = {"ix_projections_original_doc", "ix_projections_id_prefix", "ix_projections_cost_moves",
            "ix_ledger_cogs_taken"}
 

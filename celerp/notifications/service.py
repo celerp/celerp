@@ -190,6 +190,10 @@ def _drop_on_end(sync: Session, transaction: SessionTransaction) -> None:
         sync.info.pop(_PENDING, None)
 
 
+# The category of notices about the company's connections to other systems.
+INTEGRATIONS = "integrations"
+
+
 async def create_keyed(
     session: AsyncSession,
     company_id: uuid.UUID,
@@ -299,6 +303,16 @@ async def notify_once(
     ``action_url`` and ``i18n`` as for ``create``; written when the session commits."""
     _defer(session, company_id, partial(_notify_once, company_id=company_id, category=category, title=title, body=body,
                             user_id=user_id, action_url=action_url, i18n=i18n))
+
+
+async def notify_once_keyed(session: AsyncSession, company_id: uuid.UUID, category: str, key: str,
+                            params: dict[str, Any], *, action_url: str | None = None) -> None:
+    """``notify_once`` of catalog message *key* (``<key>.title`` / ``<key>.body``) with
+    *params*: stored in English, with the keys each reader's language is shown from."""
+    from ui.i18n import t
+    await notify_once(session, company_id, category, t(f"{key}.title", "en", **params),
+                      t(f"{key}.body", "en", **params), action_url=action_url,
+                      i18n={"title": f"{key}.title", "body": f"{key}.body", "params": params})
 
 
 def _notify_once(sync: Session, *, company_id, category, title, body, user_id, action_url, i18n) -> None:

@@ -57,7 +57,7 @@ RANKS: dict[str, int] = {
     # first lock a restore takes, before a bootstrap restore waits on bootstrap), bootstrap.
     "adv:migration": 0, "adv:version-admit": 1, "adv:version-fence": 2, "adv:restore-claim": 3,
     "adv:bootstrap": 4, "adv:migration-scan": 5, "adv:jti-cleanup": 6, "adv:migration-run": 9,
-    "row:alembic_version": 7, "row:system_runtime_state": 8,
+    "row:alembic_version": 7,
     # A restore's new company's attachment files (only ever tried).
     "adv:restore-landing": 12,
     # A company's gate for one module (registry.hold_module_gate: before the module state).
@@ -74,6 +74,9 @@ RANKS: dict[str, int] = {
     # the company; the sync's at session level on its one connection (takeover._sync_turn), before
     # the fence of each of its transactions. Taken holding nothing on its connection.
     "adv:billing-owner": 25,
+    # The installation's runtime state: a recovery takes it under the connector guard, and a
+    # contact import before anything of its company (shopify_compliance.customer_erased).
+    "row:system_runtime_state": 25.5,
     # Execution lease (fence, KEY SHARE) and its heartbeat. Every FOR UPDATE on either table runs
     # in a transaction that holds nothing else, and acquire/takeover use NOWAIT.
     "row:connector_execution_leases": 26, "row:connector_execution_heartbeats": 27,

@@ -30,6 +30,7 @@ from celerp.services.attachments import (
     LOCAL_URL_PREFIX, attach_file, local_attachment_url_path, remove_attachment, storing, upload_body, uploaded_form,
 )
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user
+from celerp.connectors.shopify_compliance import EXPORT_PAGE as SHOPIFY_EXPORT_PAGE
 from celerp.services.csv_export import csv_stream
 from celerp.services.peer_import import peer_batch
 from celerp.services.company_lock import lock_company, lock_projections
@@ -187,6 +188,20 @@ async def list_contacts(
     filters = {"include_deleted": include_deleted, "contact_type": contact_type, "exclude_self": exclude_self}
     items = await search_contacts(session, company_id, q, limit=limit, offset=offset, **filters)
     return {"items": items, "total": await count_contacts(session, company_id, q, **filters)}
+
+
+@router.get("/contacts/shopify-privacy-export", dependencies=[require_permission("view_contacts"), require_permission("import_export_data"), require_permission("view_documents")], openapi_extra={"x-celerp-agent": True, "x-celerp-agent-download": SHOPIFY_EXPORT_PAGE}, summary="Download what this company holds for a Shopify customer who asked the store for their data.")
+async def shopify_privacy_export(
+    company_id: str = Depends(get_current_company_id),
+    customer: list[str] = Query(default=[], description="A customer the Shopify data request names, by Shopify customer id or email; repeat for each."),
+    order: list[str] = Query(default=[], description="A Shopify order id the data request names; repeat for each."),
+) -> StreamingResponse:
+    """The download a customers/data_request notice links to: every field of each contact and
+    order held for the customers it names (shopify_compliance.customer_export)."""
+    from celerp.connectors.shopify_compliance import EXPORT_COLUMNS, customer_export
+    rows = await customer_export(company_id, customer, order)
+    return StreamingResponse(csv_stream(EXPORT_COLUMNS, rows), media_type="text/csv",
+                             headers={"Content-Disposition": "attachment; filename=shopify-data-request.csv"})
 
 
 @router.get("/contacts/{contact_id}", summary="Read one customer or vendor in full, with contact details, addresses, currency and tags.", dependencies=[require_permission("view_contacts")], openapi_extra={"x-celerp-agent": True})

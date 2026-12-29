@@ -386,6 +386,8 @@ a:hover { text-decoration: underline; }
 
 /* ─── Flash messages ──────────────────────────────────────────────────── */
 .flash { padding: 8px 12px; border-radius: var(--radius); font-size: 12px; }
+/* A Span notice longer than one line wraps as one box, not as a band per line. */
+span.flash { display: inline-block; }
 /* A notice with more after it keeps clear of it. */
 .flash:not(:last-child) { margin-bottom: 12px; }
 .flash--error { background: rgba(239,68,68,0.15); border: 1px solid rgba(239,68,68,0.3); color: var(--c-red); }

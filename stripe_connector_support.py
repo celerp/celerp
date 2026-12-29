@@ -470,7 +470,7 @@ class StripeRelay:
 def stripe_relay(signed_in_to_cloud, monkeypatch):
     """The relay at relay.test, its session signed in, answering for the connected account."""
     monkeypatch.setattr("celerp.gateway.state.relay_http_url", lambda: RELAY)
-    monkeypatch.setattr("celerp.gateway.state.relay_session_headers", lambda: {})
+    monkeypatch.setattr("celerp.gateway.state.relay_session_headers", lambda: {"X-Session-Token": "test-session-token"})
     monkeypatch.setattr("celerp.services.payments.payments_enabled", lambda: True)
     with StripeRelay() as relay:
         yield relay

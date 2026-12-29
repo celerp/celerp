@@ -399,7 +399,7 @@ async def _world(seed, client, engine, monkeypatch) -> World:
     from celerp.gateway import state as gw_state
     from celerp_accounting.models import BankAccount
     monkeypatch.setattr("celerp.gateway.state.relay_http_url", lambda: "https://relay.test")
-    monkeypatch.setattr("celerp.gateway.state.relay_session_headers", lambda: {})
+    monkeypatch.setattr("celerp.gateway.state.relay_session_headers", lambda: {"X-Session-Token": "test-session-token"})
     monkeypatch.setattr("celerp.services.payments.payments_enabled", lambda: True)
     gw_state.set_session_token("test-session-token")
     mark_running(monkeypatch, "celerp-accounting", "celerp-subscriptions")

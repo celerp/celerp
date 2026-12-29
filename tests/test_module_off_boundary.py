@@ -91,7 +91,7 @@ _FRESH = textwrap.dedent("""
         from celerp.routers.health import connector_authorize_url
         settings.gateway_token = "gateway-token"
         out["authorize.woocommerce"] = await attempt(lambda: connector_authorize_url(
-            "woocommerce", shop="https://shop.test", company_id=uuid.uuid4(), session=None))
+            "woocommerce", company_id=uuid.uuid4(), session=None))
         print("RESULT " + json.dumps(out))
 
     asyncio.run(main())
@@ -908,7 +908,7 @@ _DOCS_UI = "ui/routes/documents.py"
 # boundary, with why it cannot run while that module has not started.
 _REVIEWED: dict[tuple[str, str], str] = {
     **{(_UPSERT_PY, name): _UPSERT for name in (
-        "upsert_item", "upsert_order_from_shopify", "upsert_invoice_from_quickbooks",
+        "upsert_item", "upsert_order_from_shopify", "draw_shopify_order_stock", "upsert_invoice_from_quickbooks",
         "upsert_invoice_from_xero", "upsert_order_from_woocommerce",
         "woocommerce_reconciliation_signature", "list_imported_woocommerce_order_ids",
         "invoices_awaiting_issue", "issued_change_attention",
@@ -1066,9 +1066,9 @@ def test_every_connector_method_reaching_a_module_refuses_without_it():
 
 
 @pytest.mark.asyncio
-async def test_the_connect_button_posts_the_shop_it_authorizes():
-    """Connecting claims the connector, so the button posts: the shop typed
-    into its form reaches the claim, and a GET of the same path is refused."""
+async def test_the_connect_button_posts_the_authorization():
+    """Connecting claims the connector, so the button posts and a GET of the same
+    path is refused."""
     from unittest.mock import AsyncMock, patch
 
     from httpx import ASGITransport, AsyncClient
@@ -1080,9 +1080,7 @@ async def test_the_connect_button_posts_the_shop_it_authorizes():
              "id": "00000000-0000-0000-0000-000000000002", "settings": {}, "current_role": "owner"})):
         async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as ui:
             ui.cookies.update({"celerp_token": make_test_token(role="owner")})
-            r = await ui.post("/settings/connectors/shopify/oauth-redirect",
-                              data={"shop": "my-store.myshopify.com"})
-            read = await ui.get("/settings/connectors/shopify/oauth-redirect")
+            r = await ui.post("/settings/connectors/quickbooks/oauth-redirect")
+            read = await ui.get("/settings/connectors/quickbooks/oauth-redirect")
     assert r.status_code == 200 and "https://shop.example/oauth" in r.text
-    assert authorize.await_args.kwargs["shop"] == "my-store.myshopify.com"
     assert read.status_code in (404, 405)

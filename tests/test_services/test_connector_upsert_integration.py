@@ -27,7 +27,7 @@ from celerp.models.accounting import UserCompany
 from celerp.models.company import Company, User
 import celerp.connectors.upsert as u
 
-from connector_test_support import add_item, inside_execution  # noqa: F401
+from connector_test_support import add_item, inside_execution, shopify_from_rest, shopify_graphql_url  # noqa: F401
 from test_helpers import make_authed_token, own_sessions_on, provision_company_books, ui_signed_in
 from migration_support import real_engine  # noqa: F401 - fixture
 
@@ -789,6 +789,82 @@ async def test_shopify_order_still_works_after_import_fix(use_test_session):
     assert await _ledger_rows(session, cid, "shopify:order:9001") == 1
 
 
+SHOP_ORDER = {"id": 9002, "name": "#1002", "currency": "USD", "total_price": "100.00",
+              "current_total_price": "100.00", "total_refunded": "0.00",
+              "line_items": [{"title": "T", "quantity": 1, "price": "100.00"}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,received,owing,refunds,expect", [
+    ("pending", "0.00", "100.00", [], ("open", 100.0)),
+    ("partially_paid", "60.00", "40.00", [], ("open", 40.0)),
+    ("paid", "100.00", "0.00", [], ("closed", 0.0)),
+    ("refunded", "100.00", "0.00", [{"id": 1}], ("open", 0.0)),
+])
+async def test_an_ordinary_shop_invoice_owes_what_the_shop_says_is_owing(
+        use_test_session, status, received, owing, refunds, expect):
+    """Without a tax authority obligation a Shopify order is a snapshot that books nothing: its
+    balance is the amount the store states is still owing (a part payment owes the rest, a
+    refunded order owes nothing), never its total because the status is not paid, and no payment
+    or journal is invented from it, also when the order comes again."""
+    session = use_test_session
+    cid = await _seed_company(session, f"ShopOwes{status}")
+    order = SHOP_ORDER | {"financial_status": status, "total_received": received,
+                          "total_outstanding": owing, "refunds": refunds}
+    assert await u.upsert_order_from_shopify(str(cid), order) == "created"
+    st = await _state(session, cid, "shopify:order:9002")
+    assert (st["status"], float(st["amount_outstanding"])) == expect, st
+    assert await u.upsert_order_from_shopify(str(cid), order) == "noop"
+    assert await _ledger_rows(session, cid, "shopify:order:9002") == 1
+    booked = (await session.execute(text(
+        "SELECT count(*) FROM projections WHERE company_id = :c AND entity_type = 'journal_entry'"
+        " AND entity_id LIKE 'je:auto:doc:shopify:order:9002:%'"), {"c": cid})).scalar_one()
+    assert booked == 0
+
+
+SHOP_PARTS = {
+    "discount, shipping and tax": (
+        {"total_price": "100.00", "total_tax": "5.00",
+         "line_items": [{"title": "Mug", "quantity": 2, "price": "50.00", "discount_allocations": [{"amount": "10.00"}]}],
+         "shipping_lines": [{"title": "Post", "discounted_price": "5.00"}]},
+        [("Mug", 2.0, 45.0, 90.0)], (90.0, 5.0, 5.0, 100.0)),
+    "taxes included": (
+        {"total_price": "115.50", "total_tax": "10.50", "taxes_included": True,
+         "line_items": [{"title": "Mug", "quantity": 2, "price": "55.00", "tax_lines": [{"price": "10.00"}]}],
+         "shipping_lines": [{"title": "Post", "discounted_price": "5.50", "tax_lines": [{"price": "0.50"}]}]},
+        [("Mug", 2.0, 50.0, 100.0)], (100.0, 5.0, 10.5, 115.5)),
+    "duties and fees": (
+        {"total_price": "100.00", "total_duties": "12.00", "total_additional_fees": "8.00",
+         "line_items": [{"title": "Mug", "quantity": 1, "price": "80.00"}]},
+        [("Mug", 1.0, 80.0, 80.0), ("Duties", 1.0, 12.0, 12.0), ("Additional fees", 1.0, 8.0, 8.0)],
+        (100.0, 0.0, 0.0, 100.0)),
+    "not itemized": (
+        {"total_price": "103.00", "line_items": [{"title": "Mug", "quantity": 1, "price": "100.00"}]},
+        [("Mug", 1.0, 100.0, 100.0), ("Difference not itemized by Shopify", 1.0, 3.0, 3.0)],
+        (103.0, 0.0, 0.0, 103.0)),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", sorted(SHOP_PARTS))
+async def test_an_ordinary_shop_invoice_adds_up_to_the_order_total(use_test_session, kind):
+    """A Shopify order's invoice states what the order charged, part by part: each line after
+    every discount the shop gave on it, net of tax when the shop's prices include it, the shipping
+    after its discount, the tax, duties and other fees, so its lines, shipping and tax add up to
+    the order total. A part the store does not itemize is carried as one line saying so, never
+    dropped and never folded into a line the shop stated. Reading the order again changes nothing."""
+    session = use_test_session
+    cid = await _seed_company(session, f"ShopParts{kind}")
+    fields, lines, (subtotal, shipping, tax, total) = SHOP_PARTS[kind]
+    order = {"id": 9003, "name": "#1003", "currency": "USD", "financial_status": "pending"} | fields
+    assert await u.upsert_order_from_shopify(str(cid), order) == "created"
+    st = await _state(session, cid, "shopify:order:9003")
+    assert [(li["name"], li["quantity"], li["unit_price"], li["line_total"]) for li in st["line_items"]] == lines, st
+    assert (st["subtotal"], st["shipping"], st["tax"], st["total"]) == (subtotal, shipping, tax, total), st
+    assert round(sum(li["line_total"] for li in st["line_items"]) + st["shipping"] + st["tax"], 2) == st["total"]
+    assert await u.upsert_order_from_shopify(str(cid), order) == "noop"
+
+
 # ── Contacts ──────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
@@ -807,7 +883,8 @@ async def test_contacts_create_for_all_platforms(use_test_session):
         "Phones": [{"PhoneType": "DEFAULT", "PhoneNumber": "+61 2 9374 4000"}],
         "Addresses": [{"City": "Sydney", "Country": "AU"}]}) == "created"
     assert await u.upsert_contact_from_shopify(str(cid), {
-        "id": 4, "first_name": "Dan", "email": "dan@x.test", "addresses": [{"city": "LA"}]}) == "created"
+        "id": 4, "first_name": "Dan", "email": "dan@x.test", "addresses": [{"city": "LA"}]},
+        store="test-store.myshopify.com") == "created"
 
     for key in ("woocommerce:customer:1", "quickbooks:customer:2", "xero:contact:x-3", "shopify:customer:4"):
         assert await _ledger_rows(session, cid, key) == 1
@@ -2462,13 +2539,12 @@ async def test_shopify_import_relinks_a_product_after_disconnect(use_test_sessio
         company_id=str(cid), access_token="shpat_test", store_handle="relink-store.myshopify.com",
     )
     with respx.mock:
-        respx.get("https://relink-store.myshopify.com/admin/api/2024-01/products.json").mock(
-            return_value=httpx.Response(200, json={"products": [
+        respx.post(shopify_graphql_url("relink-store")).mock(
+            side_effect=shopify_from_rest(httpx.Response(200, json={"products": [
                 {"id": 1, "title": "Widget", "images": [], "variants": [
                     {"id": 10, "sku": "SHOP-RELINK", "title": "Default Title", "price": "9.99"},
                 ]},
-            ]})
-        )
+            ]})))
         result = await ShopifyConnector().sync_products(ctx)
 
     assert not result.errors
@@ -2750,6 +2826,8 @@ async def test_conflict_choice_settles_the_field(use_test_session, client, signe
 
     from celerp.models.sync_run import SyncRun
     from celerp.connectors.base import ExternalImportRecord
+    from celerp.connectors.product_links import external_link_for_state
+    from celerp.services.field_fingerprints import HELD_KEY, goes_out
     from celerp_inventory.services import upsert_external_product
     from connector_test_support import connect, item_state
 
@@ -2768,6 +2846,8 @@ async def test_conflict_choice_settles_the_field(use_test_session, client, signe
     entity_id, _ = await pull("Store v1")
     await _edit(session, cid, entity_id, name="Celerp v2")
     _, record = await pull("Store v3")
+    held = external_link_for_state(await item_state(session, cid, entity_id), "woocommerce")
+    assert held[HELD_KEY] == ["name"] and not goes_out(held, "name", "Celerp v2")
     entry = {"id": "960", "label": "Store v3", "kind": "conflict", "reason": "both",
              "entity_id": entity_id, "fields": record.conflicts[0]["fields"]}
     now = datetime.now(timezone.utc)
@@ -2784,6 +2864,9 @@ async def test_conflict_choice_settles_the_field(use_test_session, client, signe
     assert 'class="flash' not in r.text, r.text
     session.expire_all()
     assert (await item_state(session, cid, entity_id))["name"] == name
+    settled = external_link_for_state(await item_state(session, cid, entity_id), "woocommerce")
+    assert not settled.get(HELD_KEY)
+    assert goes_out(settled, "name", name) is (keep == "celerp")  # Celerp's kept value goes out
     _, record = await pull("Store v3")
     assert record.conflicts == []
     assert (await item_state(session, cid, entity_id))["name"] == name
@@ -3045,10 +3128,10 @@ async def test_a_shopify_sync_keeps_the_sell_unit_a_person_chose(use_test_sessio
     await session.commit()
     ctx = ConnectorContext(company_id=str(cid), access_token="shpat_test", store_handle="meter.myshopify.com")
     with respx.mock:
-        respx.get("https://meter.myshopify.com/admin/api/2024-01/products.json").mock(
-            return_value=httpx.Response(200, json={"products": [
+        respx.post(shopify_graphql_url("meter")).mock(
+            side_effect=shopify_from_rest(httpx.Response(200, json={"products": [
                 {"id": 1, "title": "Rope", "images": [], "variants": [
-                    {"id": 10, "sku": "ROPE-1", "title": "Default Title", "price": "6.00"}]}]}))
+                    {"id": 10, "sku": "ROPE-1", "title": "Default Title", "price": "6.00"}]}]})))
         result = await ShopifyConnector().sync_products(ctx)
     st = await _item(session, cid, eid)
     assert not result.errors

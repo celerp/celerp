@@ -497,7 +497,7 @@ def test_hello_payload_never_carries_deployment_credential(credential):
         "tos_version": "v2025",
         "version": "9.9.9",
         "delivery_types": ["collection.attempt", "collection.binding", "invoice.dispute", "invoice.fees", "invoice.payment",
-                           "invoice.payment_release", "invoice.refund", "payment.shares"],
+                           "invoice.payment_release", "invoice.refund", "payment.shares", "shopify.compliance"],
         "tunnel": {"chunked": 1},
     }
 

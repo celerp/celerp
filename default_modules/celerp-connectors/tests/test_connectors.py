@@ -16,6 +16,7 @@ os.environ.setdefault("ALLOW_INSECURE_JWT", "true")
 import pytest
 import respx
 import httpx
+from connector_test_support import shopify_from_rest, shopify_graphql_url, shopify_search  # noqa: F401
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -25,12 +26,12 @@ from celerp.connectors.base import (
     SyncFrequency,
     ConnectorCategory,
 )
-from celerp.connectors.shopify import ShopifyConnector, _next_page_url
+from celerp.connectors.execution import ExecutionRefused
+from celerp.connectors.shopify import ShopifyConnector
 from celerp.connectors.webhooks import WebhookEvent, topic_to_entity, handle_webhook
 import celerp.connectors as connector_registry
 from connector_test_support import connector_session  # noqa: F401
 
-_BASE = "https://test.myshopify.com/admin/api/2024-01"  # the store's admin API the next page must stay under
 
 
 # ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -108,23 +109,6 @@ def test_shopify_validate_webhook_bad_signature(shopify):
     assert not shopify.validate_webhook(b'{"id": 123}', "bad_sig", "secret")
 
 
-# ── _next_page_url ────────────────────────────────────────────────────────────
-
-def test_next_page_url_present():
-    header = '<https://test.myshopify.com/admin/api/2024-01/products.json?page_info=abc>; rel="next"'
-    url = _next_page_url(header, _BASE)
-    assert url == "https://test.myshopify.com/admin/api/2024-01/products.json?page_info=abc"
-
-
-def test_next_page_url_absent():
-    header = '<https://test.myshopify.com/admin/api/2024-01/products.json?page_info=abc>; rel="previous"'
-    assert _next_page_url(header, _BASE) is None
-
-
-def test_next_page_url_empty():
-    assert _next_page_url("", _BASE) is None
-
-
 # ── sync_products ─────────────────────────────────────────────────────────────
 
 SHOPIFY_PRODUCTS = {
@@ -149,9 +133,8 @@ SHOPIFY_PRODUCTS = {
 @pytest.mark.asyncio
 @respx.mock
 async def test_sync_products_creates_items(shopify, ctx):
-    respx.get("https://test-store.myshopify.com/admin/api/2024-01/products.json").mock(
-        return_value=httpx.Response(200, json=SHOPIFY_PRODUCTS)
-    )
+    respx.post(shopify_graphql_url("test-store")).mock(
+        side_effect=shopify_from_rest(httpx.Response(200, json=SHOPIFY_PRODUCTS)))
     with patch("celerp_inventory.services.upsert_external_product", new=AsyncMock(return_value=("created", "item:resolved"))):
         result = await shopify.sync_products(ctx)
     assert result.ok
@@ -163,9 +146,8 @@ async def test_sync_products_creates_items(shopify, ctx):
 @pytest.mark.asyncio
 @respx.mock
 async def test_sync_products_skips_duplicate(shopify, ctx):
-    respx.get("https://test-store.myshopify.com/admin/api/2024-01/products.json").mock(
-        return_value=httpx.Response(200, json=SHOPIFY_PRODUCTS)
-    )
+    respx.post(shopify_graphql_url("test-store")).mock(
+        side_effect=shopify_from_rest(httpx.Response(200, json=SHOPIFY_PRODUCTS)))
     with patch("celerp_inventory.services.upsert_external_product", new=AsyncMock(return_value=("noop", "item:resolved"))):
         result = await shopify.sync_products(ctx)
     assert result.created == 0
@@ -175,12 +157,80 @@ async def test_sync_products_skips_duplicate(shopify, ctx):
 @pytest.mark.asyncio
 @respx.mock
 async def test_sync_products_api_error(shopify, ctx):
-    respx.get("https://test-store.myshopify.com/admin/api/2024-01/products.json").mock(
-        return_value=httpx.Response(401, json={"errors": "Invalid API key"})
-    )
-    result = await shopify.sync_products(ctx)
+    respx.post(shopify_graphql_url("test-store")).mock(
+        side_effect=shopify_from_rest(httpx.Response(401, json={"errors": "Invalid API key"})))
+    with patch("celerp.connectors.relay_token.fetch_context", new=AsyncMock(return_value=ctx)):
+        result = await shopify.sync_products(ctx)
     assert not result.ok
-    assert "401" in result.errors[0]
+    assert "connectors.shopify_reconnect" in result.errors[0]  # no new token: the store must be reconnected
+
+
+def _refused_once_then(body: dict, tokens: list[str]):
+    """A store that refuses its first request and answers *body* after, noting the token
+    each request carried."""
+    answers = iter([httpx.Response(401, json={"errors": "Invalid API key"})])
+
+    def answer(request):
+        tokens.append(request.headers["X-Shopify-Access-Token"])
+        return next(answers, None) or shopify_from_rest(httpx.Response(200, json=body))(request)
+    return answer
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_renewed_token_for_the_same_store_is_used(shopify, ctx):
+    tokens: list[str] = []
+    respx.post(shopify_graphql_url("test-store")).mock(side_effect=_refused_once_then(SHOPIFY_PRODUCTS, tokens))
+    renewed = ConnectorContext(company_id=ctx.company_id, access_token="shpat_renewed", store_handle="test-store")
+    with patch("celerp.connectors.relay_token.fetch_context", new=AsyncMock(return_value=renewed)), \
+         patch("celerp_inventory.services.upsert_external_product",
+               new=AsyncMock(return_value=("created", "item:resolved"))):
+        result = await shopify.sync_products(ctx)
+    assert result.ok and result.created == 2
+    assert tokens == ["shpat_test123", "shpat_renewed"]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_a_renewed_token_for_another_store_is_never_sent(shopify, ctx):
+    """The relay now names a different store: its token never reaches this store's
+    work, which stops and says the store must be checked again."""
+    tokens: list[str] = []
+    respx.post(shopify_graphql_url("test-store")).mock(side_effect=_refused_once_then(SHOPIFY_PRODUCTS, tokens))
+    respx.post(shopify_graphql_url("other-store")).mock(side_effect=_refused_once_then(SHOPIFY_PRODUCTS, tokens))
+    other = ConnectorContext(company_id=ctx.company_id, access_token="shpat_other",
+                             store_handle="other-store.myshopify.com")
+    with patch("celerp.connectors.relay_token.fetch_context", new=AsyncMock(return_value=other)), \
+         pytest.raises(ExecutionRefused) as stopped:
+        await shopify.sync_products(ctx)
+    assert stopped.value.reason == "store_unchecked"
+    assert tokens == ["shpat_test123"]
+    assert ctx.access_token == "shpat_test123"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("raised", "reason", "pacing"), [
+    ("RelayUnavailable", "relay_unavailable", "retry"),
+    ("StoreSyncRefused", "store_sync_refused", "park"),
+])
+@respx.mock
+async def test_a_refused_token_meets_the_relays_answer_as_its_refusal(shopify, ctx, raised, reason, pacing):
+    """When the store refuses its token, the relay's answer to the renewal stops the work
+    as the same refusal it would meet at its start: unreachable is retried, a store that
+    must be opened from Shopify Admin waits for the person, told what to do."""
+    from celerp.connectors.execution import REFUSALS
+    from celerp.connectors import relay_token
+
+    tokens: list[str] = []
+    respx.post(shopify_graphql_url("test-store")).mock(side_effect=_refused_once_then(SHOPIFY_PRODUCTS, tokens))
+    error = getattr(relay_token, raised)
+    error = error("relay returned 503") if raised == "RelayUnavailable" else error("connectors.shopify_reconnect")
+    with patch("celerp.connectors.relay_token.fetch_context", new=AsyncMock(side_effect=error)), \
+         pytest.raises(ExecutionRefused) as stopped:
+        await shopify.sync_products(ctx)
+    assert stopped.value.reason == reason and REFUSALS[reason] == pacing
+    if raised == "StoreSyncRefused":
+        assert stopped.value.detail["message_key"] == "connectors.shopify_reconnect"
 
 
 @pytest.mark.asyncio
@@ -192,9 +242,8 @@ async def test_sync_products_variant_name_includes_variant_title(shopify, ctx):
             "variants": [{"id": 1, "sku": "R-L", "title": "Large", "price": "100", "inventory_quantity": 1}],
         }]
     }
-    respx.get("https://test-store.myshopify.com/admin/api/2024-01/products.json").mock(
-        return_value=httpx.Response(200, json=products)
-    )
+    respx.post(shopify_graphql_url("test-store")).mock(
+        side_effect=shopify_from_rest(httpx.Response(200, json=products)))
     captured = []
 
     async def capture_upsert(_company_id, **kwargs):
@@ -213,9 +262,8 @@ async def test_sync_products_variant_name_includes_variant_title(shopify, ctx):
 @respx.mock
 async def test_sync_orders_creates_docs(shopify, ctx):
     orders = {"orders": [{"id": 9001, "name": "#1001", "financial_status": "paid", "line_items": []}]}
-    respx.get("https://test-store.myshopify.com/admin/api/2024-01/orders.json").mock(
-        return_value=httpx.Response(200, json=orders)
-    )
+    respx.post(shopify_graphql_url("test-store")).mock(
+        side_effect=shopify_from_rest(httpx.Response(200, json=orders)))
     with patch("celerp.connectors.upsert.upsert_order_from_shopify", new=AsyncMock(return_value="created")):
         result = await shopify.sync_orders(ctx)
     assert result.ok
@@ -228,9 +276,8 @@ async def test_sync_orders_creates_docs(shopify, ctx):
 @respx.mock
 async def test_sync_contacts(shopify, ctx):
     customers = {"customers": [{"id": 1, "email": "buyer@example.com", "first_name": "Alice", "last_name": "Smith"}]}
-    respx.get("https://test-store.myshopify.com/admin/api/2024-01/customers.json").mock(
-        return_value=httpx.Response(200, json=customers)
-    )
+    respx.post(shopify_graphql_url("test-store")).mock(
+        side_effect=shopify_from_rest(httpx.Response(200, json=customers)))
     with patch("celerp.connectors.upsert.upsert_contact_from_shopify", new=AsyncMock(return_value="created")):
         result = await shopify.sync_contacts(ctx)
     assert result.ok

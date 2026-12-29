@@ -34,6 +34,8 @@ INBOUND_DOC_TYPES: frozenset[str] = frozenset({"consignment_in", "bill"})
 DRAFT_REVERT_STATUSES = frozenset({"final", "sent", "awaiting_payment"})
 INBOUND_DRAFT_REVERT_STATUSES = DRAFT_REVERT_STATUSES | {"received", "partially_received", "fulfilled"}
 DRAFT_REVERT_RETURNED = frozenset({"partial_returned", "returned"})
+# The events after which a document no longer stands (void, back to draft).
+NO_LONGER_STANDS_EVENTS = ("doc.voided", "doc.reverted_to_draft")
 # The reasons POST /revert-to-draft refuses a document for (routes.revert_check, listed as
 # GET /docs/{id} revert_refused) that keep the document page from offering Revert to Draft:
 # a document in no status to go back from, and one whose payments or credit notes are undone

@@ -11,19 +11,24 @@ Self-hosters can bring their own Shopify app creds by setting:
   SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET
 and running their own relay, or using direct token flow.
 
-API version: 2024-01 (stable)
+Reads and writes go through the Admin GraphQL API (2026-10). GraphQL nodes are
+translated to the REST record shapes the imports and the webhooks share.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import datetime
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 import httpx
 
 from celerp.connectors.http import RateLimitedClient, raise_for_store_status
-from celerp.connectors.execution import stored_line
+from celerp.connectors.execution import ExecutionRefused, store_context, stored_line
 from celerp.connectors.images import pull_store_files, retry_unpulled_files
+from celerp.connectors.product_links import INVENTORY
 from celerp.connectors.base import (
     ConnectorBase,
     ConnectorCategory,
@@ -37,16 +42,71 @@ from celerp.connectors.base import (
     SyncDirection,
     SyncEntity,
     SyncResult,
+    follow_pages,
 )
 import celerp.connectors.upsert as _upsert
+from celerp.accounting_roles import Refused, catalog_refusal
 from ui.i18n import t
 from celerp.modules.boundary import needs_modules
 from celerp.services.money import to_float
 
 log = logging.getLogger(__name__)
 
-_API_VERSION = "2024-01"
-_PAGE_LIMIT = 250  # Shopify max per page
+_API_VERSION = "2026-10"
+# The desktop screen for the Shopify store link.
+SETTINGS_PAGE = "/settings/connectors/shopify"
+
+
+def customer_key(customer_id) -> str:
+    """The import key a Shopify customer's contact carries: Shopify ids are unique across
+    all stores, so the key alone says which store's customer the contact is."""
+    return f"shopify:customer:{customer_id}"
+
+
+def order_key(order_id) -> str:
+    """The import key a Shopify order's invoice carries (``idempotency_key`` in its state)."""
+    return f"shopify:order:{order_id}"
+
+
+# The contact attribute naming the store a Shopify customer was imported from (shop_key form).
+SHOPIFY_STORE = "shopify_store"
+
+# The contact attributes a Shopify customer's import fills that an erasure takes out.
+CUSTOMER_PLACE = ("city", "country")
+
+
+def anonymized_customer(customer_id) -> dict:
+    """The personal fields a Shopify customer's import writes, as its erasure leaves them:
+    named by the customer's Shopify id as an import without a name is, no email or phone."""
+    return {"name": f"shopify:{customer_id}", "email": None, "phone": None}
+
+
+def shop_key(handle: str | None) -> str:
+    """A Shopify store handle or shop domain in one form for comparison (no scheme, no
+    trailing slash, no .myshopify.com suffix), so a stored handle and a webhook's or
+    privacy request's shop compare equal whichever form each was given in."""
+    s = (handle or "").strip().lower()
+    for pre in ("https://", "http://"):
+        s = s.removeprefix(pre)
+    return s.rstrip("/").removesuffix(".myshopify.com")
+
+
+_THROTTLE_RETRIES = 5
+
+
+def _next_page(connection: dict, variables: dict) -> dict | None:
+    """The variables that read the page after *connection*, or None after its last page."""
+    info = connection["pageInfo"]
+    return {**variables, "after": info["endCursor"]} if info.get("hasNextPage") else None
+
+
+def _read_now(connection: dict) -> dict:
+    """*connection* with each of its nodes marked with the time its page was read (``readAt``):
+    an order placed up to then is counted in a stock figure the page gave, a later one is not."""
+    now = datetime.now(timezone.utc).isoformat()
+    for node in connection["nodes"]:
+        node["readAt"] = now
+    return connection
 
 
 def _when(value) -> datetime | None:
@@ -57,11 +117,11 @@ def _when(value) -> datetime | None:
         return None
 
 
-def _base_url(ctx: ConnectorContext) -> str:
+def _graphql_url(ctx: ConnectorContext) -> str:
     if not ctx.store_handle:
         raise ValueError("ConnectorContext.store_handle is required for Shopify")
     handle = ctx.store_handle.removesuffix(".myshopify.com")
-    return f"https://{handle}.myshopify.com/admin/api/{_API_VERSION}"
+    return f"https://{handle}.myshopify.com/admin/api/{_API_VERSION}/graphql.json"
 
 
 def _headers(ctx: ConnectorContext) -> dict[str, str]:
@@ -75,6 +135,7 @@ class ShopifyConnector(ConnectorBase):
     name = "shopify"
     display_name = "Shopify"
     reviewed_first_sync = True
+    connects_by_link = True
     store_scoped_ids = False  # Shopify ids are unique across all stores
     imported_doc_marker = "shopify_order_id"
     entity_flows = {
@@ -96,22 +157,77 @@ class ShopifyConnector(ConnectorBase):
         SyncEntity.CONTACTS: "merge",
     }
 
-    # -- Internal helpers ------------------------------------------------------
+    # -- Admin GraphQL ---------------------------------------------------------
 
-    async def _paginate(self, ctx: ConnectorContext, path: str, key: str, params: dict | None = None) -> list[dict[str, Any]]:
-        """Fetch all pages for a resource using cursor-based pagination."""
-        results: list[dict[str, Any]] = []
-        base_params: dict | None = {"limit": _PAGE_LIMIT, **(params or {})}
-        url = f"{_base_url(ctx)}{path}"
+    async def _graphql(self, ctx: ConnectorContext, client: RateLimitedClient, query: str,
+                       variables: dict | None = None) -> dict:
+        """The ``data`` of one Admin GraphQL request. A refused token is fetched again from
+        the relay once; a second refusal (or no new token) means the store must be
+        reconnected. A throttled request, which Shopify never ran, is sent again once the
+        bucket holds its cost."""
+        refetched = False
+        throttled = 0
+        while True:
+            resp = await client.post(_graphql_url(ctx), headers=_headers(ctx), reads=query.startswith("query"),
+                                     json={"query": query, "variables": variables or {}})
+            if resp.status_code == 401:
+                if refetched or not await self._refetch_token(ctx):
+                    raise Refused("connectors.shopify_reconnect")
+                refetched = True
+                continue
+            _raise_for_status(resp)
+            body = resp.json()
+            wait = _throttle_wait(body)
+            if wait is not None and throttled < _THROTTLE_RETRIES:
+                throttled += 1
+                await asyncio.sleep(wait)
+                continue
+            if body.get("errors"):
+                raise ValueError(f"Shopify refused the request: {_shopify_reason(body)}")
+            return body.get("data") or {}
+
+    async def _refetch_token(self, ctx: ConnectorContext) -> bool:
+        """Fetch the store's token from the relay again, meeting its answers as the
+        execution's own refusals (execution.store_context); True when it is a new token for
+        the same store. A context for another store is never applied to this work: it
+        stops, and its next attempt is admitted with that store's context."""
+        fresh = await store_context(ctx.company_id, self.name)
+        if fresh is None or not fresh.access_token or fresh.access_token == ctx.access_token:
+            return False
+        if shop_key(fresh.store_handle) != shop_key(ctx.store_handle):
+            raise ExecutionRefused("store_unchecked")
+        ctx.access_token = fresh.access_token
+        return True
+
+    async def _read_all(self, ctx: ConnectorContext, conn: "_Connection", search: str | None) -> list[dict]:
+        """Every node of a top-level connection, page by page on its cursor, each nested
+        connection (in the node, or in each entry of one of its lists) read to its end."""
         async with RateLimitedClient(require_execution=True) as client:
-            while url:
-                resp = await client.get(url, headers=_headers(ctx), params=base_params)
-                resp.raise_for_status()
-                data = resp.json()
-                results.extend(data.get(key, []))
-                url = _next_page_url(resp.headers.get("Link", ""), _base_url(ctx))
-                base_params = None  # subsequent pages use the full URL from Link header
-        return results
+            async def ask(variables: dict) -> tuple[list, dict | None]:
+                page = _read_now((await self._graphql(ctx, client, conn.query, variables))[conn.root])
+                for node in page["nodes"]:
+                    for nested in conn.nested:
+                        await self._read_rest_of(ctx, client, node, nested)
+                    for field, nested in conn.listed:
+                        for entry in node.get(field) or []:
+                            await self._read_rest_of(ctx, client, entry, nested)
+                return page["nodes"], _next_page(page, variables)
+
+            return await follow_pages(ask, {"after": None, "query": search})
+
+    async def _read_rest_of(self, ctx: ConnectorContext, client: RateLimitedClient, node: dict,
+                            nested: "_Nested") -> None:
+        inner = node[nested.field]
+
+        async def ask(variables: dict) -> tuple[list, dict | None]:
+            more = _read_now(
+                ((await self._graphql(ctx, client, nested.page_query, variables)).get("node") or {})[nested.field])
+            return more["nodes"], _next_page(more, variables)
+
+        first = _next_page(inner, {"id": node["id"]})
+        if first is not None:
+            inner["nodes"].extend(await follow_pages(ask, first))
+            inner["pageInfo"] = {"hasNextPage": False}
 
     # -- Products --------------------------------------------------------------
 
@@ -160,6 +276,7 @@ class ShopifyConnector(ConnectorBase):
                 sale_price=remote.price,
                 quantity=float(remote.extra["inventory_quantity"] or 0),
                 seed_quantity=remote.extra["inventory_management"] == "shopify",
+                read_at=remote.extra["read_at"],
             )
             if entity_id is None:
                 continue
@@ -179,9 +296,8 @@ class ShopifyConnector(ConnectorBase):
 
     async def _store_products(self, ctx: ConnectorContext, since: datetime | None) -> list[RemoteProduct]:
         """Every variant the store returns, each a sellable product of its own."""
-        products = await self._paginate(
-            ctx, "/products.json", "products",
-            params={"updated_at_min": since.isoformat()} if since else None)
+        products = [_product_record(node) for node in await self._read_all(
+            ctx, _PRODUCTS, _search(updated_at=since))]
         out: list[RemoteProduct] = []
         for product in products:
             for variant in product.get("variants", []):
@@ -196,9 +312,10 @@ class ShopifyConnector(ConnectorBase):
                     modified=_when(variant.get("updated_at") or product.get("updated_at")),
                     stock=(float(variant.get("inventory_quantity") or 0)
                            if variant.get("inventory_management") == "shopify" else None),
+                    stock_at=variant.get("stock_at") or {},
                     extra={"inventory_quantity": variant.get("inventory_quantity"),
                            "inventory_management": variant.get("inventory_management"),
-                           "product": product},
+                           "read_at": variant["read_at"], "product": product},
                 ))
         return out
 
@@ -206,10 +323,8 @@ class ShopifyConnector(ConnectorBase):
         return await self._store_products(ctx, None)
 
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
-        orders = await self._paginate(ctx, "/orders.json", "orders", params={
-            "status": "any", "created_at_min": orders_from.isoformat(),
-            "fields": "id,name,financial_status,created_at,total_price,currency",
-        })
+        orders = [_order_record(node) for node in await self._read_all(
+            ctx, _ORDERS, _search(created_at=orders_from))]
         return [RemoteOrder(
             id=str(o["id"]), number=str(o.get("name") or o["id"]),
             status=str(o.get("financial_status") or ""), created=_when(o.get("created_at")),
@@ -242,21 +357,19 @@ class ShopifyConnector(ConnectorBase):
 
         Mapping:
           order.name (#1001)          -> doc.reference
-          order.email / billing_address -> contact lookup/create
-          line_items                  -> doc line items
+          line_items                  -> doc line items, after discounts
+          shipping_lines, total_tax   -> doc shipping and tax
           financial_status            -> doc status (paid -> closed, pending -> open)
+          total_outstanding           -> what the invoice still owes
           order.id                    -> idempotency_key
+        No customer details are read, so an imported invoice names no one.
         """
         result = SyncResult(entity=SyncEntity.ORDERS)
         errors: list[str] = []
 
         try:
-            params: dict = {"status": "any"}
-            if since:
-                params["updated_at_min"] = since.isoformat()
-            if orders_from:
-                params["created_at_min"] = orders_from.isoformat()
-            orders = await self._paginate(ctx, "/orders.json", "orders", params=params)
+            orders = [_order_record(node) for node in await self._read_all(
+                ctx, _ORDERS, _search(updated_at=since, created_at=orders_from))]
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
@@ -264,25 +377,46 @@ class ShopifyConnector(ConnectorBase):
         refused: dict[str, Any] = {}
         pending: dict[str, dict] = {}
         processed: set[str] = set()
+        stock: dict[str, dict] = {}
+
+        async def draw(record_id: str, label: str) -> None:
+            # The order's goods leave Celerp's stock; what cannot waits on the attention list,
+            # and a later run draws it again whether or not it reads the order again.
+            try:
+                short = await _upsert.draw_shopify_order_stock(ctx.company_id, record_id)
+            except Exception as exc:
+                log.warning("shopify.sync_orders stock draw %s: %s", label, exc)
+                short = [f"{label}: {exc}"]
+            if short:
+                stock[record_id] = {"id": record_id, "label": label, "doc_id": f"doc:{order_key(record_id)}",
+                                    "kind": "stock_draw", "stock_draw": True,
+                                    "reason": catalog_refusal("connectors.attention_stock_short", lines="; ".join(short))}
+
         for order in orders:
-            processed.add(str(order["id"]))
+            record_id, label = str(order["id"]), str(order.get("name") or order["id"])
+            processed.add(record_id)
             try:
                 result.record(await _upsert.upsert_order_from_shopify(ctx.company_id, order, first_sync))
             except GovernedChange as change:
-                _upsert.hold_issued_change(
-                    pending, attention, str(order["id"]), str(order.get("name") or order["id"]), change)
+                _upsert.hold_issued_change(pending, attention, record_id, label, change)
             except IssueRefused as exc:
                 # Kept as a draft: listed below with the refusal, and issued by a later run.
-                refused[str(order["id"])] = exc.detail
+                refused[record_id] = exc.detail
             except Exception as exc:
                 msg = f"Order {order.get('name')}: {exc}"
                 log.warning("shopify.sync_orders error: %s", msg)
                 errors.append(msg)
+                continue
+            await draw(record_id, label)
+        for entry in attention or []:
+            if entry.get("stock_draw") and str(entry.get("id")) not in processed:
+                await draw(str(entry["id"]), str(entry.get("label") or entry["id"]))
 
         result.errors = errors or None
         result.attention = await _upsert.invoices_awaiting_issue(
             ctx.company_id, self.name, refused
-        ) + await _upsert.issued_change_attention(ctx.company_id, self, attention, pending, processed)
+        ) + await _upsert.issued_change_attention(
+            ctx.company_id, self, attention, pending, processed) + list(stock.values())
         log.info(
             "shopify.sync_orders company=%s created=%d skipped=%d",
             ctx.company_id, result.created, result.skipped,
@@ -298,14 +432,16 @@ class ShopifyConnector(ConnectorBase):
         errors: list[str] = []
 
         try:
-            customers = await self._paginate(ctx, "/customers.json", "customers", params={"updated_at_min": since.isoformat()} if since else None)
+            customers = [_customer_record(node) for node in await self._read_all(
+                ctx, _CUSTOMERS, _search(updated_at=since))]
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "Shopify API error")]
             return result
 
         for customer in customers:
             try:
-                result.record(await _upsert.upsert_contact_from_shopify(ctx.company_id, customer))
+                result.record(await _upsert.upsert_contact_from_shopify(
+                    ctx.company_id, customer, store=ctx.store_handle))
             except Exception as exc:
                 errors.append(stored_line(exc, self.name, f"Customer {customer.get('id')}"))
 
@@ -321,56 +457,175 @@ class ShopifyConnector(ConnectorBase):
         Named *_out so it is classified as an outbound entity and actually gets
         dispatched by the scheduler; as `sync_inventory` it was mis-typed as the
         inbound 'inventory' entity and never ran (Shopify has no inbound inventory
-        pull — stock arrives via product variants)."""
+        pull; stock arrives via product variants).
+
+        Each linked item's variant is looked up at push time for its inventory item, the
+        locations Shopify stocks it at and the quantity available there. Celerp holds one
+        quantity per item, so the quantity is set only where Shopify tracks the item at
+        exactly one location; any other item is skipped and named in the attention list
+        with its reason. Whether a quantity is sent is decided per variant by _stock_step:
+        never over a store movement Celerp has not counted."""
         result = SyncResult(entity=SyncEntity.INVENTORY, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
+        attention: list[dict] = []
 
         try:
             items = await _upsert.list_items_with_external_id(ctx.company_id, platform="shopify")
+            reviewed = await _upsert.first_sync_reviewed_stock(ctx.company_id, "shopify")
         except Exception as exc:
             result.errors = [stored_line(exc, self.name, "Failed to load inventory")]
+            result.attention = attention
             return result
 
+        def skip(item: dict, reason: str, **figures) -> None:
+            result.skipped += 1
+            attention.append({"id": str(item.get("entity_id") or ""), "label": item.get("name") or item.get("sku") or "",
+                              "kind": "stock", "reason": t(reason, service=self.display_name, **figures)})
+
+        linked: list[dict] = []
+        for item in items:
+            if item.get("shopify_variant_id"):
+                linked.append(item)
+            else:
+                skip(item, "connectors.shopify_stock_no_variant")
+
         async with RateLimitedClient(require_execution=True) as client:
-            for item in items:
-                variant_id = item.get("shopify_variant_id")
-                location_id = item.get("shopify_location_id")
-                if not variant_id or not location_id:
-                    result.skipped += 1
-                    continue
+            for start in range(0, len(linked), _STOCK_BATCH):
+                batch = linked[start:start + _STOCK_BATCH]
                 try:
-                    resp = await client.post(
-                        f"{_base_url(ctx)}/inventory_levels/set.json",
-                        headers=_headers(ctx),
-                        json={
-                            "location_id": location_id,
-                            "inventory_item_id": variant_id,
-                            "available": int(item.get("quantity", 0)),
-                        },
-                    )
-                    resp.raise_for_status()
-                    result.updated += 1
+                    data = await self._graphql(ctx, client, _STOCK_TARGETS, {
+                        "ids": [_gid("ProductVariant", item["shopify_variant_id"]) for item in batch]})
                 except Exception as exc:
-                    errors.append(stored_line(exc, self.name, f"Item {item.get('sku')}"))
+                    errors.append(stored_line(exc, self.name, "Stock locations"))
+                    continue
+                nodes = data.get("nodes") or []
+                for place, item in enumerate(batch):
+                    try:
+                        target, reason = _stock_target(nodes[place] if place < len(nodes) else None)
+                        outcome = (reason, {}) if reason else await self._stock_step(
+                            ctx, client, item, target, reviewed.get(str(item.get("entity_id"))))
+                    except Exception as exc:
+                        errors.append(stored_line(exc, self.name, f"Item {item.get('sku')}"))
+                        continue
+                    if outcome == _STOCK_SET:
+                        result.updated += 1
+                    elif outcome:
+                        skip(item, outcome[0], **outcome[1])
 
         result.errors = errors or None
+        result.attention = attention
         log.info(
             "shopify.sync_inventory_out company=%s updated=%d skipped=%d errors=%d",
             ctx.company_id, result.updated, result.skipped, len(errors),
         )
         return result
 
+    async def _stock_step(self, ctx: ConnectorContext, client: RateLimitedClient, item: dict,
+                          target: tuple[str, str, int], reviewed) -> str | tuple[str, dict] | None:
+        """One linked variant's stock, decided from three figures at its one location:
+        Celerp's quantity, the store's (read now) and the one both last held there (the
+        link's stock_agreed). Celerp's quantity is set only as a change from the agreed
+        figure while the store still holds it; for a link without one, the store figure the
+        person reviewed on the first sync (``reviewed``) stands in, at the binding it was
+        read at only. The same figure on both
+        sides is an agreement and sends nothing. Any other store figure is a movement
+        Celerp has not counted (a sale, a return, a count in Shopify): it is never
+        overwritten, the variant waits with both figures, and no later read releases it,
+        only the two figures agreeing again. A set waits on the link with its key before it
+        is sent (stock_pending), and the next run sends that same request first, so a set
+        whose answer was lost runs once and advances nothing until Shopify has answered it.
+        A quantity Shopify cannot hold (not whole, or past its limit) is never truncated.
+        Returns _STOCK_SET, None when nothing was to be sent, or the i18n key the variant
+        waits with and its figures."""
+        link = item.get("external_link") or {}
+        celerp_qty = item.get("quantity") or 0
+        if not float(celerp_qty).is_integer() or abs(celerp_qty) > _STOCK_LIMIT:
+            return _stock_conflict(None, _figure(celerp_qty))
+        celerp_qty = int(celerp_qty)
+        inventory_item, location, store = target
+        binding = _binding(inventory_item, location)
+        pending = link.get("stock_pending")
+        if pending and _at(pending, binding):
+            settled = await self._settle_stock(ctx, client, item, link, pending)
+            target, reason = await self._read_stock(ctx, client, item)
+            if reason:
+                return reason, {}
+            outcome = await self._stock_step(ctx, client, item, target, reviewed)
+            return _STOCK_SET if settled and outcome is None else outcome
+        if pending:  # set at a location the variant is no longer stocked at
+            await self._record_stock(ctx, item, link, {"stock_pending": None})
+        agreed = link.get("stock_agreed") or {}
+        agreed = agreed.get("available") if _at(agreed, binding) else None
+        if store == celerp_qty:
+            if agreed != celerp_qty:
+                await self._record_stock(ctx, item, link, {"stock_agreed": _agreement(binding, celerp_qty)})
+            return None
+        if agreed is None and reviewed and reviewed["at"] == binding and reviewed["store"] == store:
+            agreed = store
+        if agreed != store:
+            return _stock_conflict(store, celerp_qty)
+        intent = {"key": uuid.uuid4().hex, **binding, "from": store, "to": celerp_qty}
+        await self._record_stock(ctx, item, link, {"stock_pending": intent})
+        if await self._settle_stock(ctx, client, item, link, intent):
+            return _STOCK_SET
+        target, reason = await self._read_stock(ctx, client, item)
+        if reason:
+            return reason, {}
+        if target[2] == celerp_qty and _at(binding, _binding(target[0], target[1])):
+            await self._record_stock(ctx, item, link, {"stock_agreed": _agreement(binding, celerp_qty)})
+            return None
+        return _stock_conflict(target[2], celerp_qty)
+
+    async def _settle_stock(self, ctx: ConnectorContext, client: RateLimitedClient, item: dict, link: dict,
+                            intent: dict) -> bool:
+        """Send one set as it waits on the link: its own @idempotent key, compare-and-set
+        from its figure (changeFromQuantity), so Shopify runs it once however often it is
+        sent. Once Shopify answered, the set no longer waits, and a set it ran is the new
+        agreement. True when Shopify set it; False when the store figure had moved
+        (CHANGE_FROM_QUANTITY_STALE); a refusal of any other kind raises with Shopify's
+        words. A request with no answer raises and leaves the set waiting."""
+        data = await self._graphql(ctx, client, _SET_QUANTITIES, {
+            "input": {"name": "available", "reason": "correction", "quantities": [{
+                "inventoryItemId": intent["inventory_item"], "locationId": intent["location"],
+                "quantity": intent["to"], "changeFromQuantity": intent["from"]}]},
+            "idempotencyKey": intent["key"]})
+        errors = (data["inventorySetQuantities"] or {}).get("userErrors") or []
+        if not errors:
+            await self._record_stock(ctx, item, link, {"stock_pending": None, "stock_agreed": _agreement(
+                _binding(intent["inventory_item"], intent["location"]), intent["to"])})
+            return True
+        await self._record_stock(ctx, item, link, {"stock_pending": None})
+        if all(e.get("code") == _STALE for e in errors):
+            return False
+        raise ValueError(_user_errors(data["inventorySetQuantities"]))
+
+    async def _read_stock(self, ctx: ConnectorContext, client: RateLimitedClient,
+                          item: dict) -> tuple[tuple[str, str, int] | None, str | None]:
+        nodes = (await self._graphql(ctx, client, _STOCK_TARGETS, {
+            "ids": [_gid("ProductVariant", item["shopify_variant_id"])]})).get("nodes") or [None]
+        return _stock_target(nodes[0])
+
+    @needs_modules("celerp-inventory")
+    async def _record_stock(self, ctx: ConnectorContext, item: dict, link: dict, updates: dict) -> None:
+        """Store stock state on the item's link (refused when the link moved to another
+        variant meanwhile), and keep this run's copy of the link in step with it."""
+        await _upsert.record_link_push(ctx, "shopify", item, link, updates)
+        link.update(updates)
+
     # -- Outbound: Products push -----------------------------------------------
 
     @needs_modules("celerp-inventory")
     async def sync_products_out(self, ctx: ConnectorContext) -> SyncResult:
-        """Push Celerp item updates -> Shopify products. Images go in a request of their
-        own after the fields, by Shopify's own id when Shopify holds them and by a
-        short-lived public link otherwise, so an image Shopify refuses (or one whose
-        link it cannot fetch) never holds back the fields; it waits on a person with
-        Shopify's reason. The ids Shopify returns are recorded on the link, so the next
-        run sends ids and never uploads an image again."""
-        from celerp.connectors.images import product_image_files, store_images
+        """Push Celerp item updates -> Shopify products. Only the fields Celerp changed since
+        the link last agreed on them are sent (celerp.services.field_fingerprints), so an
+        unchanged item sends nothing. The price goes to the item's own variant; the title
+        and description belong to the product and go only from an item that is its
+        product's one default variant, so a variant's name never retitles the product its
+        siblings share. Each change is recorded on the link as soon as Shopify takes it, so one
+        that fails later never loses it. Images go after the fields (_push_media) and never replace the
+        product's other media; an image Shopify refuses or cannot process waits on a person
+        with Shopify's reason and never holds back the fields."""
+        from celerp.services.field_fingerprints import LINK_KEY, fingerprint, goes_out
 
         result = SyncResult(entity=SyncEntity.PRODUCTS, direction=SyncDirection.OUTBOUND)
         errors: list[str] = []
@@ -388,46 +643,57 @@ class ShopifyConnector(ConnectorBase):
                 if not product_id:
                     result.skipped += 1
                     continue
-                url = f"{_base_url(ctx)}/products/{product_id}.json"
+                product_gid = _gid("Product", product_id)
                 label = item.get("name") or item.get("sku")
-                fields: dict = {}
-                if item.get("name"):
-                    fields["title"] = item["name"]
-                if item.get("description"):
-                    fields["body_html"] = item["description"]
-                if item.get("sale_price") is not None:
-                    fields["variants"] = [{"price": str(item["sale_price"])}]
+                link = dict(item.get("external_link") or {})
+                agreed = dict(link.get(LINK_KEY) or {})
+                values = {"name": item.get("name") or None, "description": item.get("description") or None,
+                          "sale_price": item.get("sale_price") if item.get("shopify_variant_id") else None}
+                send = {k: v for k, v in values.items() if v is not None and goes_out(link, k, v)}
+
+                async def taken(*names: str) -> None:
+                    agreed.update({k: fingerprint(send[k]) for k in names if k in send})
+                    await _upsert.record_link_push(ctx, self.name, item, link, {LINK_KEY: agreed})
+
                 try:
-                    _raise_for_status(await client.put(url, headers=_headers(ctx), json={"product": fields}))
+                    if {"name", "description"} & set(send):
+                        product = (await self._graphql(ctx, client, _PRODUCT_SHAPE, {"id": product_gid}))["product"]
+                        if not (product or {}).get("hasOnlyDefaultVariant"):
+                            # A variant's own name: the product keeps its title, and the link
+                            # keeps what it agreed on, so the store's title is not taken for it.
+                            send.pop("name", None)
+                            send.pop("description", None)
+                    fields = {"id": product_gid, **({"title": send["name"]} if "name" in send else {}),
+                              **({"descriptionHtml": send["description"]} if "description" in send else {})}
+                    if len(fields) > 1:
+                        data = await self._graphql(ctx, client, _PRODUCT_UPDATE, {"product": fields})
+                        if refused := _user_errors(data["productUpdate"]):
+                            raise ValueError(refused)
+                        await taken("name", "description")
+                    if "sale_price" in send:
+                        data = await self._graphql(ctx, client, _VARIANT_PRICES, {
+                            "productId": product_gid,
+                            "variants": [{"id": _gid("ProductVariant", item["shopify_variant_id"]),
+                                          "price": str(send["sale_price"])}]})
+                        if refused := _user_errors(data["productVariantsBulkUpdate"]):
+                            raise ValueError(refused)
+                        await taken("sale_price")
+                except Exception as exc:
+                    errors.append(stored_line(exc, self.name, f"Product {product_id}"))
+                    continue
+
+                media = await self._push_media(ctx, client, item, item.get("files") or [], link, product_gid,
+                                               label, attention)
+                if not send and not media:
+                    result.skipped += 1
+                    continue
+                try:
+                    if media:
+                        await _upsert.record_link_push(ctx, self.name, item, link, media)
                 except Exception as exc:
                     errors.append(stored_line(exc, self.name, f"Product {product_id}"))
                     continue
                 result.updated += 1
-
-                link = dict(item.get("external_link") or {})
-                images, unsent = await store_images(ctx, self.name, self.display_name, item.get("files") or [], link)
-                if unsent:
-                    attention.append({"id": str(product_id), "label": label, "kind": "image", "reason": unsent})
-                    continue
-                if not images:
-                    continue  # an item with no images of its own never clears Shopify's
-                try:
-                    resp = await client.put(url, headers=_headers(ctx),
-                                            json={"product": {"id": int(product_id), "images": images}})
-                    _raise_for_status(resp)
-                except Exception as exc:
-                    attention.append({"id": str(product_id), "label": label, "kind": "image",
-                                      "reason": t("connectors.attention_image_refused",
-                                                  service=self.display_name, detail=exc)})
-                    continue
-                image_ids = [f["id"] for f in product_image_files(item.get("files") or [])]
-                returned = (resp.json().get("product") or {}).get("images") or []
-                media_ids = {**(link.get("media_ids") or {}),
-                             **{fid: str(img["id"]) for fid, img in zip(image_ids, returned) if img.get("id")}}
-                try:
-                    await _upsert.record_link_push(ctx, self.name, item, link, {"media_ids": media_ids})
-                except Exception as exc:
-                    errors.append(stored_line(exc, self.name, f"Product {product_id}"))
 
         result.errors = errors or None
         result.attention = attention
@@ -436,6 +702,115 @@ class ShopifyConnector(ConnectorBase):
             ctx.company_id, result.updated, result.skipped, len(errors),
         )
         return result
+
+    @needs_modules(INVENTORY)
+    async def _push_media(self, ctx: ConnectorContext, client: RateLimitedClient, item: dict, item_files: list,
+                          link: dict, product_gid: str, label, attention: list[dict]) -> dict:
+        """Bring the product's media in line with the item's images without touching any
+        other media, and return the link updates that record it (empty when nothing changed).
+
+        An image the store already holds needs nothing. A new image becomes a file of its own
+        (fileCreate, one image per request so the reply names it), under a name made from
+        its Celerp id, and is added to the product once Shopify has processed it
+        (fileUpdate referencesToAdd); until then it waits on the link's ``media_pending``,
+        by the file's id, or by "" when Shopify's reply was lost and the file is found by its
+        name before another is made. An image Celerp sent and a person removed from the item
+        is taken off the product (referencesToRemove); media the store holds of its own are
+        never removed. Each image stands alone: one that fails waits on a person and the
+        others go on."""
+        from celerp.connectors.images import product_image_files, store_image_name, store_images, store_media_id
+
+        files = product_image_files(item_files)
+        local = {f["id"] for f in files}
+        before_ids, before_pending = dict(link.get("media_ids") or {}), dict(link.get("media_pending") or {})
+        media_ids = dict(before_ids)
+        pending = {fid: mid for fid, mid in before_pending.items() if fid in local}
+
+        def wait(fid: str, detail) -> None:
+            pending.pop(fid, None)
+            attention.append({"id": str(_tail(product_gid)), "label": label, "kind": "image",
+                              "reason": t("connectors.attention_image_refused", service=self.display_name,
+                                          detail=detail)})
+
+        async def references(change: str, file_gid: str) -> str | None:
+            """None once the file's reference to the product is changed, else the error code."""
+            data = (await self._graphql(ctx, client, _FILE_REFERENCES, {
+                "input": [{"id": file_gid, change: [product_gid]}]}))["fileUpdate"]
+            errors = data.get("userErrors") or []
+            return (errors[0].get("code") or str(errors[0].get("message"))) if errors else None
+
+        async def settle(fid: str, file: dict) -> None:
+            """A created file (its id, fileStatus and fileErrors) that is READY is added to the
+            product; one that FAILED waits on a person with Shopify's reason; any other stays
+            pending."""
+            file_gid, status = file["id"], file.get("fileStatus")
+            if status == "FAILED":
+                wait(fid, "; ".join(e.get("message", "") for e in file.get("fileErrors") or []) or status)
+            elif status == "READY":
+                code = await references("referencesToAdd", file_gid)
+                if code is None:
+                    pending.pop(fid, None)
+                    media_ids[fid] = str(_tail(file_gid))
+                elif code != _NOT_READY:
+                    wait(fid, code)
+
+        for fid, mid in list(before_ids.items()):
+            if fid not in local:
+                code = await references("referencesToRemove", _gid("MediaImage", mid))
+                if code in (None, _NO_FILE):
+                    media_ids.pop(fid)
+        for fid, mid in list(pending.items()):
+            if mid:
+                node = (await self._graphql(ctx, client, _FILE_STATUS, {"id": _gid("MediaImage", mid)}))["node"]
+                await settle(fid, {"id": _gid("MediaImage", mid), **(node or {})})
+                continue
+            found = (await self._graphql(ctx, client, _FILE_FIND, {"query": f"filename:{store_image_name(fid)}*"}))
+            nodes = (found.get("found") or {}).get("nodes") or []
+            if not nodes:
+                pending.pop(fid)  # never made: made below
+                continue
+            pending[fid] = str(_tail(nodes[0]["id"]))
+            await settle(fid, nodes[0])
+
+        new = [f for f in files if f["id"] not in pending and f["id"] not in media_ids
+               and store_media_id(f, self.name, link, ctx.store_handle) is None]
+        images, unsent = await store_images(ctx, self.name, self.display_name, new, link) if new else ([], None)
+        if unsent:
+            attention.append({"id": str(_tail(product_gid)), "label": label, "kind": "image", "reason": unsent})
+            images = []
+        for file, image in zip(new, images):
+            fid = file["id"]
+            # Recorded before the request: a reply that never comes leaves the file to be found.
+            # The images done so far go with it: they have just left the pending ones.
+            pending[fid] = ""
+            await _upsert.record_link_push(ctx, self.name, item, link,
+                                           {"media_ids": dict(media_ids), "media_pending": dict(pending)})
+            before_pending = dict(pending)
+            try:
+                data = (await self._graphql(ctx, client, _FILE_CREATE, {"input": [{
+                    "originalSource": image["src"], "contentType": "IMAGE",
+                    "filename": store_image_name(fid) + _extension(file), "alt": file.get("alt") or None}]}))["fileCreate"]
+            except Exception:
+                log.warning("shopify.file_create reply lost company=%s", ctx.company_id, exc_info=True)
+                continue
+            if refused := _user_errors(data):
+                wait(fid, refused)
+                continue
+            [created] = data["made"]
+            pending[fid] = str(_tail(created["id"]))
+            await settle(fid, created)
+
+        updates = {}
+        if media_ids != before_ids:
+            updates["media_ids"] = media_ids
+        if pending != before_pending:
+            updates["media_pending"] = pending
+        return updates
+
+
+def _extension(file: dict) -> str:
+    import os.path
+    return os.path.splitext(file.get("filename") or "")[1] or ".jpg"
 
 
 def _raise_for_status(resp: httpx.Response) -> None:
@@ -448,23 +823,296 @@ def _shopify_reason(body) -> str | None:
     if isinstance(errors, dict):
         return "; ".join(f"{field}: {', '.join(map(str, v)) if isinstance(v, list) else v}"
                          for field, v in errors.items())
+    if isinstance(errors, list):
+        return "; ".join(str(e.get("message") if isinstance(e, dict) else e) for e in errors)
     return str(errors) if errors else None
 
 
-# -- Pagination helper ---------------------------------------------------------
+def _user_errors(payload: dict | None) -> str | None:
+    """The messages of a mutation's userErrors, or None when Shopify took it."""
+    errors = (payload or {}).get("userErrors") or []
+    return "; ".join(str(e.get("message")) for e in errors) or None
 
-def _next_page_url(link_header: str, base_url: str) -> str | None:
-    """The next page named by Shopify's Link header, or None on the last page. The store's
-    token goes with it, so a link that leaves the store's admin API over https (another
-    scheme, host or path) is refused before anything is sent."""
-    from urllib.parse import urlsplit
 
-    for part in link_header.split(","):
-        part = part.strip()
-        if 'rel="next"' in part:
-            url = part.split(";")[0].strip().strip("<>")
-            link, base = urlsplit(url), urlsplit(base_url)
-            if (link.scheme, link.netloc) != ("https", base.netloc) or not link.path.startswith("/admin/api/"):
-                raise ValueError(f"Shopify named a next page outside the store's admin API: {url}")
-            return url
-    return None
+def _throttle_wait(body) -> float | None:
+    """Seconds until Shopify's cost bucket holds a throttled request's cost, or None when
+    the request was not throttled."""
+    errors = body.get("errors") if isinstance(body, dict) else None
+    if not isinstance(errors, list) or not any(
+            isinstance(e, dict) and (e.get("extensions") or {}).get("code") == "THROTTLED" for e in errors):
+        return None
+    cost = (body.get("extensions") or {}).get("cost") or {}
+    status = cost.get("throttleStatus") or {}
+    try:
+        needed_points = float(cost.get("requestedQueryCost") or 0)
+        available_points = float(status.get("currentlyAvailable") or 0)
+        restore_rate = float(status["restoreRate"])
+        return max((needed_points - available_points) / restore_rate, 1.0)
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        return 1.0
+
+
+def _gid(kind: str, value) -> str:
+    return f"gid://shopify/{kind}/{value}"
+
+
+def _stock_target(variant: dict | None) -> tuple[tuple[str, str, int] | None, str | None]:
+    """The (inventory item gid, location gid, available quantity there) a variant's stock
+    is set at, or None and the i18n key of why it cannot be: the variant is gone, Shopify
+    does not track it, or it is stocked at no location or at more than one."""
+    inventory = (variant or {}).get("inventoryItem")
+    if not inventory:
+        return None, "connectors.shopify_stock_variant_gone"
+    if not inventory.get("tracked"):
+        return None, "connectors.shopify_stock_not_tracked"
+    levels = (inventory.get("inventoryLevels") or {}).get("nodes") or []
+    if not levels:
+        return None, "connectors.shopify_stock_no_location"
+    if len(levels) > 1:
+        return None, "connectors.shopify_stock_many_locations"
+    available = [q["quantity"] for q in levels[0].get("quantities") or [] if q.get("name") == "available"]
+    if not available:
+        raise ValueError("Shopify did not answer the available quantity at the item's location")
+    return (inventory["id"], levels[0]["stockedAt"]["id"], int(available[0])), None
+
+
+def _stocked_at(inventory: dict | None) -> dict:
+    """The binding a product read's stock count was read at: the inventory item at its one
+    location; empty when it is stocked at none or at more than one."""
+    levels = ((inventory or {}).get("inventoryLevels") or {}).get("nodes") or []
+    return _binding(inventory["id"], levels[0]["stockedAt"]["id"]) if len(levels) == 1 else {}
+
+
+def _at(state: dict, binding: dict) -> bool:
+    """Whether stock state on a link is at this inventory item and location."""
+    return all(state.get(key) == value for key, value in binding.items())
+
+
+def _binding(inventory_item: str, location: str) -> dict:
+    """Where a variant's stock is held in Shopify: its inventory item at one location."""
+    return {"inventory_item": inventory_item, "location": location}
+
+
+def _agreement(binding: dict, available: int) -> dict:
+    """The link's stock_agreed: the quantity both sides last held at that binding."""
+    return {**binding, "available": available}
+
+
+def _stock_conflict(store, celerp) -> tuple[str, dict]:
+    """The i18n key and figures a variant waits with: Celerp's quantity Shopify cannot hold
+    (``store`` None), or a store figure Celerp has not counted."""
+    if store is None:
+        return "connectors.shopify_stock_fractional", {"celerp": celerp}
+    return "connectors.shopify_stock_conflict", {"store": store, "celerp": celerp}
+
+
+def _figure(quantity) -> str:
+    """A quantity as the merchant reads it: whole numbers without a decimal point."""
+    return str(int(quantity)) if float(quantity).is_integer() else f"{float(quantity):g}"
+
+
+def _tail(gid) -> int:
+    """The numeric id at the end of a Shopify global id."""
+    return int(str(gid).rsplit("/", 1)[-1])
+
+
+def _search(*, updated_at: datetime | None = None, created_at: datetime | None = None) -> str | None:
+    """A Shopify search query on the given lower bounds, or None for everything."""
+    terms = [f"{field}:>='{when.isoformat()}'" for field, when in
+             (("updated_at", updated_at), ("created_at", created_at)) if when]
+    return " AND ".join(terms) or None
+
+
+def _money_amount(money_set: dict | None, currency: str | None = None):
+    """A MoneyBag's shop-money amount; None when it names a currency other than ``currency``,
+    the order's, since such a figure proves nothing about the order."""
+    money = (money_set or {}).get("shopMoney") or {}
+    if currency is not None and money.get("currencyCode") not in (None, currency):
+        return None
+    return money.get("amount")
+
+
+def _paid_on(transactions: list[dict] | None) -> str | None:
+    """When the shop last took money for the order: its latest successful sale or capture."""
+    taken = [t.get("processedAt") for t in transactions or []
+             if t.get("kind") in ("SALE", "CAPTURE") and t.get("status") == "SUCCESS" and t.get("processedAt")]
+    return max(taken, default=None)
+
+
+def _product_record(node: dict) -> dict:
+    """A GraphQL Product as the REST product record the imports read."""
+    images = [m for m in node["media"]["nodes"] if m.get("image")]
+    return {
+        "id": int(node["legacyResourceId"]), "title": node["title"], "updated_at": node.get("updatedAt"),
+        "images": [{"id": _tail(m["id"]), "src": m["image"]["url"], "alt": m["image"].get("altText"),
+                    "position": position} for position, m in enumerate(images, 1)],
+        "variants": [{
+            "id": int(v["legacyResourceId"]), "title": v.get("title", ""), "sku": v.get("sku"),
+            "price": v.get("price"), "updated_at": v.get("updatedAt"),
+            "inventory_quantity": v.get("inventoryQuantity"),
+            "inventory_management": "shopify" if (v.get("inventoryItem") or {}).get("tracked") else None,
+            "stock_at": _stocked_at(v.get("inventoryItem")), "read_at": v.get("readAt") or node.get("readAt"),
+        } for v in node["variants"]["nodes"]],
+    }
+
+
+def _order_record(node: dict) -> dict:
+    """A GraphQL Order as the REST order record the invoice import reads, with the store's own
+    settlement figures in shop money (upsert_order_from_shopify decides what they prove)."""
+    currency = node.get("currencyCode")
+    return {
+        "id": int(node["legacyResourceId"]), "name": node.get("name"),
+        "financial_status": (node.get("displayFinancialStatus") or "pending").lower(),
+        "currency": currency, "total_price": _money_amount(node.get("totalPriceSet")),
+        "current_total_price": _money_amount(node.get("currentTotalPriceSet"), currency),
+        "total_received": _money_amount(node.get("totalReceivedSet"), currency),
+        "total_refunded": _money_amount(node.get("totalRefundedSet"), currency),
+        "total_outstanding": _money_amount(node.get("totalOutstandingSet"), currency),
+        "cancelled_at": node.get("cancelledAt"), "paid_on": _paid_on(node.get("transactions")),
+        "refunds": [{"id": int(r["legacyResourceId"]), "refund_line_items": [
+            {"line_item_id": (rl.get("lineItem") or {}).get("id"), "quantity": rl.get("quantity"),
+             "restock_type": (rl.get("restockType") or "").lower()}
+            for rl in (r.get("refundLineItems") or {}).get("nodes") or []]}
+            for r in node.get("refunds") or []],
+        "created_at": node.get("createdAt"),
+        "taxes_included": bool(node.get("taxesIncluded")),
+        "total_tax": _money_amount(node.get("totalTaxSet"), currency),
+        "total_duties": _money_amount(node.get("originalTotalDutiesSet"), currency),
+        "total_additional_fees": _money_amount(node.get("originalTotalAdditionalFeesSet"), currency),
+        "shipping_lines": [{"title": sl.get("title", ""),
+                            "discounted_price": _money_amount(sl.get("discountedPriceSet"), currency),
+                            "tax_lines": _tax_lines(sl, currency)}
+                           for sl in (node.get("shippingLines") or {}).get("nodes") or []],
+        "line_items": [{"id": li.get("id"), "title": li.get("title", ""), "quantity": li.get("quantity"),
+                        "product_id": ((li.get("variant") or {}).get("product") or {}).get("legacyResourceId"),
+                        "variant_id": (li.get("variant") or {}).get("legacyResourceId"), "sku": li.get("sku"),
+                        "price": _money_amount(li.get("originalUnitPriceSet")),
+                        "discount_allocations": [{"amount": _money_amount(d.get("allocatedAmountSet"), currency)}
+                                                 for d in li.get("discountAllocations") or []],
+                        "tax_lines": _tax_lines(li, currency)}
+                       for li in node["lineItems"]["nodes"]],
+    }
+
+
+def _tax_lines(node: dict, currency: str | None) -> list[dict]:
+    """The taxes a line or a shipping line was charged, as the REST record states them."""
+    return [{"price": _money_amount(t.get("priceSet"), currency)} for t in node.get("taxLines") or []]
+
+
+def _customer_record(node: dict) -> dict:
+    """A GraphQL Customer as the REST customer record the contact import reads."""
+    return {
+        "id": int(node["legacyResourceId"]), "first_name": node.get("firstName"),
+        "last_name": node.get("lastName"),
+        "email": (node.get("defaultEmailAddress") or {}).get("emailAddress"),
+        "phone": (node.get("defaultPhoneNumber") or {}).get("phoneNumber"),
+        "addresses": node["addressesV2"]["nodes"],
+    }
+
+
+# -- Queries -------------------------------------------------------------------
+
+_PAGE_INFO = "pageInfo { hasNextPage endCursor }"
+_SHOP_MONEY = "{ shopMoney { amount currencyCode } }"
+_TAX_LINES = f"taxLines {{ priceSet {_SHOP_MONEY} }}"
+
+
+@dataclass(frozen=True)
+class _Nested:
+    """A connection inside each node, read to its end through node(id)."""
+    kind: str
+    field: str
+    first: int
+    selection: str
+
+    def connection(self, after: str = "") -> str:
+        return f"{self.field}(first: {self.first}{after}) {{ nodes {{ {self.selection} }} {_PAGE_INFO} }}"
+
+    @property
+    def page_query(self) -> str:
+        return (f"query($id: ID!, $after: String) {{ node(id: $id) {{ ... on {self.kind} "
+                f"{{ {self.connection(', after: $after')} }} }} }}")
+
+
+@dataclass(frozen=True)
+class _Connection:
+    """A top-level connection; page sizes keep one page's cost under Shopify's 1000."""
+    root: str
+    first: int
+    selection: str
+    nested: tuple[_Nested, ...] = ()
+    # Connections inside each entry of a list field of the node (field, connection), read
+    # to their end on the entry's own id.
+    listed: tuple[tuple[str, _Nested], ...] = ()
+
+    @property
+    def query(self) -> str:
+        inner = " ".join([self.selection, *(n.connection() for n in self.nested)])
+        return (f"query($after: String, $query: String) {{ {self.root}(first: {self.first}, after: $after, "
+                f"query: $query) {{ nodes {{ {inner} }} {_PAGE_INFO} }} }}")
+
+
+_PRODUCTS = _Connection("products", 4, "id legacyResourceId title updatedAt", (
+    _Nested("Product", "media", 20, "id ... on MediaImage { image { url altText } }"),
+    _Nested("Product", "variants", 100, "id legacyResourceId title sku price updatedAt inventoryQuantity "
+                                        "inventoryItem { id tracked inventoryLevels(first: 2) { nodes { "
+                                        "stockedAt: location { id } } } }"),
+))
+_REFUND_LINES = _Nested("Refund", "refundLineItems", 50, "quantity restockType lineItem { id }")
+_ORDERS = _Connection("orders", 5, "id legacyResourceId name displayFinancialStatus currencyCode createdAt "
+                                   "totalPriceSet { shopMoney { amount currencyCode } } "
+                                   "currentTotalPriceSet { shopMoney { amount currencyCode } } "
+                                   "totalReceivedSet { shopMoney { amount currencyCode } } "
+                                   "totalRefundedSet { shopMoney { amount currencyCode } } "
+                                   "totalOutstandingSet { shopMoney { amount currencyCode } } "
+                                   "cancelledAt transactions(first: 100) { kind status processedAt } "
+                                   f"refunds {{ id legacyResourceId {_REFUND_LINES.connection()} }} taxesIncluded "
+                                   f"totalTaxSet {_SHOP_MONEY} originalTotalDutiesSet {_SHOP_MONEY} "
+                                   f"originalTotalAdditionalFeesSet {_SHOP_MONEY}", (
+    _Nested("Order", "lineItems", 50, f"id title quantity sku "
+                                      f"variant {{ legacyResourceId product {{ legacyResourceId }} }} originalUnitPriceSet {_SHOP_MONEY} "
+                                      f"discountAllocations {{ allocatedAmountSet {_SHOP_MONEY} }} {_TAX_LINES}"),
+    _Nested("Order", "shippingLines", 10, f"title discountedPriceSet {_SHOP_MONEY} {_TAX_LINES}"),
+), listed=(("refunds", _REFUND_LINES),))
+_CUSTOMERS = _Connection("customers", 50, "id legacyResourceId firstName lastName "
+                                          "defaultEmailAddress { emailAddress } defaultPhoneNumber { phoneNumber }", (
+    _Nested("Customer", "addressesV2", 1, "phone city country"),
+))
+
+_STOCK_BATCH = 50
+_STOCK_TARGETS = """query($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on ProductVariant { id inventoryItem { id tracked inventoryLevels(first: 2) { nodes {
+    stockedAt: location { id } quantities(names: ["available"]) { name quantity } } } } } }
+}"""
+# Admin API 2026-10: changeFromQuantity on every quantity and the @idempotent key are required.
+_SET_QUANTITIES = """mutation($input: InventorySetQuantitiesInput!, $idempotencyKey: String!) {
+  inventorySetQuantities(input: $input) @idempotent(key: $idempotencyKey) {
+    inventoryAdjustmentGroup { id } userErrors { code field message } }
+}"""
+_STALE = "CHANGE_FROM_QUANTITY_STALE"
+_STOCK_SET = "set"  # _stock_step's outcome when Shopify set the quantity
+_STOCK_LIMIT = 1_000_000_000  # the largest quantity Shopify holds at a location
+_PRODUCT_UPDATE = """mutation($product: ProductUpdateInput!) {
+  productUpdate(product: $product) { product { id } userErrors { field message } }
+}"""
+_VARIANT_PRICES = """mutation($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
+  productVariantsBulkUpdate(productId: $productId, variants: $variants) { userErrors { field message } }
+}"""
+_PRODUCT_SHAPE = """query($id: ID!) { product(id: $id) { hasOnlyDefaultVariant } }"""
+# Admin API 2026-10: a file made from a link is processed later (fileStatus); it is added
+# to a product, or taken off one, by fileUpdate's references, which leaves every other
+# media of the product as it is.
+_FILE_CREATE = """mutation($input: [FileCreateInput!]!) {
+  fileCreate(files: $input) { made: files { id fileStatus fileErrors { message } } userErrors { field message code } }
+}"""
+_FILE_FIND = """query($query: String!) {
+  found: files(first: 1, query: $query) { nodes { id fileStatus fileErrors { message } } }
+}"""
+_FILE_STATUS = """query($id: ID!) {
+  node(id: $id) { ... on MediaImage { id fileStatus fileErrors { message } } }
+}"""
+_FILE_REFERENCES = """mutation($input: [FileUpdateInput!]!) {
+  fileUpdate(files: $input) { userErrors { field message code } }
+}"""
+_NOT_READY = "NON_READY_STATE"
+_NO_FILE = "FILE_DOES_NOT_EXIST"

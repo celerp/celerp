@@ -66,6 +66,7 @@ async def _run(stub, cid, entity="orders", **kwargs):
 class _Stub:
     name = "stub_lifecycle"
     store_scoped_ids = False
+    reviewed_first_sync = False
     entity_flows = {"orders": EntityFlow(inbound=("orders",))}
     outbound_dependencies: dict = {}
     default_directions = {"orders": "inbound"}
@@ -147,6 +148,7 @@ class _AttentionStub:
     """A connector whose sync takes carried attention and returns a new list."""
     name = "stub_attention"
     store_scoped_ids = False
+    reviewed_first_sync = False
     entity_flows = {"orders": EntityFlow(inbound=("orders",))}
     outbound_dependencies: dict = {}
     default_directions = {"orders": "inbound"}
@@ -314,6 +316,7 @@ class _ProductsStub:
     """Products both ways; records the context and ``since`` each call receives."""
     name = "stub_products"
     store_scoped_ids = False
+    reviewed_first_sync = False
     entity_flows = {"products": EntityFlow(inbound=("products",), outbound=("products_out",))}
     outbound_dependencies: dict = {}
     default_directions = {"products": "both"}

@@ -1386,52 +1386,10 @@ async def test_connector_authorize_url_not_connected(client):
 
     with _relay_settings() as mock_settings:
         mock_settings.gateway_token = ""
-        r = await client.post("/settings/connectors/shopify/authorize-url", headers=_h(token))
+        r = await client.post("/settings/connectors/quickbooks/authorize-url", headers=_h(token))
 
     assert r.status_code == 200
     assert "error" in r.json()
-
-
-@pytest.mark.asyncio
-@pytest.mark.usefixtures("connector_modules_running")
-async def test_connector_authorize_url_shopify_passes_shop(client):
-    """Shopify authorize URL request forwards the shop param to the relay."""
-    token = await _register(client, "auth-url-shopify")
-
-    tok_resp = MagicMock()
-    tok_resp.status_code = 200
-    tok_resp.json.return_value = {"access_token": "relay-jwt-shopify"}
-
-    url_resp = MagicMock()
-    url_resp.status_code = 200
-    url_resp.json.return_value = {"authorize_url": "https://my-shop.myshopify.com/admin/oauth/authorize?client_id=abc"}
-
-    captured_params = {}
-
-    async def fake_get(url, **kwargs):
-        captured_params.update(kwargs.get("params", {}))
-        return url_resp
-
-    with _relay_settings() as mock_settings, \
-         patch("celerp.config.ensure_instance_id", return_value="test-iid"), \
-         patch("httpx.AsyncClient") as mock_httpx:
-        mock_settings.gateway_token = "api-key"
-
-        mock_httpx.return_value.__aenter__.return_value.post = AsyncMock(return_value=tok_resp)
-        mock_httpx.return_value.__aenter__.return_value.delete = AsyncMock(
-            return_value=MagicMock(status_code=404)
-        )
-        mock_httpx.return_value.__aenter__.return_value.get = AsyncMock(side_effect=fake_get)
-
-        r = await client.post(
-            "/settings/connectors/shopify/authorize-url",
-            params={"shop": "my-shop.myshopify.com"},
-            headers=_h(token),
-        )
-
-    assert r.status_code == 200
-    assert "authorize_url" in r.json()
-    assert captured_params.get("shop") == "my-shop.myshopify.com"
 
 
 @pytest.mark.asyncio

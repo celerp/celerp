@@ -859,7 +859,7 @@ def test_an_upgraded_database_without_a_cost_of_sales_index_is_stamped_below_it(
     with _pg_inspector_for_models(drop_indexes=(missing,), invalid_indexes=()) as inspector:
         stamp = find_safe_stamp(list(script.walk_revisions()), _real_sigs_by_rev(), inspector,
                                 expected_metadata=load_kernel_metadata())
-    assert stamp == "v3q7c9s1o2p4"
+    assert stamp == "w4s8d2t6p3q5"
 
 
 @pytest.mark.parametrize(("drop_indexes", "invalid_indexes", "expected"), [

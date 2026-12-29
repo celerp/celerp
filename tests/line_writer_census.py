@@ -101,7 +101,7 @@ ROWS: dict[str, tuple[str, str]] = {
     f"{_ACC}/statement_lines.py::post_entry": ("LOCAL-JE", "a user's own entry"),
     "default_modules/celerp-admin/celerp_admin/routes.py::_check_inverted_doc_dates": (
         "LOCAL", "the integrity doctor correcting dates on stored lines"),
-    **_many("default_modules/celerp-connectors/celerp_connectors/routes.py", "set_item_sync", "NON-LINE"),
+    **_many("default_modules/celerp-connectors/celerp_connectors/routes.py", "_set_shopify_sync", "NON-LINE"),
     **_many("default_modules/celerp-contacts/celerp_contacts/routes.py", "merge_contacts_service", "NON-LINE"),
     **_many("default_modules/celerp-contacts/celerp_contacts/services.py", "import_contact_records create_crm_entity",
             "NON-LINE"),
@@ -150,6 +150,9 @@ ROWS: dict[str, tuple[str, str]] = {
         "LOCAL", "the company's own Stripe subscription items as the agreement's template lines"),
     f"{_DOCS}/doc_service.py::link_stripe_invoice": (
         "NO-LINE-CHANGE", "links an imported Stripe invoice to the agreement period it bills"),
+    f"{_DOCS}/doc_service.py::draw_shopify_order_stock": (
+        "NO-LINE-CHANGE", "writes back the amount outstanding the store stated on a Shopify invoice whose line a "
+        "carved lot rebound; the lines are set aside through _reserve_lines_impl"),
     "default_modules/celerp-subscriptions/celerp_subscriptions/demo.py::seed_demo_agreements": (
         "LOCAL", "demo data of an empty company"),
     "celerp/services/demo.py::follow_books_currency": ("LOCAL", "demo data of an empty company"),

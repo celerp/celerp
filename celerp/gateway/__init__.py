@@ -3,10 +3,11 @@
 # celerp.gateway is a protected BSL internal — 3P modules must not import it.
 """Core gateway lifecycle.
 
-The relay tunnel is lazy for a free instance: it comes up only while at least one
-share link is live and drops after a grace window with nothing to serve. This module
-owns the single place the client is constructed (`ensure_running`), the teardown
-(`shutdown`), and the share-existence check the boot gate and the reaper share.
+The relay tunnel is lazy for a free instance: it comes up only while it is needed (a
+share link is live, or a Shopify store's data is held) and drops after a grace window with
+nothing to serve. This module owns the single place the client is constructed
+(`ensure_running`), the teardown (`shutdown`), and the one answer to whether a free
+instance needs the tunnel (`needs_connection`), which every gate asks.
 
 MIT default modules must not import this package; they reach the tunnel through the
 `celerp.services.relay_share` seam instead.
@@ -55,8 +56,17 @@ def ensure_running() -> None:
         gateway_url=settings.gateway_url,
     )
     _client.set_client(gw)
-    _run_task = asyncio.create_task(gw.run())
+    _run_task = asyncio.create_task(_run_after(_run_task, gw))
     log.info("Gateway client started (instance_id=%s)", instance_id)
+
+
+async def _run_after(previous: asyncio.Task | None, gw) -> None:
+    """Run ``gw`` once the client before it has ended. One that let go by itself may still
+    be closing: its end clears the session the two share, and the relay admits one
+    connection per installation."""
+    if previous is not None and not previous.done():
+        await asyncio.wait({previous})
+    await gw.run()
 
 
 async def shutdown(*, expected_client=None) -> bool:
@@ -85,7 +95,7 @@ async def shutdown(*, expected_client=None) -> bool:
 
 async def has_active_share() -> bool:
     """True if any share link currently resolves (not revoked, not expired). One
-    SELECT; drives the boot-time lazy-tunnel gate and the reaper's teardown check."""
+    SELECT."""
     from sqlalchemy import select
 
     from celerp.db import SessionLocal
@@ -96,3 +106,11 @@ async def has_active_share() -> bool:
             select(DocShareToken.id).where(active_filter()).limit(1)
         )).first()
     return row is not None
+
+
+async def needs_connection() -> bool:
+    """Whether an instance with no Connect address needs the tunnel: to serve a live share,
+    or, while it holds a Shopify store's data, to receive Shopify's privacy requests, which
+    reach it no other way. Drives the boot gate, the entitlement answer and the reaper."""
+    from celerp.connectors.shopify_compliance import holds_store_data
+    return await has_active_share() or await holds_store_data()

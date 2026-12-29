@@ -6,7 +6,7 @@ read every record of the company. Built without blocking writes, each on its own
 fails drops only that index and the upgrade finishes (build_lookup_index).
 
 Revision ID: h5c8d1e4f7a2
-Revises: v3q7c9s1o2p4
+Revises: w4s8d2t6p3q5
 Create Date: 2026-12-29
 """
 
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from celerp.migrations._lookup_index import build_lookup_index
 
 revision = "h5c8d1e4f7a2"
-down_revision = "v3q7c9s1o2p4"
+down_revision = "w4s8d2t6p3q5"
 branch_labels = None
 depends_on = None
 

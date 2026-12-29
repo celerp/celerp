@@ -25,6 +25,31 @@ class ConnectRequired(KeyedRefusal):
     """Celerp Connect has ended, so the relay no longer serves this connector's credentials."""
 
 
+class StoreSyncRefused(KeyedRefusal):
+    """The relay holds the connection but does not serve its credentials until the person
+    does what the refusal says (for a Shopify store: its plan, or the Connect scopes)."""
+
+
+# The relay's codes for a linked store it does not sync yet, and the words for each, with
+# what to do.
+_SYNC_REFUSAL_KEYS = {
+    "plan_needed": "connectors.shopify_plan_needed",
+    "scopes_needed": "connectors.shopify_scopes_needed",
+    "reinstall_needed": "connectors.shopify_reinstall_needed",
+    "plan_moved": "connectors.shopify_plan_moved",
+}
+
+
+def store_sync_refusal(detail) -> StoreSyncRefused | None:
+    """The refusal the relay's *detail* names: the words for its code, or the relay's own
+    words quoted when it names no code this Celerp knows; None when it says nothing."""
+    fields = detail if isinstance(detail, dict) else {"message": detail}
+    if (code := fields.get("code")) in _SYNC_REFUSAL_KEYS:
+        return StoreSyncRefused(_SYNC_REFUSAL_KEYS[code])
+    words = fields.get("message")
+    return StoreSyncRefused("error.cloud_said", reason=words) if isinstance(words, str) and words else None
+
+
 class AccountShared(KeyedRefusal):
     """Card payments for another company of the installation go to the account this
     connection syncs, so syncing it here would book that company's money in this one."""
@@ -114,8 +139,15 @@ class RelayUnavailable(Exception):
     can run is not known now: the work is kept and retried, never dropped."""
 
 
+class RelaySignedOut(RelayUnavailable):
+    """This install cannot ask the relay now: it holds no credential, or the relay refused
+    the one it signed in with (401). Not an answer that the connection is missing."""
+
+
 # Relay answers that the connection itself is missing or must be authorized again: final.
-_NOT_CONNECTED = frozenset({400, 401, 403, 404})
+# A 403 that says why is the relay holding the connection but refusing its sync
+# (store_sync_refusal). A 401 refuses the install's sign-in (RelaySignedOut).
+_NOT_CONNECTED = frozenset({400, 403, 404})
 
 
 class RelayStoreError(Exception):
@@ -131,7 +163,7 @@ async def store_api_key(connector_name: str, consumer_key: str, consumer_secret:
     """Store a connector's API key on the relay, replacing the one it holds."""
     import httpx
 
-    from celerp.gateway.state import relay_http_url, relay_session_headers
+    from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     try:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
@@ -139,28 +171,36 @@ async def store_api_key(connector_name: str, consumer_key: str, consumer_secret:
                 f"{relay_http_url()}/tokens/{connector_name}",
                 json={"consumer_key": consumer_key, "consumer_secret": consumer_secret,
                       "store_url": store_url or None},
-                headers=relay_session_headers(),
+                headers=await relay_auth_headers(client),
             )
+    except RuntimeError as exc:  # no credential, or the relay refused it
+        raise RelayStoreError(401, str(exc)) from exc
     except Exception as exc:
         raise RelayStoreError(0, str(exc)) from exc
     if r.status_code != 200:
         raise RelayStoreError(r.status_code)
 
 
-async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
-    """The relay's answer at /tokens/<connector>/<endpoint>. None when the relay answers that
+async def _relay_read(connector_name: str, path: str) -> dict | None:
+    """The relay's answer about a connector at ``path``. None when the relay answers that
     the connection is missing or must be authorized again; ConnectorUpgradeRequired when it
     serves the connector only to a newer Celerp; ConnectRequired when Connect has ended for a
-    connector that pauses then; RelayUnavailable when it could not be reached or erred."""
+    connector that pauses then; StoreSyncRefused when it holds the connection but refuses
+    its sync, saying why, or a Shopify store whose token must be granted again from Shopify
+    Admin (409); RelaySignedOut when this installation cannot sign in (no credential, or the
+    relay refused it: relay_auth_headers); RelayUnavailable when it
+    could not be reached or erred."""
     import httpx
 
     from celerp.connectors.registry import service_name
-    from celerp.gateway.state import relay_http_url, relay_session_headers
+    from celerp.gateway.state import relay_auth_headers, relay_http_url
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as c:
-            r = await c.get(f"{relay_http_url()}/tokens/{connector_name}/{endpoint}",
-                            headers=relay_session_headers())
+            r = await c.get(f"{relay_http_url()}{path}",
+                            headers=await relay_auth_headers(c))
+    except RuntimeError as exc:  # no credential, or the relay refused it
+        raise RelaySignedOut(f"relay refused this installation for {connector_name}") from exc
     except Exception as exc:
         log.warning("relay token fetch for %s failed: %s", connector_name, exc)
         raise RelayUnavailable(str(exc)) from exc
@@ -168,6 +208,12 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
         raise ConnectorUpgradeRequired("error.connector_update_needed", service=service_name(connector_name))
     if r.status_code == 402 and connector_name in _CONNECT_PAUSES:
         raise ConnectRequired("connectors.connect_lapsed", service=service_name(connector_name))
+    if r.status_code == 403 and (refused := store_sync_refusal(_detail(r))) is not None:
+        raise refused
+    if r.status_code == 409 and connector_name == "shopify":
+        raise StoreSyncRefused("connectors.shopify_reconnect")
+    if r.status_code == 401:
+        raise RelaySignedOut(f"relay refused the session for {connector_name}")
     if r.status_code in _NOT_CONNECTED:
         log.debug("relay token fetch for %s returned %d", connector_name, r.status_code)
         return None
@@ -181,12 +227,31 @@ async def _relay_read(connector_name: str, endpoint: str) -> dict | None:
         raise RelayUnavailable(str(exc)) from exc
 
 
+def _detail(r) -> object:
+    """The ``detail`` of a relay answer, None when its body is not JSON."""
+    try:
+        body = r.json()
+    except ValueError:
+        return None
+    return body.get("detail") if isinstance(body, dict) else None
+
+
 async def account_context(connector_name: str) -> dict | None:
     """The account the relay holds for a connector whose calls go through it, read whether
     or not this company owns the connection yet (turning it on reads it first): its
     ``store_handle`` and ``display_name``, the name None when the platform could not say it
     now. None when the relay holds no such account; the refusals of _relay_read."""
-    return await _relay_read(connector_name, "context")
+    return await _relay_read(connector_name, f"/tokens/{connector_name}/context")
+
+
+async def linked_shopify_store() -> str | None:
+    """The Shopify store the relay links this installation to now, whether or not it may sync
+    yet; None when the relay says it links none. An answer that does not say which is
+    RelayUnavailable, beside the refusals of _relay_read."""
+    link = await _relay_read("shopify", "/shopify/link")
+    if not isinstance(link, dict) or "shop" not in link:
+        raise RelayUnavailable("the relay did not say which Shopify store is linked")
+    return link["shop"]
 
 
 if TYPE_CHECKING:
@@ -201,17 +266,15 @@ async def fetch_context(
     *,
     ownership_session: "AsyncSession | None" = None,
 ) -> "ConnectorContext | None":
-    """The store context the relay holds for this connection. None when it cannot run: no
-    relay session, a connection the company does not own, or a relay answer that the
-    connection is missing or must be authorized again. RelayUnavailable when the relay could
-    not be reached or answered with an error, so the work is retried rather than dropped."""
+    """The store context the relay holds for this connection. None when it cannot run: a
+    connection the company does not own, or a relay answer that the connection is missing or
+    must be authorized again. RelaySignedOut when this installation cannot sign in to the
+    relay, so whether the relay holds the connection is not known; RelayUnavailable when
+    the relay could not be reached or answered with an error, so the work is retried rather
+    than dropped."""
     from celerp.connectors.base import ConnectorContext
     from celerp.connectors.ownership import connector_owned_by_company
     from celerp.db import get_session_ctx
-    from celerp.gateway.state import get_session_token
-
-    if not get_session_token():
-        return None
 
     if ownership_session is None:
         async with get_session_ctx() as session:
@@ -230,7 +293,8 @@ async def fetch_context(
         return None
     relay_calls = connector_name in _RELAY_CALL_CONNECTORS
     try:
-        data = await _relay_read(connector_name, "context" if relay_calls else "access-token")
+        data = await _relay_read(
+            connector_name, f"/tokens/{connector_name}/{'context' if relay_calls else 'access-token'}")
     except ConnectRequired:
         await _note_connect(company_id, connector_name, lapsed=True)
         raise

@@ -430,8 +430,10 @@ async def test_no_import_starts_before_a_company_that_took_card_payments_on_the_
 _ORDER_DATE_FILTERS = {
     "woocommerce": ("celerp.connectors.woocommerce.WooCommerceConnector._paginate",
                     lambda sql, args, kw: (kw["params"]["after"], kw["params"]["dates_are_gmt"])),
-    "shopify": ("celerp.connectors.shopify.ShopifyConnector._paginate",
-                lambda sql, args, kw: kw["params"]["created_at_min"]),
+    # Shopify's GraphQL order connection; its search also carries the updated_at boundary.
+    "shopify": ("celerp.connectors.shopify.ShopifyConnector._read_all",
+                lambda sql, args, kw: re.search(r"created_at:>='[^']*'", args[3]).group()
+                if args[2].root == "orders" else None),
     "xero": ("celerp.connectors.xero.XeroConnector._paginate", lambda sql, args, kw: kw["where"]),
     "quickbooks": ("celerp.connectors.quickbooks._query",
                    lambda sql, args, kw: re.search(r"TxnDate >= '[^']*'", sql).group()),

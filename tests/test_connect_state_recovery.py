@@ -271,7 +271,7 @@ async def test_healthy_serving_instance_is_not_restarted(monkeypatch):
     shutdown = AsyncMock(return_value=True)
     with (
         patch("celerp.config.record_cloud_activation", return_value=True),
-        patch("celerp.gateway.has_active_share", new=AsyncMock(return_value=False)),
+        patch("celerp.gateway.needs_connection", new=AsyncMock(return_value=False)),
         patch("celerp.gateway.ensure_running"),
         patch("celerp.gateway.shutdown", new=shutdown),
         patch("celerp.gateway.state.get_subscription_state",
@@ -393,7 +393,7 @@ async def test_persisted_sync_converges_free_identity_and_clears_stale_paid_url(
               new=AsyncMock(return_value=("jwt-a", "instance-a"))),
         patch("celerp.gateway.state.with_relay_client", new=run),
         patch("celerp.gateway.client.get_client", return_value=None),
-        patch("celerp.gateway.has_active_share", new=AsyncMock(return_value=False)),
+        patch("celerp.gateway.needs_connection", new=AsyncMock(return_value=False)),
         patch("celerp.gateway.ensure_running") as ensure_running,
         patch("celerp.services.backup_scheduler.stop"),
     ):
@@ -456,7 +456,7 @@ async def test_activation_restarts_active_paid_runtime_when_account_becomes_free
               return_value=("cloud", "active")),
         patch("celerp.gateway.state.relay_session_headers", return_value={
             "X-Session-Token": "paid-session", "X-Instance-ID": "iid"}),
-        patch("celerp.gateway.has_active_share", new=AsyncMock(return_value=True)),
+        patch("celerp.gateway.needs_connection", new=AsyncMock(return_value=True)),
         patch("celerp.gateway.client.get_client", return_value=live),
         patch("celerp.gateway.shutdown", new=shutdown),
         patch("celerp.gateway.ensure_running") as ensure_running,

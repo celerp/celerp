@@ -25,14 +25,20 @@ def _is_image_mime(mime: str) -> bool:
     return mime.startswith("image/")
 
 
-def _already_pulled(files: list[dict], platform: str, remote: dict) -> bool:
-    """Whether the item already holds this platform file: the same image id from the
-    same store, or the same address when the platform gives no id."""
-    key = "id" if remote.get("id") else "src"
+def _already_held(files: list[dict], platform: str, remote: dict, link: dict) -> bool:
+    """Whether the item already holds this platform file from the same store: a held
+    file whose stored id equals the image's id, or whose stored address equals the
+    image's address, so an image the store now names by another id is not pulled twice;
+    or a held file Celerp sent the store, which its ``link`` records under that id."""
+    def same(held: dict, key: str) -> bool:
+        return bool(remote.get(key)) and held.get(key) == remote[key]
+
+    sent = link.get("media_ids") or {}
+    if remote.get("id") and any(str(sent.get(f.get("id"))) == remote["id"] for f in files):
+        return True
     return any(
-        (f.get("remote") or {}).get(platform, {}).get(key) == remote[key]
-        and (f.get("remote") or {}).get(platform, {}).get("store") == remote.get("store")
-        for f in files
+        held.get("store") == remote.get("store") and (same(held, "id") or same(held, "src"))
+        for held in ((f.get("remote") or {}).get(platform) or {} for f in files)
     )
 
 
@@ -43,6 +49,13 @@ def product_image_files(files: list[dict]) -> list[dict]:
     hero = [f for f in images if f.get("is_hero")][:1]
     rest = [f for f in images if not f.get("is_hero") and f.get("document_tag") == _PRODUCT_IMAGE_TAG]
     return hero + rest
+
+
+def store_image_name(fid: str) -> str:
+    """The name a Celerp image is given in a store, without an extension: unique to the
+    image, so an image whose upload reply was lost is found by it, and two images sharing
+    a filename stay apart."""
+    return f"celerp-image-{fid}"
 
 
 def store_media_id(file: dict, platform: str, link: dict, store: str | None) -> str | None:
@@ -179,6 +192,7 @@ async def download_and_emit_file(
     or storing failed, which a later pull tries again.
     """
     from celerp.connectors.base import first_sync_metadata
+    from celerp.connectors.product_links import external_link_for_state
     from celerp.services.field_fingerprints import fingerprint
 
     from celerp.models.projections import Projection
@@ -194,7 +208,7 @@ async def download_and_emit_file(
         return "present"
     existing_files: list[dict] = row.state.get("files") or []
     remote = {"id": str(remote_id) if remote_id not in (None, "") else None, "src": url, "store": store}
-    if _already_pulled(existing_files, platform, remote):
+    if _already_held(existing_files, platform, remote, external_link_for_state(row.state, platform)):
         return "present"
 
     try:
