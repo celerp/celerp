@@ -116,6 +116,11 @@ async def test_the_chips_of_a_view_never_change_with_its_rows(owner_ui, monkeypa
                 query = "&".join(p for p in (f"type={doc_type}" if doc_type else "", view,
                                              f"q={_TERM}", "preset=all", "per_page=500") if p)
                 for path in ("/docs/search", "/docs"):
+                    if path == "/docs" and doc_type == "quotation":
+                        # A quotation is a list: its page is the Quotations list (GEN-095).
+                        r = await owner_ui.get(f"{path}?{query}")
+                        assert (r.status_code, r.headers["location"]) == (302, f"/lists?{query}"), r.text[:300]
+                        continue
                     labels[f"{path}?{query}"].add(await _check_view(owner_ui, f"{path}?{query}", doc_type, view))
     changed = {url: seen for url, seen in labels.items() if len(seen) != 1}
     assert not changed, changed
