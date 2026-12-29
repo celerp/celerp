@@ -195,9 +195,11 @@ async def _first_sync_row(session: AsyncSession, company_id, connector_name: str
         ConnectorFirstSync, (str(company_id), connector_name), with_for_update=for_update, populate_existing=True)
 
 
-async def _ready_config(session: AsyncSession, company_id, connector):
-    """The company's connection, refused while it is not connected or its first sync
-    has not completed: the first sync is always started from its preview."""
+async def _ready_config(session: AsyncSession, company_id, connector, entity: str | None = None):
+    """The company's connection, refused while it is not connected, its first sync was not
+    started (always from its preview) or, until that completes, may not go on yet
+    (execution.eligible) for ``entity``, or for any record it syncs."""
+    from celerp.connectors.execution import ExecutionRefused, eligible, execution_resource, plan_resources
     from celerp.models.connector_config import ConnectorConfig
     from sqlalchemy import select
 
@@ -210,8 +212,16 @@ async def _ready_config(session: AsyncSession, company_id, connector):
     if config is None:
         raise HTTPException(status_code=409, detail=t("error.connector_not_connected", service=connector.display_name))
     row = await _first_sync_row(session, company_id, connector.name)
-    if row is None or row.state != "completed":
+    if row is None or row.state == "pending":
         raise HTTPException(status_code=409, detail=t("connectors.err_first_sync_needed", service=connector.display_name))
+    if row.state != "completed":
+        resources = (plan_resources(connector, config.entity_directions) if entity is None
+                     else [execution_resource("entity", entity)])
+        reasons = [eligible(connector, config, row, "manual_sync", r) for r in resources]
+        if None not in reasons:
+            reason = reasons[0] if reasons else "first_sync_not_finished"
+            with _execution_refusals(connector):
+                raise ExecutionRefused(reason)
     return config
 
 
@@ -281,7 +291,7 @@ async def trigger_sync(
             detail=t("connectors.err_display_name_does_not_support_entity", display_name=connector.display_name, entity=payload.entity),
         )
 
-    await _ready_config(session, company_id, connector)
+    await _ready_config(session, company_id, connector, payload.entity.value)
     result = await _manual_sync(session, company_id, connector, payload.entity.value)
     return SyncResponse(
         connector=connector_name,
@@ -1147,6 +1157,8 @@ async def _set_order_reconciled(
         connector = connectors.get(connector_name)
     except KeyError:
         raise HTTPException(status_code=404, detail=t("connectors.unknown_connector", platform=connector_name))
+    from celerp.connectors.upsert import STOCK_HELD, held_stock, send_freed_stock
+
     woocommerce = connector_name == "woocommerce"
     require_on(await company_settings(company_id), "celerp-docs")
     from celerp_docs.doc_service import (
@@ -1162,8 +1174,9 @@ async def _set_order_reconciled(
         missing=t("error.order_no_attention"),
     )
     try:
-        # An order whose number another record holds was never imported: the list holds its mark.
-        if woocommerce and not entry.get("number_held"):
+        # An order whose number another record holds, or that could not come in, was never
+        # imported in this state: the list holds its mark.
+        if woocommerce and not (entry.get("number_held") or entry.get(STOCK_HELD)):
             await set_woocommerce_order_reconciled(
                 session, str(company_id), order_id,
                 signature=entry["signature"], reconciled=signature is not None,
@@ -1176,6 +1189,7 @@ async def _set_order_reconciled(
         await session.rollback()
         raise HTTPException(status_code=404, detail=refusal_detail(exc)) from exc
     await session.commit()
+    await send_freed_stock(company_id, connector_name, set(entry.get(STOCK_HELD) or ()) - held_stock([entry]))
     return {"entry": entry}
 
 
@@ -1217,7 +1231,7 @@ async def import_order_under_next_number(
     require_on(await company_settings(company_id), *connector.sync_orders.needs_modules)
     if not order_id.isdigit():
         raise HTTPException(status_code=422, detail=t("connectors.err_order_id_must_woocommerce_order_number"))
-    await _ready_config(session, company_id, connector)
+    await _ready_config(session, company_id, connector, SyncEntity.ORDERS.value)
     await lock_company(session, uuid.UUID(str(company_id)))
 
     def _apply(entry: dict) -> None:
@@ -1647,7 +1661,8 @@ async def start_first_sync(
         # A Shopify item sends its stock only once its sync is on: the person just approved these.
         from celerp.services.company_lock import lock_projections
 
-        for item in (await lock_projections(session, company_id, list(preview.reviewed_stock))).values():
+        sending = [r["entity_id"] for r in preview.matches if r["sends_stock"]]
+        for item in (await lock_projections(session, company_id, sending)).values():
             await _set_shopify_sync(session, company_id, item, True, user.id)
     await session.commit()
     _spawn_first_sync(company_id, connector_name)
@@ -1655,13 +1670,14 @@ async def start_first_sync(
 
 
 async def _set_shopify_sync(session: AsyncSession, company_id, item, on: bool, actor_id) -> bool:
-    """Turn an item's outbound Shopify sync on or off; False when it already is. The caller
+    """Turn an item's outbound Shopify sync on or off; False when a person already did. The caller
     holds the Shopify fence (emit_event)."""
     import uuid
 
     from celerp.events.engine import emit_event
+    from celerp_inventory.services import shop_sync_unset
 
-    if bool(item.is_sync_to_shopify) == on:
+    if item.is_sync_to_shopify is on and item.entity_id not in await shop_sync_unset(session, company_id, [item]):
         return False
     await emit_event(session, company_id=company_id, entity_id=item.entity_id, entity_type="item",
                      event_type="shop.sync.enabled" if on else "shop.sync.disabled", data={},

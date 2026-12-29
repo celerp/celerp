@@ -347,6 +347,7 @@ async def _scrub_history(session, company_id, entity_id: str, erased, anonymized
     keyed as erased, and the same content imported again is written. A contact's events hold
     no money, so the books are as they were."""
     from celerp.models.ledger import LedgerEntry
+    from celerp.services.ledger_display import CHANGE_VALUES
     cid = uuid.UUID(str(company_id))
     rows = (await session.execute(select(LedgerEntry.id, LedgerEntry.data).where(
         LedgerEntry.company_id == cid, LedgerEntry.entity_id == entity_id))).all()
@@ -355,7 +356,7 @@ async def _scrub_history(session, company_id, entity_id: str, erased, anonymized
         scrubbed = _scrubbed(data, erased, anonymized)
         if isinstance(data.get("fields_changed"), dict):
             scrubbed["fields_changed"] = {
-                field: {k: (_scrubbed({field: v}, erased, anonymized)[field] if k in ("old", "new") else v)
+                field: {k: (_scrubbed({field: v}, erased, anonymized)[field] if k in CHANGE_VALUES else v)
                         for k, v in change.items()} if isinstance(change, dict) else change
                 for field, change in data["fields_changed"].items()}
         if scrubbed != data:

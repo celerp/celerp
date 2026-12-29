@@ -139,6 +139,8 @@ def _remote(number: str = "INV-1", contact: str = CONTACT, amount: float = 100.0
         "LineItems": [
             {"Description": "Service", "Quantity": 1.0, "UnitAmount": amount, "LineAmount": amount},
         ],
+        "Total": amount,
+        "AmountDue": amount,
     }
 
 

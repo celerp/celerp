@@ -310,6 +310,10 @@ _DYNAMIC_KEY_SITES = {
         "tax_id.err_row_date", "tax_id.err_row_scheme", "tax_id.err_row_label",
         "tax_id.err_row_number", "tax_id.err_row_duplicate",
     ],
+    # doc_service.py: _figure(value, service, name) names the figure an invoice lacks
+    "default_modules/celerp-docs/celerp_docs/doc_service.py": [
+        "connectors.figure_line", "connectors.figure_total", "connectors.figure_balance",
+    ],
     # statement_reader.py: _too_long names each over-long field by its label key from _LINE_LIMITS
     # and _HEADER_LIMITS
     "default_modules/celerp-accounting/celerp_accounting/statement_reader.py": [

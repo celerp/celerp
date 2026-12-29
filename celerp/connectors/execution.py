@@ -185,9 +185,13 @@ def stored_line(exc: BaseException, connector_name: str, about: str = "") -> str
     """One error line a sync or a queued change keeps of ``exc``, after what it was about
     ("SKU A-1"): a refusal as its keyed refusal's JSON (stored_refusal), which the card
     reads back in the reader's own language; anything else as its text."""
+    return reason_line(stored_refusal(exc, connector_name), about)
+
+
+def reason_line(stored: dict | str, about: str = "") -> str:
+    """The error line of a reason already kept by stored_refusal."""
     from celerp.json_text import dump_json
 
-    stored = stored_refusal(exc, connector_name)
     text = dump_json(stored) if isinstance(stored, dict) else stored
     return (f"{about}: {text}" if about else text)[:2000]
 
@@ -249,11 +253,21 @@ def plan_resources(connector, directions: dict | None) -> list[str]:
     return sorted({execution_resource("entity", e) for e in sync_plan(connector, directions)})
 
 
+def _sends(connector, directions: dict | None, resource: str) -> bool:
+    """Whether a sync these directions run sends ``resource`` to the store."""
+    from celerp.connectors.sync_runner import OUTBOUND_ENTITIES, sync_plan
+
+    return any(entity in OUTBOUND_ENTITIES and execution_resource("entity", entity) == resource
+               for entity in sync_plan(connector, directions))
+
+
 def eligible(connector, config, first_sync, purpose: str, resource: str) -> str | None:
     """Why ``purpose`` may not write ``resource`` of this connection now, or None.
 
     The single answer manual syncs, schedules, webhooks, the outbound queue, item
     publishing, undo, conflict resolution and the first sync all take."""
+    from celerp.models.connector_first_sync import ENDED_STATES
+
     if purpose not in PURPOSES:
         raise ValueError(f"unknown execution purpose {purpose!r}")
     if config is None:
@@ -267,7 +281,7 @@ def eligible(connector, config, first_sync, purpose: str, resource: str) -> str 
             return "first_sync_not_started"
         return None
     if purpose in LOCAL_PURPOSES:
-        return None if state in ("completed", "failed") else "first_sync_not_finished"
+        return None if state in ENDED_STATES else "first_sync_not_finished"
     if resource == WEBHOOKS:
         return None if state != "pending" else "first_sync_not_started"
     if purpose == "item_publish":
@@ -275,7 +289,11 @@ def eligible(connector, config, first_sync, purpose: str, resource: str) -> str 
             return "products_need_attention"
         if state != "completed" and progress.get("state") != "completed":
             return "first_sync_not_finished"
-    elif state != "completed":
+    elif state != "completed" and not (
+            state == "failed" and progress.get("state") == "completed" and purpose != "outbound_queue"
+            and not _sends(connector, config.entity_directions, resource)):
+        # What came in completely keeps coming in while another part waits to be tried
+        # again; nothing is sent to the store before the whole first sync has settled.
         return "first_sync_not_finished"
     if resource not in plan_resources(connector, config.entity_directions):
         return "direction_off"

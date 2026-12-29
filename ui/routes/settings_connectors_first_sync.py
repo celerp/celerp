@@ -86,6 +86,7 @@ def _stock(row: dict) -> str:
 def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
     service = get_connector(platform).display_name
     products_in = preview.get("new_created")
+    sending = sum(bool(r.get("sends_stock")) for r in preview.get(show) or ()) if show in ("matches", "new") else 0
     if show == "matches":
         hint = t("connectors.preview_matches_hint", lang, service=service)
         table = _table(
@@ -139,6 +140,8 @@ def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
               _cell(fmt_price(r.get("total"), None, r.get("currency"))),
               t("connectors.preview_issued", lang) if r.get("posts") else t("connectors.preview_recorded", lang)]
              for r in preview["orders"]], lang)
+    if sending:
+        hint = Span(hint, " ", t("connectors.preview_stock_sends", lang, n=sending, service=service))
     return Div(P(hint, cls="settings-hint") if hint else Span(), table, cls="first-sync-section")
 
 
@@ -184,6 +187,7 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
         dated,
         P(preview["start_notice"], cls="flash flash--info") if preview.get("start_notice") else Span(),
         P(preview["order_effect"], cls="flash flash--info") if preview.get("order_effect") else Span(),
+        _left_out(platform, preview.get("unread") or [], lang),
         *[P(t("connectors.preview_uncounted", lang, kind=entity_flow_label(key, lang)), cls="settings-hint")
           for key in uncounted],
         *[P(t("connectors.preview_sends_only", lang, kind=entity_flow_label(key, lang)), cls="settings-hint")
@@ -197,6 +201,22 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
         hx_trigger="connectorDirectionsChanged from:body",
         hx_swap="outerHTML",
     )
+
+
+def _left_out(platform: str, unread: list[dict], lang: str) -> FT:
+    """The records the tables leave out, each named with its reason and what to do; apart from
+    them those the platform gave no answer for."""
+    from celerp.connectors.upsert import UNANSWERED
+
+    def group(key: str, rows: list[dict]) -> FT:
+        return Details(
+            Summary(t(key, lang, service=get_connector(platform).display_name, n=len(rows))),
+            Ul(*[Li(Strong(r["label"]), ": ", refusal_text(r["reason"])) for r in rows]),
+            open=len(rows) <= 10, cls="flash flash--warning",
+        ) if rows else Span()
+
+    return Div(group("connectors.preview_unread", [r for r in unread if r["kind"] != UNANSWERED]),
+               group("connectors.preview_unanswered", [r for r in unread if r["kind"] == UNANSWERED]))
 
 
 def _match_choice(platform: str, preview: dict, lang: str) -> FT:

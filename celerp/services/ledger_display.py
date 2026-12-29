@@ -163,11 +163,15 @@ async def actor_choices(makers, session) -> list[dict]:
 EVENT_FIELDS = {"item.status.set": "status", "item.transferred": "location_id", "item.quantity.adjusted": "quantity"}
 
 
+# The values one changed field is recorded with, before and after.
+CHANGE_VALUES = ("old", "new")
+
+
 def map_location_ids(value, name, key: str = ""):
     """``value`` with ``name(id)`` in place of every location id in it: the text of a
     ``..._location_id`` field, or of its old and new value, at any depth."""
     if isinstance(value, dict):
-        return {k: map_location_ids(v, name, key if k in ("old", "new") else k) for k, v in value.items()}
+        return {k: map_location_ids(v, name, key if k in CHANGE_VALUES else k) for k, v in value.items()}
     if isinstance(value, list):
         return [map_location_ids(v, name, key) for v in value]
     return name(value) if isinstance(value, str) and key.endswith("location_id") else value

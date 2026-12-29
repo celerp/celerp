@@ -691,6 +691,11 @@ def _cell(value) -> str:
     return "--" if value in (None, "") else str(value)
 
 
+# The reasons a record did not come in that themselves say what to do and what the next sync does.
+_SAYS_WHAT_TO_DO = frozenset({"connectors.record_unreadable", "connectors.attention_figure_missing",
+                              "connectors.attention_reread_refused"})
+
+
 def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | None = None) -> FT:
     """One record waiting on a person. A change only a person can reconcile
     (it carries a signature) offers Mark reconciled, and Undo once marked or while an earlier
@@ -700,13 +705,15 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
     for an exchange rate) links to that draft; one the lock date holds links to Period lock.
     ``error`` explains why the
     last action did not apply."""
+    from celerp.connectors.upsert import STOCK_HELD, STOCK_UNKNOWN, UNWRITTEN, VALUES_KEPT
+
     record_id = str(entry.get("id", ""))
-    item_id = f"connector-attention-{platform}-{record_id}"
+    # A button redraws its own row: records of two kinds can carry the same number.
+    common = {"hx_target": "closest li", "hx_swap": "outerHTML"}
     action = Span()
     held = entry.get("number_held")
     if entry.get("signature"):
         url = f"/settings/connectors/{platform}/attention/{record_id}/reconciled"
-        common = {"hx_target": f"#{item_id}", "hx_swap": "outerHTML"}
         undo = Button(t("btn.undo", lang) if entry.get("reconciled") else t("connectors.attention_undo_mark", lang),
                       cls="btn btn--xs btn--outline", hx_delete=url, **common)
         if entry.get("reconciled"):
@@ -728,7 +735,6 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
             )) if held else ()), *((" ", undo) if entry.get("marked") else ()))
     if entry.get("kind") == "conflict":
         url = f"/settings/connectors/{platform}/attention/{record_id}/resolve"
-        common = {"hx_target": f"#{item_id}", "hx_swap": "outerHTML"}
         service = get_connector(platform).display_name
         action = Span(
             Ul(*[Li(t(f"connectors.conflict_field_{key}", lang), ": ",
@@ -757,11 +763,24 @@ def _attention_item(platform: str, entry: dict, lang: str = "en", error: str | N
     holder = Span(" ", A(t("connectors.attention_open_holder", lang, holder=opens[0]),
                          href=safe_url(doc_href(opens[1])))) if opens else Span()
     label = Strong(str(entry.get("label", record_id)))
+    if entry.get("kind") == STOCK_UNKNOWN:  # its quantity is set on the item
+        label = A(label, href=safe_url(f"/inventory/{entry['entity_id']}"))
+    reason = entry.get("reason", "")
+    if entry.get("kind") == UNWRITTEN and not entry.get("reconciled") and not (
+            isinstance(reason, dict) and reason.get("message_key") in _SAYS_WHAT_TO_DO):
+        action = Span(" ", t("connectors.attention_retried", lang, service=get_connector(platform).display_name), action)
+    kept = Span()
+    if entry.get(STOCK_HELD) and not entry.get("reconciled"):
+        kept = Span(" ", t("connectors.attention_stock_held", lang, service=get_connector(platform).display_name))
+    if entry.get(VALUES_KEPT):  # the first sync's choice, which a later sync does not act on
+        label = A(label, href=safe_url(f"/inventory/{entry[VALUES_KEPT]}"))
+        kept = Span(" ", t("connectors.attention_celerp_values_kept", lang,
+                           service=get_connector(platform).display_name))
     if entry.get("doc_id"):  # the imported document the reason is about
         label = A(label, href=safe_url(doc_href(entry["doc_id"])))
     return Li(
-        label, ": ", refusal_text(entry.get("reason", "")),
-        holder, locked, action, flash(error) if error else Span(), id=item_id,
+        label, ": ", refusal_text(reason),
+        holder, locked, action, kept, flash(error) if error else Span(),
     )
 
 
@@ -787,6 +806,7 @@ def _attention_list(platform: str, entries: list[dict], lang: str = "en") -> FT:
     return Div(
         # A store connector holds orders; Stripe, Celerp and the accounting apps hold other records too.
         section("connectors.attention_header" if platform not in ("celerp", STRIPE, "quickbooks", "xero")
+                and all(e.get("entity", "orders") == "orders" for e in records)
                 else "connectors.attention_header_records", records),
         section("connectors.attention_header_balance_moves", moves, _stripe_unrecorded_totals(moves, lang)),
         # Undoing a mark under Reconciled redraws the totals in place, so they always have a place.
@@ -1523,12 +1543,18 @@ def _reconnect_banner(names: list[str], lang: str = "en") -> FT:
     )
 
 
-async def _deposit_context(token: str) -> dict:
-    """Current deposit-account choice plus the active bank accounts to pick from."""
-    from ui.api_client import get_bank_accounts, get_company
+async def _deposit_context(token: str) -> dict | None:
+    """Current deposit-account choice plus the active bank accounts to pick from; None while
+    Accounting is off, when there are none."""
+    from ui.api_client import APIError, get_bank_accounts, get_company
 
     company = await get_company(token)
-    banks = await get_bank_accounts(token)
+    try:
+        banks = await get_bank_accounts(token)
+    except APIError as exc:
+        if exc.status != 404:
+            raise
+        return None
     return {
         "current": str(company.get("woocommerce_deposit_account") or ""),
         "bank_accounts": list(banks.get("items", [])),
@@ -2319,6 +2345,9 @@ def setup_routes(app):
             return Response(status_code=204, headers={"HX-Redirect": "/settings/accounting/bank-accounts/new"})
 
         deposit = await _deposit_context(token)
+        if deposit is None:  # turned off since the page was opened
+            return P(t("posting.needs_accounting", lang), cls="flash flash--warning",
+                     id=f"connector-deposit-{platform}")
         known = {ba.get("chart_account_code") for ba in deposit["bank_accounts"]}
         if code and code not in known:
             return Div(
@@ -2339,6 +2368,15 @@ def setup_routes(app):
             _deposit_select_row(platform, code, deposit["bank_accounts"], lang),
             id=f"connector-deposit-{platform}",
         )
+
+    async def _not_applied(request: Request, platform: str, record_id: str, lang: str, exc, conflict: bool = False):
+        """The entry an action was refused for, with why. Of the records that share ``record_id``
+        it is the one with that action: a product changed in both systems, else a signed record."""
+        named = [e for e in await _attention(_request_company_id(request), platform)
+                 if str(e.get("id")) == record_id]
+        acted_on = [e for e in named if (e.get("kind") == "conflict" if conflict else e.get("signature"))]
+        entry = (acted_on or named or [{"id": record_id}])[0]
+        return _attention_item(platform, entry, lang, error=refusal_text(exc.detail) or str(exc.detail))
 
     async def _set_reconciled(request: Request, platform: str, record_id: str, mark: bool):
         """HTMX: mark or unmark one attention entry as reconciled by hand, then
@@ -2361,9 +2399,7 @@ def setup_routes(app):
                 result = await api_client.set_order_reconciled(token, platform, record_id, signature)
         except api_client.APIError as exc:
             api_client.raise_if_signed_out(exc)
-            entries = await _attention(_request_company_id(request), platform)
-            entry = next((e for e in entries if str(e.get("id")) == record_id), {"id": record_id})
-            return _attention_item(platform, entry, lang, error=refusal_text(exc.detail) or str(exc.detail))
+            return await _not_applied(request, platform, record_id, lang, exc)
         item = _attention_item(platform, result["entry"], lang)
         if platform != STRIPE:
             return item
@@ -2389,11 +2425,9 @@ def setup_routes(app):
         try:
             result = await import_woocommerce_order_next(token, record_id, signature)
         except APIError as exc:
-            entries = await _attention(_request_company_id(request), platform)
-            entry = next((e for e in entries if str(e.get("id")) == record_id), {"id": record_id})
-            return _attention_item(platform, entry, lang, error=refusal_text(exc.detail) or str(exc.detail))
+            return await _not_applied(request, platform, record_id, lang, exc)
         return Li(A(t("connectors.attention_imported_as", lang, number=result["number"]),
-                    href=f"/docs/{result['doc_id']}"), id=f"connector-attention-{platform}-{record_id}")
+                    href=f"/docs/{result['doc_id']}"))
 
     @app.post("/settings/connectors/{platform}/attention/{record_id}/resolve")
     async def connector_resolve_conflict(request: Request, platform: str, record_id: str):
@@ -2413,15 +2447,12 @@ def setup_routes(app):
         try:
             result = await resolve_product_conflict(token, platform, record_id, keep)
         except APIError as exc:
-            entries = await _attention(_request_company_id(request), platform)
-            entry = next((e for e in entries if str(e.get("id")) == record_id), {"id": record_id})
-            return _attention_item(platform, entry, lang, error=refusal_text(exc.detail) or str(exc.detail))
+            return await _not_applied(request, platform, record_id, lang, exc, conflict=True)
         entry = result["entry"]
         kept = t("connectors.conflict_kept_store" if result["kept"] == "store"
                  else "connectors.conflict_kept_celerp", lang,
                  service=get_connector(platform).display_name)
-        return Li(Strong(str(entry.get("label", record_id))), ": ", kept,
-                  id=f"connector-attention-{platform}-{record_id}")
+        return Li(Strong(str(entry.get("label", record_id))), ": ", kept)
 
     @app.post("/settings/connectors/{platform}/attention/{record_id}/reconciled")
     async def connector_mark_reconciled(request: Request, platform: str, record_id: str):

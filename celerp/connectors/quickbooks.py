@@ -19,10 +19,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
+from functools import partial
 from typing import Any
 
 import httpx
 
+from celerp.accounting_roles import catalog_refusal
 from celerp.connectors.http import RateLimitedClient
 from celerp.connectors.execution import stored_line
 from celerp.connectors.base import (
@@ -38,6 +40,7 @@ from celerp.connectors.base import (
     SyncEntity,
     SyncResult,
     contact_matches,
+    listed,
     store_holds_records,
 )
 import celerp.connectors.upsert as _upsert
@@ -85,6 +88,22 @@ def _qb_sku(item: dict) -> str:
 _QB_ITEM_TYPES = ("Service", "Inventory", "NonInventory")
 
 
+def _qb_item(item: dict) -> tuple[str, dict]:
+    """An item as the import reads it: its SKU and itself. One without a type cannot be read."""
+    if not item.get("Type") or not isinstance(item["Type"], str):
+        raise ValueError("no Type")
+    return _qb_sku(item), item
+
+
+def _left_out(item: dict) -> dict | None:
+    """Why an item of a type Celerp does not import is left out, with what to do; None for a
+    category, which is a folder of items and not one itself."""
+    if item["Type"] == "Category":
+        return None
+    kind = {"Group": "Bundle"}.get(item["Type"], item["Type"])  # as QuickBooks shows it
+    return catalog_refusal("connectors.attention_item_type", service=QuickBooksConnector.display_name, type=kind)
+
+
 def _qb_when(value) -> datetime | None:
     try:
         return datetime.fromisoformat(str(value)) if value else None
@@ -111,9 +130,22 @@ def _headers(ctx: ConnectorContext) -> dict[str, str]:
     }
 
 
+def _answered(data, entity: str) -> list[dict[str, Any]]:
+    """The rows of one answer to a query for ``entity``. QuickBooks answers a query that finds
+    nothing with neither a list nor a count; any other answer without the list of ``entity``
+    is a failed read."""
+    answer = data.get("QueryResponse") if isinstance(data, dict) else None
+    if (isinstance(answer, dict) and entity not in answer
+            and not answer.get("maxResults") and not answer.get("totalCount")
+            and not any(isinstance(value, list) for value in answer.values())):
+        return []
+    return listed(answer, entity, QuickBooksConnector.display_name)
+
+
 async def _query(ctx: ConnectorContext, sql: str) -> list[dict[str, Any]]:
     """Execute a QuickBooks query and return all rows."""
     base = _base_url(ctx)
+    entity = sql.partition(" FROM ")[2].split()[0]
     results: list[dict[str, Any]] = []
     start = 1
     async with RateLimitedClient(require_execution=True) as client:
@@ -125,18 +157,18 @@ async def _query(ctx: ConnectorContext, sql: str) -> list[dict[str, Any]]:
                 params={"query": paginated, "minorversion": "65"},
             )
             resp.raise_for_status()
-            data = resp.json()
-            query_resp = data.get("QueryResponse", {})
-            rows = []
-            for key, val in query_resp.items():
-                if isinstance(val, list):
-                    rows = val
-                    break
+            rows = _answered(resp.json(), entity)
             results.extend(rows)
             if len(rows) < _PAGE_SIZE:
                 break
             start += _PAGE_SIZE
     return results
+
+
+async def _by_ids(ctx: ConnectorContext, entity: str, ids: list[str]) -> list[dict[str, Any]]:
+    """The records of ``ids`` QuickBooks still has."""
+    quoted = ",".join(f"'{i}'" for i in ids)
+    return await _query(ctx, f"SELECT * FROM {entity} WHERE Id IN ({quoted})")
 
 
 class QuickBooksConnector(ConnectorBase):
@@ -172,8 +204,7 @@ class QuickBooksConnector(ConnectorBase):
             ids = {i for i in ids if i.isdigit()}
             if not ids:
                 return {}
-            quoted = ",".join(f"'{i}'" for i in sorted(ids))
-            return {str(r.get("Id")): r for r in await _query(ctx, f"SELECT * FROM {entity} WHERE Id IN ({quoted})")}
+            return {str(r.get("Id")): r for r in await _by_ids(ctx, entity, sorted(ids))}
 
         invoices = await fetch("Invoice", {str(r.get("quickbooks_invoice_id") or "") for r in records})
         customers = await fetch("Customer", {customer_id(r) for r in records})
@@ -211,7 +242,7 @@ class QuickBooksConnector(ConnectorBase):
     @needs_modules("celerp-inventory")
     async def sync_products(
         self, ctx: ConnectorContext, since: datetime | None = None,
-        first_sync: FirstSync | None = None,
+        attention: list[dict] | None = None, first_sync: FirstSync | None = None,
     ) -> SyncResult:
         """
         Pull QuickBooks Items -> Celerp items.
@@ -226,26 +257,37 @@ class QuickBooksConnector(ConnectorBase):
         """
         result = SyncResult(entity=SyncEntity.PRODUCTS)
         errors: list[str] = []
+        failed: set[str] = set()
+        pending: dict[str, dict] = {}
+        processed: set[str] = set()
+        unread: list[_upsert.UnreadRecord] = []
 
         try:
+            held, since = _upsert.to_retry(attention, since)
             sql = f"SELECT * FROM Item{_where('Active = true', _since(since))}"
-            items = await _query(ctx, sql)
+            items = await _upsert.with_retries(
+                self, await _query(ctx, sql), held, "Id", partial(_by_ids, ctx, "Item"), unread)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"QuickBooks API error: {exc}"]
             return result
 
-        for qb_item in items:
-            item_type = qb_item.get("Type", "")
+        for item_id, label, (sku, qb_item) in _upsert.read_records(
+                self, "Item", items, id_field="Id", name_field="Name", unread=unread,
+                parse=_qb_item):
+            processed.add(item_id)
+            item_type = qb_item["Type"]
             if item_type not in _QB_ITEM_TYPES:
+                if reason := _left_out(qb_item):
+                    pending[item_id] = {"id": item_id, "label": label, "kind": "unsupported", "reason": reason}
                 result.skipped += 1
                 continue
 
-            sku = _qb_sku(qb_item)
             if not sku:
+                pending[item_id] = _upsert.no_sku_entry(self, item_id, label)
                 result.skipped += 1
                 continue
 
-            idempotency_key = f"quickbooks:item:{qb_item['Id']}"
+            idempotency_key = f"quickbooks:item:{item_id}"
             sell_by = "service" if item_type == "Service" else "piece"
 
             try:
@@ -261,9 +303,11 @@ class QuickBooksConnector(ConnectorBase):
                 )
                 result.record(await _upsert.upsert_item(ctx.company_id, item, first_sync))
             except Exception as exc:
-                errors.append(stored_line(exc, self.name, f"SKU {sku}"))
+                _upsert.hold_unwritten(exc, self, key=item_id, label=label, pending=pending, errors=errors, failed=failed)
 
+        _upsert.hold_unread(pending, unread)
         result.errors = errors or None
+        result.attention = _upsert.carried_attention(attention, pending, processed, failed)
         log.info(
             "quickbooks.sync_products company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),
@@ -272,21 +316,28 @@ class QuickBooksConnector(ConnectorBase):
 
     async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct]:
         items = await _query(ctx, f"SELECT * FROM Item{_where('Active = true')}")
-        return [RemoteProduct(
-            key=str(i["Id"]), product_id=str(i["Id"]), variation_id=None, sku=_qb_sku(i),
+        unread: list[_upsert.UnreadRecord] = []
+        read = _upsert.read_records(self, "Item", items, id_field="Id", name_field="Name", unread=unread, parse=_qb_item)
+        unread += [_upsert.UnreadRecord(key, label, self.display_name, reason) for key, label, (_, i) in read
+                   if i["Type"] not in _QB_ITEM_TYPES and (reason := _left_out(i))]
+        return [*(RemoteProduct(
+            key=key, product_id=key, variation_id=None, sku=sku,
             name=i.get("Name") or "", description=i.get("Description"),
             price=to_float(i.get("UnitPrice"), tolerant=True),
             modified=_qb_when((i.get("MetaData") or {}).get("LastUpdatedTime")),
-        ) for i in items if i.get("Type", "") in _QB_ITEM_TYPES]
+        ) for key, _, (sku, i) in read if i["Type"] in _QB_ITEM_TYPES), *unread]
 
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
         invoices = await _query(ctx, f"SELECT * FROM Invoice{_where(_from_date(orders_from))}")
-        return [RemoteOrder(
-            id=str(inv["Id"]), number=str(inv.get("DocNumber") or inv["Id"]),
+        unread: list[_upsert.UnreadRecord] = []
+        read = _upsert.read_records(
+            self, "Invoice", invoices, id_field="Id", name_field="DocNumber", unread=unread)
+        return [*(RemoteOrder(
+            id=key, number=str(inv.get("DocNumber") or key),
             status="paid" if to_float(inv.get("Balance"), tolerant=True) == 0 else "open",
             created=_qb_when(inv.get("TxnDate")), total=to_float(inv.get("TotalAmt"), tolerant=True),
             currency=(inv.get("CurrencyRef") or {}).get("value"), posts=False,
-        ) for inv in invoices]
+        ) for key, _, inv in read), *unread]
 
     # -- Invoices / Orders -----------------------------------------------------
 
@@ -312,29 +363,36 @@ class QuickBooksConnector(ConnectorBase):
         """
         result = SyncResult(entity=SyncEntity.ORDERS)
         errors: list[str] = []
+        failed: set[str] = set()
         pending: dict[str, dict] = {}
         processed: set[str] = set()
+        unread: list[_upsert.UnreadRecord] = []
 
         try:
+            held, since = _upsert.to_retry(attention, since)
             sql = f"SELECT * FROM Invoice{_where(_since(since), _from_date(orders_from))}"
-            invoices = await _query(ctx, sql)
+            invoices = await _upsert.with_retries(
+                self, await _query(ctx, sql), held, "Id", partial(_by_ids, ctx, "Invoice"), unread)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"QuickBooks API error: {exc}"]
             return result
 
-        for inv in invoices:
-            processed.add(str(inv["Id"]))
+        for invoice_id, label, inv in _upsert.read_records(
+                self, "Invoice", invoices, id_field="Id", name_field="DocNumber", unread=unread):
+            processed.add(invoice_id)
             try:
                 result.record(await _upsert.upsert_invoice_from_quickbooks(ctx.company_id, inv, first_sync))
             except GovernedChange as change:
-                _upsert.hold_issued_change(pending, attention, str(inv["Id"]), str(inv.get("DocNumber") or inv["Id"]), change)
+                _upsert.hold_issued_change(pending, attention, invoice_id, str(inv.get("DocNumber") or invoice_id), change)
             except Exception as exc:
-                errors.append(stored_line(exc, self.name, f"Invoice {inv.get('DocNumber')}"))
+                _upsert.hold_unwritten(exc, self, key=invoice_id, label=label, pending=pending, errors=errors, failed=failed)
 
+        _upsert.hold_unread(pending, unread)
         result.errors = errors or None
         result.attention = await _upsert.invoices_awaiting_issue(
             ctx.company_id, self.name
-        ) + await _upsert.issued_change_attention(ctx.company_id, self, attention, pending, processed)
+        ) + await _upsert.issued_change_attention(
+            ctx.company_id, self, attention, pending, processed, failed)
         log.info(
             "quickbooks.sync_orders company=%s created=%d skipped=%d errors=%d",
             ctx.company_id, result.created, result.skipped, len(errors),
@@ -344,25 +402,35 @@ class QuickBooksConnector(ConnectorBase):
     # -- Contacts --------------------------------------------------------------
 
     @needs_modules("celerp-contacts")
-    async def sync_contacts(self, ctx: ConnectorContext, since: datetime | None = None) -> SyncResult:
+    async def sync_contacts(self, ctx: ConnectorContext, since: datetime | None = None,
+                            attention: list[dict] | None = None) -> SyncResult:
         """Pull QuickBooks Customers -> Celerp CRM contacts."""
         result = SyncResult(entity=SyncEntity.CONTACTS)
         errors: list[str] = []
+        failed: set[str] = set()
+        pending: dict[str, dict] = {}
+        unread: list[_upsert.UnreadRecord] = []
 
         try:
+            held, since = _upsert.to_retry(attention, since)
             sql = f"SELECT * FROM Customer{_where('Active = true', _since(since))}"
-            customers = await _query(ctx, sql)
+            customers = await _upsert.with_retries(
+                self, await _query(ctx, sql), held, "Id", partial(_by_ids, ctx, "Customer"), unread)
         except httpx.HTTPStatusError as exc:
             result.errors = [f"QuickBooks API error: {exc}"]
             return result
 
-        for customer in customers:
+        for contact_id, label, customer in _upsert.read_records(
+                self, "Customer", customers, id_field="Id", name_field="DisplayName", unread=unread):
             try:
-                result.record(await _upsert.upsert_contact_from_quickbooks(ctx.company_id, customer))
+                result.record(await _upsert.unless_deleted(
+                    _upsert.upsert_contact_from_quickbooks(ctx.company_id, customer)))
             except Exception as exc:
-                errors.append(stored_line(exc, self.name, f"Customer {customer.get('Id')}"))
+                _upsert.hold_unwritten(exc, self, key=contact_id, label=label, pending=pending, errors=errors, failed=failed)
 
+        _upsert.hold_unread(pending, unread)
         result.errors = errors or None
+        result.attention = _upsert.carried_attention(attention, pending, set(), failed)
         return result
 
     # -- Outbound: Invoices push -----------------------------------------------

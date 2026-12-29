@@ -1086,9 +1086,13 @@ async def test_invoice_push_writeback_prevents_duplicate(use_test_session, monke
     resp.json = MagicMock(return_value={"Invoice": {"Id": "QB-555"}})
     client = MagicMock()
     client.post = AsyncMock(return_value=resp)
-    found = MagicMock()
-    found.json = MagicMock(return_value={"QueryResponse": {"Item": [{"Id": "7"}]}})
-    client.get = AsyncMock(return_value=found)
+
+    async def query(_url, *, params, **_kwargs):
+        # QuickBooks answers with the records asked for, and with neither a list nor a count for none.
+        items = {"Item": [{"Id": "7"}]} if " FROM Item " in params["query"] else {}
+        return MagicMock(json=MagicMock(return_value={"QueryResponse": items}))
+
+    client.get = query
     client.__aenter__ = AsyncMock(return_value=client)
     client.__aexit__ = AsyncMock(return_value=False)
     monkeypatch.setattr("celerp.connectors.quickbooks.RateLimitedClient", lambda *a, **k: client)
@@ -3047,7 +3051,7 @@ async def _sync(cid, connector, display, **fields):
     errors, pending = [], {}
     await u.import_store_product(
         SimpleNamespace(company_id=str(cid)), SimpleNamespace(name=connector, display_name=display),
-        key="9001", label="Ruby", result=SyncResult(entity=SyncEntity.PRODUCTS), pending=pending, errors=errors,
+        key="9001", label="Ruby", result=SyncResult(entity=SyncEntity.PRODUCTS), pending=pending, errors=errors, failed=set(),
         product_id="9001", variation_id=None, sku="CT-1", name="Ruby", **fields)
     return errors, pending
 

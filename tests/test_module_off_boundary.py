@@ -914,8 +914,8 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "invoices_awaiting_issue", "issued_change_attention",
         "hold_missing_woocommerce_order", "upsert_contact_from_shopify",
         "upsert_contact_from_quickbooks", "upsert_contact_from_xero",
-        "import_store_product", "list_items_with_external_id",
-        "list_item_for_external_identity", "list_items_modified_since_last_sync",
+        "unless_deleted", "import_store_product", "to_link", "hold_unknown_stock", "list_items_with_external_id",
+        "list_item_for_external_identity", "list_items_modified_since_last_sync", "items_awaiting_shop_sync",
         "record_link_push", "list_unsynced_invoices", "invoice_for_push", "mark_doc_pushed",
         "upsert_invoice_from_stripe", "upsert_credit_note_from_stripe", "stripe_invoice_adoption",
         "stripe_invoices_settled", "stripe_payment_books", "update_contact_from_stripe", "place_stripe_invoice",
@@ -925,12 +925,16 @@ _REVIEWED: dict[tuple[str, str], str] = {
         "called only from the Stripe opening balance route, which checks Accounting first (require_on)",
     (_UPSERT_PY, "mark_stripe_balance_move"):
         "called only from the Stripe balance move mark route, which checks Accounting first (require_on)",
+    ("default_modules/celerp-connectors/celerp_connectors/routes.py", "_set_shopify_sync"):
+        "switches items the first sync's preview or the item sync route has just read through Inventory",
     ("celerp/connectors/product_links.py", "detach_product_links"):
         "imports Inventory only while it runs in this process, after "
         "refuse_while_links_cannot_detach has judged the company",
     ("celerp/connectors/product_links.py", "woocommerce_order_anchor_ids"):
         "reached from WooCommerce item sync, marked needs_modules for Inventory, and from "
         "Documents, which needs Inventory",
+    ("celerp/connectors/product_links.py", "linked_identities"):
+        "imports Inventory only while it runs; without it no item is linked and no stock is sent",
     ("celerp/migrations/env.py", "<module>"):
         "registers each module's tables for schema migrations, skipping a module that is not there",
     ("celerp/compliance/checklist.py", "_ending_ranges"):

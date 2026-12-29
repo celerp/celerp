@@ -10,7 +10,7 @@ import math
 import re
 import unicodedata
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -1462,6 +1462,7 @@ async def upsert_external_product(
     record: "ExternalImportRecord | None" = None,
     opening_operation: str | None = None,
     expected_entity: str | None = ANY_ITEM,
+    shop_sync: bool = False,
 ) -> tuple[str, str | None]:
     """Create or link one external product without making the connector an inventory engine.
 
@@ -1474,9 +1475,12 @@ async def upsert_external_product(
     books a created item's opening stock (a first sync's import batch).
     ``expected_entity`` is the item a reviewed preview showed the product resolving to
     (None: created); when the product now resolves otherwise nothing is written
-    ("unreviewed"). ``read_at`` is when the store's figures this call carries were read: a
-    link this call makes records it (``stock_read_at``), the moment from which the store's
-    orders draw the item's stock, since the store's figure counts every order placed before."""
+    ("unreviewed"). ``read_at`` is when the store's figures this call carries were read: the
+    link of an item this call creates records it (``stock_read_at``), the moment from which the
+    store's orders draw the item's stock, since the store's figure counts every order placed
+    before. The link of an existing item, which keeps its own count, records when it was made
+    (``own_count_at``): that count is what lay on the shelf then. ``shop_sync`` creates the item
+    with its Shopify sync on; an existing item's is never touched."""
     from celerp.connectors.product_links import external_link_for_state, link_takes_store_changes, variant_key
     from celerp.db import SessionLocal as AsyncSessionLocal
     from celerp.services.field_fingerprints import HELD_KEY, LINK_KEY, fingerprint
@@ -1516,8 +1520,16 @@ async def upsert_external_product(
         )
         legacy_row = None
         legacy_cleaned = False
+        # The moment of the count an item this call links starts from, and whose count it is.
+        counted = {"stock_read_at": read_at} if row is None else {
+            "own_count_at": datetime.now(timezone.utc).isoformat()}
         if row is not None and not _is_product_anchor_state(row.state or {}):
             legacy_row = row
+            if selected_by_identity:  # the link moves to the product with its moment
+                if own := external_link_for_state(row.state or {}, platform).get("own_count_at"):
+                    counted = {"own_count_at": own}
+                elif known := await external_stock_read_at(session, row, platform):
+                    counted = {"stock_read_at": known.isoformat()}
             row = await resolve_catalog_anchor_for_item(
                 session, cid, legacy_row.entity_id
             )
@@ -1543,8 +1555,8 @@ async def upsert_external_product(
         }
         if variation_id:
             incoming_link[variant_key(platform)] = variation_id
-        if read_at is not None and not selected_by_identity:
-            incoming_link["stock_read_at"] = read_at
+        if not selected_by_identity:
+            incoming_link.update({key: at for key, at in counted.items() if at})
         remote_fields: dict = {"sku": sku, "name": name}
         if description is not None:
             remote_fields["description"] = description
@@ -1576,6 +1588,8 @@ async def upsert_external_product(
                 data["retail_price"] = sale_price
             if seed_quantity and quantity is not None:
                 data["quantity"] = float(quantity)
+            if shop_sync:
+                data["is_sync_to_shopify"] = True
             event_idem = _connector_event_idem(f"{identity}:create", data)
             entry = await emit_event(
                 session, company_id=cid, entity_id=entity_id, entity_type="item",
@@ -1786,7 +1800,9 @@ async def set_external_link(
     require_unlinked: bool = False,
     actor_id=None, source: str = "connector",
 ) -> dict:
-    """Create or replace one channel link without touching any other channel."""
+    """Create or replace one channel link without touching any other channel. A new link records
+    when it was made (``own_count_at``): the item keeps Celerp's own count, what lay on the shelf
+    then. A replaced link hands on the moment it records."""
     from celerp.connectors.product_links import external_link_for_state, variant_key
     cid = uuid.UUID(str(company_id))
     await lock_external_identity_namespace(session, cid, platform)
@@ -1807,7 +1823,9 @@ async def set_external_link(
     ):
         raise ExternalLinkConflictError(t("inventory.err_store_product_changed"))
     links = dict(state.get("external_links") or {})
-    normalized = dict(link)
+    moments = {key: current[key] for key in ("own_count_at", "stock_read_at") if current.get(key)} if current else {
+        "own_count_at": datetime.now(timezone.utc).isoformat()}
+    normalized = {**moments, **link}
     normalized["product_id"] = str(normalized["product_id"])
     variant = variant_key(platform)
     if normalized.get(variant) not in (None, ""):
@@ -2421,6 +2439,33 @@ def _choose_outbound_anchor(candidates: list[Projection], platform: str) -> Proj
     raise ValueError(f"Multiple item rows claim the same {platform} product identity")
 
 
+async def shop_sync_unset(session: AsyncSession, company_id, rows: Iterable[Projection]) -> set[str]:
+    """The items of ``rows`` whose Shopify sync no person has decided: never switched, or
+    switched off by a company restore."""
+    last_off = {entity_id: source for entity_id, source in await session.execute(
+        select(LedgerEntry.entity_id, LedgerEntry.source).where(
+            LedgerEntry.company_id == uuid.UUID(str(company_id)), LedgerEntry.event_type == "shop.sync.disabled",
+        ).order_by(LedgerEntry.id))}
+    return {r.entity_id for r in rows if r.is_sync_to_shopify is None
+            or (r.is_sync_to_shopify is False and last_off.get(r.entity_id) == "restore")}
+
+
+async def items_awaiting_shop_sync(company_id: str) -> list[dict]:
+    """The items linked to Shopify whose sync waits on a person's decision
+    (shop_sync_unset). A store product that a decided item already carries is not among them."""
+    from celerp.db import SessionLocal as AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session:
+        rows = (await session.scalars(select(Projection).where(
+            Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item"))).all()
+        unset = await shop_sync_unset(session, company_id, rows)
+    links = {r.entity_id: external_identity_key("shopify", link) for r in rows
+             if (link := _outbound_link(r, "shopify", require_sync_flag=False, inventory_only=True))}
+    decided = {key for entity_id, key in links.items() if entity_id not in unset}
+    return [{"entity_id": r.entity_id, "sku": r.state.get("sku"), "name": r.state.get("name")} for r in rows
+            if r.entity_id in unset and links.get(r.entity_id) not in (None, *decided)]
+
+
 def _outbound_link(
     row: Projection, platform: str, *, require_sync_flag: bool, inventory_only: bool
 ) -> dict | None:
@@ -2440,7 +2485,7 @@ def _outbound_link(
 
 
 def _outbound_row(
-    anchor: Projection, platform: str, quantity: float, sku_anchor_count: int
+    anchor: Projection, platform: str, quantity: float | None, sku_anchor_count: int
 ) -> dict:
     from celerp.connectors.product_links import external_link_for_state
     st = anchor.state or {}
@@ -2466,7 +2511,8 @@ def _outbound_row(
 def _outbound_totals(
     rows: list[Projection],
 ) -> tuple[dict[str, tuple[str, str]], dict[tuple[str, str], float], dict[str, int]]:
-    """Family keys, sellable quantity per family and product anchors per SKU."""
+    """Family keys, sellable quantity per family (none for a family whose stock Celerp was
+    never given) and product anchors per SKU."""
     from celerp_inventory.projections import is_item_available
 
     roots_by_sku: dict[str, int] = {}
@@ -2478,21 +2524,23 @@ def _outbound_totals(
         if sku_key and _is_product_anchor_state(st):
             roots_by_sku[sku_key] = roots_by_sku.get(sku_key, 0) + 1
         family_key = family_keys.get(r.entity_id)
-        if family_key and is_item_available(st):
+        if family_key and st.get("quantity") is not None:
             sellable_by_family[family_key] = (
                 sellable_by_family.get(family_key, 0.0)
-                + float(st.get("quantity") or 0)
+                + (float(st["quantity"]) if is_item_available(st) else 0.0)
             )
     return family_keys, sellable_by_family, roots_by_sku
 
 
-async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float]:
-    """Each item's sellable quantity as the stock push sends it: its catalog family's total."""
+async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float | None]:
+    """Each item's sellable quantity as the stock push sends it: its catalog family's total,
+    None when Celerp was never given one, which is not sent. A deleted item is not among them."""
     rows = list((await session.execute(select(Projection).where(
         Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item",
     ))).scalars().all())
     family_keys, sellable_by_family, _ = _outbound_totals(rows)
-    return {r.entity_id: sellable_by_family.get(family_keys.get(r.entity_id), 0.0) for r in rows}
+    return {r.entity_id: sellable_by_family.get(family_keys.get(r.entity_id))
+            for r in rows if not is_deleted(r.state or {})}
 
 
 def _outbound_rows(
@@ -2502,7 +2550,7 @@ def _outbound_rows(
     return [
         _outbound_row(
             r, platform,
-            sellable_by_family.get(family_keys.get(r.entity_id), 0.0),
+            sellable_by_family.get(family_keys.get(r.entity_id)),
             roots_by_sku.get(normalize_sku((r.state or {}).get("sku")), 0),
         )
         for r in anchors

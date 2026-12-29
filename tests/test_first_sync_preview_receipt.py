@@ -227,6 +227,7 @@ def _shown_preview():
         to_publish=[{"entity_id": "item:e", "sku": "E-5", "name": "Plate", "modified": at}],
         orders=[{"id": 7, "number": "1007", "status": "processing", "created": at,
                  "status_key": "connectors.order_status_processing", "total": 20.0, "currency": "THB", "posts": True}],
+        unread=[{"id": "8", "label": "Jug", "kind": "unwritten", "reason": "cannot be read"}],
     )
 
 

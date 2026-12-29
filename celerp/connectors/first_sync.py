@@ -40,6 +40,7 @@ class FirstSyncPreview:
     problems: list[dict] = field(default_factory=list)    # store products that cannot link
     to_publish: list[dict] = field(default_factory=list)  # Celerp products the store lacks
     orders: list[dict] = field(default_factory=list)
+    unread: list[dict] = field(default_factory=list)      # records the lists above leave out, and why
     posting_orders: int = 0
     order_effect: str = ""
     start_notice: str = ""  # why the first day is later than the day picked, when it is
@@ -68,6 +69,14 @@ class FirstSyncPreview:
         figure they reviewed and where the store held it (the row's stock_change). The stock
         push sets Celerp's count over that figure only, and only where it was read."""
         return {r["entity_id"]: r["stock_change"] for r in self.matches if r.get("stock_change")}
+
+
+def _apart(rows: list, preview: FirstSyncPreview) -> list:
+    """The records a connector's preview read; those it left out go on ``preview.unread``."""
+    from celerp.connectors.upsert import UnreadRecord
+
+    preview.unread += [row.entry for row in rows if isinstance(row, UnreadRecord)]
+    return [row for row in rows if not isinstance(row, UnreadRecord)]
 
 
 def _newest_first(rows: list[dict], key: str = "modified") -> list[dict]:
@@ -212,9 +221,9 @@ async def build_preview(
     syncs = {sync for each in runs.values() for sync in each}
     tables = set()
     if flow_direction(connector, "products", directions) != SyncDirection.OFF:
+        preview.new_created = "products" in syncs
         await _preview_products(connector, ctx, directions, preview)
         tables |= set(_SYNC_LISTS["products"])
-        preview.new_created = "products" in syncs
     tables |= {name for sync in syncs for name in _SYNC_LISTS.get(sync, ())}
     preview.tables = tuple(name for name in _LISTS if name in tables)
     # Only an import is bounded by the day above; a flow that only sends to the platform is not uncounted.
@@ -224,7 +233,7 @@ async def build_preview(
     preview.sent = tuple(key for key, each in runs.items() if each and not pulled[key])
 
     if "orders" in syncs:
-        orders = await connector.preview_orders(ctx, start)
+        orders = _apart(await connector.preview_orders(ctx, start), preview)
         preview.orders = _newest_first([
             {"id": o.id, "number": o.number, "status": o.status, "created": o.created,
              "status_key": _status_key(connector, o.status),
@@ -250,14 +259,17 @@ async def _preview_products(
         normalize_sku,
         resolve_external_product,
         sellable_quantities,
+        shop_sync_unset,
     )
     from celerp.connectors.execution import stored_refusal
+    from celerp.connectors.images import product_image_files
     from celerp.connectors.product_links import external_link_for_state
 
-    remote_products = await connector.preview_products(ctx)
+    remote_products = _apart(await connector.preview_products(ctx), preview)
     cid = uuid.UUID(str(ctx.company_id))
     store_skus = set()
     stock_goes_out = entity_allowed(connector, "inventory_out", directions)
+    products_go_out = entity_allowed(connector, "products_out", directions)
     async with get_session_ctx() as session:
         sellable = await sellable_quantities(session, cid)
         for remote in remote_products:
@@ -274,20 +286,30 @@ async def _preview_products(
                 preview.problems.append({**row, "reason": stored_refusal(exc, connector.name)})
                 continue
             if found is None:
-                preview.new.append(row)
+                preview.new.append({**row, "sends_stock": stock_goes_out and preview.new_created})
                 continue
             state = found.state or {}
-            celerp_stock = sellable.get(found.entity_id, 0.0)
+            celerp_stock = sellable.get(found.entity_id)
+            if connector.name == "shopify":
+                sends = found.is_sync_to_shopify or bool(await shop_sync_unset(session, cid, [found]))
+            else:
+                sends = external_link_for_state(state, connector.name).get("sync_enabled") is not False
             # The stock push sets the store's count to Celerp's sellable quantity.
             stock_change = ({"store": remote.stock, "celerp": celerp_stock, "at": remote.stock_at}
-                            if stock_goes_out and remote.stock is not None and remote.stock != celerp_stock
+                            if stock_goes_out and sends and None not in (remote.stock, celerp_stock)
+                            and remote.stock != celerp_stock
                             else None)
+            # A Shopify item's switch sends its product too: one whose description or images,
+            # which this preview does not show, would go out waits for a person (sync_inventory_out).
+            unseen = (connector.name == "shopify" and products_go_out and not found.is_sync_to_shopify
+                      and (state.get("description") or product_image_files(state.get("files") or [])))
+            sends = stock_goes_out and sends and (stock_change is not None or not unseen)
             preview.stock_changes += stock_change is not None
             preview.matches.append({**row, "entity_id": found.entity_id,
                                     "celerp_name": state.get("name"),
                                     "differences": _differences(state, remote),
-                                    "celerp_stock": celerp_stock, "stock_change": stock_change})
-        if entity_allowed(connector, "products_out", directions):
+                                    "celerp_stock": celerp_stock, "stock_change": stock_change, "sends_stock": sends})
+        if products_go_out:
             for item in await catalog_product_rows(session, cid):
                 state = item.state or {}
                 if (not state.get("sku") or normalize_sku(state["sku"]) in store_skus

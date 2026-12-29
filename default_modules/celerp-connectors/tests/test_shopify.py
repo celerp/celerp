@@ -176,5 +176,6 @@ async def test_sync_orders_error_accumulation(shopify, ctx_shopify):
         from unittest.mock import AsyncMock, patch
         with patch("celerp.connectors.upsert.upsert_order_from_shopify", new_callable=AsyncMock, side_effect=ValueError("test error")):
             result = await shopify.sync_orders(ctx_shopify)
-    assert result.errors is not None
-    assert len(result.errors) == 3, f"Expected 3 errors, got {len(result.errors)}: {result.errors}"
+    assert result.errors is None
+    listed = [entry["id"] for entry in result.attention if entry["kind"] == "unwritten"]
+    assert len(listed) == 3, f"Expected 3 listed orders, got {result.attention}"

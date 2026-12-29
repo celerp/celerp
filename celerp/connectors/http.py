@@ -34,6 +34,18 @@ def raise_for_store_status(resp: httpx.Response, store_reason: Callable[[object]
     raise httpx.HTTPStatusError(text, request=resp.request, response=resp)
 
 
+class RequestRefused(ValueError):
+    """A store's answer that it does not accept what was asked of it, sent as a success."""
+
+
+def is_request_refused(exc: Exception) -> bool:
+    """Whether the service did not accept this one request, as against a sign-in, a pace, a
+    server or a network that would fail any request."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.is_client_error and exc.response.status_code not in (401, 403, 408, 429)
+    return isinstance(exc, RequestRefused)
+
+
 class RateLimitedClient:
     """httpx.AsyncClient wrapper with automatic backoff and retry."""
 
