@@ -311,7 +311,7 @@ async def backup_status() -> dict:
         "subscription_tier": tier,
         "subscription_status": subscription_status,
         "enc_ok": bool(settings.backup_encryption_key),
-        "db": {"ok": db.ok, "error": db.error, "size_bytes": db.size_bytes,
+        "db": {"ok": db.ok, "error": db.error, "size_bytes": db.size_bytes, "warnings": db.warnings,
                "last_run": db.last_run.isoformat() if db.last_run else None},
         "next_db_utc": next_db.isoformat() if next_db else None,
     }

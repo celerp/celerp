@@ -116,6 +116,7 @@ def fake_repo(monkeypatch, tmp_path):
                 "enabled_modules": []}
     monkeypatch.setattr("celerp.services.backup_export.archive_meta", fake_meta)
     monkeypatch.setattr("celerp.services.attachments._companies_here", AsyncMock(return_value={"a", "b"}))
+    monkeypatch.setattr("celerp.services.attachments.cloud_files_left_out", AsyncMock(return_value=False))
 
     settings.backup_encryption_key = base64.b64encode(secrets.token_bytes(32)).decode()
 
@@ -253,6 +254,26 @@ async def test_attachments_kept_in_s3_are_in_the_backup(fake_repo, monkeypatch):
         "attachments/b/two.pdf": b"TWO", "attachments/b/three.pdf": b"THREE"}
     assert manifest["meta"]["cloud_attachments_url"] == "https://s3.example.test/files/attachments/"
     assert sorted(bucket.read) == ["attachments/a/one.pdf", "attachments/b/three.pdf", "attachments/b/two.pdf"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("left_out", [True, False])
+async def test_a_backup_says_when_attachments_stay_in_s3(fake_repo, monkeypatch, left_out):
+    """The snapshot, the file rebuilt from it and the result of the backup all say so."""
+    from celerp.services.backup_import import validate_archive
+
+    _, snapshots, _, _ = fake_repo
+    monkeypatch.setattr("celerp.services.attachments.cloud_files_left_out", AsyncMock(return_value=left_out))
+    result = await backup_repo.run_snapshot()
+
+    assert result.ok, result.error
+    assert ["S3 storage" in w for w in result.warnings] == [True] * left_out
+    path = await backup_repo.reassemble_snapshot(snapshots[0]["id"])
+    try:
+        assert ("-without-s3-attachments" in path.name) is left_out
+        assert validate_archive(path).cloud_attachments_missing is left_out
+    finally:
+        path.unlink()
 
 
 @pytest.mark.asyncio

@@ -763,7 +763,7 @@ def _backup_summary_card(gw_ok: bool = False, backup_data: dict | None = None) -
         if ok is False:
             err = entry.get("error") or ""
             return f"{stamp} - {t('settings.failed')}{': ' + err if err else ''}"
-        return stamp
+        return " - ".join([stamp, *entry.get("warnings", [])])
 
     def _time_until(iso: str | None) -> str:
         if iso is None:

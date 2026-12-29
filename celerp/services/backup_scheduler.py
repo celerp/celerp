@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ class SchedulerStatus:
     ok: bool | None = None
     error: str | None = None
     size_bytes: int = 0
+    warnings: list[str] = field(default_factory=list)
 
 
 _last_db = SchedulerStatus()
@@ -46,10 +48,12 @@ def last_db_result() -> SchedulerStatus:
     return _last_db
 
 
-def record_db_result(ok: bool, error: str | None = None, size_bytes: int = 0) -> None:
+def record_db_result(ok: bool, error: str | None = None, size_bytes: int = 0,
+                     warnings: Sequence[str] = ()) -> None:
     """Update last snapshot status (called by manual triggers and the scheduler)."""
     global _last_db
-    _last_db = SchedulerStatus(last_run=datetime.now(timezone.utc), ok=ok, error=error, size_bytes=size_bytes)
+    _last_db = SchedulerStatus(last_run=datetime.now(timezone.utc), ok=ok, error=error, size_bytes=size_bytes,
+                               warnings=list(warnings))
 
 
 def _seconds_until(target_hour: int, target_minute: int = 0) -> float:
@@ -108,14 +112,14 @@ async def _db_backup_loop() -> None:
             continue
 
         result = await run_snapshot(label="daily")
-        record_db_result(result.ok, result.error, result.size_bytes or 0)
+        record_db_result(result.ok, result.error, result.size_bytes or 0, result.warnings)
         if result.ok:
             log.info("Daily snapshot succeeded (%d bytes uploaded)", result.size_bytes)
         else:
             log.error("Daily snapshot failed: %s - retrying in 1 hour", result.error)
             await asyncio.sleep(_RETRY_SECONDS)
             result = await run_snapshot(label="daily-retry")
-            record_db_result(result.ok, result.error, result.size_bytes or 0)
+            record_db_result(result.ok, result.error, result.size_bytes or 0, result.warnings)
             if result.ok:
                 log.info("Daily snapshot retry succeeded (%d bytes uploaded)", result.size_bytes)
             else:

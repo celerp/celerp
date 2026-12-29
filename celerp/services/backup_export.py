@@ -17,6 +17,9 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+# In the name of a backup file that lacks attachments its records keep in cloud storage.
+WITHOUT_S3 = "-without-s3-attachments"
+
 
 def _pg_version() -> str:
     """Return pg_dump --version output."""
@@ -48,12 +51,17 @@ def archive_members(dirs) -> list[tuple[str, Path]]:
     return out
 
 
+def archive_suffix(meta: dict) -> str:
+    """How the name of a backup file with this meta.json ends."""
+    return (WITHOUT_S3 if meta.get("cloud_attachments_missing") else "") + ".celerp-backup"
+
+
 def _build_archive(dump: Path, dirs: list[Path], meta: dict) -> Path:
     """Build a .celerp-backup tar.gz archive from the dump file at *dump*. Returns path to
     temp file; a failure removes it."""
     from celerp.services.backup import add_bytes_member, add_file_member, disk_full_as_error
 
-    tmp = tempfile.NamedTemporaryFile(suffix=".celerp-backup", delete=False)
+    tmp = tempfile.NamedTemporaryFile(suffix=archive_suffix(meta), delete=False)
     tmp.close()
     try:
         with disk_full_as_error(), tarfile.open(tmp.name, "w:gz") as tar:
@@ -87,8 +95,8 @@ async def export_full(*, cloud_files: bool = True) -> Path:
     """Export pg_dump + all restore-owned files + meta.json as .celerp-backup.
 
     Works without Cloud subscription. Attachments kept in cloud storage are copied into the
-    file; CloudFilesUnreadable when they cannot be. With ``cloud_files=False`` they stay out
-    and meta.json records it, so a restore says they are missing.
+    file; CloudFilesUnreadable when they cannot be. With ``cloud_files=False`` they stay out.
+    meta.json and the file's name record when any that records lead to are left out.
     Returns path to temp file.
     """
     import asyncio
@@ -101,10 +109,8 @@ async def export_full(*, cloud_files: bool = True) -> Path:
         await asyncio.to_thread(backup.dump_database, settings.database_url, dump)
         meta = await archive_meta()
         copied = Path(work) / "attachments"
-        if cloud_files:
-            meta["cloud_attachments_url"] = await attachments.copy_cloud_files(copied)
-        else:
-            meta["cloud_attachments_missing"] = attachments.files_in_cloud()
+        url = await attachments.copy_cloud_files(copied) if cloud_files else None
+        meta |= {"cloud_attachments_url": url, "cloud_attachments_missing": await attachments.cloud_files_left_out(url)}
         return await asyncio.to_thread(_build_archive, dump, [*restore_roots().values(), copied], meta)
 
 
