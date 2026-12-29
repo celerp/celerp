@@ -3351,6 +3351,8 @@
   "subscriptions_import.hdr_import": "サブスクリプションのインポート",
   "subscriptions_import.upsert_label": "名称 + 開始日",
   "subscriptions_import.to_check": "確認が必要なサブスクリプション ({n})",
+  "subscriptions_import.not_imported": "インポートされなかった行 ({n})",
+  "subscriptions_import.repeated": "{name}、{start_date}: この名前と開始日のサブスクリプションはすでに Celerp またはこのファイルにあるため、この行は除外されます。この行もインポートするには、ファイルで別の名前を付けてください。",
   "subscriptions_import.contact_unmatched": "{name}: {contact} に一致する連絡先を1件に特定できなかったため、連絡先を関連付けずにインポートします。サブスクリプションを開いて選択してください。",
   "subscriptions_import.left_out_direction": "{name}: 販売か購買かが選択されていません",
   "subscriptions_import.left_out_frequency": "{name}: 請求頻度が選択されていません",

@@ -34,7 +34,7 @@ from ui.routes.csv_import import (
     import_question,
 )
 from ui.routes.import_progress import background_import
-from ui.routes.subscriptions import _FREQUENCIES
+from ui.routes.subscriptions import _FREQUENCIES, _all_agreements
 from ui.i18n import t
 
 
@@ -106,6 +106,27 @@ async def _contacts(token: str, rows: list[dict]) -> list[dict]:
         return []
 
 
+async def _agreements(token: str) -> list[dict]:
+    """The company's subscriptions; none when they cannot be read, where the key of a row already
+    imported still keeps it from coming in twice."""
+    try:
+        return await _all_agreements(token)
+    except APIError as e:
+        api.raise_if_signed_out(e)
+        return []
+
+
+def _same_contact(a: dict, b: dict) -> bool:
+    """Whether two subscriptions name one contact: by its id when both are linked, else by name."""
+    if a.get("contact_id") and b.get("contact_id"):
+        return a["contact_id"] == b["contact_id"]
+    return _plain(a.get("contact_name")) == _plain(b.get("contact_name"))
+
+
+def _repeated(record: dict) -> str:
+    return t("subscriptions_import.repeated", name=record["name"], start_date=record["start_date"])
+
+
 def _contact_finder(contacts: list[dict]):
     """The contact an id, email, name or company name fits, when it fits exactly one."""
     known: dict[str, dict[str, dict]] = {}
@@ -136,14 +157,20 @@ def _answers(rows: list[dict], form, field: str, known: dict[str, str], assumed:
     return meaning, {w: (words[w], counts[w]) for w in [w for w in words if w not in known][:MAX_QUESTIONS]}
 
 
-def _subscription_records(rows: list[dict], contacts: list[dict], directions: dict,
-                          frequencies: dict) -> tuple[list[dict], list[str], list[str]]:
-    """The subscriptions in the spreadsheet as the import sends them, why each one left out is, and
-    the notes on those whose contact is not linked."""
+def _subscription_records(rows: list[dict], contacts: list[dict], agreements: list[dict], directions: dict,
+                          frequencies: dict) -> tuple[list[dict], list[str], list[str], list[str]]:
+    """The subscriptions in the spreadsheet as the import sends them, why each one left out is, the
+    rows that repeat a subscription in the file or in ``agreements``, and the notes on those whose
+    contact is not linked."""
     find = _contact_finder(contacts)
     records: list[dict] = []
     refused: list[str] = []
+    repeated: list[str] = []
     notes: list[str] = []
+    taken: dict[tuple[str, str], list[dict]] = {}
+    for a in agreements:
+        taken.setdefault((str(a.get("name") or "").lower(), str(a.get("start_date") or "")), []).append(a)
+    imported = set(taken)
     told_apart: list[tuple[str, str]] = []
     for r in rows:
         name = str(r.get("name") or "").strip()
@@ -167,8 +194,7 @@ def _subscription_records(rows: list[dict], contacts: list[dict], directions: di
         contact = find(written)
         if written and not contact:
             notes.append(t("subscriptions_import.contact_unmatched", name=name, contact=written))
-        told_apart.append((doc_type, _plain(written)))
-        records.append({
+        record = {
             "name": name,
             "doc_type": doc_type,
             "frequency": frequency,
@@ -181,30 +207,40 @@ def _subscription_records(rows: list[dict], contacts: list[dict], directions: di
             **figures,
             "line_items": [],
             "idempotency_key": f"csv:sub:{name}:{start_date}".lower(),
-        })
+        }
+        alike = taken.setdefault((name.lower(), start_date), [])
+        if any(a.get("doc_type") == doc_type and _same_contact(a, record) for a in alike):
+            repeated.append(_repeated(record))
+            continue
+        alike.append(record)
+        told_apart.append((doc_type, _plain(written)))
+        records.append(record)
     # Subscriptions of one name and start date are told apart by direction and contact. The first
-    # in that order keeps the plain key, so the order of the rows in the file changes no key.
+    # in that order keeps the plain key, unless one imported before has it, so the order of the
+    # rows in the file changes no key.
     first: dict[str, tuple[str, str]] = {}
     for record, own in zip(records, told_apart):
         key = record["idempotency_key"]
         first[key] = min(first.get(key, own), own)
     for record, own in zip(records, told_apart):
-        if own != first[record["idempotency_key"]]:
+        if own != first[record["idempotency_key"]] or (record["name"].lower(), record["start_date"]) in imported:
             record["idempotency_key"] += ":" + ":".join(own)
-    return records, refused, notes
+    return records, refused, repeated, notes
 
 
 async def _read_rows(token: str, rows: list[dict], form):
-    """The records, what is left out, the notes and the two readings of one file."""
+    """The records, what is left out, what is repeated, the notes and the two readings of one file."""
     directions = _answers(rows, form, "doc_type", _DIRECTIONS, assumed="subscription_invoice")
     frequencies = _answers(rows, form, "frequency", _FREQUENCY_WORDS)
-    return (*_subscription_records(rows, await _contacts(token, rows), directions[0], frequencies[0]),
+    return (*_subscription_records(rows, await _contacts(token, rows), await _agreements(token),
+                                   directions[0], frequencies[0]),
             directions, frequencies)
 
 
 async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:
     """What the review asks and says about the subscriptions before they are imported."""
-    _, refused, notes, (directions, ask_direction), (frequencies, ask_frequency) = await _read_rows(token, rows, form)
+    (_, refused, repeated, notes, (directions, ask_direction),
+     (frequencies, ask_frequency)) = await _read_rows(token, rows, form)
     asked = [
         import_question("doc_type", w, t("subscriptions_import.direction_unknown", word=word, n=n) if word
                   else t("subscriptions_import.direction_missing", n=n),
@@ -218,7 +254,7 @@ async def _review_fields(token: str, rows: list[dict], form=None) -> FT | str:
         for w, (word, n) in ask_frequency.items()
     ]
     parts = [part for part in (Div(*asked, cls="import-decisions") if asked else "",
-                               import_notes("docs_import.left_out", refused, cls="flash--warning"),
+                               import_notes("docs_import.left_out", refused + repeated, cls="flash--warning"),
                                import_notes("subscriptions_import.to_check", notes)) if part]
     return Div(*parts) if parts else ""
 
@@ -279,7 +315,7 @@ def setup_routes(app):
             return import_upload_form("/subscriptions/import", _SUB_IMPORT_SPEC, error=t("import.csv_expired"))
         rows = list(csv.DictReader(io.StringIO(csv_data)))
 
-        records, errors, notes, *_ = await _read_rows(token, rows, form)
+        records, errors, repeated, notes, *_ = await _read_rows(token, rows, form)
         created, skipped = 0, len(rows) - len(records) - len(errors)
         uncertain = ""
 
@@ -292,6 +328,7 @@ def setup_routes(app):
                 # Only the answer to a record already imported carries its version.
                 if "version" in await api.create_doc(token, record):
                     skipped += 1
+                    repeated.append(_repeated(record))
                 else:
                     created += 1
             except APIError as e:
@@ -304,6 +341,10 @@ def setup_routes(app):
                 if uncertain := api.import_uncertain(e, len(records) - i, len(records)):
                     errors.append(uncertain)
                     break
+                if isinstance(e.data, dict) and e.data.get("message_key") == "documents.err_already_submitted":
+                    skipped += 1
+                    repeated.append(_repeated(record))
+                    continue
                 errors.append(f"{record['name']}: {api.error_message(e)}")
 
         read = discard_import_csv(form, {"errors": errors})
@@ -318,5 +359,6 @@ def setup_routes(app):
             back_href="/subscriptions",
             import_more_href="/subscriptions/import",
             has_mapping=True,
-            extra=import_notes("subscriptions_import.to_check", notes) if created else "",
+            extra=(import_notes("subscriptions_import.not_imported", repeated, cls="flash--warning"),
+                   import_notes("subscriptions_import.to_check", notes) if created else ""),
         )

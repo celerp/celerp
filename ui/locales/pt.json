@@ -3351,6 +3351,8 @@
   "subscriptions_import.hdr_import": "Importar assinaturas",
   "subscriptions_import.upsert_label": "nome + data de início",
   "subscriptions_import.to_check": "Assinaturas a verificar ({n})",
+  "subscriptions_import.not_imported": "Não importadas ({n})",
+  "subscriptions_import.repeated": "{name}, {start_date}: já existe uma assinatura com este nome e esta data de início no Celerp ou neste arquivo, por isso esta linha fica de fora. Para importá-la também, dê a ela outro nome no arquivo.",
   "subscriptions_import.contact_unmatched": "{name}: o Celerp não conseguiu associar {contact} a um único contato, por isso é importada sem contato vinculado. Abra a assinatura para escolher um.",
   "subscriptions_import.left_out_direction": "{name}: nenhuma direção foi escolhida, vendas ou compras",
   "subscriptions_import.left_out_frequency": "{name}: nenhuma frequência de cobrança foi escolhida",

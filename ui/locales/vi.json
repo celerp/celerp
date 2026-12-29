@@ -3351,6 +3351,8 @@
   "subscriptions_import.hdr_import": "Nhập đăng ký",
   "subscriptions_import.upsert_label": "tên + ngày bắt đầu",
   "subscriptions_import.to_check": "Gói đăng ký cần kiểm tra ({n})",
+  "subscriptions_import.not_imported": "Không được nhập ({n})",
+  "subscriptions_import.repeated": "{name}, {start_date}: gói đăng ký có tên và ngày bắt đầu này đã có trong Celerp hoặc trong tệp này, nên dòng này được bỏ qua. Để nhập cả dòng này, hãy đặt cho nó một tên khác trong tệp.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp không khớp được {contact} với đúng một liên hệ, nên được nhập mà không liên kết liên hệ. Mở gói đăng ký để chọn liên hệ.",
   "subscriptions_import.left_out_direction": "{name}: chưa chọn chiều giao dịch, bán hàng hay mua hàng",
   "subscriptions_import.left_out_frequency": "{name}: chưa chọn tần suất lập hóa đơn",

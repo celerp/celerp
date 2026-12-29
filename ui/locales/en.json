@@ -3691,6 +3691,8 @@
   "subscriptions_import.hdr_import": "Import Subscriptions",
   "subscriptions_import.upsert_label": "name + start date",
   "subscriptions_import.to_check": "Subscriptions to check ({n})",
+  "subscriptions_import.not_imported": "Not imported ({n})",
+  "subscriptions_import.repeated": "{name}, {start_date}: a subscription with this name and start date is already in Celerp or in this file, so this row is left out. To import it too, give it another name in the file.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp could not match {contact} to exactly one contact, so it is imported without a linked contact. Open the subscription to choose one.",
   "subscriptions_import.left_out_direction": "{name}: no direction was chosen, sales or purchasing",
   "subscriptions_import.left_out_frequency": "{name}: no billing frequency was chosen",

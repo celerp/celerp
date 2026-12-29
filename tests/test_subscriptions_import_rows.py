@@ -35,7 +35,13 @@ def books(client, auth, monkeypatch, tmp_path):
     async def create(token, payload):
         r = await client.post("/docs", headers=auth["headers"], json=payload)
         if r.status_code != 200:
-            raise api.APIError(r.status_code, r.json()["detail"])
+            detail = r.json()["detail"]
+            raise api.APIError(r.status_code, detail.get("message") if isinstance(detail, dict) else detail, detail)
+        return r.json()
+
+    async def agreements(token, params=None):
+        r = await client.get("/subscriptions", headers=auth["headers"], params=params or {})
+        assert r.status_code == 200, r.text
         return r.json()
 
     async def contacts(token, params=None):
@@ -53,7 +59,8 @@ def books(client, auth, monkeypatch, tmp_path):
 
         async def step(self, step, text, **form):
             ref = import_stage.write_stage(_COMPANY_A, text)
-            with _patched_api(_COMPANY_A, create_doc=create, list_contacts=self.list_contacts):
+            with _patched_api(_COMPANY_A, create_doc=create, list_contacts=self.list_contacts,
+                              list_subscriptions=agreements):
                 r = await _post(f"/subscriptions/import/{step}", data={"csv_ref": ref, **form})
             assert r.status_code == 200, r.text
             return r.text
@@ -159,6 +166,51 @@ async def test_two_subscriptions_of_one_name_and_date_both_come_in_once(books):
     page = await books.step("confirm", HEAD + "".join(reversed(rows)))
     assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (0, 3)
     assert len(await books.subs()) == 3
+
+
+async def test_the_same_plan_for_another_customer_comes_in_from_a_second_file(books):
+    for name in ("Ann", "Bob", "Cy"):
+        await books.contact(name=name)
+    row = "Support plan,sales,monthly,2026-01-01,{}\n"
+    assert _count(await books.step("confirm", HEAD + row.format("Bob")), "msg.created") == 1
+    # Ann sorts before Bob, who is in already: she comes in and he does not come in again.
+    page = await books.step("confirm", HEAD + row.format("Ann") + row.format("Bob"))
+    assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (1, 1)
+    page = await books.step("confirm", HEAD + row.format("Cy"))
+    assert _count(page, "msg.created") == 1 and "Error details" not in page
+    page = await books.step("confirm", HEAD + "".join(row.format(n) for n in ("Cy", "Bob", "Ann")))
+    assert (_count(page, "msg.created"), _count(page, "msg.skipped")) == (0, 3)
+    assert [s["contact_name"] for s in await books.subs()] == ["Ann", "Bob", "Cy"]
+
+
+async def test_a_repeated_subscription_is_named_with_what_brings_it_in(books):
+    """Repeated in the file, or a corrected row of one already in: named on the review and the
+    result, counted as skipped, and in once under another name."""
+    await books.contact(name="Ann")
+    row = "{},sales,{},2026-01-01,Ann\n"
+    named = escape(t("subscriptions_import.repeated", name="Support plan", start_date="2026-01-01"), quote=False)
+    text = HEAD + row.format("Support plan", "monthly") + row.format("Support plan", "annually")
+    assert named in await books.step("revalidate", text)
+    page = await books.step("confirm", text)
+    assert named in page and (_count(page, "msg.created"), _count(page, "msg.skipped")) == (1, 1)
+    page = await books.step("confirm", HEAD + row.format("Support plan", "quarterly"))
+    assert named in page and "Try again" not in page and _count(page, "msg.skipped") == 1
+    page = await books.step("confirm", HEAD + row.format("Support plan yearly", "annually"))
+    assert _count(page, "msg.created") == 1
+    assert [(s["name"], s["frequency"]) for s in await books.subs()] == [
+        ("Support plan", "monthly"), ("Support plan yearly", "annually")]
+
+
+async def test_a_corrected_row_is_named_when_the_subscriptions_cannot_be_read(books, monkeypatch):
+    async def unread(token):
+        return []
+    row = "Support plan,sales,{},2026-01-01,Ann\n"
+    await books.step("confirm", HEAD + row.format("monthly"))
+    monkeypatch.setattr("ui.routes.subscriptions_import._agreements", unread)
+    page = await books.step("confirm", HEAD + row.format("annually"))
+    assert _count(page, "msg.skipped") == 1 and "Try again" not in page
+    assert t("subscriptions_import.not_imported", n=1) in page
+    assert [s["frequency"] for s in await books.subs()] == ["monthly"]
 
 
 async def test_the_headings_people_use_are_suggested():

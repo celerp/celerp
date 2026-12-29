@@ -3352,6 +3352,8 @@
   "subscriptions_import.hdr_import": "Importa abbonamenti",
   "subscriptions_import.upsert_label": "nome + data di inizio",
   "subscriptions_import.to_check": "Abbonamenti da controllare ({n})",
+  "subscriptions_import.not_imported": "Non importati ({n})",
+  "subscriptions_import.repeated": "{name}, {start_date}: un abbonamento con questo nome e questa data di inizio è già in Celerp o in questo file, quindi questa riga viene esclusa. Per importare anche questa, assegnale un altro nome nel file.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp non è riuscito ad associare {contact} a un solo contatto, quindi viene importato senza contatto collegato. Apra l'abbonamento per sceglierne uno.",
   "subscriptions_import.left_out_direction": "{name}: non è stata scelta la direzione, vendita o acquisto",
   "subscriptions_import.left_out_frequency": "{name}: non è stata scelta la frequenza di fatturazione",

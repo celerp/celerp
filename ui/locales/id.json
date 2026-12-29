@@ -3351,6 +3351,8 @@
   "subscriptions_import.hdr_import": "Impor Langganan",
   "subscriptions_import.upsert_label": "nama + tanggal mulai",
   "subscriptions_import.to_check": "Langganan yang perlu diperiksa ({n})",
+  "subscriptions_import.not_imported": "Tidak diimpor ({n})",
+  "subscriptions_import.repeated": "{name}, {start_date}: langganan dengan nama dan tanggal mulai ini sudah ada di Celerp atau di file ini, jadi baris ini dilewati. Untuk mengimpornya juga, beri nama lain di file.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp tidak dapat mencocokkan {contact} dengan tepat satu kontak, jadi diimpor tanpa kontak tertaut. Buka langganan untuk memilih kontak.",
   "subscriptions_import.left_out_direction": "{name}: arah belum dipilih, penjualan atau pembelian",
   "subscriptions_import.left_out_frequency": "{name}: frekuensi penagihan belum dipilih",
