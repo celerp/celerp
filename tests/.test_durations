@@ -43540,5 +43540,19 @@
     "tests/test_vendor_credit_from_bill.py::test_vendor_credit_of_a_bill_of_charges_credits_it_whole[inclusive document tax]": 0.5125046839239076,
     "tests/test_vendor_credit_from_bill.py::test_vendor_credit_of_a_bill_of_charges_credits_it_whole[inclusive rate]": 0.5568553099874407,
     "tests/test_vendor_credit_from_bill.py::test_vendor_credit_of_a_bill_of_charges_credits_it_whole[rounding]": 0.5739236508961767,
-    "tests/test_vendor_credit_from_bill.py::test_vendor_credit_of_a_bill_of_charges_credits_it_whole[untaxed allowance]": 0.570438583032228
+    "tests/test_vendor_credit_from_bill.py::test_vendor_credit_of_a_bill_of_charges_credits_it_whole[untaxed allowance]": 0.570438583032228,
+    "tests/test_posting_roles_older_stock.py::test_a_start_reports_the_older_stock_it_placed": 1.1546612298116088,
+    "tests/test_projections/test_cogs_backfill.py::test_backfill_logs_the_progress_the_desktop_app_waits_on": 0.0943733211606741,
+    "tests/test_start_reads_any_number_of_records.py::test_a_start_reads_any_number_of_records[accounts recorded]": 0.05012414720840752,
+    "tests/test_start_reads_any_number_of_records.py::test_a_start_reads_any_number_of_records[cost moves]": 0.06165241776034236,
+    "tests/test_start_reads_any_number_of_records.py::test_a_start_reads_any_number_of_records[credited quantities]": 0.06417742278426886,
+    "tests/test_start_reads_any_number_of_records.py::test_a_start_reads_any_number_of_records[entry metadata]": 0.04917873605154455,
+    "tests/test_start_reads_any_number_of_records.py::test_a_start_reads_any_number_of_records[lots already placed]": 0.07145560602657497,
+    "tests/test_start_reads_any_number_of_records.py::test_a_start_reads_any_number_of_records[migrated delivery lots]": 0.060878727585077286,
+    "tests/test_start_reads_any_number_of_records.py::test_a_start_reads_any_number_of_records[recognized costs]": 0.08482170314528048,
+    "tests/test_start_reads_any_number_of_records.py::test_a_start_reads_any_number_of_records[records by id]": 0.05723807495087385,
+    "tests/test_start_reads_any_number_of_records.py::test_a_start_reads_any_number_of_records[shipments]": 0.09298315085470676,
+    "tests/test_start_reads_any_number_of_records.py::test_a_start_reads_any_number_of_records[uncertain stock lines]": 0.6162912077270448,
+    "tests/test_rebuild_keeps_booked_values.py::test_a_rebuild_of_any_size_reads_and_asks_in_batches": 2.0575807271525264,
+    "tests/test_rebuild_keeps_booked_values.py::test_an_interrupted_first_start_of_a_large_company_finishes_on_the_next": 16.304721298860386
 }
