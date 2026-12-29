@@ -141,6 +141,9 @@ _NAMED_ELSEWHERE: dict[str, dict[str, str]] = {
     "backup.cloud-backup#1": {"access": _SETTINGS_MENU},
     "backup.cloud-backup#3": {"recovery": "the installation owner's recovery page, where the step sends the reader to restore"},
     "connectors.connect-store#1": {"access": _SETTINGS_MENU},
+    "connectors.connect-store#4": {
+        "sync_now": "the QuickBooks or Xero page, where the picture shows a store's preview",
+        "invoices": "the directions on the QuickBooks or Xero page"},
     "connectors.accountant-access#2": {"grants": "the list under the pictured form, below the first screen"},
     "accounting.funds#9": {"reports": _SIDE_MENU},
     "accounting.reconcile#1": {"rec": _SIDE_MENU},

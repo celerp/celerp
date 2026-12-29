@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
 
+from celerp.connectors import all_connectors
 from celerp.help import checks
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -89,3 +91,14 @@ def test_the_migration_guide_follows_the_wizard_in_the_order_it_runs(pages):
     earlier = [(n, m) for n, a in enumerate(actions, 1) for m, b in enumerate(actions[n:], n + 1)
                if len(b) < len(a) and a[:len(b)] == b]
     assert earlier == [], f"(step, later step shown before it in the wizard): {earlier}"
+
+
+def test_the_connect_store_guide_promises_a_preview_only_where_the_first_sync_is_reviewed(pages):
+    """The guide names every connector whose first sync is previewed, and says nothing of a
+    preview for one that starts with its first Sync now."""
+    page = next(p for p in pages if p.data["id"] == "connectors.connect-store")
+    step = next(s["text"] for s in page.data["steps"] if s["capture"]["route"].endswith("/first-sync"))
+    preview = " ".join(s for s in re.split(r"(?<=[.!?])\s+", step) if "preview" in s.lower())
+    reviewed = {c.display_name for c in all_connectors() if c.reviewed_first_sync}
+    named = {c.display_name for c in all_connectors() if c.display_name in preview}
+    assert named == reviewed
