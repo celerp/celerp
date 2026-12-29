@@ -20,6 +20,7 @@ const SETTERS = "\n;module.exports.setMainWindow = (win) => { mainWindow = win; 
   ";module.exports.postgresLauncher = () => postgresLauncher();\n" +
   ";module.exports.setupAutoUpdater = () => setupAutoUpdater();\n" +
   ";module.exports.failAndQuit = (title, err) => failAndQuit(title, err);\n" +
+  ";module.exports.startPostgres = (Embedded, port) => { EmbeddedPostgres = Embedded; return startPostgres(port); };\n" +
   ";module.exports.windowsPrivateRoot = () => windowsPrivateRoot();\n" +
   ";module.exports.serverCommand = (asgiApp, port) => serverCommand(asgiApp, port);\n" +
   ";module.exports.publishApiPort = () => publishApiPort();\n" +
@@ -82,7 +83,7 @@ function loadAppMain({ app = {}, dialog = {}, shell = {}, extraFakes = {}, resou
   return { handlers, listeners, updater, setMainWindow: mod.exports.setMainWindow,
            setServices: mod.exports.setServices, postgresLauncher: mod.exports.postgresLauncher,
            windowsPrivateRoot: mod.exports.windowsPrivateRoot, setupAutoUpdater: mod.exports.setupAutoUpdater,
-           failAndQuit: mod.exports.failAndQuit,
+           failAndQuit: mod.exports.failAndQuit, startPostgres: mod.exports.startPostgres,
            serverCommand: mod.exports.serverCommand, startServer: mod.exports.startServer,
            getFreePort: mod.exports.getFreePort,
            publishApiPort: mod.exports.publishApiPort, withdrawApiPort: mod.exports.withdrawApiPort,

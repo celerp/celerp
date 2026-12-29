@@ -1,5 +1,5 @@
 diff --git a/dist/index.js b/dist/index.js
-index ccfe17a..573b2f6 100644
+index ccfe17a..49a5f5e 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -34,6 +34,10 @@ const defaults = {
@@ -13,7 +13,18 @@ index ccfe17a..573b2f6 100644
      createPostgresUser: false,
      onLog: console.log,
      onError: console.error,
-@@ -160,7 +164,7 @@ class EmbeddedPostgres {
+@@ -140,7 +144,9 @@ class EmbeddedPostgres {
+                     const message = chunk.toString('utf-8');
+                     this.options.onLog(message);
+                 });
+-                process.on('exit', (code) => {
++                // initdb writes its errors to stderr; without them a failure has no reason.
++                process.stderr.on('data', (chunk) => this.options.onLog(chunk.toString('utf-8')));
++                process.on('close', (code) => {
+                     if (code === 0) {
+                         resolve();
+                     }
+@@ -160,7 +166,7 @@ class EmbeddedPostgres {
       */
      start() {
          return __awaiter(this, void 0, void 0, function* () {
@@ -22,7 +33,7 @@ index ccfe17a..573b2f6 100644
              // Optionally retrieve the uid and gid
              const permissionIds = yield this.getUidAndGid()
                  .catch(() => {
-@@ -171,13 +175,16 @@ class EmbeddedPostgres {
+@@ -171,13 +177,16 @@ class EmbeddedPostgres {
              yield new Promise((resolve, reject) => {
                  var _a;
                  // Spawn a postgres server

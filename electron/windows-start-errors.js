@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Noah Severs
 // SPDX-License-Identifier: BUSL-1.1
 //
-// Turns the ways the bundled database fails to start on Windows into a message the
-// user can act on. Anything not recognised here keeps its original error.
+// Turns the known ways Celerp or its bundled database fails to start into a message
+// the user can act on: a full disk on every system, and the ways Windows stops the
+// database. Anything not recognised here keeps its original error.
 "use strict";
 
 const fs = require("fs");
@@ -25,8 +26,22 @@ const ADMIN_WITHOUT_UAC =
 // celerp/win_restricted_launch.py (keep the two sides in step).
 const ADMIN_REFUSAL = /administrative permissions|could not re-execute with restricted token|win_restricted_launch:/;
 
-/** The user-facing message for a database start failure, or null when it is not one we recognise. */
-function windowsStartFailure({ exitCode, output = "" }) {
+// A full disk as Postgres, Python and Node report it, and as Windows itself does (its
+// error 112, whose text is in the language of the PC).
+const DISK_FULL = /no space left on device|\bENOSPC\b|not enough space on the disk|\b(?:WinError|error code) 112\b/i;
+// Postgres gives the same reason when the system is out of semaphores or shared memory.
+const NOT_THE_DISK = /semaphore|shared memory/i;
+
+/**
+ * The user-facing message for a start failure, or null when it is not one we
+ * recognise. `output` is what the failed step printed or its error, `folder` the one
+ * it was writing to.
+ */
+function startFailure({ exitCode, output = "", folder }) {
+  if (output.split("\n").some((line) => DISK_FULL.test(line) && !NOT_THE_DISK.test(line))) {
+    return `The disk is full, so Celerp cannot run. Free some space on the drive that holds ${folder}, ` +
+      "then start Celerp again and it will carry on from there. None of your data was removed.";
+  }
   if (DLL_NOT_FOUND_CODES.has(exitCode)) return MISSING_COMPONENT;
   if (ADMIN_REFUSAL.test(output)) return ADMIN_WITHOUT_UAC;
   return null;
@@ -48,27 +63,4 @@ function clusterStartFailure(dataDir, reason) {
     (reason ? ` Details: ${reason}` : "");
 }
 
-// Enough of an attempt's log to hold initdb's error, however long the log has grown.
-const LOG_SINCE_MAX_BYTES = 64 * 1024;
-
-/**
- * What was written to the log at `logPath` after byte `offset`, at most its last
- * LOG_SINCE_MAX_BYTES; empty when it cannot be read. Earlier attempts are never read.
- */
-function logSince(logPath, offset) {
-  let fd;
-  try {
-    fd = fs.openSync(logPath, "r");
-    const size = fs.fstatSync(fd).size;
-    const start = Math.max(offset, size - LOG_SINCE_MAX_BYTES);
-    const buffer = Buffer.alloc(Math.max(size - start, 0));
-    const read = fs.readSync(fd, buffer, 0, buffer.length, start);
-    return buffer.subarray(0, read).toString("utf8");
-  } catch {
-    return "";
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
-  }
-}
-
-module.exports = { windowsStartFailure, clusterStartFailure, logSince, LOG_SINCE_MAX_BYTES };
+module.exports = { startFailure, clusterStartFailure };

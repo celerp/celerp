@@ -37,14 +37,20 @@ function folderIdentity(dir) {
   return `${st.dev}:${st.ino}:${st.birthtimeNs}`;
 }
 
-/** Write `body` to `file` and flush it to disk before returning. */
+/**
+ * Write `body` to `file` and flush it to disk before returning. A file that could not
+ * be written (a full disk) is removed: a lock left empty would hold up the next start.
+ */
 function writeDurably(file, body, flag = "w") {
   const fd = fs.openSync(file, flag);
+  let written = false;
   try {
     fs.writeSync(fd, body);
     fs.fsyncSync(fd);
+    written = true;
   } finally {
     fs.closeSync(fd);
+    if (!written) fs.rmSync(file, { force: true });
   }
 }
 

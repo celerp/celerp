@@ -260,7 +260,7 @@ const { writeConfig: writeLockedConfig, readRaw: readRawConfig } = require("./co
 const { serveUpdateState } = require("./update-state");
 const { translator } = require("./locale");
 const { startupDeelevation, relaunchThroughExplorer } = require("./deelevation");
-const { windowsStartFailure, clusterStartFailure, logSince } = require("./windows-start-errors");
+const { startFailure, clusterStartFailure } = require("./windows-start-errors");
 const { initialiseClusterOnce, postgresPaths } = require("./windows-initdb");
 
 // ── Utilities ────────────────────────────────────────────────────────────────
@@ -408,8 +408,9 @@ function pgDataDir() {
 }
 
 // Windows-only first-boot initdb that mirrors embedded-postgres's initialise()
-// (same args/auth so the cluster is identical and .start() can connect), but with
-// stdio disabled so initdb's stderr cannot fill an unread pipe and deadlock.
+// (same args/auth so the cluster is identical and .start() can connect), but reads all
+// of initdb's output, so it cannot fill an unread pipe and deadlock. The output is kept
+// in memory to explain a failure: on a full disk the log cannot hold it.
 // initialiseClusterOnce runs it into a setup folder that is moved into place only
 // on success, so a setup cut short is run again on the next start.
 async function initialisePostgresWindows(password) {
@@ -422,9 +423,7 @@ async function initialisePostgresWindows(password) {
     // Next to the target, so its path is one initdb can read too.
     const pwfile = path.join(path.dirname(target), `pg-pwfile-${process.pid}`);
     fs.writeFileSync(pwfile, `${password}\n`);
-    // Only this run's part of the log is read back to explain a failure.
-    const offset = fs.existsSync(logPath) ? fs.statSync(logPath).size : 0;
-    const out = fs.openSync(logPath, "a");
+    const output = outputTail();
     try {
       await new Promise((resolve, reject) => {
         const proc = _spawn(initdbBin, [
@@ -438,17 +437,19 @@ async function initialisePostgresWindows(password) {
           "--encoding=UTF8",
           "--no-locale",
           "-L", path.join(nativeDir, "share"),
-        ], { stdio: ["ignore", out, out], env: { ...process.env } });
+        ], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env } });
+        const keep = (d) => { output.add(d.toString()); trace(d.toString().trimEnd()); };
+        proc.stdout.on("data", keep);
+        proc.stderr.on("data", keep);
         proc.on("error", (e) => { trace("initdb spawn error: " + e.message); reject(e); });
-        proc.on("exit", (code) => {
+        proc.on("close", (code) => {
           trace("initdb exit code=" + code);
           if (code === 0) { resolve(); return; }
-          const known = windowsStartFailure({ exitCode: code, output: logSince(logPath, offset) });
+          const known = startFailure({ exitCode: code, output: output.text(), folder: dataDir });
           reject(new Error(known ?? `initdb exited with code ${code}`));
         });
       });
     } finally {
-      try { fs.closeSync(out); } catch { /* ignore */ }
       try { fs.rmSync(pwfile, { force: true }); } catch { /* ignore */ }
     }
   };
@@ -516,17 +517,25 @@ async function startPostgres(dbPort) {
     // First boot: create the cluster. On Windows we initialise it ourselves (see
     // initialisePostgresWindows) because embedded-postgres is ESM and imports the
     // builtin child_process.spawn — our spawn wrapper can't reach it — and its
-    // initialise() leaves initdb's stderr unread, which deadlocks initdb on
-    // Windows (tiny pipe buffer). Both paths run only when PG_VERSION is absent.
-    await (process.platform === "win32"
-      ? initialisePostgresWindows(dbPassword)
-      : pgInstance.initialise());
+    // initialise() cannot set the cluster up in a folder that is moved into place.
+    // Both paths run only when PG_VERSION is absent.
+    try {
+      await (process.platform === "win32"
+        ? initialisePostgresWindows(dbPassword)
+        : pgInstance.initialise());
+    } catch (e) {
+      // The one file initialise() writes itself, the password for initdb, goes to the
+      // temporary folder; initdb's own errors come without a code.
+      const folder = process.platform !== "win32" && e?.code ? os.tmpdir() : dataDir;
+      const known = startFailure({ output: `${pgOutput.text()}\n${e?.message ?? e}`, folder });
+      throw known ? new Error(known) : e;
+    }
   }
   try {
     await pgInstance.start();
   } catch (e) {
     // start() rejects without a reason when postgres exits before it is ready.
-    const known = windowsStartFailure({ exitCode: pgInstance.process?.exitCode, output: pgOutput.text() });
+    const known = startFailure({ exitCode: pgInstance.process?.exitCode, output: pgOutput.text(), folder: dataDir });
     if (known) throw new Error(known);
     // Anything else on Windows: say where the database is and that it was left
     // alone, never remove it (the message tells an unfinished one from a used one).
@@ -1501,13 +1510,22 @@ function showError(title, message) {
   return closed;
 }
 
+/** What a failed start says to the user: the known reason when there is one, else the error itself. */
+function startErrorText(err) {
+  const error = errorText(err?.message ?? String(err));
+  const fromDatabase = /DiskFull/.test(error);
+  // A database on another server reports the disk of that server, not one here.
+  if (fromDatabase && !pgInstance) return error;
+  return startFailure({ output: error, folder: fromDatabase ? pgDataDir() : DATA_DIR }) ?? error;
+}
+
 /**
  * Shows an error, then quits once the user has closed it. When a newer version is out, the
  * error comes with Update Celerp: the fault may already be repaired, and a Celerp that cannot
  * start has no other place to say so.
  */
 async function failAndQuit(title, err) {
-  const error = errorText(err?.message ?? String(err));
+  const error = startErrorText(err);
   try {
     if (!lifecycle.stopping && await newerVersionOut()) {
       await lifecycle.shutdown();
