@@ -40,7 +40,39 @@ TABLE = [
     ("moved", "own", OWN), ("moved", "store", OWN), ("moved_by_hand", "store", OWN),
     ("another_store", "own", FIRST), ("another_store", "store", FIRST),
     ("read_again", "own", OWN), ("read_again", "store", STORE),
+    ("moved_and_back", "own", OWN), ("moved_and_back", "store", STORE),
 ]
+
+# What happens to the item's quantity at STATED, with its link kept or cut and made again.
+STATED = -3
+LATER_ORDERS = {**ORDERS, "shipped_after": (-5, -1)}
+# A person finds 8 on the shelf: goods shipped by then are out of the 8, all others are still in it.
+COUNTED = {"open_before": 6, "open_after": 6, "shipped_in_the_gap": 8, "shipped_before": 8, "shipped_after": 6}
+# Anything else moves the quantity and says nothing of the shelf: the orders draw as before it.
+NOT_COUNTED = {"own": {**OWN, "shipped_after": 8}, "store": {**STORE, "shipped_after": 8}}
+ADJUSTED = "item.quantity.adjusted"
+AUDIT = {"reason": "audit", "source_list_id": "list:a", "prior_qty": 10.0}
+# Each writer's events (type, data, source, metadata), whether they state the shelf, and the quantity moved.
+CHANGES = {
+    "count_by_hand": ([(ADJUSTED, {"new_qty": 8.0, "reason": "recount"}, "api", {})], True, 0),
+    "count_in_the_quantity_field": (
+        [("item.updated", {"fields_changed": {"quantity": {"old": 10.0, "new": 8.0}}}, "api", {})], True, 0),
+    "audit": ([(ADJUSTED, {"new_qty": 8.0, **AUDIT}, "audit", {"audit_id": "list:a"})], True, 0),
+    "audit_undone": ([(ADJUSTED, {"new_qty": 8.0, **AUDIT}, "audit", {"audit_id": "list:a"}),
+                      (ADJUSTED, {"new_qty": 10.0, "reason": "audit_undo", "source_list_id": "list:a"}, "audit",
+                       {"audit_id": "list:a"})], False, 0),
+    "count_then_another_audit_undone": (
+        [(ADJUSTED, {"new_qty": 8.0}, "api", {}),
+         (ADJUSTED, {"new_qty": 5.0, **AUDIT, "prior_qty": 8.0}, "audit", {"audit_id": "list:a"}),
+         (ADJUSTED, {"new_qty": 8.0, "reason": "audit_undo", "source_list_id": "list:a"}, "audit",
+          {"audit_id": "list:a"})], True, 0),
+    "split": ([(ADJUSTED, {"new_qty": 7.0}, "api", {"reason": "split_parent"})], False, -3),
+    "production_use": ([("item.consumed", {"quantity_consumed": 3.0}, "api", {"manufacturing_order_id": "mfg:1"})], False, -3),
+    "back_from_production": ([(ADJUSTED, {"new_qty": 13.0, "reason": "production_return", "quantity_returned": 3.0}, "api",
+                               {"manufacturing_order_id": "mfg:1"})], False, 3),
+    "supplier_return": ([(ADJUSTED, {"new_qty": 7.0, "reason": "damaged"}, "api", {"reason": "supplier_return"})], False, -3),
+    "receipt": ([(ADJUSTED, {"new_qty": 13.0}, "api", {"source_doc": "doc:po"})], False, 3),
+}
 
 
 def _hours(hours: float) -> str:
@@ -101,6 +133,21 @@ class Shop:
         from celerp_inventory.services import set_external_link_state
 
         await set_external_link_state(self.session, self.cid, self.item, self.platform, remote_deleted=True)
+        await self.session.commit()
+
+    async def change(self, events: list[tuple], hours: float) -> None:
+        """The quantity events of one of the app's writers, ``hours`` from now."""
+        import sqlalchemy as sa
+
+        from celerp.events.engine import emit_event
+        from celerp.models.ledger import LedgerEntry
+
+        for n, (event_type, data, source, metadata) in enumerate(events):
+            entry = await emit_event(
+                self.session, company_id=self.cid, entity_id=self.item, entity_type="item", event_type=event_type,
+                data=data, actor_id=None, location_id=None, source=source, idempotency_key=f"change:{n}", metadata_=metadata)
+            await self.session.execute(sa.update(LedgerEntry).where(LedgerEntry.id == entry.id).values(
+                ts=datetime.fromisoformat(_hours(hours + n / 100))))
         await self.session.commit()
 
     async def recorded(self) -> dict:
@@ -167,6 +214,10 @@ async def _come_to(shop, way: str, count: str) -> str:
         await shop.disconnect()
     if way.startswith("moved"):
         await shop.deleted_there()
+    if way == "moved_and_back":
+        await shop.deleted_there()
+        await shop.link("801")
+        await shop.deleted_there()
     product = "801" if way in ("moved", "moved_by_hand", "another_store") else "701"
     if way.endswith("by_hand"):
         await shop.link_by_hand(product)
@@ -204,6 +255,33 @@ async def test_an_order_draws_the_item_once_unless_its_count_left_the_goods_out(
         await shop.order(taken, shipped, product)
         if (got := await _sellable(db, shop.cid, shop.item)) != left[name]:
             wrong[name] = (got, left[name])
+    assert not wrong
+
+
+@pytest.mark.parametrize("platform", ["shopify", "woocommerce"])
+@pytest.mark.parametrize("count", ["own", "store"])
+@pytest.mark.parametrize("reconnected", [True, False], ids=["reconnected", "connected_throughout"])
+@pytest.mark.parametrize("change", CHANGES)
+async def test_a_count_made_after_the_link_is_the_one_the_item_goes_on_from(
+        db, clock, platform, count, reconnected, change):  # noqa: F811
+    events, states_the_shelf, moved = CHANGES[change]
+    wrong = {}
+    for name, (taken, shipped) in LATER_ORDERS.items():
+        shop = Shop(db, await seed_company(db, f"Count {name}"), platform, clock)
+        if count == "own":
+            await _item_of_celerps_own(shop)
+        clock.hours = START
+        await shop.link(read=START)
+        if reconnected:
+            await shop.disconnect()
+        await shop.change(events, STATED)
+        clock.hours = 0
+        if reconnected:
+            await shop.link(quantity=4)
+        await shop.order(taken, shipped, "701")
+        right = COUNTED[name] if states_the_shelf else NOT_COUNTED[count][name] + moved
+        if (got := await _sellable(db, shop.cid, shop.item)) != right:
+            wrong[name] = (got, right)
     assert not wrong
 
 

@@ -1419,6 +1419,10 @@ async def external_stock_read_at(session: AsyncSession, row: Projection, platfor
     return stated[0][1] if stated else None
 
 
+# What a link records of the moment its item's count started from, one of the two (_count_moment).
+_COUNT_MOMENT_KEYS = ("own_count_at", "stock_read_at")
+
+
 async def _count_moment(
     session: AsyncSession, row: Projection, platform: str, product_id: str, variation_id: str | None
 ) -> dict:
@@ -1444,6 +1448,48 @@ async def _count_moment(
     if not read and (known := known or await external_stock_read_at(session, row, platform)):
         read = known.isoformat()
     return {"own_count_at" if moved else "stock_read_at": read} if read else {}
+
+
+async def _last_person_count(session: AsyncSession, row: Projection) -> datetime | None:
+    """When a person last stated what lies on the shelf of ``row``: a quantity they set on the item,
+    or a stock audit not undone since. Every other writer of a quantity (a split, a production run,
+    a receipt, a return, a store, a migration) names itself in its source or metadata and only moves
+    the figure; so does a new sell unit, which restates it."""
+    events = await session.execute(
+        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.source, LedgerEntry.metadata_, LedgerEntry.ts)
+        .where(LedgerEntry.company_id == row.company_id, LedgerEntry.entity_id == row.entity_id,
+               LedgerEntry.event_type.in_(("item.quantity.adjusted", "item.updated")),
+               LedgerEntry.source.in_(("api", "audit")))
+        .order_by(LedgerEntry.id))
+    counts: list[tuple[str | None, datetime]] = []
+    for event_type, data, source, metadata, ts in events:
+        if source == "audit":
+            audit = data.get("source_list_id")
+            if data.get("reason") == "audit_undo":
+                counts = [count for count in counts if count[0] != audit]
+            else:
+                counts.append((audit, ts))
+        elif not metadata:
+            changed = data.get("fields_changed") or {}
+            if event_type == "item.quantity.adjusted" or ("quantity" in changed and "sell_by" not in changed):
+                counts.append((None, ts))
+    return counts[-1][1] if counts else None
+
+
+async def count_started_at(session: AsyncSession, row: Projection, platform: str) -> tuple[datetime | None, bool]:
+    """When the count ``row``'s stock goes on from was taken, and whether it is Celerp's own: the
+    moment its ``platform`` link records (_count_moment), or a person's later count. Read at each
+    draw, since a count can be made, and an audit undone, long after the link."""
+    from celerp.connectors.product_links import external_link_for_state
+
+    link = external_link_for_state(row.state or {}, platform)
+    moment = await _count_moment(session, row, platform, *external_identity_key(platform, link))
+    own = "own_count_at" in moment
+    started = datetime.fromisoformat(next(iter(moment.values()))) if moment else None
+    counted = await _last_person_count(session, row)
+    if counted and (started is None or counted > started):
+        return counted, True
+    return started, own
 
 
 def _connector_event_idem(prefix: str, payload: dict) -> str:
@@ -1724,6 +1770,9 @@ async def upsert_external_product(
                     remote[variant_key(platform)] = variation_id
                 await record.attribute(session, linked={
                     "entity_id": entity_id, "remote": remote, "restore": restore or None, "applied": applied or None})
+        if not selected_by_identity and any(counted.values()):
+            # One moment per link: the one the link being replaced held goes.
+            previous_link = {k: v for k, v in previous_link.items() if k not in _COUNT_MOMENT_KEYS}
         links[platform] = {
             **previous_link,
             **incoming_link,
@@ -1859,7 +1908,7 @@ async def set_external_link(
         normalized[variant] = str(normalized[variant])
     identity = external_identity_key(platform, normalized)
     if current and external_identity_key(platform, current) == identity:
-        moment = {key: current[key] for key in ("own_count_at", "stock_read_at") if current.get(key)}
+        moment = {key: current[key] for key in _COUNT_MOMENT_KEYS if current.get(key)}
     else:
         moment = await _count_moment(session, row, platform, *identity)
     normalized = {**moment, **normalized}
@@ -2561,17 +2610,6 @@ def _outbound_totals(
     return family_keys, sellable_by_family, roots_by_sku
 
 
-async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float | None]:
-    """Each item's sellable quantity as the stock push sends it: its catalog family's total,
-    None when Celerp was never given one, which is not sent. A deleted item is not among them."""
-    rows = list((await session.execute(select(Projection).where(
-        Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item",
-    ))).scalars().all())
-    family_keys, sellable_by_family, _ = _outbound_totals(rows)
-    return {r.entity_id: sellable_by_family.get(family_keys.get(r.entity_id))
-            for r in rows if not is_deleted(r.state or {})}
-
-
 def _stock_undivided(row: Projection, sellable_by_family: dict, roots_by_sku: dict[str, int]) -> bool:
     """Whether stock under the item's SKU could be its own or that of another item with the
     same SKU, so its sellable quantity is not known."""
@@ -2579,18 +2617,31 @@ def _stock_undivided(row: Projection, sellable_by_family: dict, roots_by_sku: di
     return roots_by_sku.get(sku, 0) > 1 and bool(sellable_by_family.get(("sku", sku)))
 
 
+def _sent_quantities(rows: list[Projection], wanted: Iterable[Projection]) -> dict[str, float | None]:
+    """The quantity a store is sent for each of ``wanted``: its catalog family's sellable total among
+    all the company's ``rows``, None, which is not sent, while it is not known (never given to
+    Celerp, or _stock_undivided)."""
+    family_keys, sellable_by_family, roots_by_sku = _outbound_totals(rows)
+    return {r.entity_id: None if _stock_undivided(r, sellable_by_family, roots_by_sku)
+            else sellable_by_family.get(family_keys.get(r.entity_id)) for r in wanted}
+
+
+async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float | None]:
+    """Each item's sellable quantity as the stock push sends it (_sent_quantities). A deleted item
+    is not among them."""
+    rows = list((await session.execute(select(Projection).where(
+        Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item",
+    ))).scalars().all())
+    return _sent_quantities(rows, [r for r in rows if not is_deleted(r.state or {})])
+
+
 def _outbound_rows(
     rows: list[Projection], anchors: list[Projection], platform: str
 ) -> list[dict]:
     """One row per anchor. The link names the store product, so an item is sent whatever other
-    item repeats its SKU; its quantity is None, which is not sent, while it is not known
-    (_stock_undivided)."""
-    family_keys, sellable_by_family, roots_by_sku = _outbound_totals(rows)
-    return [
-        _outbound_row(r, platform, None if _stock_undivided(r, sellable_by_family, roots_by_sku)
-                      else sellable_by_family.get(family_keys.get(r.entity_id)))
-        for r in anchors
-    ]
+    item repeats its SKU, without a quantity while that is not known (_sent_quantities)."""
+    quantities = _sent_quantities(rows, anchors)
+    return [_outbound_row(r, platform, quantities[r.entity_id]) for r in anchors]
 
 
 def _outbound_anchors(
@@ -4826,6 +4877,7 @@ async def adjust_item_quantity(
     *,
     source: str,
     idempotency_key: str,
+    metadata: dict | None = None,
 ):
     """Set an item's quantity on hand, checked against its selling unit's decimals and
     against what finalized invoices hold of it, read under the lock. Units that leave take
@@ -4854,7 +4906,7 @@ async def adjust_item_quantity(
         location_id=None,
         source=source,
         idempotency_key=idempotency_key,
-        metadata_={},
+        metadata_=metadata or {},
     )
 
 

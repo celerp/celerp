@@ -109,3 +109,28 @@ async def test_stock_that_could_be_either_items_holds_only_that_item_until_mende
 async def test_two_linked_items_with_one_sku_are_both_sent(shop):
     await shop.emit("item:mug", "item.updated", fields_changed={"sku": {"old": "MUG", "new": "TEE"}})
     assert await shop.push() == ({1: 3, 2: 4}, {})
+
+
+async def test_a_new_product_is_published_without_a_count_that_could_be_either_items(connector_session):  # noqa: F811
+    """A product made in the shop from Celerp takes the count the stock push would send, so none
+    while nobody can say whose stock it is."""
+    from connector_test_support import connect
+
+    session = connector_session
+    cid = await seed_company(session)
+    await connect(session, cid, "woocommerce", first_sync="completed")
+    shop = Shop(session, cid, "woocommerce")
+    await shop.add("item:tee", "TEE", 3)
+    await shop.add("item:twin", "TEE", 1)
+    await shop.add("item:lot", "TEE", 2, barcode="4006381333931")
+    with respx.mock as mock:
+        mock.get(f"{WOO}/products").mock(return_value=httpx.Response(200, json=[]))
+        post = mock.post(f"{WOO}/products").mock(return_value=httpx.Response(201, json={
+            "id": 1, "type": "simple", "sku": "TEE", "status": "publish", "manage_stock": True}))
+        await WooCommerceConnector().ensure_product_link(_woo_ctx(str(cid)), "item:tee")
+    assert "stock_quantity" not in json.loads(post.calls.last.request.content)
+    shop.held = {1: 0}
+    held, listed = await shop.push()
+    assert held == {1: 0} and "cannot tell" in listed["item:tee"]
+    await shop.emit("item:twin", "item.status.set", new_status="deleted")
+    assert await shop.push() == ({1: 5}, {})
