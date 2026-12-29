@@ -43,7 +43,7 @@ PINNED = {
     "celerp/ai/names.py": "8d5467619214465b",
     "celerp/ai/page_count.py": "4256aefb65f5aac3",
     "celerp/ai/quota.py": "fe03d0931f67960b",
-    "celerp/ai/reverse.py": "c82aedea0c5b83dd",
+    "celerp/ai/reverse.py": "f019e17a06876a59",
     "celerp/ai/service.py": "d9d598d13b8c87a7",
     "celerp/ai/tools.py": "b7a40f31e132e830",
     "celerp/ai/usage.py": "e2c72bb1a430d0f7",
