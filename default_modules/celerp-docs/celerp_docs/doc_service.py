@@ -226,22 +226,22 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
 _SHOPIFY_RESTOCKS = frozenset({"return", "cancel", "legacy_restock"})
 
 
-async def _left_before_count(session, linked, platform: str, quantity: float, taken, shipped: list[tuple]) -> bool:
-    """Whether the ``quantity`` an order line sells was out of the count ``linked``'s stock started
-    from, and so is not drawn from it; a line only partly out of it is drawn whole. Celerp's own
-    count is what lay on the shelf when it started (count_started_at): the goods
-    ``shipped`` ([(when, how many)]) by then are out of it. The store's figure leaves out every
-    order the store had taken when it was read (``taken``, None when not stated); a product
-    whose stock the store does not manage has no such figure."""
+async def _left_before_count(session, linked, platform: str, quantity: float, taken, shipped: list[tuple]) -> float:
+    """How many of the ``quantity`` an order line sells were out of the count ``linked``'s stock
+    started from, and so are not drawn from it. Celerp's own count is what lay on the shelf when
+    it started (count_started_at): the goods ``shipped`` ([(when, how many)]) by then are out of
+    it. The store's figure leaves out every order the store had taken when it was read
+    (``taken``, None when not stated); a product whose stock the store does not manage has no
+    such figure."""
     from celerp.connectors.product_links import external_link_for_state
     from celerp_inventory.services import count_started_at
 
     started, own = await count_started_at(session, linked, platform)
     if own:
-        return sum(count for when, count in shipped if when and when <= started) >= quantity
+        return min(sum(count for when, count in shipped if when and when <= started), quantity)
     if external_link_for_state(linked.state or {}, platform).get("manage_stock") in (False, "parent"):
-        return False
-    return started is None or taken is None or taken <= started
+        return 0
+    return quantity if started is None or taken is None or taken <= started else 0
 
 
 def _shopify_shipped(order: dict, line_id: str, quantity: float) -> list[tuple]:
@@ -264,9 +264,10 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
     stock, else a free lot of its family, else the product (whose free lots a later draw takes).
     Each bound line names its product (``catalog_item_id``), its Shopify line id and how many of
     it Shopify restocked. A variant is resolved by its linked identity only, never by SKU: an
-    unlinked or unknown variant's line stays a plain charge line. So does a line the item's
-    starting count left out (_left_before_count): how many it sold is kept on it
-    (``shopify_left_before``), so a later reading never draws them."""
+    unlinked or unknown variant's line stays a plain charge line. How many of a line the item's
+    starting count left out (_left_before_count) is kept on it (``shopify_left_before``), so
+    neither this draw nor a later reading's takes them (stock_quantity); a line left out whole
+    is not bound."""
     from datetime import datetime
 
     from celerp.services.units import is_non_stock_line
@@ -304,10 +305,14 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
             continue
         prior = stored.get(li["id"]) or {}
         quantity = float(line["quantity"])
-        if not prior.get("item_id") and (
-                quantity <= (prior.get("shopify_left_before") or 0) or await _left_before_count(
-                    session, linked, "shopify", quantity, placed, _shopify_shipped(order, li["id"], quantity))):
-            line.update({"shopify_line_id": li["id"], "shopify_left_before": quantity})
+        left = min(prior.get("shopify_left_before") or 0, quantity)
+        if not prior.get("item_id") and left < quantity:
+            left = max(left, await _left_before_count(
+                session, linked, "shopify", quantity, placed, _shopify_shipped(order, li["id"], quantity)))
+        if left:
+            line["shopify_left_before"] = left
+        if not prior.get("item_id") and left >= quantity:
+            line["shopify_line_id"] = li["id"]
             continue
         if prior.get("item_id"):
             # The stock the line holds as the draw left it (a carved lot rebinds the line), which
@@ -343,7 +348,7 @@ async def _lines_drawn(session, cid, doc_id: str, lot_ids: list[str]) -> set[str
 async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
     """Take the goods of the Shopify order ``order_id``, as its invoice binds them
     (_bind_shopify_lines), out of Celerp's sellable stock: each line not restocked holds exactly
-    its quantity, a line Shopify restocked whole gives back what it holds, and a line restocked
+    what it draws (stock_quantity), a line Shopify restocked whole gives back what it holds, and a line restocked
     in part keeps its hold for a person. Idempotent: an order drawn already changes nothing.
     What a person did with the invoice stands: a void one draws nothing, goods that were shipped
     stay shipped, and a line whose goods were given back is not drawn again.
@@ -364,6 +369,7 @@ async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
     from celerp.db import SessionLocal
     from celerp.events.engine import emit_event
     from celerp.models.projections import Projection
+    from celerp.services.document_lines import stock_quantity
     from celerp.services.fulfill import returned_from
     from celerp.services.units import sum_quantities
     from celerp_docs.routes import _get_doc, _line_stock, _lots_out, _reserve_lines_impl
@@ -407,14 +413,14 @@ async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
         for i in bound:
             li = lines[i]
             restocked_qty = float(li.get("shopify_restocked") or 0)
-            quantity = float(li.get("quantity") or 0)
+            quantity, draws = float(li.get("quantity") or 0), stock_quantity(li)
             if sent := [eid for eid, line in line_of.items() if line == i]:
                 # Shipped: the stock is a person's to change, and theirs to settle when Shopify
                 # restocked or changed what was sent and the goods still out do not match it.
                 shipped = float(sum_quantities(out[eid].state.get("quantity") or 0 for eid in sent))
                 still_out = shipped - float(sum_quantities(returned[eid][0] for eid in sent if eid in returned))
-                wanted = quantity - restocked_qty
-                if (restocked_qty or quantity != shipped) and still_out != wanted:
+                wanted = max(draws - restocked_qty, 0)
+                if (restocked_qty or draws != shipped) and still_out != wanted:
                     short.append(f"{ref}: {li.get('sku')} {still_out:g} shipped, {wanted:g} on the Shopify order")
                 continue
             if not holding.get(i) and li.get("line_id") in drawn:
@@ -1708,8 +1714,9 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                         "sell_by": anchor_state.get("sell_by"),
                     })
                 else:
+                    # The store states one moment for the whole order, so a line left whole or not at all.
                     in_figure = wc_status in stock_reduced_statuses and await _left_before_count(
-                        session, linked, "woocommerce", qty, taken, [(shipped_at, qty)])
+                        session, linked, "woocommerce", qty, taken, [(shipped_at, qty)]) >= qty
                     if in_figure or wc_status not in stock_reduced_statuses:
                         # The starting count left the goods out already, or Woo has not reduced stock for this status. Keep the
                         # commercial line unbound; a later stock-reduced status

@@ -46,7 +46,7 @@ def _wanted(count: str, taken: str, state: str, reading: str) -> int:
         draws = QTY  # read open, so drawn whole: a later reading never undoes that
     else:
         left, at = SHIPPED.get(state, (0, 0))
-        draws = 0 if left == QTY and at <= 0 else QTY  # a line shipped in part is drawn whole
+        draws = QTY - left if at <= 0 else QTY  # goods that left before the count are not in it
     return 0 if state in RESTOCKED else draws
 
 

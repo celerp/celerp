@@ -3554,7 +3554,6 @@ ALLOWED_DUPLICATES = {
            'ui/security.py::owner_refusal',
            "value ('str', '/login')"): _QUEUED,
     _group('celerp/routers/companies.py::_VALID_UNIT_TYPES',
-           'default_modules/celerp-docs/celerp_docs/routes.py::_less_credited_line',
            'default_modules/celerp-inventory/celerp_inventory/routes.py::_NUMERIC_FIELDS',
            'ui/routes/settings_inventory.py::setup_routes.units_add',
            "value ('set', ('str', 'pieces'), ('str', 'quantity'), ('str', 'weight'))"): _QUEUED,

@@ -66,7 +66,7 @@ from celerp.services.record_quantities import sent_out_by
 from celerp.services import doc_asset_lines, recognition
 from celerp.services.doc_balance import amount_due, credited_amount, is_owed, outstanding_balance, settles_on_invoice
 from celerp.services.company_lock import lock_company, lock_projections
-from celerp.services.document_lines import line_item_id
+from celerp.services.document_lines import line_item_id, stock_quantity
 from celerp.services.fulfill import SHIPMENT_EVENTS
 from celerp.services.je_keys import je_idempotency_key, je_void_data, unminted_payment_key
 from celerp.services.journal_accounts import (
@@ -552,7 +552,7 @@ async def compute_doc_cogs(
         # The lots the lines name decide whether a line spans; a spanning line reads the rest.
         claimed = await claims_on({str(line_item_id(li)) for li in line_items if line_item_id(li)})
     for index, li in enumerate(line_items):
-        line_qty = float(li.get("quantity") or 0)
+        line_qty = stock_quantity(li)
         if line_qty <= 0:
             continue
         item_id = li.get("item_id") or li.get("entity_id")
@@ -6375,7 +6375,7 @@ async def other_invoices_naming(session, company_id, doc_id: str, lot_ids) -> di
         for li in state.get("line_items") or []:
             lot = str(line_item_id(li) or "")
             if lot in ids:
-                named[lot] = named.get(lot, 0.0) + float(li.get("quantity") or 0)
+                named[lot] = named.get(lot, 0.0) + stock_quantity(li)
         for lot, qty in named.items():
             out.setdefault(lot, []).append({"doc_id": other, "doc_number": number, "qty": qty})
     for docs in out.values():

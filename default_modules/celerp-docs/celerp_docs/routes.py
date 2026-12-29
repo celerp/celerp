@@ -85,7 +85,7 @@ from celerp.services.peer_lines import (
 )
 from celerp.services.document_lines import (
     DrawnLine, MemoDraw, MemoReturn, assert_line_holds_respected, assert_new_references_eligible,
-    line_additions, line_id_counts, line_item_id, linked_items, memo_out_refusal, out_on_another_memo, received_line_index, received_lot_of, take_off_lines,
+    line_additions, line_id_counts, line_item_id, stock_quantity, linked_items, memo_out_refusal, out_on_another_memo, received_line_index, received_lot_of, take_off_lines,
     converted_from_memo, memo_of_line, new_line_id, refuse_drawn_line_action, refuse_drawn_memo_line_action,
     shipped_elsewhere, strip_line_ids, drop_neutral_line_values,
 )
@@ -3203,7 +3203,7 @@ async def _shared_lots(session, company_id, entity_id: str, state: dict) -> list
     for li in state.get("line_items") or []:
         lot = str(line_item_id(li) or "")
         if lot:
-            want[lot] = want.get(lot, 0.0) + float(li.get("quantity") or 0)
+            want[lot] = want.get(lot, 0.0) + stock_quantity(li)
     others = await auto_je.other_invoices_naming(session, company_id, entity_id, want)
     if not others:
         return []
@@ -11874,7 +11874,7 @@ def _line_plan(
             if location_id is None or _same_id(p.state.get("location_id"), location_id)}
     method = resolve_pick_method(bound.state, company_settings)
     own, primary, free = line_draw_sources(line_items, index, lots, by_line, method)
-    needed = float(line_items[index].get("quantity") or 0)
+    needed = stock_quantity(line_items[index])
     skipped: list[dict] = []
     draws, short = plan_line_draws(needed, own=own, primary=primary, free=free, method=method,
                                    remaining=remaining, span=splitting_allowed(bound.state), skipped=skipped)
@@ -12211,9 +12211,11 @@ def _plan_line_carve(line: dict, parcel_state: dict, unit_map: dict) -> dict | N
 
 
 def _less_credited_line(line: dict, share: float) -> dict:
-    """An invoice line cut to the ``share`` of it a credit note left to ship: its quantity
-    and any weight or pieces it states, in proportion."""
-    return {**line, **{qty_key: float(line[qty_key]) * share for qty_key in ("quantity", "weight", "pieces")
+    """An invoice line cut to the ``share`` of it a credit note left to ship: its quantity,
+    any part of that not drawn from stock (stock_quantity) and any weight or pieces it states,
+    in proportion."""
+    return {**line, **{qty_key: float(line[qty_key]) * share
+                       for qty_key in ("quantity", "shopify_left_before", "weight", "pieces")
                        if line.get(qty_key) is not None}}
 
 
@@ -12281,7 +12283,7 @@ async def _fulfill_lines_impl(
         bound = _stock_line(line_items, idx, locked)
         line = line_items[idx]
         sku = bound.state.get("sku", "")
-        line_qty = invoiced = float(line.get("quantity") or 0)
+        line_qty = invoiced = stock_quantity(line)
         if (cut := credited.get(idx, 0.0)) > 1e-9:
             if invoiced - cut <= 1e-9:
                 raise HTTPException(status_code=422, detail=(
@@ -12316,7 +12318,7 @@ async def _fulfill_lines_impl(
             continue
         for lot, take, full in draws:
             proj = locked[lot["entity_id"]]
-            if full and proj.entity_id == line_item_id(line) and abs(take - line_qty) <= 1e-9:
+            if full and proj.entity_id == line_item_id(line) and abs(take - float(line.get("quantity") or 0)) <= 1e-9:
                 # Taking a whole lot as the whole line: the secondary measures the line
                 # states (not the sell-by one) must match the lot exactly.
                 sell_by = proj.state.get("sell_by")
@@ -13670,7 +13672,7 @@ async def _reserve_lines_impl(
             if not may_acquire:
                 needs_status.append(sku)
             continue
-        line_qty = float(line_items[idx].get("quantity") or 0)
+        line_qty = stock_quantity(line_items[idx])
         draws, short, own, skipped = _line_plan(
             line_items, idx, locked, by_line, entity_id, company_settings, remaining)
         if short > 1e-9 or _stands_in(bound, entity_id, draws):

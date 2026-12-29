@@ -9,10 +9,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import sqlalchemy as sa
 
 import celerp.connectors.upsert as u
+from celerp.models.projections import Projection
 from connector_test_support import item_state, seed_company
-from test_shopify_order_stock_draw import _import as _import_shopify, _order as _shopify_order, _sellable, db  # noqa: F401
+from test_shopify_order_stock_draw import (  # noqa: F401
+    DOC, _held, _import as _import_shopify, _order as _shopify_order, _restocked, _sellable, db)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("connector_modules_running")]
 
@@ -137,8 +140,6 @@ class Shop:
 
     async def change(self, events: list[tuple], hours: float) -> None:
         """The quantity events of one of the app's writers, ``hours`` from now."""
-        import sqlalchemy as sa
-
         from celerp.events.engine import emit_event
         from celerp.models.ledger import LedgerEntry
 
@@ -228,10 +229,7 @@ async def _come_to(shop, way: str, count: str) -> str:
 
 async def _forget_the_moment(shop) -> None:
     """The item as a release that recorded no moment left it: its ledger alone dates the link."""
-    import sqlalchemy as sa
-
     from celerp.models.ledger import LedgerEntry
-    from celerp.models.projections import Projection
 
     row = await shop.session.get(Projection, {"company_id": shop.cid, "entity_id": shop.item}, with_for_update=True)
     entry = (await shop.session.scalars(sa.select(LedgerEntry).where(
@@ -292,3 +290,129 @@ async def test_an_unchanged_second_sync_leaves_the_link_as_it_is(db, clock, plat
     before = await shop.recorded()
     await shop.link()
     assert await shop.recorded() == before
+
+
+# An order of five, sent in parts. Shipments as (hours from now, how many).
+SENT = {
+    "nothing": [], "part_before": [(-4, 2)], "part_after": [(-1, 2)],
+    "count_between_parts": [(-4, 2), (-1, 3)], "all_before": [(-5, 2), (-4, 3)], "all_after": [(-2, 2), (-1, 3)],
+}
+OF_FIVE = 5
+
+
+def _sent(taken: float, sent: list[tuple], **fields) -> dict:
+    order = _shopify_order(OF_FIVE, created_at=_hours(taken), updated_at=_hours(max([taken, *(when for when, _ in sent)])))
+    line = order["line_items"][0]["id"]
+    out = sum(count for _, count in sent)
+    return order | {
+        "fulfillment_status": "fulfilled" if out == OF_FIVE else "partially_fulfilled" if out else "unfulfilled",
+        "fulfillments": [{"id": n, "created_at": _hours(when), "line_items": [{"id": line, "quantity": count}]}
+                         for n, (when, count) in enumerate(sent)]} | fields
+
+
+async def _counted_shop(db, clock, name: str, found: float | None) -> Shop:  # noqa: F811
+    """A shop whose item the store gave 10 at START, and of which a person found ``found`` at STATED."""
+    shop = Shop(db, await seed_company(db, f"Sent {name}"), "shopify", clock)
+    clock.hours = START
+    await shop.link(read=START)
+    clock.hours = 0
+    if found is not None:
+        await shop.change([(ADJUSTED, {"new_qty": float(found)}, "api", {})], STATED)
+    return shop
+
+
+async def _invoice(shop) -> dict:
+    shop.session.expire_all()
+    return (await shop.session.get(Projection, {"company_id": shop.cid, "entity_id": DOC})).state
+
+
+@pytest.mark.parametrize("taken", [-12, -6, -2.5], ids=["before_the_store_was_read", "before_the_count", "after_the_count"])
+@pytest.mark.parametrize("by_a_person", [True, False], ids=["counted", "store_figure"])
+async def test_an_order_sent_in_parts_holds_what_was_still_in_the_count(db, clock, by_a_person, taken):  # noqa: F811
+    wrong = {}
+    for name, sent in SENT.items():
+        if any(when < taken for when, _ in sent):
+            continue
+        gone = sum(count for when, count in sent if when <= STATED)
+        found = 10 - gone if by_a_person else None
+        left = gone if by_a_person else OF_FIVE if taken < START else 0
+        shop = await _counted_shop(db, clock, name, found)
+        for _ in range(2):
+            assert await _import_shopify(shop.cid, _sent(taken, sent)) == []
+            got = (await _held(db, shop.cid), await _sellable(db, shop.cid, shop.item))
+            right = (OF_FIVE - left, (found or 10) - (OF_FIVE - left))
+            if got != right:
+                wrong[name] = (got, right)
+        invoice = await _invoice(shop)
+        assert (invoice["line_items"][0]["quantity"], invoice["total"]) == (OF_FIVE, 50)
+    assert not wrong
+
+
+async def test_the_rest_of_an_order_sent_in_parts_leaves_the_line_as_it_was_bound(db, clock):  # noqa: F811
+    shop = await _counted_shop(db, clock, "later", 8)
+    for sent in ([(-4, 2)], [(-4, 2), (-1, 3)], [(-1, 3)]):  # sent on, then the first part's delivery cancelled
+        assert await _import_shopify(shop.cid, _sent(-6, sent)) == []
+        assert (await _held(db, shop.cid), await _sellable(db, shop.cid, shop.item)) == (3, 5)
+
+
+@pytest.mark.parametrize("kind,quantity,held,flagged", [
+    ("return", 5, 0, False), ("cancel", 5, 0, False), ("cancel", 3, 3, True), ("no_restock", 5, 3, False)])
+async def test_a_restock_gives_back_what_the_line_held(db, clock, kind, quantity, held, flagged):  # noqa: F811
+    shop = await _counted_shop(db, clock, "restocked", 8)
+    await _import_shopify(shop.cid, _sent(-6, [(-4, 2)]))
+    for _ in range(2):
+        short = await _import_shopify(shop.cid, _sent(-6, [(-4, 2)], refunds=[_restocked(kind, quantity)]))
+        assert bool(short) == flagged
+        assert (await _held(db, shop.cid), await _sellable(db, shop.cid, shop.item)) == (held, 8 - held)
+
+
+async def test_the_invoice_ships_and_takes_back_what_the_line_held(db, clock):  # noqa: F811
+    from celerp_docs.doc_service import _owner_actor
+    from celerp_docs.routes import _fulfill_lines_impl, _get_doc, _reserve_lines_impl
+
+    shop = await _counted_shop(db, clock, "shipped", 8)
+    order = _sent(-6, [(-4, 2)], financial_status="pending")
+    assert await _import_shopify(shop.cid, order) == []
+    row = await _get_doc(db, shop.cid, DOC, for_update=True)
+    row.state = {**row.state, "status": "awaiting_payment"}
+    await db.commit()
+    actor = await _owner_actor(db, shop.cid, "Shopify")
+
+    async def out() -> float:
+        db.expire_all()
+        rows = await db.scalars(sa.select(Projection).where(
+            Projection.company_id == shop.cid, Projection.entity_type == "item"))
+        return sum(r.state["quantity"] for r in rows if r.state.get("status") == "sold")
+
+    # Released by hand, the line ships the same three from free stock.
+    await _reserve_lines_impl(await _get_doc(db, shop.cid, DOC, for_update=True), DOC, "available", [0], actor, db,
+                              may_acquire=False)
+    assert await _sellable(db, shop.cid, shop.item) == 8
+    await _fulfill_lines_impl(DOC, [0], str(shop.cid), actor, db)
+    assert (await out(), await _sellable(db, shop.cid, shop.item)) == (3, 5)
+    assert await _import_shopify(shop.cid, order) == [], "what was shipped is what the line held"
+    assert await _import_shopify(shop.cid, order | {"refunds": [_restocked("return", 5)]}) != [], "still out here"
+    await _reserve_lines_impl(await _get_doc(db, shop.cid, DOC, for_update=True), DOC, "reserved", [0], actor, db,
+                              may_acquire=True)
+    assert (await out(), await _held(db, shop.cid), await _sellable(db, shop.cid, shop.item)) == (0, 3, 5)
+
+
+async def test_a_line_that_grew_draws_only_what_the_count_still_held(db, clock):  # noqa: F811
+    """A line of two that had all left is not drawn; edited to five, its other three are."""
+    shop = await _counted_shop(db, clock, "grown", 8)
+    order = _sent(-6, [(-4, 2)])
+    two = {**order, "line_items": [{**order["line_items"][0], "quantity": 2}], "total_price": "20.00"}
+    assert await _import_shopify(shop.cid, two) == []
+    assert await _sellable(db, shop.cid, shop.item) == 8
+    assert await _import_shopify(shop.cid, order) == []
+    assert (await _held(db, shop.cid), await _sellable(db, shop.cid, shop.item)) == (3, 5)
+
+
+async def test_the_cost_of_a_part_drawn_line_is_that_of_the_goods_it_draws(db, clock):  # noqa: F811
+    from celerp.services.auto_je import compute_doc_cogs
+
+    shop = await _counted_shop(db, clock, "cost", 8)
+    await _import_shopify(shop.cid, _sent(-6, [(-4, 2)]))
+    cogs = await compute_doc_cogs(db, shop.cid, await _invoice(shop), span_lots=True, doc_id=DOC)
+    (line,) = cogs.allocations.values()
+    assert sum(lot["qty"] for lot in line["lots"]) == 3 and not line["provisional_qty"]
