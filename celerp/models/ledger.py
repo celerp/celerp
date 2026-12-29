@@ -50,6 +50,10 @@ class LedgerEntry(Base):
               postgresql_where=sa.text("event_type = 'doc.payment.received'")),
         Index("ix_ledger_je_source_key", "company_id", sa.text(f"{SOURCE_KEY} text_pattern_ops"),
               postgresql_where=sa.text("event_type = 'acc.journal_entry.created'")),
+        # The entries that recorded what they moved on other documents' cost of sales, in the order
+        # they are read, which is what makes the planner choose this index over the primary key.
+        Index("ix_ledger_cogs_taken", "id",
+              postgresql_where=sa.text("(metadata -> 'cogs_taken') IS NOT NULL")),
         # Idempotency is per-company: different companies legitimately reuse the
         # same key (e.g. doc numbers reset per company), so this must NOT be a
         # global unique — otherwise the second company to emit collides.

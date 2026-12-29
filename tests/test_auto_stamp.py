@@ -849,6 +849,19 @@ def test_balance_move_lookup_indexes_are_recognized_as_schema_ddl():
     ]
 
 
+@pytest.mark.parametrize("missing", [
+    "ix_projections_original_doc", "ix_projections_id_prefix", "ix_projections_cost_moves", "ix_ledger_cogs_taken"])
+def test_an_upgraded_database_without_a_cost_of_sales_index_is_stamped_below_it(missing):
+    """Any one of the cost of sales indexes missing leaves h5c8d1e4f7a2 to run again."""
+    from alembic.script import ScriptDirectory
+
+    script = ScriptDirectory.from_config(build_alembic_config())
+    with _pg_inspector_for_models(drop_indexes=(missing,), invalid_indexes=()) as inspector:
+        stamp = find_safe_stamp(list(script.walk_revisions()), _real_sigs_by_rev(), inspector,
+                                expected_metadata=load_kernel_metadata())
+    assert stamp == "v3q7c9s1o2p4"
+
+
 @pytest.mark.parametrize(("drop_indexes", "invalid_indexes", "expected"), [
     (("ix_ledger_payment_reference",), (), "c4d1e7a2f9b3"),
     ((), ("ix_ledger_je_source_key",), "c4d1e7a2f9b3"),

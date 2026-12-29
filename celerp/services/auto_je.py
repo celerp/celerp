@@ -5271,6 +5271,7 @@ async def cogs_legs(session, company_id, doc_ids) -> list[dict]:
             legs += entry_lines(await _doc_auto_jes(session, company_id, note, "return:", posted=True))
         recorded = dict((await session.execute(_select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(
             LedgerEntry.company_id == company_id,
+            LedgerEntry.metadata_[_COGS_TAKEN].isnot(None),  # what ix_ledger_cogs_taken holds
             LedgerEntry.metadata_[_COGS_TAKEN][doc_id].isnot(None)).order_by(LedgerEntry.id))).all())
         standing = await _load_rows(session, company_id, set(recorded))
         for je_id, metadata_ in recorded.items():
