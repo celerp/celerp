@@ -255,6 +255,7 @@ _ASCII_DUMPS = {
     ("celerp/modules/marketplace_stage.py", "write_stage"): _FILE,
     ("celerp/modules/meta.py", "write_meta"): _FILE,
     ("celerp/modules/outcome.py", "publish"): _FILE,
+    ("celerp/modules/outcome.py", "kept_through_replacement"): _FILE,
     ("celerp/modules/outcome.py", "report_stopped"): _FILE,
     ("celerp/modules/outcome.py", "apply_reported_stops"): _FILE,
     ("celerp/routers/events.py", "_stream"): _WIRE,
