@@ -253,7 +253,8 @@
     "query:upload_token": "Token returned when the backup file was uploaded, used to read back the staged file."
   },
   "GET /company-backups/download": {
-    "query:run_id": "Identifier of the migration run whose provenance is recorded in the backup. Omit it for a plain backup."
+    "query:run_id": "Identifier of the migration run whose provenance is recorded in the backup. Omit it for a plain backup.",
+    "query:without_files": "Set to true to make the backup without the attached files that cannot be read. When false, a backup with unreadable files is refused and those files are listed."
   },
   "GET /company-backups/kept/{kept_id}/download": {
     "path:kept_id": "Identifier of the retained company backup to download."
