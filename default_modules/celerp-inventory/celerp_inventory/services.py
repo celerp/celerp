@@ -1388,6 +1388,24 @@ async def resolve_external_product(
     return None
 
 
+async def _stated_links(
+    session: AsyncSession, row: Projection, platform: str, product_id: str, variation_id: str | None
+) -> list[tuple[dict, datetime]]:
+    """Every link of ``row`` to this ``platform`` product its ledger states, oldest first, with
+    when it was stated. A detached link stands here only."""
+    from celerp.connectors.product_links import external_link_for_state
+
+    events = await session.execute(
+        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.ts)
+        .where(LedgerEntry.company_id == row.company_id, LedgerEntry.entity_id == row.entity_id,
+               LedgerEntry.event_type.in_(("item.created", "item.updated")))
+        .order_by(LedgerEntry.id))
+    links = [(external_link_for_state(data if event_type == "item.created" else {
+        key: change.get("new") for key, change in (data.get("fields_changed") or {}).items()}, platform), ts)
+        for event_type, data, ts in events]
+    return [(link, ts) for link, ts in links if _same_external_identity(platform, link, product_id, variation_id)]
+
+
 async def external_stock_read_at(session: AsyncSession, row: Projection, platform: str) -> datetime | None:
     """When the store's stock figure that ``row``'s link to its ``platform`` product started from
     was read. A link made before that moment was recorded on it (``stock_read_at``) takes the
@@ -1397,18 +1415,35 @@ async def external_stock_read_at(session: AsyncSession, row: Projection, platfor
     link = external_link_for_state(row.state or {}, platform)
     if link.get("stock_read_at"):
         return datetime.fromisoformat(link["stock_read_at"])
-    product_id, variation_id = external_identity_key(platform, link)
-    events = await session.execute(
-        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.ts)
-        .where(LedgerEntry.company_id == row.company_id, LedgerEntry.entity_id == row.entity_id,
-               LedgerEntry.event_type.in_(("item.created", "item.updated")))
-        .order_by(LedgerEntry.id))
-    for event_type, data, ts in events:
-        stated = data if event_type == "item.created" else {
-            key: change.get("new") for key, change in (data.get("fields_changed") or {}).items()}
-        if _same_external_identity(platform, external_link_for_state(stated, platform), product_id, variation_id):
-            return ts
-    return None
+    stated = await _stated_links(session, row, platform, *external_identity_key(platform, link))
+    return stated[0][1] if stated else None
+
+
+async def _count_moment(
+    session: AsyncSession, row: Projection, platform: str, product_id: str, variation_id: str | None
+) -> dict:
+    """The moment the count of an item Celerp has started from, as its link to this product
+    records it: ``own_count_at`` for a count of Celerp's own, ``stock_read_at`` for the store's
+    figure. Linking never counts anything, so the same store product linked again, after a
+    disconnect or in a restored company, keeps the moment it had, and a link moved to another
+    product of the store hands it on as Celerp's own: the old product's figure says nothing of
+    the other's orders. Otherwise Celerp's count, as it is now, is what the link starts from."""
+    from celerp.connectors.product_links import external_link_for_state
+
+    link = external_link_for_state(row.state or {}, platform)
+    moved = bool(link) and not _same_external_identity(platform, link, product_id, variation_id)
+    known = None
+    if moved or not link:
+        if stated := await _stated_links(session, row, platform, product_id, variation_id):
+            link, known, moved = stated[-1][0], stated[0][1], False
+    if not link:
+        return {"own_count_at": datetime.now(timezone.utc).isoformat()}
+    if own := link.get("own_count_at"):
+        return {"own_count_at": own}
+    read = link.get("stock_read_at")
+    if not read and (known := known or await external_stock_read_at(session, row, platform)):
+        read = known.isoformat()
+    return {"own_count_at" if moved else "stock_read_at": read} if read else {}
 
 
 def _connector_event_idem(prefix: str, payload: dict) -> str:
@@ -1478,8 +1513,8 @@ async def upsert_external_product(
     ("unreviewed"). ``read_at`` is when the store's figures this call carries were read: the
     link of an item this call creates records it (``stock_read_at``), the moment from which the
     store's orders draw the item's stock, since the store's figure counts every order placed
-    before. The link of an existing item, which keeps its own count, records when it was made
-    (``own_count_at``): that count is what lay on the shelf then. ``shop_sync`` creates the item
+    before. The link of an existing item, which keeps its count, records the moment that count
+    started from (_count_moment). ``shop_sync`` creates the item
     with its Shopify sync on; an existing item's is never touched."""
     from celerp.connectors.product_links import external_link_for_state, link_takes_store_changes, variant_key
     from celerp.db import SessionLocal as AsyncSessionLocal
@@ -1521,15 +1556,11 @@ async def upsert_external_product(
         legacy_row = None
         legacy_cleaned = False
         # The moment of the count an item this call links starts from, and whose count it is.
-        counted = {"stock_read_at": read_at} if row is None else {
-            "own_count_at": datetime.now(timezone.utc).isoformat()}
+        counted = {"stock_read_at": read_at} if row is None else {}
+        if row is not None and not (selected_by_identity and _is_product_anchor_state(row.state or {})):
+            counted = await _count_moment(session, row, platform, product_id, variation_id)
         if row is not None and not _is_product_anchor_state(row.state or {}):
             legacy_row = row
-            if selected_by_identity:  # the link moves to the product with its moment
-                if own := external_link_for_state(row.state or {}, platform).get("own_count_at"):
-                    counted = {"own_count_at": own}
-                elif known := await external_stock_read_at(session, row, platform):
-                    counted = {"stock_read_at": known.isoformat()}
             row = await resolve_catalog_anchor_for_item(
                 session, cid, legacy_row.entity_id
             )
@@ -1800,9 +1831,8 @@ async def set_external_link(
     require_unlinked: bool = False,
     actor_id=None, source: str = "connector",
 ) -> dict:
-    """Create or replace one channel link without touching any other channel. A new link records
-    when it was made (``own_count_at``): the item keeps Celerp's own count, what lay on the shelf
-    then. A replaced link hands on the moment it records."""
+    """Create or replace one channel link without touching any other channel. The link
+    records the moment the item's count started from (_count_moment)."""
     from celerp.connectors.product_links import external_link_for_state, variant_key
     cid = uuid.UUID(str(company_id))
     await lock_external_identity_namespace(session, cid, platform)
@@ -1823,13 +1853,16 @@ async def set_external_link(
     ):
         raise ExternalLinkConflictError(t("inventory.err_store_product_changed"))
     links = dict(state.get("external_links") or {})
-    moments = {key: current[key] for key in ("own_count_at", "stock_read_at") if current.get(key)} if current else {
-        "own_count_at": datetime.now(timezone.utc).isoformat()}
-    normalized = {**moments, **link}
-    normalized["product_id"] = str(normalized["product_id"])
+    normalized = {**link, "product_id": str(link["product_id"])}
     variant = variant_key(platform)
     if normalized.get(variant) not in (None, ""):
         normalized[variant] = str(normalized[variant])
+    identity = external_identity_key(platform, normalized)
+    if current and external_identity_key(platform, current) == identity:
+        moment = {key: current[key] for key in ("own_count_at", "stock_read_at") if current.get(key)}
+    else:
+        moment = await _count_moment(session, row, platform, *identity)
+    normalized = {**moment, **normalized}
     links[platform] = normalized
     if links == (state.get("external_links") or {}):
         return normalized
