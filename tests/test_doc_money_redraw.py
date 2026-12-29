@@ -114,7 +114,8 @@ async def test_a_header_save_redraws_the_money_only_when_it_changes_it(field):
 
 
 def test_the_page_marks_every_money_figure_it_redraws():
-    """The totals panel, Outstanding and the payments are each marked, under one id, on the page."""
+    """The totals panel, Outstanding, the payments and the summary strip (its Total, Balance due
+    and Currency) are each marked, under one id, on the page."""
     from fasthtml.common import to_xml
     from ui.routes.documents import _doc_detail
 
@@ -124,4 +125,5 @@ def test_the_page_marks_every_money_figure_it_redraws():
     html = to_xml(_doc_detail(doc))
     marked = re.findall(r'<[a-z]+[^>]*data-doc-money="true"[^>]*>', html)
     ids = [re.search(r'id="([^"]+)"', tag).group(1) for tag in marked]
-    assert {"doc-total-panel", "doc-outstanding", "doc-payments"} <= set(ids) and len(ids) == len(set(ids)), ids
+    assert {"doc-total-panel", "doc-outstanding", "doc-payments", "doc-summary-strip"} <= set(ids), ids
+    assert len(ids) == len(set(ids)), ids

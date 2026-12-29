@@ -8647,7 +8647,8 @@ def _doc_summary_strip(doc: dict, currency: str, cell, outstanding, original: di
                  fact(t("th.items"), str(lines), key=True, mirror="line-count", data_off_page=str(lines - shown))]
     else:
         return ""
-    return Div(*facts, cls="doc-summary-strip", **even_rows(len(facts)))
+    # Redrawn whole with the page's other money figures: its Total, Balance due and Currency.
+    return Div(*facts, id="doc-summary-strip", cls="doc-summary-strip", **even_rows(len(facts)), **DOC_MONEY_ATTRS)
 
 
 async def _void_event(token: str, doc_id: str) -> dict | None:
@@ -12781,7 +12782,7 @@ async function celerpCsvImport(input, entityId) {
         ),
         pack_fields_card(f"/docs/{doc.get('id') or doc.get('entity_id')}", "document", settings or {},
                          doc.get("attributes"), doc.get("field_messages"),
-                         read_only=not role_has_permission(settings or {}, role, "edit_documents")),
+                         read_only=is_void or not role_has_permission(settings or {}, role, "edit_documents")),
         # From (closed: it rarely changes), then the party with its shipping (open). Each says
         # what it holds in one line while closed; an empty value reads "Not set".
         section_card(

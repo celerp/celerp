@@ -264,3 +264,16 @@ def test_pack_field_save_refused(monkeypatch, status):
         r = c.patch("/things/c1/pack-fields/ph_rdo", data={"value": "456"})
     assert r.status_code == 200 and "123" in r.text, r.text
     assert "Value refused" in r.headers.get("HX-Trigger", ""), r.headers
+
+
+def test_a_void_document_offers_no_pack_field_edit(monkeypatch):
+    """A void document is read only (GEN-078): its country fields are shown, never offered for an
+    edit the server refuses."""
+    from ui.routes import documents
+
+    seen = []
+    monkeypatch.setattr(documents, "pack_fields_card", lambda *a, read_only=False, **k: seen.append(read_only) or "")
+    for status in ("void", "final"):
+        documents._doc_detail({"id": "doc:inv-1", "doc_type": "invoice", "status": status, "currency": "USD",
+                               "total": 10.0, "line_items": []}, role="owner")
+    assert seen == [True, False]
