@@ -6839,6 +6839,7 @@
   "connectors.preview_stock": "Stok",
   "connectors.preview_stock_changes": "Sinkronisasi pertama menyetel stok {service} untuk {n} produk ini ke jumlah di Celerp, dikurangi pesanan yang diimpor dan masih harus dikirim.",
   "connectors.preview_difference": "{field}: Celerp {celerp}, toko {remote}",
+  "connectors.preview_difference_uncompared": "{field}: Celerp {celerp}, tidak ada nilai dari toko untuk dibandingkan",
   "connectors.preview_changed": "Terakhir diubah di {service}",
   "connectors.preview_celerp_changed": "Terakhir diubah di Celerp",
   "connectors.preview_price": "Harga",

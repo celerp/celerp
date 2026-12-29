@@ -6839,6 +6839,7 @@
   "connectors.preview_stock": "Tồn kho",
   "connectors.preview_stock_changes": "Lần đồng bộ đầu tiên đặt tồn kho {service} của {n} sản phẩm này theo số lượng trong Celerp, trừ đi các đơn hàng được nhập vào còn chưa giao.",
   "connectors.preview_difference": "{field}: Celerp {celerp}, cửa hàng {remote}",
+  "connectors.preview_difference_uncompared": "{field}: Celerp {celerp}, không có giá trị từ cửa hàng để so sánh",
   "connectors.preview_changed": "Thay đổi gần nhất trong {service}",
   "connectors.preview_celerp_changed": "Thay đổi gần nhất trong Celerp",
   "connectors.preview_price": "Giá",

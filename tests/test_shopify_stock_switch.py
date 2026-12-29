@@ -106,7 +106,8 @@ async def shop(store_owner, real_engine, monkeypatch):
         yield SimpleNamespace(
             cid=cid, add=add, emit=emit, switch=switch, start=start, sync=sync, listed=listed, press=press,
             count=lambda which: held[{"small": small, "large": large}[which]],
-            product_writes=lambda: [q for _, q, _ in calls if "productUpdate" in q or "fileCreate" in q])
+            product_writes=lambda: [q for _, q, _ in calls if "productUpdate" in q or "fileCreate" in q],
+            prices_sent=lambda: [v["variants"][0]["price"] for _, q, v in calls if "productVariantsBulkUpdate" in q])
 
 
 async def test_first_sync_items_send_their_later_stock(shop):
@@ -157,6 +158,35 @@ async def test_an_item_with_nothing_unseen_is_turned_on_by_start(shop, match):
     preview = await shop.start(BOTH_WAYS, match)
     assert (preview["stock_changes"], preview["matches"][0]["sends_stock"]) == (1, True)
     assert (await shop.switch("item:small"), shop.count("small")) == (True, 8)
+
+
+@pytest.mark.parametrize("quantity", [3, 8], ids=["same-count", "count-differs"])
+@pytest.mark.parametrize("prices, shown", [
+    ({"retail_price": 99.0}, [99.0, 39.5]),
+    ({"sale_price": 99.0}, [99.0, 39.5]),
+    ({"sale_price": 99.0, "retail_price": 120.0}, [99.0, 39.5]),
+    ({"sale_price": 39.5, "retail_price": 120.0}, None),
+    ({"retail_price": 39.5}, None),
+    ({}, [None, 39.5]),
+], ids=["retail", "sale", "both", "sale-equal", "retail-equal", "neither"])
+async def test_the_price_start_sends_is_the_one_the_preview_showed(shop, prices, shown, quantity):
+    await connected(shop.cid, "shopify", BOTH_WAYS, first_sync="pending")
+    await shop.add("item:small", "LS-S", quantity=quantity, name="Linen shirt - Small", **prices)
+    preview = await shop.start(BOTH_WAYS, "keep")
+    assert preview["matches"][0]["differences"] == ({"sale_price": shown} if shown else {})
+    assert shop.prices_sent() == ([str(shown[0])] if shown and shown[0] is not None else [])
+    assert (await shop.switch("item:small"), shop.count("small")) == (True, quantity)
+
+
+async def test_the_preview_shows_a_description_and_images_the_store_values_were_not_read_for(shop):
+    """An item already switched on sends them at Start, so the preview shows them as well."""
+    await connected(shop.cid, "shopify", BOTH_WAYS, first_sync="pending")
+    await shop.add("item:small", "LS-S", quantity=3, name="Linen shirt - Small", sale_price=39.5,
+                   description="Celerp's own words",
+                   files=[{"id": "f1", "mime": "image/png", "is_hero": True, "filename": "a.png"}])
+    preview = await shop.start(BOTH_WAYS)
+    assert preview["matches"][0]["differences"] == {
+        "description": ["Celerp's own words", None], "images": ["a.png", None]}
 
 
 async def test_an_item_a_person_switched_off_stays_off(shop):

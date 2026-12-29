@@ -69,7 +69,8 @@ def _differences(differences: dict, lang: str) -> str:
     if not differences:
         return "--"
     return "; ".join(
-        t("connectors.preview_difference", lang, field=t(f"connectors.conflict_field_{key}", lang),
+        t("connectors.preview_difference" if both[1] is not None else "connectors.preview_difference_uncompared", lang,
+          field=t("file_tag.product_images" if key == "images" else f"connectors.conflict_field_{key}", lang),
           celerp=_value(key, both[0]), remote=_value(key, both[1]))
         for key, both in differences.items()
     )

@@ -2570,13 +2570,11 @@ def _outbound_link(
 
 def _outbound_row(anchor: Projection, platform: str, quantity: float | None) -> dict:
     from celerp.connectors.product_links import external_link_for_state
+    from celerp.services.field_fingerprints import outgoing_fields
     st = anchor.state or {}
     return {
         "entity_id": anchor.entity_id,
-        "sku": st.get("sku"),
-        "name": st.get("name"),
-        "description": st.get("description"),
-        "sale_price": st.get("sale_price", st.get("retail_price")),
+        **outgoing_fields(st),
         "quantity": quantity,
         "files": st.get("files") or [],
         "inventory_type": st.get("inventory_type", "stocked"),

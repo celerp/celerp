@@ -6950,6 +6950,7 @@
   "connectors.preview_stock": "Stock",
   "connectors.preview_stock_changes": "The first sync sets the {service} stock of {n} of these products to Celerp's count, less any orders it imports that still have to ship.",
   "connectors.preview_difference": "{field}: Celerp {celerp}, store {remote}",
+  "connectors.preview_difference_uncompared": "{field}: Celerp {celerp}, no store value to compare",
   "connectors.preview_changed": "Last changed in {service}",
   "connectors.preview_celerp_changed": "Last changed in Celerp",
   "connectors.preview_price": "Price",

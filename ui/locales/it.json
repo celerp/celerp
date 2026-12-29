@@ -6839,6 +6839,7 @@
   "connectors.preview_stock": "Giacenza",
   "connectors.preview_stock_changes": "La prima sincronizzazione imposta la giacenza su {service} di {n} di questi prodotti al valore di Celerp, meno gli ordini importati ancora da spedire.",
   "connectors.preview_difference": "{field}: Celerp {celerp}, negozio {remote}",
+  "connectors.preview_difference_uncompared": "{field}: Celerp {celerp}, nessun valore del negozio da confrontare",
   "connectors.preview_changed": "Ultima modifica in {service}",
   "connectors.preview_celerp_changed": "Ultima modifica in Celerp",
   "connectors.preview_price": "Prezzo",

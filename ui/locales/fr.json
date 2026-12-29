@@ -6839,6 +6839,7 @@
   "connectors.preview_stock": "Stock",
   "connectors.preview_stock_changes": "La première synchronisation règle le stock {service} de {n} de ces produits sur la quantité de Celerp, moins les commandes importées qui restent à expédier.",
   "connectors.preview_difference": "{field} : Celerp {celerp}, boutique {remote}",
+  "connectors.preview_difference_uncompared": "{field} : Celerp {celerp}, aucune valeur de la boutique à comparer",
   "connectors.preview_changed": "Dernière modification dans {service}",
   "connectors.preview_celerp_changed": "Dernière modification dans Celerp",
   "connectors.preview_price": "Prix",

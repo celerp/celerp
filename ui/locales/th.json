@@ -6839,6 +6839,7 @@
   "connectors.preview_stock": "สต็อก",
   "connectors.preview_stock_changes": "การซิงค์ครั้งแรกจะตั้งสต็อกใน {service} ของสินค้า {n} รายการนี้ให้ตรงกับจำนวนใน Celerp หักด้วยคำสั่งซื้อที่นำเข้าซึ่งยังไม่ได้จัดส่ง",
   "connectors.preview_difference": "{field}: Celerp {celerp}, ร้านค้า {remote}",
+  "connectors.preview_difference_uncompared": "{field}: Celerp {celerp}, ไม่มีค่าจากร้านค้าให้เปรียบเทียบ",
   "connectors.preview_changed": "แก้ไขล่าสุดใน {service}",
   "connectors.preview_celerp_changed": "แก้ไขล่าสุดใน Celerp",
   "connectors.preview_price": "ราคา",

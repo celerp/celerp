@@ -161,6 +161,18 @@ async def test_a_price_difference_shows_through_the_price_formatter():
 
 
 @pytest.mark.asyncio
+async def test_a_value_the_store_has_none_for_shows_as_not_compared():
+    from ui.components.activity import fmt_price
+
+    match = {**PREVIEW["matches"][0], "differences": {"sale_price": [99.0, None], "images": ["mug.png", None]}}
+    html = (await _client_get("/settings/connectors/woocommerce/first-sync?show=matches", preview=AsyncMock(
+        return_value={**PREVIEW, "matches": [match]}))).text
+    assert t("connectors.preview_difference_uncompared", field=t("connectors.conflict_field_sale_price"),
+             celerp=fmt_price(99.0, "sale_price")) in html
+    assert t("connectors.preview_difference_uncompared", field=t("file_tag.product_images"), celerp="mug.png") in html
+
+
+@pytest.mark.asyncio
 async def test_a_problem_row_refused_keyed_shows_its_reason_never_its_dict():
     """A product the preview could not match because a check refused it keeps the keyed
     refusal (stored_refusal); the table shows its words, never the stored dict."""

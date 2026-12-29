@@ -6839,6 +6839,7 @@
   "connectors.preview_stock": "ክምችት",
   "connectors.preview_stock_changes": "የመጀመሪያው ማመሳሰል ከእነዚህ ምርቶች የ{n}ቱን የ{service} ክምችት ወደ Celerp ቁጥር ያስተካክላል፣ ገና ያልተላኩ የገቡ ትዕዛዞች ተቀንሰው።",
   "connectors.preview_difference": "{field}፦ Celerp {celerp}፣ ሱቅ {remote}",
+  "connectors.preview_difference_uncompared": "{field}፦ Celerp {celerp}፣ ከሱቁ የሚነጻጸር መረጃ የለም",
   "connectors.preview_changed": "በ{service} የመጨረሻ ለውጥ",
   "connectors.preview_celerp_changed": "በCelerp የመጨረሻ ለውጥ",
   "connectors.preview_price": "ዋጋ",

@@ -6839,6 +6839,7 @@
   "connectors.preview_stock": "المخزون",
   "connectors.preview_stock_changes": "تضبط المزامنة الأولى مخزون {service} لـ {n} من هذه المنتجات على الكمية في Celerp، مطروحًا منها الطلبات المستوردة التي لم تُشحن بعد.",
   "connectors.preview_difference": "{field}: ‏Celerp ‏{celerp}، المتجر {remote}",
+  "connectors.preview_difference_uncompared": "{field}: ‏Celerp ‏{celerp}، لا توجد قيمة من المتجر للمقارنة",
   "connectors.preview_changed": "آخر تعديل في {service}",
   "connectors.preview_celerp_changed": "آخر تعديل في Celerp",
   "connectors.preview_price": "السعر",

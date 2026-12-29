@@ -624,6 +624,7 @@ class WooCommerceConnector(ConnectorBase):
         from celerp.models.connector_config import ConnectorConfig
         from sqlalchemy import select
         from celerp.connectors.product_links import external_link_for_state
+        from celerp.services.field_fingerprints import outgoing_fields
         from celerp_inventory.services import (
             resolve_catalog_anchor_for_item,
             sellable_quantities,
@@ -716,7 +717,7 @@ class WooCommerceConnector(ConnectorBase):
                     payload: dict = {"name": state.get("name") or sku, "sku": sku, "type": "simple",
                                      "status": "publish", "description": state.get("description") or "",
                                      "manage_stock": stocked}
-                    price = state.get("sale_price", state.get("retail_price"))
+                    price = outgoing_fields(state)["sale_price"]
                     if price is not None: payload["regular_price"] = str(price)
                     if q is not None: payload["stock_quantity"] = int(q)
                     create = await client.post(f"{base_url}/products", auth=auth, json=payload)
