@@ -43247,8 +43247,6 @@
     "tests/test_stock_list_fields.py::test_a_stock_list_table_names_locations_instead_of_customer_and_amount[writeoff-places2]": 0.002942076069302857,
     "tests/test_stock_list_fields.py::test_a_transfer_to_issue_again_says_what_to_do": 0.023046993068419397,
     "tests/test_stock_list_fields.py::test_an_adjusted_count_names_the_lots_it_left": 0.0090930670266971,
-    "tests/test_stock_list_fields.py::test_an_issued_transfer_offers_no_way_to_free_its_goods[quotation-True]": 0.007428352953866124,
-    "tests/test_stock_list_fields.py::test_an_issued_transfer_offers_no_way_to_free_its_goods[transfer-False]": 0.006267308024689555,
     "tests/test_stock_list_fields.py::test_the_index_names_the_location_a_count_is_for": 0.18192729691509157,
     "tests/test_stock_list_fields.py::test_the_index_names_where_the_goods_leave_and_arrive": 0.3085614060983062,
     "tests/test_stock_list_fields.py::test_the_table_of_every_type_shows_no_amount_for_a_stock_list": 0.004130306886509061,
@@ -45241,5 +45239,9 @@
     "tests/test_subscriptions_import_rows.py::test_a_corrected_row_is_named_when_the_subscriptions_cannot_be_read": 1.0300924109760672,
     "tests/test_subscriptions_import_rows.py::test_a_repeated_subscription_is_named_with_what_brings_it_in": 0.4593786271288991,
     "tests/test_subscriptions_import_rows.py::test_the_same_plan_for_another_customer_comes_in_from_a_second_file": 0.5492404932156205,
-    "tests/test_ui/test_first_sync_preview.py::test_a_match_that_waits_for_a_person_shows_both_counts_and_no_change": 0.021734183188527822
+    "tests/test_ui/test_first_sync_preview.py::test_a_match_that_waits_for_a_person_shows_both_counts_and_no_change": 0.021734183188527822,
+    "tests/test_stock_list_fields.py::test_an_issued_transfer_offers_no_way_to_free_its_goods[quotation-True-False]": 0.035474018193781376,
+    "tests/test_stock_list_fields.py::test_an_issued_transfer_offers_no_way_to_free_its_goods[quotation-True-True]": 0.0080429557710886,
+    "tests/test_stock_list_fields.py::test_an_issued_transfer_offers_no_way_to_free_its_goods[transfer-False-False]": 0.006399109261110425,
+    "tests/test_stock_list_fields.py::test_an_issued_transfer_offers_no_way_to_free_its_goods[transfer-False-True]": 0.006686548003926873
 }

@@ -99,10 +99,16 @@ async def test_the_index_names_the_location_a_count_is_for(session, client, auth
     assert next(r for r in rows if r["id"] == count)["from_location"] == "Here"
 
 
+@pytest.mark.parametrize("labels", [False, True])
 @pytest.mark.parametrize("list_type,offered", [("transfer", False), ("quotation", True)])
-def test_an_issued_transfer_offers_no_way_to_free_its_goods(list_type, offered):
+def test_an_issued_transfer_offers_no_way_to_free_its_goods(monkeypatch, list_type, offered, labels):
+    """Printing labels brings the line actions to the page; it offers none that act on stock."""
+    monkeypatch.setattr("celerp.modules.slots.get",
+                        lambda slot: [{"_module": "celerp-labels"}] if labels and slot == "bulk_action" else [])
     html = _page(list_type, status="finalized")
-    assert ("/set-available" in html or "/reserve-lines" in html) == offered
+    assert ("li-bulk-select" in html) == (labels or offered)
+    for action in ("li-revert", "li-reserve"):
+        assert (f'value="{action}"' in html) == offered
     assert "col-item-status" in html
 
 
