@@ -751,6 +751,54 @@ def test_wait_ready_ui_url_waits_for_api(capsys):
     assert f"http://localhost:{api_port}" not in out
 
 
+def test_wait_ready_prints_the_link_after_a_slow_start(capsys, monkeypatch):
+    """A start slower than the still-starting note still ends with the link: the
+    note is said once and the wait goes on for as long as both servers live."""
+    import socket
+    import threading
+
+    from celerp import cli
+
+    class FakeProc:
+        def poll(self):
+            return None
+
+    monkeypatch.setattr(cli, "_STILL_STARTING_SECONDS", 0.2)
+    servers = [socket.socket() for _ in range(2)]
+    for server in servers:
+        server.bind(("127.0.0.1", 0))
+    api_port, ui_port = (server.getsockname()[1] for server in servers)
+    opening = threading.Timer(1.5, lambda: [server.listen(1) for server in servers])
+    opening.start()
+    try:
+        assert cli._wait_ready((FakeProc(), api_port), (FakeProc(), ui_port)) is True
+    finally:
+        opening.join()
+        for server in servers:
+            server.close()
+
+    out = capsys.readouterr().out
+    assert out.count("still starting") == 1
+    assert out.index("still starting") < out.index(f"✓ Celerp ready → http://localhost:{ui_port}")
+
+
+def test_wait_ready_stops_at_a_given_limit(capsys):
+    """An update check gives the servers a limited time."""
+    import socket
+
+    from celerp.cli import _wait_ready
+
+    class FakeProc:
+        def poll(self):
+            return None
+
+    with socket.socket() as closed:
+        closed.bind(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+        assert _wait_ready((FakeProc(), port), (FakeProc(), port), timeout=0.5) is False
+    assert "ready" not in capsys.readouterr().out
+
+
 def test_wait_ready_skips_dead_process(capsys):
     """A crashed server never gets a ready line (the supervisor reports it)."""
     from celerp.cli import _wait_ready

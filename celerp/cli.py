@@ -1150,14 +1150,19 @@ def init(db_url, api_port, ui_port, cloud_token, force, assume_yes, no_start, wa
     _start(cfg)
 
 
-def _wait_ready(api: tuple, ui: tuple, timeout: float = 180.0) -> bool:
+# How long a start may take before it says once that it is still going.
+_STILL_STARTING_SECONDS = 180.0
+
+
+def _wait_ready(api: tuple, ui: tuple, timeout: float | None = None) -> bool:
     """Announce readiness in dependency order: the API when its port accepts
     connections, then one 'Celerp ready' line with the UI URL once BOTH ports
     do. The UI URL is the only one printed at all, because it is the only
-    address a user should visit. Returns False early when either process dies (the
-    supervisor loop reports the crash); after `timeout` prints a still-starting
-    note and returns False rather than blocking forever on a very slow machine.
-    True when both are accepting connections."""
+    address a user should visit. Waits for as long as both processes live, so a
+    slow start still ends with the link; a long one is told once that it is still
+    starting. Returns False when either process dies (the supervisor loop reports
+    the crash) or when ``timeout``, if given, runs out. True when both are
+    accepting connections."""
     import socket
 
     def _accepting(port: int) -> bool:
@@ -1169,27 +1174,25 @@ def _wait_ready(api: tuple, ui: tuple, timeout: float = 180.0) -> bool:
 
     api_proc, api_port = api
     ui_proc, ui_port = ui
-    api_ready = ui_ready = False
-    deadline = time.time() + timeout
-    while not (api_ready and ui_ready) and time.time() < deadline:
+    api_ready = noted = False
+    started = time.monotonic()
+    while timeout is None or time.monotonic() - started < timeout:
         if api_proc.poll() is not None or ui_proc.poll() is not None:
             return False  # crashed; supervisor loop reports it
         if not api_ready and _accepting(api_port):
             api_ready = True
             click.echo(f"  ✓ API ready (internal service, port {api_port})")
-        if api_ready and not ui_ready and _accepting(ui_port):
-            ui_ready = True
+        if api_ready and _accepting(ui_port):
             click.echo(
                 f"  ✓ Celerp ready → http://localhost:{ui_port}"
                 "  (open this link in your browser)"
             )
-        if not (api_ready and ui_ready):
-            time.sleep(0.3)
-    if not api_ready:
-        click.echo(f"  … the API is still starting on port {api_port}, hang tight.")
-    if not ui_ready:
-        click.echo(f"  … the UI is still starting on port {ui_port}, hang tight.")
-    return api_ready and ui_ready
+            return True
+        if not noted and time.monotonic() - started >= _STILL_STARTING_SECONDS:
+            noted = True
+            click.echo("  … Celerp is still starting, hang tight. The link appears here when it is ready.")
+        time.sleep(0.3)
+    return False
 
 
 def _spawn_server(app: str, host: str, env: dict, port: int) -> subprocess.Popen:
