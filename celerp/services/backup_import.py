@@ -646,13 +646,11 @@ def _write_restore_notice(warnings: list[str], safety_archive: str | None,
     the owner, whose page shows and then clears this file.
     """
     try:
-        path = _restore_notice_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({
+        _write_durably(_restore_notice_path(), {
             "warnings": warnings,
             "safety_archive": safety_archive,
             "restart_scheduled": restart_scheduled,
-        }))
+        })
     except Exception as exc:
         log.warning("Could not write restore notice: %s", exc)
 
@@ -1028,14 +1026,16 @@ async def _use_restored_attachments(session, cloud_url: str) -> None:
         await session.commit()  # rows of one table are held at a time
 
 
-async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], bool]:
-    """Replace the database, file roots and enabled modules with *prepared*'s.
+async def _replace_installation(prepared: PreparedRecovery) -> list[str]:
+    """Replace the database and file roots with *prepared*'s.
 
     Clears the restored connectors, records the restore for Celerp Connect
     (``payments.record_recovery``), holds the statutory operations the backup left waiting
     to be sent (``scheduler.hold_unsent``), every company's governed numbering until it is
-    confirmed and the recovery of its past return periods (``company_backup.written_from_copy``), and ends every session. Returns the enabled
-    modules and whether a restart was scheduled. The caller holds the recovery locks and the recovery marker.
+    confirmed and the recovery of its past return periods (``company_backup.written_from_copy``), and ends every session. Returns the modules
+    to enable: the caller, which holds the recovery locks and the recovery marker, applies them
+    (``_apply_modules``) and keeps the outcome without giving up control in between, so the
+    restart they may need finds it kept.
     """
     import asyncio
     import sqlalchemy as sa
@@ -1088,17 +1088,19 @@ async def _replace_installation(prepared: PreparedRecovery) -> tuple[list[str], 
         await scheduler.hold_unsent(session)
         await session.commit()
     await asyncio.to_thread(_swap_roots, prepared)
-    return modules, _apply_modules(modules)
+    return modules
 
 
 async def _replace_from(target: Path) -> ImportMeta:
-    """Replace the installation with the archive *target*, then clear the marker."""
+    """Replace the installation with the archive *target*, then clear the marker. The caller
+    keeps the outcome at once, before it awaits anything."""
     import asyncio
     prepared = await prepare_recovery(target)
     try:
-        await _replace_installation(prepared)
+        modules = await _replace_installation(prepared)
     finally:
         await asyncio.to_thread(_remove_staging, prepared.root)
+    _apply_modules(modules)
     _mark_recovery_finished()
     return prepared.meta
 
@@ -1118,9 +1120,8 @@ async def finish_incomplete_recovery() -> None:
         target = Path(marker["target"])
         _refuse_newer_archive(marker.get("celerp_version"))
         async with _recovery_locks():
-            meta = await _replace_from(target)
+            _report_finished_at_start(target, await _replace_from(target))
         log.info("Unfinished System Recovery completed from %s", target)
-        _report_finished_at_start(target, meta)
     except Exception:
         log.exception("Unfinished System Recovery could not be completed; Celerp stays unavailable")
 
@@ -1145,6 +1146,11 @@ def _report_finished_at_start(target: Path, meta: ImportMeta) -> None:
     _keep_recovery_failure(message, detail)
 
 
+# How long the answer to a recovery waits for Celerp Connect when a restart is scheduled, which
+# ends open requests about 3 seconds after it begins: the answer goes out before that.
+_RECONCILE_BEFORE_RESTART_S = 2
+
+
 async def commit_recovery(prepared: PreparedRecovery, safety_archive: Path | None):
     """The one destructive recovery engine; the caller holds the recovery locks.
 
@@ -1157,6 +1163,7 @@ async def commit_recovery(prepared: PreparedRecovery, safety_archive: Path | Non
     recovery. The staging directory is removed either way.
     """
     import asyncio
+    import anyio
     from celerp.services.backup import BackupResult
 
     safety = str(safety_archive) if safety_archive else None
@@ -1167,7 +1174,8 @@ async def commit_recovery(prepared: PreparedRecovery, safety_archive: Path | Non
                                await _current_connectors(), await _current_erasures())
         try:
             await _reconcile_connectors()
-            modules, restart_scheduled = await _replace_installation(prepared)
+            modules = await _replace_installation(prepared)
+            restart_scheduled = _apply_modules(modules)
         except Exception as exc:
             log.exception("System Recovery failed")
             restored = False
@@ -1185,14 +1193,19 @@ async def commit_recovery(prepared: PreparedRecovery, safety_archive: Path | Non
             # resolves the recovery: the page that started it may never show this.
             _keep_recovery_failure(message, detail)
             return _failed(message, safety_archive=safety, session_ended=True)
+        # Nothing is awaited until the outcome is kept: a restart or a lost request ends what follows.
         _mark_recovery_finished()
-        # Celerp Connect learns of the restore now; until it has, no company can be reset,
-        # and the reconciliation at start and every few minutes keeps trying.
-        from celerp.services.payments import reconcile_payments
-        await reconcile_payments()
         warnings = (_missing_attachment_warnings(prepared.meta) + _missing_module_warnings(modules)
                     + _outstanding_warnings())
         _write_restore_notice(warnings, safety, restart_scheduled)
+        # Celerp Connect learns of the restore now; until it has, no company can be reset,
+        # and the reconciliation at start and every few minutes keeps trying.
+        from celerp.services.payments import reconcile_payments
+        try:
+            with anyio.move_on_after(_RECONCILE_BEFORE_RESTART_S if restart_scheduled else None):
+                await reconcile_payments()
+        except Exception:
+            log.warning("Online payments are reconciled later", exc_info=True)
         return BackupResult(ok=True, size_bytes=prepared.files[_STAGED_DUMP], warnings=warnings,
                             restart_scheduled=restart_scheduled, safety_archive=safety)
     finally:
