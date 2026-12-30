@@ -17,11 +17,13 @@ import celerp.connectors.upsert as u
 from celerp.connectors.outbound_queue import queued_outbound
 from celerp.connectors.sync_runner import attention_entries, run_connector_sync, run_sync
 from celerp.connectors.woocommerce import WooCommerceConnector
+from celerp.models.accounting import UserCompany
 from celerp.models.connector_config import ConnectorConfig, OutboundQueue
 from celerp.models.projections import Projection
 from celerp_docs.doc_service import WooCommerceReconciliationRequired, set_woocommerce_order_reconciled
 from celerp_inventory import services as items
-from connector_test_support import connector_session, item_state  # noqa: F401
+from connector_test_support import CONNECTOR_SESSION_TOKEN, connector_session, item_state  # noqa: F401
+from test_helpers import make_authed_token
 from test_sync_attention_real_import import WOOCOMMERCE, store  # noqa: F401
 from test_sync_record_boundary import WOO, _execution, _woo_ctx, _woo_product  # noqa: F401
 
@@ -267,24 +269,30 @@ async def test_stock_changed_while_an_order_waited_is_sent_when_it_comes_in(stor
     assert await queued_outbound(company, "woocommerce", "inventory") == ["1"]
 
 
-async def test_an_order_dealt_with_by_hand_no_longer_holds_its_stock(store):  # noqa: F811
-    from celerp_connectors.routes import _set_order_reconciled
-
+async def test_an_order_dealt_with_by_hand_no_longer_holds_its_stock(store, client, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("celerp.gateway.state._session_token", CONNECTOR_SESSION_TOKEN)
+    company, path = str(store.cid), "/connectors/woocommerce/orders/900/reconciled"
+    owner = await store.session.scalar(select(UserCompany.user_id).where(UserCompany.company_id == store.cid))
+    headers = {"Authorization": f"Bearer {await make_authed_token(store.session, str(owner), company, 'owner')}",
+               "X-Session-Token": CONNECTOR_SESSION_TOKEN}
     await _with_eight(store)
     [entry] = await _run(store, [_with_unmapped()])
     assert await _sent(store) == []
     await store.count(ITEM, 6)
-    company = str(store.cid)
-    marked = await _set_order_reconciled(store.session, company, "woocommerce", "900", entry["signature"], None)
-    assert marked["entry"]["reconciled"] and await _sent(store) == [6]
+    await store.session.execute(delete(OutboundQueue).where(OutboundQueue.company_id == company))
+    await store.session.commit()
+    r = await client.post(path, headers=headers, json={"signature": entry["signature"]})
+    assert r.status_code == 200 and r.json()["entry"]["reconciled"], r.text
     # What changed while it waited goes out now, not with the next full sync.
-    assert "1" in await queued_outbound(company, "woocommerce", "inventory")
+    assert await queued_outbound(company, "woocommerce", "inventory") == ["1"]
+    assert await _sent(store) == [6]
 
     # Read again unchanged, it stays marked and is not imported; undone, it holds the stock again.
     [again] = await _run(store, [_with_unmapped()])
     assert again["reconciled"] and await _sent(store) == [6]
     assert await store.session.get(Projection, {"company_id": store.cid, "entity_id": DOC}) is None
-    await _set_order_reconciled(store.session, company, "woocommerce", "900", None, None)
+    r = await client.delete(path, headers=headers)
+    assert r.status_code == 200, r.text
     assert await _sent(store) == []
 
 

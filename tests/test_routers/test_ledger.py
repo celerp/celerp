@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import select
 
 
 async def _headers(client) -> dict:
@@ -38,6 +39,32 @@ async def test_ledger_list_get_and_rebuild(client):
     r = await client.post("/ledger/rebuild", headers=headers)
     assert r.status_code == 200
     assert r.json()["ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_keeps_a_record_whose_entries_fall_in_several_batches(client, session, monkeypatch):
+    """A record's later entries are replayed onto what its earlier batch left: the rebuilt
+    record is the one the person had, with every change they made."""
+    from celerp.models.projections import Projection
+    monkeypatch.setattr("celerp.projections.engine.REPLAY_BATCH", 2)
+    headers = await _headers(client)
+    r = await client.post("/items", json={"sku": "SKU1", "name": "Thing", "quantity": 2, "sell_by": "piece"}, headers=headers)
+    assert r.status_code == 200, r.text
+    entity_id = r.json()["id"]
+    for change in ({"name": "Second"}, {"description": "Blue"}, {"name": "Fourth"}):
+        r = await client.patch(f"/items/{entity_id}", headers=headers, json={
+            "fields_changed": {k: {"old": None, "new": v} for k, v in change.items()}})
+        assert r.status_code == 200, r.text
+
+    async def records() -> dict:
+        session.expire_all()
+        return {row.entity_id: (row.version, row.state) for row in await session.scalars(select(Projection))}
+
+    before = await records()
+    assert (before[entity_id][1]["name"], before[entity_id][1]["description"]) == ("Fourth", "Blue")
+    r = await client.post("/ledger/rebuild", headers=headers)
+    assert r.status_code == 200, r.text
+    assert await records() == before
 
 
 @pytest.mark.asyncio

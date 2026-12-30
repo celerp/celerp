@@ -1002,23 +1002,30 @@ async def _restored_settings(real_engine) -> dict:
 
 
 async def test_attachments_kept_in_s3_open_after_a_restore_without_that_storage(
-        tmp_path, monkeypatch, code_config, real_engine):
-    """A backup downloaded where attachments are kept in S3 storage is restored on a computer that
+        tmp_path, monkeypatch, code_config, real_engine, real_client):
+    """The owner restores a backup made where attachments are kept in S3 storage on a computer that
     has no such storage: the records lead to the restored files, and nothing else changes."""
-    from celerp.services import attachments, backup_export, backup_import
+    from sqlalchemy import text
+
+    from celerp.migrations.compatibility import admit
+    from celerp.services import attachments, backup_export
     _set_enabled(["celerp-inventory"])
     rec = _Recovery(tmp_path, monkeypatch, real_database=True)
     cid, settings, _ = await _s3_company(rec, monkeypatch, real_engine)
+    async with real_engine.begin() as conn:  # as every start records it
+        await conn.run_sync(admit)
+        user = (await conn.execute(text("SELECT id FROM users"))).scalar_one()
+    tok = await token(real_engine, user, cid)
     source = await backup_export.export_full()
     try:
         shutil.rmtree(rec.data / "static")
         monkeypatch.setattr(attachments, "_backend", attachments.LocalBackend())
-        result = await backup_import.run_recovery(source)
+        rec.cloud(source, tmp_path)
+        r = await real_client.post("/backup/restore/snap-1", headers=auth(tok))
     finally:
         source.unlink(missing_ok=True)
 
-    assert result.ok is True, result.error
-    assert result.warnings == []
+    assert "Database restored from the recovery point." in r.text, r.text
     restored = await _restored_settings(real_engine)
     assert {k: restored[k] for k in ("site", "note")} == {k: settings[k] for k in ("site", "note")}
     assert await attachments.read_company_file(cid, restored["logo"], 100) == b"PDF-BYTES"

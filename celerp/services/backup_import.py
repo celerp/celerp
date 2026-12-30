@@ -1000,8 +1000,11 @@ async def _use_restored_attachments(session, cloud_url: str) -> None:
     repeats the whole recovery."""
     import sqlalchemy as sa
 
+    from celerp.models.company import Company
     from celerp.services.attachments import LOCAL_URL_PREFIX, text_columns
+    from celerp.services.company_lock import lock_company
 
+    companies = (await session.scalars(sa.select(Company.id))).all()
     quote = session.get_bind().dialect.identifier_preparer.quote
     for table, column, kind in await text_columns(session):
         name = quote(column)
@@ -1009,6 +1012,7 @@ async def _use_restored_attachments(session, cloud_url: str) -> None:
         if not await session.scalar(sa.text(f"SELECT EXISTS (SELECT 1 FROM {quote(table)} {holding})"),
                                     {"cloud": cloud_url}):
             continue
+        await lock_company(session, *companies)
         await session.execute(
             sa.text(f"UPDATE {quote(table)} SET {name} = CAST(replace(CAST({name} AS text), :cloud, :local) AS {kind}) "
                     f"{holding}"),
