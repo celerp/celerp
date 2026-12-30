@@ -478,18 +478,20 @@ def _settled_view(page) -> dict:
 
 
 @pytest.mark.parametrize("where", ["last", "mid"])
-@pytest.mark.parametrize("height,rows_scroll", [(860, True), (750, False)], ids=["shrink-40", "750"])
+@pytest.mark.parametrize("height,rows_scroll", [(920, True), (750, False)], ids=["shrink-40", "750"])
 def test_the_posted_row_stays_anchored_through_a_real_resize(page, ui_server, own_books, fresh_company,
                                                              where, height, rows_scroll):
     """ACC-013: an entry posted from New entry with a date before the journal's range widens the
     range to start at it, so it is the oldest entry there: the last row of the page, at the very
     bottom of the table box. The host-health banner opens above the page once it has loaded and
     pushes the box down. A real resize re-fits the box; the posted row stays fully on screen until
-    the reader scrolls, whether the box shrinks (860) or the window gets too short for it and the
+    the reader scrolls, whether the box shrinks (920) or the window gets too short for it and the
     page scrolls instead (750), and back again."""
     page.route("**/health/system", lambda route: route.fulfill(json={
         "overall": "warning", "ram": {"status": "warning", "message": "Low memory"}}))
-    page.set_viewport_size({"width": 1440, "height": 900})
+    # 960 high: with the banner and the trail above the title (GEN-093) the rows keep their own
+    # box, and still do 40px shorter.
+    page.set_viewport_size({"width": 1440, "height": 960})
     if where == "last":
         _post_entries(fresh_company, "2026-05-15", "In-range entry", 40)
         ts, memo = "2026-03-10", "Oldest adjustment"
@@ -511,7 +513,7 @@ def test_the_posted_row_stays_anchored_through_a_real_resize(page, ui_server, ow
     page.set_viewport_size({"width": 1440, "height": height})
     assert _settled_view(page) == {"visible": True, "rowsScroll": rows_scroll}
     # Back to the first size: from page scroll back to the rows' own box.
-    page.set_viewport_size({"width": 1440, "height": 900})
+    page.set_viewport_size({"width": 1440, "height": 960})
     assert _settled_view(page) == {"visible": True, "rowsScroll": True}
 
 
