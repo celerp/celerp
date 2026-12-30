@@ -927,6 +927,64 @@ async def test_recovery_real_database_replaces_installation(tmp_path, monkeypatc
     assert (await real_client.get("/companies/me", headers=auth(tok))).status_code == 401
 
 
+async def test_successful_import_rejects_the_session_in_the_backup(
+        tmp_path, monkeypatch, code_config, real_engine, real_client):
+    """Even the refresh cookie saved alongside a working access token cannot
+    revive it after importing the very database that issued the pair."""
+    from celerp.credentials import issue_token_pair_by_id
+    from celerp.migrations.compatibility import admit
+    from celerp.services import backup_export, backup_import
+
+    _set_enabled(["celerp-inventory"])
+    _Recovery(tmp_path, monkeypatch, real_database=True)
+    user = await owner(real_engine)
+    cid = await company(real_engine, user, "Alpha Trading", "alpha")
+    async with maker(real_engine)() as session:
+        pair = await issue_token_pair_by_id(session, user, cid, expected_snonce=None)
+    renewed = await real_client.post("/auth/token/refresh", json={"refresh_token": pair["refresh_token"]})
+    assert renewed.status_code == 200, renewed.text
+    headers = auth(renewed.json()["access_token"])
+    refresh = {"refresh_token": renewed.json()["refresh_token"]}
+    assert (await real_client.get("/companies/me", headers=headers)).status_code == 200
+    async with real_engine.begin() as conn:
+        await conn.run_sync(admit)
+    source = await backup_export.export_full()
+    try:
+        result = await backup_import.run_recovery(source)
+    finally:
+        source.unlink(missing_ok=True)
+    assert result.ok, result.error
+    assert (await real_client.get("/companies/me", headers=headers)).status_code == 401
+    assert (await real_client.post("/auth/token/refresh", json=refresh)).status_code == 401
+
+
+async def test_running_recovery_refuses_login_checks_without_a_restart_warning(
+        rec, tmp_path, monkeypatch, real_engine, real_client):
+    """Ask the API while the commit is replacing the database, before it can
+    sign anyone out. The login page checks the session or bootstrap status."""
+    from celerp.services import backup_import
+    from ui.i18n import refusal_text
+
+    tok = await _install_owner(real_engine)
+    responses = []
+    restore = backup_import._run_restore_script
+
+    async def _during_restore(script, url):
+        responses.append(await real_client.get("/companies/me", headers=auth(tok)))
+        responses.append(await real_client.get("/auth/bootstrap-status"))
+        await restore(script, url)
+
+    monkeypatch.setattr(backup_import, "_run_restore_script", _during_restore)
+    result = await backup_import.run_recovery(_archive(tmp_path / "whole.celerp-backup"))
+    assert result.ok, result.error
+    assert len(responses) == 2
+    for response in responses:
+        assert response.status_code == 503, response.text
+        message = refusal_text(response.json()["detail"])
+        assert "System Recovery did not finish" not in message
+        assert "Restart Celerp" not in message
+
+
 async def test_streamed_export_round_trips_through_recovery(tmp_path, monkeypatch, code_config,
                                                            real_engine):
     """The export pg_dump writes to a file and the archive reads from it: its dump is the

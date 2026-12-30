@@ -31,6 +31,18 @@ async def test_liveness_probe_answers_during_unfinished_recovery(client, unfinis
     assert r.json()["status"] == "ok"
 
 
+async def test_login_after_a_crash_still_says_to_restart(client, auth, unfinished_recovery):
+    """Only the marker survived. Nobody in this process is finishing the recovery."""
+    import html
+    from test_helpers import ui_signed_in
+
+    async with ui_signed_in(auth["headers"]["Authorization"].removeprefix("Bearer ")) as ui:
+        r = await ui.get("/login?reason=evicted")
+    body = html.unescape(r.text)
+    assert t("error.recovery_incomplete", "en") in body
+    assert "System Recovery did not finish" in body and "Restart Celerp" in body
+
+
 @pytest.mark.parametrize("path", ["/health/ready", "/__celerp/ready", "/health/system", "/companies/me"])
 async def test_readiness_and_other_routes_are_refused_before_they_run(client, unfinished_recovery, path):
     """Readiness stays 503 until recovery converges, and neither the session nor

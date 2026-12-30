@@ -1,23 +1,30 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: LicenseRef-Proprietary
-"""System Recovery from a real backup when no safety copy of the current installation can be
-made: nothing is changed, the page says why, and the owner can continue without a safety copy
-from the same upload. A backup whose database dump is cut short is refused before that."""
+"""System Recovery with real backups, including safety copy failures and the
+pages still watching the session when recovery signs everyone out."""
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import io
 import json
 import tarfile
+import threading
 import time
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import AsyncMock
+from urllib.parse import urlsplit
 
+import httpx
 import psycopg2
 import pytest
 
 from test_helpers import released_migration_history
 from ui.i18n import t
 
-from .conftest import answer_confirms
+from .conftest import answer_confirms, release_held_routes
 
 pytestmark = pytest.mark.browser
 
@@ -177,6 +184,316 @@ def recorded_history():
     from celerp.config import settings
     with released_migration_history(settings.database_url):
         yield
+
+
+_TICK_SECONDS = 0.05
+_RECOVERY_PAGE = "/settings/system-recovery"
+
+
+def _wait_until(page, ready, timeout_ms):
+    # Keep servicing Playwright's route handlers and confirmation binding while
+    # the API thread works.
+    deadline = time.monotonic() + timeout_ms / 1000
+    while not ready() and time.monotonic() < deadline:
+        page.wait_for_timeout(20)
+    return ready()
+
+
+@pytest.fixture
+def open_watched_page(ui_server, monkeypatch):
+    """Wait for the API subscription. The UI proxy sends a keepalive even
+    before it connects, so the browser's EventSource open is too early."""
+    from celerp.routers import events
+
+    monkeypatch.setattr(events, "_STREAM_TICK_SECONDS", _TICK_SECONDS)
+    subscribe = events.subscribe
+    subscribed = threading.Event()
+
+    def _subscribe(company_id, user_id):
+        queue = subscribe(company_id, user_id)
+        subscribed.set()
+        return queue
+
+    def _open(page):
+        subscribed.clear()
+        page.goto(f"{ui_server}{_RECOVERY_PAGE}", wait_until="load")
+        assert _wait_until(page, subscribed.is_set, 5000), "the page never subscribed to the API event stream"
+
+    monkeypatch.setattr(events, "subscribe", _subscribe)
+    return _open
+
+
+@pytest.fixture
+def live_dump(page, keep_sign_ins, recorded_history, tmp_path, monkeypatch):
+    """Both the upload and its safety copy have migration history. Unlike
+    'recovery', let the replacement really end the browser's session."""
+    import celerp.config as config
+    import celerp.routers.system as system
+    from celerp.config import settings
+    from celerp.services import backup
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path / "data")
+    settings.data_dir.mkdir()
+    monkeypatch.setattr(settings, "backup_encryption_key", None)
+    monkeypatch.setattr(config, "replace_enabled_modules", lambda names: False)
+    monkeypatch.setattr(system, "_send_sigterm", lambda: None)
+    backup.dump_database(settings.database_url, tmp_path / "database.dump")
+    answer_confirms(page)
+    return (tmp_path / "database.dump").read_bytes()
+
+
+@pytest.fixture
+def live_archive(live_dump, tmp_path):
+    return _archive(tmp_path / "whole.celerp-backup", live_dump)
+
+
+@contextmanager
+def _during_replacement(page, monkeypatch, path, start, *, put_back=False):
+    """Hold the API after real session rotation, before it clears the marker.
+    Also wait for the commit on a red test: losing the page doesn't stop it."""
+    from celerp.services import backup_import
+
+    started, entered = threading.Event(), threading.Event()
+    release, finished = threading.Event(), threading.Event()
+    replace = backup_import._replace_installation
+    action = "continue_recovery" if path == "/backup/import/continue" else "run_recovery"
+    run = getattr(backup_import, action)
+    outcomes = []
+
+    async def _replace(prepared):
+        result = await replace(prepared)
+        entered.set()
+        await asyncio.to_thread(release.wait, _WAIT_MS / 1000)
+        return result
+
+    async def _run(*args, **kwargs):
+        started.set()
+        try:
+            result = await run(*args, **kwargs)
+            outcomes.append(result)
+            return result
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(backup_import, "_replace_installation", _replace)
+    monkeypatch.setattr(backup_import, action, _run)
+    try:
+        with page.expect_request(lambda r: r.method == "POST" and r.url.endswith(path)):
+            start()
+        assert _wait_until(page, lambda: entered.is_set() or finished.is_set(), _WAIT_MS)
+        assert entered.is_set() and backup_import.recovery_incomplete(), outcomes
+        page.wait_for_timeout(8 * _TICK_SECONDS * 1000)
+        assert backup_import.recovery_incomplete()
+        yield
+    finally:
+        release.set()
+        if started.is_set():
+            assert _wait_until(page, finished.is_set, _WAIT_MS)
+            assert not backup_import.recovery_incomplete(), outcomes
+            # Even if the browser left, establish which answer it lost.
+            result, = outcomes
+            if put_back:
+                assert not result.ok and "The installation was put back" in result.error, result
+            else:
+                assert result.ok, result.error
+
+
+def _no_crash_warning(page):
+    text = page.locator("body").inner_text()
+    assert "System Recovery did not finish" not in text
+    assert "Restart Celerp to try the recovery again" not in text
+
+
+def _result(page):
+    _no_crash_warning(page)
+    assert urlsplit(page.url).path == _RECOVERY_PAGE, page.url
+    page.locator('#backup-flash a[href="/login"]').wait_for(timeout=5000)
+    # A deferred eviction on the first poll after the marker clears would
+    # still take the answer away before the person could read it.
+    page.wait_for_timeout(5 * _TICK_SECONDS * 1000)
+    assert urlsplit(page.url).path == _RECOVERY_PAGE, page.url
+    return page.locator("#backup-flash").inner_text()
+
+
+@contextmanager
+def _pending_upload(page, open_watched_page, live_dump, tmp_path):
+    """The person accepted, but the file hasn't reached the server. A real
+    refusal will be the answer, so no database replacement can cause a redirect."""
+    held, navigations = [], []
+    glob = "**/backup/import"
+    page.route(glob, held.append)
+    try:
+        open_watched_page(page)
+        page.on("request", lambda r: navigations.append(r.url) if r.is_navigation_request() else None)
+        cut = _archive(tmp_path / "cut.celerp-backup", live_dump[:len(live_dump) // 8])
+        page.set_input_files("#backup-import-input", cut)
+        assert _wait_until(page, lambda: bool(held), 5000)
+        yield
+        assert navigations == []
+        held.pop().continue_()
+        flash = page.locator("#backup-flash.flash--error")
+        flash.wait_for(timeout=_WAIT_MS)
+        assert "couldn't be restored" in flash.inner_text()
+        assert navigations == []
+        _no_crash_warning(page)
+    finally:
+        release_held_routes(page, glob, held)
+
+
+def test_drain_cannot_interrupt_an_upload_before_the_marker_browser(page, open_watched_page, live_dump, tmp_path):
+    from celerp.services import runtime_state
+
+    with _pending_upload(page, open_watched_page, live_dump, tmp_path):
+        try:
+            runtime_state._drain_cache_set({"draining": True})
+            page.wait_for_timeout(8 * _TICK_SECONDS * 1000)
+        finally:
+            # Let the actual upload through DrainMiddleware once released.
+            runtime_state._drain_cache_bust()
+
+
+def test_late_topbar_redirect_cannot_interrupt_an_upload_browser(page, open_watched_page, live_dump, tmp_path):
+    """A load-triggered HTMX request can return an auth redirect independently of SSE."""
+    held = []
+    glob = "**/topbar-company-switcher"
+    page.route(glob, held.append)
+    try:
+        with _pending_upload(page, open_watched_page, live_dump, tmp_path):
+            assert _wait_until(page, lambda: bool(held), 5000)
+            held.pop().fulfill(status=200, headers={"HX-Redirect": "/login?reason=expired"}, body="")
+            page.wait_for_timeout(200)
+    finally:
+        release_held_routes(page, glob, held)
+
+
+def test_cloud_restore_keeps_the_result_when_the_stream_ticks_browser(
+        page, open_watched_page, live_archive, tmp_path, monkeypatch):
+    from celerp.config import settings
+    from celerp.services import backup, backup_repo
+    from ui import api_client
+
+    monkeypatch.setattr(settings, "backup_encryption_key", base64.b64encode(bytes(32)).decode())
+    monkeypatch.setattr(api_client, "get_backup_status", AsyncMock(return_value={
+        "gateway_token_set": True, "subscription_tier": "cloud", "subscription_status": "active", "enc_ok": True,
+    }))
+    monkeypatch.setattr(api_client, "list_backups", AsyncMock(return_value={"items": [{"id": "snap-1"}]}))
+    monkeypatch.setattr(backup_repo, "run_snapshot", AsyncMock(return_value=backup.BackupResult(ok=True, size_bytes=1)))
+    monkeypatch.setattr(backup_repo, "reassemble_snapshot", AsyncMock(return_value=Path(live_archive)))
+    open_watched_page(page)
+    path = "/backup/restore/snap-1"
+    restore = page.locator(f'button[hx-post="{path}"]')
+    with _during_replacement(page, monkeypatch, path, restore.click):
+        _no_crash_warning(page)
+        assert urlsplit(page.url).path == _RECOVERY_PAGE, page.url
+    flash = _result(page)
+    assert t("system_recovery.restored", "en") in flash
+    assert t("system_recovery.signed_out", "en") in flash
+    safety, = (tmp_path / "data" / "recovery-safety").glob("pre-recovery-*.celerp-backup")
+    assert t("system_recovery.safety_saved", "en", path=str(safety)) in flash
+
+
+def test_continue_without_safety_keeps_the_result_when_the_stream_ticks_browser(
+        page, open_watched_page, live_archive, monkeypatch):
+    from celerp.services import backup_export
+
+    monkeypatch.setattr(backup_export, "export_full", AsyncMock(side_effect=RuntimeError("No space left on device")))
+    open_watched_page(page)
+    page.set_input_files("#backup-import-input", live_archive)
+    button = page.locator('button:has-text("Restore without safety copy")')
+    button.wait_for(timeout=_WAIT_MS)
+    with _during_replacement(page, monkeypatch, "/backup/import/continue", button.click):
+        _no_crash_warning(page)
+        assert urlsplit(page.url).path == _RECOVERY_PAGE, page.url
+    flash = _result(page)
+    assert t("system_recovery.restored", "en") in flash
+    assert t("system_recovery.signed_out", "en") in flash
+
+
+def test_failed_import_keeps_the_put_back_result_when_the_stream_ticks_browser(
+        page, open_watched_page, live_archive, monkeypatch):
+    from celerp.services import backup_import
+
+    reconcile = backup_import._reconcile_schema
+    failed = False
+
+    async def _fail_once():
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise RuntimeError("DuplicateColumn: column already exists")
+        await reconcile()
+
+    monkeypatch.setattr(backup_import, "_reconcile_schema", _fail_once)
+    open_watched_page(page)
+    with _during_replacement(page, monkeypatch, "/backup/import",
+                             lambda: page.set_input_files("#backup-import-input", live_archive), put_back=True):
+        _no_crash_warning(page)
+        assert urlsplit(page.url).path == _RECOVERY_PAGE, page.url
+    flash = _result(page)
+    assert "System Recovery did not complete" in flash and "DuplicateColumn" in flash
+    assert "The installation was put back" in flash
+    assert t("system_recovery.failed_signed_out", "en") in flash
+
+
+def test_other_open_tab_reaches_sign_in_after_import_browser(
+        page, open_watched_page, live_archive, monkeypatch):
+    """Only the tab posting the file owns the result, even on the same URL."""
+    open_watched_page(page)
+    other = page.context.new_page()
+    try:
+        open_watched_page(other)
+        with _during_replacement(page, monkeypatch, "/backup/import",
+                                 lambda: page.set_input_files("#backup-import-input", live_archive)):
+            _no_crash_warning(other)
+        other.wait_for_selector("#email", timeout=5000)
+        assert urlsplit(other.url).path == "/login"
+        _no_crash_warning(other)
+        flash = _result(page)
+        assert t("system_recovery.imported", "en") in flash
+        assert t("system_recovery.signed_out", "en") in flash
+    finally:
+        other.close()
+
+
+def test_login_opened_during_import_recovers_without_retry_browser(
+        page, ui_server, unauthed_page, open_watched_page, live_archive, monkeypatch):
+    """A fresh visitor has no old stream to deliver the end of recovery."""
+    open_watched_page(page)
+    unauthed_page.context.clear_cookies()
+    with _during_replacement(page, monkeypatch, "/backup/import",
+                             lambda: page.set_input_files("#backup-import-input", live_archive)):
+        unauthed_page.goto(f"{ui_server}/login", wait_until="domcontentloaded")
+        _no_crash_warning(unauthed_page)
+        assert not unauthed_page.locator("#email").is_visible()
+    unauthed_page.wait_for_selector("#email", timeout=5000)
+    _no_crash_warning(unauthed_page)
+
+
+def test_signing_in_elsewhere_still_sends_the_idle_recovery_page_to_login_browser(
+        page, api_server, seeded_user, keep_sign_ins, open_watched_page, monkeypatch):
+    from celerp.gateway import state
+
+    monkeypatch.setattr(state, "get_session_token", lambda: "")
+    open_watched_page(page)
+    login = {"email": seeded_user["email"], "password": seeded_user["password"]}
+    r = httpx.post(f"{api_server}/auth/login-force", json=login, timeout=10)
+    assert r.status_code == 200, r.text
+    page.wait_for_selector("#email", timeout=5000)
+    assert urlsplit(page.url).path == "/login" and "reason=evicted" in page.url
+
+
+def test_deploy_drain_still_sends_the_idle_recovery_page_to_login_browser(page, open_watched_page):
+    """Drain leaves the nonce valid. Observe the navigation itself, before
+    /login can recognise the still-valid cookies and redirect back into the app."""
+    from celerp.services import runtime_state
+
+    open_watched_page(page)
+    try:
+        with page.expect_request(lambda r: r.is_navigation_request() and r.url.endswith("/login?reason=expired"),
+                                 timeout=5000):
+            runtime_state._drain_cache_set({"draining": True})
+    finally:
+        runtime_state._drain_cache_bust()
 
 
 def test_failed_recovery_shows_its_outcome_after_signing_in_again_browser(

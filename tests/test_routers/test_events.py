@@ -239,6 +239,50 @@ async def test_events_stream_emits_drain_when_draining(session, monkeypatch):
     assert chunk.startswith("event: drain")
 
 
+@contextlib.asynccontextmanager
+async def _stream_during_recovery(session, tmp_path, monkeypatch):
+    """The connection predates the marker. Drive it to a keepalive first so it
+    has actually subscribed and polled, then change state between reads."""
+    from celerp.config import settings
+    from celerp.services import backup_import, backup_state
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(events_mod, "_STREAM_TICK_SECONDS", 0.02)
+    token, _, user_id, _ = await _bearer(session)
+    resp = await events_mod.events_stream(token=token)
+    async with contextlib.aclosing(resp.body_iterator) as stream:
+        assert (await _next_event(stream)).startswith(": keepalive")
+        with backup_state.writes_paused():
+            backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", [], [])
+            assert backup_import.recovery_incomplete()
+            yield stream, user_id
+
+
+async def _no_session_redirect(stream):
+    # Silence, comments and a clean close are all safe. Check the whole window,
+    # including ticks after a keepalive, without waiting for a particular event.
+    async def read():
+        async for chunk in stream:
+            assert "event: evicted" not in chunk and "event: drain" not in chunk, chunk
+
+    with contextlib.suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(read(), timeout=0.25)
+
+
+@pytest.mark.asyncio
+async def test_open_stream_does_not_evict_during_recovery(session, tmp_path, monkeypatch):
+    async with _stream_during_recovery(session, tmp_path, monkeypatch) as (stream, user_id):
+        await _rotate_nonce(session, user_id, "restored-nonce")
+        await _no_session_redirect(stream)
+
+
+@pytest.mark.asyncio
+async def test_open_stream_does_not_drain_during_recovery(session, tmp_path, monkeypatch):
+    async with _stream_during_recovery(session, tmp_path, monkeypatch) as (stream, _):
+        runtime_state._drain_cache_set({"draining": True})
+        await _no_session_redirect(stream)
+
+
 def _start_flood(company_id: uuid.UUID, user_id: uuid.UUID, stop: asyncio.Event) -> asyncio.Task:
     """Publish notifications to the user as fast as the loop allows until stop is set,
     keeping the subscriber queue continuously non-empty."""
