@@ -3388,8 +3388,12 @@ async def record_recovery(session, company_ids: list) -> None:
     """Record, in the restore's own transaction, that a System Recovery restore brought
     back *company_ids*; ``report_recoveries`` tells Celerp Connect, which delivers again
     every payment the installation ever recorded. The restores the backup itself lists
-    may be another computer's, and this one covers every company, so they are dropped."""
+    may be another computer's, and this one covers every company, so they are dropped
+    first, in a transaction of their own: ``report_recoveries`` updates these rows on a
+    second connection, so nothing waits for another lock while it holds one of them. A
+    restore stopped between the two is finished from its start."""
     await session.execute(delete(PaymentRecovery))
+    await session.commit()
     session.add(PaymentRecovery(recovery_id=uuid.uuid4(), company_ids=sorted(str(c) for c in company_ids)))
 
 
