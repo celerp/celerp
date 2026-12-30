@@ -11,6 +11,7 @@ import ui.api_client as api
 from ui.api_client import APIError
 import asyncio
 
+from ui.assets import static_url
 from ui.components.demo_items import DEMO_ITEMS_FILTER, DEMO_ITEMS_URL
 from ui.components.icons import icon, import_icon
 from ui.components.import_access import can_import_documents
@@ -1194,9 +1195,6 @@ def _secondary_kpi_grid(cfg: dict, values: dict, role: str = "owner", settings: 
 # Charts
 # ---------------------------------------------------------------------------
 
-_CHARTJS = "/static/vendor/chartjs/chart.umd.min.js"
-
-
 _MONTH_ABBR = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 _CUR_SYMBOLS = {"USD": "$", "CAD": "$", "AUD": "$", "NZD": "$", "EUR": "€", "GBP": "£", "JPY": "¥"}
 
@@ -1374,7 +1372,7 @@ def _charts_section(cfg: dict, valuation: dict, ar_aging: dict | None,
         H2(t("page.charts"), cls="section-title"),
         revenue_card,
         Div(*chart_cards, cls="charts-grid"),
-        Script(src=_CHARTJS),
+        Script(src=static_url("vendor/chartjs/chart.umd.min.js")),
         Script(chart_init, data_cfg=chart_cfg),
         cls="charts-section",
     )

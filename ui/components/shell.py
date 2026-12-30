@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from fasthtml.common import *
 
 from celerp.services.update import CARD_REASONS, PIP_BLOCKERS, REASON_CODES, reason_key
+from ui.assets import static_url
 from ui.config import COOKIE_NAME, get_role
 from ui.i18n import t, get_lang, language_options, may_take, refusal_text, try_again_pattern
 from ui.components.doc_money import DOC_MONEY_JS
@@ -21,17 +22,6 @@ from ui.components.icons import icon
 from ui.components.branding import favicon_links, logo
 from ui.components.preview_confirm import preview_confirm_script
 from ui.components.table import searchable_select
-
-# Cache-bust static assets by hashing app.css content
-def _css_version() -> str:
-    try:
-        path = os.path.join(os.path.dirname(__file__), "..", "static", "app.css")
-        with open(path, "rb") as f:
-            return hashlib.md5(f.read()).hexdigest()[:8]
-    except Exception:
-        return "1"
-
-_CSS_VER = _css_version()
 
 # Idle auto-logout: after N minutes with no user interaction, send the browser to /logout. The
 # effective minutes are decided per render by effective_idle_logout_minutes() so the timer is on only
@@ -2526,9 +2516,9 @@ def client_scripts(lang: str = "en", request=None) -> list:
     pattern is a separate script the browser caches, so pages stay small."""
     config = {**_shell_js_i18n(lang), "tryAgainHref": try_again_address(request)}
     return [
-        Script(src="/static/htmx.min.js"),
-        Script(src="/static/celerp-dom.js"),
-        Script(src="/static/celerp-page.js"),
+        Script(src=static_url("htmx.min.js")),
+        Script(src=static_url("celerp-dom.js")),
+        Script(src=static_url("celerp-page.js")),
         Script("window.__shellI18n = JSON.parse(document.currentScript.dataset.cfg);", data_cfg=js_value(config)),
         Script(src=_try_again_script_src(lang)),
         Script(_CLIENT_JS),
@@ -2596,7 +2586,7 @@ def _shell_document(*content, nav: FT, title: str = "Celerp", companies: list[di
         Meta(name="viewport", content="width=device-width, initial-scale=1"),
         Title(title),
         *favicon_links(),
-        Link(rel="stylesheet", href=f"/static/app.css?v={_CSS_VER}"),
+        Link(rel="stylesheet", href=static_url("app.css")),
         *client_scripts(lang, request),
         Script(ESC_BLURS_FIELD),
         preview_confirm_script(),
@@ -3365,7 +3355,7 @@ def auth_shell(*content, title: str = "Celerp") -> FT:
             Meta(name="viewport", content="width=device-width, initial-scale=1"),
             Title(title),
             *favicon_links(),
-            Link(rel="stylesheet", href=f"/static/app.css?v={_CSS_VER}"),
+            Link(rel="stylesheet", href=static_url("app.css")),
             Script(ESC_BLURS_FIELD),
         ),
         Body(

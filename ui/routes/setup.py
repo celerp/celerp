@@ -26,6 +26,7 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.api_client import APIError
+from ui.assets import static_url
 from ui.components.shell import auth_shell, client_scripts, flash, page_title, update_notice
 from ui.components.currency import currency_options
 from ui.components.table import searchable_select
@@ -205,7 +206,7 @@ def company_choice_script() -> FT:
     JavaScript the server default timezone applies, the currency is simply required
     and the country stays Other country."""
     return (
-        Script(src="/static/currency-guess.js"),
+        Script(src=static_url("currency-guess.js")),
         Script("""
 (function () {
   var tz = '';

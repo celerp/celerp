@@ -29,6 +29,7 @@ from celerp.config import persist_cloud_settings, settings
 from celerp.gateway import state as gw_state
 from celerp.main import app as api_app
 from test_helpers import invite_user
+from ui.assets import static_url
 from ui.i18n import t
 
 API_KEY = "saved-credential"
@@ -178,7 +179,7 @@ async def test_unreachable_relay_says_so_and_still_offers_a_way_to_buy(ui, relay
     ui.cookies.set("celerp_lang", "es")
     r = await ui.get("/commercial/checkout?intent=subscribe&sku=ai")
     assert r.status_code == 200
-    assert 'class="auth-card"' in r.text and "/static/app.css" in r.text
+    assert 'class="auth-card"' in r.text and static_url("app.css") in r.text
     assert t("commercial.checkout_unavailable_title", "es") in r.text
     assert t("error.relay_unreachable", "es") in r.text
     retry, buy, back = _links(r.text)
@@ -290,7 +291,7 @@ async def test_someone_else_learns_who_links_the_plan_and_can_go_on(
     await _sign_in_as(client, session, ui, role)
     r = await ui.get("/commercial/checkout?intent=subscribe&sku=ai")
     assert r.status_code == 200
-    assert 'class="auth-card"' in r.text and "/static/app.css" in r.text
+    assert 'class="auth-card"' in r.text and static_url("app.css") in r.text
     assert t("commercial.owner_links_plan", "en") in r.text
     buy, back = _links(r.text)
     assert buy.startswith("https://celerp.com/subscribe?") and "plan=ai" in buy

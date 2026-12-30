@@ -9,7 +9,9 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from shipped_sources import REPO
 from test_helpers import authed_cookies
+from ui.assets import static_url
 
 
 @pytest.mark.asyncio
@@ -27,8 +29,11 @@ async def test_pages_are_not_kept_in_the_browser_cache_and_static_files_are():
              patch("ui.routes.inventory._load_inventory_static_metadata", new=static):
             c.cookies.update(authed_cookies(role="owner"))
             page = await c.get("/inventory", params={"filter": "demo"})
-        css = await c.get("/static/app.css")
+        css_url = static_url("app.css")
+        css = await c.get(css_url)
     assert page.status_code == 200
     assert page.headers.get("cache-control") == "no-store", dict(page.headers)
+    assert f'href="{css_url}"' in page.text
     assert css.status_code == 200
+    assert css.content == (REPO / "ui/static/app.css").read_bytes()
     assert "no-store" not in css.headers.get("cache-control", ""), dict(css.headers)

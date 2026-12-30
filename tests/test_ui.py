@@ -34,6 +34,7 @@ from httpx import ASGITransport, AsyncClient
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from celerp.services.import_stage import read_stage, write_stage
+from ui.assets import static_url
 from ui.routes.csv_import import MAPPING_ATTRIBUTE, MAPPING_SKIP
 from ui.routes.inventory import _IMPORT_SPEC
 from ui.components.shell import _CLIENT_JS
@@ -4165,8 +4166,8 @@ class TestPhase2DeepPolish:
         ):
             r = await ui_client.get("/contacts/ct:1")
         assert r.status_code == 200
-        assert b"intlTelInput" in r.content       # JS asset in head
-        assert b"intlTelInput.min.css" in r.content  # CSS asset in head
+        assert static_url("vendor/intl-tel-input/intlTelInputWithUtils.min.js") in r.text
+        assert static_url("vendor/intl-tel-input/intlTelInput.min.css") in r.text
 
     @pytest.mark.asyncio
     async def test_docs_detail_field_patch(self, ui_client):
@@ -17045,7 +17046,7 @@ class TestInventoryUXFixes:
 
         soup = BeautifulSoup(_printable_label_sheet([{"name": "A"}], None, back_url="/fixed-assets").body,
                              "html.parser")
-        assert soup.find("link", rel="stylesheet")["href"] == "/static/app.css"
+        assert soup.find("link", rel="stylesheet")["href"] == static_url("app.css")
         bar = soup.find(class_="no-print")
         assert [(e.name, e["class"], e.get_text(strip=True)) for e in bar.find_all(["button", "a"])] == [
             ("button", ["btn", "btn--primary"], t("btn.print")), ("a", ["btn", "btn--secondary"], t("label.back"))]

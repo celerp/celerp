@@ -15,6 +15,7 @@ from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
 from ui.api_client import APIError
+from ui.assets import static_url
 from ui.components.attrs import hx_vals
 from ui.components import bank_groups as BG
 from ui.components.bank_groups import bank_url
@@ -153,7 +154,7 @@ def setup_routes(app):
             *BG.page_flashes(request.query_params),
             BG.relabel_notice(bank, bank_url(bank_id)),
             body,
-            Script(src="/static/bank-page.js"),
+            Script(src=static_url("bank-page.js")),
             title=page_title("nav.reconcile"), nav_active="reconcile", request=request)
 
     @app.post("/accounting/reconcile/bank/{bank_id}/drop")
