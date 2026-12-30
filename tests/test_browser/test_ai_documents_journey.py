@@ -36,10 +36,11 @@ pytestmark = [pytest.mark.browser, pytest.mark.usefixtures("tools_open_when_call
 
 _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 
+# In the currency of the books (company_with_books): a receipt in another one carries a warning.
 _RECEIPTS = {
     "northwind.png": {
         "document_kind": "receipt", "vendor_name": "Northwind Paper Co", "date": "2026-09-14",
-        "currency": "THB", "total": 27.5, "tax": 2.5, "reference": "R-1001",
+        "currency": "USD", "total": 27.5, "tax": 2.5, "reference": "R-1001",
         "line_items": [
             {"description": "Paper A4", "quantity": 2, "unit_price": 10},
             {"description": "Stapler", "quantity": 1, "unit_price": 5},
@@ -47,7 +48,7 @@ _RECEIPTS = {
     },
     "quickparts.png": {
         "document_kind": "receipt", "vendor_name": "Quick Parts Ltd", "date": "2026-09-15",
-        "currency": "THB", "total": 20.0, "tax": 1.5, "reference": "QP-77",
+        "currency": "USD", "total": 20.0, "tax": 1.5, "reference": "QP-77",
         "line_items": [
             {"description": "Bolt M6", "quantity": 1, "unit_price": 10},
             {"description": "Washer", "quantity": 1, "unit_price": 5},
@@ -60,7 +61,7 @@ def _bulk_receipt(n: int, vendor: str, *, short: bool = False) -> dict:
     """A receipt whose lines and tax reach its total, or fall short when asked."""
     return {
         "document_kind": "receipt", "vendor_name": vendor, "date": f"2026-09-1{n}",
-        "currency": "THB", "total": 13.0 if short else 11.0, "tax": 1.0, "reference": f"B-{n}",
+        "currency": "USD", "total": 13.0 if short else 11.0, "tax": 1.0, "reference": f"B-{n}",
         "line_items": [{"description": "Tape", "quantity": 1, "unit_price": 10}],
     }
 
